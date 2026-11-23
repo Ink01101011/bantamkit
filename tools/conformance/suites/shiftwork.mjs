@@ -2068,6 +2068,27 @@ export async function run(ctx) {
     }
   }
 
+  // ----------------------------------------------- J93-1 (#316 G5 prep): what no session reaches
+  //
+  // The sessions above stop at a raise and have no verb for a planted lock, a symlink loop or a
+  // draft. `lib/shiftwork_j93.mjs` runs both runtimes through one loop that records what each call
+  // answered OR RAISED plus every file left behind: the follow-up role refusal, the stale-lock
+  // takeover, the realpath and log failure arms, torn and hostile checkpoints, odd ledgers, unit
+  // ids and notes, the investigation / experiment / budget arms with a malformed input, the relay
+  // probe's shell, each `agree`d and pinned per side; and every input on which the hand-written
+  // Python and the port answer differently, pinned `UNRULED DIVERGENCE` and not fixed.
+  if (process.platform === 'win32') {
+    notes.push('J93-1: the j93 specs (symlinks, a POSIX shell, mode-free setup) are withheld on win32.');
+  } else {
+    const { J93_SPECS, j93Run, j93Cases } = await import('../lib/shiftwork_j93.mjs');
+    const ran93 = await j93Run(ctx, J93_SPECS, REF, 'main');
+    const cases93 = j93Cases(J93_SPECS, ran93, 'j93');
+    cases.push(...cases93);
+    const agreed = J93_SPECS.filter((x) => x.agree).length;
+    const ruled = J93_SPECS.filter((x) => x.unruled).length;
+    notes.push(`J93-1: ${agreed} agreeing specs and ${ruled} UNRULED DIVERGENCE specs (${cases93.length} cases) over the paths no session reaches; the j93 op records what each call raises.`);
+  }
+
   // ------------------------------------- AS-2: the refusal BIT and the sentence, per side
   //
   // WHY THE SESSIONS ABOVE ARE NOT ENOUGH, IN TWO SEPARATE WAYS.
