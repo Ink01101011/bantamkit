@@ -55,10 +55,14 @@ export function rank(entries: readonly Entry[], direction: string): Entry[] {
  *
  * J93-2 (#316 G5): summed EXACTLY, as Python sums `int(value)`: a figure is truncated to a
  * `bigint` (an integer may arrive as one already, which `shiftwork.ts` hands over unrounded), so
- * a ledger past 2**53 is not rounded. Only a non-finite figure, which no runtime writes and a
- * hand edit can, keeps the number arithmetic it had.
+ * a ledger past 2**53 is not rounded.
+ *
+ * J93-2F: a figure that is not finite (`Infinity`, `-Infinity`, `NaN`, or `1e400`, which parses
+ * to infinity) is a hand edit no runtime writes, and the spend it belongs to is UNKNOWN: that
+ * dimension is `null`, never 0 and never a number, so a budget that caps it refuses by name.
+ * NaN read as 0 here, and let a candidate past its cap be briefed.
  */
-export function spent(lines: readonly unknown[], unitId: string): Record<CandidateDimension, bigint | number> {
+export function spent(lines: readonly unknown[], unitId: string): Record<CandidateDimension, bigint | null> {
   const counted: Record<string, unknown>[] = [];
   for (const line of lines) {
     if (typeof line !== 'object' || line === null || Array.isArray(line)) continue;
@@ -70,14 +74,16 @@ export function spent(lines: readonly unknown[], unitId: string): Record<Candida
     }
     if (record.event === undefined || record.event === null) counted.push(record);
   }
-  const figure = (value: unknown): bigint | number => {
-    if (typeof value === 'number' && value >= 0) return Number.isFinite(value) ? BigInt(Math.trunc(value)) : value;
-    return typeof value === 'bigint' && value >= 0n ? value : 0n;
+  const total = (key: string): bigint | null => {
+    let sum = 0n;
+    for (const line of counted) {
+      const value = line[key];
+      if (typeof value === 'number') {
+        if (!Number.isFinite(value)) return null;
+        if (value >= 0) sum += BigInt(Math.trunc(value));
+      } else if (typeof value === 'bigint' && value >= 0n) sum += value;
+    }
+    return sum;
   };
-  const total = (key: string): bigint | number =>
-    counted.reduce<bigint | number>((sum, line) => {
-      const f = figure(line[key]);
-      return typeof sum === 'bigint' && typeof f === 'bigint' ? sum + f : Number(sum) + Number(f);
-    }, 0n);
   return { tokens: total('tokens'), wallclock_ms: total('duration_ms') };
 }

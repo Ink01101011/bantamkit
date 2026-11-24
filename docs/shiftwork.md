@@ -192,6 +192,8 @@ an older server.
 | `handoff_patch` not an object, `follow_ups` not a list (or an item not an object), `agreements` not an object (J93-2, #316 G5) | Clock-out refuses before the lock, nothing written: `handoff_patch must be an object`, `follow_ups must be a list`, `follow_ups[<i>] must be an object`, `agreements must be an object`; `null` is the empty value |
 | A checkpoint path, a relay probe, or a drafted path holding a NUL or a lone surrogate; a drafted brief text holding a lone surrogate (J93-2) | A refusal sentence, never an exception and never a U+FFFD-substituted name: `checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold`, `relay probe of open question <q> holds …, which no shell command can hold`, and `shiftwork_draft`'s `… unwritable: its path holds …` / `… its text holds a lone surrogate, which UTF-8 cannot encode`, each before anything is run or written |
 | A relay probe still running at 30 s (J93-2) | Killed (SIGKILL) on both runtimes; the question stays pending |
+| A clock-out's `handoff_patch` adds a relay question whose probe holds a NUL or a lone surrogate (J93-2F) | Refused before the lock, nothing written, with `clock_in`'s sentence: `relay probe of open question <q> holds a NUL or a lone surrogate, which no shell command can hold` |
+| A ledger line's `tokens` or `duration_ms` is not finite (`Infinity`, `1e400`, `NaN`, `-Infinity`) for a candidate whose `candidate_budget` caps it (J93-2F) | `clock_in` refuses `candidate <id> budget <dim> spent is not a finite number on the ledger; correct the ledger line or drop the candidate`; the spend never reads as 0 |
 
 ## The driver
 
@@ -1198,6 +1200,10 @@ re-validating it is a follow-up job, not units here** (user ruling, job76). Temp
 
       experiment allows <cap> candidates in flight; <ids> hold them
       candidate <id> budget <dim> spent: <n> of <limit>; drop it or raise job.experiment.candidate_budget
+      candidate <id> budget <dim> spent is not a finite number on the ledger; correct the ledger line or drop the candidate
+
+  The last is J93-2F: a hand-edited `Infinity`, `1e400`, `NaN` or `-Infinity` leaves the spend
+  unknown, and an unknown spend under a cap is refused rather than read as 0.
 
 - **Submit.** A candidate clocked out `done` reports `{kind: "commit", ref: <full sha>}`
   (40 or 64 lowercase hex) and `{kind: "score", ref: <number>}` (JSON number grammar):

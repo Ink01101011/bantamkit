@@ -763,7 +763,10 @@ function freeze(log: string, doc: PyDict, now: number): void {
   }
 }
 
-/** #265/D2, D6: a candidate brief past `concurrency_cap`, or past its own budget. */
+/**
+ * #265/D2, D6: a candidate brief past `concurrency_cap`, or past its own budget, or (J93-2F) under
+ * a cap whose spend a non-finite ledger figure leaves unknown. `_candidate_gate`.
+ */
 function candidateGate(log: string, doc: PyDict, unit: PyDict): string | null {
   const declared = subDict(doc, 'job').v.get('experiment');
   if (!unit.v.has('candidate') || declared === undefined || declared.t !== 'dict') return null;
@@ -780,9 +783,16 @@ function candidateGate(log: string, doc: PyDict, unit: PyDict): string | null {
   const used = spentOf(ledger(log).map(exactLine), id);
   for (const dim of CANDIDATE_DIMENSIONS) {
     const cap_ = limit !== undefined && limit.t === 'dict' ? limit.v.get(dim) : undefined;
+    if (cap_ === undefined) continue;
+    // J93-2F: a non-finite figure on the ledger leaves the spend unknown, and an unknown spend
+    // under a cap is refused: it must neither read as 0 nor be printed as a number.
+    const used_ = used[dim];
+    if (used_ === null) {
+      return `candidate ${id} budget ${dim} spent is not a finite number on the ledger; correct the ledger line or drop the candidate`;
+    }
     // J93-2: `used >= limit` as Python compares an int with an int or a float, by value; a
     // `bigint` against a `bigint` or a `number` compares by value in JavaScript too.
-    if (cap_ !== undefined && used[dim] >= (cap_ as { v: bigint | number }).v) {
+    if (used_ >= (cap_ as { v: bigint | number }).v) {
       return `candidate ${id} budget ${dim} spent: ${used[dim]} of ${pyFormat(cap_)}; drop it or raise job.experiment.candidate_budget`;
     }
   }
@@ -855,10 +865,13 @@ function batchView(doc: PyDict): View {
     const node: PlanNode = { id: text(u.v.get('id')!), depends_on: deps.filter((dep) => !satisfied.has(dep)), priority: 0 };
     // #257: `touches` passes through only when the unit declares it, so a checkpoint with no
     // `touches` anywhere gets the core's answer with no `held` key — today's, byte for byte.
-    // The schema has already refused a non-string item, so `text` cannot meet one.
     // #265: a candidate writes in its own worktree, so its `touches` hold nothing.
+    // J93-2F: a clock-out's follow-up reaches here BEFORE the schema, so an item may be any
+    // value: each is handed over as plain JSON (`toJs`), so the core's sentence spells `["x"]`,
+    // `{"a":1}` and `5` as the reference does, not the tagged form `text` left (nor a `bigint`
+    // `JSON.stringify` threw on).
     const touches = u.v.get('touches');
-    if (touches !== undefined && touches.t === 'list' && !u.v.has('candidate')) node.touches = touches.v.map(text);
+    if (touches !== undefined && touches.t === 'list' && !u.v.has('candidate')) node.touches = touches.v.map(toJs) as string[];
     nodes.push(node);
   }
   const answer = plan(nodes);
@@ -1425,6 +1438,10 @@ function relayRefusal(handoffPatch: Map<string, PyValue>): string | null {
     if (isRelay(question) && !pyTruthy(question.v.get('probe'))) {
       return `relay question has no probe: ${shown(question.v.get('q'))}`;
     }
+    // J93-2F: and a probe a shell can be started with, refused here with clock_in's sentence
+    // rather than written for every later clock_in to refuse. `_relay_refusal`.
+    const unrunnable = probeRefusal([question]);
+    if (unrunnable !== null) return unrunnable;
   }
   return null;
 }

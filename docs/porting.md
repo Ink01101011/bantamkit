@@ -3963,6 +3963,32 @@ the red run):
   (measured by J93-2 on this machine: `trap '' TERM; sleep 45` returned at 30,066 ms on Node, where
   J93-1 measured 45,058; 30,315 ms on Python). The case takes about 30 s a side and runs only with `BANTAMKIT_CONFORMANCE_SLOW=1`.
 
+J93-2F settled six more differences J93-2 found past the J93-1 list, under the same ruling, in
+both runtimes, each an agreeing `settled/...` spec in `--suite shiftwork` with a literal per side,
+red against ebe23bbb on the side it changed:
+
+- **A non-finite figure on the ledger** (`"tokens": Infinity`, `1e400`, `NaN` or `-Infinity`, which
+  only a hand edit writes) for a candidate whose `candidate_budget` caps that dimension. Python
+  raised `OverflowError` / `ValueError` out of `int()` in `experiment.spent`; Node answered
+  `spent: Infinity of 100` for infinity and read `NaN` as 0 and BRIEFED. The spend is unknown, so
+  `spent` answers `None` / `null` for that dimension (never 0, never a number) and `clock_in`
+  refuses `candidate <id> budget <dim> spent is not a finite number on the ledger; correct the ledger
+  line or drop the candidate`. A dimension the budget does not cap is not read, and an
+  `uncommitted` event annuls such a line as it annuls any other.
+- **A follow-up `depends_on` item that is not a string** (`[["x"]]`, `[{}]`): Python raised
+  `TypeError` (unhashable) filtering satisfied ids; only a string item is looked up now, so both
+  answer the core's `nodes[<i>].depends_on must be a list of strings`, Node's sentence.
+- **A follow-up `touches` item that is not a string**: Node handed the core the tagged `PyValue`'s
+  inside, so `[["x"]]` printed `[{"t":"str","v":"x"}]`, `[{"a":1}]` printed `{}` and `[5]` threw
+  `Do not know how to serialize a BigInt`. Node now hands each item over as plain JSON (`toJs`),
+  so both print Python's spelling: `node F1 touches ["x"], which is not a plain relative path`,
+  `{"a":1}`, `5`.
+- **A relay probe holding a NUL or a lone surrogate, added at `clock_out`** through
+  `handoff_patch.open_questions`: it was written, and every later `clock_in` refused. `clock_out`
+  now refuses it before the lock, nothing written, with `clock_in`'s own sentence (`relay probe of
+  open question <q> holds a NUL or a lone surrogate, which no shell command can hold`), per question
+  in order after that question's missing-probe check.
+
 Group 10 is the ruling in the divergence table (`shiftwork` — a checkpoint nested 20,000 deep).
 The weaknesses both runtimes share (no fsync, the stale-lock check-then-remove, the 30 s lock
 loss, an unswept `.tmp`, a failed pid write, a `''` or `.` checkpoint) are not divergences and are

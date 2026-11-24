@@ -1899,5 +1899,151 @@
    1,
    "error: checkpoint <dir>/job.json already exists; shiftwork_draft never overwrites a job"
   ]
+ ],
+ "settled/ledger-candidate-spent-is-infinity": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-is-1e400": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-is-nan": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-is-minus-infinity": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-nan-after-a-finite-line": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-infinity-uncommitted": [
+  [
+   0,
+   "brief"
+  ]
+ ],
+ "settled/ledger-candidate-wallclock-nan-uncapped": [
+  [
+   0,
+   "brief"
+  ]
+ ],
+ "settled/follow-up-depends-on-holds-a-list": [
+  [
+   0,
+   "error: nodes[3].depends_on must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-depends-on-holds-an-object": [
+  [
+   0,
+   "error: nodes[3].depends_on must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-depends-on-holds-a-number": [
+  [
+   0,
+   "error: nodes[3].depends_on must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-holds-a-list": [
+  [
+   0,
+   "error: node F1 touches [\"x\"], which is not a plain relative path"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-holds-an-object": [
+  [
+   0,
+   "error: node F1 touches {\"a\":1}, which is not a plain relative path"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-holds-a-number": [
+  [
+   0,
+   "error: node F1 touches 5, which is not a plain relative path"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-holds-a-boolean": [
+  [
+   0,
+   "error: node F1 touches true, which is not a plain relative path"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/relay-probe-with-a-nul-at-clock-out": [
+  [
+   0,
+   "error: relay probe of open question q holds a NUL or a lone surrogate, which no shell command can hold"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ],
+  [
+   2,
+   "brief"
+  ]
+ ],
+ "settled/relay-probe-with-a-lone-surrogate-at-clock-out": [
+  [
+   0,
+   "error: relay probe of open question q holds a NUL or a lone surrogate, which no shell command can hold"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/relay-probe-unrunnable-after-a-missing-one-at-clock-out": [
+  [
+   0,
+   "error: relay question has no probe: first"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
  ]
 }

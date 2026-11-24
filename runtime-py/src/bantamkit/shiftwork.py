@@ -656,6 +656,8 @@ def _candidate_gate(path: Path, document: dict, unit: dict) -> str | None:
         experiment allows <cap> candidates in flight; <ids> hold them
         candidate <id> budget <dim> spent: <n> of <limit>;
             drop it or raise job.experiment.candidate_budget   (one line)
+        candidate <id> budget <dim> spent is not a finite number on the ledger;
+            correct the ledger line or drop the candidate   (one line, J93-2F)
     """
     declared = document["job"].get("experiment")
     if "candidate" not in unit or declared is None:
@@ -672,7 +674,16 @@ def _candidate_gate(path: Path, document: dict, unit: dict) -> str | None:
     limit = declared.get("candidate_budget") or {}
     used = experiment.spent(_ledger(log_path), unit["id"])
     for dim in experiment.CANDIDATE_DIMENSIONS:
-        if dim in limit and used[dim] >= limit[dim]:
+        if dim not in limit:
+            continue
+        # J93-2F: a non-finite figure on the ledger leaves the spend unknown, and an unknown
+        # spend under a cap is refused: it must neither read as 0 nor be printed as a number.
+        if used[dim] is None:
+            return (
+                f"candidate {unit['id']} budget {dim} spent is not a finite number on the "
+                "ledger; correct the ledger line or drop the candidate"
+            )
+        if used[dim] >= limit[dim]:
             return (
                 f"candidate {unit['id']} budget {dim} spent: {used[dim]} of {limit[dim]}; "
                 "drop it or raise job.experiment.candidate_budget"
@@ -816,8 +827,15 @@ def _batch_view(document: dict) -> dict[str, Any]:
     satisfied = {
         unit["id"] for unit in document["plan"]["units"] if unit["status"] in TERMINAL_UNIT_STATUS
     }
+    # J93-2F: only a string can name a satisfied unit. Any other item (a follow-up's `[["x"]]`
+    # or `[{}]`, before the schema sees it) stays, unhashed, for the core to refuse by name:
+    # `nodes[<i>].depends_on must be a list of strings`, as the port answers.
     for node in nodes:
-        node["depends_on"] = [dep for dep in node["depends_on"] if dep not in satisfied]
+        node["depends_on"] = [
+            dep
+            for dep in node["depends_on"]
+            if not (isinstance(dep, str) and dep in satisfied)
+        ]
 
     answer = workplan.plan(nodes)
     if answer.get("result") != "error":
@@ -1291,7 +1309,13 @@ def _irreversible_gate(document: dict, unit: dict) -> dict[str, Any] | None:
 
 
 def _relay_refusal(handoff_patch: Any) -> str | None:
-    """#225: a relay question a clock-out adds must carry the probe that answers it."""
+    """#225: a relay question a clock-out adds must carry the probe that answers it.
+
+    J93-2F (#316 G5): and a probe a shell can be started with. A NUL or a lone surrogate was
+    written through and every later clock_in refused it; it is refused here instead, with
+    clock_in's own sentence (`_probe_refusal`), per question in order after its missing-probe
+    check, before the lock, nothing written.
+    """
     questions = handoff_patch.get("open_questions") if isinstance(handoff_patch, dict) else None
     if not isinstance(questions, list):
         return None
@@ -1299,6 +1323,9 @@ def _relay_refusal(handoff_patch: Any) -> str | None:
         relay = isinstance(question, dict) and question.get("kind") == "relay"
         if relay and not question.get("probe"):
             return f"relay question has no probe: {question.get('q')}"
+        unrunnable = _probe_refusal([question])
+        if unrunnable is not None:
+            return unrunnable
     return None
 
 

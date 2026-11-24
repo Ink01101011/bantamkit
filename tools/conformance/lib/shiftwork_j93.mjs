@@ -444,6 +444,10 @@ for (const [label, target, files] of [
  * Further `agree` specs below each group close an input the J93-1 list did not name but that the
  * same fix decides (a falsy argument of the wrong kind, a U+FFFD-named file beside a
  * lone-surrogate path, a ledger sum past 2**53), each red against the old side it changed.
+ *
+ * J93-2F adds six more J93-2 found past the list (a non-finite ledger figure under a candidate
+ * cap, a follow-up depends_on or touches item that is not a string, a relay probe holding a NUL or
+ * a lone surrogate added at clock_out), at the end of the block, red against ebe23bbb.
  */
 /** The ruling that keeps group 10 different; the row is in docs/porting.md. */
 export const NESTED_RULING =
@@ -547,6 +551,36 @@ const out1 = (over = {}) => OUT('N1', 'done', over);
     files: { ...ckpt(budgeted()), 'checkpoint.json.log.jsonl': b64('{"unit":"N1","tokens":99999999999999999999,"duration_ms":1.0}\n{"unit":"N2","tokens":9007199254740993}\n') },
     calls: [PL(), IN('N1')],
   });
+
+  // J93-2F: the six differences J93-2 found past its own list, under the same ruling.
+  // 1-2: a non-finite figure a person typed into the ledger. The spend is unknown, so a candidate
+  // whose budget caps that dimension is refused by name (Python raised OverflowError/ValueError;
+  // Node read NaN as 0 and briefed, and Infinity as `spent: Infinity`). -Infinity is no better.
+  for (const [k, v] of Object.entries({ infinity: 'Infinity', '1e400': '1e400', nan: 'NaN', 'minus-infinity': '-Infinity' })) {
+    logged(`ledger-candidate-spent-is-${k}`, `{"unit":"K1","tokens":${v}}\n`);
+  }
+  logged('ledger-candidate-spent-nan-after-a-finite-line', '{"unit":"K1","tokens":5}\n{"unit":"K1","tokens":NaN}\n');
+  // an `uncommitted` event annuls the non-finite line as it annuls any other
+  logged('ledger-candidate-spent-infinity-uncommitted', '{"unit":"K1","tokens":Infinity}\n{"unit":"K1","event":"uncommitted"}\n');
+  // a dimension the budget does not cap is not read: no refusal, no exception
+  logged('ledger-candidate-wallclock-nan-uncapped', '{"unit":"K1","tokens":1,"duration_ms":NaN}\n');
+  // 3: a follow-up depends_on item that is not a string answers the core's sentence (Python raised TypeError)
+  settled('follow-up-depends-on-holds-a-list', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, depends_on: [['x']] }]) }), ST()] });
+  settled('follow-up-depends-on-holds-an-object', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, depends_on: [{}] }]) }), ST()] });
+  settled('follow-up-depends-on-holds-a-number', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, depends_on: [5] }]) }), ST()] });
+  // 4-5: a follow-up touches item that is not a string, spelled as plain JSON (Node printed its
+  // internal tagged form for a list and threw on serializing a number)
+  settled('follow-up-touches-holds-a-list', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, touches: [['x']] }]) }), ST()] });
+  settled('follow-up-touches-holds-an-object', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, touches: [{ a: 1 }] }]) }), ST()] });
+  settled('follow-up-touches-holds-a-number', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, touches: [5] }]) }), ST()] });
+  settled('follow-up-touches-holds-a-boolean', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, touches: ['a', true] }]) }), ST()] });
+  // 6: a relay probe no shell can start, added at clock_out, is refused there with the clock_in
+  // sentence and nothing written (it was written, and every later clock_in refused)
+  const patchOf = (...questions) => out1({ handoff_patch: J({ open_questions: questions }) });
+  settled('relay-probe-with-a-nul-at-clock-out', { files: ckpt(baseDoc()), calls: [patchOf(rq('true\u0000false')), ST(), IN()] });
+  settled('relay-probe-with-a-lone-surrogate-at-clock-out', { files: ckpt(baseDoc()), calls: [patchOf(rq('test "\ud800" = "x"')), ST()] });
+  // per question, in order: a missing probe before it is still the missing-probe sentence
+  settled('relay-probe-unrunnable-after-a-missing-one-at-clock-out', { files: ckpt(baseDoc()), calls: [patchOf({ q: 'first', kind: 'relay' }, rq('true\u0000', 'second')), ST()] });
 }
 
 /**
