@@ -429,6 +429,7 @@ Surprises worth keeping: `1e+17` is a **`str`**, not a float — PyYAML's float 
 | G2 as Node: a literal path ending in `/` (J88-1 #18; J88-1F, #316 G2) | **CLOSED BY G2 (J88-2): Python is generated from the TypeScript and answers Node's; the suite case is an ordinary agreeing case with a per-side literal.** Was RULED AS NODE until J88-2. `BANTAMKIT_EVENT_LOG=<dir>/`. Python before: `Path('<dir>/')` drops the slash, so the record lands in a FILE named `<dir>`. Node (and Python after): the open of `<dir>/` fails, the record is lost and `write_failed` is true, nothing created — the documented answer for a literal path that cannot be written. Cases: `eventlog`'s `ruling: G2 as Node — bed: a literal path ending in / (BANTAMKIT_EVENT_LOG=<dir>/)`, its unruled companion `bed: a literal path ending in / — both stay enabled and neither raises`, and Node's `{write_failed: true, names: []}` in `LITERAL: G2 ruled as Node — node's beds: …`. **J88-2 makes it agree**: Python is then compiled from the TypeScript and inherits Node's answer, the `ruling:` case goes STALE by design and J88-2 turns it into an ordinary case and closes this row. |
 | G2 as Node: CR and CRLF line ends in a transcript (J88-1 #21, #22; J88-1F, #316 G2) | **CLOSED BY G2 (J88-2): Python is generated from the TypeScript and answers Node's; the suite case is an ordinary agreeing case with a per-side literal.** Was RULED AS NODE until J88-2. Python before: `tokenledger` reads with `read_text()`, universal-newline text mode, so a CRLF file is 2 lines and a lone CR between two records is a line break (2 requests). Node (and Python after): split on `\n` alone, so the blank `\r` of a CRLF file is one `unparsed-line` (3 lines, still 2 requests, since a trailing `\r` is JSON whitespace) and a lone CR leaves one unparsed line (0 requests). Why Node: the host writes LF, and `LogSegment` already splits on `\n` alone on both sides; no earlier row rules this reader's newlines (#150 is the leading-BOM ruling, unaffected). Cases: two `ruling: G2 as Node — read: …`, the unruled `J88-1 read: CRLF line endings — both count the two requests`, and Node's counts in `LITERAL: G2 ruled as Node — node's counts over the ruled inputs`. **J88-2 makes it agree**: Python is then compiled from the TypeScript and inherits Node's answer, the `ruling:` case goes STALE by design and J88-2 turns it into an ordinary case and closes this row. |
 | G2 as Node: a line nested 100000 deep (J88-1 #23, #27; J88-1F, #316 G2) | **CLOSED BY G2 (J88-2): Python is generated from the TypeScript and answers Node's; the suite case is an ordinary agreeing case with a per-side literal.** Was RULED AS NODE until J88-2. Python before: `json.loads` raises `RecursionError`, which neither `tokenledger.read` nor `LogSegment._load` catches, so `token_ledger` fails past its handler (which catches `TokenLedgerError`, `PriceTableError`, `OSError`) and `LogSegment.read`/`fold` raise where the module promises not to. Node (and Python after): `JSON.parse` reads the array, so `tokenledger` counts one `not-an-object` and `LogSegment` skips it in `read` (`skipped` 1) and drops it in `fold`. **J88-2's `JSON.parse` lowering must parse this depth without recursing**, or the generated Python still raises and this row cannot close. Cases: `tokenledger`'s `ruling: G2 as Node — read: a line nested 100000 deep`, `storage-log`'s `ruling: G2 as Node — J88-1 a line nested 100000 deep — every op`, and Node's answers in both suites' `LITERAL: G2 ruled as Node — …`. **J88-2 makes it agree**: Python is then compiled from the TypeScript and inherits Node's answer, the `ruling:` case goes STALE by design and J88-2 turns it into an ordinary case and closes this row. |
+| `shiftwork` — a checkpoint nested 20,000 deep (J93-1 group 10; J93-2, #316 G5) | **RULED: both runtimes raise, each its own class.** `status`, `shiftwork_plan`, `clock_in` and `clock_out` read the checkpoint with `json.loads` on the reference and `parseJson` (its port) on Node, and neither is bounded below the host. Past its limit CPython raises `RecursionError` out of the decoder and Node raises `RangeError` (`Maximum call stack size exceeded`) out of its recursive descent, whose limit moves with V8's tiering. J93-1 measured the band between the limits (macOS arm64): on CPython 3.12 the reference answers `checkpoint invalid` from about 2,000 to about 5,000 levels where Node raises, and on 3.11 it raises from about 990 levels where Node still answers up to about 2,000. The owner's ruling of 2026-11-24: host- and version-dependent, not chased; at 20,000 levels both answer by raising, neither writes. Ruled in `--suite shiftwork` (`lib/shiftwork_j93.mjs`) as `ruling: ruled/checkpoint-nested-20000-deep/0:status` at 20,000 levels, where every supported CPython and Node raise; each side's class is pinned as a literal (`RAISE RecursionError` / `RAISE RangeError`), so either side starting to answer turns it red. The sidecar row above is the precedent for bounding a read below the host (512); that was not asked for here. |
 | G2 as Node: a ledger root past NAME_MAX (J88-1 #25; J88-1F, #316 G2) | **CLOSED BY G2 (J88-2): both now refuse with the `TokenLedgerError` sentence; the refusal-bit companion stays.** Was RULED AS NODE until J88-2 — a refusal on both sides, with different words. Python before: `Path.exists()` raises `OSError(ENAMETOOLONG)` out of `read`. Node (and Python after): `existsSync` answers false and `read` refuses with the `TokenLedgerError` sentence `no such directory: <root>`, which the MCP handler already answers. Cases: `ruling: G2 as Node — read: a root whose name is longer than NAME_MAX`; the refusal bit compared unruled by `J88-1 read: a root longer than NAME_MAX — both refuse`; Node's `{refuses: 'TokenLedgerError'}` in `LITERAL: G2 ruled as Node — node's counts over the ruled inputs`. **J88-2 makes it agree**: Python is then compiled from the TypeScript and inherits Node's answer, the `ruling:` case goes STALE by design and J88-2 turns it into an ordinary case and closes this row. |
 | G2 as Node: a transcript subdirectory that lists but does not search (J88-1 #26; J88-1F, #316 G2) | **CLOSED BY G2 (J88-2): Python is generated from the TypeScript and answers Node's; the suite case is an ordinary agreeing case with a per-side literal.** Was RULED AS NODE until J88-2. A directory under `root` with read but no execute permission. Python before: `Path.is_dir()` raises `PermissionError(EACCES)` out of `_walk`, so `read` raises. Node (and Python after): `statSync`'s throw is caught, the child is taken for a file, and its read fails as one `undecodable-file` omission — the ledger's rule that nothing about the tree's content refuses (`docs/ledger.md`). The two refusal bits DIFFER (one side raises), so no side-to-side bit can be green; Node's answer is pinned per side instead. Built only off Windows and not as root. Cases: `ruling: G2 as Node — read: a subdirectory that can be listed but not searched` and `LITERAL: G2 ruled as Node — node's counts over the ruled inputs`. **J88-2 makes it agree**: Python is then compiled from the TypeScript and inherits Node's answer, the `ruling:` case goes STALE by design and J88-2 turns it into an ordinary case and closes this row. |
 | G2 as Node: fold timestamp order (J88-1 #28; J88-1F, #316 G2) | **CLOSED BY G2 (J88-2): Python is generated from the TypeScript and answers Node's; the suite case is an ordinary agreeing case with a per-side literal.** Was RULED AS NODE until J88-2. `LogSegment.fold` keeps a row older than `older_than` by comparing `ts` strings. Python before: `_is_old` is `str <`, code-point order. Node (and Python after): `isOld` is JS `<`, UTF-16 code-unit order. They part only when one `ts` holds a character above U+FFFF and the other one in U+E000–U+FFFF: folding at U+1F600 reduces 2 lines on Python (U+FFFF and `a`) and 1 on Node (`a`). Every `ts` bantamkit writes is an ASCII ISO stamp. No earlier row rules this order (`tokenledger`'s code-point stamp order, `docs/ledger.md`, is another module and is unaffected). Cases: `storage-log`'s `ruling: G2 as Node — J88-1 fold compares ts by code point or by UTF-16 unit — every op`, its three unruled appends, and Node's bytes in `LITERAL: G2 ruled as Node — node's ops over the ruled scenarios`. **J88-2 makes it agree**: Python is then compiled from the TypeScript and inherits Node's answer, the `ruling:` case goes STALE by design and J88-2 turns it into an ordinary case and closes this row. |
@@ -3915,6 +3916,57 @@ of JS's semantics that hand does not pay:
 
 The compiled wheel answers the full refresh (13.47 / 13.36 against hand's 13.76 / 13.77); its open
 path (4.87 / 4.74) is J91-1's and J91-2's, as above, and stays over hand's pure 4.27 / 4.56.
+
+### The G5 divergences settled before generation (#316 G5, J93-2)
+
+J93-1 (564bd499) pinned 46 inputs in 17 groups on which the hand-written `shiftwork.py` and
+`shiftwork.ts` answered differently, `UNRULED`. J93-2 settled them by the owner's ruling of
+2026-11-24, in BOTH runtimes; each is now an agreeing `settled/...` spec in `--suite shiftwork` or
+`--suite shiftwork-draft` with a literal per side, red against the old side (J93-2's report lists
+the red run):
+
+- **A library caller's argument of the wrong kind** (groups 1–4, below the MCP layer, whose
+  argument model refuses these first): `handoff_patch` not an object, `follow_ups` not a list, a
+  follow-up item not an object, `agreements` not an object. Python raised out of
+  `handoff.update`, `for item in follow_ups` or `change.get`; Node read the value as nothing and
+  WROTE. Both now refuse before the lock, nothing written: `handoff_patch must be an object`,
+  `follow_ups must be a list`, `follow_ups[<i>] must be an object`, `agreements must be an object`.
+  `null` stays the empty value. A falsy value of the wrong kind (`0`, `""`, `[]`, `false`), which
+  both used to write as empty, is refused the same way.
+- **Over MCP** (groups 5–9): a follow-up id that is a list or an object answers the core's
+  `nodes[<i>].id must be a string`, as a number id always did (Python raised `TypeError` out of a
+  set; it now keys the graph by the unit for such an id, and only a string id is checked as
+  `already a unit`, as on Node); a follow-up `brief_path` holding NUL or a lone surrogate is
+  `names brief ..., which is not a file` (Node threw out of the file test); a follow-up
+  `depends_on` or `touches` that is a string or an object is no dependency to the graph and is
+  refused by the schema (`refused to write: ... is not of type 'array'`; Python iterated the
+  string as characters); `agreements.adopt` that is not a list of strings, or `agreements.retire`
+  that is not a list, is refused by that name (a retire item that is not a string keeps
+  `no agreement reads <repr>`).
+- **A NUL or a lone surrogate in a name** (groups 11–14, 16): a checkpoint path, on every tool,
+  answers `checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can
+  hold`; a relay probe makes `clock_in` answer `relay probe of open question <q> holds a NUL or a
+  lone surrogate, which no shell command can hold`, checked over every question before any probe
+  runs; `shiftwork_draft` with `write` refuses a checkpoint or brief path holding one, or a brief
+  text holding a lone surrogate, before its first file call (`... unwritable: its path holds ...`,
+  `... unwritable: its text holds a lone surrogate, which UTF-8 cannot encode`). Python raised
+  `ValueError` or `UnicodeEncodeError`; Node threw, or read, wrote or ran a U+FFFD-substituted name.
+- **The ledger** (group 15): Node read `<checkpoint>.log.jsonl` through `toJs`, so a `frozen`
+  line's `1.0`, `[1, 2.0]` or an integer past 2**53 was spelled `1`, `[1, 2]` or rounded, and a
+  candidate's spent tokens were summed as doubles. It now keeps the `PyValue`s; the frozen
+  sentence spells them as Python does and `experiment.spent` sums integers exactly (`bigint`). The
+  job budget's route keeps JavaScript numbers on purpose: its arithmetic is the generated
+  `jobbudget` on both sides (the J87-1F / J87-1G rows); the #324 hints read only strings off the
+  ledger; retention archives the ledger's bytes. Each has an agreeing case.
+- **A relay probe past `PROBE_TIMEOUT_S`** (group 17): Node's `spawnSync` now kills with SIGKILL,
+  as `subprocess.run` does, so a probe that traps TERM no longer holds `clock_in` to its own end
+  (measured by J93-2 on this machine: `trap '' TERM; sleep 45` returned at 30,066 ms on Node, where
+  J93-1 measured 45,058; 30,315 ms on Python). The case takes about 30 s a side and runs only with `BANTAMKIT_CONFORMANCE_SLOW=1`.
+
+Group 10 is the ruling in the divergence table (`shiftwork` — a checkpoint nested 20,000 deep).
+The weaknesses both runtimes share (no fsync, the stale-lock check-then-remove, the 30 s lock
+loss, an unswept `.tmp`, a failed pid write, a `''` or `.` checkpoint) are not divergences and are
+tracked as issue #351.
 
 ## Concurrency
 

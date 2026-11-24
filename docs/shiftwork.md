@@ -189,6 +189,9 @@ an older server.
 | `accounting` sets `unit`, `role`, `status`, `ts` or `event` (job65, #117) | Same refusal, same place, same three guarantees — the line would forge the runtime's own record |
 | Commit fails after the accounting line (read-only directory, locked target) (job65, #162) | `checkpoint unwritable, last log line uncommitted: …`; an `uncommitted` marker follows the orphan line, the brief is handed back, and the retry is accepted |
 | `plan.cursor` on a done/dropped unit or one whose dependencies have not run (job65, #164) | `clock_in()` refuses `unit <id> is not ready; ready is <…>` exactly as `clock_in(unit_id)` does; never briefed |
+| `handoff_patch` not an object, `follow_ups` not a list (or an item not an object), `agreements` not an object (J93-2, #316 G5) | Clock-out refuses before the lock, nothing written: `handoff_patch must be an object`, `follow_ups must be a list`, `follow_ups[<i>] must be an object`, `agreements must be an object`; `null` is the empty value |
+| A checkpoint path, a relay probe, or a drafted path holding a NUL or a lone surrogate; a drafted brief text holding a lone surrogate (J93-2) | A refusal sentence, never an exception and never a U+FFFD-substituted name: `checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold`, `relay probe of open question <q> holds …, which no shell command can hold`, and `shiftwork_draft`'s `… unwritable: its path holds …` / `… its text holds a lone surrogate, which UTF-8 cannot encode`, each before anything is run or written |
+| A relay probe still running at 30 s (J93-2) | Killed (SIGKILL) on both runtimes; the question stays pending |
 
 ## The driver
 
@@ -1074,6 +1077,8 @@ Refused, nothing written:
 
     no agreement reads <repr>
     agreements would number <n>; retire one first (at most 20)
+    agreements.adopt must be a list of strings     (J93-2, #316 G5)
+    agreements.retire must be a list of strings    (J93-2: a list; an item that is not a string reads as above)
 
 Every change that moved something appends one `retro[]` entry:
 `{trigger: <unit id>, patch_applied_to: "job.agreements", adopted, retired}`.

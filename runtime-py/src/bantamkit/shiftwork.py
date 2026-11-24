@@ -113,6 +113,7 @@ import re
 import secrets
 import subprocess
 import time
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Any
 
@@ -182,12 +183,41 @@ LOCK_STALE_MS = 30_000
 LOCK_POLL_MS = 5
 
 
+#: J93-2 (#316 G5): the half of a sentence for a path no OS call can take as given. A NUL ends
+#: a C string and a lone surrogate has no UTF-8 spelling: this side raised (`ValueError`,
+#: `UnicodeEncodeError`) and the port substituted U+FFFD and used a DIFFERENT name. Both
+#: runtimes refuse such a text by name before any file or shell sees it (owner ruling
+#: 2026-11-24). `NO_FILE_NAME` in `shiftwork.ts`, byte for byte.
+NO_FILE_NAME = "holds a NUL or a lone surrogate, which no file name can hold"
+
+
+def _lone_surrogate(text: str) -> bool:
+    """A code point UTF-8 cannot encode. A JSON pair arrives joined into one astral code point,
+    so every surrogate left in a `str` is a lone one (`LONE_SURROGATE` in the port)."""
+    return any("\ud800" <= c <= "\udfff" for c in text)
+
+
+def _unnameable(text: str) -> bool:
+    """J93-2: a NUL, or a code point UTF-8 cannot encode (`unnameable` in the port)."""
+    return "\0" in text or _lone_surrogate(text)
+
+
+def _path_refusal(path: Path) -> dict[str, Any] | None:
+    """J93-2: the refusal for a checkpoint path no file can be named by, before any file call."""
+    if _unnameable(str(path)):
+        return _error(f"checkpoint unreadable: its path {NO_FILE_NAME}")
+    return None
+
+
 def _error(reason: str) -> dict[str, Any]:
     return {"result": "error", "reason": reason}
 
 
 def _read_valid(path: Path) -> tuple[dict | None, dict[str, Any] | None]:
     """Read and full-schema-validate. Returns (document, None) or (None, refusal)."""
+    unnamed = _path_refusal(path)
+    if unnamed is not None:
+        return None, unnamed
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
@@ -382,13 +412,13 @@ def _reviews_refusal(units: list[dict], declared: dict[str, list[str]]) -> str |
     Terminal units are checked too: a finished review that was never independent is still
     a fault in the record. The model is not compared — AS-2 checks it per role already.
     """
-    by_id = {unit["id"]: unit for unit in units}
+    by_id = {_id_key(unit): unit for unit in units}
     for unit in units:
         for reviewed in unit.get("reviews") or []:
             target = by_id.get(reviewed)
             if target is None:
                 return f"unit {unit['id']} reviews {reviewed}, which no unit declares"
-            if reviewed not in declared[unit["id"]]:
+            if reviewed not in declared[_id_key(unit)]:
                 return f"unit {unit['id']} reviews {reviewed} but does not depend on it"
             if target["role"] == unit["role"]:
                 return (
@@ -426,7 +456,7 @@ def _investigation_refusal(document: dict) -> str | None:
                 "or one with job.single_hypothesis_rationale"
             )
     units = document["plan"]["units"]
-    by_id = {unit["id"]: unit for unit in units}
+    by_id = {_id_key(unit): unit for unit in units}
     for unit in units:
         for tested in unit.get("tests") or []:
             if tested not in hypotheses:
@@ -703,6 +733,15 @@ def _submit_refusal(document: dict, unit: dict, status: str, history_entry: Any)
     return None
 
 
+def _id_key(unit: dict) -> Any:
+    """J93-2 (#316 G5): a unit's id as a dict key. A clock-out's follow-up can carry a list or an
+    object id into the graph before the core refuses it (`nodes[<i>].id must be a string`, the
+    port's answer); such an id keys by the unit itself, as the port's `Map` keys by the value,
+    and never equals a string id. Every other id keys as itself."""
+    uid = unit["id"]
+    return uid if isinstance(uid, Hashable) else ("unhashable", id(unit))
+
+
 def _batch_view(document: dict) -> dict[str, Any]:
     """The `depends_on` graph of an IN-MEMORY checkpoint document. THE module's only one.
 
@@ -738,7 +777,15 @@ def _batch_view(document: dict) -> dict[str, Any]:
     # Node adapter reaches the same mapping and MUST default it too: a default on one side
     # only is how two runtimes come to disagree about real data. Read ONCE per unit,
     # terminal units included, because the #263 review check reads them too.
-    declared = {unit["id"]: list(unit.get("depends_on") or []) for unit in units}
+    # J93-2 (#316 G5): a `depends_on` that is not a list is no dependency, as the port reads
+    # it (a clock-out's follow-up can carry one before the schema sees it): a string is never
+    # iterated as its characters. The schema check after the mutation refuses it by name.
+    declared = {
+        _id_key(unit): (
+            list(unit["depends_on"]) if isinstance(unit.get("depends_on"), list) else []
+        )
+        for unit in units
+    }
     # #263: review independence is a property of the graph, so it is read where the graph
     # is, before the core. `review` marks it for `clock_out`, which must refuse it by name;
     # every caller that returns a batch-view refusal rebuilds it as `{result, reason}`.
@@ -753,11 +800,16 @@ def _batch_view(document: dict) -> dict[str, Any]:
     if candidates is not None:
         return {**_error(candidates), "review": True}
     nodes = [
-        {"id": unit["id"], "depends_on": list(declared[unit["id"]]), "priority": 0}
+        {"id": unit["id"], "depends_on": list(declared[_id_key(unit)]), "priority": 0}
         # #257: `touches` is passed through only when the unit declares it, so a checkpoint
         # with no `touches` anywhere gets the core's answer with no `held` key — today's.
         # #265: a candidate writes in its own worktree, so its `touches` hold nothing.
-        | ({"touches": unit["touches"]} if "touches" in unit and "candidate" not in unit else {})
+        # J93-2: and only when it is a list, as the port passes it; the schema refuses the rest.
+        | (
+            {"touches": unit["touches"]}
+            if isinstance(unit.get("touches"), list) and "candidate" not in unit
+            else {}
+        )
         for unit in document["plan"]["units"]
         if unit["status"] not in TERMINAL_UNIT_STATUS
     ]
@@ -1072,6 +1124,9 @@ def clock_in(checkpoint: str, unit_id: str | None = None) -> dict[str, Any]:
         return refusal
     open_questions = document["handoff"]["open_questions"]
     if open_questions:
+        unrunnable = _probe_refusal(open_questions)
+        if unrunnable is not None:
+            return _error(unrunnable)
         # #225: only a decision, or a relay its probe did not answer, is the user's.
         pending = _pending_questions(Path(checkpoint), open_questions)
         if pending:
@@ -1172,6 +1227,23 @@ def _pending_questions(path: Path, questions: list[Any]) -> list[Any]:
         except OSError:
             pass
     return pending
+
+
+def _probe_refusal(questions: list[Any]) -> str | None:
+    """J93-2 (#316 G5): the sentence for a relay probe no shell can be started with, checked over
+    every question before any probe runs. A NUL made `subprocess.run` raise `ValueError` and the
+    port's `spawnSync` throw; a lone surrogate made this side raise `UnicodeEncodeError` and the
+    port run a command with U+FFFD in it. `probeRefusal` in the port."""
+    for question in questions:
+        if not (isinstance(question, dict) and question.get("kind") == "relay"):
+            continue
+        probe = question.get("probe")
+        if isinstance(probe, str) and _unnameable(probe):
+            return (
+                f"relay probe of open question {_question_text(question)} holds a NUL or a "
+                "lone surrogate, which no shell command can hold"
+            )
+    return None
 
 
 def _probe_passes(probe: str, root: Path) -> bool:
@@ -1518,13 +1590,24 @@ def _follow_ups_refusal(
     """
     known = {u["id"] for u in document["plan"]["units"]}
     for item in follow_ups:
-        if item.get("id") in known:
-            return f"follow-up {item.get('id')} is already a unit"
-        known.add(item.get("id"))
+        # J93-2 (#316 G5): only a string id is a unit id here, as in the port; any other kind
+        # (a list or an object raised `TypeError` out of `known.add`) goes on to the core,
+        # which refuses it by its node index.
+        fid = item.get("id")
+        if not isinstance(fid, str):
+            continue
+        if fid in known:
+            return f"follow-up {fid} is already a unit"
+        known.add(fid)
     root = _repo_root(path)
     for item in follow_ups:
         brief = item.get("brief_path")
-        if not isinstance(brief, str) or not _stdlib312.path_is_file(root / brief):
+        # J93-2: a path holding a NUL or a lone surrogate names no file, said before any OS call.
+        if (
+            not isinstance(brief, str)
+            or _unnameable(str(root / brief))
+            or not _stdlib312.path_is_file(root / brief)
+        ):
             return f"follow-up {item.get('id')} names brief {brief}, which is not a file"
     before = _batch_view(document)
     after = _batch_view(
@@ -1573,6 +1656,40 @@ def _reserved_refusal(unit_id: str, unit: dict, accounting: dict | None) -> str 
         f"unit {unit_id} in role {unit['role']} reported an accounting line "
         f"that sets the runtime's own keys: {', '.join(present)}"
     )
+
+
+def _arguments_refusal(handoff_patch: Any, follow_ups: Any, agreements: Any) -> str | None:
+    """J93-2 (#316 G5): the sentence for a clock-out argument of the wrong kind, or None.
+
+    Owner ruling 2026-11-24: this side raised out of `handoff.update`, `for item in
+    follow_ups` or `change.get`, and the port read the value as nothing and wrote; now both
+    refuse, write nothing, and say which. `None` is always the empty value; a string is never
+    read as its characters, nor an object as its keys. `argumentsRefusal` in the port, same
+    order and sentences.
+    """
+    if handoff_patch is not None and not isinstance(handoff_patch, dict):
+        return "handoff_patch must be an object"
+    if follow_ups is not None:
+        if not isinstance(follow_ups, list):
+            return "follow_ups must be a list"
+        for index, item in enumerate(follow_ups):
+            if not isinstance(item, dict):
+                return f"follow_ups[{index}] must be an object"
+    if agreements is not None:
+        if not isinstance(agreements, dict):
+            return "agreements must be an object"
+        # A retire item that is not a string keeps the sentence both sides always gave it
+        # (`no agreement reads 5`); an adopt item that is not one was written by this side
+        # and dropped by the port.
+        for key in ("adopt", "retire"):
+            value = agreements.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, list) or (
+                key == "adopt" and any(not isinstance(v, str) for v in value)
+            ):
+                return f"agreements.{key} must be a list of strings"
+    return None
 
 
 def clock_out(
@@ -1627,6 +1744,14 @@ def clock_out(
     commit failed is the detectable, tolerable leftover).
     """
     path = Path(checkpoint)
+    # J93-2 (#316 G5): a path no file can be named by, and an argument of the wrong kind, are
+    # refused before the lock: nothing is read, created or written.
+    unnamed = _path_refusal(path)
+    if unnamed is not None:
+        return unnamed
+    wrong_kind = _arguments_refusal(handoff_patch, follow_ups, agreements)
+    if wrong_kind is not None:
+        return _error(wrong_kind)
     real = _real_target(path)
     lock = Path(f"{real}.lock")
     held, refusal = _acquire_lock(lock)
@@ -2180,7 +2305,26 @@ def _draft_write(
 
     Every sentence and every `written` entry spells a path as the caller did (the
     checkpoint argument, each brief_path), never as `pathlib` would normalise it.
+
+    J93-2 (#316 G5): every name and every text is checked before the first file call, so a
+    refusal writes nothing. A NUL or a lone surrogate in a path, or a lone surrogate in a
+    brief's text, raised here (`ValueError`, `UnicodeEncodeError`) where the port answered
+    after a brief was written, or wrote U+FFFD.
     """
+    if _unnameable(checkpoint):
+        return _error(f"checkpoint {checkpoint} unwritable: its path {NO_FILE_NAME}") | {
+            "written": []
+        }
+    for brief in briefs:
+        if _unnameable(brief["path"]):
+            return _error(f"brief {brief['path']} unwritable: its path {NO_FILE_NAME}") | {
+                "written": []
+            }
+        if _lone_surrogate(brief["bytes"]):
+            return _error(
+                f"brief {brief['path']} unwritable: its text holds a lone surrogate, "
+                "which UTF-8 cannot encode"
+            ) | {"written": []}
     path = Path(checkpoint)
     real = _real_target(path)
     try:

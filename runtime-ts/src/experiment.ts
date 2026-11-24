@@ -52,8 +52,13 @@ export function rank(entries: readonly Entry[], direction: string): Entry[] {
  * What one unit's accounting lines record, `{tokens, wallclock_ms}`. Accounting lines only (no
  * `event` key); an `uncommitted` event annuls the unit's line just above it. A figure that is not
  * a non-negative number counts 0.
+ *
+ * J93-2 (#316 G5): summed EXACTLY, as Python sums `int(value)`: a figure is truncated to a
+ * `bigint` (an integer may arrive as one already, which `shiftwork.ts` hands over unrounded), so
+ * a ledger past 2**53 is not rounded. Only a non-finite figure, which no runtime writes and a
+ * hand edit can, keeps the number arithmetic it had.
  */
-export function spent(lines: readonly unknown[], unitId: string): Record<CandidateDimension, number> {
+export function spent(lines: readonly unknown[], unitId: string): Record<CandidateDimension, bigint | number> {
   const counted: Record<string, unknown>[] = [];
   for (const line of lines) {
     if (typeof line !== 'object' || line === null || Array.isArray(line)) continue;
@@ -65,10 +70,14 @@ export function spent(lines: readonly unknown[], unitId: string): Record<Candida
     }
     if (record.event === undefined || record.event === null) counted.push(record);
   }
-  const number = (value: unknown): number =>
-    typeof value === 'number' && value >= 0 ? Math.trunc(value) : typeof value === 'bigint' && value >= 0n ? Number(value) : 0;
-  return {
-    tokens: counted.reduce((sum, line) => sum + number(line.tokens), 0),
-    wallclock_ms: counted.reduce((sum, line) => sum + number(line.duration_ms), 0),
+  const figure = (value: unknown): bigint | number => {
+    if (typeof value === 'number' && value >= 0) return Number.isFinite(value) ? BigInt(Math.trunc(value)) : value;
+    return typeof value === 'bigint' && value >= 0n ? value : 0n;
   };
+  const total = (key: string): bigint | number =>
+    counted.reduce<bigint | number>((sum, line) => {
+      const f = figure(line[key]);
+      return typeof sum === 'bigint' && typeof f === 'bigint' ? sum + f : Number(sum) + Number(f);
+    }, 0n);
+  return { tokens: total('tokens'), wallclock_ms: total('duration_ms') };
 }

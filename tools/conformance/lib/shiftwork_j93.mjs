@@ -17,6 +17,9 @@
  *   - `unruled`: the sides differ, `why` says how, and nothing here fixes it. The suite pushes a
  *     `ruling: UNRULED DIVERGENCE` case (required to differ: it goes red the day the sides agree)
  *     and per-side literals (red the day either side moves). The orchestrator rules each one.
+ *     J93-2 settled all 46 J93-1 pinned: 45 are `agree` specs named `settled/...`, and one is
+ *   - `ruled`: as `unruled`, but the difference is a documented ruling (`docs/porting.md`); the
+ *     `ruling:` case carries the ruling's text instead of UNRULED's.
  *
  * The raised CLASS is compared after the port's `Py` prefix is dropped (`PyUnicodeDecodeError` is
  * `UnicodeDecodeError`), and the raised MESSAGE only for an `agree` spec: CPython's and V8's own
@@ -34,7 +37,7 @@ import { pathToFileURL } from 'node:url';
 /**
  * The literal answers, per spec: `{ name: [[step, brief], ...] }` for an `agree` spec (the sentence
  * or raise both sides gave, read off the reference at 9da1083a and checked by eye) and
- * `{ name: [[step, pythonBrief, nodeBrief], ...] }` for an `unruled` one. Steps whose answer is
+ * `{ name: [[step, pythonBrief, nodeBrief], ...] }` for an `unruled` or `ruled` one. Steps whose answer is
  * not a sentence, and sentences that carry an errno (its number differs by OS), are not pinned:
  * the differential compares them.
  */
@@ -134,7 +137,7 @@ const PL = () => ({ fn: 'plan' });
 // ============================================================================================ specs
 
 /**
- * `{ name, files, calls, target?, agree | unruled }`. Its pins are in `PINS` above; `brief()` below says
+ * `{ name, files, calls, target?, agree | unruled | ruled }`. Its pins are in `PINS` above; `brief()` below says
  * what a brief is.
  * `target` may contain `@DIR@`, replaced by the case's directory on both sides.
  */
@@ -416,101 +419,150 @@ for (const [label, target, files] of [
   add({ name: 'relay/answered-ones-leave-the-decision', files: ckpt(mixed), calls: [IN(), ST()], agree: true });
 }
 
-// ====================================================================================== divergences
+// ============================================================================ the settled divergences
 
 /**
- * Each of these is an input on which the hand-written Python and the TypeScript port answer
- * differently at 9da1083a. None is fixed here. `why` is what the orchestrator reads. Which of the
- * two behaviours is right is the orchestrator's call: G5 generates the Python from the TypeScript,
- * so the port's behaviour is what ships unless a ruling changes it.
+ * J93-1 pinned 46 inputs on which the hand-written Python and the TypeScript port answered
+ * differently, in 17 groups. J93-2 settled them by the owner's ruling of 2026-11-24, in BOTH
+ * runtimes, and each is now an `agree` spec with a literal per side (the name keeps the J93-1
+ * spec name after `settled/`):
+ *
+ *   1-4   a library caller's `handoff_patch`, `follow_ups`, `agreements` of the wrong kind, or a
+ *         follow-up item that is not an object: one refusal sentence on both sides, nothing
+ *         written (Python raised; Node read it as nothing and wrote).
+ *   5-9   reachable over MCP: a follow-up id that is a list or an object answers the core's
+ *         `nodes[<i>].id must be a string`, as a number id always did; a follow-up brief_path
+ *         holding NUL is `not a file`; a follow-up depends_on or touches that is a string is
+ *         refused by the schema, never iterated as characters; agreements whose adopt is not a
+ *         list of strings, or whose retire is not a list, are refused by name.
+ *   10    the 20,000-deep checkpoint stays different, as a documented ruling (docs/porting.md).
+ *   11-14, 16  a NUL or a lone surrogate in a checkpoint path, a relay probe, a drafted brief's
+ *         text or a drafted path: a refusal sentence, never an exception, never a U+FFFD name.
+ *   15    the ledger keeps `1.0`, `[1, 2.0]` and integers past 2**53 on Node, as Python reads them.
+ *   17    a relay probe that ignores SIGTERM is killed at PROBE_TIMEOUT_S (`J93_SLOW_SPECS`).
+ *
+ * Further `agree` specs below each group close an input the J93-1 list did not name but that the
+ * same fix decides (a falsy argument of the wrong kind, a U+FFFD-named file beside a
+ * lone-surrogate path, a ledger sum past 2**53), each red against the old side it changed.
  */
-const unruled = (name, why, spec) => add({ name: `unruled/${name}`, unruled: why, ...spec });
+/** The ruling that keeps group 10 different; the row is in docs/porting.md. */
+export const NESTED_RULING =
+  '#316 G5 (J93-2) a checkpoint nested past both parsers\' limits: Python raises RecursionError, Node RangeError (host- and version-dependent; docs/porting.md)';
+const settled = (name, spec) => add({ name: `settled/${name}`, agree: true, ...spec });
 const out1 = (over = {}) => OUT('N1', 'done', over);
 {
-  // D1 -- arguments of the wrong kind, below the MCP layer (both servers' argument model refuses these first)
-  for (const [k, v] of Object.entries({ true: true, one: 1, 'one-and-a-half': 1.5, 'a-string': 'x', 'a-list-of-a-number': [1], 'a-list-of-a-string': ['x'] })) {
-    unruled(`handoff-patch-${k}`, 'a handoff_patch that is not an object: Python raises out of `handoff.update(...)` before anything is written; Node reads it as {} and writes', {
-      files: ckpt(baseDoc()), calls: [out1({ handoff_patch: J(v) })],
-    });
+  // groups 1-4: arguments of the wrong kind, below the MCP layer (the servers' argument model refuses these first)
+  for (const [k, v] of Object.entries({ true: true, one: 1, 'one-and-a-half': 1.5, 'a-string': 'x', 'a-list-of-a-number': [1], 'a-list-of-a-string': ['x'], 'an-empty-list': [], zero: 0, 'an-empty-string': '', false: false })) {
+    settled(`handoff-patch-${k}`, { files: ckpt(baseDoc()), calls: [out1({ handoff_patch: J(v) }), ST()] });
   }
-  // D2 -- follow-ups of the wrong kind (the first five are below the MCP layer; the three items are refused there too)
-  for (const [k, v] of Object.entries({ true: true, one: 1, 'one-and-a-half': 1.5, 'a-string': 'x', 'an-object': { a: 1 } })) {
-    unruled(`follow-ups-${k}`, 'follow_ups that is not a list: Python raises (`for item in follow_ups`); Node reads it as no follow-ups and writes', {
-      files: ckpt(baseDoc()), calls: [out1({ follow_ups: J(v) })],
-    });
+  for (const [k, v] of Object.entries({ true: true, one: 1, 'one-and-a-half': 1.5, 'a-string': 'x', 'an-object': { a: 1 }, 'an-empty-object': {}, zero: 0, 'an-empty-string': '' })) {
+    settled(`follow-ups-${k}`, { files: ckpt(baseDoc()), calls: [out1({ follow_ups: J(v) }), ST()] });
   }
-  for (const [k, v] of Object.entries({ 'a-number-item': [1], 'a-string-item': ['x'], 'a-null-item': [null] })) {
-    unruled(`follow-ups-${k}`, 'a follow-up item that is not an object: Python raises AttributeError out of `item.get`; Node answers `follow-up None names brief None, which is not a file`', {
-      files: ckpt(baseDoc()), calls: [out1({ follow_ups: J(v) })],
-    });
+  for (const [k, v] of Object.entries({ 'a-number-item': [1], 'a-string-item': ['x'], 'a-null-item': [null], 'a-list-item': [[]] })) {
+    settled(`follow-ups-${k}`, { files: ckpt(baseDoc()), calls: [out1({ follow_ups: J(v) }), ST()] });
   }
+  // the item index is the first one that is not an object, after a good one
+  settled('follow-ups-a-second-item-not-an-object', {
+    files: { ...ckpt(baseDoc()), 'briefs/F1.md': b64('x\n') },
+    calls: [out1({ follow_ups: J([{ id: 'F1', title: 't', brief_path: 'briefs/F1.md', role: 'implementer' }, 'x']) }), ST()],
+  });
+  for (const [k, v] of Object.entries({ true: true, one: 1, 'one-and-a-half': 1.5, 'a-string': 'x', 'a-list-of-a-number': [1], 'a-list-of-a-string': ['x'], 'an-empty-list': [], zero: 0 })) {
+    settled(`agreements-${k}`, { files: ckpt(baseDoc()), calls: [out1({ agreements: J(v) }), ST()] });
+  }
+  // the null arm stays the empty value on every argument, on both sides
+  settled('arguments-null', { files: ckpt(baseDoc()), calls: [out1({ handoff_patch: J(null), follow_ups: J(null), agreements: J({ adopt: null, retire: null }) }), ST()] });
+
+  // groups 5-9: reachable over MCP
   const fb = { id: 'F1', title: 'f one', brief_path: 'briefs/F1.md', role: 'implementer' };
   const fuFiles = { ...ckpt(baseDoc()), 'briefs/F1.md': b64('x\n') };
-  unruled('follow-up-id-is-a-list', 'a follow-up id that is unhashable: Python raises TypeError out of `known.add`; Node answers the planner sentence `nodes[3].id must be a string`', {
-    files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, id: ['x'] }]) })],
+  settled('follow-up-id-is-a-list', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, id: ['x'] }]) }), ST()] });
+  settled('follow-up-id-is-an-object', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, id: { a: 1 } }]) }), ST()] });
+  // a non-string id is never a unit id: two equal numbers go on to the core too (Python said `is already a unit`)
+  settled('follow-up-id-a-number-twice', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, id: 5 }, { ...fb, id: 5 }]) }), ST()] });
+  settled('follow-up-id-missing-twice', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, id: undefined }, { ...fb, id: undefined }]) }), ST()] });
+  settled('follow-up-brief-path-with-a-nul', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, brief_path: 'briefs/F1.md\u0000' }]) }), ST()] });
+  // a U+FFFD-named brief beside the lone-surrogate one: Node tested the substituted name and found it
+  settled('follow-up-brief-path-with-a-lone-surrogate', {
+    files: { ...fuFiles, 'briefs/F\ufffd.md': b64('x\n') },
+    calls: [out1({ follow_ups: J([{ ...fb, brief_path: 'briefs/F\ud800.md' }]) }), ST()],
   });
-  unruled('follow-up-id-is-an-object', 'as above, an object id', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, id: { a: 1 } }]) })] });
-  unruled('follow-up-brief-path-with-a-nul', 'a follow-up brief_path holding NUL: Python answers `names brief ..., which is not a file`; Node raises PyOSError out of the file test', {
-    files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, brief_path: 'briefs/F1.md\u0000' }]) })],
-  });
-  unruled('follow-up-depends-on-is-a-string', 'a follow-up depends_on that is a string: Python iterates its characters and the planner answers `node F1 depends on N, which no node declares`; Node writes it and the schema answers `refused to write: ...is not of type array`', {
-    files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, depends_on: 'N1' }]) })],
-  });
-  unruled('follow-up-touches-is-a-string', 'a follow-up touches that is a string: Python answers the planner sentence `node F1 touches "a", which is not a plain relative path`; Node writes it and the schema answers `refused to write`', {
-    files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, touches: 'a' }]) })],
-  });
-  // D3 -- agreements of the wrong kind
-  for (const [k, v] of Object.entries({ true: true, one: 1, 'one-and-a-half': 1.5, 'a-string': 'x', 'a-list-of-a-number': [1], 'a-list-of-a-string': ['x'] })) {
-    unruled(`agreements-${k}`, 'agreements that is not an object: Python raises AttributeError out of `change.get`; Node reads it as no change and writes', {
-      files: ckpt(baseDoc()), calls: [out1({ agreements: J(v) })],
-    });
+  settled('follow-up-depends-on-is-a-string', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, depends_on: 'N1' }]) }), ST()] });
+  settled('follow-up-depends-on-is-an-object', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, depends_on: { N1: 1 } }]) }), ST()] });
+  settled('follow-up-touches-is-a-string', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, touches: 'a' }]) }), ST()] });
+  settled('follow-up-touches-is-an-object', { files: fuFiles, calls: [out1({ follow_ups: J([{ ...fb, touches: { a: 1 } }]) }), ST()] });
+  for (const [k, v] of Object.entries({
+    'adopt-a-number': { adopt: [5] }, 'adopt-a-string': { adopt: 'abc' }, 'adopt-an-object': { adopt: { z: 1 } }, 'adopt-a-list-item': { adopt: [['x']] },
+    'adopt-an-empty-string': { adopt: '' }, 'adopt-a-string-after-a-good-one': { adopt: ['ok', 5] },
+    'retire-a-string': { retire: 'a1' }, 'retire-an-object': { retire: { a1: 1 } }, 'retire-an-empty-string': { retire: '' },
+  })) {
+    settled(`agreements-${k}`, { files: ckpt(baseDoc()), calls: [out1({ agreements: J(v) }), ST()] });
   }
-  // D3b -- the members of an agreements change that are not strings, or not lists
-  for (const [k, v] of Object.entries({ 'adopt-a-number': { adopt: [5] }, 'adopt-a-string': { adopt: 'abc' }, 'adopt-an-object': { adopt: { z: 1 } }, 'retire-a-string': { retire: 'a1' }, 'retire-an-object': { retire: { a1: 1 } }, 'adopt-a-list-item': { adopt: [['x']] } })) {
-    unruled(`agreements-${k}`, 'agreements whose adopt or retire holds what is not a list of strings: Python iterates it as it stands (a string by character, an object by key) and adopts or retires what it finds, the schema then refusing a number; Node ignores a member that is not a list and drops a non-string item', {
-      files: ckpt(baseDoc()), calls: [out1({ agreements: J(v) })],
-    });
-  }
-  // D4 -- a checkpoint that nests JSON 20,000 deep
-  unruled('checkpoint-nested-20000-deep', 'a checkpoint that nests 20000 arrays: both raise, Python RecursionError out of the decoder and Node RangeError out of the stack; between about 2000 and 5000 levels (Python 3.12) Python answers `checkpoint invalid` where Node raises, and on Python 3.11 Python raises from about 990 levels where Node answers up to about 2000', {
-    files: { 'checkpoint.json': Buffer.from(`${'['.repeat(20000)}${']'.repeat(20000)}`).toString('base64') }, calls: [ST()],
+
+  // group 10: a checkpoint that nests 20,000 arrays -- RULED, not settled (docs/porting.md)
+  add({
+    name: 'ruled/checkpoint-nested-20000-deep',
+    ruled: NESTED_RULING,
+    files: { 'checkpoint.json': Buffer.from(`${'['.repeat(20000)}${']'.repeat(20000)}`).toString('base64') },
+    calls: [ST()],
   });
-  // D5 -- a path no filesystem call accepts
-  unruled('checkpoint-path-with-a-nul', 'a checkpoint path holding NUL: Python raises ValueError (embedded null byte); Node answers `checkpoint unreadable: [Errno 0] ERR_INVALID_ARG_VALUE...`', {
-    files: ckpt(baseDoc()), target: '@DIR@/checkpoint.json\u0000x', calls: [ST()],
-  });
-  unruled('checkpoint-path-with-a-lone-surrogate', 'a checkpoint path holding a lone surrogate: Python raises UnicodeEncodeError; Node encodes it as U+FFFD and answers `checkpoint unreadable: [Errno 2]`', {
-    files: ckpt(baseDoc()), target: '@DIR@/cp\ud800.json', calls: [ST()],
-  });
-  // D6 -- a relay probe the process cannot be started with
-  const relayDoc = (probe) => {
+
+  // group 11: a path no filesystem call accepts, on every tool that takes one
+  const every = [ST(), PL(), IN(), out1()];
+  settled('checkpoint-path-with-a-nul', { files: ckpt(baseDoc()), target: '@DIR@/checkpoint.json\u0000x', calls: every });
+  settled('checkpoint-path-with-a-lone-surrogate', { files: ckpt(baseDoc()), target: '@DIR@/cp\ud800.json', calls: every });
+  // a U+FFFD-named checkpoint beside it: Node read, briefed and wrote the substituted name
+  settled('checkpoint-path-with-a-lone-surrogate-beside-its-substitute', { files: { 'cp\ufffd.json': b64(raw(baseDoc())) }, target: '@DIR@/cp\ud800.json', calls: every });
+  settled('checkpoint-path-with-a-lone-low-surrogate', { files: ckpt(baseDoc()), target: '@DIR@/cp\udc00.json', calls: [ST(), out1()] });
+
+  // group 13: a relay probe the process cannot be started with
+  const relayDoc = (...questions) => {
     const d = baseDoc();
-    d.handoff.open_questions = [{ q: 'q', kind: 'relay', probe }];
+    d.handoff.open_questions = questions;
     return d;
   };
-  unruled('relay-probe-with-a-nul', 'a relay probe holding NUL: both raise, Python ValueError and Node TypeError, instead of leaving the question pending', {
-    files: ckpt(relayDoc('true\u0000false')), calls: [IN()],
-  });
-  unruled('relay-probe-with-a-lone-surrogate', 'a relay probe holding a lone surrogate: Python raises UnicodeEncodeError; Node starts the shell with U+FFFD in the command and answers by its exit status', {
-    files: ckpt(relayDoc('test "\ud800" = "x"')), calls: [IN()],
-  });
-  unruled('relay-probe-with-an-ignored-lone-surrogate', 'as above, in a comment of a probe that exits 0: Python raises, Node resolves the question and briefs', {
-    files: ckpt(relayDoc('true # \ud800')), calls: [IN()],
-  });
-  // D7 -- a ledger line the port reads through JavaScript numbers
+  const rq = (probe, q = 'q') => ({ q, kind: 'relay', probe });
+  settled('relay-probe-with-a-nul', { files: ckpt(relayDoc(rq('true\u0000false'))), calls: [IN(), ST()] });
+  settled('relay-probe-with-a-lone-surrogate', { files: ckpt(relayDoc(rq('test "\ud800" = "x"'))), calls: [IN(), ST()] });
+  settled('relay-probe-with-an-ignored-lone-surrogate', { files: ckpt(relayDoc(rq('true # \ud800'))), calls: [IN(), ST()] });
+  // checked over every question before any probe runs: the first probe would touch a file and log `resolved`
+  settled('relay-probe-unrunnable-after-a-runnable-one', { files: ckpt(relayDoc(rq('touch ran', 'first'), rq('true\u0000', 'second'))), calls: [IN(), ST()] });
+  // a lone surrogate in the QUESTION is text, not a command: the probe runs and answers it
+  settled('relay-question-text-with-a-lone-surrogate', { files: ckpt(relayDoc(rq('true', 'q\ud800'))), calls: [IN()] });
+
+  // group 15: a ledger line read as `json.loads` reads it
   const exp = experiment();
-  unruled('ledger-frozen-base-sha-is-a-float', 'a `frozen` ledger line whose base_sha is the float 1.0: Python spells it `1.0` in the drift sentence; Node reads the ledger through `toJs` and spells it `1`', {
-    files: { ...ckpt(exp), 'checkpoint.json.log.jsonl': b64('{"event":"frozen","ts":"x","base_sha":1.0,"harness":"h"}\n') }, calls: [IN('K1')],
+  const logged = (name, log, calls = [IN('K1')]) => settled(name, { files: { ...ckpt(exp), 'checkpoint.json.log.jsonl': b64(log) }, calls });
+  logged('ledger-frozen-base-sha-is-a-float', '{"event":"frozen","ts":"x","base_sha":1.0,"harness":"h"}\n');
+  logged('ledger-frozen-base-sha-is-past-2-53', '{"event":"frozen","ts":"x","base_sha":123456789012345678901234567890,"harness":"h"}\n');
+  logged('ledger-frozen-base-sha-is-a-list-holding-a-float', '{"event":"frozen","ts":"x","base_sha":[1,2.0],"harness":"h"}\n');
+  logged('ledger-frozen-base-sha-is-an-object-holding-a-float', '{"event":"frozen","ts":"x","base_sha":{"a":1.0,"b":"c"},"harness":"h"}\n');
+  logged('ledger-frozen-base-sha-is-2-53-plus-one', '{"event":"frozen","ts":"x","base_sha":9007199254740993,"harness":"h"}\n');
+  logged('ledger-frozen-base-sha-is-true', '{"event":"frozen","ts":"x","base_sha":true,"harness":"h"}\n');
+  logged('ledger-frozen-harness-is-a-float-exponent', `{"event":"frozen","ts":"x","base_sha":"${SHA}","harness":1e400}\n`);
+  logged('ledger-candidate-spent-is-past-2-53', '{"unit":"K1","tokens":99999999999999999999}\n');
+  logged('ledger-candidate-spent-sums-past-2-53', '{"unit":"K1","tokens":9007199254740993}\n{"unit":"K1","tokens":0}\n', [IN('K1'), PL()]);
+  logged('ledger-candidate-spent-float-past-2-53', '{"unit":"K1","tokens":1e20}\n');
+  // the job budget's route keeps the generated jobbudget's numbers (J87-1F/J87-1G) on both sides
+  settled('ledger-job-budget-past-2-53', {
+    files: { ...ckpt(budgeted()), 'checkpoint.json.log.jsonl': b64('{"unit":"N1","tokens":99999999999999999999,"duration_ms":1.0}\n{"unit":"N2","tokens":9007199254740993}\n') },
+    calls: [PL(), IN('N1')],
   });
-  unruled('ledger-frozen-base-sha-is-past-2-53', 'a `frozen` line whose base_sha is 123456789012345678901234567890: Python spells it exactly; Node spells it 1.2345678901234568e+29', {
-    files: { ...ckpt(exp), 'checkpoint.json.log.jsonl': b64('{"event":"frozen","ts":"x","base_sha":123456789012345678901234567890,"harness":"h"}\n') }, calls: [IN('K1')],
-  });
-  unruled('ledger-frozen-base-sha-is-a-list-holding-a-float', 'a `frozen` line whose base_sha is [1, 2.0]: Python spells the list `[1, 2.0]`; Node spells it `[1, 2]`', {
-    files: { ...ckpt(exp), 'checkpoint.json.log.jsonl': b64('{"event":"frozen","ts":"x","base_sha":[1,2.0],"harness":"h"}\n') }, calls: [IN('K1')],
-  });
-  unruled('ledger-candidate-spent-is-past-2-53', 'a candidate whose ledger tokens are 99999999999999999999: Python names that figure in the budget sentence; Node names 100000000000000000000', {
-    files: { ...ckpt(exp), 'checkpoint.json.log.jsonl': b64('{"unit":"K1","tokens":99999999999999999999}\n') }, calls: [IN('K1')],
-  });
+}
+
+/**
+ * Group 17, out of the default suite: one relay probe that ignores SIGTERM and would, once past
+ * `PROBE_TIMEOUT_S`, exit 0 and leave a file. Killed at the timeout (Python always; Node since
+ * J93-2's `killSignal: 'SIGKILL'`), the question stays pending and nothing is left; Node before
+ * sent SIGTERM, the shell ran on, exited 0 at 33 s, resolved the question and briefed. Each side
+ * takes about 30 s, so it runs only with `BANTAMKIT_CONFORMANCE_SLOW=1`:
+ *
+ *     BANTAMKIT_CONFORMANCE_SLOW=1 node tools/conformance/run.mjs --suite shiftwork
+ */
+export const J93_SLOW_SPECS = [];
+{
+  const d = baseDoc();
+  d.handoff.open_questions = [{ q: 'past the timeout', kind: 'relay', probe: `trap '' TERM; sleep ${PROBE_TIMEOUT_S + 3}; touch late; exit 0` }];
+  J93_SLOW_SPECS.push({ name: 'settled/relay-probe-ignores-sigterm', agree: true, files: ckpt(d), calls: [IN(), ST()] });
 }
 
 /** `draft` specs: the owning suite is `shiftwork-draft`, which calls `j93Run` with these. */
@@ -549,13 +601,27 @@ const draftSpecs = [];
   dspec('write/name-300-long', at({ checkpoint: `@DIR@/${'c'.repeat(300)}.json` }), [], { agree: true });
   dspec('write/ticket-id-astral', at({ tickets: [T('\ud83d\ude00')] }), [], { agree: true });
   dspec('write/stale-lock-is-taken-over', at(), [WRITE('job.json.lock', '1\n'), AGED('job.json.lock', 100)], { agree: true });
-  // the divergences
-  const du = (name, why, args) => draftSpecs.push({ name: `unruled/${name}`, unruled: why, files: {}, calls: [{ fn: 'draft', args, now: NOW }, ST()] });
-  du('write-title-with-a-lone-surrogate', 'a ticket title holding a lone surrogate, with write true: Python raises UnicodeEncodeError out of `brief["bytes"].encode`; Node writes the brief with U+FFFD and the checkpoint', at({}, { title: 'a\ud800b' }));
-  du('write-brief-with-a-lone-surrogate', 'as above, in the brief text', at({}, { brief: 'a\ud800b' }));
-  du('write-checkpoint-path-with-a-nul', 'a draft checkpoint path holding NUL, with write true: Python raises ValueError out of `os.path.lexists`; Node answers `checkpoint ... unwritable` and has already written the brief', at({ checkpoint: '@DIR@/job\u0000.json' }));
-  du('write-briefs-dir-with-a-nul', 'a briefs_dir holding NUL: Python raises ValueError out of `mkdir`; Node answers `brief ... unwritable`', at({ briefs_dir: '@DIR@/b\u0000' }));
-  du('write-checkpoint-path-with-a-lone-surrogate', 'a checkpoint path holding a lone surrogate: Python raises UnicodeEncodeError; Node writes a file named with U+FFFD', at({ checkpoint: '@DIR@/job\ud800.json' }));
+  // groups 14 and 16, settled by J93-2: a NUL or a lone surrogate in a drafted path, or a lone
+  // surrogate in a brief's text, is refused before anything is written (the name keeps J93-1's)
+  const ds = (name, args, pre = []) => dspec(`settled/${name}`, args, pre, { agree: true });
+  ds('write-title-with-a-lone-surrogate', at({}, { title: 'a\ud800b' }));
+  ds('write-brief-with-a-lone-surrogate', at({}, { brief: 'a\ud800b' }));
+  ds('write-data-shape-with-a-lone-low-surrogate', at({}, { data_shape: 'a\udc00b' }));
+  ds('write-checkpoint-path-with-a-nul', at({ checkpoint: '@DIR@/job\u0000.json' }));
+  ds('write-briefs-dir-with-a-nul', at({ briefs_dir: '@DIR@/b\u0000' }));
+  ds('write-checkpoint-path-with-a-lone-surrogate', at({ checkpoint: '@DIR@/job\ud800.json' }));
+  ds('write-briefs-dir-with-a-lone-surrogate', at({ briefs_dir: '@DIR@/b\ud800' }));
+  // the ticket id names the brief file, so it is a path too
+  ds('write-ticket-id-with-a-nul', at({ tickets: [T('a\u0000')] }));
+  ds('write-ticket-id-with-a-lone-surrogate', at({ tickets: [T('a\ud800')] }));
+  // a second ticket's brief: the first is NOT written before the refusal
+  ds('write-second-brief-with-a-lone-surrogate', at({ tickets: [T('a'), T('b', { brief: 'x\ud800' })] }));
+  // the checkpoint's U+FFFD twin exists: Node answered `already exists` about a file it was not asked about
+  ds('write-checkpoint-path-with-a-lone-surrogate-beside-its-substitute', at({ checkpoint: '@DIR@/job\ud800.json' }), [WRITE('job\ufffd.json', '{}')]);
+  // a NUL in a brief's TEXT is writable bytes, and stays written on both sides
+  ds('write-title-with-a-nul', at({}, { title: 'a\u0000b' }));
+  // write false touches nothing, so it composes as before
+  ds('no-write-checkpoint-path-with-a-nul', dr({ checkpoint: 'job\u0000.json' }));
 }
 
 export const J93_SPECS = specs;
@@ -716,7 +782,7 @@ export function j93Cases(list, run, prefix) {
         // instead of making it vanish; an unpinned step has one only while it differs.
         const pinned = (PINS[spec.name] ?? []).some(([step]) => step === s);
         if (!pinned && JSON.stringify(a) === JSON.stringify(b)) continue;
-        cases.push({ name: `${prefix}/ruling: ${spec.name}/${s}:${spec.calls[s]?.fn ?? '?'}`, kind: 'json', expected: a, actual: b, ruling: UNRULED + spec.unruled });
+        cases.push({ name: `${prefix}/ruling: ${spec.name}/${s}:${spec.calls[s]?.fn ?? '?'}`, kind: 'json', expected: a, actual: b, ruling: spec.ruled ?? UNRULED + spec.unruled });
       }
       for (const [s, wantPy, wantNd] of PINS[spec.name] ?? []) {
         cases.push({ name: `${prefix}/pin/${spec.name}/${s}`, kind: 'json', expected: { python: wantPy, node: wantNd }, actual: { python: py[s] ? brief(py[s], dir, { raisedClassOnly: true }) : '(missing)', node: nd[s] ? brief(nd[s], dir, { raisedClassOnly: true }) : '(missing)' } });

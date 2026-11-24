@@ -227,6 +227,23 @@ function errorResult(reason: string): PyValue {
   ]);
 }
 
+/**
+ * J93-2 (#316 G5): the half of a sentence for a path no OS call can take as given. A NUL ends a
+ * C string, and a lone surrogate has no UTF-8 spelling: Python refuses to encode it, and Node
+ * would substitute U+FFFD and open, write or run a DIFFERENT name. Both runtimes refuse such a
+ * text by name before any file or shell sees it (owner ruling 2026-11-24).
+ */
+export const NO_FILE_NAME = 'holds a NUL or a lone surrogate, which no file name can hold';
+/** A lone surrogate: a high one not followed by a low one, or a low one not preceded by a high one. */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+/** `_unnameable` in `shiftwork.py`: a NUL, or a code point UTF-8 cannot encode. */
+const unnameable = (value: string): boolean => value.includes('\0') || LONE_SURROGATE.test(value);
+
+/** J93-2: the refusal for a checkpoint path no file can be named by, before any file call. */
+function pathRefusal(path: string): PyValue | null {
+  return unnameable(path) ? errorResult(`checkpoint unreadable: its path ${NO_FILE_NAME}`) : null;
+}
+
 interface ReadResult {
   document: PyDict | null;
   refusal: PyValue | null;
@@ -244,6 +261,8 @@ interface ReadResult {
  * disagreement between the two parses would show up here rather than at write time.
  */
 function readValid(path: string): ReadResult {
+  const unnamed = pathRefusal(path);
+  if (unnamed !== null) return { document: null, refusal: unnamed };
   let raw: string;
   try {
     raw = pyReadText(path);
@@ -699,28 +718,30 @@ export const FROZEN_EVENT = 'frozen';
 /** #265: the experiment keys a checkpoint may not change once a brief or clock-out read them. */
 export const FROZEN_KEYS = ['base_sha', 'harness'] as const;
 
-/** `f"{value}"` of a value read back off the ledger. */
-const ledgerText = (value: unknown): string =>
-  value === undefined || value === null ? 'None' : typeof value === 'string' ? value : pyFormat(fromJs(value));
+/** `f"{value}"` of a value read back off the ledger, `None` for a missing key. */
+const ledgerText = (value: PyValue | undefined): string => (value === undefined ? 'None' : pyFormat(value));
 
 /**
  * #265/D1: `[line, refusal]` — the first `frozen` ledger line, and the sentence when the
- * checkpoint no longer says what it froze. `_frozen` in `shiftwork.py`.
+ * checkpoint no longer says what it froze. `_frozen` in `shiftwork.py`. J93-2: the line is read
+ * as `json.loads` left it, so `1.0`, `[1, 2.0]` and an integer past 2**53 are spelled as Python
+ * spells them.
  */
-function frozen(log: string, doc: PyDict): [Record<string, unknown> | null, string | null] {
+function frozen(log: string, doc: PyDict): [PyDict | null, string | null] {
   const declared = subDict(doc, 'job').v.get('experiment');
   if (!isExperiment(doc) || declared === undefined) return [null, null];
   for (const line of ledger(log)) {
-    if (typeof line !== 'object' || line === null || Array.isArray(line)) continue;
-    const record = line as Record<string, unknown>;
-    if (record.event !== FROZEN_EVENT) continue;
+    if (line.t !== 'dict') continue;
+    const event = line.v.get('event');
+    if (event === undefined || event.t !== 'str' || event.v !== FROZEN_EVENT) continue;
     for (const key of FROZEN_KEYS) {
       const now = text(field(declared as PyDict, key));
-      if (record[key] !== now) {
-        return [record, `job.experiment.${key} is frozen at ${ledgerText(record[key])}; the checkpoint says ${now}`];
+      const was = line.v.get(key);
+      if (was === undefined || was.t !== 'str' || was.v !== now) {
+        return [line, `job.experiment.${key} is frozen at ${ledgerText(was)}; the checkpoint says ${now}`];
       }
     }
-    return [record, null];
+    return [line, null];
   }
   return [null, null];
 }
@@ -756,10 +777,12 @@ function candidateGate(log: string, doc: PyDict, unit: PyDict): string | null {
     return `experiment allows ${pyFormat(cap)} candidates in flight; ${holders.join(', ')} hold them`;
   }
   const limit = declared.v.get('candidate_budget');
-  const used = spentOf(ledger(log), id);
+  const used = spentOf(ledger(log).map(exactLine), id);
   for (const dim of CANDIDATE_DIMENSIONS) {
     const cap_ = limit !== undefined && limit.t === 'dict' ? limit.v.get(dim) : undefined;
-    if (cap_ !== undefined && used[dim] >= Number((cap_ as { v: bigint | number }).v)) {
+    // J93-2: `used >= limit` as Python compares an int with an int or a float, by value; a
+    // `bigint` against a `bigint` or a `number` compares by value in JavaScript too.
+    if (cap_ !== undefined && used[dim] >= (cap_ as { v: bigint | number }).v) {
       return `candidate ${id} budget ${dim} spent: ${used[dim]} of ${pyFormat(cap_)}; drop it or raise job.experiment.candidate_budget`;
     }
   }
@@ -895,8 +918,18 @@ function touchesOf(unit: PyDict): string[] {
  * reimplemented. The first path in `unit`'s own `touches` order wins, then the first holder in
  * `plan.units` order, exactly as `shiftwork.py`'s `_contention`.
  */
-/** The ledger's lines, parsed, in order; a missing file is `[]` and a bad line is skipped. */
-function ledger(log: string): unknown[] {
+/**
+ * The ledger's lines, parsed, in order; a missing file is `[]` and a bad line is skipped.
+ *
+ * J93-2 (#316 G5): the lines stay `PyValue`s, as `json.loads` leaves them. Read through `toJs`
+ * they lost what `_ledger` keeps: a float `1.0` came back `1`, `[1, 2.0]` came back `[1, 2]` and
+ * an integer past 2**53 came back rounded, so the frozen-experiment sentence and a candidate's
+ * spent tokens were spelled differently on Node. Each reader converts at its own edge: the
+ * frozen check reads the values as they are, a candidate's spend reads integers exactly
+ * (`exactLine`), and the job budget, whose arithmetic is the generated `jobbudget` on both
+ * sides (J87-1F/J87-1G), keeps reading JavaScript numbers (`budgetView`).
+ */
+function ledger(log: string): PyValue[] {
   let content: string;
   try {
     content = pyReadText(log);
@@ -904,15 +937,30 @@ function ledger(log: string): unknown[] {
     if (!(e instanceof PyOSError)) throw e;
     return [];
   }
-  const lines: unknown[] = [];
+  const lines: PyValue[] = [];
   for (const line of content.split(SPLITLINES)) {
     try {
-      lines.push(toJs(parseJson(line)));
+      lines.push(parseJson(line));
     } catch (e) {
       if (!(e instanceof PyJSONDecodeError)) throw e;
     }
   }
   return lines;
+}
+
+/**
+ * J93-2: a ledger line as the plain object `experiment.spent` reads, its integers kept EXACT as
+ * `bigint` (an `int` is unbounded in `json.loads`), its other values as `toJs` gives them. Only
+ * the top level is read there, so only the top level is converted; a line that is not an object
+ * stays what `toJs` makes it, which `spent` skips.
+ */
+function exactLine(line: PyValue): unknown {
+  if (line.t !== 'dict') return toJs(line);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of line.v) {
+    Object.defineProperty(out, k, { value: v.t === 'int' ? v.v : toJs(v), writable: true, enumerable: true, configurable: true });
+  }
+  return out;
 }
 
 // #324: the fixed prose of the two clock_in hints. Byte-identical in `shiftwork.py` (UPPER_SNAKE).
@@ -958,7 +1006,9 @@ type LedgerLine = Record<string, unknown>;
  */
 export function clockOutLines(log: string): LedgerLine[] {
   const lines: LedgerLine[] = [];
-  for (const record of ledger(log)) {
+  // J93-2: the hints read unit ids, thread ids and `path` words off these lines, never a number,
+  // so they keep the JavaScript values they always read.
+  for (const record of ledger(log).map(toJs)) {
     if (record === null || typeof record !== 'object' || Array.isArray(record)) continue;
     const rec = record as LedgerLine;
     const event = rec.event;
@@ -1102,7 +1152,7 @@ function budgetView(log: string, doc: PyDict, exclude: string | null = null): Bu
   const inFlight = subList(subDict(doc, 'plan'), 'units')
     .v.map((u) => text(field(u as PyDict, 'id')))
     .filter((id) => id !== exclude && briefed(log, id)).length;
-  return budgetOf(ledger(log), limit, inFlight);
+  return budgetOf(ledger(log).map(toJs), limit, inFlight);
 }
 
 /**
@@ -1181,6 +1231,8 @@ export function clockIn(checkpoint: string, unitId: string | null = null, option
   const handoff = subDict(doc, 'handoff');
   const openQuestions = subList(handoff, 'open_questions');
   if (openQuestions.v.length > 0) {
+    const unrunnable = probeRefusal(openQuestions.v);
+    if (unrunnable !== null) return errorResult(unrunnable);
     // #225: only a decision, or a relay its probe did not answer, is the user's.
     const pending = pendingQuestions(pyJoin(checkpoint), openQuestions.v, options.now);
     if (pending.length > 0) {
@@ -1311,9 +1363,31 @@ function pendingQuestions(path: string, questions: PyValue[], now: number | unde
   return pending;
 }
 
-/** #225: run one relay probe; true only on exit 0 within the timeout. */
+/**
+ * J93-2 (#316 G5): the sentence for a relay probe no shell can be started with, checked over
+ * every question before any probe runs. A NUL made `spawnSync` throw and `subprocess.run` raise;
+ * a lone surrogate made Python raise and Node run a command with U+FFFD in it.
+ */
+function probeRefusal(questions: readonly PyValue[]): string | null {
+  for (const question of questions) {
+    if (!isRelay(question)) continue;
+    const probe = question.v.get('probe');
+    if (probe !== undefined && probe.t === 'str' && unnameable(probe.v)) {
+      return `relay probe of open question ${questionText(question)} holds a NUL or a lone surrogate, which no shell command can hold`;
+    }
+  }
+  return null;
+}
+
+/**
+ * #225: run one relay probe; true only on exit 0 within the timeout.
+ *
+ * J93-2 (#316 G5): past the timeout the shell is KILLED, as `subprocess.run` kills it
+ * (`Popen.kill`, SIGKILL on POSIX). With spawnSync's default SIGTERM a probe that traps or
+ * ignores TERM ran on to its own end, so its runtime, not `PROBE_TIMEOUT_S`, bounded clock_in.
+ */
 function probePasses(probe: string, root: string): boolean {
-  const done = spawnSync(probe, { shell: true, cwd: root, stdio: 'ignore', timeout: PROBE_TIMEOUT_S * 1000 });
+  const done = spawnSync(probe, { shell: true, cwd: root, stdio: 'ignore', timeout: PROBE_TIMEOUT_S * 1000, killSignal: 'SIGKILL' });
   return done.error === undefined && done.status === 0;
 }
 
@@ -1636,6 +1710,42 @@ function agreementsChange(doc: PyDict, change: Map<string, PyValue>): string | [
   return [listed, adopted, retired];
 }
 
+/**
+ * J93-2 (#316 G5): the sentence for a clock-out argument of the wrong kind, or null. Owner ruling
+ * 2026-11-24: Python raised out of `handoff.update`, `for item in follow_ups` or `change.get`, and
+ * Node read the value as nothing and wrote; now both refuse, write nothing, and say which. Absent
+ * and null are always the empty value. `_arguments_refusal` in `shiftwork.py`, same order.
+ */
+function argumentsRefusal(handoffPatch: unknown, followUps: unknown, agreements: unknown): string | null {
+  const given = (value: unknown): PyValue | null => {
+    if (value === null || value === undefined) return null;
+    const lifted = asPyValue(value);
+    return lifted.t === 'null' ? null : lifted;
+  };
+  const patch = given(handoffPatch);
+  if (patch !== null && patch.t !== 'dict') return 'handoff_patch must be an object';
+  const items = given(followUps);
+  if (items !== null) {
+    if (items.t !== 'list') return 'follow_ups must be a list';
+    for (const [index, item] of items.v.entries()) {
+      if (item.t !== 'dict') return `follow_ups[${index}] must be an object`;
+    }
+  }
+  const change = given(agreements);
+  if (change !== null) {
+    if (change.t !== 'dict') return 'agreements must be an object';
+    // A string is never read as its characters, nor an object as its keys. A retire item that
+    // is not a string keeps the sentence both sides always gave it (`no agreement reads 5`); an
+    // adopt item that is not one was written by this side and dropped by the other.
+    for (const key of ['adopt', 'retire']) {
+      const value = change.v.get(key);
+      if (value === undefined || value.t === 'null') continue;
+      if (value.t !== 'list' || (key === 'adopt' && value.v.some((v) => v.t !== 'str'))) return `agreements.${key} must be a list of strings`;
+    }
+  }
+  return null;
+}
+
 /** #260: `follow_ups` as a list of dicts; anything else (absent, null) is no follow-ups. */
 function followUpItems(value: unknown): Map<string, PyValue>[] {
   if (value === null || value === undefined) return [];
@@ -1699,7 +1809,9 @@ function followUpsRefusal(path: string, doc: PyDict, unit: PyDict, items: Map<st
   for (const item of items) {
     const brief = item.get('brief_path');
     const target = brief !== undefined && brief.t === 'str' ? (isAbsolute(brief.v) ? brief.v : join(root, brief.v)) : null;
-    if (target === null || !pyIsFile(target)) {
+    // J93-2: a path holding a NUL or a lone surrogate names no file (`Path.is_file` answers False
+    // for both); never test a U+FFFD-substituted name in its place, nor let the OS call throw.
+    if (target === null || unnameable(target) || !pyIsFile(target)) {
       return `follow-up ${shown(item.get('id'))} names brief ${shown(brief)}, which is not a file`;
     }
   }
@@ -1777,6 +1889,12 @@ export function clockOut(
   options: ClockOptions = {},
 ): PyValue {
   const path = pyJoin(checkpoint);
+  // J93-2 (#316 G5): a path no file can be named by, and an argument of the wrong kind, are
+  // refused before the lock: nothing is read, created or written.
+  const unnamed = pathRefusal(path);
+  if (unnamed !== null) return unnamed;
+  const wrongKind = argumentsRefusal(handoffPatch, options.followUps, options.agreements);
+  if (wrongKind !== null) return errorResult(wrongKind);
   const real = realTarget(path);
   const lock = `${real}.lock`;
   const { held, refusal: locked } = acquireLock(lock, options.lockWaitMs ?? LOCK_WAIT_MS);
@@ -2374,6 +2492,17 @@ function draftWrite(
   briefs: readonly { unit: string; path: string; bytes: string }[],
   answer: Map<string, PyValue>,
 ): PyValue {
+  // J93-2 (#316 G5): every name and every text is checked before the first file call, so a
+  // refusal writes nothing. A NUL or a lone surrogate in a path made Python raise and Node
+  // answer after a brief was already written (or write a U+FFFD name); a lone surrogate in a
+  // brief's text made Python raise and Node write U+FFFD in its place.
+  if (unnameable(checkpoint)) return draftError(`checkpoint ${checkpoint} unwritable: its path ${NO_FILE_NAME}`, []);
+  for (const brief of briefs) {
+    if (unnameable(brief.path)) return draftError(`brief ${brief.path} unwritable: its path ${NO_FILE_NAME}`, []);
+    if (LONE_SURROGATE.test(brief.bytes)) {
+      return draftError(`brief ${brief.path} unwritable: its text holds a lone surrogate, which UTF-8 cannot encode`, []);
+    }
+  }
   const real = realTarget(checkpoint);
   try {
     pyMkdirParents(pyParent(real));

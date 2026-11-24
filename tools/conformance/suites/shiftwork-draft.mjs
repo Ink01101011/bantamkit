@@ -248,7 +248,8 @@ export async function run(ctx) {
 
   // J93-1 (#316 G5 prep): the request refusals the fixed order never sent, every write-side failure
   // arm, odd ticket fields, and the draft inputs on which the hand-written Python and the port
-  // answer differently (pinned UNRULED DIVERGENCE, not fixed). See `lib/shiftwork_j93.mjs`.
+  // answer differently (pinned UNRULED DIVERGENCE by J93-1, settled in both runtimes by J93-2 as
+  // `settled/...` agreeing specs). See `lib/shiftwork_j93.mjs`.
   if (process.platform === 'win32') {
     notes.push('J93-1: the j93 draft specs are withheld on win32.');
   } else {
@@ -256,7 +257,7 @@ export async function run(ctx) {
     const ran93 = await j93Run(ctx, J93_DRAFT_SPECS, REF_J93, 'draft');
     const cases93 = j93Cases(J93_DRAFT_SPECS, ran93, 'j93-draft');
     cases.push(...cases93);
-    notes.push(`J93-1: ${J93_DRAFT_SPECS.filter((x) => x.agree).length} agreeing and ${J93_DRAFT_SPECS.filter((x) => x.unruled).length} UNRULED DIVERGENCE draft specs (${cases93.length} cases).`);
+    notes.push(`J93-1/J93-2: ${J93_DRAFT_SPECS.filter((x) => x.agree).length} agreeing and ${J93_DRAFT_SPECS.filter((x) => x.unruled).length} UNRULED DIVERGENCE draft specs (${cases93.length} cases).`);
   }
 
   notes.push(`${REFUSALS.length} refusal sentences, each compared and pinned per side`);

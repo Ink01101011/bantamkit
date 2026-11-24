@@ -2077,16 +2077,28 @@ export async function run(ctx) {
   // ids and notes, the investigation / experiment / budget arms with a malformed input, the relay
   // probe's shell, each `agree`d and pinned per side; and every input on which the hand-written
   // Python and the port answer differently, pinned `UNRULED DIVERGENCE` and not fixed.
+  // J93-2 settled those in both runtimes (`settled/...`, agreeing), one stays a documented
+  // ruling (`ruled/...`), and the relay probe past PROBE_TIMEOUT_S runs only with
+  // BANTAMKIT_CONFORMANCE_SLOW=1 (about 30 s a side).
   if (process.platform === 'win32') {
     notes.push('J93-1: the j93 specs (symlinks, a POSIX shell, mode-free setup) are withheld on win32.');
   } else {
-    const { J93_SPECS, j93Run, j93Cases } = await import('../lib/shiftwork_j93.mjs');
+    const { J93_SPECS, J93_SLOW_SPECS, j93Run, j93Cases } = await import('../lib/shiftwork_j93.mjs');
     const ran93 = await j93Run(ctx, J93_SPECS, REF, 'main');
     const cases93 = j93Cases(J93_SPECS, ran93, 'j93');
     cases.push(...cases93);
     const agreed = J93_SPECS.filter((x) => x.agree).length;
-    const ruled = J93_SPECS.filter((x) => x.unruled).length;
-    notes.push(`J93-1: ${agreed} agreeing specs and ${ruled} UNRULED DIVERGENCE specs (${cases93.length} cases) over the paths no session reaches; the j93 op records what each call raises.`);
+    const ruled = J93_SPECS.filter((x) => x.ruled).length;
+    const unruled = J93_SPECS.filter((x) => x.unruled).length;
+    notes.push(`J93-1/J93-2: ${agreed} agreeing specs, ${ruled} ruled and ${unruled} UNRULED DIVERGENCE specs (${cases93.length} cases) over the paths no session reaches; the j93 op records what each call raises.`);
+    if (process.env.BANTAMKIT_CONFORMANCE_SLOW === '1') {
+      const slow = await j93Run(ctx, J93_SLOW_SPECS, REF, 'slow');
+      const slowCases = j93Cases(J93_SLOW_SPECS, slow, 'j93-slow');
+      cases.push(...slowCases);
+      notes.push(`J93-2: ${J93_SLOW_SPECS.length} slow spec (a relay probe that ignores SIGTERM, past PROBE_TIMEOUT_S) ran: ${slowCases.length} cases.`);
+    } else {
+      notes.push(`J93-2: ${J93_SLOW_SPECS.length} slow spec (a relay probe that ignores SIGTERM) withheld; run with BANTAMKIT_CONFORMANCE_SLOW=1.`);
+    }
   }
 
   // ------------------------------------- AS-2: the refusal BIT and the sentence, per side
