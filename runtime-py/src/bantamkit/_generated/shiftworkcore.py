@@ -198,7 +198,7 @@ def attempts_of(unit):
 
 def timestamp(now):
     ms = _js_mul(_js_floor(now), 1000)
-    def pad(n, w=_JS_UNDEFINED):
+    def pad(n, w=_JS_UNDEFINED, *_js_extra):
         if w is _JS_UNDEFINED:
             w = 2
         return _js_m_padStart(_js_str(n), w, "0")
@@ -210,7 +210,7 @@ _timestamp__typed = timestamp
 
 def _reviews_refusal(units, declared_deps):
     by_id = _JsMap([[text(_field__typed(unit, "id")), unit] for unit in units])
-    def listed(unit, key):
+    def listed(unit, key, *_js_extra):
         value = _js_m_get(_js_get(unit, "v"), key)
         return _js_m_map(_js_get(value, "v"), lambda _js_a0=_JS_UNDEFINED, *_: text(_js_a0)) if value is not _JS_UNDEFINED and _js_get(value, "t") == "list" else []
     for unit in units:
@@ -272,7 +272,7 @@ def run_output_refusal(unit, status, history_entry):
         return None
     produced = _js_m_get(as_patch(history_entry), "produced")
     items = _js_get(produced, "v") if produced is not _JS_UNDEFINED and _js_get(produced, "t") == "list" else []
-    def _js_fn1(p=_JS_UNDEFINED, *_):
+    def _js_fn1(p=_JS_UNDEFINED, *_js_extra):
         if _js_get(p, "t") != "dict":
             return False
         kind = _js_m_get(_js_get(p, "v"), "kind")
@@ -298,24 +298,24 @@ def conclusion_refusal(doc, unit, status, conclusion):
     name = py_format(supported)
     if _js_get(supported, "t") != "str" or not _js_m_includes(_hypothesis_ids(doc), _js_get(supported, "v")):
         return "conclusion supports " + _js_str(name) + ", which no hypothesis declares"
-    def done(other):
+    def done(other, *_js_extra):
         return (status if _js_strict_eq(other, unit) else text(_field__typed(other, "status"))) == "done"
     units = [u for u in _js_array("map", _js_get(_sub_list__typed(_sub_dict__typed(doc, "plan"), "units"), "v"))]
-    def id_of(u):
+    def id_of(u, *_js_extra):
         return text(_field__typed(u, "id"))
     runs = _JsSet([id_of(u) for u in [u for u in units if _js_truthy(_js_and(_js_m_includes(strings(_js_m_get(_js_get(u, "v"), "tests")), _js_get(supported, "v")), lambda: done(u)))]])
     if _js_strict_eq(_js_size(runs), 0):
         return "conclusion supports " + _js_str(name) + ", but no run testing it is done"
-    def replay_of(u):
+    def replay_of(u, *_js_extra):
         value = _js_m_get(_js_get(u, "v"), "replay_of")
         return _js_get(value, "v") if value is not _JS_UNDEFINED and _js_get(value, "t") == "str" else None
-    def _js_fn3(u=_JS_UNDEFINED, *_):
+    def _js_fn3(u=_JS_UNDEFINED, *_js_extra):
         of = replay_of(u)
         return _js_and(of is not None and _js_m_has(runs, of), lambda: done(u))
     replays = _JsSet([id_of(u) for u in _js_m_filter(units, _js_fn3)])
     if _js_strict_eq(_js_size(replays), 0):
         return "conclusion supports " + _js_str(name) + ", but no run testing it has a done replay"
-    def reviewed(u):
+    def reviewed(u, *_js_extra):
         return any(_js_m_has(runs, r) or _js_m_has(replays, r) for r in strings(_js_m_get(_js_get(u, "v"), "reviews")))
     if not any(_js_truthy(_js_and(done(u), lambda: reviewed(u))) for u in units):
         return "conclusion supports " + _js_str(name) + ", but no review of its runs is done"
@@ -531,7 +531,7 @@ def submit_refusal(doc, unit, status, history_entry):
 
 def batch_view(doc):
     units = [unit for unit in _js_array("map", _js_get(_sub_list__typed(_sub_dict__typed(doc, "plan"), "units"), "v"))]
-    def terminal(unit):
+    def terminal(unit, *_js_extra):
         return _js_m_has(TERMINAL_UNIT_STATUS, text(_js_m_get(_js_get(unit, "v"), "status")))
     satisfied = _JsSet()
     for unit in units:
@@ -671,7 +671,7 @@ def _review_hint__typed(doc, unit, lines):
     reviews = _js_m_map(_js_get(rv, "v"), lambda _js_a0=_JS_UNDEFINED, *_: text(_js_a0)) if rv is not _JS_UNDEFINED and _js_get(rv, "t") == "list" else []
     if len(reviews) == 0:
         return _NULL
-    def at(id_):
+    def at(id_, *_js_extra):
         return _js_m_flatMap(lines, lambda l, i, *_: [i] if _js_strict_eq(_js_coalesce_value(_js_get(l, "unit"), None), id_) else [])
     mine = at(text(_field__typed(unit, "id")))
     if _js_strict_eq(_js_len(mine), 0):
@@ -686,7 +686,7 @@ def _review_hint__typed(doc, unit, lines):
             break
         resumes = _js_num(resumes + 1)
         k = _js_num(k - 1)
-    def _js_fn7(member_id=_JS_UNDEFINED, *_):
+    def _js_fn7(member_id=_JS_UNDEFINED, *_js_extra):
         member = find_unit(doc, member_id)
         idx = at(member_id)
         changed = not any(_js_lt(i, last) for i in _js_array("some", idx)) or any(_js_gt(i, last) for i in _js_array("some", idx))
@@ -713,7 +713,7 @@ def _review_hint(doc, unit, lines):
     reviews = _js_m_map(_js_get(rv, "v"), lambda _js_a0=_JS_UNDEFINED, *_: text(_js_a0)) if rv is not _JS_UNDEFINED and _js_get(rv, "t") == "list" else []
     if len(reviews) == 0:
         return _NULL
-    def at(id_):
+    def at(id_, *_js_extra):
         return _js_m_flatMap(lines, lambda l, i, *_: [i] if _js_strict_eq(_js_coalesce_value(_js_get(l, "unit"), None), id_) else [])
     mine = at(text(_field__typed(unit, "id")))
     if _js_strict_eq(_js_len(mine), 0):
@@ -728,7 +728,7 @@ def _review_hint(doc, unit, lines):
             break
         resumes = _js_num(resumes + 1)
         k = _js_num(k - 1)
-    def _js_fn8(member_id=_JS_UNDEFINED, *_):
+    def _js_fn8(member_id=_JS_UNDEFINED, *_js_extra):
         member = find_unit(doc, member_id)
         idx = at(member_id)
         changed = not any(_js_lt(i, last) for i in _js_array("some", idx)) or any(_js_gt(i, last) for i in _js_array("some", idx))
@@ -1032,9 +1032,9 @@ def _ticket_refusal(tickets):
 
 
 def _brief_text(ticket):
-    def lf(key):
+    def lf(key, *_js_extra):
         return _js_list_join(_js_m_split(text(field(ticket, key)), "\r\n"), "\n")
-    def strip(value):
+    def strip(value, *_js_extra):
         return _js_dispatch(value, "replace", _js_m_replace, _JS_RE_1, "")
     return "# " + _js_str(text(_field__typed(ticket, "id"))) + " — " + _js_str(lf("title")) + "\n\n" + _js_str(strip(lf("brief"))) + "\n\n" + ("## Data shape\n\n" + _js_str(strip(lf("data_shape"))) + "\n\n") + ("## Verify\n\n`" + _js_str(lf("verify")) + "`\n")
 
@@ -1049,7 +1049,7 @@ def draft_plan(args, schema):
         return _refused(_error_result__typed(refusal))
     job = _js_get(args, "job")
     tickets = [t for t in _js_array("map", _js_get(_js_get(args, "tickets"), "v"))]
-    def _js_fn13(t=_JS_UNDEFINED, *_):
+    def _js_fn13(t=_JS_UNDEFINED, *_js_extra):
         node = {"id": text(_field__typed(t, "id")), "depends_on": to_js(_js_coalesce(_js_m_get(_js_get(t, "v"), "depends_on"), lambda: {"t": "null"})), "priority": to_js(_js_coalesce(_js_m_get(_js_get(t, "v"), "priority"), lambda: {"t": "null"}))}
         if _js_m_has(_js_get(t, "v"), "touches"):
             _js_put(node, "touches", to_js(_field__typed(t, "touches")))
