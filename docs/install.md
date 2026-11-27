@@ -81,6 +81,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/memory/component.ts runtime-ts/src/storage/lock.ts runtime-ts/src/storage/hotindex.ts \
   runtime-ts/src/storage/coldindex.ts runtime-ts/src/storage/retention.ts \
   runtime-ts/src/storage/tiers.ts runtime-ts/src/storage/index.ts \
+  runtime-ts/src/shiftworkcore.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py

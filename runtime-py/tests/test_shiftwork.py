@@ -1819,57 +1819,49 @@ def depends_on_owners(source):
 
 
 def test_the_module_walks_depends_on_in_exactly_one_place():
-    """The claim in the name, measured where it lives: the SOURCE of `bantamkit.
-    shiftwork`. The answer-level test above cannot fail on a second loop that happens to
-    agree — and "two loops that agree today are the next divergence" is the whole reason
-    job60 merged them — so this one reads the module and counts.
+    """The claim in the name, measured where it lives. The answer-level test above cannot fail
+    on a second loop that happens to agree — and "two loops that agree today are the next
+    divergence" is the whole reason job60 merged them — so this one reads the modules and counts.
 
-    Two counts, because one walk over `depends_on` is only half of it: the graph logic
-    itself is Layer 1's, so the module must also enter the planner exactly once. The
-    import form is pinned too — `from bantamkit.workplan import plan` would put a second
-    door in the wall that `workplan.plan` is counted through.
+    J93-3 (#316 G5): the walk is the generated pure half's (`_generated/shiftworkcore.py`,
+    compiled from `runtime-ts/src/shiftworkcore.ts`, whose exact counts the Node twin of this test
+    pins in the TypeScript). So the hand-written module names `depends_on` in no executed code
+    and never enters the planner (no `workplan` import, no `workplan.plan` call), and in the
+    generated one the field is executed only by `batch_view` (the one read), `follow_up_unit`
+    (the WRITER, #260: the key on a new unit) and `draft_plan` (tickets, #226), and the planner
+    (`workplan_plan`, the adapter onto the generated planner) is entered from `batch_view` and
+    `draft_plan` only.
     """
     source = Path(ops.__file__).read_text(encoding="utf-8")
-    # #260 (job76): `_follow_up_unit` is the one other owner, and it is a WRITER — it puts
-    # the key on a new unit (the parent's id by default) and never reads the graph. Its
-    # count is pinned too, so a second walk hidden there would still move this test.
-    owners = depends_on_owners(source)
-    assert set(owners) == {"_batch_view", "_follow_up_unit", "draft"}
-    # three: whether the ITEM gives one, the item's value, and the new unit's key — the
-    # follow-up's own input, never another unit's edges
-    assert owners["_follow_up_unit"] == 3
-    # #226: `draft` reads TICKETS, before any checkpoint exists, and hands them to the
-    # planner with priorities a checkpoint cannot carry. Four: the node's key and value, the
-    # new unit's key and value. It never walks the edges itself.
-    assert owners["draft"] == 4
-
+    assert depends_on_owners(source) == {}
     tree = ast.parse(source)
+    assert [
+        n
+        for n in ast.walk(tree)
+        if (isinstance(n, ast.ImportFrom) and n.module in ("bantamkit.workplan", "bantamkit"))
+        and any(alias.name == "workplan" or n.module == "bantamkit.workplan" for alias in n.names)
+    ] == []
+    assert [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "workplan"] == []
+
+    generated = Path(ops.__file__).parent / "_generated" / "shiftworkcore.py"
+    core = generated.read_text(encoding="utf-8")
+    assert set(depends_on_owners(core)) == {"batch_view", "follow_up_unit", "draft_plan"}
 
     def planner_calls(node):
         return [
             n
             for n in ast.walk(node)
             if isinstance(n, ast.Call)
-            and isinstance(n.func, ast.Attribute)
-            and n.func.attr == "plan"
-            and isinstance(n.func.value, ast.Name)
-            and n.func.value.id == "workplan"
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "workplan_plan"
         ]
 
-    # Two doors, each counted: `_batch_view` over a checkpoint, `draft` over tickets (#226).
-    assert len(planner_calls(tree)) == 2
-    assert {getattr(top, "name", "<module>") for top in tree.body if planner_calls(top)} == {
-        "_batch_view",
-        "draft",
+    core_tree = ast.parse(core)
+    assert len(planner_calls(core_tree)) == 2
+    assert {getattr(top, "name", "<module>") for top in core_tree.body if planner_calls(top)} == {
+        "batch_view",
+        "draft_plan",
     }
-    assert [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "bantamkit.workplan"
-    ] == []
-
-
-# --- MCP flavor: status -----------------------------------------------------
 
 
 def test_status_summarizes_without_mutating(tmp_path, example):
@@ -3187,3 +3179,36 @@ def test_324_accounting_path_written_verbatim(tmp_path, example):
     r = _attempt(path, {"tokens": 1, "duration_ms": 1, "path": "patch"})
     assert r["result"] == "ok", r
     assert read_log(path)[-1]["path"] == "patch"
+
+
+def test_timestamp_is_the_generated_one_where_gmtime_agrees():
+    """J93-3 (#316 G5): `_timestamp` is the generated `timestamp` (runtime-ts/src/shiftworkcore.ts,
+    `new Date(ms).getUTC*` through `_js_date_utc`) over the years 1 to 9999, and there it is
+    `time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))`, the reference's call, on every value
+    asked: the range's two ends, each side of every edge (a day, a leap day, a century, 1970),
+    fractions floored, and 200,000 seeded instants. Outside the range the reference's call
+    answers, unchanged (Node's `timestamp` prints `0NaN-...` past 8.64e12 s; no clock gets there).
+    """
+    import random
+    import time as real_time
+
+    from bantamkit._generated import shiftworkcore
+
+    def reference(now):
+        return real_time.strftime("%Y-%m-%dT%H:%M:%SZ", real_time.gmtime(now))
+
+    rng = random.Random(20261127)
+    values = [ops._TIMESTAMP_MIN, ops._TIMESTAMP_END - 1, ops._TIMESTAMP_END - 0.5, 0, -1, -0.5,
+              0.999, 951782399, 951782400, 951868799.75, 946684799, 946684800, 4102444800,
+              -2208988800, -2208988801, 1755930000.999]
+    values += [rng.randint(ops._TIMESTAMP_MIN, ops._TIMESTAMP_END - 1) for _ in range(150_000)]
+    values += [rng.uniform(-3e9, 5e9) for _ in range(50_000)]
+    for value in values:
+        assert ops._timestamp(value) == reference(value) == shiftworkcore.timestamp(value), value
+    # Outside the range the reference's own call, as before.
+    assert ops._timestamp(ops._TIMESTAMP_END) == reference(ops._TIMESTAMP_END)
+    assert ops._timestamp(ops._TIMESTAMP_MIN - 1) == reference(ops._TIMESTAMP_MIN - 1)
+    assert ops._timestamp(8.64e12 + 1) == reference(8.64e12 + 1)
+    assert shiftworkcore.timestamp(8.64e12 + 1) == "0NaN-NaN-NaNTNaN:NaN:NaNZ"
+    with pytest.raises(ValueError):
+        ops._timestamp(float("nan"))

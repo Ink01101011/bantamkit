@@ -136,6 +136,9 @@ def _adapters(request) -> dict:
         ],
         "parse_json": [adapters.parse_json('{"a": [1, 1.5, "s", true, null, {}]}')],
         "file_links": [adapters.file_links(str(fact), [])],
+        "experiment_rank": [
+            adapters.experiment_rank([{"id": "a", "score": "1", "sha": "0" * 40}], "minimize")
+        ],
         "component._context_in": [
             component._context_in(
                 types.SimpleNamespace(weights={}, strong_window=["p"], graph=None)

@@ -1184,6 +1184,25 @@ def _js_m_map(receiver, callback):
     return [callback(item, index, items) for index, item in enumerate(items)]
 
 
+def _js_m_flatMap(receiver, callback):
+    """`.flatMap(cb)` (J93-3): `cb(item, index, a)` for each index below the length read at the
+    start that is still present, as `.forEach` visits them; a result that is an array (IsArray: a
+    `list`) has its elements appended, one level deep, and any other result is appended as it is."""
+    items = _js_array("flatMap", receiver)
+    out = []
+    length = len(items)
+    index = 0
+    while index < length:
+        if index < len(items):
+            value = callback(items[index], index, items)
+            if type(value) is list:
+                out.extend(value)
+            else:
+                out.append(value)
+        index += 1
+    return out
+
+
 def _js_m_push(receiver, *items):
     if type(receiver) is list:
         # J86-5: `_js_array` passes a list unchanged.
@@ -1497,9 +1516,23 @@ def _js_string_receiver(method, receiver):
 
 def _js_m_indexOf(receiver, search, position=_JS_UNDEFINED):
     """`s.indexOf(search, position)` in UTF-16 code units (strings only). J89-2: also
-    `buf.indexOf(byte, offset)` on a Buffer, `byte` a number."""
+    `buf.indexOf(byte, offset)` on a Buffer, `byte` a number. J93-3: also `a.indexOf(x, from)` on
+    an array: the first index at or after `from` (ToIntegerOrInfinity; negative from the end,
+    clamped at 0; +Infinity finds nothing) whose element is `===` to `x` (so NaN is never found
+    and `1` is not `true`), else -1."""
     if isinstance(receiver, _JS_BYTES):
         return _js_buffer_index_of(receiver, search, position)
+    if isinstance(receiver, list):
+        length = len(receiver)
+        start = _js_to_integer(position)
+        if start == _js_math.inf:
+            return -1
+        if start < 0:
+            start = max(length + start, 0)
+        for index in range(int(start), length):
+            if _js_strict_eq(receiver[index], search):
+                return index
+        return -1
     units = _js_code_units(_js_string_receiver("indexOf", receiver))
     needle = _js_code_units(_js_str(search))
     start = min(max(_js_to_integer(position), 0), len(units))
@@ -3129,6 +3162,41 @@ def _js_date_to_iso(value):
     else:
         spelled = ("-" if year < 0 else "+") + f"{abs(year):06d}"
     return f"{spelled}-{month:02d}-{day:02d}T{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}Z"
+
+
+def _js_date_utc(value, part):
+    """`new Date(value).getUTC<part>()` (J93-3) for a number (a boolean or `null` read through
+    ToNumber, `undefined` as NaN; a string, which `Date.parse` would read, is outside the subset),
+    `part` one of `FullYear`, `Month` (0-based), `Date`, `Hours`, `Minutes`, `Seconds`. TimeClip
+    as `_js_date_to_iso`'s: a value that is not finite or past 8.64e15 in magnitude is an invalid
+    Date, whose every getter answers NaN (no RangeError: only `toISOString` throws); else the time
+    truncated toward zero and split on UTC days by floor division, so a time before 1970 counts
+    back from midnight, and the day is the proleptic Gregorian date `_js_civil` gives."""
+    if isinstance(value, bool) or value is None:
+        value = 1 if value is True else 0  # ToNumber(true) is 1; false and null are 0
+    elif value is _JS_UNDEFINED:
+        return _JS_NAN  # ToNumber(undefined) is NaN
+    elif not isinstance(value, (int, float)):
+        raise TypeError("ts2py: new Date() of anything but a number is outside the subset")
+    if isinstance(value, float) and (value != value or value in (_js_math.inf, -_js_math.inf)):
+        return _JS_NAN
+    if abs(value) > 8.64e15:
+        return _JS_NAN
+    ms = int(value)  # toward zero, as ToIntegerOrInfinity; -0 is +0, as TimeClip makes it
+    days, rest = divmod(ms, 86_400_000)
+    if part == "FullYear":
+        return _js_civil(days)[0]
+    if part == "Month":
+        return _js_civil(days)[1] - 1
+    if part == "Date":
+        return _js_civil(days)[2]
+    if part == "Hours":
+        return rest // 3_600_000
+    if part == "Minutes":
+        return rest // 60_000 % 60
+    if part == "Seconds":
+        return rest // 1000 % 60
+    raise TypeError("ts2py: Date.prototype.getUTC" + str(part) + " is outside the subset")
 
 
 def _js_object_assign(target, *sources):

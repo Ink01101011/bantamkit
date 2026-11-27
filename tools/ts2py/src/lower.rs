@@ -425,6 +425,8 @@ const METHODS: &[(&str, usize, usize, Option<usize>, Ret)] = &[
     ("delete", 1, 1, None, Ret::Bool),
     // J90-3 (#316 G4: storage/retention): `Buffer.prototype.equals`.
     ("equals", 1, 1, None, Ret::Bool),
+    // J93-3 (#316 G5: shiftworkcore): `Array.prototype.flatMap`, depth 1.
+    ("flatMap", 1, 1, Some(0), Ret::List),
 ];
 
 /// J86-R finding 3: every method a builtin prototype the subset can reach carries (String, Array,
@@ -6186,6 +6188,27 @@ impl<'s> Lowerer<'s> {
                         return Py::atom("None");
                     };
                     return returned(Ret::Str, format!("_js_date_to_iso({})", args[0]));
+                }
+                // J93-3 (#316 G5): `new Date(ms).getUTC<Field>()` for the six calendar and clock
+                // fields: `_js_date_utc(ms, "<Field>")`, the field of TimeClip(ms) or NaN.
+                if let Some(part) = method.strip_prefix("getUTC")
+                    && matches!(
+                        part,
+                        "FullYear" | "Month" | "Date" | "Hours" | "Minutes" | "Seconds"
+                    )
+                    && c.arguments.is_empty()
+                    && let Expression::NewExpression(n) = strip(&m.object)
+                    && matches!(strip(&n.callee), Expression::Identifier(d) if d.name == "Date")
+                    && !self.is_local("Date")
+                    && n.arguments.len() == 1
+                {
+                    let Some(args) = self.args(&n.arguments, None, false) else {
+                        return Py::atom("None");
+                    };
+                    return returned(
+                        Ret::Num,
+                        format!("_js_date_utc({}, {})", args[0], py_str(part)),
+                    );
                 }
                 // J90-P2: `createHash('sha256' | 'sha1').update(x, 'utf8').digest('hex')` (the
                 // node:crypto adapter): `hash_hex(alg, x)`, the three calls' checks and bytes at

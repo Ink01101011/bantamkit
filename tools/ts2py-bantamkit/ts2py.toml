@@ -1075,3 +1075,69 @@ py_name = "process_cwd"
 kind = "function"
 why = "Node global: the working directory, `os.getcwd()` (the reference's `current_cwd`); a deleted one is CPython's FileNotFoundError where Node throws ENOENT, each an fs error a compiled `catch` sees. Python is the reference for the spelling of a name that is not UTF-8 (surrogateescape, the G2 path policy), as the rest of the path adapters."
 
+
+# J93-3 (#316 G5: shiftworkcore, the pure half of shiftwork). Every import of shiftworkcore.ts
+# that is not compiled. The tag boundary itself (`fromJs` / `toJs` / `reprValue`) is the
+# `parseJson` row's (J89-5a) model, lifted and lowered as the TypeScript does.
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "fromJs"
+py_name = "from_js"
+kind = "function"
+why = "Python is the reference: `fromJs` lifts a JS value into the tagged `PyValue` as `json.loads(JSON.stringify(v))` would type it in Python (pyjson.ts is the port of CPython's json module): null and undefined None, a number that is a safe integer and not -0 an int (a BigInt), any other number a float, a BigInt an int, an array a list, a Map or a plain object a dict keyed by `String(key)` (the object in `Object.entries` order). The adapter is that lift over the value as generated code holds it (an int past 2**53 is the double `_js_num` rounds it to, as a JS number is); anything else is the TypeError the TypeScript throws. `tests/j93_3.rs` holds it to Node over 50,000 random values."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "toJs"
+py_name = "to_js"
+kind = "function"
+why = "Python is the reference: `toJs` lowers a tagged `PyValue` to plain JS, an int as `Number()` of it (rounded past 2**53, an infinity past the double range), a dict as a plain object with an own data property per key in the dict's order (`__proto__` a data key, J87-1F). The adapter builds that value as generated code holds a JS one (`_js_num` of the int, a dict in the Map's order); `tests/j93_3.rs` holds it to Node over 50,000 random values."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "reprValue"
+py_name = "repr_value"
+kind = "function"
+why = "Python is the reference: `reprValue` is CPython's `repr()` of the value the tag holds (its doc comment: `None`, `True`, an int's digits, `pyFloatRepr`, `pyReprString`, `[a, b]`, `{'k': v}` in the dict's order). The adapter is `repr()` of the untagged value (`_untagged`, the `dumpJson` row's), which every refusal sentence of the hand-written `shiftwork.py` interpolated with `f\"{value}\"` / `!r`; `tests/j93_3.rs` holds it to Node over 50,000 random values."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyTruthy"
+py_name = "pysem_truthy"
+kind = "function"
+why = "Python is the reference: pysem.ts's `pyTruthy` is CPython's `bool()` of a decoded JSON value (its doc comment), `undefined` (a key `dict.get` answers None for) false. The adapter is `bool()` of the value the tag holds: None false, an int non-zero, a float non-zero or NaN, a string, list or dict non-empty. (factfile.ts's `pyTruthy`, over plain values, is a different function with its own row.)"
+
+[[adapter]]
+module = "runtime-ts/src/contract.ts"
+name = "schemaError"
+py_name = "schema_error"
+kind = "function"
+why = "Python is the reference: contract.ts's `schemaError` is the port of `bantamkit.contract.schema_error` (its doc comment: `extract_json`, `jsonschema.validate`, `best_match`, the pointed `where: detail` sentence), so the adapter is that function, the schema handed over untagged when it is a `PyValue`. The hand-written `shiftwork.py` validated the accounting line and the draft with exactly this call (`--suite shiftwork`, `--suite shiftwork-draft`)."
+
+[[adapter]]
+module = "runtime-ts/src/workplan.ts"
+name = "plan"
+py_name = "workplan_plan"
+kind = "function"
+why = "Generated: workplan.ts is compiled to `_generated/workplan.py` (#314), in a ts2py call of its own (its method `index` clashes with a member name in the G1-G4 call), so the adapter is that generated `plan`, and both runtimes run one TypeScript planner. The hand-written `shiftwork.py` called it through `bantamkit.workplan.plan`, the same function."
+
+[[adapter]]
+module = "runtime-ts/src/experiment.ts"
+name = "fullSha"
+py_name = "full_sha"
+kind = "function"
+why = "Python is the reference: experiment.ts is written independently of `bantamkit.experiment` and held to it by `--suite shiftwork` (experimentation, #265); the adapter is `experiment.full_sha`, which the hand-written `shiftwork.py` called (`undefined` read as None, not a string)."
+
+[[adapter]]
+module = "runtime-ts/src/experiment.ts"
+name = "scoreValue"
+py_name = "score_value"
+kind = "function"
+why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (above); the adapter is `experiment.score_value` (a float, None for a ref that is not a JSON number), which the hand-written `shiftwork.py` called."
+
+[[adapter]]
+module = "runtime-ts/src/experiment.ts"
+name = "rank"
+py_name = "experiment_rank"
+kind = "function"
+why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (above); the adapter is `experiment.rank` over the `{id, score, sha}` entries (a new list in pick order), which the hand-written `shiftwork.py` called."

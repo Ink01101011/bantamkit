@@ -26,8 +26,11 @@ from ._ts2py_runtime import (
     _js_lifted,
     _js_m_toLowerCase,
     _js_num,
+    _js_object_entries,
     _js_py_round_float9,
+    _js_str,
     _js_truthy,
+    _js_typeof,
     _JsBigInt,
     _JsError,
     _JsMap,
@@ -2455,3 +2458,137 @@ def has_bantamkit_hooks(path, *_):
 
 def process_cwd(*_):
     return _os.getcwd()
+
+
+
+_SAFE_INTEGER = 2**53 - 1
+
+
+def _from_js(value):
+    kind = type(value)
+    if value is None or value is _JS_UNDEFINED:
+        return {"t": "null"}
+    if kind is bool:
+        return {"t": "bool", "v": value}
+    if kind is _JsBigInt:
+        return {"t": "int", "v": value}
+    if kind is int or kind is float:
+        number = _js_num(value)
+        if type(number) is int:
+            if -_SAFE_INTEGER <= number <= _SAFE_INTEGER:
+                return {"t": "int", "v": _JsBigInt(number)}
+            return {"t": "float", "v": float(number)}
+        if (
+            number == number
+            and number not in (_math.inf, -_math.inf)
+            and number.is_integer()
+            and -_SAFE_INTEGER <= number <= _SAFE_INTEGER
+            and not (number == 0 and _math.copysign(1.0, number) < 0)
+        ):
+            return {"t": "int", "v": _JsBigInt(int(number))}
+        return {"t": "float", "v": number}
+    if kind is str:
+        return {"t": "str", "v": value}
+    if kind is list:
+        return {"t": "list", "v": [_from_js(item) for item in value]}
+    if isinstance(value, _JsMap):
+        held = _JsMap()
+        for key, item in value:
+            held.set(_js_str(key), _from_js(item))
+        return {"t": "dict", "v": held}
+    if kind is dict or isinstance(value, _JsObject):
+        held = _JsMap()
+        for key, item in _js_object_entries(value):
+            held.set(key, _from_js(item))
+        return {"t": "dict", "v": held}
+    raise _JsTypeError(f"cannot lift {_js_typeof(value)} into a PyValue")
+
+
+def from_js(value=_JS_UNDEFINED, *_):
+    return _from_js(value)
+
+
+def _to_js(value):
+    tag = value["t"]
+    if tag == "null":
+        return None
+    if tag in ("bool", "float", "str"):
+        return value["v"]
+    if tag == "int":
+        return _js_num(value["v"].value)
+    if tag == "list":
+        return [_to_js(item) for item in value["v"]]
+    if tag == "dict":
+        out = {}
+        for key, item in value["v"]:
+            out[key] = _to_js(item)
+        return out
+    raise TypeError("ts2py: toJs of anything but a PyValue is outside the subset")
+
+
+def to_js(value, *_):
+    if not (isinstance(value, dict) and "t" in value):
+        raise TypeError("ts2py: toJs of anything but a PyValue is outside the subset")
+    return _to_js(value)
+
+
+def repr_value(value, *_):
+    if not (isinstance(value, dict) and "t" in value):
+        raise TypeError("ts2py: reprValue of anything but a PyValue is outside the subset")
+    return repr(_untagged(value))
+
+
+def pysem_truthy(value=_JS_UNDEFINED, *_):
+    if value is _JS_UNDEFINED:
+        return False
+    if not (isinstance(value, dict) and "t" in value):
+        raise TypeError("ts2py: pyTruthy of anything but a PyValue is outside the subset")
+    tag = value["t"]
+    if tag == "null":
+        return False
+    if tag == "int":
+        return value["v"].value != 0
+    if tag == "dict":
+        return len(value["v"]) > 0
+    return bool(value["v"])
+
+
+def schema_error(output, schema, *_):
+    from ..contract import schema_error as _schema_error
+
+    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and schema.get("t") in (
+        "null", "bool", "int", "float", "str", "list", "dict",
+    ):
+        schema = _untagged(schema)
+    return _schema_error(output, schema)
+
+
+_WORKPLAN = []
+
+
+def workplan_plan(nodes, *_):
+    if not _WORKPLAN:
+        from . import workplan as _wp
+
+        _WORKPLAN.append(_wp)
+    return _WORKPLAN[0].plan(nodes)
+
+
+def full_sha(ref=_JS_UNDEFINED, *_):
+    from ..experiment import full_sha as _full_sha
+
+    return _full_sha(None if ref is _JS_UNDEFINED else ref)
+
+
+def score_value(ref=_JS_UNDEFINED, *_):
+    from ..experiment import score_value as _score_value
+
+    return _score_value(None if ref is _JS_UNDEFINED else ref)
+
+
+def experiment_rank(entries, direction, *_):
+    from ..experiment import rank as _rank
+
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise TypeError("ts2py: rank of anything but a list of entries is outside the subset")
+    return _rank(entries, direction)

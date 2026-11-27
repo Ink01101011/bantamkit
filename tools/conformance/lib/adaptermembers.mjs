@@ -38,6 +38,8 @@ const DICTS = [
   { file: 'src/pyjson.ts', provider: 'parse_json' },
   { file: 'src/touch/recallfile.ts', provider: 'file_links' },
   { file: 'src/touch/context.ts', provider: 'component._context_in' },
+  // J93-3 (#316 G5): the `{id, score, sha}` entries `rank` answers (`experiment_rank`).
+  { file: 'src/experiment.ts', provider: 'experiment_rank' },
 ];
 
 /**
@@ -128,6 +130,11 @@ export function adapterReads(repoRoot, sources) {
           // never read off the adapter's `Date`.
           if (member === 'toISOString' && name === 'Date' && ts.isNewExpression(receiver)) {
             (runtime['`new Date(...).toISOString()`, which lower.rs lowers to the runtime\'s ISO formatter'] ??= new Set()).add(`${name}.${member}`);
+            continue;
+          }
+          // J93-3: `new Date(ms).getUTC<Field>()` is lowered at compile time too (`_js_date_utc`).
+          if (/^getUTC(FullYear|Month|Date|Hours|Minutes|Seconds)$/.test(member) && name === 'Date' && ts.isNewExpression(receiver)) {
+            (runtime['`new Date(ms).getUTC<Field>()`, which lower.rs lowers to the runtime\'s `_js_date_utc`'] ??= new Set()).add(`${name}.${member}`);
             continue;
           }
           const cls = CLASSES.find((c) => c.file === declFile && (c.type === null || c.type === name));

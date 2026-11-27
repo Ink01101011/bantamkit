@@ -25,8 +25,11 @@ from __RUNTIME__ import (
     _js_lifted,
     _js_m_toLowerCase,
     _js_num,
+    _js_object_entries,
     _js_py_round_float9,
+    _js_str,
     _js_truthy,
+    _js_typeof,
     _JsBigInt,
     _JsError,
     _JsMap,
@@ -2990,3 +2993,166 @@ def process_cwd(*_):
     """`process.cwd()`: `os.getcwd()`, the reference's `current_cwd`; a deleted directory raises
     CPython's FileNotFoundError, which a compiled `catch` sees as Node's ENOENT."""
     return _os.getcwd()
+
+
+# ---------------------------------------------------------------- J93-3 (#316 G5): shiftworkcore
+
+_SAFE_INTEGER = 2**53 - 1
+
+
+def _from_js(value):
+    # `fromJs` over the value as JS holds it: a number (an int or a float here) is the double it
+    # is (`_js_num`: an int past 2**53 rounds, past the double range it is an infinity), an int
+    # tag when it is a safe integer and not -0, else a float tag; a Map's keys and a plain
+    # object's are `String(key)`, the object's in `Object.entries` order.
+    kind = type(value)
+    if value is None or value is _JS_UNDEFINED:
+        return {"t": "null"}
+    if kind is bool:
+        return {"t": "bool", "v": value}
+    if kind is _JsBigInt:
+        return {"t": "int", "v": value}
+    if kind is int or kind is float:
+        number = _js_num(value)
+        if type(number) is int:
+            if -_SAFE_INTEGER <= number <= _SAFE_INTEGER:
+                return {"t": "int", "v": _JsBigInt(number)}
+            return {"t": "float", "v": float(number)}
+        if (
+            number == number
+            and number not in (_math.inf, -_math.inf)
+            and number.is_integer()
+            and -_SAFE_INTEGER <= number <= _SAFE_INTEGER
+            and not (number == 0 and _math.copysign(1.0, number) < 0)
+        ):
+            return {"t": "int", "v": _JsBigInt(int(number))}
+        return {"t": "float", "v": number}
+    if kind is str:
+        return {"t": "str", "v": value}
+    if kind is list:
+        return {"t": "list", "v": [_from_js(item) for item in value]}
+    if isinstance(value, _JsMap):
+        held = _JsMap()
+        for key, item in value:
+            held.set(_js_str(key), _from_js(item))
+        return {"t": "dict", "v": held}
+    if kind is dict or isinstance(value, _JsObject):
+        held = _JsMap()
+        for key, item in _js_object_entries(value):
+            held.set(key, _from_js(item))
+        return {"t": "dict", "v": held}
+    raise _JsTypeError(f"cannot lift {_js_typeof(value)} into a PyValue")
+
+
+def from_js(value=_JS_UNDEFINED, *_):
+    """`fromJs` (runtime-ts/src/pyjson.ts): a JS value lifted into the tagged `PyValue`, as
+    `json.loads` of `JSON.stringify` would type it in Python: `null` and `undefined` None, a
+    number that is a safe integer and not -0 an int, any other number a float, a BigInt an int, a
+    string, an array a list, a Map or a plain object a dict keyed by `String(key)`; anything else
+    the TypeError the TypeScript throws."""
+    return _from_js(value)
+
+
+def _to_js(value):
+    tag = value["t"]
+    if tag == "null":
+        return None
+    if tag in ("bool", "float", "str"):
+        return value["v"]
+    if tag == "int":
+        return _js_num(value["v"].value)
+    if tag == "list":
+        return [_to_js(item) for item in value["v"]]
+    if tag == "dict":
+        out = {}
+        for key, item in value["v"]:
+            out[key] = _to_js(item)
+        return out
+    raise TypeError("ts2py: toJs of anything but a PyValue is outside the subset")
+
+
+def to_js(value, *_):
+    """`toJs` (runtime-ts/src/pyjson.ts): a `PyValue` as plain JS, an int as the double
+    `Number()` makes of it (`_js_num`: past 2**53 rounded, past the double range an infinity), a
+    dict as a plain object with an own data property per key (`__proto__` included) in the
+    dict's order."""
+    if not (isinstance(value, dict) and "t" in value):
+        raise TypeError("ts2py: toJs of anything but a PyValue is outside the subset")
+    return _to_js(value)
+
+
+def repr_value(value, *_):
+    """`reprValue` (runtime-ts/src/pyjson.ts): CPython's `repr()` of the value the tag holds, which
+    it ports (`None`, `True`, an int's digits, `repr(float)`, `repr(str)`, a list `[a, b]`, a dict
+    `{'k': v}` in its order)."""
+    if not (isinstance(value, dict) and "t" in value):
+        raise TypeError("ts2py: reprValue of anything but a PyValue is outside the subset")
+    return repr(_untagged(value))
+
+
+def pysem_truthy(value=_JS_UNDEFINED, *_):
+    """`pyTruthy` (runtime-ts/src/pysem.ts): CPython's `bool()` of the value the tag holds, which it
+    ports; `undefined` (a key `dict.get` would answer None for) is False."""
+    if value is _JS_UNDEFINED:
+        return False
+    if not (isinstance(value, dict) and "t" in value):
+        raise TypeError("ts2py: pyTruthy of anything but a PyValue is outside the subset")
+    tag = value["t"]
+    if tag == "null":
+        return False
+    if tag == "int":
+        return value["v"].value != 0
+    if tag == "dict":
+        return len(value["v"]) > 0
+    return bool(value["v"])
+
+
+def schema_error(output, schema, *_):
+    """`schemaError` (runtime-ts/src/contract.ts): `bantamkit.contract.schema_error(output,
+    schema)`, which it ports; a tagged schema is handed over untagged, a plain one as it is."""
+    from ..contract import schema_error as _schema_error
+
+    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and schema.get("t") in (
+        "null", "bool", "int", "float", "str", "list", "dict",
+    ):
+        schema = _untagged(schema)
+    return _schema_error(output, schema)
+
+
+_WORKPLAN = []
+
+
+def workplan_plan(nodes, *_):
+    """`plan` (runtime-ts/src/workplan.ts): `_generated/workplan.py`'s, compiled from it (in a call
+    of its own, #314), so both runtimes run one TypeScript."""
+    if not _WORKPLAN:
+        from . import workplan as _wp
+
+        _WORKPLAN.append(_wp)
+    return _WORKPLAN[0].plan(nodes)
+
+
+def full_sha(ref=_JS_UNDEFINED, *_):
+    """`fullSha` (runtime-ts/src/experiment.ts): `bantamkit.experiment.full_sha`, to which the
+    TypeScript is held (`--suite shiftwork`, experimentation); `undefined` is not a string."""
+    from ..experiment import full_sha as _full_sha
+
+    return _full_sha(None if ref is _JS_UNDEFINED else ref)
+
+
+def score_value(ref=_JS_UNDEFINED, *_):
+    """`scoreValue` (runtime-ts/src/experiment.ts): `bantamkit.experiment.score_value` (a float, or
+    None for a ref that is not a JSON number), to which the TypeScript is held."""
+    from ..experiment import score_value as _score_value
+
+    return _score_value(None if ref is _JS_UNDEFINED else ref)
+
+
+def experiment_rank(entries, direction, *_):
+    """`rank` (runtime-ts/src/experiment.ts): `bantamkit.experiment.rank` over the `{id, score,
+    sha}` entries, to which the TypeScript is held: a new list in pick order."""
+    from ..experiment import rank as _rank
+
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise TypeError("ts2py: rank of anything but a list of entries is outside the subset")
+    return _rank(entries, direction)

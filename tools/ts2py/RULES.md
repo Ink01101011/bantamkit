@@ -1528,3 +1528,41 @@ with Node. It covers 35 static/computed reads (nullish receivers and ordinary co
 the `_` parameter, and extra arguments with side effects. Removing either fix independently
 makes its corresponding test fail. Regenerated modules differ only in these nested-arrow
 signatures and the runtime's nullish-read exception class; the TypeScript sources are unchanged.
+
+## J93-3 rules (#316 G5 a: `shiftworkcore.ts`, the pure half of shiftwork, generated)
+
+J93-3 split `runtime-ts/src/shiftwork.ts` statement for statement: every judgement over a document
+already read (the batch view and its #263/#264/#265 refusals, the run-output, conclusion and submit
+refusals, the hints, `modelRefusal`, `accountingRefusal`, `reservedRefusal`, the agreements, the
+follow-up unit and the follow-ups' graph and role checks, `planBatches`'s answer, the draft up to
+its write, `timestamp`) moved to `shiftworkcore.ts`, which ts2py compiles in the G1-G4 call; the
+I/O half stays in `shiftwork.ts` (Node's answers unchanged: npm test). Three seams are passed in as
+functions, called where the reference read them: the accounting line's shape, the checkpoint
+schema, the budget view. The first compile of the module counted **18 refusals**: 9 imports with no
+adapter (rows below), 3 callbacks that were not inline arrows (`.map(idOf)` twice, `.map(toJs)`:
+written as arrows), `resumes++` as a statement in a `for` body (`resumes += 1`), `.write` read off
+`DraftArgs` (a member name a class in the call declares: read by destructuring), and one `.flatMap`.
+Found by running the compiled module: `Array.prototype.indexOf` (`listed.indexOf(text)`) reached the
+string-only `_js_m_indexOf` and raised at run time; it is now a list rule (G5-3). **3 new rules, 9
+adapter rows.**
+
+| # | Rule | Status | Pinned by (`tools/ts2py-bantamkit/tests/`) |
+|---|---|---|---|
+| G5-1 | `a.flatMap(cb)` (an array) -> `_js_m_flatMap`: `cb(item, index, a)` for each index below the length read at the start that is still present; a result that is an array (a `list`) is spread one level deep, any other appended as it is | new | `g5.rs` probe (spread, `[]`, a non-array, `[[x]]` kept one level, index and array arguments, a callback that pushes and one that pops, `null`/`undefined` results) and 50,000 seeded calls folded into a digest equal to Node's; red when every level is flattened |
+| G5-2 | `new Date(ms).getUTC<Field>()` for `FullYear`, `Month`, `Date`, `Hours`, `Minutes`, `Seconds` -> `_js_date_utc(ms, "<Field>")`: TimeClip (not finite, or past 8.64e15 in magnitude, is an invalid Date whose every getter is NaN), the time truncated toward zero, then floor division into UTC days and `_js_civil`'s proleptic Gregorian date; a boolean, `null` and `undefined` through ToNumber, a string refused at run time. A `Date` held in a binding is not lowered (its getter is the adapter's, which provides none of these) | new | `g5.rs` probe (38 instants: both TimeClip ends and one past each, years 0, -1, 1, 9999, 10000, before 1970 by a millisecond, fractions, NaN, ±Infinity, -0, booleans, null, undefined, 2**60) and 50,000 seeded instants equal to Node's; red when the time is rounded instead of truncated. `shiftwork._timestamp` is the generated `timestamp` over the years 1 to 9999, where `test_timestamp_is_the_generated_one_where_gmtime_agrees` holds it to `time.gmtime` on 200,016 values; the conformance timestamp sweep holds it to Node |
+| G5-3 | `a.indexOf(x, from)` on an array -> `_js_m_indexOf`'s list arm: the first index at or after `from` (ToIntegerOrInfinity; negative from the end, clamped at 0; +Infinity none) whose element is `===` to `x` (NaN never found, `1` is not `true`, `-0` finds `0`), else -1 | extended (strings and Buffers only) | `g5.rs` probe (10 items x 18 `from` values: undefined, ±0..100, NaN, ±Infinity, ±1.7, `'2'`, `''`, null, true) and 50,000 seeded calls; red under SameValueZero |
+
+### Adapters (J93-3, #316 G5 a: `shiftworkcore`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `fromJs`, `toJs`, `reprValue` (`pyjson.ts`) | the lift into the tagged `PyValue` over the value as generated code holds it (`_js_num` of an int, a Map's keys `String(key)`, an object's in `Object.entries` order); the plain value back (`Number()` of an int as `_js_num`, an object in the Map's order); `repr()` of the untagged value | Python is the reference: pyjson.ts ports CPython's json and `repr`; the tag model is the `parseJson` row's (J89-5a) | `g5.rs`: 29 hand-picked values (±0, 2**53 - 1 and 2**53, 2**60, 1e21, NaN, ±Infinity, BigInts past 2**64, lone surrogates, integer-like keys, Maps keyed by `1`, `'1'` and `true`) and 50,000 seeded nested values, `reprValue` / `JSON.stringify(toJs(...))` / `pyTruthy` / the tag each, equal to Node's digest; red when 2**53 is taken for safe, the object is built in sorted order, or `repr` is `str` |
+| `pyTruthy` (`pysem.ts`) | `bool()` of the value the tag holds (`undefined` false) | Python is the reference (pysem.ts ports CPython's truthiness) | as above; red when NaN reads false |
+| `schemaError` (`contract.ts`) | `bantamkit.contract.schema_error(text, schema)`, a tagged schema untagged | Python is the reference: contract.ts ports it | `--suite shiftwork` (accounting lines), `--suite shiftwork-draft` (the draft's self-check) |
+| `plan` (`workplan.ts`) | the generated `_generated/workplan.py`'s `plan` | generated from the same TypeScript, in a ts2py call of its own (its method `index` clashes in the G1-G4 call) | `--suite workplan`, `--suite shiftwork` |
+| `fullSha`, `scoreValue`, `rank` (`experiment.ts`) | `bantamkit.experiment.full_sha` / `score_value` / `rank` | Python is the reference: experiment.ts is held to it by `--suite shiftwork` (#265) | `--suite shiftwork` (experimentation); the member audit's `experiment_rank` dict row (`id`, `score`, `sha`) |
+
+The member audit (`--suite ts2py`, `lib/adaptermembers.mjs`) reads `new Date(ms).getUTC*()` as the
+lowering above, not as reads off the `Date` adapter (as it reads `toISOString`), and the `rank`
+entries' `id` through a new dict-producer row. Runtime names added (2): `_js_m_flatMap`,
+`_js_date_utc`. Every other generated module recompiles byte for byte.
