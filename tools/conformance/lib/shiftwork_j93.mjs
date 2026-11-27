@@ -584,6 +584,43 @@ const out1 = (over = {}) => OUT('N1', 'done', over);
 }
 
 /**
+ * J93-3 found two differences that predate it; the owner ruled both Python as Node (2026-11-27),
+ * and the generated pure half gives Node's answer on both sides. J93-4 pins them as `agree` specs,
+ * with `literal` checks that hold the ruled value itself on each side (a brief line cannot see a
+ * hint's contents). (a) #324's review hint over a hand-edited ledger: a non-string `agent_id` is
+ * the JS number (5.0 is 5, 2**60 is 1.152921504606847e+18), and a clock-out line whose `unit` is 5
+ * or 5.0 is a writer of unit '5' through `String(unit)`. (b) is the draft spec
+ * `ruled-j93-3/declared-roles-sort-by-utf16-code-unit` below.
+ */
+{
+  const hinted = baseDoc({
+    plan: {
+      cursor: 'B',
+      units: [
+        unit('A', 'implementer', { status: 'done', touches: ['p'] }),
+        unit('5', 'implementer', { status: 'done', touches: ['p'] }),
+        unit('B', 'reviewer', { reviews: ['A'], depends_on: ['A'] }),
+      ],
+    },
+  });
+  const hintOf = (v) => v.hints?.review ?? null;
+  const hint = (name, log, want) =>
+    add({
+      name: `ruled-j93-3/${name}`,
+      files: { ...ckpt(hinted), 'checkpoint.json.log.jsonl': b64(log) },
+      calls: [IN('B')],
+      agree: true,
+      literal: [[0, (v, raw) => { const h = hintOf(v); return h === null ? null : { thread: /"thread": ([^,}]*)/.exec(raw)?.[1] ?? '(none)', changed: h.members.map((m) => m.changed) }; }, want]],
+    });
+  const A = '{"unit":"A","status":"done"}\n';
+  hint('review-hint-agent-id-5.0-is-5', `${A}{"unit":"B","status":"failed","agent_id":5.0}\n`, { thread: '5', changed: [false] });
+  hint('review-hint-agent-id-2-60-is-a-float', `${A}{"unit":"B","status":"failed","agent_id":1152921504606846976}\n`, { thread: '1.152921504606847e+18', changed: [false] });
+  hint('review-hint-writer-unit-5-is-unit-5', `${A}{"unit":"B","status":"failed","agent_id":"t1"}\n{"unit":5,"status":"done"}\n`, { thread: '"t1"', changed: [true] });
+  hint('review-hint-writer-unit-5.0-is-unit-5', `${A}{"unit":"B","status":"failed","agent_id":"t1"}\n{"unit":5.0,"status":"done"}\n`, { thread: '"t1"', changed: [true] });
+  hint('review-hint-writer-unit-6-is-no-unit', `${A}{"unit":"B","status":"failed","agent_id":"t1"}\n{"unit":6,"status":"done"}\n`, { thread: '"t1"', changed: [false] });
+}
+
+/**
  * Group 17, out of the default suite: one relay probe that ignores SIGTERM and would, once past
  * `PROBE_TIMEOUT_S`, exit 0 and leave a file. Killed at the timeout (Python always; Node since
  * J93-2's `killSignal: 'SIGKILL'`), the question stays pending and nothing is left; Node before
@@ -656,6 +693,13 @@ const draftSpecs = [];
   ds('write-title-with-a-nul', at({}, { title: 'a\u0000b' }));
   // write false touches nothing, so it composes as before
   ds('no-write-checkpoint-path-with-a-nul', dr({ checkpoint: 'job\u0000.json' }));
+  // J93-3 (b), ruled Python as Node 2026-11-27: the `declared is ...` list sorts job.roles' keys by
+  // UTF-16 code unit (an astral key, high surrogate U+D83D, before U+FFFF), not by code point
+  const astral = '😀';
+  dspec('ruled-j93-3/declared-roles-sort-by-utf16-code-unit', dr({ job: { ...JOB, roles: { '￿': ['m'], [astral]: ['m'], implementer: ['m'], 'é': ['m'] } } }, { role: 'planner' }), [], {
+    agree: true,
+    literal: [[0, (v) => v.reason ?? null, `ticket a names role planner, which job.roles does not declare; declared is implementer, é, ${astral}, ￿`]],
+  });
 }
 
 export const J93_SPECS = specs;
@@ -807,6 +851,15 @@ export function j93Cases(list, run, prefix) {
       }
       for (const [s, want] of PINS[spec.name] ?? []) {
         cases.push({ name: `${prefix}/pin/${spec.name}/${s}`, kind: 'json', expected: { python: want, node: want }, actual: { python: py[s] ? brief(py[s], dir) : '(missing)', node: nd[s] ? brief(nd[s], dir) : '(missing)' } });
+      }
+      // `literal`: [step, extract(answer, its dumped text), value] — a value read out of the answer, held per side
+      const read = (st, f) => {
+        if (!st) return '(missing)';
+        if (st.r.raised !== undefined) return `RAISE ${st.r.raised.replace(/^Py/, '')}`;
+        return st.r.value === null ? null : f(JSON.parse(st.r.value), st.r.value);
+      };
+      for (const [s, f, want] of spec.literal ?? []) {
+        cases.push({ name: `${prefix}/literal/${spec.name}/${s}`, kind: 'json', expected: { python: want, node: want }, actual: { python: read(py[s], f), node: read(nd[s], f) } });
       }
     } else {
       for (let s = 0; s < steps; s += 1) {
