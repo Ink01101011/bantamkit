@@ -172,6 +172,11 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
     quoted path is now `'<dir>/file//job.json'`. With `briefs_dir` `<dir>/file/./b` the brief's
     error quoted `'<dir>/file/b/a.md'` and now quotes `'<dir>/file/./b/a.md'`. Only the message
     changed; Node gives the new one (owner ruling of 2026-11-28, J93-4R).
+25. **A follow-up `brief_path` ending in a separator is not a file.** `clock_out` with a follow-up
+    whose `brief_path` is `briefs/F1.md/` or `briefs/F1.md//`, where `briefs/F1.md` is a file,
+    accepted it in 0.40 (`pathlib` dropped the separator). It is now refused `follow-up F1 names
+    brief briefs/F1.md/, which is not a file`, because the OS does not open `F1.md/` as a file
+    (ENOTDIR). Node gives the same answer, as it did in 0.40 (owner ruling of 2026-11-28, J93-4S).
 
 ### Changed (npm)
 
@@ -183,9 +188,8 @@ of 2026-11-28, J93-4R; measured on the 0.40.0 source and on this tree, Node v26.
    exists and `briefs/nosuch` does not, accepted it in 0.40 (`path.join` folded `nosuch/..`
    away). It is now refused `follow-up F1 names brief briefs/nosuch/../F1.md, which is not a file`,
    the Python package's answer, because the OS cannot open that path. Through a directory that
-   exists (`briefs/there/../F1.md`) the brief is still found. The brief is now joined as Python's
-   `pathlib` joins it, which also drops a trailing separator: `briefs/F1.md/` was refused in 0.40
-   and is now accepted, as the Python package has always accepted it.
+   exists (`briefs/there/../F1.md`) the brief is still found. A `brief_path` ending in a separator
+   (`briefs/F1.md/`) is refused as in 0.40; the Python package now refuses it too (entry 25 above).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino` and three
