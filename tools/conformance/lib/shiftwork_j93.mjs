@@ -621,31 +621,69 @@ const out1 = (over = {}) => OUT('N1', 'done', over);
 }
 
 /**
- * J93-4 (#316 G5) found three inputs on which the hand-written Python and the port answer
- * differently today (both at b302d343, before the I/O half was generated). Generating that half
- * would have given Python Node's answer, so the three path spellings stay each side's own behind
- * `runtime-ts/src/shiftworkhost.ts` (adapter rows marked NOT a port) and are pinned here as UNRULED
- * for the orchestrator, per side. D3 is the draft spec `unruled/draft-error-path-*` below.
- *   D1  a follow-up brief_path through a directory that does not exist and `..`.
- *   D2  a checkpoint path holding `..`, whose repo root a relay probe runs in.
+ * J93-4 (#316 G5) found three inputs on which the hand-written Python and the port answered
+ * differently (both at b302d343), kept them per side behind a host seam and pinned them UNRULED.
+ * The owner ruled all three on 2026-11-28 under one principle, RESOLVE PATHS THE WAY THE OS DOES,
+ * and J93-4R generated the one implementation on both sides (no seam is left). Each is an `agree`
+ * spec with a `literal` per side that holds the ruled answer itself, so a side that goes back to
+ * its old answer is red even while the other is unchanged. D3 is the draft spec
+ * `ruled-j93-4/draft-error-path-*` below.
+ *   D1  Node as Python: a follow-up brief_path is joined as `pathlib` joins it and `..` is left to
+ *       the OS, so `briefs/nosuch/../F1.md` (`nosuch` missing) is refused "which is not a file".
+ *   D2  Python as Node: the checkpoint path is resolved first, then walked up to the nearest
+ *       ancestor holding `.git`, so `<dir>/sub/../checkpoint.json` has root `<dir>` and its relay
+ *       probe never runs in `<dir>/sub`, nor is a follow-up brief looked for under it.
  */
-export const UNRULED_J93_4 = 'UNRULED DIVERGENCE (J93-4): not ruled in docs/porting.md and not fixed; ';
 {
   const d = baseDoc();
+  const F1 = (bp) => OUT('N1', 'done', { follow_ups: J([{ id: 'F1', title: 'f one', brief_path: bp, role: 'implementer' }]) });
   add({
-    name: 'unruled/follow-up-brief-through-a-missing-directory-and-dot-dot',
-    unruled: 'D1: Python joins `root / brief` and leaves `..` to the OS, so `briefs/nosuch/../F1.md` is not a file; Node folds `nosuch/..` with path.join and finds briefs/F1.md',
+    name: 'ruled-j93-4/follow-up-brief-through-a-missing-directory-and-dot-dot',
+    agree: true,
     files: { ...ckpt(d), 'briefs/F1.md': b64('x\n') },
-    calls: [OUT('N1', 'done', { follow_ups: J([{ id: 'F1', title: 'f one', brief_path: 'briefs/nosuch/../F1.md', role: 'implementer' }]) }), ST()],
+    calls: [F1('briefs/nosuch/../F1.md'), ST()],
+    literal: [[0, (v) => v.reason ?? v.result, 'follow-up F1 names brief briefs/nosuch/../F1.md, which is not a file']],
+  });
+  // the same `..` through a directory that DOES exist is the file the OS opens, on both sides
+  add({
+    name: 'ruled-j93-4/follow-up-brief-through-an-existing-directory-and-dot-dot',
+    agree: true,
+    files: { ...ckpt(d), 'briefs/F1.md': b64('x\n'), 'briefs/there/keep': b64('') },
+    calls: [F1('briefs/there/../F1.md'), ST()],
+    literal: [[0, (v) => v.reason ?? v.result, 'ok']],
+  });
+  // J93-4R found a fourth difference, no `..` in it: a trailing separator. `pathlib` drops it, so
+  // Python found `briefs/F1.md/` a file; Node handed `briefs/F1.md/` to the OS (ENOTDIR) and
+  // refused. Generating D1 as "Node as Python" gives Python's answer on both sides; NOT RULED by
+  // the owner (the OS itself would refuse the name): reported by J93-4R for a ruling.
+  add({
+    name: 'j93-4r/follow-up-brief-with-a-trailing-separator',
+    agree: true,
+    files: { ...ckpt(d), 'briefs/F1.md': b64('x\n') },
+    calls: [F1('briefs/F1.md/'), ST()],
+    literal: [[0, (v) => v.reason ?? v.result, 'ok']],
   });
   const q = baseDoc();
-  q.handoff.open_questions = [{ q: 'is there a .git here?', kind: 'relay', probe: 'test -d .git' }];
+  // the probe passes only where `sub` is a child, i.e. in `<dir>`, and leaves `probe-ran` there
+  q.handoff.open_questions = [{ q: 'is sub here?', kind: 'relay', probe: 'test -d sub && touch probe-ran' }];
+  const ran = (v, raw, files) => ({ result: v.result, ran: Object.keys(files).filter((k) => k.endsWith('probe-ran')).sort() });
   add({
-    name: 'unruled/repo-root-of-a-checkpoint-path-with-dot-dot',
-    unruled: 'D2: Python starts the repo-root walk at Path.absolute() of `<dir>/sub/../checkpoint.json`, which keeps `..`, and so reaches `<dir>/sub` (it holds .git) and runs the relay probe there; Node starts at path.resolve, `<dir>`, and does not',
+    name: 'ruled-j93-4/repo-root-of-a-checkpoint-path-with-dot-dot',
+    agree: true,
     files: { ...ckpt(q), 'sub/.git/HEAD': b64('x') },
     target: '@DIR@/sub/../checkpoint.json',
     calls: [IN(), ST()],
+    literal: [[0, ran, { result: 'brief', ran: ['probe-ran'] }]],
+  });
+  // the root a follow-up brief is looked for under: `<dir>`, not `<dir>/sub` (which holds .git and
+  // the only `briefs/F1.md`), so the brief is not a file
+  add({
+    name: 'ruled-j93-4/repo-root-of-a-checkpoint-path-with-dot-dot-for-a-follow-up',
+    agree: true,
+    files: { ...ckpt(d), 'sub/.git/HEAD': b64('x'), 'sub/briefs/F1.md': b64('x\n') },
+    target: '@DIR@/sub/../checkpoint.json',
+    calls: [F1('briefs/F1.md'), ST()],
+    literal: [[0, (v) => v.reason ?? v.result, 'follow-up F1 names brief briefs/F1.md, which is not a file']],
   });
 }
 
@@ -722,10 +760,17 @@ const draftSpecs = [];
   ds('write-title-with-a-nul', at({}, { title: 'a\u0000b' }));
   // write false touches nothing, so it composes as before
   ds('no-write-checkpoint-path-with-a-nul', dr({ checkpoint: 'job\u0000.json' }));
-  // J93-4 D3, UNRULED (see `UNRULED_J93_4` above): a write-side OS error names the path as
-  // `pathlib` normalises it on Python (`_at` was handed `Path(checkpoint)`) and as given on Node
-  dspec('unruled/draft-error-path-checkpoint-under-a-file', at({ checkpoint: '@DIR@/file//job.json' }), [WRITE('file', 'x')], { unruled: 'D3: Python names `<dir>/file/job.json` in the OS error, Node `<dir>/file//job.json`' });
-  dspec('unruled/draft-error-path-brief-under-a-file', at({ briefs_dir: '@DIR@/file/./b' }), [WRITE('file', 'x')], { unruled: 'D3: Python names `<dir>/file/b/a.md` in the OS error, Node `<dir>/file/./b/a.md`' });
+  // J93-4 D3, ruled Python as Node 2026-11-28 (J93-4R): a write-side OS error names the path as
+  // the caller gave it (Python named it as `pathlib` normalised it: `_at` was handed `Path(...)`)
+  const said = (v, raw, files, dir) => (v.reason ?? v.result).split(dir).join('<dir>');
+  dspec('ruled-j93-4/draft-error-path-checkpoint-under-a-file', at({ checkpoint: '@DIR@/file//job.json' }), [WRITE('file', 'x')], {
+    agree: true,
+    literal: [[1, said, "checkpoint <dir>/file//job.json unwritable: [Errno 17] File exists: '<dir>/file//job.json'"]],
+  });
+  dspec('ruled-j93-4/draft-error-path-brief-under-a-file', at({ briefs_dir: '@DIR@/file/./b' }), [WRITE('file', 'x')], {
+    agree: true,
+    literal: [[1, said, "brief <dir>/file/./b/a.md unwritable: [Errno 20] Not a directory: '<dir>/file/./b/a.md'"]],
+  });
   // J93-3 (b), ruled Python as Node 2026-11-27: the `declared is ...` list sorts job.roles' keys by
   // UTF-16 code unit (an astral key, high surrogate U+D83D, before U+FFFF), not by code point
   const astral = '😀';
@@ -885,11 +930,12 @@ export function j93Cases(list, run, prefix) {
       for (const [s, want] of PINS[spec.name] ?? []) {
         cases.push({ name: `${prefix}/pin/${spec.name}/${s}`, kind: 'json', expected: { python: want, node: want }, actual: { python: py[s] ? brief(py[s], dir) : '(missing)', node: nd[s] ? brief(nd[s], dir) : '(missing)' } });
       }
-      // `literal`: [step, extract(answer, its dumped text), value] — a value read out of the answer, held per side
+      // `literal`: [step, extract(answer, its dumped text, the files after the step, the case
+      // directory), value] — a value read out of the answer (or what it left), held per side
       const read = (st, f) => {
         if (!st) return '(missing)';
         if (st.r.raised !== undefined) return `RAISE ${st.r.raised.replace(/^Py/, '')}`;
-        return st.r.value === null ? null : f(JSON.parse(st.r.value), st.r.value);
+        return st.r.value === null ? null : f(JSON.parse(st.r.value), st.r.value, st.files, dir);
       };
       for (const [s, f, want] of spec.literal ?? []) {
         cases.push({ name: `${prefix}/literal/${spec.name}/${s}`, kind: 'json', expected: { python: want, node: want }, actual: { python: read(py[s], f), node: read(nd[s], f) } });
@@ -902,7 +948,7 @@ export function j93Cases(list, run, prefix) {
         // instead of making it vanish; an unpinned step has one only while it differs.
         const pinned = (PINS[spec.name] ?? []).some(([step]) => step === s);
         if (!pinned && JSON.stringify(a) === JSON.stringify(b)) continue;
-        cases.push({ name: `${prefix}/ruling: ${spec.name}/${s}:${spec.calls[s]?.fn ?? '?'}`, kind: 'json', expected: a, actual: b, ruling: spec.ruled ?? (spec.name.startsWith('unruled/') ? UNRULED_J93_4 : UNRULED) + spec.unruled });
+        cases.push({ name: `${prefix}/ruling: ${spec.name}/${s}:${spec.calls[s]?.fn ?? '?'}`, kind: 'json', expected: a, actual: b, ruling: spec.ruled ?? UNRULED + spec.unruled });
       }
       for (const [s, wantPy, wantNd] of PINS[spec.name] ?? []) {
         cases.push({ name: `${prefix}/pin/${spec.name}/${s}`, kind: 'json', expected: { python: wantPy, node: wantNd }, actual: { python: py[s] ? brief(py[s], dir, { raisedClassOnly: true }) : '(missing)', node: nd[s] ? brief(nd[s], dir, { raisedClassOnly: true }) : '(missing)' } });
