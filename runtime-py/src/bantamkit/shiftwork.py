@@ -112,8 +112,10 @@ adapter's model, so `5.0`, ints past 2**53 and key order survive), the module at
 whose `time()` stamps every line (the conformance harness pins it), and the three privates the
 tests read (`_timestamp`, `_briefed`, `_ledger`). Every OS call is an adapter row whose body is the
 call this module made before (`tools/ts2py-bantamkit/ts2py.toml`, J93-4), so the bytes on disk and
-the sentences do not move; the two path resolutions the runtimes do not share yet (`..` in a
-follow-up brief or a checkpoint path) are `runtime-ts/src/shiftworkhost.ts`'s, UNRULED (D1, D2).
+the sentences do not move. J93-4R: the three path answers J93-4 kept per side are ruled (owner,
+2026-11-28: resolve paths the way the OS does) and generated on both sides: a checkpoint path is
+resolved before its repo root is found (`..` folded first, D2), a follow-up brief is `root / brief`
+with `..` left to the OS (D1), and a draft's write error names the path as given (D3).
 """
 
 from __future__ import annotations

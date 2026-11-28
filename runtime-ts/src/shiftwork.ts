@@ -86,8 +86,11 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { closeSync, openSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import {
   pyAppendText,
+  pyExists,
+  pyIsFile,
   pyJoin,
   PyOSError,
   pyOSErrorAt,
@@ -110,8 +113,6 @@ import { checkSchema, PyJsonSchemaUnsupported } from './pyjsonschema.js';
 import { pyTruthy } from './pysem.js';
 import { CANDIDATE_DIMENSIONS, spent } from './experiment.js';
 import { searchArchived } from './storage/retention.js';
-// J93-4 (#316 G5): the path spellings the runtimes do not share yet (D1, D2, D3: UNRULED).
-import { draftErrorPath, followUpBriefIsFile, repoRoot } from './shiftworkhost.js';
 // J93-3 (#316 G5): the pure half, generated for Python; this module is the I/O half around it.
 import {
   accountingRefusal,
@@ -214,6 +215,35 @@ export const NO_FILE_NAME = 'holds a NUL or a lone surrogate, which no file name
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 /** `_unnameable` in `shiftwork.py`: a NUL, or a code point UTF-8 cannot encode. */
 const unnameable = (value: string): boolean => value.includes('\0') || LONE_SURROGATE.test(value);
+
+/**
+ * #260: where a follow-up's `brief_path` is resolved and a relay probe runs: the nearest ancestor
+ * of the checkpoint's directory (itself included) holding a `.git` entry, else that directory. No
+ * `git` is run. J93-4R (owner ruling D2, 2026-11-28: resolve paths the way the OS does, Python as
+ * Node): the checkpoint path is resolved FIRST (`path.resolve`, so `<dir>/sub/../checkpoint.json`
+ * starts at `<dir>`) and only then walked up; `<dir>/sub` is not an ancestor and is never tried.
+ */
+function repoRoot(path: string): string {
+  const start = dirname(resolve(path));
+  for (let candidate = start; ; candidate = dirname(candidate)) {
+    if (pyExists(join(candidate, '.git'))) return candidate;
+    if (dirname(candidate) === candidate) return start;
+  }
+}
+
+/**
+ * #260/D2: is a follow-up's `brief`, under `root`, a file? `root / brief` as `pathlib` joins it
+ * (`pyJoin`: an absolute `brief` replaces `root`, `..` is KEPT) and the OS asked. J93-4R (owner
+ * ruling D1, 2026-11-28: resolve paths the way the OS does, Node as Python): `..` is never folded
+ * as text, so `briefs/nosuch/../F1.md` is not a file when `briefs/nosuch` does not exist. J93-2:
+ * a path holding a NUL or a lone surrogate names no file and is never handed to the OS. `pathlib`
+ * also drops a trailing separator (`briefs/F1.md/` is the file `briefs/F1.md`), Python's answer on
+ * both sides since J93-4R and NOT ruled (Node handed the separator to the OS, ENOTDIR, before).
+ */
+function followUpBriefIsFile(root: string, brief: string): boolean {
+  const target = pyJoin(root, brief);
+  return !unnameable(target) && pyIsFile(target);
+}
 
 /** J93-2: the refusal for a checkpoint path no file can be named by, before any file call. */
 function pathRefusal(path: string): PyValue | null {
@@ -1035,7 +1065,6 @@ function followUpsRefusal(path: string, doc: PyDict, unit: PyDict, items: Map<st
   const root = repoRoot(path);
   for (const item of items) {
     const brief = item.get('brief_path');
-    // J93-4: `repoRoot` and the brief's test are `shiftworkhost.ts`'s (D1, D2: UNRULED).
     if (brief === undefined || brief.t !== 'str' || !followUpBriefIsFile(root, brief.v)) {
       return `follow-up ${shown(item.get('id'))} names brief ${shown(brief)}, which is not a file`;
     }
@@ -1161,7 +1190,11 @@ function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: Py
   }
 }
 
-/** `str(OSError(e.errno, e.strerror, str(path)))`: the sentence with the checkpoint in the filename slot. */
+/**
+ * `str(OSError(e.errno, e.strerror, str(path)))`: the sentence with the checkpoint in the filename
+ * slot. J93-4R (owner ruling D3, 2026-11-28, Python as Node): `path` is the caller's spelling, so a
+ * draft's write-side refusal names `file//job.json` or `file/./b/a.md` as given, never folded.
+ */
 function atCheckpoint(e: PyOSError, path: string): string {
   return pyOSErrorAt(e, path);
 }
@@ -1523,7 +1556,7 @@ function draftWrite(
     pyMkdirParents(pyParent(real));
   } catch (e) {
     if (!(e instanceof PyOSError)) throw e;
-    return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, draftErrorPath(checkpoint))}`, []);
+    return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, checkpoint)}`, []);
   }
   const lock = `${real}.lock`;
   const { held, refusal: locked } = acquireLock(lock, LOCK_WAIT_MS);
@@ -1571,7 +1604,7 @@ function draftWriteLocked(
       landed(brief.path, brief.bytes);
     } catch (e) {
       if (!(e instanceof PyOSError)) throw e;
-      return draftError(`brief ${brief.path} unwritable: ${atCheckpoint(e, draftErrorPath(brief.path))}`, written);
+      return draftError(`brief ${brief.path} unwritable: ${atCheckpoint(e, brief.path)}`, written);
     }
     written.push(brief.path);
   }
@@ -1580,7 +1613,7 @@ function draftWriteLocked(
     landed(real, `${dumpJson(doc, { indent: 2 })}\n`);
   } catch (e) {
     if (!(e instanceof PyOSError)) throw e;
-    return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, draftErrorPath(checkpoint))}`, written);
+    return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, checkpoint)}`, written);
   }
   written.push(checkpoint);
   answer.set('written', { t: 'list', v: written.map((w) => str(w)) });

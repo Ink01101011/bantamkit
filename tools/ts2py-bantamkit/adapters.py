@@ -2456,14 +2456,24 @@ def _posix_resolve(paths):
 
 def path_resolve(*paths):
     """`path.resolve(...paths)` (Node's `lib/path.js`): `path.posix.resolve`, ported statement for
-    statement; on Windows, a drive-absolute last path normalised without its trailing separator, and
-    anything else outside the subset."""
+    statement; on Windows, a drive-absolute last path normalised without its trailing separator, a
+    LONE path with neither a drive nor a leading separator joined onto a drive-absolute working
+    directory first (`win32.resolve` reads `process.cwd()` for it; J93-4R, the shape shiftwork.ts's
+    `repoRoot` passes for a relative checkpoint path; unmeasured on Windows), and anything else
+    outside the subset."""
     for path in paths:
         if not isinstance(path, str):
             raise TypeError("ts2py: path.resolve of anything but strings is outside the subset")
     if _os.name != "nt":
         return _posix_resolve(list(paths))
     last = paths[-1] if paths else ""
+    if (
+        len(paths) == 1
+        and last
+        and not _win32_separator(last[0])
+        and (len(last) < 2 or last[1] != ":")
+    ):
+        last = _win32_join([_os.getcwd(), last])
     if len(last) < 3 or last[1] != ":" or not _win32_separator(last[2]):
         raise TypeError(
             "ts2py: path.resolve on win32 of a path not drive-absolute is outside the subset"
@@ -3269,35 +3279,6 @@ def py_os_error_at(error, path, *_):
     if winerror is not None:
         return str(OSError(error.errno, error.strerror, str(path), winerror))
     return str(OSError(error.errno, error.strerror, str(path)))
-
-
-def shiftwork_repo_root(path, *_):
-    """`repoRoot` (runtime-ts/src/shiftworkhost.ts): `shiftwork.py`'s `_repo_root` as it stood before
-    J93-4 (`Path.absolute().parent`, then its parents, the first holding a `.git` entry), as a
-    string. UNRULED DIVERGENCE D2: Node folds `..` first (`path.resolve`)."""
-    start = _pathlib.Path(path).absolute().parent
-    for candidate in (start, *start.parents):
-        if _stdlib312().path_exists(candidate / ".git"):
-            return str(candidate)
-    return str(start)
-
-
-def shiftwork_follow_up_brief_is_file(root, brief, *_):
-    """`followUpBriefIsFile` (runtime-ts/src/shiftworkhost.ts): `shiftwork.py`'s test as it stood
-    before J93-4, `root / brief` (`..` left to the OS) neither NUL nor a lone surrogate and
-    `is_file()`. UNRULED DIVERGENCE D1: Node folds `nosuch/..` first (`path.join`)."""
-    target = _pathlib.Path(root) / brief
-    text = str(target)
-    if "\0" in text or any("\ud800" <= c <= "\udfff" for c in text):
-        return False
-    return _stdlib312().path_is_file(target)
-
-
-def shiftwork_draft_error_path(path, *_):
-    """`draftErrorPath` (runtime-ts/src/shiftworkhost.ts): the path `shiftwork.py`'s draft handed
-    `_at` before J93-4, `Path(path)`, as a string (`pathlib`'s spelling: `//` and `/./` folded).
-    UNRULED DIVERGENCE D3: Node names the path as the caller spelled it."""
-    return str(_pathlib.Path(path))
 
 
 def spawn_sync(command, options=_JS_UNDEFINED, *rest):

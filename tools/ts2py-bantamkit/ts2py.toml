@@ -1145,8 +1145,9 @@ why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` 
 
 # J93-4 (#316 G5: shiftwork, the I/O half of shiftwork). Every import of shiftwork.ts that is
 # not compiled. The reads and writes are `shiftwork.py`'s own calls (Python is the reference: the
-# TypeScript is its port, statement for statement), so the module's answers on disk do not move;
-# the two path resolutions the runtimes do not share yet are `shiftworkhost.ts`'s (D1, D2).
+# TypeScript is its port, statement for statement), so the module's answers on disk do not move.
+# J93-4R: the three path spellings J93-4 kept per side (D1-D3) are ruled and compiled; no host
+# seam is left (`repoRoot` and the follow-up brief's test are shiftwork.ts's own).
 [[adapter]]
 module = "runtime-ts/src/assets.ts"
 name = "loadSchema"
@@ -1259,24 +1260,3 @@ name = "CANDIDATE_DIMENSIONS"
 py_name = "CANDIDATE_DIMENSIONS"
 kind = "constant"
 why = "Python is the reference: `bantamkit.experiment.CANDIDATE_DIMENSIONS`, `('tokens', 'wallclock_ms')`, the two a candidate budget caps, in the port's order; imported lazily, as a list."
-
-[[adapter]]
-module = "runtime-ts/src/shiftworkhost.ts"
-name = "repoRoot"
-py_name = "shiftwork_repo_root"
-kind = "function"
-why = "NOT a port: UNRULED DIVERGENCE D2 (J93-4). `shiftworkhost.ts` holds the two path resolutions the runtimes do not share; until the orchestrator rules, each side keeps its answer. The adapter is `shiftwork.py`'s `_repo_root` as it stood before J93-4 (`Path.absolute()`, which keeps `..`), where Node's starts from `path.resolve` (which folds it). Pinned per side in `--suite shiftwork` (`unruled/repo-root-*`)."
-
-[[adapter]]
-module = "runtime-ts/src/shiftworkhost.ts"
-name = "followUpBriefIsFile"
-py_name = "shiftwork_follow_up_brief_is_file"
-kind = "function"
-why = "NOT a port: UNRULED DIVERGENCE D1 (J93-4), as `repoRoot` above. The adapter is `shiftwork.py`'s brief test as it stood before J93-4 (`root / brief`, `..` left to the OS), where Node's folds `nosuch/..` with `path.join`. Pinned per side in `--suite shiftwork` (`unruled/follow-up-brief-*`)."
-
-[[adapter]]
-module = "runtime-ts/src/shiftworkhost.ts"
-name = "draftErrorPath"
-py_name = "shiftwork_draft_error_path"
-kind = "function"
-why = "NOT a port: UNRULED DIVERGENCE D3 (J93-4), as `repoRoot` above. The adapter is the path `shiftwork.py`'s draft handed `_at` before J93-4, `str(Path(path))`, where Node names the path as the caller spelled it. Pinned per side in `--suite shiftwork-draft` (`unruled/draft-error-path-*`)."

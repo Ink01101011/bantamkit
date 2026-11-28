@@ -2013,6 +2013,13 @@ def path_resolve(*paths):
     if _os.name != "nt":
         return _posix_resolve(list(paths))
     last = paths[-1] if paths else ""
+    if (
+        len(paths) == 1
+        and last
+        and not _win32_separator(last[0])
+        and (len(last) < 2 or last[1] != ":")
+    ):
+        last = _win32_join([_os.getcwd(), last])
     if len(last) < 3 or last[1] != ":" or not _win32_separator(last[2]):
         raise TypeError(
             "ts2py: path.resolve on win32 of a path not drive-absolute is outside the subset"
@@ -2679,26 +2686,6 @@ def py_os_error_at(error, path, *_):
     if winerror is not None:
         return str(OSError(error.errno, error.strerror, str(path), winerror))
     return str(OSError(error.errno, error.strerror, str(path)))
-
-
-def shiftwork_repo_root(path, *_):
-    start = _pathlib.Path(path).absolute().parent
-    for candidate in (start, *start.parents):
-        if _stdlib312().path_exists(candidate / ".git"):
-            return str(candidate)
-    return str(start)
-
-
-def shiftwork_follow_up_brief_is_file(root, brief, *_):
-    target = _pathlib.Path(root) / brief
-    text = str(target)
-    if "\0" in text or any("\ud800" <= c <= "\udfff" for c in text):
-        return False
-    return _stdlib312().path_is_file(target)
-
-
-def shiftwork_draft_error_path(path, *_):
-    return str(_pathlib.Path(path))
 
 
 def spawn_sync(command, options=_JS_UNDEFINED, *rest):
