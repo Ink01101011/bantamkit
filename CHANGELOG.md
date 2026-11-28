@@ -156,6 +156,37 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
     docs `a` (absolute, outside), `b` (`real.json`), `c` (gone), `d` (`../root/real.json`), `f`
     (absolute, inside) and a later `e`, 0.40 kept `a b d e f` and now keeps `b d e`, as Node does.
 
+23. **A checkpoint path holding `..` is resolved before its repo root is looked for.** Shift work
+    runs a relay probe, and looks for a follow-up's `brief_path`, in the checkpoint's repo root:
+    the nearest ancestor holding `.git`. For the checkpoint path `<dir>/sub/../checkpoint.json`,
+    where `<dir>/sub` holds a `.git` and `<dir>` does not, 0.40 walked up from the path as given
+    and took `<dir>/sub`: the probe `test -d sub && touch probe-ran` ran there and failed
+    (`clock_in` answered `escalate`), and a follow-up `briefs/F1.md` present only under `<dir>/sub`
+    was accepted. The path is now resolved first (`<dir>/checkpoint.json`), so the root is `<dir>`:
+    the probe runs there and passes (`brief`, `probe-ran` left in `<dir>`), and the follow-up is
+    refused `follow-up F1 names brief briefs/F1.md, which is not a file`. Node gives each new answer
+    (owner ruling of 2026-11-28, J93-4R).
+24. **A draft's write error names the path as you gave it.** `shiftwork.draft(..., write=True)`
+    with checkpoint `<dir>/file//job.json`, where `<dir>/file` is a file, answered `checkpoint
+    <dir>/file//job.json unwritable: [Errno 17] File exists: '<dir>/file/job.json'` in 0.40; the
+    quoted path is now `'<dir>/file//job.json'`. With `briefs_dir` `<dir>/file/./b` the brief's
+    error quoted `'<dir>/file/b/a.md'` and now quotes `'<dir>/file/./b/a.md'`. Only the message
+    changed; Node gives the new one (owner ruling of 2026-11-28, J93-4R).
+
+### Changed (npm)
+
+One shift-work answer of the npm package changes in 1.0.0, to the Python package's (owner ruling
+of 2026-11-28, J93-4R; measured on the 0.40.0 source and on this tree, Node v26.13.0):
+
+1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
+   `clockOut` with a follow-up whose `brief_path` is `briefs/nosuch/../F1.md`, where `briefs/F1.md`
+   exists and `briefs/nosuch` does not, accepted it in 0.40 (`path.join` folded `nosuch/..`
+   away). It is now refused `follow-up F1 names brief briefs/nosuch/../F1.md, which is not a file`,
+   the Python package's answer, because the OS cannot open that path. Through a directory that
+   exists (`briefs/there/../F1.md`) the brief is still found. The brief is now joined as Python's
+   `pathlib` joins it, which also drops a trailing separator: `briefs/F1.md/` was refused in 0.40
+   and is now accepted, as the Python package has always accepted it.
+
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino` and three
 compiled-build faults. Also not listed are answers recorded in `docs/porting.md` that this note

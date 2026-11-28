@@ -769,7 +769,7 @@ unchanged, and every module the call already compiled recompiles byte for byte.
 
 | TypeScript | Python | Why it is the same function |
 |---|---|---|
-| `path.resolve` (node:path) | `path.posix.resolve` ported over `_normalize_string` (path_join's port); win32 only a drive-absolute path | Node builtin, reproduced; `sameDirectory`'s fallback is its one caller |
+| `path.resolve` (node:path) | `path.posix.resolve` ported over `_normalize_string` (path_join's port); win32 a drive-absolute path, or (J93-4R) one lone path with no drive and no leading separator joined onto the drive-absolute working directory first (`win32.resolve` reads `process.cwd()` there; unmeasured on Windows) | Node builtin, reproduced; `sameDirectory`'s fallback and, since J93-4R, `shiftwork.ts`'s `repoRoot` (D2) are its callers |
 | `pyHome` (pyfs.ts) | `str(Path.home())` | its doc comment |
 | `pyLower` (pysem.ts) | `_js_m_toLowerCase` (J89-7b; `str.lower()` until then) | `normalize_name`'s call, as Node answers it on every CPython (`str.lower()` keeps U+1C89 on 3.11-3.13) |
 | `SKILL_LAYER`, `SkillStore`, `skillRoots`, `triggersEnabled` (skills.ts) | `bantamkit.memory.skills`' own, `SkillStore` with the TypeScript spelling of the seven methods called (`pool`, `candidates`, `lookup`, `count`, `archivedRecall`, `offer`, `resolve`) and `root`; facts and pools as the generated store's shapes | skills.ts is the port (`--suite skill-layer`) |
@@ -1603,7 +1603,7 @@ Python `AssetNotFound` and CPython's symlink-loop `RuntimeError` that a compiled
 | `parseJsonHostDepth`, `PyJSONDecodeError` (`pyjson.ts`) | `json.loads` with no depth of its own (not the `parseJson` row's 512, J89-5e), tagged | the reference read the checkpoint and the ledger with plain `json.loads`; the 20,000-deep ruling (J93-2) keeps each side's raise |
 | `checkSchema`, `PyJsonSchemaUnsupported` (`pyjsonschema.ts`) | `validator_for(s).check_schema(s)`, `SchemaError` as the class | Python is the reference (`_accounting_schema`) |
 | `spent`, `CANDIDATE_DIMENSIONS` (`experiment.ts`) | `bantamkit.experiment.spent` over `exactLine`'s lines, its ints BigInts | experiment.ts is held to it (`--suite shiftwork`) |
-| `repoRoot`, `followUpBriefIsFile`, `draftErrorPath` (`shiftworkhost.ts`) | `shiftwork.py`'s code as it stood before J93-4 | **NOT a port: UNRULED DIVERGENCES D1-D3**, pinned per side (`unruled/*` in `--suite shiftwork` and `--suite shiftwork-draft`) |
+| (J93-4R) `repoRoot`, `followUpBriefIsFile`, the draft's error path (`shiftwork.ts`; `shiftworkhost.ts` and its three NOT-a-port rows deleted) | compiled, no row of their own: `path_resolve`, `path_dirname`, `path_join`, `py_exists`, `py_join`, `py_is_file`, `py_os_error_at` | **RULED (owner, 2026-11-28: resolve paths the way the OS does).** J93-4 kept D1-D3 per side behind `shiftworkhost.ts`; J93-4R generated one implementation over rows already in these tables. D1 Node as Python (`pyJoin`, `..` left to the OS), D2 Python as Node (`path.resolve` before the walk), D3 Python as Node (the path as given). Pinned `ruled-j93-4/*` agreeing with a literal per side (`--suite shiftwork`, `--suite shiftwork-draft`); `docs/porting.md` *The G5 divergences settled before generation* |
 
 `fs.openSync` takes a mode (the lock's 0o644, as open(2) is handed it) and `fs.writeSync` a string
 (Node's `writeString`, one write(2) of its UTF-8). The member audit has one new dict producer,

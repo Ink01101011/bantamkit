@@ -16,8 +16,8 @@ Node build. An entry is listed only when 0.40.0 gave the "before" answer. The la
 version number (`git diff v0.40.0 v0.40.1 -- runtime-py/src runtime-ts/src`), and J90-RR found it
 gives the same "before" answers, so the rows were not re-measured on it. Earlier releases were
 not checked. Rows 1–14 ran on CPython 3.12.13. Rows 15–17 ran on
-3.11.15, 3.13.18 and 3.14.10, each interpreter for both sides, with the same probes. Rows 18–22
-and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
+3.11.15, 3.13.18 and 3.14.10, each interpreter for both sides, with the same probes. Rows 18–24
+(23 and 24: J93-4R) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
 answer equals Node's, except row 13 (a ruled difference) and row 16, where `--suite shiftwork`
 compares Node's sentence and this probe did not run Node. In row 10 Node's answer changed as
 well: both runtimes moved to one new sentence.
@@ -46,6 +46,16 @@ well: both runtimes moved to one new sentence.
 | 20 | a store through a dangling symlink: new index file name | `--suite storage-index`: `J90-3 a source through a dangling symlink keeps the link as spelled (realpath and sha16)` | *The lock and the hot index* and *The cold index, retention and the tiers* (Settled: a source through a dangling symlink) |
 | 21 | hand-edited hot-index heads and shards read as Node reads them | `--suite storage-index`: the `J90-1 a head whose lens_total holds 1.0 …`, `… full_at … lowercase …` and `a postings shard whose run length is 1.0 …` cases | *The lock and the hot index* (Settled before generation, J90-1F) |
 | 22 | retention drops a job doc whose `file` is absolute | `--suite storage-retention`: `J90-RF compaction drops a job doc whose file is absolute (joined under the root, as path.join joins)` and its literal per side | *The cold index, retention and the tiers* (Python answers that moved to Node's) |
+| 23 | a checkpoint path holding `..` is resolved before its repo root is found (relay probe cwd, follow-up brief root) | `--suite shiftwork`: `ruled-j93-4/repo-root-of-a-checkpoint-path-with-dot-dot` and `…-for-a-follow-up`, each with its literal per side | *The G5 divergences settled before generation* (J93-4R), and the divergence table row `shiftwork` — a path through `..` |
+| 24 | a draft's write error quotes the path as given | `--suite shiftwork-draft`: `ruled-j93-4/draft-error-path-checkpoint-under-a-file` and `…-brief-under-a-file`, each with its literal per side | same |
+
+**The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
+and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a
+missing directory and `..` (`briefs/nosuch/../F1.md`) is refused as not a file, where 0.40's npm
+package folded it and accepted it (CHANGELOG, *Changed (npm)*). The Python package's answer is
+unchanged; `--suite shiftwork` `ruled-j93-4/follow-up-brief-through-a-missing-directory-and-dot-dot`
+pins it with a literal per side. Rows 23 and 24 and this answer were measured by J93-4R on the
+0.40.0 source, on cf434525 and on this tree (CPython 3.12.13, Node v26.13.0).
 
 **Every row has a case.** Rows 2, 7 (the empty path) and 8 had none when this note was first
 written; J90-RF added a two-runtime case and a literal per side for each, each red under a
