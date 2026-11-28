@@ -374,10 +374,12 @@ def test_clock_out_commit_failure_keeps_prior_bytes_and_the_orphan_log_line(
     path = write_checkpoint(tmp_path, example)
     before = path.read_bytes()
 
-    def refuse(self, target):
+    # J93-4: the generated write renames through the `pyReplace` adapter, `os.replace` (which
+    # `Path.replace` called before), so the failure is planted there.
+    def refuse(source, target):
         raise OSError("simulated rename failure")
 
-    monkeypatch.setattr(Path, "replace", refuse)
+    monkeypatch.setattr(os, "replace", refuse)
     r = ops.clock_out(str(path), "U3", "done", {}, {"unit": "U3", "outcome": "done"}, ACCOUNTING)
     assert r["result"] == "error"
     assert "uncommitted" in r["reason"]
@@ -2843,10 +2845,11 @@ def test_j65_5_failed_commit_leaves_the_unit_briefed_so_the_retry_is_accepted(
     assert ops.clock_in(str(path), "B")["result"] == "brief"
     before = path.read_bytes()
 
-    def refuse(self, target):
+    # J93-4: `os.replace`, the `pyReplace` adapter's call (`Path.replace`'s before).
+    def refuse(source, target):
         raise OSError(13, "Permission denied")
 
-    monkeypatch.setattr(Path, "replace", refuse)
+    monkeypatch.setattr(os, "replace", refuse)
     r = _j65_out(path, "B")
     monkeypatch.undo()
     assert r["result"] == "error", r

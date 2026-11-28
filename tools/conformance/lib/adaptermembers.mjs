@@ -40,6 +40,8 @@ const DICTS = [
   { file: 'src/touch/context.ts', provider: 'component._context_in' },
   // J93-3 (#316 G5): the `{id, score, sha}` entries `rank` answers (`experiment_rank`).
   { file: 'src/experiment.ts', provider: 'experiment_rank' },
+  // J93-4 (#316 G5): the `{status, error}` a relay probe's `spawnSync` answers (`spawn_sync`).
+  { file: 'node_modules/@types/node/child_process.d.ts', provider: 'spawn_sync' },
 ];
 
 /**

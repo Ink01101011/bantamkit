@@ -35,6 +35,7 @@ from __RUNTIME__ import (
     _JsMap,
     _JsObject,
     _JsRangeError,
+    _JsSyntaxError,
     _JsTypeError,
 )
 
@@ -841,12 +842,17 @@ _OPEN_FLAGS = {
 _BINARY = getattr(_os, "O_BINARY", 0)
 
 
-def open_sync(path, flags="r", *rest):
-    """`fs.openSync(path, flags)`: Node's `stringToFlags` for the flags listed above, mode 0o666
-    (Node's default, under the umask), binary on Windows; the descriptor is an int."""
-    if rest or flags not in _OPEN_FLAGS:
-        raise TypeError(f"ts2py: fs.openSync with flags {flags!r} or a mode is outside the subset")
-    return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, 0o666)
+def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
+    """`fs.openSync(path, flags[, mode])`: Node's `stringToFlags` for the flags listed above, the
+    mode handed to open(2) as Node hands it (0o666, Node's default, when none is given; J93-4: the
+    checkpoint lock's 0o644), under the umask, binary on Windows; the descriptor is an int."""
+    if mode is _JS_UNDEFINED:
+        mode = 0o666
+    if rest or flags not in _OPEN_FLAGS or isinstance(mode, bool) or not isinstance(mode, int):
+        raise TypeError(
+            f"ts2py: fs.openSync with flags {flags!r} or that mode is outside the subset"
+        )
+    return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
 def close_sync(fd, *_):
@@ -859,7 +865,11 @@ def close_sync(fd, *_):
 
 def write_sync(fd, data, *rest):
     """`fs.writeSync(fd, buffer)`: ONE write(2) of the whole buffer at the descriptor's position,
-    answering the count written, as Node's single `writeBuffer` call does (neither loops)."""
+    answering the count written, as Node's single `writeBuffer` call does (neither loops). J93-4:
+    `fs.writeSync(fd, string)` is Node's `writeString`, ONE write(2) of the string's UTF-8
+    (`_node_utf8`: a lone surrogate as U+FFFD's bytes), answering the count written."""
+    if not rest and isinstance(data, str):
+        return _os.write(fd, _node_utf8(data))
     if rest or not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError("ts2py: fs.writeSync of anything but (fd, buffer) is outside the subset")
     return _os.write(fd, data)
@@ -1408,6 +1418,36 @@ def _lazy_bantam_error():
     )
 
 
+def _lazy_asset_not_found():
+    # J93-4: `AssetNotFound` (runtime-ts/src/assets.ts, a `BantamError`) as the reference's
+    # `bantamkit.assets.AssetNotFound` with JS's Error face, built on first use like `BantamError`.
+    from ..assets import AssetNotFound as python_class
+
+    def __init__(self, message=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, message)
+        self.name = type(self)._js_name
+
+    return type(
+        "AssetNotFound",
+        (_JsError, python_class),
+        {
+            "__doc__": "`AssetNotFound` (runtime-ts/src/assets.ts): bantamkit.assets.AssetNotFound "
+            "with JS's Error face, raised by the asset adapters for the reference's own.",
+            "__module__": __name__,
+            "_js_name": "AssetNotFound",
+            "_js_own": frozenset(),
+            "_js_own_methods": frozenset(),
+            "__init__": __init__,
+        },
+    )
+
+
+def _asset_not_found(error):
+    # The reference's `AssetNotFound` as the adapter class, same message.
+    cls = globals().get("AssetNotFound") or __getattr__("AssetNotFound")
+    return cls(str(error))
+
+
 def __getattr__(name):
     # PEP 562: `BantamError` is built on first import (`from ._ts2py_adapters import BantamError`).
     if name == "BantamError":
@@ -1426,6 +1466,14 @@ def __getattr__(name):
         from ..touch import recallfile as _recallfile
 
         value = getattr(_recallfile, name)
+    elif name == "AssetNotFound":
+        # J93-4: a subclass of the reference's class and of `_JsError`, so a compiled `catch` holds
+        # it and a Python caller it escapes to still sees `bantamkit.assets.AssetNotFound`.
+        value = _lazy_asset_not_found()
+    elif name == "CANDIDATE_DIMENSIONS":
+        from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
+
+        value = list(_dimensions)
     else:
         value = None
     if value is not None:
@@ -1798,7 +1846,11 @@ def py_read_text(path, *_):
                 return handle.read()
         return _pathlib.Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
-        raise PyUnicodeDecodeError(str(error)) from None
+        wrapped = PyUnicodeDecodeError(str(error))
+        # J93-4: the CPython error itself, so a Python surface over a generated module can raise
+        # the class its callers catch (`bantamkit.shiftwork`).
+        wrapped.python_error = error
+        raise wrapped from None
 
 
 def _pure_as_is(path):
@@ -3156,3 +3208,220 @@ def experiment_rank(entries, direction, *_):
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         raise TypeError("ts2py: rank of anything but a list of entries is outside the subset")
     return _rank(entries, direction)
+
+
+# ------------------------------------------------------- J93-4 (#316 G5): shiftwork, the I/O half
+
+
+def parse_json_host_depth(text, *_):
+    """`parseJsonHostDepth` (runtime-ts/src/pyjson.ts): `json.loads(text)` as `shiftwork.py` called
+    it for the checkpoint and every ledger line, read to CPython's own depth (no `_json_too_deep`:
+    the J93-2 ruling for a checkpoint past both limits is that each side raises its own class, so
+    `RecursionError` goes on up as it did), answered tagged as `parse_json` answers; a malformed
+    text is `PyJSONDecodeError` with CPython's message."""
+    if not isinstance(text, str):
+        raise TypeError("ts2py: parseJsonHostDepth of anything but a string is outside the subset")
+    try:
+        value = _stdlib312().json_loads(text)
+    except _json.JSONDecodeError as error:
+        raise PyJSONDecodeError(str(error)) from None
+    return _tagged(value)
+
+
+def py_append_text(path, text, *_):
+    """`pyAppendText` (pyfs.ts): `Path(path).open("a", encoding="utf-8").write(text)`, which it ports
+    (the ledger's append in `shiftwork.py`: one open, write and close per line)."""
+    with _pathlib.Path(path).open("a", encoding="utf-8") as handle:
+        handle.write(text)
+    return _JS_UNDEFINED
+
+
+def py_write_text_exclusive(path, text, *_):
+    """`pyWriteTextExclusive` (pyfs.ts): `Path(path).open("x", encoding="utf-8").write(text)`, which
+    it ports (`shiftwork.py`'s checkpoint temp)."""
+    with _pathlib.Path(path).open("x", encoding="utf-8") as handle:
+        handle.write(text)
+    return _JS_UNDEFINED
+
+
+def py_write_bytes_exclusive(path, text, *_):
+    """`pyWriteBytesExclusive` (pyfs.ts): `Path(path).open("xb").write(text.encode("utf-8"))`, which
+    it ports (`shiftwork.py`'s draft temps)."""
+    with _pathlib.Path(path).open("xb") as handle:
+        handle.write(text.encode("utf-8"))
+    return _JS_UNDEFINED
+
+
+def py_read_bytes_equal(path, text, *_):
+    """`pyReadBytesEqual` (pyfs.ts): `Path(path).read_bytes() == text.encode("utf-8")`, which it
+    ports (`shiftwork.py`'s existing-brief test)."""
+    return _pathlib.Path(path).read_bytes() == text.encode("utf-8")
+
+
+def py_os_error_at(error, path, *_):
+    """`pyOSErrorAt` (pyfs.ts): `shiftwork.py`'s `_at`, `str(OSError(e.errno, e.strerror, path))`
+    (with `winerror` when the error has one; `str(e)` for an error with no errno)."""
+    if not isinstance(error, OSError):
+        raise TypeError("ts2py: pyOSErrorAt of anything but an OSError is outside the subset")
+    if error.errno is None:
+        return str(error)
+    winerror = getattr(error, "winerror", None)
+    if winerror is not None:
+        return str(OSError(error.errno, error.strerror, str(path), winerror))
+    return str(OSError(error.errno, error.strerror, str(path)))
+
+
+def shiftwork_repo_root(path, *_):
+    """`repoRoot` (runtime-ts/src/shiftworkhost.ts): `shiftwork.py`'s `_repo_root` as it stood before
+    J93-4 (`Path.absolute().parent`, then its parents, the first holding a `.git` entry), as a
+    string. UNRULED DIVERGENCE D2: Node folds `..` first (`path.resolve`)."""
+    start = _pathlib.Path(path).absolute().parent
+    for candidate in (start, *start.parents):
+        if _stdlib312().path_exists(candidate / ".git"):
+            return str(candidate)
+    return str(start)
+
+
+def shiftwork_follow_up_brief_is_file(root, brief, *_):
+    """`followUpBriefIsFile` (runtime-ts/src/shiftworkhost.ts): `shiftwork.py`'s test as it stood
+    before J93-4, `root / brief` (`..` left to the OS) neither NUL nor a lone surrogate and
+    `is_file()`. UNRULED DIVERGENCE D1: Node folds `nosuch/..` first (`path.join`)."""
+    target = _pathlib.Path(root) / brief
+    text = str(target)
+    if "\0" in text or any("\ud800" <= c <= "\udfff" for c in text):
+        return False
+    return _stdlib312().path_is_file(target)
+
+
+def shiftwork_draft_error_path(path, *_):
+    """`draftErrorPath` (runtime-ts/src/shiftworkhost.ts): the path `shiftwork.py`'s draft handed
+    `_at` before J93-4, `Path(path)`, as a string (`pathlib`'s spelling: `//` and `/./` folded).
+    UNRULED DIVERGENCE D3: Node names the path as the caller spelled it."""
+    return str(_pathlib.Path(path))
+
+
+def spawn_sync(command, options=_JS_UNDEFINED, *rest):
+    """`spawnSync(command, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`,
+    where shiftwork.ts runs a relay probe: Python is the reference, `shiftwork.py`'s
+    `_probe_passes`, `subprocess.run(command, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL,
+    timeout=timeout / 1000)` (which kills the shell with SIGKILL at the timeout, as the port's
+    `killSignal` asks since J93-2). Answers `{status}` with the exit status, or `{status: null,
+    error}` when the shell could not start or ran past the timeout."""
+    import subprocess as _subprocess
+
+    keys = {"shell", "cwd", "stdio", "timeout", "killSignal"}
+    if (
+        rest
+        or not isinstance(command, str)
+        or not isinstance(options, dict)
+        or set(options) != keys
+        or options["shell"] is not True
+        or options["stdio"] != "ignore"
+        or options["killSignal"] != "SIGKILL"
+    ):
+        raise TypeError(
+            "ts2py: spawnSync of anything but a relay probe's call is outside the subset"
+        )
+    try:
+        done = _subprocess.run(
+            command,
+            shell=True,
+            cwd=options["cwd"],
+            stdin=_subprocess.DEVNULL,
+            stdout=_subprocess.DEVNULL,
+            stderr=_subprocess.DEVNULL,
+            timeout=options["timeout"] / 1000,
+            check=False,
+        )
+    except (OSError, _subprocess.SubprocessError) as error:
+        return {"status": None, "error": error}
+    return {"status": done.returncode}
+
+
+def load_schema(name, *_):
+    """`loadSchema` (runtime-ts/src/assets.ts): `bantamkit.assets.load_schema`, which it mirrors arm
+    for arm (each runtime reads its own pack); a missing asset is the `AssetNotFound` row's class (a
+    subclass of the reference's), same message."""
+    from ..assets import AssetNotFound as _AssetNotFound
+    from ..assets import load_schema as _load_schema
+
+    try:
+        return _load_schema(name)
+    except _AssetNotFound as error:
+        if isinstance(error, _JsError):
+            raise
+        raise _asset_not_found(error) from None
+
+
+def load_tool_asset(name, *_):
+    """`loadToolAsset` (runtime-ts/src/assets.ts): `bantamkit.assets.load_tool_asset`, which it
+    mirrors. What the port throws past the two it shares with the reference (`AssetNotFound`, an
+    OS error) is the class a compiled `catch` reads: bytes that are not UTF-8 `PyUnicodeDecodeError`
+    (as `pyReadText` raises it), text that is not JSON the `SyntaxError` `JSON.parse` throws, each
+    with CPython's message (`shiftwork.py` caught the reference's two as `ValueError`)."""
+    from ..assets import AssetNotFound as _AssetNotFound
+    from ..assets import load_tool_asset as _load_tool_asset
+
+    try:
+        return _load_tool_asset(name)
+    except _AssetNotFound as error:
+        if isinstance(error, _JsError):
+            raise
+        raise _asset_not_found(error) from None
+    except UnicodeDecodeError as error:
+        wrapped = PyUnicodeDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
+    except ValueError as error:
+        raise _JsSyntaxError(str(error)) from None
+
+
+class PyJsonSchemaUnsupported(_JsError):
+    """`PyJsonSchemaUnsupported` (runtime-ts/src/pyjsonschema.ts): what `checkSchema` throws for a
+    schema it cannot use, here `jsonschema.SchemaError`'s message."""
+
+    _js_name = "PyJsonSchemaUnsupported"
+    name = "PyJsonSchemaUnsupported"
+
+
+def check_schema(schema, *_):
+    """`checkSchema` (runtime-ts/src/pyjsonschema.ts): Python is the reference,
+    `jsonschema.validators.validator_for(s).check_schema(s)` as `shiftwork.py`'s
+    `_accounting_schema` called it (a tagged schema untagged); a `SchemaError` is
+    `PyJsonSchemaUnsupported`."""
+    import jsonschema as _jsonschema
+
+    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and "t" in schema:
+        schema = _untagged(schema)
+    try:
+        _jsonschema.validators.validator_for(schema).check_schema(schema)
+    except _jsonschema.SchemaError as error:
+        raise PyJsonSchemaUnsupported(str(error)) from None
+    return _JS_UNDEFINED
+
+
+def experiment_spent(lines, unit_id, *_):
+    """`spent` (runtime-ts/src/experiment.ts): `bantamkit.experiment.spent`, to which the TypeScript
+    is held (`--suite shiftwork`, experimentation). Its lines are `exactLine`'s (a top-level int an
+    exact BigInt, the rest as `toJs` leaves it), read back as `json.loads` gave them to the
+    reference; the answer's ints are BigInts, as the port's `bigint`s, and None stays null."""
+    from ..experiment import spent as _spent
+
+    native = []
+    for line in lines:
+        if isinstance(line, dict):
+            native.append({k: (v.value if type(v) is _JsBigInt else v) for k, v in line.items()})
+        else:
+            native.append(line)
+    used = _spent(native, unit_id)
+    return {k: (None if v is None else _JsBigInt(v)) for k, v in used.items()}
+
+
+def py_resolve_target(path, *_):
+    """`pyResolveTarget` (pyfs.ts): `shiftwork.py`'s `_real_target`, which it ports: `Path.resolve()`
+    (3.12's, `stdlib312.path_resolve`) as a string, or `path` as given when that raises `OSError`
+    or `RuntimeError` (a symlink loop)."""
+    try:
+        return str(_stdlib312().path_resolve(path))
+    except (OSError, RuntimeError):
+        return path

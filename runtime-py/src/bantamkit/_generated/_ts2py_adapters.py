@@ -36,6 +36,7 @@ from ._ts2py_runtime import (
     _JsMap,
     _JsObject,
     _JsRangeError,
+    _JsSyntaxError,
     _JsTypeError,
 )
 
@@ -721,10 +722,14 @@ _OPEN_FLAGS = {
 _BINARY = getattr(_os, "O_BINARY", 0)
 
 
-def open_sync(path, flags="r", *rest):
-    if rest or flags not in _OPEN_FLAGS:
-        raise TypeError(f"ts2py: fs.openSync with flags {flags!r} or a mode is outside the subset")
-    return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, 0o666)
+def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
+    if mode is _JS_UNDEFINED:
+        mode = 0o666
+    if rest or flags not in _OPEN_FLAGS or isinstance(mode, bool) or not isinstance(mode, int):
+        raise TypeError(
+            f"ts2py: fs.openSync with flags {flags!r} or that mode is outside the subset"
+        )
+    return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
 def close_sync(fd, *_):
@@ -735,6 +740,8 @@ def close_sync(fd, *_):
 
 
 def write_sync(fd, data, *rest):
+    if not rest and isinstance(data, str):
+        return _os.write(fd, _node_utf8(data))
     if rest or not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError("ts2py: fs.writeSync of anything but (fd, buffer) is outside the subset")
     return _os.write(fd, data)
@@ -1181,6 +1188,33 @@ def _lazy_bantam_error():
     )
 
 
+def _lazy_asset_not_found():
+    from ..assets import AssetNotFound as python_class
+
+    def __init__(self, message=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, message)
+        self.name = type(self)._js_name
+
+    return type(
+        "AssetNotFound",
+        (_JsError, python_class),
+        {
+            "__doc__": "`AssetNotFound` (runtime-ts/src/assets.ts): bantamkit.assets.AssetNotFound "
+            "with JS's Error face, raised by the asset adapters for the reference's own.",
+            "__module__": __name__,
+            "_js_name": "AssetNotFound",
+            "_js_own": frozenset(),
+            "_js_own_methods": frozenset(),
+            "__init__": __init__,
+        },
+    )
+
+
+def _asset_not_found(error):
+    cls = globals().get("AssetNotFound") or __getattr__("AssetNotFound")
+    return cls(str(error))
+
+
 def __getattr__(name):
     if name == "BantamError":
         cls = _lazy_bantam_error()
@@ -1196,6 +1230,12 @@ def __getattr__(name):
         from ..touch import recallfile as _recallfile
 
         value = getattr(_recallfile, name)
+    elif name == "AssetNotFound":
+        value = _lazy_asset_not_found()
+    elif name == "CANDIDATE_DIMENSIONS":
+        from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
+
+        value = list(_dimensions)
     else:
         value = None
     if value is not None:
@@ -1479,7 +1519,9 @@ def py_read_text(path, *_):
                 return handle.read()
         return _pathlib.Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
-        raise PyUnicodeDecodeError(str(error)) from None
+        wrapped = PyUnicodeDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
 
 
 def _pure_as_is(path):
@@ -2592,3 +2634,168 @@ def experiment_rank(entries, direction, *_):
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         raise TypeError("ts2py: rank of anything but a list of entries is outside the subset")
     return _rank(entries, direction)
+
+
+
+
+def parse_json_host_depth(text, *_):
+    if not isinstance(text, str):
+        raise TypeError("ts2py: parseJsonHostDepth of anything but a string is outside the subset")
+    try:
+        value = _stdlib312().json_loads(text)
+    except _json.JSONDecodeError as error:
+        raise PyJSONDecodeError(str(error)) from None
+    return _tagged(value)
+
+
+def py_append_text(path, text, *_):
+    with _pathlib.Path(path).open("a", encoding="utf-8") as handle:
+        handle.write(text)
+    return _JS_UNDEFINED
+
+
+def py_write_text_exclusive(path, text, *_):
+    with _pathlib.Path(path).open("x", encoding="utf-8") as handle:
+        handle.write(text)
+    return _JS_UNDEFINED
+
+
+def py_write_bytes_exclusive(path, text, *_):
+    with _pathlib.Path(path).open("xb") as handle:
+        handle.write(text.encode("utf-8"))
+    return _JS_UNDEFINED
+
+
+def py_read_bytes_equal(path, text, *_):
+    return _pathlib.Path(path).read_bytes() == text.encode("utf-8")
+
+
+def py_os_error_at(error, path, *_):
+    if not isinstance(error, OSError):
+        raise TypeError("ts2py: pyOSErrorAt of anything but an OSError is outside the subset")
+    if error.errno is None:
+        return str(error)
+    winerror = getattr(error, "winerror", None)
+    if winerror is not None:
+        return str(OSError(error.errno, error.strerror, str(path), winerror))
+    return str(OSError(error.errno, error.strerror, str(path)))
+
+
+def shiftwork_repo_root(path, *_):
+    start = _pathlib.Path(path).absolute().parent
+    for candidate in (start, *start.parents):
+        if _stdlib312().path_exists(candidate / ".git"):
+            return str(candidate)
+    return str(start)
+
+
+def shiftwork_follow_up_brief_is_file(root, brief, *_):
+    target = _pathlib.Path(root) / brief
+    text = str(target)
+    if "\0" in text or any("\ud800" <= c <= "\udfff" for c in text):
+        return False
+    return _stdlib312().path_is_file(target)
+
+
+def shiftwork_draft_error_path(path, *_):
+    return str(_pathlib.Path(path))
+
+
+def spawn_sync(command, options=_JS_UNDEFINED, *rest):
+    import subprocess as _subprocess
+
+    keys = {"shell", "cwd", "stdio", "timeout", "killSignal"}
+    if (
+        rest
+        or not isinstance(command, str)
+        or not isinstance(options, dict)
+        or set(options) != keys
+        or options["shell"] is not True
+        or options["stdio"] != "ignore"
+        or options["killSignal"] != "SIGKILL"
+    ):
+        raise TypeError(
+            "ts2py: spawnSync of anything but a relay probe's call is outside the subset"
+        )
+    try:
+        done = _subprocess.run(
+            command,
+            shell=True,
+            cwd=options["cwd"],
+            stdin=_subprocess.DEVNULL,
+            stdout=_subprocess.DEVNULL,
+            stderr=_subprocess.DEVNULL,
+            timeout=options["timeout"] / 1000,
+            check=False,
+        )
+    except (OSError, _subprocess.SubprocessError) as error:
+        return {"status": None, "error": error}
+    return {"status": done.returncode}
+
+
+def load_schema(name, *_):
+    from ..assets import AssetNotFound as _AssetNotFound
+    from ..assets import load_schema as _load_schema
+
+    try:
+        return _load_schema(name)
+    except _AssetNotFound as error:
+        if isinstance(error, _JsError):
+            raise
+        raise _asset_not_found(error) from None
+
+
+def load_tool_asset(name, *_):
+    from ..assets import AssetNotFound as _AssetNotFound
+    from ..assets import load_tool_asset as _load_tool_asset
+
+    try:
+        return _load_tool_asset(name)
+    except _AssetNotFound as error:
+        if isinstance(error, _JsError):
+            raise
+        raise _asset_not_found(error) from None
+    except UnicodeDecodeError as error:
+        wrapped = PyUnicodeDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
+    except ValueError as error:
+        raise _JsSyntaxError(str(error)) from None
+
+
+class PyJsonSchemaUnsupported(_JsError):
+
+    _js_name = "PyJsonSchemaUnsupported"
+    name = "PyJsonSchemaUnsupported"
+
+
+def check_schema(schema, *_):
+    import jsonschema as _jsonschema
+
+    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and "t" in schema:
+        schema = _untagged(schema)
+    try:
+        _jsonschema.validators.validator_for(schema).check_schema(schema)
+    except _jsonschema.SchemaError as error:
+        raise PyJsonSchemaUnsupported(str(error)) from None
+    return _JS_UNDEFINED
+
+
+def experiment_spent(lines, unit_id, *_):
+    from ..experiment import spent as _spent
+
+    native = []
+    for line in lines:
+        if isinstance(line, dict):
+            native.append({k: (v.value if type(v) is _JsBigInt else v) for k, v in line.items()})
+        else:
+            native.append(line)
+    used = _spent(native, unit_id)
+    return {k: (None if v is None else _JsBigInt(v)) for k, v in used.items()}
+
+
+def py_resolve_target(path, *_):
+    try:
+        return str(_stdlib312().path_resolve(path))
+    except (OSError, RuntimeError):
+        return path

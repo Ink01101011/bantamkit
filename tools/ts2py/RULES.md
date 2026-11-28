@@ -1536,7 +1536,7 @@ already read (the batch view and its #263/#264/#265 refusals, the run-output, co
 refusals, the hints, `modelRefusal`, `accountingRefusal`, `reservedRefusal`, the agreements, the
 follow-up unit and the follow-ups' graph and role checks, `planBatches`'s answer, the draft up to
 its write, `timestamp`) moved to `shiftworkcore.ts`, which ts2py compiles in the G1-G4 call; the
-I/O half stays in `shiftwork.ts` (Node's answers unchanged: npm test). Three seams are passed in as
+I/O half stays in `shiftwork.ts` (Node's answers unchanged: npm test; J93-4 generated it too, below). Three seams are passed in as
 functions, called where the reference read them: the accounting line's shape, the checkpoint
 schema, the budget view. The first compile of the module counted **18 refusals**: 9 imports with no
 adapter (rows below), 3 callbacks that were not inline arrows (`.map(idOf)` twice, `.map(toJs)`:
@@ -1566,3 +1566,45 @@ The member audit (`--suite ts2py`, `lib/adaptermembers.mjs`) reads `new Date(ms)
 lowering above, not as reads off the `Date` adapter (as it reads `toISOString`), and the `rank`
 entries' `id` through a new dict-producer row. Runtime names added (2): `_js_m_flatMap`,
 `_js_date_utc`. Every other generated module recompiles byte for byte.
+
+## J93-4 (#316 G5 b: `shiftwork.ts`, the I/O half of shiftwork, generated)
+
+J93-4 compiles `runtime-ts/src/shiftwork.ts` itself in the G1-G4 call, beside J93-3's
+`shiftworkcore.ts`: the read and full-schema validation, the ledger (`briefed`, `ledger`,
+`recordEvent`, `frozen` / `freeze`, `clockOutLines`), the candidate, contention and budget gates,
+the relay probe, `<checkpoint>.lock`, `clockOutLocked`'s log-then-commit, `status` and its archive
+search, `planBatches` and the draft's write. `runtime-py/src/bantamkit/shiftwork.py` is now the
+Python surface over `_generated/shiftwork.py` (signatures, constants, the tag boundary, the module
+attribute `time` that stamps every line, and `_timestamp` / `_briefed` / `_ledger`). No new ts2py
+rule: the first compile counted **34 refusals**, all closed in the TypeScript (Node's answers
+unchanged, `npm test`) or by an adapter row:
+
+- 8 callbacks that were not inline arrows (`.map(text)`, `.map(toJs)`, `.map(str)`, `.map(exactLine)`);
+- 2 renamed imports (`budget as budgetOf`, `refusal as budgetRefusal`, `spent as spentOf`), and then
+  4 local `refusal` bindings that shadowed the job budget's (renamed by destructuring);
+- `Object.defineProperty` in `exactLine` (now `Object.fromEntries`, own data keys as before);
+- `.write` / `.doc` read off `DraftArgs` (destructured);
+- `instanceof SyntaxError` (read as `e instanceof Error && e.name === 'SyntaxError'`) and the
+  adapter classes below.
+
+Found by running the compiled module: `e.message` of an OS error (read through `pyOSErrorText`), a
+Python `AssetNotFound` and CPython's symlink-loop `RuntimeError` that a compiled `catch` cannot hold
+(`AssetNotFound` is built as a `_JsError` subclass of the reference's class; `realTarget` is the
+`pyResolveTarget` row). The lock's wait is on `performance.now()` (the reference's
+`time.monotonic()`, `storage/lock.ts`'s J90-1F reason), staleness on the wall clock as before.
+
+### Adapters (J93-4, #316 G5 b: `shiftwork`)
+
+| Import | Python | Faithful because |
+|---|---|---|
+| `loadSchema`, `loadToolAsset`, `AssetNotFound` (`assets.ts`) | `bantamkit.assets.load_schema` / `load_tool_asset`; a missing asset as a `_JsError` subclass of the reference's `AssetNotFound`; a pack that is not UTF-8 `PyUnicodeDecodeError`, not JSON `SyntaxError` | Python is the reference (assets.ts mirrors it) |
+| `spawnSync` (`node:child_process`) | `subprocess.run(probe, shell=True, cwd, DEVNULL x3, timeout)`, `{status}` or `{status: null, error}` | Python is the reference (`_probe_passes`); SIGKILL at the timeout on both sides since J93-2 |
+| `pyAppendText`, `pyWriteTextExclusive`, `pyWriteBytesExclusive`, `pyReadBytesEqual`, `pyOSErrorAt`, `pyResolveTarget` (`memory/pyfs.ts`) | `Path.open("a")`, `open("x")`, `open("xb")`, `read_bytes() ==`, `_at`, `_real_target` | Python is the reference: each ports the call `shiftwork.py` made |
+| `parseJsonHostDepth`, `PyJSONDecodeError` (`pyjson.ts`) | `json.loads` with no depth of its own (not the `parseJson` row's 512, J89-5e), tagged | the reference read the checkpoint and the ledger with plain `json.loads`; the 20,000-deep ruling (J93-2) keeps each side's raise |
+| `checkSchema`, `PyJsonSchemaUnsupported` (`pyjsonschema.ts`) | `validator_for(s).check_schema(s)`, `SchemaError` as the class | Python is the reference (`_accounting_schema`) |
+| `spent`, `CANDIDATE_DIMENSIONS` (`experiment.ts`) | `bantamkit.experiment.spent` over `exactLine`'s lines, its ints BigInts | experiment.ts is held to it (`--suite shiftwork`) |
+| `repoRoot`, `followUpBriefIsFile`, `draftErrorPath` (`shiftworkhost.ts`) | `shiftwork.py`'s code as it stood before J93-4 | **NOT a port: UNRULED DIVERGENCES D1-D3**, pinned per side (`unruled/*` in `--suite shiftwork` and `--suite shiftwork-draft`) |
+
+`fs.openSync` takes a mode (the lock's 0o644, as open(2) is handed it) and `fs.writeSync` a string
+(Node's `writeString`, one write(2) of its UTF-8). The member audit has one new dict producer,
+`spawn_sync`. Every other generated module recompiles byte for byte.

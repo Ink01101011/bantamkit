@@ -111,6 +111,11 @@ def _dicts_in(value, out):
     return out
 
 
+def _probe_options(cwd: str) -> dict:
+    """The options `probePasses` hands `spawnSync` (shiftwork.ts), at a short timeout."""
+    return {"shell": True, "cwd": cwd, "stdio": "ignore", "timeout": 5000, "killSignal": "SIGKILL"}
+
+
 def _adapters(request) -> dict:
     """J90-P5: what each adapter object REALLY provides. A class: its `_js_own` (the members
     `_js_object_get` answers; anything else is `undefined`). A dict producer: every dict it built
@@ -138,6 +143,12 @@ def _adapters(request) -> dict:
         "file_links": [adapters.file_links(str(fact), [])],
         "experiment_rank": [
             adapters.experiment_rank([{"id": "a", "score": "1", "sha": "0" * 40}], "minimize")
+        ],
+        # J93-4: a probe that ran (`{status}`) and one whose shell could not start in its
+        # directory (`{status, error}`).
+        "spawn_sync": [
+            adapters.spawn_sync("exit 3", _probe_options(str(fact.parent))),
+            adapters.spawn_sync("true", _probe_options(str(fact.parent / "no-such-dir"))),
         ],
         "component._context_in": [
             component._context_in(

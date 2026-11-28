@@ -2045,5 +2045,33 @@
    1,
    "status cursor=N1"
   ]
+ ],
+ "unruled/follow-up-brief-through-a-missing-directory-and-dot-dot": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/nosuch/../F1.md, which is not a file",
+   "ok cursor=N2"
+  ]
+ ],
+ "unruled/repo-root-of-a-checkpoint-path-with-dot-dot": [
+  [
+   0,
+   "brief",
+   "escalate open question: is there a .git here?"
+  ]
+ ],
+ "unruled/draft-error-path-checkpoint-under-a-file": [
+  [
+   1,
+   "error: checkpoint <dir>/file//job.json unwritable: [Errno 17] File exists: '<dir>/file/job.json'",
+   "error: checkpoint <dir>/file//job.json unwritable: [Errno 17] File exists: '<dir>/file//job.json'"
+  ]
+ ],
+ "unruled/draft-error-path-brief-under-a-file": [
+  [
+   1,
+   "error: brief <dir>/file/./b/a.md unwritable: [Errno 20] Not a directory: '<dir>/file/b/a.md'",
+   "error: brief <dir>/file/./b/a.md unwritable: [Errno 20] Not a directory: '<dir>/file/./b/a.md'"
+  ]
  ]
 }

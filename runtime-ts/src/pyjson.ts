@@ -623,6 +623,18 @@ export function parseJson(s: string): PyValue {
   return value;
 }
 
+/**
+ * `json.loads` as the shift-work reader calls it: `parseJson`, read to the host's own depth (#316
+ * G5, J93-4). The `parseJson` adapter reads at most 512 deep (J89-5e, the queries sidecar's
+ * ruling); `shiftwork.py` read the checkpoint and the ledger with `json.loads` itself, bounded only
+ * by CPython (and Node by its stack), and the ruling for a checkpoint past both limits (J93-2,
+ * group 10) is that each side raises its own class. So the generated module reads through this
+ * name, whose adapter is that plain `json.loads`, and no answer of either side moves.
+ */
+export function parseJsonHostDepth(s: string): PyValue {
+  return parseJson(s);
+}
+
 /** `raw_decode` without the codepoint conversion, for callers that slice with the offset. */
 function scanValueTop(s: string, idx: number): [PyValue, number] {
   return scanValue(s, idx);

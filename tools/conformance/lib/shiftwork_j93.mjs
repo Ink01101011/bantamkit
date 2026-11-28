@@ -621,6 +621,35 @@ const out1 = (over = {}) => OUT('N1', 'done', over);
 }
 
 /**
+ * J93-4 (#316 G5) found three inputs on which the hand-written Python and the port answer
+ * differently today (both at b302d343, before the I/O half was generated). Generating that half
+ * would have given Python Node's answer, so the three path spellings stay each side's own behind
+ * `runtime-ts/src/shiftworkhost.ts` (adapter rows marked NOT a port) and are pinned here as UNRULED
+ * for the orchestrator, per side. D3 is the draft spec `unruled/draft-error-path-*` below.
+ *   D1  a follow-up brief_path through a directory that does not exist and `..`.
+ *   D2  a checkpoint path holding `..`, whose repo root a relay probe runs in.
+ */
+export const UNRULED_J93_4 = 'UNRULED DIVERGENCE (J93-4): not ruled in docs/porting.md and not fixed; ';
+{
+  const d = baseDoc();
+  add({
+    name: 'unruled/follow-up-brief-through-a-missing-directory-and-dot-dot',
+    unruled: 'D1: Python joins `root / brief` and leaves `..` to the OS, so `briefs/nosuch/../F1.md` is not a file; Node folds `nosuch/..` with path.join and finds briefs/F1.md',
+    files: { ...ckpt(d), 'briefs/F1.md': b64('x\n') },
+    calls: [OUT('N1', 'done', { follow_ups: J([{ id: 'F1', title: 'f one', brief_path: 'briefs/nosuch/../F1.md', role: 'implementer' }]) }), ST()],
+  });
+  const q = baseDoc();
+  q.handoff.open_questions = [{ q: 'is there a .git here?', kind: 'relay', probe: 'test -d .git' }];
+  add({
+    name: 'unruled/repo-root-of-a-checkpoint-path-with-dot-dot',
+    unruled: 'D2: Python starts the repo-root walk at Path.absolute() of `<dir>/sub/../checkpoint.json`, which keeps `..`, and so reaches `<dir>/sub` (it holds .git) and runs the relay probe there; Node starts at path.resolve, `<dir>`, and does not',
+    files: { ...ckpt(q), 'sub/.git/HEAD': b64('x') },
+    target: '@DIR@/sub/../checkpoint.json',
+    calls: [IN(), ST()],
+  });
+}
+
+/**
  * Group 17, out of the default suite: one relay probe that ignores SIGTERM and would, once past
  * `PROBE_TIMEOUT_S`, exit 0 and leave a file. Killed at the timeout (Python always; Node since
  * J93-2's `killSignal: 'SIGKILL'`), the question stays pending and nothing is left; Node before
@@ -693,6 +722,10 @@ const draftSpecs = [];
   ds('write-title-with-a-nul', at({}, { title: 'a\u0000b' }));
   // write false touches nothing, so it composes as before
   ds('no-write-checkpoint-path-with-a-nul', dr({ checkpoint: 'job\u0000.json' }));
+  // J93-4 D3, UNRULED (see `UNRULED_J93_4` above): a write-side OS error names the path as
+  // `pathlib` normalises it on Python (`_at` was handed `Path(checkpoint)`) and as given on Node
+  dspec('unruled/draft-error-path-checkpoint-under-a-file', at({ checkpoint: '@DIR@/file//job.json' }), [WRITE('file', 'x')], { unruled: 'D3: Python names `<dir>/file/job.json` in the OS error, Node `<dir>/file//job.json`' });
+  dspec('unruled/draft-error-path-brief-under-a-file', at({ briefs_dir: '@DIR@/file/./b' }), [WRITE('file', 'x')], { unruled: 'D3: Python names `<dir>/file/b/a.md` in the OS error, Node `<dir>/file/./b/a.md`' });
   // J93-3 (b), ruled Python as Node 2026-11-27: the `declared is ...` list sorts job.roles' keys by
   // UTF-16 code unit (an astral key, high surrogate U+D83D, before U+FFFF), not by code point
   const astral = '😀';
@@ -869,7 +902,7 @@ export function j93Cases(list, run, prefix) {
         // instead of making it vanish; an unpinned step has one only while it differs.
         const pinned = (PINS[spec.name] ?? []).some(([step]) => step === s);
         if (!pinned && JSON.stringify(a) === JSON.stringify(b)) continue;
-        cases.push({ name: `${prefix}/ruling: ${spec.name}/${s}:${spec.calls[s]?.fn ?? '?'}`, kind: 'json', expected: a, actual: b, ruling: spec.ruled ?? UNRULED + spec.unruled });
+        cases.push({ name: `${prefix}/ruling: ${spec.name}/${s}:${spec.calls[s]?.fn ?? '?'}`, kind: 'json', expected: a, actual: b, ruling: spec.ruled ?? (spec.name.startsWith('unruled/') ? UNRULED_J93_4 : UNRULED) + spec.unruled });
       }
       for (const [s, wantPy, wantNd] of PINS[spec.name] ?? []) {
         cases.push({ name: `${prefix}/pin/${spec.name}/${s}`, kind: 'json', expected: { python: wantPy, node: wantNd }, actual: { python: py[s] ? brief(py[s], dir, { raisedClassOnly: true }) : '(missing)', node: nd[s] ? brief(nd[s], dir, { raisedClassOnly: true }) : '(missing)' } });

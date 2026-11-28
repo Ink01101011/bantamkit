@@ -85,31 +85,33 @@ import { schemaError } from './contract.js';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { closeSync, openSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import {
-  asPyOSError,
   pyAppendText,
   pyJoin,
-  pyNewlineOut,
   PyOSError,
+  pyOSErrorAt,
+  pyOSErrorText,
+  pyReadBytesEqual,
   pyReplace,
-  pyResolve,
+  pyResolveTarget,
   pyUnlink,
   pyReadText,
   PyUnicodeDecodeError,
-  pyExists,
-  pyIsFile,
   pyLexists,
   pyMkdirParents,
   pyParent,
+  pyWriteBytesExclusive,
+  pyWriteTextExclusive,
 } from './memory/pyfs.js';
-import { dumpJson, fromJs, parseJson, PyJSONDecodeError, toJs, type PyValue } from './pyjson.js';
-import { budget as budgetOf, refusal as budgetRefusal, type BudgetView, type Dimension } from './jobbudget.js';
+import { dumpJson, fromJs, parseJsonHostDepth, PyJSONDecodeError, toJs, type PyValue } from './pyjson.js';
+import { budget, refusal, type BudgetView, type Dimension } from './jobbudget.js';
 import { checkSchema, PyJsonSchemaUnsupported } from './pyjsonschema.js';
 import { pyTruthy } from './pysem.js';
-import { CANDIDATE_DIMENSIONS, spent as spentOf } from './experiment.js';
+import { CANDIDATE_DIMENSIONS, spent } from './experiment.js';
 import { searchArchived } from './storage/retention.js';
+// J93-4 (#316 G5): the path spellings the runtimes do not share yet (D1, D2, D3: UNRULED).
+import { draftErrorPath, followUpBriefIsFile, repoRoot } from './shiftworkhost.js';
 // J93-3 (#316 G5): the pure half, generated for Python; this module is the I/O half around it.
 import {
   accountingRefusal,
@@ -245,14 +247,15 @@ function readValid(path: string): ReadResult {
     // a raised error while a missing file answered `result: error`. Same sentence head as the
     // missing file: the bytes could not be read. The paragraph above that says it escapes in
     // both runtimes is the history; it no longer does in either.
-    if (e instanceof PyOSError || e instanceof PyUnicodeDecodeError) {
+    if (e instanceof PyOSError) return { document: null, refusal: errorResult(`checkpoint unreadable: ${pyOSErrorText(e)}`) };
+    if (e instanceof PyUnicodeDecodeError) {
       return { document: null, refusal: errorResult(`checkpoint unreadable: ${e.message}`) };
     }
     throw e;
   }
   let document: PyValue;
   try {
-    document = parseJson(raw);
+    document = parseJsonHostDepth(raw);
   } catch (e) {
     if (e instanceof PyJSONDecodeError) {
       return { document: null, refusal: errorResult(`checkpoint is not parseable as JSON: ${e.message}`) };
@@ -401,7 +404,7 @@ function briefed(log: string, unitId: string): boolean {
   for (const line of content.split(SPLITLINES)) {
     let record: PyValue;
     try {
-      record = parseJson(line);
+      record = parseJsonHostDepth(line);
     } catch (e) {
       if (!(e instanceof PyJSONDecodeError)) throw e;
       continue;
@@ -490,7 +493,7 @@ function candidateGate(log: string, doc: PyDict, unit: PyDict): string | null {
     return `experiment allows ${pyFormat(cap)} candidates in flight; ${holders.join(', ')} hold them`;
   }
   const limit = declared.v.get('candidate_budget');
-  const used = spentOf(ledger(log).map(exactLine), id);
+  const used = spent(ledger(log).map((line) => exactLine(line)), id);
   for (const dim of CANDIDATE_DIMENSIONS) {
     const cap_ = limit !== undefined && limit.t === 'dict' ? limit.v.get(dim) : undefined;
     if (cap_ === undefined) continue;
@@ -514,7 +517,7 @@ function candidateGate(log: string, doc: PyDict, unit: PyDict): string | null {
 /** The unit's `touches` as plain strings, `[]` when it declares none. */
 function touchesOf(unit: PyDict): string[] {
   const touches = unit.v.get('touches');
-  return touches !== undefined && touches.t === 'list' ? touches.v.map(text) : [];
+  return touches !== undefined && touches.t === 'list' ? touches.v.map((t) => text(t)) : [];
 }
 
 /**
@@ -548,7 +551,7 @@ function ledger(log: string): PyValue[] {
   const lines: PyValue[] = [];
   for (const line of content.split(SPLITLINES)) {
     try {
-      lines.push(parseJson(line));
+      lines.push(parseJsonHostDepth(line));
     } catch (e) {
       if (!(e instanceof PyJSONDecodeError)) throw e;
     }
@@ -564,11 +567,10 @@ function ledger(log: string): PyValue[] {
  */
 function exactLine(line: PyValue): unknown {
   if (line.t !== 'dict') return toJs(line);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of line.v) {
-    Object.defineProperty(out, k, { value: v.t === 'int' ? v.v : toJs(v), writable: true, enumerable: true, configurable: true });
-  }
-  return out;
+  // Own data properties in the line's order, `__proto__` included, as `toJs` builds them.
+  const entries: [string, unknown][] = [];
+  for (const [k, v] of line.v) entries.push([k, v.t === 'int' ? v.v : toJs(v)]);
+  return Object.fromEntries(entries);
 }
 
 /**
@@ -581,7 +583,7 @@ export function clockOutLines(log: string): LedgerLine[] {
   const lines: LedgerLine[] = [];
   // J93-2: the hints read unit ids, thread ids and `path` words off these lines, never a number,
   // so they keep the JavaScript values they always read.
-  for (const record of ledger(log).map(toJs)) {
+  for (const record of ledger(log).map((line) => toJs(line))) {
     if (record === null || typeof record !== 'object' || Array.isArray(record)) continue;
     const rec = record as LedgerLine;
     const event = rec.event;
@@ -612,7 +614,7 @@ function budgetView(log: string, doc: PyDict, exclude: string | null = null): Bu
   const inFlight = subList(subDict(doc, 'plan'), 'units')
     .v.map((u) => text(field(u as PyDict, 'id')))
     .filter((id) => id !== exclude && briefed(log, id)).length;
-  return budgetOf(ledger(log).map(toJs), limit, inFlight);
+  return budget(ledger(log).map((line) => toJs(line)), limit, inFlight);
 }
 
 function contention(log: string, doc: PyDict, unit: PyDict): string | null {
@@ -669,9 +671,10 @@ function contention(log: string, doc: PyDict, unit: PyDict): string | null {
  * escalating on its dangling cursor, because `all([])` is true.
  */
 export function clockIn(checkpoint: string, unitId: string | null = null, options: ClockOptions = {}): PyValue {
-  const { document, refusal } = readValid(pyJoin(checkpoint));
-  if (refusal !== null) return refusal;
-  const doc = document!;
+  // Not destructured: `refusal` is the job budget's, called below.
+  const read = readValid(pyJoin(checkpoint));
+  if (read.refusal !== null) return read.refusal;
+  const doc = read.document!;
   const handoff = subDict(doc, 'handoff');
   const openQuestions = subList(handoff, 'open_questions');
   if (openQuestions.v.length > 0) {
@@ -728,7 +731,7 @@ export function clockIn(checkpoint: string, unitId: string | null = null, option
   if (contended !== null) return errorResult(contended);
   // #262/D5: last, so every refusal above keeps its sentence; nothing is written on it.
   const spend = budgetView(logPath(pyJoin(checkpoint)), doc, selected);
-  const over = spend !== null ? budgetRefusal(spend) : null;
+  const over = spend !== null ? refusal(spend) : null;
   if (over !== null) return errorResult(over);
   // F6: the brief is issued, so say so in the ledger — best effort, and only on this branch:
   // a refusal above issued nothing and therefore records nothing. `pyJoin` is the same
@@ -751,7 +754,7 @@ export function clockIn(checkpoint: string, unitId: string | null = null, option
     ['upstream', { t: 'list', v: ('declared' in view ? view.declared!.get(unit) ?? [] : []).map((dep) => upstreamOf(doc, dep)) }],
     ['prior_attempts', { t: 'list', v: [...attemptsOf(unit)] }],
     // #261: always present, `[]` when the job has adopted none.
-    ['agreements', { t: 'list', v: [...strings(subDict(doc, 'job').v.get('agreements'))].map(str) }],
+    ['agreements', { t: 'list', v: [...strings(subDict(doc, 'job').v.get('agreements'))].map((a) => str(a)) }],
     // #324: advisory hints, computed before the brief's own line is written.
     ['hints', briefHints],
   ]);
@@ -917,11 +920,12 @@ function accountingSchema(): Record<string, unknown> | null {
     // OS will not hand over; bytes that are not UTF-8 (`UnicodeDecodeError`, a `ValueError`
     // there and `PyUnicodeDecodeError` here); text that is not JSON (`JSONDecodeError` there,
     // `SyntaxError` out of `JSON.parse` here). Anything else is a defect and still escapes.
+    // `SyntaxError` by its name: the class is a built-in the generated module reads off the error.
     if (
       e instanceof AssetNotFound ||
       e instanceof PyOSError ||
       e instanceof PyUnicodeDecodeError ||
-      e instanceof SyntaxError
+      (e instanceof Error && e.name === 'SyntaxError')
     ) {
       return null;
     }
@@ -1020,19 +1024,6 @@ function followUpItems(value: unknown): Map<string, PyValue>[] {
 }
 
 /**
- * #260: where a follow-up's `brief_path` is resolved — the nearest ancestor of the checkpoint's
- * directory (itself included) holding a `.git` entry, else that directory. No `git` is run.
- * Same rule as `shiftwork.py`'s `_repo_root`.
- */
-function repoRoot(path: string): string {
-  const start = dirname(resolve(path));
-  for (let candidate = start; ; candidate = dirname(candidate)) {
-    if (pyExists(join(candidate, '.git'))) return candidate;
-    if (dirname(candidate) === candidate) return start;
-  }
-}
-
-/**
  * #260/D2: the first fault in a clock-out's follow-ups, checked whole before any write, in
  * `_follow_ups_refusal`'s order: duplicate id, brief not a file, the planner's own sentence for
  * an unknown dependency or a cycle (only when the document without them batched), and a role
@@ -1044,10 +1035,8 @@ function followUpsRefusal(path: string, doc: PyDict, unit: PyDict, items: Map<st
   const root = repoRoot(path);
   for (const item of items) {
     const brief = item.get('brief_path');
-    const target = brief !== undefined && brief.t === 'str' ? (isAbsolute(brief.v) ? brief.v : join(root, brief.v)) : null;
-    // J93-2: a path holding a NUL or a lone surrogate names no file (`Path.is_file` answers False
-    // for both); never test a U+FFFD-substituted name in its place, nor let the OS call throw.
-    if (target === null || unnameable(target) || !pyIsFile(target)) {
+    // J93-4: `repoRoot` and the brief's test are `shiftworkhost.ts`'s (D1, D2: UNRULED).
+    if (brief === undefined || brief.t !== 'str' || !followUpBriefIsFile(root, brief.v)) {
       return `follow-up ${shown(item.get('id'))} names brief ${shown(brief)}, which is not a file`;
     }
   }
@@ -1127,11 +1116,8 @@ export function clockOut(
  * resolves: the read, the ledger and every sentence use the path as given.
  */
 function realTarget(path: string): string {
-  try {
-    return pyResolve(path);
-  } catch {
-    return path; // a symlink loop, or a path the OS will not resolve — `Path.resolve`'s own arm
-  }
+  // A symlink loop, or a path the OS will not resolve, is the path as given (`pyResolveTarget`).
+  return pyResolveTarget(path);
 }
 
 /**
@@ -1146,7 +1132,9 @@ function realTarget(path: string): string {
  * the caller can retry — never let through, which is the race.
  */
 function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: PyValue | null } {
-  const deadline = Date.now() + waitMs;
+  // J93-4: the wait on a monotonic clock, as the reference's `time.monotonic()` (`storage/lock.ts`'s
+  // J90-1F reason); staleness stays on the wall clock, compared with a file's mtime.
+  const deadline = performance.now() + waitMs;
   for (;;) {
     let fd: number;
     try {
@@ -1158,7 +1146,7 @@ function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: Py
       } catch {
         /* released between the open and the stat: go round again */
       }
-      if (Date.now() >= deadline) {
+      if (performance.now() >= deadline) {
         return { held: false, refusal: errorResult(`checkpoint locked by another clock-out, nothing written: ${lock}`) };
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_POLL_MS);
@@ -1173,18 +1161,9 @@ function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: Py
   }
 }
 
-/** `tmp.open("x", encoding="utf-8").write(text)` — O_EXCL, newline translation included. */
-function pyWriteTextExclusive(path: string, text: string): void {
-  try {
-    writeFileSync(path, pyNewlineOut(text), { encoding: 'utf8', flag: 'wx' });
-  } catch (e) {
-    throw asPyOSError(e, path, undefined, 'crt');
-  }
-}
-
 /** `str(OSError(e.errno, e.strerror, str(path)))`: the sentence with the checkpoint in the filename slot. */
 function atCheckpoint(e: PyOSError, path: string): string {
-  return new PyOSError(e.errno, e.code, e.strerror, path, null, e.winerror).message;
+  return pyOSErrorAt(e, path);
 }
 
 /** `clock_out`'s body, run under the lock its caller holds: mutate, validate, write. */
@@ -1198,8 +1177,8 @@ function clockOutLocked(
   accounting: unknown,
   options: ClockOptions,
 ): PyValue {
-  const { document, refusal } = readValid(path);
-  if (refusal !== null) return refusal;
+  const { document, refusal: unread } = readValid(path);
+  if (unread !== null) return unread;
   const doc = document!;
   const unit = findUnit(doc, unitId);
   if (unit === null) return errorResult(`unit ${unitId} is not in the plan`);
@@ -1269,13 +1248,13 @@ function clockOutLocked(
     if (typeof changed === 'string') return errorResult(changed);
     if (changed !== null) {
       const [listed, adopted, retired] = changed;
-      subDict(doc, 'job').v.set('agreements', { t: 'list', v: listed.map(str) });
+      subDict(doc, 'job').v.set('agreements', { t: 'list', v: listed.map((a) => str(a)) });
       subList(doc, 'retro').v.push(
         dict([
           ['trigger', str(unitId)],
           ['patch_applied_to', str('job.agreements')],
-          ['adopted', { t: 'list', v: adopted.map(str) }],
-          ['retired', { t: 'list', v: retired.map(str) }],
+          ['adopted', { t: 'list', v: adopted.map((a) => str(a)) }],
+          ['retired', { t: 'list', v: retired.map((a) => str(a)) }],
         ]),
       );
     }
@@ -1348,7 +1327,7 @@ function clockOutLocked(
     pyAppendText(log, `${dumpJson({ t: 'dict', v: record }, { sortKeys: true })}\n`);
   } catch (e) {
     if (!(e instanceof PyOSError)) throw e;
-    return errorResult(`accounting log unwritable, checkpoint untouched: ${e.message}`);
+    return errorResult(`accounting log unwritable, checkpoint untouched: ${pyOSErrorText(e)}`);
   }
 
   // #116: a PER-WRITER temp name, created exclusively — never `with_suffix(".tmp")`, which
@@ -1402,8 +1381,8 @@ function clockOutLocked(
  * answer is unchanged.
  */
 export function status(checkpoint: string, search: string | null = null): PyValue {
-  const { document, refusal } = readValid(pyJoin(checkpoint));
-  if (refusal !== null) return refusal;
+  const { document, refusal: unread } = readValid(pyJoin(checkpoint));
+  if (unread !== null) return unread;
   const doc = document!;
   const counts = new Map<string, PyValue>();
   for (const unit of subList(subDict(doc, 'plan'), 'units').v) {
@@ -1464,8 +1443,8 @@ export function status(checkpoint: string, search: string | null = null): PyValu
  * unknown-dependency / cycle sentences for a graph that cannot batch.
  */
 export function planBatches(checkpoint: string): PyValue {
-  const { document, refusal } = readValid(pyJoin(checkpoint));
-  if (refusal !== null) return refusal;
+  const { document, refusal: unread } = readValid(pyJoin(checkpoint));
+  if (unread !== null) return unread;
   const doc = document!;
   // J93-3: the answer is assembled by the pure half; the budget view reads the ledger here.
   return planAnswer(doc, () => {
@@ -1483,7 +1462,7 @@ const draftError = (reason: string, written: readonly string[]): PyValue =>
   dict([
     ['result', str('error')],
     ['reason', str(reason)],
-    ['written', { t: 'list', v: written.map(str) }],
+    ['written', { t: 'list', v: written.map((w) => str(w)) }],
   ]);
 
 /**
@@ -1498,8 +1477,10 @@ const draftError = (reason: string, written: readonly string[]): PyValue =>
 export function draft(args: DraftArgs): PyValue {
   const composed = draftPlan(args, () => loadSchema(SCHEMA_NAME));
   if (composed.refusal !== null) return composed.refusal;
-  if (!composed.write) return { t: 'dict', v: composed.answer! };
-  return draftWrite(composed.checkpoint, composed.doc!, composed.briefs, composed.answer!);
+  // Destructured: `write` and `doc` are also member names a class declares.
+  const { write, doc } = composed;
+  if (!write) return { t: 'dict', v: composed.answer! };
+  return draftWrite(composed.checkpoint, doc!, composed.briefs, composed.answer!);
 }
 
 /** `tmp.open("xb").write(data); tmp.replace(dest)` with the parent made first — `landed`. */
@@ -1507,11 +1488,7 @@ function landed(dest: string, data: string): void {
   pyMkdirParents(pyParent(dest));
   const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
-    try {
-      writeFileSync(tmp, Buffer.from(data, 'utf8'), { flag: 'wx' });
-    } catch (e) {
-      throw asPyOSError(e, tmp, undefined, 'crt');
-    }
+    pyWriteBytesExclusive(tmp, data);
     pyReplace(tmp, dest);
   } catch (e) {
     try {
@@ -1546,11 +1523,11 @@ function draftWrite(
     pyMkdirParents(pyParent(real));
   } catch (e) {
     if (!(e instanceof PyOSError)) throw e;
-    return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, checkpoint)}`, []);
+    return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, draftErrorPath(checkpoint))}`, []);
   }
   const lock = `${real}.lock`;
-  const { held, refusal } = acquireLock(lock, LOCK_WAIT_MS);
-  if (refusal !== null) return draftError(text((refusal as PyDict).v.get('reason')!), []);
+  const { held, refusal: locked } = acquireLock(lock, LOCK_WAIT_MS);
+  if (locked !== null) return draftError(text((locked as PyDict).v.get('reason')!), []);
   try {
     return draftWriteLocked(checkpoint, real, doc, briefs, answer);
   } finally {
@@ -1579,7 +1556,7 @@ function draftWriteLocked(
     if (pyLexists(brief.path)) {
       let same = false;
       try {
-        same = readFileSync(brief.path).equals(Buffer.from(brief.bytes, 'utf8'));
+        same = pyReadBytesEqual(brief.path, brief.bytes);
       } catch {
         same = false;
       }
@@ -1594,7 +1571,7 @@ function draftWriteLocked(
       landed(brief.path, brief.bytes);
     } catch (e) {
       if (!(e instanceof PyOSError)) throw e;
-      return draftError(`brief ${brief.path} unwritable: ${atCheckpoint(e, brief.path)}`, written);
+      return draftError(`brief ${brief.path} unwritable: ${atCheckpoint(e, draftErrorPath(brief.path))}`, written);
     }
     written.push(brief.path);
   }
@@ -1603,9 +1580,9 @@ function draftWriteLocked(
     landed(real, `${dumpJson(doc, { indent: 2 })}\n`);
   } catch (e) {
     if (!(e instanceof PyOSError)) throw e;
-    return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, checkpoint)}`, written);
+    return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, draftErrorPath(checkpoint))}`, written);
   }
   written.push(checkpoint);
-  answer.set('written', { t: 'list', v: written.map(str) });
+  answer.set('written', { t: 'list', v: written.map((w) => str(w)) });
   return { t: 'dict', v: answer };
 }
