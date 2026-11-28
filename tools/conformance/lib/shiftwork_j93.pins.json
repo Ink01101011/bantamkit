@@ -2062,12 +2062,6 @@
    "ok cursor=N2"
   ]
  ],
- "j93-4r/follow-up-brief-with-a-trailing-separator": [
-  [
-   0,
-   "ok cursor=N2"
-  ]
- ],
  "ruled-j93-4/repo-root-of-a-checkpoint-path-with-dot-dot": [
   [
    0,
@@ -2090,6 +2084,28 @@
   [
    1,
    "error: brief <dir>/file/./b/a.md unwritable: [Errno 20] Not a directory: '<dir>/file/./b/a.md'"
+  ]
+ ],
+ "ruled-j93-4/follow-up-brief-with-a-trailing-separator": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/F1.md/, which is not a file"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "ruled-j93-4/follow-up-brief-with-two-trailing-separators": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/F1.md//, which is not a file"
+  ]
+ ],
+ "ruled-j93-4/follow-up-brief-naming-a-directory-with-a-trailing-separator": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/there/, which is not a file"
   ]
  ]
 }

@@ -653,16 +653,23 @@ const out1 = (over = {}) => OUT('N1', 'done', over);
     literal: [[0, (v) => v.reason ?? v.result, 'ok']],
   });
   // J93-4R found a fourth difference, no `..` in it: a trailing separator. `pathlib` drops it, so
-  // Python found `briefs/F1.md/` a file; Node handed `briefs/F1.md/` to the OS (ENOTDIR) and
-  // refused. Generating D1 as "Node as Python" gives Python's answer on both sides; NOT RULED by
-  // the owner (the OS itself would refuse the name): reported by J93-4R for a ruling.
-  add({
-    name: 'j93-4r/follow-up-brief-with-a-trailing-separator',
-    agree: true,
-    files: { ...ckpt(d), 'briefs/F1.md': b64('x\n') },
-    calls: [F1('briefs/F1.md/'), ST()],
-    literal: [[0, (v) => v.reason ?? v.result, 'ok']],
-  });
+  // Python found `briefs/F1.md/` a file; Node handed it to the OS (ENOTDIR) and refused. Ruled by
+  // the owner 2026-11-28 (J93-4S), the same principle: refused on both sides, the OS asked about
+  // the path as given; also with two separators, and for a directory named with one
+  const NF = (bp) => `follow-up F1 names brief ${bp}, which is not a file`;
+  for (const [k, bp, extra] of [
+    ['follow-up-brief-with-a-trailing-separator', 'briefs/F1.md/', {}],
+    ['follow-up-brief-with-two-trailing-separators', 'briefs/F1.md//', {}],
+    ['follow-up-brief-naming-a-directory-with-a-trailing-separator', 'briefs/there/', { 'briefs/there/keep': b64('') }],
+  ]) {
+    add({
+      name: `ruled-j93-4/${k}`,
+      agree: true,
+      files: { ...ckpt(d), 'briefs/F1.md': b64('x\n'), ...extra },
+      calls: [F1(bp), ST()],
+      literal: [[0, (v) => v.reason ?? v.result, NF(bp)]],
+    });
+  }
   const q = baseDoc();
   // the probe passes only where `sub` is a child, i.e. in `<dir>`, and leaves `probe-ran` there
   q.handoff.open_questions = [{ q: 'is sub here?', kind: 'relay', probe: 'test -d sub && touch probe-ran' }];
