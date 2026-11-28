@@ -317,7 +317,7 @@ def conclusion_refusal(doc, unit, status, conclusion):
         return "conclusion supports " + _js_str(name) + ", but no run testing it has a done replay"
     def reviewed(u, *_js_extra):
         return any(_js_m_has(runs, r) or _js_m_has(replays, r) for r in strings(_js_m_get(_js_get(u, "v"), "reviews")))
-    if not any(_js_truthy(_js_and(done(u), lambda: reviewed(u))) for u in units):
+    if not any(_js_truthy(_js_and(done(u), lambda u=u: reviewed(u))) for u in units):
         return "conclusion supports " + _js_str(name) + ", but no review of its runs is done"
     return None
 

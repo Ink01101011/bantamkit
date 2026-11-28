@@ -764,6 +764,13 @@ pub struct Lowerer<'s> {
     no_walrus: usize,
     /// J90-P6: lowering an inline callback's body (a comprehension element): no expansion.
     hot_comp: usize,
+    /// J93-PF (#316 G5): indices into `scopes` of the scopes a generator expression binds (the
+    /// parameter of an inline `every` / `some`, `all(... for u in xs)` / `any(...)`).
+    genexp_scopes: Vec<usize>,
+    /// J93-PF: the lambdas being lowered, innermost last: the length of `scopes` when each opened,
+    /// and the generator-expression variables its body reads, which it binds as defaults
+    /// (`lambda u=u: ...`, `open_lambda` / `lambda_binds`).
+    lambda_caps: Vec<(usize, BTreeSet<String>)>,
     /// J90-P6: the temporaries `hot` has bound, for unique names.
     hot_tmp: usize,
     /// J91-1 (#341): per Python name, what the last read of it proved, stamped with `fact_seq`
@@ -951,6 +958,8 @@ impl<'s> Lowerer<'s> {
             in_fallback: 0,
             no_walrus: 0,
             hot_comp: 0,
+            genexp_scopes: Vec::new(),
+            lambda_caps: Vec::new(),
             hot_tmp: 0,
             name_facts: HashMap::new(),
             fact_seq: 0,
@@ -1014,6 +1023,31 @@ impl<'s> Lowerer<'s> {
     fn pop_scope(&mut self) {
         self.scopes.pop();
         self.scope_owner.pop();
+    }
+
+    /// J93-PF (#316 G5): a lambda's body is lowered next; `lambda_binds` closes it.
+    ///
+    /// mypyc 2.4.1 miscompiles a lambda that reads a variable a generator expression binds: inside
+    /// `any(_js_and(done(u), lambda: reviewed(u)) for u in units)`, the compiled lambda raises
+    /// `UnboundLocalError: local variable "u"` (every builtin that takes a generator, `any`, `all`,
+    /// `sum`, `next`, `tuple`, `sorted`, `"".join`, ..., in the J93-PF probe; a list, set or dict
+    /// comprehension and a `for` statement compile correctly). Such a lambda takes each of those
+    /// variables as a trailing default, `lambda u=u: reviewed(u)`, so its body reads its own
+    /// parameter, which mypyc compiles correctly. JS and Python answer the same: the lambda is
+    /// called before its element is done (`lib.rs`, the `B023` note), so the value bound when it is
+    /// made is the value the closure would read; its call is unchanged (a thunk is called with no
+    /// argument, a callback's default follows its `*_`, so no argument a helper passes reaches it).
+    fn open_lambda(&mut self) {
+        self.lambda_caps.push((self.scopes.len(), BTreeSet::new()));
+    }
+
+    /// J93-PF: the defaults the lambda `open_lambda` opened binds: `["u=u"]`, or none.
+    fn lambda_binds(&mut self) -> Vec<String> {
+        let (_, caps) = self
+            .lambda_caps
+            .pop()
+            .expect("open_lambda before lambda_binds");
+        caps.into_iter().map(|py| format!("{py}={py}")).collect()
     }
 
     /// J87: the key a binding's facts are kept under, if it is a local or a module value `const`.
@@ -2142,7 +2176,16 @@ impl<'s> Lowerer<'s> {
         if let Some((_, caught)) = self.catch_params.iter().rev().find(|(n, _)| n == name) {
             return Py::atom(caught.clone());
         }
-        if self.scopes.iter().rev().any(|scope| scope.contains(name)) {
+        if let Some(at) = self.scopes.iter().rposition(|scope| scope.contains(name)) {
+            // J93-PF: a generator expression's variable read inside a lambda made in it.
+            if self.genexp_scopes.contains(&at) {
+                let py = py_name(name, false, false);
+                for (opened, caps) in &mut self.lambda_caps {
+                    if *opened > at {
+                        caps.insert(py.clone());
+                    }
+                }
+            }
             self.seal_read(name, seal);
             // J89-3: a Float64Array is only indexed, written by index and measured; any other
             // read would hand its list of floats to code that takes it for a plain array.
@@ -5427,7 +5470,9 @@ impl<'s> Lowerer<'s> {
             }
             LogicalOperator::Coalesce => self.length_ok = false,
         }
+        self.open_lambda();
         let right = self.expr(&l.right);
+        let binds = self.lambda_binds();
         self.length_ok = length_ok;
         self.narrow.truncate(depth);
         match l.operator {
@@ -5451,7 +5496,12 @@ impl<'s> Lowerer<'s> {
                 let code = if right.pure {
                     format!("{helper}_value({}, {})", left.code, right.code)
                 } else {
-                    format!("{helper}({}, lambda: {})", left.code, right.code)
+                    let lambda = if binds.is_empty() {
+                        "lambda".to_string()
+                    } else {
+                        format!("lambda {}", binds.join(", "))
+                    };
+                    format!("{helper}({}, {lambda}: {})", left.code, right.code)
                 };
                 // The value is one of the two operands (J87: so is what it proves). J91-3
                 // (#341): `a ?? b` is `a` only where `a` is neither `null` nor `undefined`, so
@@ -5663,6 +5713,7 @@ impl<'s> Lowerer<'s> {
             }
         }
         let callback_params: Vec<String> = scope.iter().cloned().collect();
+        self.open_lambda();
         self.push_scope(scope, a.span.start);
         for name in callback_params {
             self.bind(&name, Fact::default());
@@ -5685,6 +5736,7 @@ impl<'s> Lowerer<'s> {
         self.in_callback -= 1;
         self.rets.pop();
         self.pop_scope();
+        let binds = self.lambda_binds();
         let mut code = value.at(TERNARY);
         for (arg, names) in unpack.iter().rev() {
             code = format!(
@@ -5694,6 +5746,8 @@ impl<'s> Lowerer<'s> {
             );
         }
         params.push("*_".to_string());
+        // J93-PF: after `*_`, keyword-only, so no element, index or array reaches them.
+        params.extend(binds);
         Py::new(format!("lambda {}: {code}", params.join(", ")), LAMBDA)
     }
 
@@ -5772,8 +5826,10 @@ impl<'s> Lowerer<'s> {
     }
 
     /// J90-P2: the parameter's Python name and the body of an `inlinable_callback`, lowered as
-    /// `callback` lowers it (the parameter a `const` a guard may narrow).
-    fn inline_callback(&mut self, a: &ArrowFunctionExpression<'_>) -> (String, Py) {
+    /// `callback` lowers it (the parameter a `const` a guard may narrow). J93-PF: `genexp` when
+    /// the body is a generator expression's element (`every`, `some`), whose variable a lambda in
+    /// it then binds as a default (`open_lambda`).
+    fn inline_callback(&mut self, a: &ArrowFunctionExpression<'_>, genexp: bool) -> (String, Py) {
         let BindingPattern::BindingIdentifier(id) = &a.params.items[0].pattern else {
             unreachable!("inlinable_callback checked a plain parameter")
         };
@@ -5786,6 +5842,9 @@ impl<'s> Lowerer<'s> {
         let mut scope = HashSet::new();
         scope.insert(id.name.to_string());
         self.push_scope(scope, a.span.start);
+        if genexp {
+            self.genexp_scopes.push(self.scopes.len() - 1);
+        }
         self.bind(id.name.as_str(), Fact::default());
         if let Some(key) = self.var_key(id.name.as_str()) {
             self.consts.insert(key);
@@ -5799,6 +5858,9 @@ impl<'s> Lowerer<'s> {
         let value = self.expr(body);
         self.in_callback -= 1;
         self.rets.pop();
+        if genexp {
+            self.genexp_scopes.pop();
+        }
         self.pop_scope();
         (py, value)
     }
@@ -6357,7 +6419,8 @@ impl<'s> Lowerer<'s> {
                         format!("_js_array({}, {})", py_str(method), receiver.code)
                     };
                     self.hot_comp += 1;
-                    let (param, value) = self.inline_callback(arrow);
+                    let (param, value) =
+                        self.inline_callback(arrow, matches!(method, "every" | "some"));
                     self.hot_comp -= 1;
                     // A comprehension's element may be a conditional expression; its `if` clause
                     // may not.
@@ -6978,6 +7041,7 @@ impl<'s> Lowerer<'s> {
         self.claim(id.name.as_str(), &py, id.span);
         let mut scope = HashSet::new();
         scope.insert(id.name.to_string());
+        self.open_lambda();
         self.push_scope(scope, arrow.span.start);
         self.bind(id.name.as_str(), Fact::default());
         self.rets.push(None);
@@ -6986,7 +7050,13 @@ impl<'s> Lowerer<'s> {
         self.in_callback -= 1;
         self.rets.pop();
         self.pop_scope();
-        format!("lambda {py}, *_: {}", value.at(TERNARY))
+        // J93-PF: a generator expression's variable the key reads, keyword-only after `*_`.
+        let binds: String = self
+            .lambda_binds()
+            .iter()
+            .map(|b| format!(", {b}"))
+            .collect();
+        format!("lambda {py}, *_{binds}: {}", value.at(TERNARY))
     }
 
     fn static_call(&mut self, object: &str, method: &str, c: &CallExpression<'_>) -> Py {

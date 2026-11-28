@@ -1094,6 +1094,26 @@ probe to Node's answer both ways); compiled, each one is what keeps the answer t
   written as `_js_method_<Class>_<name>(self, ...)` after the class, with the method's parameters
   and body, and the method forwards to it (`lower.rs`, `hoist_closure_methods`). ts2py emits no
   `super()`, and refuses source names starting with `_js_`.
+- **J93-PF (#316 G5): a lambda made in a generator expression binds the generator's variables it
+  reads, as defaults.** mypyc 2.4.1 compiles `any(_js_truthy(_js_and(done(u), lambda: reviewed(u)))
+  for u in units)` (an inline `some((u) => done(u) && reviewed(u))`) to raise `UnboundLocalError:
+  local variable "u"`; pure Python is correct. Measured in scratch: every builtin that takes a
+  generator miscompiles it the same way (`any`, `all`, `sum`, `min`, `max`, `next`, `tuple`, `set`,
+  `dict`, `sorted`, `"".join`, a generator nested in a list comprehension, a walrus element); a
+  list, set or dict comprehension, `list(<generator>)`, a generator bound to a name first and a `for`
+  statement compile correctly. ts2py writes a generator expression only for an inline `every` /
+  `some`, and the lambdas that can stand in its element are the `&&` / `||` / `??` thunks, so the
+  thunk is `lambda u=u: reviewed(u)` (`lower.rs`, `open_lambda`; a callback or sort-key lambda would
+  take the default after its `*_`, keyword-only). Equal to JS: every lambda ts2py writes is called
+  before its element is done (`lib.rs`, the `B023` note), so the value bound when it is made is the
+  value the closure reads, and its call is unchanged (a thunk takes no argument). Not taken: a
+  conditional in place of the helper (`(reviewed(u) if _js_truthy(_t := done(u)) else _t)`), which
+  needs a walrus temporary in a generator (it binds in the enclosing function, and a nested `def`
+  would need it `nonlocal`) and covers thunks alone. The list-comprehension thunks are left unbound
+  (`[u for u in units if _js_and(done(u), lambda: reviewed(u))]` compiled correctly), so the change
+  moved one generated line (`_generated/shiftworkcore.py`, `conclusion_refusal`). `tests/j93pf.rs`
+  holds each shape with a log of which right sides ran, to Node's answer pure and, with
+  `TS2PY_MYPYC`, compiled (unbound: `UnboundLocalError`).
 - **`instanceof` is `_js_instanceof(x, C)`.** Compiled, `isinstance(x, C)` of a non-native class C
   tests the exact type (mypyc takes C for a native class and counts no subclass), so an interpreted
   subclass (`_Core(MemoryStore)`, `_Opaque(PyScalar)`, every adapter class under `_JsObject`) was
