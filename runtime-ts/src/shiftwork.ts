@@ -86,11 +86,10 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { closeSync, openSync, statSync, unlinkSync, writeSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import {
   pyAppendText,
   pyExists,
-  pyIsFile,
   pyJoin,
   PyOSError,
   pyOSErrorAt,
@@ -98,6 +97,7 @@ import {
   pyReadBytesEqual,
   pyReplace,
   pyResolveTarget,
+  pyStatIsFile,
   pyUnlink,
   pyReadText,
   PyUnicodeDecodeError,
@@ -236,13 +236,15 @@ function repoRoot(path: string): string {
  * (`pyJoin`: an absolute `brief` replaces `root`, `..` is KEPT) and the OS asked. J93-4R (owner
  * ruling D1, 2026-11-28: resolve paths the way the OS does, Node as Python): `..` is never folded
  * as text, so `briefs/nosuch/../F1.md` is not a file when `briefs/nosuch` does not exist. J93-2:
- * a path holding a NUL or a lone surrogate names no file and is never handed to the OS. `pathlib`
- * also drops a trailing separator (`briefs/F1.md/` is the file `briefs/F1.md`), Python's answer on
- * both sides since J93-4R and NOT ruled (Node handed the separator to the OS, ENOTDIR, before).
+ * a path holding a NUL or a lone surrogate names no file and is never handed to the OS. J93-4S
+ * (owner ruling 2026-11-28, the same principle): `pyJoin` drops a trailing separator, so one is
+ * put back and the OS is asked about the path as given (`pyStatIsFile`, no `Path` parsing):
+ * `briefs/F1.md/` and `briefs/F1.md//` are not a file (ENOTDIR) on either side.
  */
 function followUpBriefIsFile(root: string, brief: string): boolean {
-  const target = pyJoin(root, brief);
-  return !unnameable(target) && pyIsFile(target);
+  const trailing = brief.endsWith('/') || brief.endsWith(sep) ? sep : '';
+  const target = pyJoin(root, brief) + trailing;
+  return !unnameable(target) && pyStatIsFile(target);
 }
 
 /** J93-2: the refusal for a checkpoint path no file can be named by, before any file call. */

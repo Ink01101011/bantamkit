@@ -754,6 +754,13 @@ why = "Python is the reference: `pyIsFile` is `Path.is_file()` (its doc comment)
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyStatIsFile"
+py_name = "py_stat_is_file"
+kind = "function"
+why = "Python is the reference: `pyStatIsFile` is `stat.S_ISREG(os.stat(path).st_mode)` over the string as given (its doc comment), pathlib 3.12's ignored errnos (ENOENT, ENOTDIR, EBADF, ELOOP; on Windows winerror 21, 123, 1921) answering False and the rest raising, as `Path.is_file()` does. Unlike `py_is_file` no `Path` is built, so a trailing separator reaches the OS (J93-4S: shiftwork.ts's follow-up brief test)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyRepr"
 py_name = "py_repr"
 kind = "function"

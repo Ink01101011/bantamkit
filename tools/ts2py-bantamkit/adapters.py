@@ -2298,6 +2298,23 @@ def py_is_file(path, *_):
     return _stdlib312().path_is_file(_pathlib.Path(path))
 
 
+def py_stat_is_file(path, *_):
+    """`pyStatIsFile` (pyfs.ts): `stat.S_ISREG(os.stat(path).st_mode)` over the string as given (no
+    `Path`, so a trailing separator reaches the OS), with `Path.is_file()`'s 3.12 swallow set."""
+    try:
+        mode = _os.stat(path).st_mode
+    except OSError as e:
+        if getattr(e, "errno", None) in (
+            _errno.ENOENT,
+            _errno.ENOTDIR,
+            _errno.EBADF,
+            _errno.ELOOP,
+        ) or getattr(e, "winerror", None) in (21, 123, 1921):
+            return False
+        raise
+    return _stat.S_ISREG(mode)
+
+
 def py_resolve(path, *_):
     """`pyResolve` (pyfs.ts): `str(Path(path).resolve())`, which it ports (`strict=False`) — 3.12's,
     whose symlink loop raises `RuntimeError` (`stdlib312.path_resolve`)."""

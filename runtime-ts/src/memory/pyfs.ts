@@ -1720,6 +1720,21 @@ export function pyIsFile(path: string): boolean {
 }
 
 /**
+ * J93-4S: `stat.S_ISREG(os.stat(path).st_mode)` over the path AS GIVEN, with `Path.is_file()`'s
+ * swallow set (pathlib 3.12's ignored errnos answer `false`, the rest raise). Not `pyIsFile`: its
+ * reference parses the string into a `Path` first, which drops a trailing separator, so
+ * `F1.md/` would be the file `F1.md`; here the separator reaches the OS, which answers ENOTDIR.
+ */
+export function pyStatIsFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch (e) {
+    if (IGNORED.has((e as NodeFsError)?.code ?? '')) return false;
+    throw asPyOSError(e, path);
+  }
+}
+
+/**
  * `os.stat(p)` reduced to "is it a directory", unguarded.
  *
  * `_pinned_store` uses `os.stat` rather than `is_dir()` on purpose: a pin is a single path

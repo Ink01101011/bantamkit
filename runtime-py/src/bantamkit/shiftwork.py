@@ -115,7 +115,8 @@ call this module made before (`tools/ts2py-bantamkit/ts2py.toml`, J93-4), so the
 the sentences do not move. J93-4R: the three path answers J93-4 kept per side are ruled (owner,
 2026-11-28: resolve paths the way the OS does) and generated on both sides: a checkpoint path is
 resolved before its repo root is found (`..` folded first, D2), a follow-up brief is `root / brief`
-with `..` left to the OS (D1), and a draft's write error names the path as given (D3).
+with `..` left to the OS (D1) and a trailing separator kept for the OS (J93-4S: `F1.md/` is not
+a file), and a draft's write error names the path as given (D3).
 """
 
 from __future__ import annotations
