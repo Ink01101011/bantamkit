@@ -1618,7 +1618,39 @@ def _tagged_close(into, at):
     into[at] = {"t": "dict", "v": held}
 
 
+class _NotFast(Exception):
+    pass
+
+
+def _tagged_fast(item):
+    kind = type(item)
+    if kind is str:
+        return {"t": "str", "v": item}
+    if kind is dict:
+        held = _JsMap()
+        held._entries = {k: _tagged_fast(v) for k, v in item.items()}
+        return {"t": "dict", "v": held}
+    if kind is list:
+        return {"t": "list", "v": [_tagged_fast(x) for x in item]}
+    if kind is int:
+        return {"t": "int", "v": _JsBigInt(item)}
+    if item is None:
+        return {"t": "null"}
+    if kind is bool:
+        return {"t": "bool", "v": item}
+    if kind is float:
+        return {"t": "float", "v": item}
+    raise _NotFast
+
+
 def _tagged(value):
+    try:
+        return _tagged_fast(value)
+    except (_NotFast, RecursionError):
+        return _tagged_general(value)
+
+
+def _tagged_general(value):
     out = [None]
     work = [(value, out, 0)]
     while work:
@@ -1696,7 +1728,42 @@ def parse_json(text, *_):
     return _tagged(value)
 
 
+def _untagged_fast(item):
+    if type(item) is not dict:
+        raise _NotFast
+    tag = item.get("t")
+    if type(tag) is not str:
+        raise _NotFast
+    if tag == "str" or tag == "bool" or tag == "float":
+        return item["v"]
+    if tag == "dict":
+        held = item["v"]
+        if type(held) is not _JsMap or held._keys is not None:
+            raise _NotFast
+        return {k: _untagged_fast(v) for k, v in held._entries.items()}
+    if tag == "list":
+        items = item["v"]
+        if type(items) is not list:
+            raise _NotFast
+        return [_untagged_fast(x) for x in items]
+    if tag == "int":
+        number = item["v"]
+        if type(number) is not _JsBigInt:
+            raise _NotFast
+        return number.value
+    if tag == "null":
+        return None
+    raise _NotFast
+
+
 def _untagged(value):
+    try:
+        return _untagged_fast(value)
+    except (_NotFast, RecursionError):
+        return _untagged_general(value)
+
+
+def _untagged_general(value):
     out = [None]
     work = [(value, out, 0)]
     while work:

@@ -130,6 +130,7 @@ from typing import Any
 from ._generated import shiftwork as _g
 from ._generated import shiftworkcore as _core
 from ._generated._ts2py_adapters import PyUnicodeDecodeError as _PyUnicodeDecodeError
+from ._generated._ts2py_adapters import _NotFast, _untagged_fast
 from ._generated._ts2py_runtime import _JsBigInt, _JsMap
 
 SCHEMA_NAME = "shiftwork-checkpoint"
@@ -209,11 +210,50 @@ def _tag(value: Any) -> dict[str, Any]:
     """`value`, a JSON value as `json.loads` gives it, as the tagged `PyValue` the generated pure
     half reads (J93-3, #316 G5): `{"t": kind, "v": ...}`, an int as a `_JsBigInt` (so `5.0` stays
     a float and an int past 2**53 stays exact), a dict as a `_JsMap` in the dict's order, None as
-    `{"t": "null"}`. The `parseJson` adapter's model (`_tagged` in the adapter module), built the
-    same iterative way, so a value `json.loads` read is tagged at any depth it reached.
+    `{"t": "null"}`. The `parseJson` adapter's model (`_tagged` in the adapter module).
 
     Only JSON's values cross: anything else (a tuple, a set, a dict with a key that is not a
-    `str`) is a TypeError naming its type, never a guess."""
+    `str`) is a TypeError naming its type, never a guess.
+
+    J93-P: one recursive pass (`_tag_fast`) for plain JSON values; anything it does not take, and a
+    value nested past the interpreter's stack, is tagged by `_tag_general` from the start, which is
+    iterative and answers (or raises) as this function always did."""
+    try:
+        return _tag_fast(value)
+    except (_NotFast, RecursionError):
+        return _tag_general(value)
+
+
+def _tag_fast(item: Any) -> dict[str, Any]:
+    """`_tag_general`'s tree for a value of exact JSON types (a `dict` whose keys are all `str`),
+    built recursively; anything else is `_NotFast`."""
+    kind = type(item)
+    if kind is str:
+        return {"t": "str", "v": item}
+    if kind is dict:
+        if not set(map(type, item)) <= _STR_ONLY:
+            raise _NotFast
+        held = _JsMap()
+        held._entries = {k: _tag_fast(v) for k, v in item.items()}
+        return {"t": "dict", "v": held}
+    if kind is list:
+        return {"t": "list", "v": [_tag_fast(x) for x in item]}
+    if kind is int:
+        return {"t": "int", "v": _JsBigInt(item)}
+    if item is None:
+        return {"t": "null"}
+    if kind is bool:
+        return {"t": "bool", "v": item}
+    if kind is float:
+        return {"t": "float", "v": item}
+    raise _NotFast
+
+
+_STR_ONLY = frozenset({str})
+
+
+def _tag_general(value: Any) -> dict[str, Any]:
+    """`_tag` built iteratively, so a value `json.loads` read is tagged at any depth it reached."""
     out: list[Any] = [None]
     work: list[tuple[Any, list[Any], int]] = [(value, out, 0)]
     while work:
@@ -255,7 +295,19 @@ _TAG_CLOSE = object()
 
 def _untag(value: Any) -> Any:
     """A tagged `PyValue` back as the JSON value `json.loads` would give: the inverse of `_tag`,
-    an int tag a Python `int`, a dict tag a `dict` in the Map's order (J93-3)."""
+    an int tag a Python `int`, a dict tag a `dict` in the Map's order (J93-3).
+
+    J93-P: the adapter's recursive `_untagged_fast` for a well-formed value; anything it does not
+    take, and a value nested past the stack, goes through `_untag_general`, which answers (or
+    raises) as this function always did."""
+    try:
+        return _untagged_fast(value)
+    except (_NotFast, RecursionError):
+        return _untag_general(value)
+
+
+def _untag_general(value: Any) -> Any:
+    """`_untag` built iteratively, at any depth."""
     out: list[Any] = [None]
     work: list[tuple[Any, list[Any], int]] = [(value, out, 0)]
     while work:

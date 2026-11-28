@@ -3215,3 +3215,99 @@ def test_timestamp_is_the_generated_one_where_gmtime_agrees():
     assert shiftworkcore.timestamp(8.64e12 + 1) == "0NaN-NaN-NaNTNaN:NaN:NaNZ"
     with pytest.raises(ValueError):
         ops._timestamp(float("nan"))
+
+
+def _typed(value):
+    """A tagged or plain tree as a typed list, iteratively (a 50,000-deep tree must not recurse)."""
+    import math
+
+    from bantamkit._generated._ts2py_runtime import _JsBigInt, _JsMap
+
+    out, work = [], [value]
+    while work:
+        item = work.pop()
+        kind = type(item)
+        if kind is dict:
+            out.append(("dict", tuple(item)))
+            work.extend(reversed(list(item.values())))
+        elif kind is list:
+            out.append(("list", len(item)))
+            work.extend(reversed(item))
+        elif isinstance(item, _JsMap):
+            out.append((kind.__name__, repr(item._keys), tuple(map(repr, item._entries))))
+            work.extend(reversed(list(item._entries.values())))
+        elif kind is _JsBigInt:
+            out.append(("big", item.value))
+        elif kind is float:
+            out.append(("float", repr(item), math.copysign(1.0, item)))
+        else:
+            out.append((kind.__name__, repr(item)))
+    return out
+
+
+def _outcome(fn, value):
+    try:
+        return ("ok", _typed(fn(value)))
+    except Exception as e:  # noqa: BLE001 - the exception IS the answer compared
+        return ("raise", type(e).__name__, str(e))
+
+
+def test_the_tag_boundary_fast_paths_answer_as_the_general_paths():
+    """J93-P (#316 G5): `_tag` / `_untag` first try one recursive pass over exact JSON types
+    (`_tag_fast`, the adapter's `_untagged_fast`) and otherwise convert the whole value with the
+    iterative J93-3 code (`_tag_general`, `_untag_general`). 5,000 seeded JSON values give the
+    same typed tree both ways (the fast pass taken on each); the values it refuses — a dict with a
+    key that is not a `str`, a tuple, a set, a dict or list subclass, a value 50,000 deep, a Map
+    with a `true` key, a node that is not a tagged dict, an unknown tag — answer, or raise, as the
+    general path does."""
+    import random
+
+    from bantamkit._generated._ts2py_adapters import _NotFast, _untagged_fast
+    from bantamkit._generated._ts2py_runtime import _JsMap
+
+    keys = ["", "a", "01", "1", "__proto__", "\ud800", "\U0001f600", "true"]
+    scalars = [0, 1, -1, 2**53, 2**64, -0.0, 5.0, 1e21, float("nan"), float("inf")]
+    scalars += [True, False, None]
+
+    def gen(rnd, depth):
+        r = rnd.random()
+        if depth > 4 or r < 0.45:
+            return rnd.choice(scalars) if rnd.random() < 0.6 else rnd.choice(keys) + "x"
+        if r < 0.7:
+            return [gen(rnd, depth + 1) for _ in range(rnd.randrange(5))]
+        return {rnd.choice(keys) + rnd.choice(["", "k"]): gen(rnd, depth + 1) for _ in range(4)}
+
+    rnd = random.Random(93016)
+    for _ in range(5000):
+        value = gen(rnd, 0)
+        ops._tag_fast(value)  # taken: raises _NotFast otherwise
+        tagged = ops._tag_general(value)
+        assert _typed(ops._tag(value)) == _typed(tagged)
+        _untagged_fast(tagged)
+        assert _outcome(ops._untag, tagged) == _outcome(ops._untag_general, tagged)
+
+    class D(dict):
+        pass
+
+    class L(list):
+        pass
+
+    deep: list = []
+    for _ in range(50000):
+        deep = [deep]
+    for value in ({1: "int key"}, {"a": {(1, 2): 3}}, (1, 2), {1, 2}, D(a=1), L([1]), deep):
+        with pytest.raises((_NotFast, RecursionError)):
+            ops._tag_fast(value)
+        assert _outcome(ops._tag, value) == _outcome(ops._tag_general, value)
+    truthy = _JsMap()
+    truthy.set(True, {"t": "null"})
+    for value in (
+        {"t": "dict", "v": truthy},
+        {"t": "list", "v": ["not tagged"]},
+        {"t": "set", "v": 1},
+        {"v": 1},
+        ops._tag_general(deep),
+    ):
+        with pytest.raises((_NotFast, RecursionError)):
+            _untagged_fast(value)
+        assert _outcome(ops._untag, value) == _outcome(ops._untag_general, value)

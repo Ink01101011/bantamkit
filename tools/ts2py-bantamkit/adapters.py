@@ -1972,7 +1972,49 @@ def _tagged_close(into, at):
     into[at] = {"t": "dict", "v": held}
 
 
+class _NotFast(Exception):
+    # J93-P: raised by a fast path of `_tagged` / `_untagged` for a value it does not take; the
+    # caller then runs the general path over the WHOLE value, so the answer (or the exception) is
+    # the general path's. The fast paths only read, so starting over is safe.
+    pass
+
+
+def _tagged_fast(item):
+    # J93-P: `_tagged_general` as one recursive pass for the values `json.loads` builds: `str`,
+    # `dict` (keys `str`), `list`, `int`, None, `bool`, `float`, each matched by exact type. The
+    # same tree: a dict a `_JsMap` whose `_entries` is a dict in the dict's order (what
+    # `_tagged_close` builds), a list a list in its order. Anything else is `_NotFast`.
+    kind = type(item)
+    if kind is str:
+        return {"t": "str", "v": item}
+    if kind is dict:
+        held = _JsMap()
+        held._entries = {k: _tagged_fast(v) for k, v in item.items()}
+        return {"t": "dict", "v": held}
+    if kind is list:
+        return {"t": "list", "v": [_tagged_fast(x) for x in item]}
+    if kind is int:
+        return {"t": "int", "v": _JsBigInt(item)}
+    if item is None:
+        return {"t": "null"}
+    if kind is bool:
+        return {"t": "bool", "v": item}
+    if kind is float:
+        return {"t": "float", "v": item}
+    raise _NotFast
+
+
 def _tagged(value):
+    # J93-P: the fast pass, or `_tagged_general` over the whole value when the fast one refuses
+    # it or recurses past the interpreter's limit (a document `json.loads` read deeper than the
+    # stack left: the general path is iterative). Both build the same tree (`tests/j93p.rs`).
+    try:
+        return _tagged_fast(value)
+    except (_NotFast, RecursionError):
+        return _tagged_general(value)
+
+
+def _tagged_general(value):
     # A `json.loads` value as the TypeScript's `PyValue`: `{t, v}`, ints as BigInts (the int/float
     # kind is what the tag keeps), dicts as Maps in the dict's order. Iterative, so a document
     # `json.loads` read is converted at any depth it reached.
@@ -2079,7 +2121,48 @@ def parse_json(text, *_):
     return _tagged(value)
 
 
+def _untagged_fast(item):
+    # J93-P: `_untagged_general` as one recursive pass for a well-formed `PyValue`: a plain dict
+    # whose `t` is one of the seven tags; a `dict` tag's `v` a plain `_JsMap` with `_keys` None
+    # (so iterating it yields `_entries` in order, each key as stored), a `list` tag's `v` a list,
+    # an `int` tag's `v` a `_JsBigInt`. Anything else is `_NotFast`: the general path answers it,
+    # its TypeError included.
+    if type(item) is not dict:
+        raise _NotFast
+    tag = item.get("t")
+    if type(tag) is not str:
+        raise _NotFast
+    if tag == "str" or tag == "bool" or tag == "float":
+        return item["v"]
+    if tag == "dict":
+        held = item["v"]
+        if type(held) is not _JsMap or held._keys is not None:
+            raise _NotFast
+        return {k: _untagged_fast(v) for k, v in held._entries.items()}
+    if tag == "list":
+        items = item["v"]
+        if type(items) is not list:
+            raise _NotFast
+        return [_untagged_fast(x) for x in items]
+    if tag == "int":
+        number = item["v"]
+        if type(number) is not _JsBigInt:
+            raise _NotFast
+        return number.value
+    if tag == "null":
+        return None
+    raise _NotFast
+
+
 def _untagged(value):
+    # J93-P: the fast pass, or `_untagged_general` over the whole value (as `_tagged`).
+    try:
+        return _untagged_fast(value)
+    except (_NotFast, RecursionError):
+        return _untagged_general(value)
+
+
+def _untagged_general(value):
     # A `PyValue` as the Python value `json.dumps` is handed (iterative, as `_tagged`).
     out = [None]
     work = [(value, out, 0)]

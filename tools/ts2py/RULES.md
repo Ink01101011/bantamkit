@@ -1609,3 +1609,36 @@ Python `AssetNotFound` and CPython's symlink-loop `RuntimeError` that a compiled
 `fs.openSync` takes a mode (the lock's 0o644, as open(2) is handed it) and `fs.writeSync` a string
 (Node's `writeString`, one write(2) of its UTF-8). The member audit has one new dict producer,
 `spawn_sync`. Every other generated module recompiles byte for byte.
+
+## J93-P rules (#316 G5: the tag boundary's speed)
+
+**A recursive fast pass before the iterative tag conversions.** Each answers exactly what the
+J93-3 iterative function answers; the general function is unchanged and renamed.
+
+| Function | Fast pass, over exact types | Otherwise |
+|---|---|---|
+| `_tagged` (adapters.py: `parseJson`, `parseJsonHostDepth`) | `_tagged_fast`: `str`, `dict`, `list`, `int`, None, `bool`, `float`, each matched by `type(...) is`; a dict a `_JsMap` whose `_entries` is a dict comprehension over `items()` (the dict's order, as `_tagged_close` builds it) | `_tagged_general` over the whole value |
+| `_untagged` (adapters.py: `dumpJson`, `schemaError`, `checkSchema`, `reprValue`) | `_untagged_fast`: a plain dict whose `t` is a `str` naming one of the seven tags; a `dict` tag's `v` a plain `_JsMap` with `_keys` None (iterating it is then `_entries.items()`, each key as stored), a `list` tag's `v` a list, an `int` tag's `v` a `_JsBigInt` | `_untagged_general` over the whole value |
+| `_tag` (`bantamkit/shiftwork.py`, the shim) | `_tag_fast`: as `_tagged_fast`, and a dict only when every key is a `str` | `_tag_general` |
+| `_untag` (the shim) | the adapter's `_untagged_fast` | `_untag_general` |
+
+A fast pass raises `_NotFast` for anything else, and the caller starts over with the general
+function on the WHOLE value; a `RecursionError` (a value nested past the interpreter's stack, the
+general functions being iterative) is caught the same way. The fast passes only read their input,
+so starting over cannot change an answer or an exception. No emitter rule changes and no generated
+module but `_ts2py_adapters.py` moves.
+
+Pinned in `tools/ts2py-bantamkit/tests/j93p.rs`: 20,000 seeded values (keys `''`, `'01'`,
+`'__proto__'`, lone surrogates, astral; `-0.0`, NaN, infinities, `1e21`, `5.0`, `2**53` and past
+it, `2**64`, booleans) equal both ways as typed trees (`_keys`, each BigInt, a float's `repr` and
+sign, each wrapper's keys), the fast pass taken on every one; refused to the general path with its
+answer or exception: a tuple, a set, a dict and a list subclass, 50,000 deep, a call from a stack
+eight frames short of the limit; for `_untagged` a Map with a `true` key, a `_JsMap` subclass, a
+dict tag over pairs, a list tag over a tuple, an int tag over an int, a missing, unknown or
+non-string tag, a non-dict node. `tests/test_shiftwork.py::test_the_tag_boundary_fast_paths_answer_as_the_general_paths`
+holds the shim's pair the same way (5,000 values; a dict with an int or tuple key refused).
+Mutations, each red: `_keys` unchecked; the `_JsMap` type unchecked; bool tagged as int; a value of
+another type tagged; `RecursionError` not caught (either direction); the shim's str-key test
+dropped; the shim's `RecursionError` not caught; the list tag's type test dropped (red because the
+tuple is pinned as refused; the general path turns it into the same list). Equivalent on every input
+and green: the `t` type test (a non-`str` tag matches no tag and is refused anyway).
