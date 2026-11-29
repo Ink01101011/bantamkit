@@ -39,7 +39,8 @@ import { pathToFileURL } from 'node:url';
  * or raise both sides gave, read off the reference at 9da1083a and checked by eye) and
  * `{ name: [[step, pythonBrief, nodeBrief], ...] }` for an `unruled` or `ruled` one. Steps whose answer is
  * not a sentence, and sentences that carry an errno (its number differs by OS), are not pinned:
- * the differential compares them.
+ * the differential compares them. A `pythonBrief` that moves with the CPython version is an object
+ * keyed `<=X.Y` / `>=X.Y` (`perInterpreter`, J93-RF: the 20,000-deep checkpoint).
  */
 const PINS = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'shiftwork_j93.pins.json'), 'utf8'));
 
@@ -835,7 +836,8 @@ export async function j93Run(ctx, list, refPath, label) {
       return x.fn === 'draft' ? { ...x, args: J(x.args) } : x;
     }),
   }));
-  const py = ctx.runPython(refPath, { op: 'j93', cases }).results;
+  const answer = ctx.runPython(refPath, { op: 'j93', cases });
+  const py = answer.results;
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
   const ub = (s) => Buffer.from(s, 'base64');
   const snapshot = (root) => {
@@ -914,7 +916,27 @@ export async function j93Run(ctx, list, refPath, label) {
     return { name: c.name, steps };
   });
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
-  return { py, nd, dirs };
+  return { py, nd, dirs, python: answer.python };
+}
+
+/**
+ * J93-RF: a pin that is not one value on every supported CPython. `want` is the brief itself, or
+ * `{ '<=3.13': brief, '>=3.14': brief }`, keyed on the `[major, minor]` the reference interpreter
+ * reported for this run (`shiftwork_ref.py`'s `j93` op). An interpreter no key admits, or a run
+ * that reported none, is an error, never a silent pass.
+ */
+export function perInterpreter(want, python) {
+  if (want === null || typeof want !== 'object' || Array.isArray(want)) return want;
+  if (!Array.isArray(python)) throw new Error('a per-interpreter pin needs the reference interpreter version, and the run reported none');
+  const [major, minor] = python;
+  const at = major * 1000 + minor;
+  for (const [key, value] of Object.entries(want)) {
+    const m = /^(<=|>=)(\d+)\.(\d+)$/.exec(key);
+    if (!m) throw new Error(`per-interpreter pin key ${JSON.stringify(key)} is not <=X.Y or >=X.Y`);
+    const bound = Number(m[2]) * 1000 + Number(m[3]);
+    if (m[1] === '<=' ? at <= bound : at >= bound) return value;
+  }
+  throw new Error(`no per-interpreter pin for Python ${major}.${minor}: ${JSON.stringify(Object.keys(want))}`);
 }
 
 /**
@@ -958,7 +980,7 @@ export function j93Cases(list, run, prefix) {
         cases.push({ name: `${prefix}/ruling: ${spec.name}/${s}:${spec.calls[s]?.fn ?? '?'}`, kind: 'json', expected: a, actual: b, ruling: spec.ruled ?? UNRULED + spec.unruled });
       }
       for (const [s, wantPy, wantNd] of PINS[spec.name] ?? []) {
-        cases.push({ name: `${prefix}/pin/${spec.name}/${s}`, kind: 'json', expected: { python: wantPy, node: wantNd }, actual: { python: py[s] ? brief(py[s], dir, { raisedClassOnly: true }) : '(missing)', node: nd[s] ? brief(nd[s], dir, { raisedClassOnly: true }) : '(missing)' } });
+        cases.push({ name: `${prefix}/pin/${spec.name}/${s}`, kind: 'json', expected: { python: perInterpreter(wantPy, run.python), node: wantNd }, actual: { python: py[s] ? brief(py[s], dir, { raisedClassOnly: true }) : '(missing)', node: nd[s] ? brief(nd[s], dir, { raisedClassOnly: true }) : '(missing)' } });
       }
     }
   });

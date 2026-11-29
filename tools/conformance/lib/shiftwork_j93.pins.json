@@ -684,7 +684,10 @@
  "ruled/checkpoint-nested-20000-deep": [
   [
    0,
-   "RAISE RecursionError",
+   {
+    "<=3.13": "RAISE RecursionError",
+    ">=3.14": "error: checkpoint invalid: JSON does not match schema at 'root': [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[…(39800 more) is not of type 'object'"
+   },
    "RAISE RangeError"
   ]
  ],

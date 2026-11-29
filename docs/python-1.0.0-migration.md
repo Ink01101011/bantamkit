@@ -17,9 +17,10 @@ version number (`git diff v0.40.0 v0.40.1 -- runtime-py/src runtime-ts/src`), an
 gives the same "before" answers, so the rows were not re-measured on it. Earlier releases were
 not checked. Rows 1–14 ran on CPython 3.12.13. Rows 15–17 ran on
 3.11.15, 3.13.18 and 3.14.10, each interpreter for both sides, with the same probes. Rows 18–25
-(23 and 24: J93-4R; 25: J93-4S), rows 26–36 (J93-D) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
-answer equals Node's, except row 13 (a ruled difference) and row 16, where `--suite shiftwork`
-compares Node's sentence and this probe did not run Node. In row 10 Node's answer changed as
+(23 and 24: J93-4R; 25: J93-4S), rows 26–36 (J93-D), rows 37–40 (J93-RF) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
+answer equals Node's, except row 13 (a ruled difference), row 16, where `--suite shiftwork`
+compares Node's sentence and this probe did not run Node, and row 40, a Python-only input (Node
+takes JSON, which has no tuple). In row 10 Node's answer changed as
 well: both runtimes moved to one new sentence.
 
 | # | change | pinned by | recorded in `docs/porting.md` |
@@ -60,6 +61,10 @@ well: both runtimes moved to one new sentence.
 | 34 | the job budget spells a sum past 2^53 as JavaScript does (`…740000`, not `…740992`) | `--suite shiftwork`: `settled/ledger-job-budget-past-2-53` | same; the answer moved at G1 (*Pricing and the job budget*) |
 | 35 | the review hint reads a hand-edited ledger as JavaScript does (`thread` `5`, a writer of unit `"5"`) | `--suite shiftwork`: `ruled-j93-3/review-hint-*`, each with a literal per side | same (J93-3) |
 | 36 | the roles a draft declares are sorted by UTF-16 code unit | `--suite shiftwork-draft`: `ruled-j93-3/declared-roles-sort-by-utf16-code-unit` | same (J93-3) |
+| 37 | a `job.budget` limit written `100000.0` / `3.0` answers `100000` / `3`, `affordable 1` | `--suite jobbudget`: `double: a token limit written 5.0`, `checkpoint limit 5.0: job.budget.<dim> = 5.0` and the `checkpoint limit 5.0 spelled:` literals per side | the divergence table row `jobbudget` / `shiftwork_plan` — a limit spelled `5.0` (J87-1G); the answer moved at G1 (*Pricing and the job budget*) |
+| 38 | a `job.budget` limit `9007199254740993` answers `9007199254740992.0` | `--suite jobbudget`: `double: a token limit above 2**53` and `literal: double: a token limit above 2**53 (view)` | the divergence table row `jobbudget` — beyond 2^53 (J87-1F); G1 |
+| 39 | a ledger `tokens` of `Infinity` / `NaN` counts 0 (`spent.tokens 0`, `affordable null`, `clock_in` briefs), not `OverflowError` / `ValueError` | `--suite jobbudget`: `hand-edited: a bare Infinity token figure counts 0`, `… NaN …` and their literals per side | the divergence table row `jobbudget` — a hand-edited ledger (J87-1F); G1 |
+| 40 | `draft` with a tuple of tickets, a tuple `depends_on` or a tuple of `artifacts` drafts as the list does | `runtime-py/tests/test_shiftwork.py`: `test_a_tuple_is_a_list_where_mains_list_check_refused_it`; the inputs 0.40 already took, `test_non_json_python_inputs_give_mains_answers` | *Shiftwork's arguments: tuples are lists, subclasses are their values* (J93-RF) |
 
 **The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
 and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a
@@ -74,7 +79,9 @@ the same answers: `CHANGELOG.md` → *Changed (npm)*, entries 2 to 8 (rows 26 an
 npm-only answers: a follow-up `brief_path` holding a NUL or lone surrogate, the ledger's spelling,
 a non-string `touches` item and a probe that ignores SIGTERM). Rows 27, 28, 34, 35 and 36
 already had Node's answer in 0.40 (the Python package moved). The 20,000-deep checkpoint is not a
-row: both runtimes raise, each its own class, by ruling (`docs/porting.md`, the divergence table).
+row: by ruling each runtime answers in its own way (`docs/porting.md`, the divergence table): Node
+raises `RangeError`, CPython 3.13 and earlier raise `RecursionError`, and on 3.14 and later Python
+reads the file and the schema refuses it (J93-RF, owner ruling 2026-11-29).
 
 **How rows 26–36 were measured (J93-D).** The conformance specs above were run, input by input,
 three ways: on the 0.40.0 source (a copy of `runtime-py` and `runtime-ts` at tag `v0.40.0`, the
@@ -85,6 +92,21 @@ different Python answer than 0.40.0 and 78 a different npm answer. Row 34 was al
 before G5 (`70ebd8fa`), where it already had the new answer. Rows 26 and 29 were run once more
 as a script over the library calls (`clock_out` with `agreements={"adopt": "abc"}` and the others)
 to read what the 0.40 call wrote.
+
+**How rows 37–40 were measured (J93-RF).** Rows 37–39 are the three G1 job-budget answers
+`docs/porting.md` rules (J87-1F, J87-1G) that this note did not list: one script called
+`plan_batches` and `clock_in` on the 0.40.0 source (`git archive v0.40.0`) and on this tree over a
+codefix checkpoint with each `job.budget` and ledger line of the rows. Row 40 is the J93-RF probe
+of 86 non-JSON Python inputs over `clock_out` and `draft`, run on the 0.40.0 source, on `main` and
+on this tree: 0.40.0 and `main` gave the same answer on all 86, and this tree gives 0.40.0's answer on 63 and
+differs on 23: the four tuple inputs of row 40 (tickets, `depends_on` empty and not, `artifacts`);
+six shapes 0.40 took or answered by accident (a tuple of pairs as `handoff_patch` it applied, a
+tuple of pairs as `agreements` and a set follow-up it crashed on with `AttributeError`, an `int`
+dict key in the accounting line it wrote as `"5"`, a str-`Enum` ticket id it spelled `SE.A.md` in
+the brief path, a `Path` checkpoint it refused by name), now refusals, a `TypeError` or the value's
+own spelling; five sets in `draft` 0.40 refused by name (tickets, a ticket, `depends_on`, `repo`,
+`artifacts`), now the `TypeError`; and eight values `json.dumps` cannot write, a `TypeError` on
+both, worded `shiftwork takes JSON values; <type> is not one`.
 
 **Every row has a case.** Rows 2, 7 (the empty path) and 8 had none when this note was first
 written; J90-RF added a two-runtime case and a literal per side for each, each red under a

@@ -349,7 +349,8 @@ def main() -> None:
         results = []
         for case in payload["cases"]:
             results.append({"name": case["name"], "steps": j93_case(case)})
-        json.dump({"results": results}, sys.stdout)
+        # J93-RF: the interpreter a per-interpreter pin is chosen by (`perInterpreter`).
+        json.dump({"results": results, "python": list(sys.version_info[:2])}, sys.stdout)
         return
 
     raise SystemExit(f"unknown op {op!r}")

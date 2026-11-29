@@ -929,7 +929,11 @@ accounting back from `<checkpoint>.log.jsonl`:
 
 - **spent** — `tokens` summed over accounting lines, `units` = number of lines,
   `wallclock_ms` = summed `duration_ms`. A `brief` event is not a cost, and an
-  `uncommitted` event (job65) annuls its unit's line just above it.
+  `uncommitted` event (job65) annuls its unit's line just above it. A figure that is
+  not a non-negative finite number (a hand-edited `Infinity`, `NaN`, `1e400`, a string)
+  counts as 0 here, so the job budget still answers (`spent.tokens 0`, and `affordable`
+  `null` when no line prices a unit). A candidate's `experiment.spent` does the
+  opposite: it calls such a figure unknown and refuses (*In flight*, below).
 - **per_unit** — the job's own lower-median `tokens` line (one of the recorded
   integers, so neither runtime rounds it), `60000` before any is recorded. Priced
   per call, because Claude Code's Agent tool reports one all-inclusive total per

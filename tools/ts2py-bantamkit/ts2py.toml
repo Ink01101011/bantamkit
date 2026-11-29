@@ -853,7 +853,7 @@ module = "node:path"
 name = "resolve"
 py_name = "path_resolve"
 kind = "function"
-why = "Node builtin: `path.resolve(...paths)` (lib/path.js), ported statement for statement over `normalizeString`, the function `path_join` already ports: the paths right to left until one is absolute, then the working directory, normalised, no trailing separator. POSIX only; on win32 a path that is not drive-absolute is outside the subset. component.ts calls it in `sameDirectory`'s fallback alone (`pyRealpath` raised). J89-6 fuzzed it against Node (RULES.md, Adapters)."
+why = "Node builtin: `path.resolve(...paths)` (lib/path.js), ported statement for statement over `normalizeString`, the function `path_join` already ports: the paths right to left until one is absolute, then the working directory, normalised, no trailing separator. On win32 `path.win32.resolve`, ported statement for statement too (J93-RF): UNC, rooted, drive-relative (the `=D:` per-drive working directory, read with `GetEnvironmentVariableW`) and device paths; fuzzed against Node through the `_os` seam (`test_shiftwork.py::test_win32_resolve_answers_as_node_over_a_generated_corpus`). component.ts calls it in `sameDirectory`'s fallback alone (`pyRealpath` raised). J89-6 fuzzed it against Node (RULES.md, Adapters)."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"

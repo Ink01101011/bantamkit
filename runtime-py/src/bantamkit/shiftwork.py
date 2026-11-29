@@ -212,8 +212,12 @@ def _tag(value: Any) -> dict[str, Any]:
     a float and an int past 2**53 stays exact), a dict as a `_JsMap` in the dict's order, None as
     `{"t": "null"}`. The `parseJson` adapter's model (`_tagged` in the adapter module).
 
-    Only JSON's values cross: anything else (a tuple, a set, a dict with a key that is not a
-    `str`) is a TypeError naming its type, never a guess.
+    J93-RF (owner ruling 2026-11-29): a Python value that `json.dumps` writes as a JSON value
+    crosses as that value, the way this module took it before G5: a tuple is a list, and a
+    subclass of `str`, `int` or `float` (a str-`Enum`, an `IntEnum`) or of `dict` or `list` is its
+    base value (`bool` stays `bool`). Anything else (a set, bytes, a `Path`, an object, and a dict
+    with a key that is not a `str`, which `json.dumps` would coerce) is a TypeError naming its type,
+    never a guess.
 
     J93-P: one recursive pass (`_tag_fast`) for plain JSON values; anything it does not take, and a
     value nested past the interpreter's stack, is tagged by `_tag_general` from the start, which is
@@ -253,7 +257,13 @@ _STR_ONLY = frozenset({str})
 
 
 def _tag_general(value: Any) -> dict[str, Any]:
-    """`_tag` built iteratively, so a value `json.loads` read is tagged at any depth it reached."""
+    """`_tag` built iteratively, so a value `json.loads` read is tagged at any depth it reached.
+
+    J93-RF: the one place a value of a type that is not exactly JSON's is converted (`_tag_fast`
+    takes exact types only): a tuple or a `list` subclass as a list, a `dict` subclass by its
+    `items()`, a `str` / `int` / `float` subclass as the base value `json.dumps` writes for it
+    (`str.__str__`, `int.__int__`, `float.__float__` read the stored value, never an override).
+    A `str` subclass key is its `str`."""
     out: list[Any] = [None]
     work: list[tuple[Any, list[Any], int]] = [(value, out, 0)]
     while work:
@@ -275,16 +285,23 @@ def _tag_general(value: Any) -> dict[str, Any]:
             into[at] = {"t": "float", "v": item}
         elif kind is str:
             into[at] = {"t": "str", "v": item}
-        elif kind is list:
+        elif kind is list or isinstance(item, (list, tuple)):
             items: list[Any] = [None] * len(item)
             into[at] = {"t": "list", "v": items}
             work.extend((x, items, i) for i, x in enumerate(item))
-        elif isinstance(item, dict) and all(type(k) is str for k in item):
-            keys = list(item)
-            values: list[Any] = [None] * len(keys)
+        elif isinstance(item, dict) and all(isinstance(k, str) for k in item):
+            pairs = list(item.items())
+            keys = [k if type(k) is str else str.__str__(k) for k, _ in pairs]
+            values: list[Any] = [None] * len(pairs)
             into[at] = (keys, values)
             work.append((_TAG_CLOSE, into, at))
-            work.extend((item[k], values, i) for i, k in enumerate(keys))
+            work.extend((v, values, i) for i, (_, v) in enumerate(pairs))
+        elif isinstance(item, str):
+            into[at] = {"t": "str", "v": str.__str__(item)}
+        elif isinstance(item, int):
+            into[at] = {"t": "int", "v": _JsBigInt(int.__int__(item))}
+        elif isinstance(item, float):
+            into[at] = {"t": "float", "v": float.__float__(item)}
         else:
             raise TypeError(f"shiftwork takes JSON values; {type(item).__name__} is not one")
     return out[0]

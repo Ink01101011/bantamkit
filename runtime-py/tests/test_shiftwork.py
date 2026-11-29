@@ -3295,7 +3295,10 @@ def test_the_tag_boundary_fast_paths_answer_as_the_general_paths():
     deep: list = []
     for _ in range(50000):
         deep = [deep]
-    for value in ({1: "int key"}, {"a": {(1, 2): 3}}, (1, 2), {1, 2}, D(a=1), L([1]), deep):
+    # J93-RF: the fast pass declines the converted values too; the general path converts them.
+    converted = _j93rf_converted_values()
+    refused = ({1: "int key"}, {"a": {(1, 2): 3}}, (1, 2), {1, 2}, D(a=1), L([1]), deep)
+    for value in (*refused, *converted):
         with pytest.raises((_NotFast, RecursionError)):
             ops._tag_fast(value)
         assert _outcome(ops._tag, value) == _outcome(ops._tag_general, value)
@@ -3311,3 +3314,474 @@ def test_the_tag_boundary_fast_paths_answer_as_the_general_paths():
         with pytest.raises((_NotFast, RecursionError)):
             _untagged_fast(value)
         assert _outcome(ops._untag, value) == _outcome(ops._untag_general, value)
+
+
+# ---------------------------------------- J93-RF: non-JSON Python inputs, as main took them
+
+
+class _J93rfStr(str):
+    pass
+
+
+class _J93rfInt(int):
+    pass
+
+
+class _J93rfFloat(float):
+    pass
+
+
+class _J93rfDict(dict):
+    pass
+
+
+class _J93rfList(list):
+    pass
+
+
+def _j93rf_enums():
+    import enum
+
+    class SE(str, enum.Enum):  # noqa: UP042 - the mixin, not StrEnum, is what callers pass
+        A = "a"
+
+    class IE(enum.IntEnum):
+        ONE = 1
+
+    class FE(float, enum.Enum):
+        H = 0.5
+
+    return SE, IE, FE
+
+
+def _j93rf_converted_values():
+    """Values of a type that is not exactly JSON's that `json.dumps` writes as a JSON value."""
+    from collections import OrderedDict
+
+    SE, IE, FE = _j93rf_enums()
+    return [
+        (1, 2),
+        (),
+        SE.A,
+        IE.ONE,
+        FE.H,
+        _J93rfStr("x"),
+        _J93rfInt(2**64),
+        _J93rfFloat(-0.0),
+        _J93rfDict(a=(1,)),
+        OrderedDict([("b", 1), ("a", 2)]),
+        _J93rfList([SE.A]),
+        {SE.A: 1, "k": [(_J93rfInt(3), _J93rfDict(z=None))]},
+        [True, (False,)],
+    ]
+
+
+def test_a_value_json_dumps_writes_is_tagged_as_the_json_value_it_writes():
+    """J93-RF (owner ruling 2026-11-29 on J93-R F1): main's hand-written Python took any value
+    `json.dumps` writes, so the tag boundary converts one: a tuple is a list, a subclass of `str`,
+    `int`, `float` (an `Enum` on one of them), `dict` or `list` is its base value, `bool` stays
+    `bool`. Each tags exactly as its JSON round trip, type for type; the fast pass declines each
+    (J93-P stays exact-type) and the general path converts it. A value that is not JSON (a set,
+    bytes, a `Path`, an object, a key that is not a `str`) still raises the TypeError."""
+    for value in _j93rf_converted_values():
+        expected = _typed(ops._tag(json.loads(json.dumps(value))))
+        assert _typed(ops._tag(value)) == expected, value
+        assert _typed(ops._tag_general(value)) == expected, value
+    assert _typed(ops._tag(True)) == _typed({"t": "bool", "v": True})
+    for value, name in (
+        ({1}, "set"),
+        (frozenset(), "frozenset"),
+        (b"x", "bytes"),
+        (Path("x"), "PosixPath" if os.name != "nt" else "WindowsPath"),
+        (object(), "object"),
+        ({5: "x"}, "dict"),
+        ({"a": [{(1,): 2}]}, "dict"),
+        ([1, {2}], "set"),
+    ):
+        with pytest.raises(TypeError, match=f"^shiftwork takes JSON values; {name} is not one$"):
+            ops._tag(value)
+
+
+def _j93rf_clock_out(tmp_path, **kw):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path = tmp_path / "cp.json"
+    path.write_text(CODEFIX.read_text(encoding="utf-8"), encoding="utf-8")
+    args = {
+        "handoff_patch": {},
+        "history_entry": {"unit": "CF1", "outcome": "o"},
+        "accounting": None,
+    }
+    args.update(kw)
+    answer = ops.clock_out(
+        str(path),
+        "CF1",
+        "done",
+        args.pop("handoff_patch"),
+        args.pop("history_entry"),
+        args.pop("accounting"),
+        **args,
+    )
+    log = Path(str(path) + ".log.jsonl")
+    lines = (
+        [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        if log.exists()
+        else []
+    )
+    return answer, lines, json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_non_json_python_inputs_give_mains_answers(tmp_path):
+    """J93-RF: J93-R's inputs, each against the answer main's hand-written Python gave
+    (recorded 2026-11-29 by the J93-RF probe, main's `runtime-py/src` at v0.40.0's shape). At
+    eeca0f0b each raised `TypeError: shiftwork takes JSON values; ... is not one`."""
+    SE, IE, _ = _j93rf_enums()
+    ok = {"result": "ok", "unit": "CF1", "status": "done", "cursor": "CF2"}
+
+    answer, lines, _ = _j93rf_clock_out(
+        tmp_path / "t", accounting={"tokens": 1, "duration_ms": 1, "t": (1, 2)}
+    )
+    assert {k: answer[k] for k in ok} == ok
+    assert lines[-1]["t"] == [1, 2]
+
+    answer, lines, _ = _j93rf_clock_out(
+        tmp_path / "m", accounting={"tokens": IE.ONE, "duration_ms": 1, "model": SE.A}
+    )
+    assert {k: answer[k] for k in ok} == ok
+    assert (lines[-1]["model"], lines[-1]["tokens"], type(lines[-1]["tokens"])) == ("a", 1, int)
+
+    answer, _, doc = _j93rf_clock_out(tmp_path / "p", handoff_patch={"do_not": ("a",)})
+    assert {k: answer[k] for k in ok} == ok
+    assert doc["handoff"]["do_not"] == ["a"]
+
+    answer, lines, _ = _j93rf_clock_out(
+        tmp_path / "h", history_entry={"unit": "CF1", "outcome": "o", "notes": ("n",)}
+    )
+    assert answer == {
+        "result": "error",
+        "reason": "refused to write: JSON does not match schema at 'history/0/notes': "
+        "['n'] is not of type 'string'",
+    }
+    assert lines == []
+
+    answer, lines, doc = _j93rf_clock_out(
+        tmp_path / "s",
+        handoff_patch=_J93rfDict(next_action=_J93rfStr("x")),
+        history_entry=_J93rfDict(unit="CF1", outcome=_J93rfStr("o")),
+        accounting=_J93rfDict(tokens=_J93rfInt(2), duration_ms=1),
+        agreements={"adopt": ("a",)},
+        agent_id=SE.A,
+    )
+    assert {k: answer[k] for k in ok} == ok
+    assert (
+        doc["handoff"]["next_action"],
+        doc["history"][-1]["outcome"],
+        doc["job"]["agreements"],
+    ) == ("x", "o", ["a"])
+    assert (lines[-1]["tokens"], lines[-1]["agent_id"]) == (2, "a")
+
+    t = {
+        "id": "A",
+        "title": "t",
+        "role": "implementer",
+        "verify": "v",
+        "data_shape": "d",
+        "brief": "b",
+    }
+    job = {"id": "j", "goal": "g", "done_definition": "d", "constraints": ["c"]}
+    repo = {"branch": "b", "head_sha": "abc1234", "dirty": False}
+    plain = ops.draft(job, [t], repo)
+    assert plain["result"] == "draft"
+    assert ops.draft(dict(job, constraints=("c",)), [t], repo) == plain
+    assert (
+        ops.draft(_J93rfDict(job), [_J93rfDict(t)], _J93rfDict(repo, head_sha=_J93rfStr("abc1234")))
+        == plain
+    )
+
+    for value in ({1}, b"x", object()):
+        with pytest.raises(TypeError, match="^shiftwork takes JSON values; "):
+            _j93rf_clock_out(tmp_path / "x", accounting={"tokens": 1, "duration_ms": 1, "x": value})
+
+
+def test_a_tuple_is_a_list_where_mains_list_check_refused_it():
+    """J93-RF: the ruling makes a tuple a list at the tag boundary. Main's `draft` checked
+    `isinstance(..., list)` on `tickets`, each ticket's `depends_on` and `artifacts`, so there a
+    tuple was REFUSED (`tickets must be a non-empty list`, `nodes[0].depends_on must be a list of
+    strings`, `artifacts must be a list`); here it drafts as the list does. Reported to the owner
+    by J93-RF as the shape a single tuple-is-a-list rule cannot make equal to main."""
+    t = {
+        "id": "A",
+        "title": "t",
+        "role": "implementer",
+        "verify": "v",
+        "data_shape": "d",
+        "brief": "b",
+    }
+    job = {"id": "j", "goal": "g", "done_definition": "d", "constraints": ["c"]}
+    repo = {"branch": "b", "head_sha": "abc1234", "dirty": False}
+    assert ops.draft(job, (t,), repo) == ops.draft(job, [t], repo)
+    assert ops.draft(job, [dict(t, depends_on=())], repo) == ops.draft(
+        job, [dict(t, depends_on=[])], repo
+    )
+    artifact = {"path": "docs/spec.md", "role": "spec"}
+    drafted = ops.draft(job, [t], repo, artifacts=[artifact])
+    assert drafted["result"] == "draft"
+    assert ops.draft(job, [t], repo, artifacts=(artifact,)) == drafted
+
+
+# ---------------------------------------- J93-RF: `path.win32.resolve`, every shape Node answers
+
+
+class _J93rfWindowsOs:
+    """The adapter module's `_os` as Windows answers it: `name` "nt", a working directory, and an
+    environment looked up without regard to case (Windows' and `process.env`'s)."""
+
+    name = "nt"
+
+    def __init__(self, cwd, env):
+        self._cwd = cwd
+        self.environ = env
+
+    def getcwd(self):
+        return self._cwd
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+
+def _j93rf_on_windows(monkeypatch, cwd, env):
+    from bantamkit._generated import _ts2py_adapters as adapters
+
+    def getenv(name):
+        return next((v for k, v in env.items() if k.upper() == name.upper()), None)
+
+    monkeypatch.setattr(adapters, "_os", _J93rfWindowsOs(cwd, env))
+    monkeypatch.setattr(adapters, "_win32_getenv", getenv)
+    return adapters
+
+
+def test_win32_resolve_answers_the_shapes_j93r_found_refused(monkeypatch):
+    """J93-RF (owner ruling 2026-11-29 on J93-R F2): at eeca0f0b `path_resolve` on Windows refused
+    each of these with `path.resolve on win32 of a path not drive-absolute is outside the subset`;
+    each is what Node v26.13.0's `path.win32.resolve` printed for the same working directory and
+    `=D:` variable (`process.cwd` and `process.env` replaced)."""
+    rows = [
+        (
+            "C:\\x",
+            {},
+            ["\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.shiftwork\\cp.json"],
+            "\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.shiftwork\\cp.json",
+        ),
+        (
+            "\\\\wsl.localhost\\Ubuntu\\home\\u\\repo",
+            {},
+            [".shiftwork\\cp.json"],
+            "\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.shiftwork\\cp.json",
+        ),
+        ("D:\\work", {}, ["\\repo\\cp.json"], "D:\\repo\\cp.json"),
+        ("C:\\x", {"=D:": "D:\\dcwd"}, ["D:rel\\cp.json"], "D:\\dcwd\\rel\\cp.json"),
+        ("C:\\x", {}, ["D:rel\\cp.json"], "D:\\rel\\cp.json"),
+        ("C:\\x", {"=D:": "E:\\other"}, ["D:rel\\cp.json"], "D:\\rel\\cp.json"),
+        ("C:\\x", {}, ["\\\\?\\C:\\a\\..\\b\\"], "\\\\?\\C:\\b"),
+        ("C:\\x", {}, ["\\\\.\\PHYSICALDRIVE0"], "\\\\.\\PHYSICALDRIVE0"),
+        ("C:\\x", {}, ["c:\\Repo\\", "..", "b\\"], "c:\\b"),
+    ]
+    for cwd, env, args, expected in rows:
+        adapters = _j93rf_on_windows(monkeypatch, cwd, env)
+        assert adapters.path_resolve(*args) == expected, (cwd, env, args)
+
+
+def _j93rf_win32_corpus(count, seed):
+    import random
+
+    cwds = [
+        "C:\\Users\\u\\repo",
+        "c:\\x",
+        "C:\\",
+        "D:\\",
+        "\\\\wsl.localhost\\Ubuntu\\home\\u\\repo",
+        "\\\\server\\share",
+        "\\\\server\\share\\",
+        "\\\\?\\C:\\long\\dir",
+        "\\\\.\\pipe",
+        "Z:\\deep\\a\\b",
+    ]
+    envs = [
+        {},
+        {"=D:": "D:\\dcwd\\x"},
+        {"=D:": "E:\\other"},
+        {"=d:": "d:\\lower"},
+        {"=D:": "D:/fwd/x"},
+        {"=D:": "\U0001f600\\x"},
+        {"=D:": "\U0001f600:\\x"},
+        {"=D:": ""},
+        {"=C:": "C:\\cdrive\\cwd", "=E:": "e:\\E"},
+        {"=D:": "\\\\srv\\shr\\x"},
+        {"=D:": "Dz\\x"},
+    ]
+    roots = [
+        "",
+        "",
+        "",
+        "\\",
+        "/",
+        "C:",
+        "c:",
+        "D:",
+        "d:",
+        "E:",
+        "Z:",
+        "C:\\",
+        "D:/",
+        "d:\\\\",
+        "\\\\srv\\shr",
+        "\\\\srv\\shr\\",
+        "//srv/shr/",
+        "\\\\srv",
+        "\\\\srv\\",
+        "\\\\?\\",
+        "\\\\.\\",
+        "\\\\?\\C:\\",
+        "\\\\.\\PHYSICALDRIVE0",
+        "\\\\wsl.localhost\\Ubuntu",
+        "///x",
+        "\\\\\\srv\\shr",
+        "\\/srv/shr",
+        "//?/",
+        "//./",
+        "\\\\?\\UNC\\srv\\shr\\",
+        "1:",
+        "\U0001f600:",
+        ":",
+        "\\\\srv\\\\shr",
+    ]
+    segments = [
+        "a",
+        ".",
+        "..",
+        "",
+        "b.c",
+        "\U0001f600",
+        "...",
+        "x y",
+        "A",
+        "rel",
+        ".shiftwork",
+        "cp.json",
+        "\u00e9",
+    ]
+    separators = ["\\", "/", "\\\\", "/\\", "\\/"]
+    rnd = random.Random(seed)
+
+    def one():
+        out = root = rnd.choice(roots)
+        for i, part in enumerate(rnd.choice(segments) for _ in range(rnd.randrange(5))):
+            out += (rnd.choice(separators) if i or (root and root[-1] not in "\\/:") else "") + part
+        return out + (rnd.choice(separators) if rnd.random() < 0.2 else "")
+
+    fixed = [
+        ["\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.shiftwork\\cp.json"],
+        [".shiftwork\\cp.json"],
+        ["\\repo\\cp.json"],
+        ["D:rel\\cp.json"],
+        ["C:\\repo\\"],
+        [""],
+        ["."],
+        [],
+        ["d:"],
+        ["c:..\\..\\a"],
+        ["\\\\?\\C:\\a\\..\\b"],
+        ["\\\\.\\PHYSICALDRIVE0"],
+    ]
+    cases = [{"cwd": c, "env": e, "args": a} for a in fixed for c in cwds for e in envs]
+    for _ in range(count):
+        n = rnd.choice([0, 1, 1, 1, 2, 2, 3])
+        cases.append(
+            {"cwd": rnd.choice(cwds), "env": rnd.choice(envs), "args": [one() for _ in range(n)]}
+        )
+    return cases
+
+
+def test_win32_resolve_answers_as_node_over_a_generated_corpus(tmp_path, monkeypatch):
+    """J93-RF: the adapter's `_win32_resolve` against Node's `path.win32.resolve`, run for real on
+    one seeded corpus: separators of both kinds and doubled, `.` / `..`, UNC roots with and without
+    a share, `\\\\?\\` and `\\\\.\\` device roots, drive-relative paths with and without a matching
+    `=X:` variable (and one whose value starts with an astral character, read in UTF-16 units),
+    trailing separators, drive letters of both cases, zero to three arguments. Node's
+    `process.cwd` and `process.env` (case-insensitive, as on Windows) are replaced per case; the
+    adapter sees the same through its `_os` seam. 0 differences. Skipped where there is no
+    `node`."""
+    node = shutil.which("node")
+    if node is None:  # pragma: no cover - environment-dependent
+        pytest.skip("node is not on PATH")
+    cases = _j93rf_win32_corpus(6000, 93016)
+    corpus = tmp_path / "cases.json"
+    corpus.write_text(json.dumps(cases), encoding="utf-8")
+    script = tmp_path / "resolve.cjs"
+    script.write_text(
+        "const path = require('path');\n"
+        "const cases = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));\n"
+        "const out = [];\n"
+        "for (const c of cases) {\n"
+        "  process.cwd = () => c.cwd;\n"
+        "  const env = c.env;\n"
+        "  process.env = new Proxy({}, { get: (_, k) => typeof k !== 'string' ? undefined :\n"
+        "    env[Object.keys(env).find((key) => key.toUpperCase() === k.toUpperCase())] });\n"
+        "  out.push(path.win32.resolve(...c.args));\n"
+        "}\n"
+        "process.stdout.write(JSON.stringify(out));\n",
+        encoding="utf-8",
+    )
+    expected = json.loads(
+        subprocess.run(  # noqa: S603
+            [node, str(script), str(corpus)], capture_output=True, encoding="utf-8", check=True
+        ).stdout
+    )
+    got = []
+    for case in cases:
+        adapters = _j93rf_on_windows(monkeypatch, case["cwd"], case["env"])
+        got.append(adapters.path_resolve(*case["args"]))
+    differences = [(c, e, g) for c, e, g in zip(cases, expected, got, strict=True) if e != g]
+    assert len(cases) > 7000
+    assert differences == []
+
+
+def test_a_unc_checkpoint_walks_to_its_repo_root_as_node_does(monkeypatch):
+    """J93-RF: `_repo_root` (clock_in with an open question, clock_out with follow-ups) on Windows
+    resolves the checkpoint path and walks `dirname` to the nearest `.git`. Each row is the root and
+    the `.git` paths asked, in order, that the same loop over Node's `path.win32` printed."""
+    from bantamkit._generated import shiftwork as generated
+
+    gits = {"\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.git", "C:\\work\\repo\\.git"}
+    asked = []
+    monkeypatch.setattr(generated, "py_exists", lambda p, *_: asked.append(p) or p in gits)
+    unc = "\\\\wsl.localhost\\Ubuntu"
+    rows = [
+        (
+            "C:\\x",
+            unc + "\\home\\u\\repo\\.shiftwork\\cp.json",
+            unc + "\\home\\u\\repo",
+            [unc + "\\home\\u\\repo\\.shiftwork\\.git", unc + "\\home\\u\\repo\\.git"],
+        ),
+        (
+            unc + "\\home\\u\\repo",
+            ".shiftwork\\cp.json",
+            unc + "\\home\\u\\repo",
+            [unc + "\\home\\u\\repo\\.shiftwork\\.git", unc + "\\home\\u\\repo\\.git"],
+        ),
+        (
+            "C:\\work\\repo\\sub",
+            "\\work\\repo\\.shiftwork\\cp.json",
+            "C:\\work\\repo",
+            ["C:\\work\\repo\\.shiftwork\\.git", "C:\\work\\repo\\.git"],
+        ),
+        (
+            "C:\\x",
+            unc + "\\nogit\\cp.json",
+            unc + "\\nogit",
+            [unc + "\\nogit\\.git", unc + "\\.git"],
+        ),
+    ]
+    for cwd, path, root, walked in rows:
+        _j93rf_on_windows(monkeypatch, cwd, {})
+        asked.clear()
+        assert (generated._repo_root(path), asked) == (root, walked)

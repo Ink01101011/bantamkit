@@ -259,6 +259,37 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
     é, <U+FFFF>, 😀` and now answers `declared is implementer, é, 😀, <U+FFFF>`: JavaScript's `sort`
     puts the astral key before U+FFFF. Node gives the new order (owner ruling of 2026-11-27,
     J93-3).
+37. **A `job.budget` limit written as a float answers integers.** A checkpoint with
+    `job.budget` `{"tokens": 100000.0, "units": 3.0}` and an empty ledger: 0.40's
+    `shiftwork_plan` answered `"limit": {"tokens": 100000.0, "units": 3.0}`, `"remaining":
+    {"tokens": 100000.0, "units": 3.0}` and `"affordable": 1.0`; now `100000`, `3`, `100000`,
+    `3` and `"affordable": 1`, the npm package's answer. The checkpoint schema types each
+    dimension `integer`, which admits an integral float, so the spelling reached the view.
+    This moved with the generated job budget (G1, J87-1G in `docs/porting.md`).
+38. **A `job.budget` limit past 2^53 is the nearest double.** `job.budget` `{"tokens":
+    9007199254740993}`: 0.40 answered `"limit": {"tokens": 9007199254740993}` and the same
+    `remaining`; now `9007199254740992.0` for both (`affordable` stays `150119987579`), the npm
+    package's answer. Also G1 (J87-1F).
+39. **A non-finite figure on the ledger counts 0 in the job budget, not a crash.** Under
+    `job.budget` `{"tokens": 100000}`, a ledger line `{"unit": "CF1", "tokens": Infinity, ...}`
+    made `shiftwork_plan` and `clock_in` raise `OverflowError: cannot convert float infinity to
+    integer` (`NaN`: `ValueError: cannot convert float NaN to integer`). Now the figure counts 0,
+    as a string or a boolean already did: `spent.tokens` `0`, `per_unit` `0`, `affordable`
+    `null`, and `clock_in` briefs. The npm package gives the same answer. A candidate's
+    `experiment.spent` is the other way round: it calls such a figure unknown and refuses
+    (entry 33). Also G1 (J87-1F).
+40. **A tuple of tickets, a tuple `depends_on` or a tuple of `artifacts` drafts as the list does.**
+    `draft(job, (ticket,), repo)` answered `tickets must be a non-empty list`, a ticket with
+    `depends_on=()` answered `nodes[0].depends_on must be a list of strings`, and
+    `artifacts=(artifact,)` answered `artifacts must be a list`; each now drafts exactly as the
+    list does. Otherwise the shift-work functions take the values 0.40 took
+    through `json.dumps`: a tuple is a list, and a subclass of `str`, `int`, `float`, `dict` or `list`
+    (a str-`Enum` `model`, an `IntEnum` `tokens`) is its value, so accounting `{"t": (1, 2)}`
+    still writes `"t": [1, 2]` (owner ruling of 2026-11-29, J93-RF). A value `json.dumps` cannot
+    write (a set, bytes, a `Path`) is a `TypeError`, as before, and so is a dict key that is not a
+    string, which 0.40 coerced (`{5: "x"}` written `{"5": "x"}`). A few shapes 0.40 crashed on or
+    took by accident answer otherwise too (the migration note, row 40). The npm package takes JSON
+    only.
 
 ### Changed (npm)
 

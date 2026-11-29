@@ -2554,32 +2554,138 @@ def _posix_resolve(paths):
     return resolved if resolved else "."
 
 
+def _win32_units(text, start, end):
+    """`StringPrototypeSlice(text, start, end)`: UTF-16 code units, a lone surrogate where a pair
+    is cut."""
+    units = text.encode("utf-16-le", "surrogatepass")[2 * start : 2 * end]
+    return units.decode("utf-16-le", "surrogatepass")
+
+
+def _win32_getenv(name):
+    """`process.env[name]` on Windows: `GetEnvironmentVariableW`, which libuv reads it with.
+    `os.environ` is the C runtime's copy, which is not relied on to hold the hidden `=D:`
+    per-drive working directories, so it is asked only where there is no `kernel32` (the POSIX
+    test seam). None for a variable that is not set or is empty (Node's `||` treats both alike)."""
+    try:
+        import ctypes
+
+        kernel32 = vars(ctypes)["windll"].kernel32
+    except (ImportError, KeyError, AttributeError):
+        return _os.environ.get(name)
+    size = 260
+    while True:
+        buffer = ctypes.create_unicode_buffer(size)
+        got = kernel32.GetEnvironmentVariableW(name, buffer, size)
+        if got == 0:
+            return None
+        if got < size:
+            return buffer.value
+        size = got
+
+
+def _win32_resolve(paths):
+    """`path.win32.resolve(...paths)` (Node v26.13.0's lib/path.js), statement for statement, on
+    Windows (`isWindows`, so the working directory is never rewritten): the per-drive working
+    directory a drive-relative path (`D:rel`) is resolved against is the `=D:` environment
+    variable, else the process's, else `D:\\`; a UNC root is `\\\\server\\share` and a device root
+    `\\\\.` or `\\\\?` (J93-RF, owner ruling 2026-11-29 on J93-R F2). Device names compare as
+    `toLowerCase()` does, and the working directory's drive is read in UTF-16 code units."""
+    resolved_device = ""
+    resolved_tail = ""
+    resolved_absolute = False
+    i = len(paths) - 1
+    while i >= -1:
+        if i >= 0:
+            path = paths[i]
+            if not path:
+                i -= 1
+                continue
+        elif not resolved_device:
+            path = _os.getcwd()
+            if not paths or (
+                len(paths) == 1 and paths[0] in ("", ".") and _win32_separator(path[:1])
+            ):
+                return path
+        else:
+            path = _win32_getenv("=" + resolved_device) or _os.getcwd()
+            if (
+                _js_m_toLowerCase(_win32_units(path, 0, 2)) != _js_m_toLowerCase(resolved_device)
+                and _win32_units(path, 2, 3) == "\\"
+            ):
+                path = resolved_device + "\\"
+        i -= 1
+        length = len(path)
+        root_end = 0
+        device = ""
+        is_absolute = False
+        code = path[0]
+        if length == 1:
+            if _win32_separator(code):
+                root_end = 1
+                is_absolute = True
+        elif _win32_separator(code):
+            is_absolute = True
+            if _win32_separator(path[1]):
+                j = 2
+                last = j
+                while j < length and not _win32_separator(path[j]):
+                    j += 1
+                if j < length and j != last:
+                    first_part = path[last:j]
+                    last = j
+                    while j < length and _win32_separator(path[j]):
+                        j += 1
+                    if j < length and j != last:
+                        last = j
+                        while j < length and not _win32_separator(path[j]):
+                            j += 1
+                        if j == length or j != last:
+                            if first_part not in (".", "?"):
+                                device = "\\\\" + first_part + "\\" + path[last:j]
+                                root_end = j
+                            else:
+                                device = "\\\\" + first_part
+                                root_end = 4
+            else:
+                root_end = 1
+        elif ("a" <= code <= "z" or "A" <= code <= "Z") and path[1] == ":":
+            device = path[:2]
+            root_end = 2
+            if length > 2 and _win32_separator(path[2]):
+                is_absolute = True
+                root_end = 3
+        if device:
+            if resolved_device:
+                if _js_m_toLowerCase(device) != _js_m_toLowerCase(resolved_device):
+                    continue
+            else:
+                resolved_device = device
+        if resolved_absolute:
+            if resolved_device:
+                break
+        else:
+            resolved_tail = path[root_end:] + "\\" + resolved_tail
+            resolved_absolute = is_absolute
+            if is_absolute and resolved_device:
+                break
+    resolved_tail = _normalize_string(
+        resolved_tail, not resolved_absolute, "\\", _win32_separator
+    )
+    if resolved_absolute:
+        return resolved_device + "\\" + resolved_tail
+    return resolved_device + resolved_tail or "."
+
+
 def path_resolve(*paths):
-    """`path.resolve(...paths)` (Node's `lib/path.js`): `path.posix.resolve`, ported statement for
-    statement; on Windows, a drive-absolute last path normalised without its trailing separator, a
-    LONE path with neither a drive nor a leading separator joined onto a drive-absolute working
-    directory first (`win32.resolve` reads `process.cwd()` for it; J93-4R, the shape shiftwork.ts's
-    `repoRoot` passes for a relative checkpoint path; unmeasured on Windows), and anything else
-    outside the subset."""
+    """`path.resolve(...paths)` (Node's `lib/path.js`, statement for statement): `path.posix.resolve`
+    on POSIX, `path.win32.resolve` on Windows (`_win32_resolve`: every shape Node answers, UNC,
+    rooted, drive-relative and device paths included; J93-RF)."""
     for path in paths:
         if not isinstance(path, str):
             raise TypeError("ts2py: path.resolve of anything but strings is outside the subset")
     if _os.name != "nt":
         return _posix_resolve(list(paths))
-    last = paths[-1] if paths else ""
-    if (
-        len(paths) == 1
-        and last
-        and not _win32_separator(last[0])
-        and (len(last) < 2 or last[1] != ":")
-    ):
-        last = _win32_join([_os.getcwd(), last])
-    if len(last) < 3 or last[1] != ":" or not _win32_separator(last[2]):
-        raise TypeError(
-            "ts2py: path.resolve on win32 of a path not drive-absolute is outside the subset"
-        )
-    out = _win32_normalize(last)
-    return out[:-1] if len(out) > 3 and _win32_separator(out[-1]) else out
+    return _win32_resolve(list(paths))
 
 
 def py_home(*_):
