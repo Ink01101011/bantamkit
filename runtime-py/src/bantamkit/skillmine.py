@@ -72,7 +72,6 @@ import json
 import math
 import os
 import re
-import unicodedata
 import zlib
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -80,11 +79,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from bantamkit.memory.retrieval import _nospace, _wordchar
 from bantamkit.replynative import frame
 from bantamkit.touch.log import AGENT_ID
 
 from . import stdlib312 as _stdlib312
+from ._generated import skilllabel as _label
 
 SOURCE_SHIFTWORK = "shiftwork"
 SOURCE_SESSION = "session"
@@ -430,199 +429,23 @@ def _read_bundle(p: str) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------- signature
 
 
-#: #289: Thai filler words dropped from a label; each is matched as a unit sequence.
-LABEL_STOPWORDS = (
-    "ครับ",
-    "ค่ะ",
-    "แล้ว",
-    "ต่อ",
-    "ทำ",
-    "ให้",
-    "ที่",
-    "และ",
-    "ได้",
-    "หน่อย",
-    "ด้วย",
-    "เลย",
-    "นี้",
-    "ไหม",
-    "อีก",
-    "ก่อน",
-    "เป็น",
-)
+# #316 G6 (J94-3): the label tokenizer is compiled from `runtime-ts/src/skilllabel.ts` by ts2py
+# (`_generated/skilllabel.py`, docs/porting.md *Generated modules*). The names below keep the
+# hand-written surface: `LABEL_STOPWORDS` a tuple and `LABEL_STOPWORDS_EN` a frozenset, as before,
+# and the private `_label_units` / `_label_word_kept` the tests reach. `memory/skills` (the G3
+# `fire_on` adapter) and `tools/skillsurface/replay.py` import `tokenize_label` from here.
 
+#: #289: Thai filler words dropped from a label; each is matched as a unit sequence.
+LABEL_STOPWORDS: tuple[str, ...] = tuple(_label.LABEL_STOPWORDS)
 
 #: #299: English function words dropped from a label. Before this, a cluster mined from one
 #: template carried `the`, `for`, `in`, `one` as keywords (the document-frequency cut cannot
 #: drop a word every member shares), and the `[skill]` layer matched prompts on them. A word
 #: of one character and a word of digits only are dropped too (`c`, `5`, `2026`).
-LABEL_STOPWORDS_EN = frozenset(
-    (
-    "a",
-    "about",
-    "after",
-    "all",
-    "also",
-    "an",
-    "and",
-    "any",
-    "are",
-    "as",
-    "at",
-    "be",
-    "been",
-    "before",
-    "but",
-    "by",
-    "can",
-    "could",
-    "did",
-    "do",
-    "does",
-    "each",
-    "every",
-    "for",
-    "from",
-    "had",
-    "has",
-    "have",
-    "he",
-    "her",
-    "here",
-    "his",
-    "how",
-    "i",
-    "if",
-    "in",
-    "into",
-    "is",
-    "it",
-    "its",
-    "just",
-    "may",
-    "me",
-    "might",
-    "must",
-    "my",
-    "no",
-    "not",
-    "of",
-    "on",
-    "one",
-    "only",
-    "or",
-    "our",
-    "out",
-    "over",
-    "per",
-    "she",
-    "should",
-    "so",
-    "than",
-    "that",
-    "the",
-    "their",
-    "them",
-    "then",
-    "there",
-    "these",
-    "they",
-    "this",
-    "those",
-    "to",
-    "up",
-    "via",
-    "was",
-    "we",
-    "were",
-    "what",
-    "when",
-    "where",
-    "which",
-    "who",
-    "will",
-    "with",
-    "would",
-    "you",
-    "your",
-    )
-)
+LABEL_STOPWORDS_EN: frozenset[str] = frozenset(_label.LABEL_STOPWORDS_EN)
 
-
-def _label_word_kept(word: str) -> bool:
-    # ASCII digits only, as the port's /^[0-9]+$/: `str.isdigit` also takes `²` and `٣`.
-    digits = all("0" <= c <= "9" for c in word)
-    return len(word) > 1 and not digits and word not in LABEL_STOPWORDS_EN
-
-
-def _is_leading_vowel(cp: int) -> bool:
-    return 0x0E40 <= cp <= 0x0E44 or 0x0EC0 <= cp <= 0x0EC4
-
-
-#: Thai/Lao following vowels (SARA A, AA, AM, LAKKHANGYAO; Lao A, AA, AM): general category
-#: Lo, yet they close the syllable before them, so a unit takes them the way it takes a mark
-#: (#289 amendment A1).
-_FOLLOWING_VOWELS = frozenset({0x0E30, 0x0E32, 0x0E33, 0x0E45, 0x0EB0, 0x0EB2, 0x0EB3})
-
-
-def _label_fold(text: str) -> str:
-    """NFKC, lower-cased, SARA AM recomposed (NFKC splits it into NIKHAHIT + SARA AA)."""
-    s = unicodedata.normalize("NFKC", text).lower()
-    return s.replace("\u0e4d\u0e32", "\u0e33").replace("\u0ecd\u0eb2", "\u0eb3")
-
-
-def _label_units(run: str) -> list[str]:
-    """A no-space run as units: a mark or a following vowel joins the unit before it, a
-    leading vowel the one after. Each unit is gathered as a list of parts and joined once, so
-    a long run of joining characters stays linear (`out[-1] += ch` copied the unit each time)."""
-    units: list[list[str]] = []
-    pend: list[str] = []
-    for ch in run:
-        joins = ord(ch) in _FOLLOWING_VOWELS or unicodedata.category(ch) in ("Mn", "Mc")
-        if joins and units and not pend:
-            units[-1].append(ch)
-        elif _is_leading_vowel(ord(ch)):
-            pend.append(ch)
-        else:
-            pend.append(ch)
-            units.append(pend)
-            pend = []
-    if pend:
-        units.append(pend)
-    return ["".join(u) for u in units]
-
-
-_STOP_UNITS: tuple[tuple[str, ...], ...] = tuple(
-    sorted(
-        (tuple(_label_units(_label_fold(w))) for w in LABEL_STOPWORDS),
-        key=len,
-        reverse=True,
-    )
-)
-
-
-def _label_run(run: str, out: list[str]) -> None:
-    units = _label_units(run)
-    seg: list[str] = []
-
-    def emit() -> None:
-        if len(seg) == 1:
-            out.append(seg[0])
-        else:
-            out.extend(seg[i] + seg[i + 1] for i in range(len(seg) - 1))
-        seg.clear()
-
-    i = 0
-    while i < len(units):
-        for stop in _STOP_UNITS:
-            if tuple(units[i : i + len(stop)]) == stop:
-                emit()
-                i += len(stop)
-                break
-        else:
-            seg.append(units[i])
-            i += 1
-    emit()
+_label_units = _label._label_units
+_label_word_kept = _label._label_word_kept
 
 
 def tokenize_label(text: str) -> list[str]:
@@ -631,37 +454,9 @@ def tokenize_label(text: str) -> list[str]:
     cut into units (a base with its marks and following vowels, a leading vowel with what follows),
     `LABEL_STOPWORDS` end a segment and emit nothing, and a segment emits its one unit or its
     unit bigrams. A bigram of units can still span a syllable boundary, and a stopword's unit
-    sequence also matches inside a longer word (`ต่อย` -> `ย`): there is no segmenter."""
-    s = _label_fold(text)
-    out: list[str] = []
-    word: list[str] = []
-    run: list[str] = []
-
-    def flush_word() -> None:
-        if word:
-            w = "".join(word)
-            if _label_word_kept(w):
-                out.append(w)
-            word.clear()
-
-    def flush_run() -> None:
-        if run:
-            _label_run("".join(run), out)
-            run.clear()
-
-    for ch in s:
-        if _nospace(ord(ch)):
-            flush_word()
-            run.append(ch)
-        elif _wordchar(ch):
-            flush_run()
-            word.append(ch)
-        else:
-            flush_word()
-            flush_run()
-    flush_word()
-    flush_run()
-    return out
+    sequence also matches inside a longer word (`ต่อย` -> `ย`): there is no segmenter. Compiled
+    from `skilllabel.ts` (J94-3)."""
+    return _label.tokenize_label(text)
 
 
 def doc_freq(pieces: Iterable[Piece]) -> tuple[Counter[str], int]:

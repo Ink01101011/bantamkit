@@ -338,3 +338,15 @@ export const WORDCHAR = /^[\p{L}\p{N}\p{M}]$/u;
 export function pyWordchar(ch: string): boolean {
   return WORDCHAR.test(ch);
 }
+
+const MARK = /^[\p{Mn}\p{Mc}]$/u;
+
+/**
+ * A combining mark (one code point): CPython's `unicodedata.category(ch) in ('Mn', 'Mc')`, the
+ * test the miner's `tokenizeLabel` (#289) makes on each character of a no-space run (moved here
+ * from `skilllabel.ts` by #316 G6, J94-3, so ts2py's adapter seam maps it); the same drift as
+ * `pyNfkcLower`.
+ */
+export function pyMark(ch: string): boolean {
+  return MARK.test(ch);
+}

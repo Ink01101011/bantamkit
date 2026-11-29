@@ -1078,6 +1078,10 @@ def py_wordchar(ch, *_):
     return _unicodedata.category(ch)[0] in "LNM"
 
 
+def py_mark(ch, *_):
+    return _unicodedata.category(ch) in ("Mn", "Mc")
+
+
 def _os_text(text):
     if text.isascii():
         return text

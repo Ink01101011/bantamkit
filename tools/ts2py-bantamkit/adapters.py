@@ -1277,6 +1277,11 @@ def py_wordchar(ch, *_):
     return _unicodedata.category(ch)[0] in "LNM"
 
 
+def py_mark(ch, *_):
+    """`pyMark` (pysem.ts): `unicodedata.category(ch) in ('Mn', 'Mc')` for one code point (J94-3)."""
+    return _unicodedata.category(ch) in ("Mn", "Mc")
+
+
 def _os_text(text):
     """`text` with each lone surrogate as the OS receives it (`_os_char`). J90-P5: a text the strict
     UTF-8 codec encodes holds no surrogate code point (it refuses exactly those), so it is its own

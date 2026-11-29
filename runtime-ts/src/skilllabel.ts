@@ -3,46 +3,51 @@
  * trigger phrase (#301) without importing the miner: `skillmine` reaches `skillinstall` and
  * `skillpromote`, and that edge from the recall component closes an import cycle whose first
  * module evaluated (`skillfile`) is not yet initialised. `skillmine` re-exports all three names;
- * the reference keeps them in `skillmine.py` and imports lazily.
+ * the reference kept them in `skillmine.py`, which since #316 G6 (J94-3) re-exports this module
+ * compiled by ts2py (`_generated/skilllabel.py`). The CPython semantics it ports (NFKC and
+ * `str.lower`, the `L`/`N`/`M` and `Mn`/`Mc` categories) are `pysem.ts` calls, so the adapter
+ * seam maps each onto CPython; a unit and a word are gathered as a list of parts and joined once,
+ * so a long run of joining characters stays linear in the compiled Python as in the reference.
  */
 import { nospace } from './memory/retrieval.js';
-import { WORDCHAR } from './pysem.js';
+import { pyMark, pyNfkcLower, pyWordchar } from './pysem.js';
 
 /** #289: Thai words that only steer a session ("go on", "done", "please"); they never label one. */
 export const LABEL_STOPWORDS: readonly string[] = [
   'ครับ', 'ค่ะ', 'แล้ว', 'ต่อ', 'ทำ', 'ให้', 'ที่', 'และ', 'ได้', 'หน่อย', 'ด้วย', 'เลย', 'นี้', 'ไหม', 'อีก', 'ก่อน', 'เป็น',
 ];
-const MARK = /^[\p{Mn}\p{Mc}]$/u;
 // Thai and Lao following vowels (SARA A, AA, AM, LAKKHANGYAO; Lao A, AA, AM): category Lo, yet
 // they close the syllable before them, so they join the unit before them as a mark does.
 const FOLLOWING: ReadonlySet<number> = new Set([0x0e30, 0x0e32, 0x0e33, 0x0e45, 0x0eb0, 0x0eb2, 0x0eb3]);
-const joins = (ch: string): boolean => MARK.test(ch) || FOLLOWING.has(ch.codePointAt(0)!);
+const joins = (ch: string): boolean => pyMark(ch) || FOLLOWING.has(ch.codePointAt(0)!);
 // Thai and Lao leading vowels: written before the consonant they follow in speech.
 const leading = (cp: number): boolean => (cp >= 0x0e40 && cp <= 0x0e44) || (cp >= 0x0ec0 && cp <= 0x0ec4);
 // NFKC decomposes SARA AM (U+0E33, U+0EB3) into NIKHAHIT + SARA AA; recompose it.
-const labelFold = (text: string): string => text.normalize('NFKC').toLowerCase().replaceAll('\u0e4d\u0e32', '\u0e33').replaceAll('\u0ecd\u0eb2', '\u0eb3');
+const labelFold = (text: string): string =>
+  pyNfkcLower(text).split('\u0e4d\u0e32').join('\u0e33').split('\u0ecd\u0eb2').join('\u0eb3');
 
 /**
  * A no-space run as units: a combining mark or a following vowel joins the unit before it, a
  * leading vowel the unit after it.
  */
 function labelUnits(run: readonly string[]): string[] {
-  const out: string[] = [];
-  let pend = '';
+  const units: string[][] = [];
+  let pend: string[] = [];
   for (const ch of run) {
-    if (joins(ch) && out.length > 0 && pend === '') out[out.length - 1] += ch;
-    else if (leading(ch.codePointAt(0)!)) pend += ch;
+    if (joins(ch) && units.length > 0 && pend.length === 0) units[units.length - 1]!.push(ch);
+    else if (leading(ch.codePointAt(0)!)) pend.push(ch);
     else {
-      out.push(pend + ch);
-      pend = '';
+      pend.push(ch);
+      units.push(pend);
+      pend = [];
     }
   }
-  if (pend !== '') out.push(pend);
-  return out;
+  if (pend.length > 0) units.push(pend);
+  return units.map((u) => u.join(''));
 }
 
 // Longest first (in units); a tie keeps `LABEL_STOPWORDS` order (the sort is stable).
-const STOP_UNITS: readonly string[][] = LABEL_STOPWORDS.map((w) => labelUnits(Array.from(labelFold(w)))).sort(
+const STOP_UNITS: readonly string[][] = LABEL_STOPWORDS.map((w) => labelUnits([...labelFold(w)])).sort(
   (a, b) => b.length - a.length,
 );
 
@@ -143,7 +148,7 @@ export const LABEL_STOPWORDS_EN: ReadonlySet<string> = new Set([
 ]);
 
 const labelWordKept = (word: string): boolean =>
-  Array.from(word).length > 1 && !/^[0-9]+$/.test(word) && !LABEL_STOPWORDS_EN.has(word);
+  [...word].length > 1 && !/^[0-9]+$/.test(word) && !LABEL_STOPWORDS_EN.has(word);
 
 /**
  * The miner's label tokens (#289): `tokenizeV2`'s words and runs, but a no-space run is cut into
@@ -154,11 +159,13 @@ const labelWordKept = (word: string): boolean =>
 export function tokenizeLabel(text: string): string[] {
   const s = labelFold(text);
   const out: string[] = [];
-  let word = '';
+  let word: string[] = [];
   let run: string[] = [];
   const flushWord = (): void => {
-    if (word !== '' && labelWordKept(word)) out.push(word);
-    word = '';
+    if (word.length === 0) return;
+    const w = word.join('');
+    if (labelWordKept(w)) out.push(w);
+    word = [];
   };
   const flushRun = (): void => {
     if (run.length === 0) return;
@@ -188,9 +195,9 @@ export function tokenizeLabel(text: string): string[] {
     if (nospace(cp)) {
       flushWord();
       run.push(ch);
-    } else if (WORDCHAR.test(ch)) {
+    } else if (pyWordchar(ch)) {
       flushRun();
-      word += ch;
+      word.push(ch);
     } else {
       flushWord();
       flushRun();

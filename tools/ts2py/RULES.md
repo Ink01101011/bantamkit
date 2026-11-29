@@ -1662,3 +1662,26 @@ another type tagged; `RecursionError` not caught (either direction); the shim's 
 dropped; the shim's `RecursionError` not caught; the list tag's type test dropped (red because the
 tuple is pinned as refused; the general path turns it into the same list). Equivalent on every input
 and green: the `t` type test (a non-`str` tag matches no tag and is refused anyway).
+
+## J94-3 (#316 G6: `skilllabel.ts`, the miner's label tokenizer, generated)
+
+No emitter rule changes. `skilllabel.ts` is compiled in the G1-G5 call to
+`_generated/skilllabel.py`, and `skillmine.py` re-exports it (`tokenize_label`, `LABEL_STOPWORDS`
+as a tuple and `LABEL_STOPWORDS_EN` as a frozenset, as before; `_label_units` and
+`_label_word_kept` for the tests). The five constructs the subset refused were rewritten in the
+TypeScript to ones it already lowers, each the same function in Node: `WORDCHAR.test(ch)` is
+`pyWordchar(ch)` (the J89-3 row); `normalize('NFKC').toLowerCase()` is `pyNfkcLower` (the J89-3
+row, which is the reference's `unicodedata.normalize('NFKC', text).lower()`); `replaceAll` of a
+literal is `split(literal).join(literal)`; `Array.from(s)` is `[...s]`; and `out[out.length - 1]
++= ch` is a unit gathered as a list of parts and joined once, as the reference gathers it (the
+element `+=` copied the unit on every joining character, quadratic in CPython:
+`test_label_units_linear_on_long_joining_runs`). A word is gathered the same way (a `+=` on a
+closure's string has no in-place fast path in CPython). The `u`-flag `MARK` class moved to
+`pysem.ts` as `pyMark`. Every other generated module recompiles byte for byte; `_ts2py_adapters.py`
+gains `py_mark`.
+
+### Adapters (J94-3, #316 G6: `skilllabel`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `pyMark` (`pysem.ts`) | `unicodedata.category(ch) in ('Mn', 'Mc')` | Python is the reference: skillmine.py's `_label_units` made this test | every code point but the surrogates: Node v26.13.0 (Unicode 17.0) and CPython 3.12 (`unidata_version` 15.0.0) class 2,530 and 2,437 as marks, and all 93 that differ are unassigned in CPython's tables (the `pyNfkcLower` drift); `--suite skill-miner` (`tokenize_label — ...` and the four `LITERAL: tokenize_label` cases per side) |
