@@ -1592,5 +1592,9 @@ async function dailyCases(ctx, base) {
       actual: sides.tags.filter((t) => t.startsWith('st-')).map((t) => T(ans, t)),
     });
   }
-  return { cases, note: `${sides.tags.length} daily ops per side; the stub answered ${asked.length} requests` };
+  // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
+  // disagree on today, pinned UNRULED (lib/skill_j94.mjs).
+  const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skill-miner');
+  cases.push(...j94.cases);
+  return { cases, note: `${j94.note}; ${sides.tags.length} daily ops per side; the stub answered ${asked.length} requests` };
 }

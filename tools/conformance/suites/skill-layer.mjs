@@ -511,6 +511,10 @@ export async function run(ctx) {
   // #316 G3 (J89-1): memory/skills's constants and pure functions, compared directly.
   const g3 = await g3Cases(ctx, 'skills');
   cases.push(...g3.cases);
-  return { cases, notes: g3.notes };
+  // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
+  // disagree on today, pinned UNRULED (lib/skill_j94.mjs).
+  const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skill-layer');
+  cases.push(...j94.cases);
+  return { cases, notes: [...g3.notes, j94.note] };
 }
 
