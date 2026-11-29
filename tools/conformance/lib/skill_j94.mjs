@@ -18,7 +18,18 @@
  *   - unruled: the sides differ today. The suite pushes a `ruling: UNRULED DIVERGENCE (J94-1)`
  *     case (required to differ: red the day they agree) and per-side literals (`py` / `nd`,
  *     red the day either side moves). Not ruled in docs/porting.md and not fixed: the
- *     orchestrator rules each one.
+ *     orchestrator rules each one. (None is left: J94-2 applied the owner's rulings of
+ *     2026-11-29 to all 25.)
+ *   - ruled (J94-2): the owner ruled the port's answer the answer (docs/porting.md, G6 rulings
+ *     2-4, Python as Node), and the GENERATED Python gives it: until the unit named in `until`
+ *     (J94-3..J94-9) generates the module, the hand-written Python still differs. The suite
+ *     pushes a `ruling:` case carrying the ruling (required to differ, so it goes red, STALE,
+ *     the day generation lands) and the per-side literals, `nd` holding the ruled answer.
+ *     THE FLIP, in the generating unit: delete the entry's `ruled`, `until` and `py`. An entry
+ *     holding `nd` alone is an agreeing spec whose literal is `nd`, step for step and file for
+ *     file, on BOTH sides.
+ *   - `msgs` (beside `pin`): the sentence each raising step answers, on both sides (a `pin`
+ *     names a raise by class alone). J94-2's ruling 1 holds its refusals with it.
  *
  * A raise is compared by class (the port's `Py` prefix and Node's `Error` dropped to a common
  * spelling only where `raisedAs` says so) and its message only in an `agree` spec.
@@ -31,6 +42,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REF = join(dirname(dirname(fileURLToPath(import.meta.url))), 'ref', 'skill_j94_ref.py');
 export const UNRULED = 'UNRULED DIVERGENCE (J94-1): not ruled in docs/porting.md and not fixed; ';
+/** The units that generate G6 (J94-1's split): a `ruled` pin names the one that makes it equal. */
+export const J94_GENERATING_UNITS = ['J94-3', 'J94-4', 'J94-5', 'J94-6', 'J94-7', 'J94-8', 'J94-9'];
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 const NOW = '2026-11-29T12:00:00.000Z';
@@ -111,6 +124,23 @@ const CH = (path, mode) => ({ fn: 'chmod', path, mode });
   P('huge-int-metadata', '---\nname: a-b\ndescription: d\nmetadata:\n  n: 123456789012345678901234567890\n---\n');
   P('octal-like-metadata', '---\nname: a-b\ndescription: d\nmetadata:\n  n: 0o17\n  m: 017\n  h: 0x1F\n  e: 1e3\n  i: .inf\n  z: -.NaN\n---\n');
   P('sexagesimal-metadata', '---\nname: a-b\ndescription: d\nmetadata:\n  n: 1:30\n---\n');
+  // J94-2 (ruling 1, Node as Python): what else PyYAML refuses, past J94-1's examples, and the
+  // break shapes it reads on (both sides agree on each)
+  P('ps-in-description', '---\nname: a-b\ndescription: x\u2029y\n---\n\n## Steps\n\n1. x\n');
+  P('cr-in-description', '---\nname: a-b\ndescription: x\ry\n---\n\n## Steps\n\n1. x\n');
+  P('unit-separator-in-description', '---\nname: a-b\ndescription: x\u001fy\n---\n\n## Steps\n\n1. x\n');
+  P('fffe-in-description', '---\nname: a-b\ndescription: x\ufffey\n---\n\n## Steps\n\n1. x\n');
+  P('nul-in-a-comment', '---\nname: a-b\ndescription: d # x\u0000y\n---\n\n## Steps\n\n1. x\n');
+  P('top-level-yes-key', '---\nname: a-b\ndescription: d\nyes: x\n---\n\n## Steps\n\n1. x\n');
+  P('top-level-null-key', '---\nname: a-b\ndescription: d\nnull: x\n---\n\n## Steps\n\n1. x\n');
+  P('metadata-float-key', '---\nname: a-b\ndescription: d\nmetadata:\n  bantamkit-x: y\n  1.5: x\n---\n\n## Steps\n\n1. x\n');
+  P('metadata-off-key', '---\nname: a-b\ndescription: d\nmetadata:\n  Off: x\n---\n\n## Steps\n\n1. x\n');
+  P('metadata-int-key-and-no-name', '---\ndescription: d\nmetadata:\n  1: x\n---\n\n## Steps\n\n1. x\n');
+  P('ls-then-a-key-after-a-comment', '---\nname: a-b\ndescription: d # c\u2028license: x\n---\n\n## Steps\n\n1. x\n');
+  P('ls-in-double-quotes', '---\nname: a-b\ndescription: "x\u2028y"\n---\n\n## Steps\n\n1. x\n');
+  P('ls-before-a-document-marker-in-quotes', '---\nname: a-b\ndescription: "x\u2028--- y"\n---\n\n## Steps\n\n1. x\n');
+  P('nel-in-a-block-scalar-onto-column-0', '---\nname: a-b\ndescription: |\n  x\u0085y\n---\n\n## Steps\n\n1. x\n');
+  P('ps-in-a-nested-value-onto-column-0', '---\nname: a-b\ndescription: d\nmetadata:\n  k: x\u2029y\n---\n\n## Steps\n\n1. x\n');
   // validate over the same shapes a user writes by hand
   V('thai-name-dir-matches', '---\nname: ทดสอบ\ndescription: d\n---\n\n## Steps\n\n1. x\n', 'ทดสอบ');
   V('nfd-name-vs-nfc-dir', '---\nname: cafe\u0301\ndescription: d\n---\n\n## Steps\n\n1. x\n', 'caf\u00e9');
@@ -358,11 +388,17 @@ const CH = (path, mode) => ({ fn: 'chmod', path, mode });
 /**
  * The literals, per spec (`skill_j94.pins.json`, read off the hand-written runtimes at 5928e146 and
  * checked by eye): `{pin}` for an agreeing spec, the step answers both sides gave (a raise by
- * class and errno); `{unruled, py, nd}` for a divergent one, why it differs and each side's whole
- * compared steps. A spec with no entry fails, so a new spec is pinned before it can pass.
+ * class and errno), with `msgs` where the sentence is held too; `{unruled, py, nd}` for a divergent
+ * one, why it differs and each side's whole compared steps; `{ruled, until, py, nd}` for one the
+ * owner ruled Python as Node (J94-2), `nd` the ruled answer; `{nd}` once its generating unit has
+ * flipped it. A spec with no entry fails, so a new spec is pinned before it can pass.
  */
 const PINS = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'skill_j94.pins.json'), 'utf8'));
 for (const s of SPECS) Object.assign(s, PINS[s.name] ?? { pin: '(unpinned)' });
+for (const s of SPECS) {
+  if (s.ruled !== undefined && !J94_GENERATING_UNITS.includes(s.until)) throw new Error(`j94 pin ${s.name}: ruled with no generating unit (until ${s.until})`);
+  if (s.ruled === undefined && (s.until !== undefined || s.py !== undefined)) throw new Error(`j94 pin ${s.name}: half flipped (until/py left without ruled)`);
+}
 
 export const J94_SPECS = SPECS;
 
@@ -641,17 +677,24 @@ export function j94Cases(specs, run, prefix) {
     const P = normal(run.py[i], run.dirs[i], run.pids.py);
     const N = normal(run.nd[i], run.dirs[i], run.pids.nd);
     const name = `J94-1 ${prefix}/${s.name}`;
-    if (s.unruled) {
-      out.push({ name: `${name}: ruling`, kind: 'json', expected: P, actual: N, ruling: UNRULED + s.unruled });
-      // a literal names a raise by class (and errno) alone: CPython's and V8's own texts move
-      // between releases (3.11 says `embedded null byte`, 3.12 `mkdir: embedded null character`)
-      const lit = (steps) => steps.map((st) => ({ r: brief(st), files: st.files }));
+    // a literal names a raise by class (and errno) alone: CPython's and V8's own texts move
+    // between releases (3.11 says `embedded null byte`, 3.12 `mkdir: embedded null character`)
+    const lit = (steps) => steps.map((st) => ({ r: brief(st), files: st.files }));
+    if (s.unruled || s.ruled) {
+      const why = s.unruled ? UNRULED + s.unruled : `${s.ruled} (stale the day ${s.until} lands: flip it, see the header)`;
+      out.push({ name: `${name}: ruling`, kind: 'json', expected: P, actual: N, ruling: why });
       out.push({ name: `${name}: python literal`, kind: 'json', expected: lit(s.py), actual: lit(P) });
       out.push({ name: `${name}: node literal`, kind: 'json', expected: lit(s.nd), actual: lit(N) });
       return;
     }
     out.push({ name, kind: 'json', expected: P, actual: N });
     if (s.pin) out.push({ name: `${name}: literal`, kind: 'json', expected: { python: s.pin, node: s.pin }, actual: { python: P.map(brief), node: N.map(brief) } });
+    // a flipped ruled pin: both sides answer the ruled (`nd`) literal, step and files
+    else if (s.nd) out.push({ name: `${name}: literal`, kind: 'json', expected: { python: lit(s.nd), node: lit(s.nd) }, actual: { python: lit(P), node: lit(N) } });
+    if (s.msgs) {
+      const msgs = (steps) => steps.map((st) => ('raised' in st.r ? st.r.msg ?? null : null));
+      out.push({ name: `${name}: sentences`, kind: 'json', expected: { python: s.msgs, node: s.msgs }, actual: { python: msgs(P), node: msgs(N) } });
+    }
   });
   return out;
 }
@@ -672,5 +715,11 @@ export async function j94Suite(ctx, suite) {
   const run = await j94Run(ctx, specs, suite);
   const cases = j94Cases(specs, run, suite);
   const unruled = specs.filter((s) => s.unruled).length;
-  return { cases, note: `J94-1 (#316 G6 prep): ${specs.length - unruled} agreeing specs and ${unruled} UNRULED DIVERGENCE specs (${cases.length} cases) over the user paths no other case reaches` };
+  const ruled = specs.filter((s) => s.ruled).length;
+  return {
+    cases,
+    note:
+      `J94-1 (#316 G6 prep): ${specs.length - unruled - ruled} agreeing specs, ${ruled} ruled Python-as-Node specs ` +
+      `(J94-2: differ until their generating unit) and ${unruled} UNRULED DIVERGENCE specs (${cases.length} cases) over the user paths no other case reaches`,
+  };
 }

@@ -1229,7 +1229,7 @@ export async function run(ctx) {
     });
   }
   // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
-  // disagree on today, pinned UNRULED (lib/skill_j94.mjs).
+  // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).
   const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skill-improve');
   cases.push(...j94.cases);
   return { cases, notes: [j94.note] };

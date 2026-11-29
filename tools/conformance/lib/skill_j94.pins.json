@@ -10,28 +10,11 @@
   ]
  },
  "parse/nul-raw-in-description": {
-  "unruled": "a raw NUL in a frontmatter scalar: PyYAML refuses a non-printable character (the reference answers the frontmatter sentence), the port's codec reads the description with the NUL in it",
-  "py": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md frontmatter is not a readable mapping"
-    },
-    "files": {}
-   }
+  "pin": [
+   "RAISE SkillFileError"
   ],
-  "nd": [
-   {
-    "r": {
-     "value": {
-      "body": "## Steps\n\n1. x",
-      "description": "x\u0000y",
-      "metadata": {},
-      "name": "a-b"
-     }
-    },
-    "files": {}
-   }
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
   ]
  },
  "parse/lone-surrogate-escape-in-description": {
@@ -65,28 +48,11 @@
   ]
  },
  "parse/lone-surrogate-raw-in-name": {
-  "unruled": "a raw lone surrogate (U+D800) in the text: PyYAML refuses it as non-printable, the port reads it into the name",
-  "py": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md frontmatter is not a readable mapping"
-    },
-    "files": {}
-   }
+  "pin": [
+   "RAISE SkillFileError"
   ],
-  "nd": [
-   {
-    "r": {
-     "value": {
-      "body": "## Steps\n\n1. x",
-      "description": "d",
-      "metadata": {},
-      "name": "a\ud800b"
-     }
-    },
-    "files": {}
-   }
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
   ]
  },
  "parse/thai-name": {
@@ -100,103 +66,35 @@
   ]
  },
  "parse/nel-in-description": {
-  "unruled": "a raw U+0085 (NEL): PyYAML refuses it as non-printable, the port keeps it in the description",
-  "py": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md frontmatter is not a readable mapping"
-    },
-    "files": {}
-   }
+  "pin": [
+   "RAISE SkillFileError"
   ],
-  "nd": [
-   {
-    "r": {
-     "value": {
-      "body": "## Steps\n\n1. x",
-      "description": "xy",
-      "metadata": {},
-      "name": "a-b"
-     }
-    },
-    "files": {}
-   }
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
   ]
  },
  "parse/ls-in-description": {
-  "unruled": "a raw U+2028 (LS): PyYAML refuses it as non-printable, the port keeps it in the description",
-  "py": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md frontmatter is not a readable mapping"
-    },
-    "files": {}
-   }
+  "pin": [
+   "RAISE SkillFileError"
   ],
-  "nd": [
-   {
-    "r": {
-     "value": {
-      "body": "## Steps\n\n1. x",
-      "description": "x y",
-      "metadata": {},
-      "name": "a-b"
-     }
-    },
-    "files": {}
-   }
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
   ]
  },
  "parse/del-in-description": {
-  "unruled": "a raw U+007F (DEL): PyYAML refuses it as non-printable, the port keeps it in the description",
-  "py": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md frontmatter is not a readable mapping"
-    },
-    "files": {}
-   }
+  "pin": [
+   "RAISE SkillFileError"
   ],
-  "nd": [
-   {
-    "r": {
-     "value": {
-      "body": "## Steps\n\n1. x",
-      "description": "xy",
-      "metadata": {},
-      "name": "a-b"
-     }
-    },
-    "files": {}
-   }
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
   ]
  },
  "parse/c1-control-in-description": {
-  "unruled": "a raw C1 control (U+0090): PyYAML refuses it as non-printable, the port keeps it in the description",
-  "py": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md frontmatter is not a readable mapping"
-    },
-    "files": {}
-   }
+  "pin": [
+   "RAISE SkillFileError"
   ],
-  "nd": [
-   {
-    "r": {
-     "value": {
-      "body": "## Steps\n\n1. x",
-      "description": "xy",
-      "metadata": {},
-      "name": "a-b"
-     }
-    },
-    "files": {}
-   }
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
   ]
  },
  "parse/bom-inside-frontmatter": {
@@ -275,72 +173,27 @@
   ]
  },
  "parse/metadata-int-key": {
-  "unruled": "a metadata key `1` (an int to PyYAML): the reference says `metadata is not a mapping`, the port `frontmatter is not a readable mapping` (both refuse)",
-  "py": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md metadata is not a mapping"
-    },
-    "files": {}
-   }
+  "pin": [
+   "RAISE SkillFileError"
   ],
-  "nd": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md frontmatter is not a readable mapping"
-    },
-    "files": {}
-   }
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
   ]
  },
  "parse/metadata-bool-key": {
-  "unruled": "a metadata key `yes` (YAML 1.1 true to PyYAML): the reference refuses `metadata is not a mapping`, the port reads the key as the string \"yes\" and accepts the skill",
-  "py": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md metadata is not a mapping"
-    },
-    "files": {}
-   }
+  "pin": [
+   "RAISE SkillFileError"
   ],
-  "nd": [
-   {
-    "r": {
-     "value": {
-      "body": "",
-      "description": "d",
-      "metadata": {
-       "yes": "x"
-      },
-      "name": "a-b"
-     }
-    },
-    "files": {}
-   }
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
   ]
  },
  "parse/metadata-null-key": {
-  "unruled": "a metadata key `~` (null to PyYAML): the reference says `metadata is not a mapping`, the port `frontmatter is not a readable mapping` (both refuse)",
-  "py": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md metadata is not a mapping"
-    },
-    "files": {}
-   }
+  "pin": [
+   "RAISE SkillFileError"
   ],
-  "nd": [
-   {
-    "r": {
-     "raised": "SkillFileError",
-     "msg": "SKILL.md frontmatter is not a readable mapping"
-    },
-    "files": {}
-   }
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
   ]
  },
  "parse/top-level-int-key": {
@@ -587,6 +440,130 @@
     },
     "name": "a-b"
    }
+  ]
+ },
+ "parse/ps-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/cr-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/unit-separator-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/fffe-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/nul-in-a-comment": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/top-level-yes-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/top-level-null-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/metadata-float-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
+  ]
+ },
+ "parse/metadata-off-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
+  ]
+ },
+ "parse/metadata-int-key-and-no-name": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md has no string name"
+  ]
+ },
+ "parse/ls-then-a-key-after-a-comment": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "d",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/ls-in-double-quotes": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "x y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/ls-before-a-document-marker-in-quotes": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/nel-in-a-block-scalar-onto-column-0": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/ps-in-a-nested-value-onto-column-0": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
   ]
  },
  "validate/thai-name-dir-matches": {
@@ -849,7 +826,8 @@
   ]
  },
  "dir/write-with-a-nul-in-the-name": {
-  "unruled": "a NUL in the target path: CPython raises ValueError (embedded null character), Node TypeError (ERR_INVALID_ARG_VALUE); neither writes",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 4, value edges: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-4 generates `skillfile`. Was: a NUL in the target path: CPython raises ValueError (embedded null character), Node TypeError (ERR_INVALID_ARG_VALUE); neither writes",
+  "until": "J94-4",
   "py": [
    {
     "r": {
@@ -926,7 +904,8 @@
   ]
  },
  "dir/undo-whose-backup-is-a-symlink": {
-  "unruled": "a backup entry that is a symlink to a directory: both restore its contents, then the reference's `shutil.rmtree(ignore_errors=True)` refuses a symlink silently and LEAVES the backup link; the port's `rmSync` removes the link",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 2, symlinks: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-4 generates `skillfile`. Was: a backup entry that is a symlink to a directory: both restore its contents, then the reference's `shutil.rmtree(ignore_errors=True)` refuses a symlink silently and LEAVES the backup link; the port's `rmSync` removes the link",
+  "until": "J94-4",
   "py": [
    {
     "r": {
@@ -1123,7 +1102,8 @@
   ]
  },
  "dir/write-state-number-shapes": {
-  "unruled": "an integer at 2**53 in skills-state.json: the reference writes `9007199254740992`, the port `9007199254740992.0` (pyjson spells a JS number past 2**53 as a float)",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 4, value edges: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-4 generates `skillfile`. Was: an integer at 2**53 in skills-state.json: the reference writes `9007199254740992`, the port `9007199254740992.0` (pyjson spells a JS number past 2**53 as a float)",
+  "until": "J94-4",
   "py": [
    {
     "r": {
@@ -1189,7 +1169,8 @@
   ]
  },
  "store/symlink-loop-entry": {
-  "unruled": "a symlink loop among the skill directories: the reference's listing raises OSError ELOOP out of the layer (every recall that reaches the skill layer fails), the port skips the entry and offers the rest",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 2, symlinks: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-6 generates `memory/skills`. Was: a symlink loop among the skill directories: the reference's listing raises OSError ELOOP out of the layer (every recall that reaches the skill layer fails), the port skips the entry and offers the rest",
+  "until": "J94-6",
   "py": [
    {
     "r": {
@@ -1510,7 +1491,8 @@
   ]
  },
  "roots/store-path-with-dot-dot": {
-  "unruled": "a project store spelled `<p>/.bantamkit/x/../memory`: pathlib keeps `..`, so the store's parent is not `.bantamkit` and the reference has no project skills root; the port normalises and lists `<p>/.bantamkit/skills`",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-6 generates `memory/skills`. Was: a project store spelled `<p>/.bantamkit/x/../memory`: pathlib keeps `..`, so the store's parent is not `.bantamkit` and the reference has no project skills root; the port normalises and lists `<p>/.bantamkit/skills`",
+  "until": "J94-6",
   "py": [
    {
     "r": {
@@ -1892,7 +1874,8 @@
   ]
  },
  "own-roots/cwd-with-dot-dot": {
-  "unruled": "a cwd spelled `<p>/x/..` (x missing): the reference does not find `<p>/.bantamkit/skills` (os.path.isdir through a missing `x`), the port normalises the path first and lists it",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-9 generates `skillreport`. Was: a cwd spelled `<p>/x/..` (x missing): the reference does not find `<p>/.bantamkit/skills` (os.path.isdir through a missing `x`), the port normalises the path first and lists it",
+  "until": "J94-9",
   "py": [
    {
     "r": {
@@ -2074,7 +2057,8 @@
   ]
  },
  "link-path/dot-dot-segment": {
-  "unruled": "a source with a `..` segment: pathlib keeps it in the link path, the port's `path.join` collapses it (both name the same directory on POSIX)",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a source with a `..` segment: pathlib keeps it in the link path, the port's `path.join` collapses it (both name the same directory on POSIX)",
+  "until": "J94-8",
   "py": [
    {
     "r": {
@@ -2093,7 +2077,8 @@
   ]
  },
  "link-path/windows-drive-text": {
-  "unruled": "a Windows path text on POSIX (one component): `Path.parents[2]` raises IndexError, the port answers `.claude/skills/<the whole text>`",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a Windows path text on POSIX (one component): `Path.parents[2]` raises IndexError, the port answers `.claude/skills/<the whole text>`",
+  "until": "J94-8",
   "py": [
    {
     "r": {
@@ -2113,7 +2098,8 @@
   ]
  },
  "link-path/windows-unc-text": {
-  "unruled": "a UNC path text on POSIX (one component): IndexError on the reference, a relative `.claude/skills/<text>` on the port",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a UNC path text on POSIX (one component): IndexError on the reference, a relative `.claude/skills/<text>` on the port",
+  "until": "J94-8",
   "py": [
    {
     "r": {
@@ -2133,7 +2119,8 @@
   ]
  },
  "link-path/relative-two-parts": {
-  "unruled": "a source with fewer than three parents: IndexError on the reference, `.claude/skills/<name>` on the port",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a source with fewer than three parents: IndexError on the reference, `.claude/skills/<name>` on the port",
+  "until": "J94-8",
   "py": [
    {
     "r": {
@@ -2153,7 +2140,8 @@
   ]
  },
  "link-path/absolute-two-parts": {
-  "unruled": "an absolute source with fewer than three parents: IndexError on the reference, `/.claude/skills/<name>` on the port",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: an absolute source with fewer than three parents: IndexError on the reference, `/.claude/skills/<name>` on the port",
+  "until": "J94-8",
   "py": [
    {
     "r": {
@@ -2173,7 +2161,8 @@
   ]
  },
  "link-path/one-part": {
-  "unruled": "a bare name: IndexError on the reference, `.claude/skills/<name>` on the port",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a bare name: IndexError on the reference, `.claude/skills/<name>` on the port",
+  "until": "J94-8",
   "py": [
    {
     "r": {
@@ -2275,7 +2264,8 @@
   ]
  },
  "remove-dir/a-symlinked-skill": {
-  "unruled": "a skill directory that is a symlink: both rename it aside, then the reference's `shutil.rmtree(ignore_errors=True)` refuses the symlink silently and LEAVES `<name>.old-<pid>-<n>` behind; the port removes it (the target directory is kept on both)",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 2, symlinks: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillinstall`. Was: a skill directory that is a symlink: both rename it aside, then the reference's `shutil.rmtree(ignore_errors=True)` refuses the symlink silently and LEAVES `<name>.old-<pid>-<n>` behind; the port removes it (the target directory is kept on both)",
+  "until": "J94-8",
   "py": [
    {
     "r": {
@@ -2535,7 +2525,8 @@
   ]
  },
  "iso/before-year-1": {
-  "unruled": "a time before 0001-01-01: the reference raises OverflowError, the port answers `0000-12-31T23:59:59.999Z`",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 4, value edges: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillinstall`. Was: a time before 0001-01-01: the reference raises OverflowError, the port answers `0000-12-31T23:59:59.999Z`",
+  "until": "J94-8",
   "py": [
    {
     "r": {
@@ -2560,7 +2551,8 @@
   ]
  },
  "iso/year-10000": {
-  "unruled": "a time past 9999-12-31: the reference raises OverflowError, the port answers `+010000-01-01T00:00:00.000Z`",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 4, value edges: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillinstall`. Was: a time past 9999-12-31: the reference raises OverflowError, the port answers `+010000-01-01T00:00:00.000Z`",
+  "until": "J94-8",
   "py": [
    {
     "r": {
@@ -2635,7 +2627,8 @@
   ]
  },
  "case/repo-key-of-a-case-variant-root": {
-  "unruled": "a repository root named in another case on case-insensitive APFS: `os.path.realpath` keeps the spelling (`REAL/.git`), the port's `realpathSync.native` answers the on-disk case (`real/.git`)",
+  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillmine`. Was: a repository root named in another case on case-insensitive APFS: `os.path.realpath` keeps the spelling (`REAL/.git`), the port's `realpathSync.native` answers the on-disk case (`real/.git`)",
+  "until": "J94-8",
   "py": [
    {
     "r": {

@@ -309,10 +309,12 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
 
 ### Changed (npm)
 
-The shift-work answers of the npm package that change in 1.0.0 are below. Entry 1 moves to the
-Python package's answer (owner ruling of 2026-11-28, J93-4R); entries 2 to 8 move the npm package to
-the answer the Python package now gives, where 0.40's npm package read, threw or wrote. Each was
-measured on the 0.40.0 source and on this tree, Node v26.13.0, with the same input:
+The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1
+moves to the Python package's answer (owner ruling of 2026-11-28, J93-4R); entries 2 to 8 move the npm
+package to the answer the Python package now gives, where 0.40's npm package read, threw or wrote.
+Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatter the Python package
+refused (owner ruling of 2026-11-29, #316 G6, J94-2). Each was measured on the 0.40.0 source and on
+this tree, Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
    `clockOut` with a follow-up whose `brief_path` is `briefs/nosuch/../F1.md`, where `briefs/F1.md`
@@ -364,6 +366,34 @@ measured on the 0.40.0 source and on this tree, Node v26.13.0, with the same inp
    timeout counting as a failed probe) after 33,018 ms. The probe is now killed with SIGKILL, as the
    Python package always did: `escalate` after 30,008 ms and no `late`. The case takes about 30 s a
    side and runs only with `BANTAMKIT_CONFORMANCE_SLOW=1`.
+9. **A `SKILL.md` frontmatter holding a character YAML cannot hold is refused.** `parseSkill`, which
+   the skill layer, the skill audit and the skill report read every `SKILL.md` through, read a raw
+   NUL, a lone surrogate, DEL, a C1 control or U+FFFE into the skill: `description: x<NUL>y` gave
+   the description `x\u0000y` in 0.40, `name: a<U+D800>b` the name `a\ud800b`, and `x<U+007F>y`,
+   `x<U+0090>y`, `x<U+FFFE>y` were read the same way. Each now raises `SKILL.md frontmatter is not
+   a readable mapping`, the Python package's answer (PyYAML refuses every character outside its
+   printable set: NUL and the C0 controls but tab, LF and CR, DEL, the C1 controls but U+0085, the
+   surrogates, U+FFFE and U+FFFF). So the skill layer skips such a skill and the audit names it,
+   as in Python. Only the frontmatter is read so; the body is unchanged.
+10. **A line break YAML 1.1 knows and JavaScript text does not is a line break.** CR, U+0085,
+    U+2028 and U+2029 were plain characters inside a frontmatter value: `description: x<U+2028>y`
+    gave `x\u2028y`, and `metadata:` / `  k: x<U+2028>y` gave `{"k": "x\u2028y"}`. Where the
+    break leaves text PyYAML cannot read as a line (here `y` at column 0 with no `key:`), the file
+    is now refused `SKILL.md frontmatter is not a readable mapping`. Where PyYAML reads on, so does
+    the npm package: `description: "x<U+2028>y"` is still `x\u2028y`, and a comment cut by a break
+    before a key (`description: d # c<U+2028>license: x`) still reads as `d`. A comment cut by a
+    break before the value of an empty key is read as the value: `description: # c<U+2028>- y`
+    gave the description `""` in 0.40 and is now refused `SKILL.md description is not a string`.
+11. **A metadata key that YAML reads as no string is named as such.** `metadata:` / `  yes: x` (or
+    `  null: x`; any of YAML 1.1's booleans and nulls) was read as a key `"yes"`; it now raises
+    `SKILL.md metadata is not a mapping`. `metadata:` / `  1: x` (or `  ~: x`, `  1.5: x`) raised
+    `SKILL.md frontmatter is not a readable mapping` in 0.40 and now raises `SKILL.md metadata is
+    not a mapping`, after the name and description checks as in Python: the same file with no
+    `name` raises `SKILL.md has no string name`.
+12. **A top-level frontmatter key `yes:` or `null:` is refused.** `name: a-b` / `description: d` /
+    `yes: x` parsed in 0.40 (the key was ignored); it now raises `SKILL.md frontmatter is not a
+    readable mapping`, as in Python, which reads the key as `True` and the frontmatter as no mapping
+    of strings.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

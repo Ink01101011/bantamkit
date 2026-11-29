@@ -4124,6 +4124,85 @@ literal for `new Map([[strlit, v], ...])`, and tag fast paths in a module mypyc 
 [#355](https://github.com/Ink01101011/bantamkit/issues/355), after 1.0.0; each is an emitter change that
 needs its own pins. The figures are J93-P's, measured by that unit and not re-run by the docs pass.
 
+### The G6 rulings before generation (#316 G6, J94-2)
+
+J94-1 (71567061) pinned 25 inputs on which the hand-written skill modules (`skillfile`,
+`memory/skills`, `skillaudit`, `skillhost`, `skillinstall`, `skillmine`, `skillpromote`,
+`skillreport`) and their TypeScript answered differently, `UNRULED` in `tools/conformance/lib/skill_j94.mjs`.
+The owner ruled all 25 on 2026-11-29. The numbers are J94-1's (its report,
+`.shiftwork/briefs-job94/J94-1-report.md`).
+
+**Ruling 1, items 1–9, the `SKILL.md` frontmatter: Node as Python. Now agreeing.** `parseSkill`
+(`runtime-ts/src/skillfile.ts`) refuses what `skillfile.parse_skill`'s PyYAML refuses, with the
+reference's sentences, before and around the fact-file codec (which is unchanged: facts read as
+before). Three rules, each run against the reference:
+
+1. **Characters.** PyYAML's reader refuses a stream holding any character outside
+   `Reader.NON_PRINTABLE`'s complement: NUL and the C0 controls but tab, LF and CR; DEL; the C1
+   controls but U+0085; a lone surrogate; U+FFFE and U+FFFF. Such a frontmatter is `SKILL.md
+   frontmatter is not a readable mapping` wherever the character stands (a value, a name, a
+   comment). Swept over every code point to U+FFFF and five astral ones in a quoted and a plain
+   value: the two runtimes agree on all 131,082 texts (J94-2's probe).
+2. **Keys.** A key PyYAML resolves to no `str` (an int, a float, a null, a YAML 1.1 boolean, a
+   date: `1`, `~`, `1.5`, `yes`, `Off`, `null`): at the top the frontmatter is unreadable; under
+   `metadata` the answer is `SKILL.md metadata is not a mapping`, given after the name and the
+   description are checked, as the reference checks them. The codec takes letter keys only, so
+   such a nested key is read under a placeholder name and named afterwards.
+3. **YAML 1.1 line breaks.** CR, U+0085, U+2028 and U+2029 break a line to PyYAML and are text to
+   the codec. Where the break leaves PyYAML a line it cannot read (a plain scalar, a comment or a
+   block scalar broken onto column 0 with no `key:` there, a document marker at column 0 inside
+   quotes, `:` before the break, a node PyYAML refuses as the value of an empty key), the file is
+   refused. A comment, or a value's start, cut by a break is read as the line PyYAML reads after
+   it, when the codec reads that line (`description: # c<U+2028>- y` is `SKILL.md description is
+   not a string` on both sides).
+
+Pinned in `--suite skill-file`: the nine J94-1 specs are agreeing `parse/...` specs with a literal
+and the sentence per side (`msgs`), and fifteen more (`parse/ps-in-description`,
+`parse/top-level-yes-key`, `parse/metadata-int-key-and-no-name`, `parse/ls-in-double-quotes`, …).
+`runtime-ts/test/skillfile.test.mjs` holds the three rules (`J94-2 ruling 1: …`); a mutation that
+lets U+007F through, drops U+2028 from the breaks, or stops naming a `yes` metadata key turns
+both red (J94-2's red proof).
+
+**Rulings 2–4, Python as Node: ruled different until generation.** The hand-written Python is
+not edited; the generated Python gives the port's answer. Each pin is `{ruled, until, py, nd}`,
+`nd` the ruled answer; its `ruling:` case goes STALE (red) the day the generating unit lands, and
+that unit flips it by deleting `ruled`, `until` and `py`, which leaves an agreeing spec whose
+literal is `nd` on both sides.
+
+| Item | Spec | Ruled answer (Node's) | Equal at |
+|---|---|---|---|
+| 10 | `dir/write-with-a-nul-in-the-name` | a NUL in a target path raises `TypeError` (`ERR_INVALID_ARG_VALUE`), not `ValueError` | J94-4 (`skillfile`) |
+| 11 | `dir/undo-whose-backup-is-a-symlink` | the restored backup link is removed | J94-4 (`skillfile`) |
+| 12 | `dir/write-state-number-shapes` | an integer at 2**53 in `skills-state.json` is written `9007199254740992.0` | J94-4 (`skillfile`) |
+| 13 | `store/symlink-loop-entry` | a skill-dir symlink loop is skipped, not ELOOP out of the layer | J94-6 (`memory/skills`) |
+| 14 | `roots/store-path-with-dot-dot` | `..` is collapsed in `skill_roots` | J94-6 (`memory/skills`) |
+| 15 | `own-roots/cwd-with-dot-dot` | `..` is collapsed in `own_roots` | J94-9 (`skillreport`) |
+| 16–21 | `link-path/dot-dot-segment`, `…/windows-drive-text`, `…/windows-unc-text`, `…/relative-two-parts`, `…/absolute-two-parts`, `…/one-part` | `link_path` collapses `..` and answers `.claude/skills/...` for every shape (no `IndexError`) | J94-8 (`skillpromote`) |
+| 22 | `remove-dir/a-symlinked-skill` | a symlinked skill's `.old-<pid>-<n>` link is removed | J94-8 (`skillinstall`) |
+| 23, 24 | `iso/before-year-1`, `iso/year-10000` | `iso` answers `toISOString`'s text outside years 1–9999 (no `OverflowError`) | J94-8 (`skillinstall`) |
+| 25 | `case/repo-key-of-a-case-variant-root` | `repo_key` answers the on-disk case (`realpath.native`) | J94-8 (`skillmine`; equal when the generated `realpathSync.native` adapter answers the on-disk case, since `repo_key` ends with it; `touch/repo`'s own spelling is G7's) |
+
+The Python CHANGELOG and migration rows for rulings 2–4 are the docs unit's, after generation.
+
+**Found by J94-2, not ruled (the reference READS these, the port differs).** A sweep of 255,764
+generated frontmatters (J94-2's probe: every code point, 603 key shapes, 12,831 break shapes and
+110,000 random ones, against the 71567061 port) found no input on which ruling 1 moved an answer
+away from the reference, and these differences that were there before it, in the
+other direction:
+- a YAML 1.1 break where PyYAML reads on: PyYAML folds CR and U+0085 to a space in a quoted
+  scalar, strips a trailing one, and folds a plain scalar's continuation (`x<U+2028>  y` is
+  `x\u2028y` there); the port keeps the characters as text. A break inside a block scalar or a
+  flow sequence, or one before a column-0 `key:` inside a plain scalar, is refused by the codec
+  and read by PyYAML;
+- the value of an empty key that PyYAML finds on lines the codec does not take (a comment line
+  between `key:` and its nested mapping, a block scalar after a cut comment);
+- a metadata key `__proto__` is dropped by the port's metadata copy (`md[k] =`) and kept by the
+  reference;
+- a metadata key the codec cannot lex and PyYAML reads as text (`0o17`, `"q"`, `a b`, `é`), refused
+  by the port (the codec's #120 language);
+- a key `2026-02-30` (an invalid date): the reference raises `ValueError` out of `parse_skill`, the
+  port refuses the frontmatter;
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**

@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { FactParseError, parseFrontmatter, wellFormed } from './memory/factfile.js';
+import { FactParseError, isTextKey, parseFrontmatter, wellFormed } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
 import { dumpJson, fromJs, parseJson, toJs, type PyValue } from './pyjson.js';
 import { cmpCodepoint, pyRepr, pyStrip } from './pysem.js';
@@ -85,13 +85,20 @@ export function parseSkill(text: string): SkillDoc {
   if (parts === null || parts[0] !== '') {
     throw new SkillFileError('SKILL.md has no frontmatter at the top of the file');
   }
-  let meta: Record<string, unknown>;
-  try {
-    meta = parseFrontmatter(parts[1]) as Record<string, unknown>;
-  } catch (e) {
-    if (e instanceof FactParseError) throw new SkillFileError('SKILL.md frontmatter is not a readable mapping');
-    throw e;
+  // #316 G6 (J94-2, owner ruling 2026-11-29, items 1-9: Node as Python): what PyYAML refuses
+  // in a frontmatter is refused here with the reference's sentence, before the codec reads it.
+  if (!printable(parts[1])) throw new SkillFileError(UNREADABLE);
+  let front = placeNonTextKeys(parts[1]);
+  let got = readFront(front.text);
+  // a placeholder read as text, not as a key, stood inside a quoted scalar: read it unplaced
+  if (front.placed.length > 0 && holdsText(got.meta, NONTEXT)) {
+    front = { text: parts[1], placed: [] };
+    got = readFront(front.text);
   }
+  const meta = got.meta;
+  if (breakRefused(got.read)) throw new SkillFileError(UNREADABLE);
+  // a key PyYAML reads as a bool or a null (`yes:`, `null:`) is no `str` key there
+  if (!Object.keys(meta).every(isTextKey)) throw new SkillFileError(UNREADABLE);
   const name = meta.name;
   if (typeof name !== 'string') throw new SkillFileError('SKILL.md has no string name');
   let description = meta.description;
@@ -100,9 +107,406 @@ export function parseSkill(text: string): SkillDoc {
   let metadata = meta.metadata;
   if (metadata === undefined || metadata === null) metadata = {};
   if (!isMapping(metadata)) throw new SkillFileError('SKILL.md metadata is not a mapping');
+  // a metadata key PyYAML reads as no `str` (`1:`, `~:`, `yes:`): the reference's sentence
+  if (!Object.keys(metadata).every((k) => !front.placed.includes(k) && isTextKey(k))) {
+    throw new SkillFileError('SKILL.md metadata is not a mapping');
+  }
   const md: Record<string, MetaValue> = {};
   for (const [k, v] of Object.entries(metadata)) md[k] = wellFormedDeep(v);
   return { name, description, metadata: md, body: pyStrip(parts[2]) };
+}
+
+// ------------------------------------------------- what PyYAML refuses (J94-2, ruling 1)
+//
+// The reference reads a frontmatter with PyYAML (`yaml.scan` + `yaml.safe_load`), the port
+// with the fact-file codec. Owner ruling 2026-11-29 (#316 G6, J94-1 items 1-9, Node as
+// Python): what PyYAML refuses is refused here too, with the reference's sentences. Three
+// rules, each measured against the reference (`docs/porting.md`, G6):
+//   1. PyYAML's reader refuses the whole stream when it holds a character outside
+//      `Reader.NON_PRINTABLE`'s complement: NUL and the C0 controls but tab, LF and CR; DEL;
+//      the C1 controls but U+0085; a lone surrogate; U+FFFE and U+FFFF (`printable`).
+//   2. A key PyYAML resolves to no `str` (`1`, `~`, `1.5`, `yes`, `null`, ...): at the top the
+//      frontmatter is unreadable, under `metadata` the metadata is not a mapping. The codec
+//      only takes letter keys, so such a nested key is read here under a placeholder name
+//      first and named afterwards, where the reference names it (`placeNonTextKeys`).
+//   3. CR, U+0085, U+2028 and U+2029 are LINE BREAKS to YAML 1.1 and plain characters to the
+//      codec. Where the break puts what follows at a column PyYAML cannot read (a plain
+//      scalar, a comment or a block scalar broken onto column 0 with no `key:` there), the
+//      reference refuses the file (`breakRefused`). Where PyYAML reads on (a folded
+//      continuation, a quoted scalar, a flow sequence), the port keeps reading as it did: the
+//      values differ there, a divergence J94-2 reported and did not rule on.
+
+const UNREADABLE = 'SKILL.md frontmatter is not a readable mapping';
+/** The placeholder key's prefix (`placeNonTextKeys`). */
+const NONTEXT = '__bantamkit_nontext_';
+/** The characters YAML 1.1 breaks a line at, besides LF (CRLF is LF by now). */
+const YAML11_BREAKS = '\r\u0085\u2028\u2029';
+const isBreak = (ch: string | undefined): boolean => ch !== undefined && ch !== '' && YAML11_BREAKS.includes(ch);
+const TOP_KEY = /^([A-Za-z_][A-Za-z0-9_-]*):/;
+const EMPTY_VALUE = /^(?: +(?:#[^\n]*)?)?$/;
+const BLANK_LINE = /^ *(?:#[^\n]*)?$/;
+const NESTED_KEY = /^( +)([A-Za-z_][A-Za-z0-9_-]*):(?= |$)/;
+/** A plain YAML key the codec's pattern does not take: no indicator first, the first `: ` ends it. */
+const PLAIN_KEY = /^( +)((?:[^ \t\r\u0085\u2028\u2029\-?:,[\]{}#&*!|>'"%@`]|[-?:](?=[^ \t\r\u0085\u2028\u2029]))[^\n]*?) *:(?= |$)/;
+
+/** False when `text` holds a character PyYAML's reader refuses (rule 1). */
+function printable(text: string): boolean {
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    if (c === 0x09 || c === 0x0a || c === 0x0d || c === 0x85) continue;
+    if ((c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xd7ff) || (c >= 0xe000 && c <= 0xfffd) || c >= 0x10000) continue;
+    return false;
+  }
+  return true;
+}
+
+/** Whether a plain key resolves to no `str` in PyYAML; a key its resolver raises on is left alone. */
+function nonText(key: string): boolean {
+  if (key.includes(' #') || key.includes('\t')) return false;
+  try {
+    return !isTextKey(key);
+  } catch {
+    return false;
+  }
+}
+
+interface Front {
+  /** The frontmatter with each nested non-`str` key renamed, for the codec. */
+  text: string;
+  /** The placeholder names, in order. */
+  placed: string[];
+}
+
+/**
+ * Rule 2's nested half: each line of a nested mapping (the lines right below an empty-valued
+ * top-level key, at one indent, as the codec reads them) whose key PyYAML resolves to no
+ * `str` gets a placeholder key the codec reads, so the rest is read exactly as it was and the
+ * reference's sentence is answered at the reference's step.
+ */
+function placeNonTextKeys(front: string): Front {
+  const lines = front.split('\n');
+  const placed: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const key = TOP_KEY.exec(lines[i]!);
+    if (key === null || !EMPTY_VALUE.test(lines[i]!.slice(key[0].length))) continue;
+    let indent = -1;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const line = lines[j]!;
+      const known = NESTED_KEY.exec(line);
+      let at: number;
+      if (known !== null) {
+        at = known[1]!.length;
+        if (indent !== -1 && at !== indent) break;
+      } else {
+        const m = PLAIN_KEY.exec(line);
+        if (m === null || !nonText(m[2]!)) break;
+        at = m[1]!.length;
+        if (indent !== -1 && at !== indent) break;
+        const ph = `${NONTEXT}${placed.length}__`;
+        placed.push(ph);
+        lines[j] = `${m[1]!}${ph}:${line.slice(m[0].length)}`;
+      }
+      indent = at;
+      i = j;
+    }
+  }
+  if (placed.length === 0 || placed.some((ph) => front.includes(ph))) return { text: front, placed: [] };
+  return { text: lines.join('\n'), placed };
+}
+
+/** Where a break stands, as PyYAML scans it: what the line after it may hold. */
+interface BreakAt {
+  /** `quoted`: a quoted scalar or a flow sequence; `plain`, `comment`, `block` (a block scalar's content). */
+  kind: 'quoted' | 'plain' | 'comment' | 'block';
+  /** The indent of the mapping the value belongs to (0 at the top, the nested indent below). */
+  m: number;
+  /** A block scalar's content indent. */
+  b: number;
+  /** Inside a block sequence, where a `- ` at column 0 is the next item. */
+  seq: boolean;
+  /** A plain scalar the codec wraps onto the next line (a comment cutting it is refused). */
+  wraps: boolean;
+  /** After a key whose value has not started: a deeper line or a `- ` is its value. */
+  pending: boolean;
+}
+
+/** Rule 3: whether a YAML 1.1 line break in `front` makes PyYAML refuse it (the codec read it). */
+function breakRefused(front: string): boolean {
+  return breaksOf(front).some((x) => judge(front, x[0], x[1]));
+}
+
+/**
+ * `front` with each line break that ends a COMMENT, or stands before a value's first
+ * character, made a `\n`: what PyYAML scans there is then what the codec reads (what follows
+ * is a line of its own). Answered unchanged when there is none.
+ */
+function cutComments(front: string): string {
+  const cuts = breaksOf(front).filter((x) => x[1].kind === 'comment').map((x) => x[0]);
+  if (cuts.length === 0) return front;
+  let out = '';
+  let from = 0;
+  for (const p of cuts) {
+    out += front.slice(from, p) + '\n';
+    from = p + 1;
+  }
+  return out + front.slice(from);
+}
+
+/** Every YAML 1.1 line break in `front`, in order, with where it stands (`BreakAt`). */
+function breaksOf(front: string): Array<[number, BreakAt]> {
+  const found: Array<[number, BreakAt]> = [];
+  let any = false;
+  for (const ch of YAML11_BREAKS) if (front.includes(ch)) any = true;
+  if (!any) return found;
+  const lines = front.split('\n');
+  const starts: number[] = [];
+  let off = 0;
+  for (const l of lines) {
+    starts.push(off);
+    off += l.length + 1;
+  }
+  /** Every break in `lines[li]` from column `from` to `to`, standing `at`. */
+  const scan = (li: number, from: number, to: number, at: BreakAt): void => {
+    const l = lines[li]!;
+    for (let c = from; c < to && c < l.length; c += 1) {
+      if (isBreak(l[c])) found.push([starts[li]! + c, at]);
+    }
+  };
+  /** A value from column `col` of line `li`; answers the line after it. */
+  const value = (li: number, col: number, m: number, seq: boolean, wrap: boolean): number => {
+    const l = lines[li]!;
+    let c = col;
+    while (l[c] === ' ') c += 1;
+    const ch = l[c];
+    if (ch === undefined) return li + 1;
+    if (isBreak(ch)) {
+      // a break before the value's first character: the value starts on the line after it
+      scan(li, c, c + 1, { kind: 'comment', m, b: 0, seq, pending: true, wraps: false });
+      return li + 1;
+    }
+    if (ch === '#') {
+      scan(li, c, l.length, { kind: 'comment', m, b: 0, seq, pending: true, wraps: false });
+      return li + 1;
+    }
+    if (ch === '"' || ch === "'") {
+      // to the closing quote, over lines when the codec reads it so
+      let k = li;
+      let p = c + 1;
+      for (;;) {
+        const t = lines[k]!;
+        let close = -1;
+        for (let q = p; q < t.length; q += 1) {
+          if (ch === '"' && t[q] === '\\') {
+            q += 1;
+            continue;
+          }
+          if (t[q] === ch) {
+            if (ch === "'" && t[q + 1] === "'") {
+              q += 1;
+              continue;
+            }
+            close = q;
+            break;
+          }
+        }
+        scan(k, p, close === -1 ? t.length : close, { kind: 'quoted', m, b: 0, seq, wraps: false, pending: false });
+        if (close !== -1) {
+          scan(k, close + 1, t.length, { kind: 'comment', m, b: 0, seq, wraps: false, pending: false });
+          return k + 1;
+        }
+        if (!wrap || k + 1 >= lines.length) return k + 1;
+        k += 1;
+        p = 0;
+      }
+    }
+    if (ch === '[') {
+      const close = l.indexOf(']', c);
+      scan(li, c, close === -1 ? l.length : close, { kind: 'quoted', m, b: 0, seq, wraps: false, pending: false });
+      if (close !== -1) scan(li, close + 1, l.length, { kind: 'comment', m, b: 0, seq, wraps: false, pending: false });
+      return li + 1;
+    }
+    if (ch === '|' || ch === '>') {
+      if (!wrap) return li + 1;
+      // an explicit indentation indicator is relative to the mapping (`|2`, `|-2`, `|2-`)
+      const digit = /^[|>](?:[+-]?([1-9])|([1-9])[+-]?)/.exec(l.slice(c));
+      let k = li + 1;
+      let b = digit === null ? -1 : m + Number(digit[1] ?? digit[2]);
+      while (k < lines.length && (lines[k]!.startsWith(' ') || lines[k] === '')) {
+        const t = lines[k]!;
+        if (b === -1 && !/^ *$/.test(t)) b = t.length - t.replace(/^ +/, '').length;
+        k += 1;
+      }
+      for (let q = li + 1; q < k; q += 1) scan(q, 0, lines[q]!.length, { kind: 'block', m, b: b === -1 ? 1 : b, seq, wraps: false, pending: false });
+      return k;
+    }
+    // plain, and its wrapped lines
+    let k = li;
+    let p = c;
+    for (;;) {
+      const t = lines[k]!;
+      const hash = t.indexOf(' #', p);
+      const wraps = hash === -1 && wrap && k + 1 < lines.length && lines[k + 1]!.startsWith(' ') && !/^[ \t]*$/.test(lines[k + 1]!);
+      scan(k, p, hash === -1 ? t.length : hash, { kind: 'plain', m, b: 0, seq, wraps, pending: false });
+      if (hash !== -1) {
+        scan(k, hash, t.length, { kind: 'comment', m, b: 0, seq, wraps: false, pending: false });
+        return k + 1;
+      }
+      if (!wraps) return k + 1;
+      k += 1;
+      p = 0;
+    }
+  };
+  let pending = false; // a key whose value has not started: what follows a break may be its value
+  let i = 0;
+  while (i < lines.length) {
+    const l = lines[i]!;
+    if (BLANK_LINE.test(l)) {
+      scan(i, 0, l.length, { kind: 'comment', m: 0, b: 0, seq: false, pending, wraps: false });
+      i += 1;
+      continue;
+    }
+    const key = TOP_KEY.exec(l);
+    if (key === null) {
+      i += 1;
+      continue;
+    }
+    pending = false;
+    const rest = l.slice(key[0].length);
+    if (!EMPTY_VALUE.test(rest)) {
+      i = rest.startsWith(' ') ? value(i, key[0].length, 0, false, true) : i + 1;
+      continue;
+    }
+    // an empty value: a block sequence (after blank lines), a nested mapping, or null
+    scan(i, key[0].length, l.length, { kind: 'comment', m: 0, b: 0, seq: false, pending: true, wraps: false });
+    let g = i + 1;
+    while (g < lines.length && BLANK_LINE.test(lines[g]!)) g += 1;
+    if (g < lines.length && /^-(?: |$)/.test(lines[g]!)) {
+      for (let q = i + 1; q < g; q += 1) scan(q, 0, lines[q]!.length, { kind: 'comment', m: 0, b: 0, seq: false, pending: true, wraps: false });
+      let k = g;
+      while (k < lines.length) {
+        const t = lines[k]!;
+        if (/^-(?: |$)/.test(t)) k = value(k, 1, 0, true, true);
+        else if (BLANK_LINE.test(t)) {
+          scan(k, 0, t.length, { kind: 'comment', m: 0, b: 0, seq: true, wraps: false, pending: false });
+          k += 1;
+        } else break;
+      }
+      i = k;
+      continue;
+    }
+    let k = i + 1;
+    let indent = -1;
+    while (k < lines.length) {
+      const n = NESTED_KEY.exec(lines[k]!);
+      if (n === null || (indent !== -1 && n[1]!.length !== indent)) break;
+      indent = n[1]!.length;
+      value(k, n[0].length, indent, false, false);
+      k += 1;
+    }
+    if (k === i + 1) pending = true;
+    i = k;
+  }
+  return found;
+}
+
+/**
+ * Whether PyYAML refuses the line a break at `p` starts. `quoted`: only a document marker at
+ * column 0 (`---` or `...` and a blank) is refused. Otherwise PyYAML reads the text after the
+ * break (blank lines stepped over) as a new line at column `n`, and refuses it unless it is:
+ * a plain scalar's continuation (deeper than its mapping), a block scalar's content (at its
+ * indent), a comment (not cutting a plain scalar the codec wraps on), the next sequence item, a
+ * complex key, a final document end, or a key holding its `:` at its mapping's column (or at
+ * column 0). After a key whose value has not started, a line deeper than column 0, a `- ` or a
+ * block scalar is that value: read on, as the reference reads it (a value divergence J94-2
+ * reported).
+ */
+function judge(front: string, p: number, at: BreakAt): boolean {
+  let s = p + 1;
+  let n = 0;
+  for (;;) {
+    if (at.kind === 'quoted') {
+      const mark = front.slice(s, s + 3);
+      if ((mark === '---' || mark === '...') && (s + 3 >= front.length || ' \t\n'.includes(front[s + 3]!) || isBreak(front[s + 3]))) return true;
+    }
+    n = 0;
+    while (front[s + n] === ' ' || (at.kind === 'quoted' && front[s + n] === '\t')) n += 1;
+    if (isBreak(front[s + n])) {
+      s = s + n + 1;
+      continue;
+    }
+    break;
+  }
+  if (at.kind === 'quoted') return false;
+  // `:` and a break is a value indicator to PyYAML: `mapping values are not allowed here`
+  if (at.kind === 'plain' && !at.seq && front[p - 1] === ':') return true;
+  const t = front[s + n];
+  if (t === undefined || t === '\n') return false;
+  if (t === '#') return at.kind === 'plain' && at.wraps;
+  if (at.kind === 'plain' && n > at.m) return false;
+  if (at.kind === 'block' && n >= at.b) return false;
+  if (t === '\t' && at.kind === 'plain') return false;
+  let e = s + n;
+  while (e < front.length && front[e] !== '\n' && !isBreak(front[e])) e += 1;
+  const r = front.slice(s + n, e);
+  // the value of a key that has none yet: a deeper node, a sequence at its column, or a block
+  // scalar at column 0 under a top-level key; refused when it starts with what PyYAML refuses
+  // as a node (an anchor, an alias, a tag, a flow mapping: the tokens `parse_skill` refuses;
+  // `@` and a backquote: no token at all) or a block scalar header PyYAML cannot read
+  if (at.pending && t !== '\t') {
+    const item = /^-(?= |$)/.test(r);
+    if (n > at.m || (n === at.m && item) || (n === 0 && at.m === 0 && /^[|>]/.test(r))) {
+      const node = item ? r.slice(1).replace(/^ +/, '') : r;
+      if (/^[&*!{@`]/.test(node)) return true;
+      return /^[|>]/.test(node) && !/^[|>](?:[+-]?[1-9]?|[1-9][+-])(?:[ \t]+(?:#.*)?)?$/.test(node);
+    }
+  }
+  // a line deeper than its mapping that is no continuation: PyYAML finds a node where a key belongs
+  if (n > at.m) return true;
+  const kv = /^(.*?) *:(?=[ \t]|$)/.exec(r);
+  // a key at column 0 that is empty or no `str` (`1:`, `yes:`) is a top-level key the reference refuses
+  if (kv !== null) return n === 0 ? kv[1] === '' || nonText(kv[1]!) : n !== at.m;
+  // a complex key (`? x`): refused when the key is empty or no `str`, as a `key:` is
+  const complex = /^\?(?:[ \t]+(.*))?$/.exec(r);
+  if (complex !== null) {
+    const k = (complex[1] ?? '').replace(/[ \t]+$/, '');
+    return n === 0 && (k === '' || nonText(k));
+  }
+  if (at.seq && n === 0 && /^-(?= |$)/.test(r)) return false;
+  if (n === 0 && /^\.\.\.(?:[ \t]+(?:#[^\n]*)?)?$/.test(r)) {
+    // a document end: read on when nothing but blank and comment lines follows it
+    return !front.slice(e).split(/[\n\r\u0085\u2028\u2029]/).every((l) => /^[ \t]*(?:#.*)?$/.test(l));
+  }
+  return true;
+}
+
+/**
+ * The codec's read of a frontmatter, and the text it read. A comment ends at a YAML 1.1 break:
+ * what follows it is read as the line PyYAML reads (`cutComments`) when the codec reads that;
+ * else the text as it stands is read and its breaks are judged (`judge`).
+ */
+function readFront(text: string): { meta: Record<string, unknown>; read: string } {
+  const cut = cutComments(text);
+  if (cut !== text) {
+    try {
+      return { meta: parseFrontmatter(cut) as Record<string, unknown>, read: cut };
+    } catch (e) {
+      if (!(e instanceof FactParseError)) throw e;
+    }
+  }
+  try {
+    return { meta: parseFrontmatter(text) as Record<string, unknown>, read: text };
+  } catch (e) {
+    if (e instanceof FactParseError) throw new SkillFileError(UNREADABLE);
+    throw e;
+  }
+}
+
+/** Whether any string value (at any depth, in a list too) holds `needle`. */
+function holdsText(v: unknown, needle: string): boolean {
+  if (typeof v === 'string') return v.includes(needle);
+  if (Array.isArray(v)) return v.some((x) => holdsText(x, needle));
+  if (isMapping(v)) return Object.values(v).some((x) => holdsText(x, needle));
+  return false;
 }
 
 /** `text.split("---\n", 2)` when it yields three parts, else null. */
