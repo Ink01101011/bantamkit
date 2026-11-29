@@ -1426,11 +1426,33 @@ adapters onto Python itself.
   `TypeError: shiftwork takes JSON values; <type> is not one`, a `TypeError` as main raised; so is a
   dict key that is not a `str` (G2 coerces one as `json.dumps` does; here it stays the J93-3
   refusal, and main's `{5: "x"}` nested in an accounting line, which it wrote as `{"5": "x"}`, is
-  one more answer that moved). One shape moved: main's `draft` checked `isinstance(..., list)`, so a
+  one more answer that moved). ~~One shape moved: main's `draft` checked `isinstance(..., list)`, so a
   tuple of tickets, a tuple `depends_on` or a tuple of `artifacts` was refused there (`tickets must
   be a non-empty list`, `nodes[0].depends_on must be a list of strings`, `artifacts must be a list`);
   now it drafts as the list does
-  (`test_shiftwork.py::test_a_tuple_is_a_list_where_mains_list_check_refused_it`).
+  (`test_shiftwork.py::test_a_tuple_is_a_list_where_mains_list_check_refused_it`).~~
+  **Superseded the same day (owner ruling 2026-11-29, "refuse like main"):** `draft` refuses a
+  tuple or a set where main tested `isinstance`, with main's sentence at main's place in the
+  refusal order: `tickets` (`tickets must be a non-empty list`), a ticket that is a set
+  (`tickets[0] must be an object`), a ticket's `depends_on`, empty tuple included
+  (`nodes[0].depends_on must be a list of strings`, from the work planner, after every ticket's
+  fields), `repo` (`repo must be an object`) and `artifacts` (`artifacts must be a list`). The
+  shim (`_draft_list_checks`) hands each such value to the generated `draft` as `False`, a JSON
+  value of the wrong kind, so the generated check gives the sentence; everywhere else a tuple
+  stays a list. Pinned by `test_shiftwork.py::test_draft_refuses_a_tuple_or_a_set_where_main_checked_isinstance`
+  (19 rows against the 0.40.0 source's answers, red with the shim call removed). Over the J93-RF
+  probe's 86 inputs this tree now gives 0.40.0's answer on 72; the 14 left are six shapes 0.40
+  answered by accident and eight `TypeError` wordings (`docs/python-1.0.0-migration.md`, row 40).
+- *Known 1.0.0 limit: a Windows device path as a checkpoint path (J93-RF, owner ruling
+  2026-11-29).* `path_resolve` answers every shape `path.win32.resolve` answers (`tools/ts2py/RULES.md`,
+  *Adapters*), but `_repo_root` (clock_in with an open question, clock_out with follow-ups) then
+  joins `.git` onto the resolved path, and the `path.join` win32 port's subset refuses
+  `\\?\C:\repo\cp.json` (`ts2py: path.join on win32 of a path with a colon past a drive is
+  outside the subset`) and `\\.\pipe\cp.json` (`ts2py: path.join on win32 of a device root is
+  outside the subset`), a `TypeError`, where Node answers. Not implemented for 1.0.0; pinned by
+  `test_shiftwork.py::test_a_windows_device_checkpoint_path_is_refused_by_the_join_subset`. UNC,
+  rooted and drive-relative checkpoint paths walk to their root as Node's do
+  (`test_a_unc_checkpoint_walks_to_its_repo_root_as_node_does`).
 - *Python-only values are what `json.dumps` made of them (J88-RF F6).* A float subclass (an
   `Enum` over `float`) is its float value, never its `repr`; a dict key that is not a string is
   coerced as `json.dumps` coerces it (`7` -> `"7"`, `2.5` -> `"2.5"`, `True` -> `"true"`, `None`

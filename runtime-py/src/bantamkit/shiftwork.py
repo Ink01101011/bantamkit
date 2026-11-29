@@ -559,6 +559,7 @@ def draft(
     same way under `<checkpoint>.lock`; an existing checkpoint, or an existing brief with
     other bytes, is refused before anything is written. Generated (`draft`, J93-4).
     """
+    tickets, repo, artifacts = _draft_list_checks(tickets, repo, artifacts)
     args = {
         "job": _tag(job),
         "tickets": _tag(tickets),
@@ -570,3 +571,36 @@ def draft(
         "write": _tag(write),
     }
     return _untag(_python(_g.draft, args))
+
+
+#: J93-RF: the Python containers main's `draft` tested with `isinstance(..., list)` /
+#: `isinstance(..., dict)` and so refused, where `_tag` would take a tuple as a list.
+_NOT_MAINS_LIST = (tuple, set, frozenset)
+
+
+def _draft_list_checks(tickets: Any, repo: Any, artifacts: Any) -> tuple[Any, Any, Any]:
+    """J93-RF (owner ruling 2026-11-29, "refuse like main"): main's hand-written `draft` checked
+    `tickets`, each ticket, `repo` and `artifacts` with `isinstance` before anything else, and
+    handed each ticket's `depends_on` to the work planner as given, so a tuple or a set there was
+    refused with the sentence for a value of the wrong kind (`tickets must be a non-empty list`,
+    `tickets[0] must be an object`, `repo must be an object`, `artifacts must be a list`,
+    `nodes[0].depends_on must be a list of strings`). Each such value is handed to the generated
+    `draft` as `False`, a JSON value of the wrong kind, so the same check refuses it with the same
+    sentence at the same place in the refusal order. Everywhere else a tuple stays a list."""
+    if isinstance(tickets, _NOT_MAINS_LIST):
+        tickets = False
+    elif isinstance(tickets, list):
+        tickets = [_draft_ticket(ticket) for ticket in tickets]
+    if isinstance(repo, (set, frozenset)):
+        repo = False
+    if isinstance(artifacts, _NOT_MAINS_LIST):
+        artifacts = False
+    return tickets, repo, artifacts
+
+
+def _draft_ticket(ticket: Any) -> Any:
+    if isinstance(ticket, (set, frozenset)):
+        return False
+    if isinstance(ticket, dict) and isinstance(ticket.get("depends_on"), _NOT_MAINS_LIST):
+        return {k: (False if k == "depends_on" else v) for k, v in ticket.items()}
+    return ticket

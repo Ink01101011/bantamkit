@@ -3502,12 +3502,12 @@ def test_non_json_python_inputs_give_mains_answers(tmp_path):
             _j93rf_clock_out(tmp_path / "x", accounting={"tokens": 1, "duration_ms": 1, "x": value})
 
 
-def test_a_tuple_is_a_list_where_mains_list_check_refused_it():
-    """J93-RF: the ruling makes a tuple a list at the tag boundary. Main's `draft` checked
-    `isinstance(..., list)` on `tickets`, each ticket's `depends_on` and `artifacts`, so there a
-    tuple was REFUSED (`tickets must be a non-empty list`, `nodes[0].depends_on must be a list of
-    strings`, `artifacts must be a list`); here it drafts as the list does. Reported to the owner
-    by J93-RF as the shape a single tuple-is-a-list rule cannot make equal to main."""
+def test_draft_refuses_a_tuple_or_a_set_where_main_checked_isinstance():
+    """J93-RF (owner ruling 2026-11-29, "refuse like main"): main's `draft` tested `tickets`,
+    each ticket, `repo` and `artifacts` with `isinstance(..., list / dict)` and handed each
+    ticket's `depends_on` to the work planner as given, so there a tuple or a set was refused.
+    Each row is the answer the 0.40.0 source gave for the same call (recorded by the J93-RF
+    probes), refusal order included: an earlier fault still wins; elsewhere a tuple is a list."""
     t = {
         "id": "A",
         "title": "t",
@@ -3518,14 +3518,51 @@ def test_a_tuple_is_a_list_where_mains_list_check_refused_it():
     }
     job = {"id": "j", "goal": "g", "done_definition": "d", "constraints": ["c"]}
     repo = {"branch": "b", "head_sha": "abc1234", "dirty": False}
-    assert ops.draft(job, (t,), repo) == ops.draft(job, [t], repo)
-    assert ops.draft(job, [dict(t, depends_on=())], repo) == ops.draft(
-        job, [dict(t, depends_on=[])], repo
-    )
-    artifact = {"path": "docs/spec.md", "role": "spec"}
-    drafted = ops.draft(job, [t], repo, artifacts=[artifact])
+    art = {"path": "docs/spec.md", "role": "spec"}
+    rows = [
+        ((job, (t,), repo), {}, "tickets must be a non-empty list"),
+        ((job, (), repo), {}, "tickets must be a non-empty list"),
+        ((job, {1}, repo), {}, "tickets must be a non-empty list"),
+        ((job, frozenset(), repo), {}, "tickets must be a non-empty list"),
+        ((job, [{1}], repo), {}, "tickets[0] must be an object"),
+        ((job, [t, {1}], repo), {}, "tickets[1] must be an object"),
+        (
+            (job, [dict(t, depends_on=())], repo),
+            {},
+            "nodes[0].depends_on must be a list of strings",
+        ),
+        (
+            (job, [t, dict(t, id="B", depends_on=("A",))], repo),
+            {},
+            "nodes[1].depends_on must be a list of strings",
+        ),
+        (
+            (job, [dict(t, depends_on={"B"})], repo),
+            {},
+            "nodes[0].depends_on must be a list of strings",
+        ),
+        ((job, [t], {1}), {}, "repo must be an object"),
+        ((job, [t], tuple(repo.items())), {}, "repo must be an object"),
+        ((job, [t], repo), {"artifacts": (art,)}, "artifacts must be a list"),
+        ((job, [t], repo), {"artifacts": ()}, "artifacts must be a list"),
+        ((job, [t], repo), {"artifacts": {1}}, "artifacts must be a list"),
+        # the order main refused in: an earlier fault wins over the tuple
+        (([], (t,), repo), {}, "job must be an object"),
+        ((job, (t,), {1}), {}, "tickets must be a non-empty list"),
+        ((job, [t], repo), {"handoff": 5, "artifacts": (art,)}, "handoff must be an object"),
+        ((job, [t], repo), {"artifacts": (art,), "write": 5}, "artifacts must be a list"),
+        (
+            (job, [dict(t, depends_on=()), dict(t, id="B", verify="")], repo),
+            {},
+            "ticket B has no verify; done-ness is a command, not a claim",
+        ),
+    ]
+    for args, kwargs, reason in rows:
+        assert ops.draft(*args, **kwargs) == {"result": "error", "reason": reason}, (args, kwargs)
+    # elsewhere a tuple is a list, as main took it through `json.dumps`
+    drafted = ops.draft(job, [t], repo, artifacts=[art])
     assert drafted["result"] == "draft"
-    assert ops.draft(job, [t], repo, artifacts=(artifact,)) == drafted
+    assert ops.draft(dict(job, constraints=("c",)), [t], repo, artifacts=[art]) == drafted
 
 
 # ---------------------------------------- J93-RF: `path.win32.resolve`, every shape Node answers
@@ -3785,3 +3822,28 @@ def test_a_unc_checkpoint_walks_to_its_repo_root_as_node_does(monkeypatch):
         _j93rf_on_windows(monkeypatch, cwd, {})
         asked.clear()
         assert (generated._repo_root(path), asked) == (root, walked)
+
+
+def test_a_windows_device_checkpoint_path_is_refused_by_the_join_subset(monkeypatch):
+    """J93-RF (owner ruling 2026-11-29): a known 1.0.0 limit, not implemented. `path_resolve`
+    answers a `\\\\?\\` or `\\\\.\\` device path as Node does, but `_repo_root` then joins
+    `.git` onto it, and the `path.join` win32 port's subset refuses a colon past a drive and a
+    device root (docs/porting.md, the known limit under *Shiftwork's arguments*). Node answers
+    both."""
+    from bantamkit._generated import shiftwork as generated
+
+    monkeypatch.setattr(generated, "py_exists", lambda p, *_: False)
+    _j93rf_on_windows(monkeypatch, "C:\\x", {})
+    for path, refusal in (
+        (
+            "\\\\?\\C:\\repo\\cp.json",
+            "ts2py: path.join on win32 of a path with a colon past a drive is outside the subset",
+        ),
+        (
+            "\\\\.\\pipe\\cp.json",
+            "ts2py: path.join on win32 of a device root is outside the subset",
+        ),
+    ):
+        with pytest.raises(TypeError) as raised:
+            generated._repo_root(path)
+        assert str(raised.value) == refusal, path

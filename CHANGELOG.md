@@ -278,18 +278,34 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
     `null`, and `clock_in` briefs. The npm package gives the same answer. A candidate's
     `experiment.spent` is the other way round: it calls such a figure unknown and refuses
     (entry 33). Also G1 (J87-1F).
-40. **A tuple of tickets, a tuple `depends_on` or a tuple of `artifacts` drafts as the list does.**
-    `draft(job, (ticket,), repo)` answered `tickets must be a non-empty list`, a ticket with
-    `depends_on=()` answered `nodes[0].depends_on must be a list of strings`, and
-    `artifacts=(artifact,)` answered `artifacts must be a list`; each now drafts exactly as the
-    list does. Otherwise the shift-work functions take the values 0.40 took
-    through `json.dumps`: a tuple is a list, and a subclass of `str`, `int`, `float`, `dict` or `list`
-    (a str-`Enum` `model`, an `IntEnum` `tokens`) is its value, so accounting `{"t": (1, 2)}`
-    still writes `"t": [1, 2]` (owner ruling of 2026-11-29, J93-RF). A value `json.dumps` cannot
-    write (a set, bytes, a `Path`) is a `TypeError`, as before, and so is a dict key that is not a
-    string, which 0.40 coerced (`{5: "x"}` written `{"5": "x"}`). A few shapes 0.40 crashed on or
-    took by accident answer otherwise too (the migration note, row 40). The npm package takes JSON
-    only.
+40. **The shift-work functions take what 0.40 took through `json.dumps`, with a few edge-case
+    differences.** A tuple is still a list, and a subclass of `str`, `int`, `float`, `dict` or
+    `list` (a str-`Enum` `model`, an `IntEnum` `tokens`) is still its value: accounting
+    `{"t": (1, 2)}` writes `"t": [1, 2]`, as 0.40's did. `draft` refuses a tuple or a set
+    where 0.40 tested `isinstance`, with the same sentences in the same order: `tickets must be
+    a non-empty list`, `tickets[0] must be an object`, `nodes[0].depends_on must be a list of
+    strings`, `repo must be an object`, `artifacts must be a list` (owner rulings of 2026-11-29,
+    J93-RF). Six inputs 0.40 answered by accident answer otherwise now:
+    - `clock_out(..., handoff_patch=(("next_action", "x"),), ...)` was applied as a patch; now
+      `handoff_patch must be an object`.
+    - `agreements=(("adopt", ["a"]),)` raised `AttributeError: 'tuple' object has no attribute
+      'get'`; now `agreements must be an object`.
+    - `follow_ups=[{...}, {1}]` raised `AttributeError: 'set' object has no attribute 'get'`; now
+      `TypeError: shiftwork takes JSON values; set is not one`.
+    - accounting `{"tokens": 1, "duration_ms": 1, "x": {5: "x"}}` wrote `"x": {"5": "x"}`; now
+      `TypeError: shiftwork takes JSON values; dict is not one` (a dict key must be a string).
+    - `draft` with a ticket `id` that is a str-`Enum` member `SE.A` (value `"a"`) wrote the brief
+      to `.shiftwork/briefs/SE.A.md`; now `.shiftwork/briefs/a.md`, the id's value.
+    - `draft(..., checkpoint=Path("x.json"))` answered `checkpoint must be a non-empty string`;
+      now `TypeError: shiftwork takes JSON values; PosixPath is not one`.
+
+    And a value `json.dumps` cannot write is still a `TypeError`, with new wording: a set,
+    frozenset, bytes, an object or a `Path` in accounting, a set in `handoff_patch` or in
+    `job.constraints` raised `TypeError: Object of type set is not JSON serializable` (the type's
+    name in each), and a tuple dict key `TypeError: keys must be str, int, float, bool or None,
+    not tuple`; each now raises `TypeError: shiftwork takes JSON values; <type> is not one`
+    (`dict` for the tuple key). The npm package takes JSON only, so none of these has an npm
+    counterpart.
 
 ### Changed (npm)
 
