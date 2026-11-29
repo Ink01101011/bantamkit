@@ -356,7 +356,7 @@ slice of source, as J86-4 was) for the high end. Generated Python lines = TS lin
 | G2 codecs (`pyjson`, `pyjsonschema`, `eventlog`, `tokenledger`, `storage/logsegment`, `pysem`) | 4,469 | 8: `super`, `<<`, `\|`, `\|=`, `&`, `??=`, `yield`, `import * as` | 28 | 24 (`vm.Script`, `fs` open/write/rename/stat, `crypto.randomBytes`, `Date.now`, …) | 31–40 | 4–7 | 2,592–3,128 |
 | G3 memory (`store`, `retrieval`, `dream`, `layers`, `queries`, `usage`, `cli`, `native`, `component`) | 8,530 | 3: `>>`, postfix `++`/`--`, `<<=` | 27 | 8 (`os.homedir`, `crypto.createHash`, `process.cwd`, …) | 26–33 | 4–9 | 4,947–5,971 |
 | G4 storage (`hotindex`, `coldindex`, `tiers`, `retention`, `retention-child`, `lock`, `index`) | 2,806 | 4: `override`, `import.meta`, `await`, dynamic `import()` | 5 | 7 (`child_process.spawn`, `fs.fsyncSync`, `url.fileURLToPath`, …) | 8–10 | 4–6 | 1,627–1,964 |
-| G5 shiftwork | 2,444 | 0 | 0 | 2 (`child_process.spawnSync`, `path.isAbsolute`) | 0 | 3–5 | 1,418–1,711 |
+| G5 shiftwork | 2,444 | 0 | 7 | 2 (`child_process.spawnSync`, `path.isAbsolute`) | 6–8 | 4–6 | 1,418–1,711 |
 | G6 skills (11 modules) | 8,843 | 3: computed property name, `/=`, `delete` | 5 | 5 (`fs.realpathSync`, `fs.mkdtempSync`, `os.tmpdir`, symlinks) | 7–9 | 4–9 | 5,129–6,190 |
 | G7 hooks (`hookadapter`, `replynative`, `statusline`, 9 `touch/*`) | 5,280 | 1: `for await` (`hookadapter` reading stdin) | 4 | 3 (`fs.accessSync`, `Date.parse`, `Buffer.allocUnsafe`) | 4–6 | 4–7 | 3,062–3,696 |
 | G8 reader (`docread`, `charsets`, `repomap`, `htmlentities`) | 5,278 | 4: `^`, `>>>`, `&=`, `abstract` (`docread`) | 5 | 2 (`zlib.inflateRawSync`, `path.normalize`) | 8–10 | 4–7 | 3,061–3,695 |
@@ -365,6 +365,20 @@ slice of source, as J86-4 was) for the high end. Generated Python lines = TS lin
 | not in #313's table (`contract`, `assets`, `errors`, `experiment`, `index`) | 1,147 | 0 | 0 | 0 new | 0 | 3–4 | 665–803 |
 | **G1–G9, G11 and the unassigned five** | **43,215** | **28** | **79** | **59** | **93–119** | **40–68** | **25,064–30,251** |
 | G10 adapters (`cli`, `pyargparse`, `memory/pyfs`, 6 `mcp/*`), stays per runtime | 7,861 | (1: `void`) | (6) | — | not compiled | — | — |
+
+**The G5 row, corrected (J93-D, #316 G5).** The row above first read 0 new builtin calls and 0
+rules; J93-1 found it stale. Rerun with `node tools/ts2py-bantamkit/census.mjs --src <runtime-ts/src at
+70ebd8fa>` (the tree J93-3 started from, `shiftwork.ts` still one 2,444-line module, Node v26.13.0), the
+G5 row reads 0 new syntax kinds, **7 new builtin calls**, 2 adapters (`child_process.spawnSync`,
+`path.isAbsolute`), rules 6–8, units 4–6 and 1,418–1,711 generated lines; the row above now says so.
+What G5 actually took: **3 new rules** (`RULES.md` G5-1 `.flatMap`, G5-2 `new Date(ms).getUTC*()`,
+G5-3 `.indexOf` on an array) and one emitter fix (J93-PF), **26 adapter rows** net (`git diff
+70ebd8fa HEAD -- tools/ts2py-bantamkit/ts2py.toml`: 26 `[[adapter]]` added, none removed; one
+is a Node builtin, `spawnSync`, and 25 are calls where Python is the reference: `pyfs`, `pyjson`,
+`pysem`, `experiment`, `assets`, `workplan` and `contract`), and 2,715 generated lines (`shiftworkcore.py` 1,110, `shiftwork.py` 1,605)
+over 2,788 lines of TypeScript, because `shiftwork.ts` was split in two and typed bodies write functions twice. The
+other rows of the table, and its totals, were not rerun by this pass and were written before the
+tree changed under them: the same rerun reads G6 at 9 new calls (the table: 5).
 
 The pyfs seam is the largest adapter surface and is not in the adapter column: 25 modules import
 25 distinct names from `memory/pyfs.ts` (62 exports), and since pyfs ports CPython's `os`
@@ -670,7 +684,8 @@ The user-facing note #333 asks the 1.0.0 release notes to carry, kept here until
 
 > **Part of the Python package is now generated from TypeScript.** bantamkit's core logic (the
 > memory store, recall, layers, dream, the storage layer's lock, indexes, retention and tiers,
-> the fact-file codec, the event log, the token ledger, pricing and the work planner) is written
+> the fact-file codec, the event log, the token ledger, pricing, the work planner and shift work)
+> is written
 > once, in `runtime-ts/src`, and a Rust compiler in the repository, `tools/ts2py`, compiles it
 > into the Python modules under `bantamkit/_generated/`. Those files ship in the wheel, so
 > `pip install bantamkit` and `npx bantamkit-mcp` need no Rust. On macOS (Apple silicon) and

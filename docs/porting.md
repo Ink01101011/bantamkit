@@ -365,7 +365,7 @@ Surprises worth keeping: `1e+17` is a **`str`**, not a float — PyYAML's float 
 | | reason |
 |---|---|
 | `build_id` | hashes the executing tree; two runtimes, two trees. `assets_digest` **is** identical (read it off `build_identity` on either server, or `_assets_fingerprint()`; this row no longer quotes a digest, because each of the three it carried — `sha256:b03141bf…` at #75, `d47dcf4b…` over 87 files, `9e66e89a…` over 93 — went stale by the same route: the pack changed and the row did not; job67 J67-9) and that is the one that matters — but only because both walks now EXCLUDE `__pycache__`. That is a precondition, not a given: the pack ships eleven `.py` fixtures, `pip install` byte-compiles them, and on the published 0.27.0 artifacts the wheel answered `sha256:fa8372f6…` over 98 files against npm's `sha256:d47dcf4b…` over 87 while this row already claimed they were identical. Gated per side by `build_identity: a __pycache__ does not move assets_digest` in `tools/conformance/suites/wire.mjs` — per side, because pointed at one polluted pack both runtimes moved together and the cross-runtime comparison stayed green. |
-| `build_identity`'s `compiled` (#316 G4, J90-P8) | **one field, each runtime's own answer, in one shape.** The Python release ships a mypyc platform wheel and a pure wheel built from the same `.py` files, so `code_digest` and `build_id` are one value for both and `compiled` is what tells them apart: `mypyc (23 compiled, 1 interpreted)` or `none (0 compiled, 24 interpreted)`, counted from where each `bantamkit._generated` module was loaded. The Node runtime has no compiled build and answers `not applicable (the Node runtime runs JavaScript; it has no compiled build)` — a string, not `{unavailable}`, because nothing failed to be derived. The values sit inside the `identity` session `wire` already rules un-comparable as a whole; what both must agree on, the `<kind> (<detail>)` string shape and its absence from `unavailable`, is compared unruled (`build_identity: both answer compiled as one ...`), and each side is held to its own allowed values by a per-side case. |
+| `build_identity`'s `compiled` (#316 G4, J90-P8) | **one field, each runtime's own answer, in one shape.** The Python release ships a mypyc platform wheel and a pure wheel built from the same `.py` files, so `code_digest` and `build_id` are one value for both and `compiled` is what tells them apart: `mypyc (25 compiled, 1 interpreted)` or `none (0 compiled, 26 interpreted)` (23 and 24 until #316 G5 added two modules), counted from where each `bantamkit._generated` module was loaded. The Node runtime has no compiled build and answers `not applicable (the Node runtime runs JavaScript; it has no compiled build)` — a string, not `{unavailable}`, because nothing failed to be derived. The values sit inside the `identity` session `wire` already rules un-comparable as a whole; what both must agree on, the `<kind> (<detail>)` string shape and its absence from `unavailable`, is compared unruled (`build_identity: both answer compiled as one ...`), and each side is held to its own allowed values by a per-side case. |
 | the event log's build identity | **not a difference — an omission, for this reason.** A `build_id` hashes the executing tree and the two runtimes are two trees (row above), so no build identity is a field in an event-log record at all; the `build_identity` record carries the COUNT of underivable fields instead. Same for `sessionId` (the server cannot observe it), pids and absolute paths. See [eventlog.md](eventlog.md). |
 | the YAML scanner cases | the codec has no scanner; 5 shapes ruled, `!` filed alone. **#120 adds 8:** an anchor, `!!str`, a flow mapping, an empty flow mapping, a nested flow sequence, a flow-sequence pair, a flow sequence over two lines and an anchored sequence item are READ by PyYAML and REFUSED by the port with a named `FactParseError` — reading them means porting the scanner, anchors and the composer. A refusal names the file and writes nothing, which is the point: the plain-text guess it replaced was stamped back to disk. Ruled in `tools/conformance/suites/codec.mjs` as `ruling: #120 node refuses where python reads: …`, with the refusal-bit companions as per-side literals (`#120 per side: the ruled inputs — python reads every one` / `— node refuses every one, with a named FactParseError`), because the two bits DIFFER and a side-to-side bit could never be green. Teeth: forcing the ruled answers equal reddened all 8 as `STALE RULING`; dropping `&` from the refused set left every ruling green and reddened the node literal (1 failure). **job67 (J67-3), user ruling 2026-10-15 on #120's remainder: these eight are the FINAL answer** — the PyYAML scanner is not ported, and the refusal is by name. What the ruling changed is what a refusal COSTS: a `memory_save` on Node no longer refuses the whole store because one fact file is one of these shapes. Both runtimes' `save` now skip any fact file they cannot read, name it (`SaveResult.skipped`, and a closing paragraph on the reply: `N fact file(s) could not be read and was/were skipped; the duplicate check read every other fact:` + `[project] <the store's sentence>`), and land; the one file a save never skips is the one it would WRITE (`<sentence>; saving '<name>' would overwrite that file, so nothing was saved -- repair it or move it out of facts/ first`). So over a store holding an anchored fact the save lands on both sides, Python reads the fact and Node names it skipped, and the `index.md` each rebuilds differs by that one line — ruled in `tools/conformance/suites/store.mjs` as `ruling: #120 save past a file only python reads — the answers`, with the refusal bit (`— the save lands on both sides`) and the written fact's bytes compared unruled and each side's skip pinned as a literal. Blank lines, lines of spaces and comment lines inside a block sequence — and `links: ` / `links: # c` before one — were NOT a ruled shape to keep: they are READ now, as PyYAML reads them, compared in `codec.mjs` as read-alike cases and a second 1500-frontmatter seeded corpus where node must neither guess nor refuse. **Since #315 (J86-3) runtime-py's store reads through the code compiled from the port's own `factfile.ts` first** (*Generated modules*), and that code refuses these eight shapes by the same names; `memory/factcodec.py` then reads the file with `yaml.safe_load`, exactly as before, so python still reads every one and this row's answers are unchanged (`ts2py-codec`'s `node-refuses` class: runtime-py reads each, `py=before` holds it equal to the pre-#315 read). |
 | the grants config (`config.yaml`) over a document outside the port reader's language (J89-5b) | **Python reads it with PyYAML; Node with its own reduced reader, and the two may grant and refuse differently.** The orchestrator's ruling on J89-5's stop (option b), after the owner's #315 ruling for fact files: `memory/layers` is generated, and the config read stays on `yaml.safe_load` on the Python side (the `firstTokenTab` / `parseConfigDocument` adapters; Node's reader is `runtime-ts/src/memory/grantconfig.ts`). That reader implements no tag, anchor, alias, merge key, directive, second document, document end, flow mapping, escape, block scalar or flow sequence over lines, and refuses (or reads literally) what it does not implement; matching would mean porting PyYAML's scanner and composer. J89-5 found the first: `extra_stores: &a [g]` is a grant on Python and `extra_stores must be a list of paths` on Node. J89-5b's scan found 41 in the family (28 where Python grants and Node refuses, 13 where both refuse in different sentences). Each: a `RULED: config outside the reader's language — <document>` case in `tools/conformance/suites/recall-strings.mjs`, a non-ruled `J89-5b outcome bit per side: <document>` companion (the grant/refuse bit of each side against a literal, since a ruling only proves the two still differ) and the per-side literals `LITERAL: J89-5b python|node: load_grants over the config family, every answer`. The older `RULED: a config outside the reader's language, and PyYAML's scanner diagnostics` (the wording after the identical prefix) stands. **J89-5d added seven** (the orchestrator: a crash is a bug), documents where CPython raised out of `load_grants` what it never caught: an impossible implicit timestamp as a value, a key or a grant (`2001-02-30`, `25:00:00`), a 5,000-digit int, a decoded NUL in a grant and a flow sequence 1,000 deep. Python now refuses each with `invalid memory config <path>: <reason>`: CPython's own `str(e)` for a scalar PyYAML resolves but cannot construct, `the document is nested too deeply to read` past CPython's limit, and `extra_stores must be a list of paths` for a NUL (it names no path). Where Node grants (four) the outcome differs; where Node also refuses (the timestamp grant, the NUL, the deep sequence) the outcome bit agrees and the sentence differs. All seven carry the family's three pins (48 documents); see *The layers* and *J89-5d* under *Generated modules*. |
@@ -1028,7 +1028,7 @@ user-facing call on either side that this ending could make diverge. `agent`, `b
 no observable behaviour on either side for it to hold constant — so adding one would be a case
 that can never fail, which is worse than no case.
 
-## Generated modules: `workplan`, the fact-file codec, `pricing`, `jobbudget`, the event log, the token ledger, the log segment, the usage ledger, retrieval, the memory store, the native layer, the queries sidecar, the layers, the dream, the component, the storage lock, the hot index, the cold index, retention and the capability tiers are compiled from TypeScript (#314, #315, #316 G1, G2, G3, G4)
+## Generated modules: `workplan`, the fact-file codec, `pricing`, `jobbudget`, the event log, the token ledger, the log segment, the usage ledger, retrieval, the memory store, the native layer, the queries sidecar, the layers, the dream, the component, the storage lock, the hot index, the cold index, retention, the capability tiers and shift work are compiled from TypeScript (#314, #315, #316 G1, G2, G3, G4, G5)
 
 Since #314 (J85-3) the Python work planner is not a port. `runtime-ts/src/workplan.ts` is the
 one source; `tools/ts2py` (Rust, `tools/ts2py/SUBSET.md`) compiles it to
@@ -3076,7 +3076,7 @@ makes a scratch worktree of HEAD (or `--rev`) with its own venv and Node build, 
 compiled wheel there (`BANTAMKIT_MYPYC=1`, or takes `--wheel`), unpacks its extensions beside the
 worktree's `.py` files (mypyc's group library `<hash>__mypyc.<suffix>` beside `bantamkit/`, where
 the wheel puts it), and refuses to go on unless every module of the compile set imports from an
-extension and `build_identity` says `mypyc (23 compiled, 1 interpreted)`. It then runs pytest and
+extension and `build_identity` says `mypyc (25 compiled, 1 interpreted)` (23 when the gate was written, before G5). It then runs pytest and
 `--all` in the worktree with a load logger in its venv (a `.pth` file) that records, at the exit of every
 Python process, where each `bantamkit._generated` module was loaded from, and fails if any
 process loaded one from a `.py` in the tree under test or none loaded a compiled one. HOME is a
@@ -3991,6 +3991,27 @@ red against ebe23bbb on the side it changed:
   open question <q> holds a NUL or a lone surrogate, which no shell command can hold`), per question
   in order after that question's missing-probe check.
 
+J93-3 found two more differences that predate it, comparing the generated pure half with the
+hand-written Python, and the owner ruled both **Python as Node** on 2026-11-27. The generated half
+already answers Node's way on both sides; J93-4 pinned each as an agreeing `ruled-j93-3/*` spec with a
+literal per side (`lib/shiftwork_j93.mjs`; `--suite shiftwork`, `--suite shiftwork-draft`), each red
+under a mutation:
+
+- **#324's review hint over a hand-edited ledger.** A clock-out line whose `agent_id` is not a string
+  names the hint's `thread` as the JS number: `5.0` is `5`, and `2**60` is `1.152921504606847e+18`
+  (Python wrote `5.0` and `1152921504606846976`). A line whose `unit` is `5` or `5.0` is a writer of
+  unit `"5"` through `String(unit)`, so that unit's writes count: a reviewed member that shares a path
+  with unit `"5"` reads `changed: true` (Python ignored the line: `changed: false`); `unit` 6 is
+  the control and matches no unit. Only a hand edit
+  writes either kind of line. Pinned `ruled-j93-3/review-hint-*`.
+- **The roles a draft declares are sorted by UTF-16 code unit.** A ticket naming a role `job.roles`
+  does not declare is refused `... declared is implementer, é, 😀, <U+FFFF>` (the roles `implementer`, `é`, U+FFFF and 😀 declared): the astral key before U+FFFF,
+  as JavaScript's `sort` orders them (Python sorted by code point and put U+FFFF first). Pinned
+  `ruled-j93-3/declared-roles-sort-by-utf16-code-unit`.
+
+Each is a CHANGELOG entry (*Changed (Python)*, entries 35 and 36), measured on the 0.40.0 source,
+on this tree and on Node.
+
 J93-4R applied the owner's ruling of 2026-11-28 on J93-4's D1–D3, one principle for all three:
 **resolve paths the way the OS does.** `runtime-ts/src/shiftworkhost.ts` and its three NOT-a-port
 adapter rows are deleted; `repoRoot` and the follow-up brief's test are compiled in `shiftwork.ts`,
@@ -4020,6 +4041,51 @@ Group 10 is the ruling in the divergence table (`shiftwork` — a checkpoint nes
 The weaknesses both runtimes share (no fsync, the stale-lock check-then-remove, the 30 s lock
 loss, an unswept `.tmp`, a failed pid write, a `''` or `.` checkpoint) are not divergences and are
 tracked as issue #351.
+
+### G5 as it stands: the build, the emitter rule and the accepted speed gap (#316 G5, J93-D)
+
+**What is generated.** `runtime-ts/src/shiftworkcore.ts` (the judgements over a checkpoint already
+read) and `runtime-ts/src/shiftwork.ts` (the read, the ledger, the lock, the relay probe, `clock_in`,
+`clock_out`, `status`, `plan_batches`, the draft's write) compile to
+`_generated/shiftworkcore.py` and `_generated/shiftwork.py`. `bantamkit/shiftwork.py` is the
+shim: the signatures, the constants, the boundary between native values and the generated code's
+tagged ones (`_tag` / `_untag`, `RULES.md` *J93-P rules*), and the `time` attribute that stamps every
+line. The hand-written 2,260-line module is gone.
+
+**The compiled build counts.** The mypyc compile set is 25 modules: the 24 generated modules and
+`_ts2py_runtime` (`tools/release/compiled_gate.py`'s `compile_set` over `_generated/`, run on this tree). With
+`_ts2py_adapters`, which is never compiled, `_generated/` holds 26 modules besides `__init__`, so
+`build_identity` answers `mypyc (25 compiled, 1 interpreted)` on the platform wheel and
+`none (0 compiled, 26 interpreted)` on the pure wheel or a checkout (the pure answer run on this tree).
+The platform wheel carries 26 extension files: one per compiled module and mypyc's group
+library. The G4 numbers (23 and 24, 23 extensions) in the sections above were true when they were
+measured; G5 added `shiftworkcore` and `shiftwork`.
+
+**One emitter rule came out of the first compiled run (J93-PF, `tools/ts2py/RULES.md`).** mypyc 2.4.1
+compiles a lambda made inside a generator expression so that the generator's variable is unbound
+when the lambda runs (`UnboundLocalError`), where pure Python is right; the compiled gate caught it at
+`_generated/shiftworkcore.py:320`. ts2py now binds the variable the lambda reads as a default
+(`lambda u=u: ...`). Only that one line of `_generated/` moved. The rule's measurement, the
+builtins that miscompile the same way and what it does not take are in `RULES.md`, *J93-PF*.
+
+**The speed gap the owner accepted (J93-P, 52a04028; issue [#355](https://github.com/Ink01101011/bantamkit/issues/355)).**
+The generated shiftwork is slightly slower than the hand-written 0.40 module on some paths.
+J93-P's measurement (n=9 per tree, interleaved, machine load 3-5, 164 real checkpoints and the
+largest, 80 KB), after its recursive fast pass at the tag boundary:
+
+| Build | Against main's hand-written `shiftwork.py` |
+|---|---|
+| CPython 3.11, compiled | inside main's range on every path |
+| CPython 3.12, compiled | over on draft write by +0.24 ms (+3.3%); marginal on draft dry (+0.04 ms) and on the largest status (+0.05 ms) |
+| CPython 3.12, pure | +2.8 to 5% on the single-checkpoint paths; a quieter run (load about 2.7) was inside main's range on 9 of 13 paths |
+
+About 97% of each path is `jsonschema`, identical in both trees. The remaining 0.05 to 0.3 ms is
+the generic TypeScript spelling: `_js_get` on the tag's `t` and `v`, `_JsMap` literals, and the
+interpreted `_ts2py_adapters` tag work. The owner accepted this sub-millisecond gap for 1.0.0 on
+2026-11-29. Three candidate lowerings (a guarded expansion of `_js_get` on a literal key, a dict
+literal for `new Map([[strlit, v], ...])`, and tag fast paths in a module mypyc compiles) are tracked in
+[#355](https://github.com/Ink01101011/bantamkit/issues/355), after 1.0.0; each is an emitter change that
+needs its own pins. The figures are J93-P's, measured by that unit and not re-run by the docs pass.
 
 ## Concurrency
 

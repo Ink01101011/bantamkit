@@ -17,7 +17,7 @@ version number (`git diff v0.40.0 v0.40.1 -- runtime-py/src runtime-ts/src`), an
 gives the same "before" answers, so the rows were not re-measured on it. Earlier releases were
 not checked. Rows 1–14 ran on CPython 3.12.13. Rows 15–17 ran on
 3.11.15, 3.13.18 and 3.14.10, each interpreter for both sides, with the same probes. Rows 18–25
-(23 and 24: J93-4R; 25: J93-4S) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
+(23 and 24: J93-4R; 25: J93-4S), rows 26–36 (J93-D) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
 answer equals Node's, except row 13 (a ruled difference) and row 16, where `--suite shiftwork`
 compares Node's sentence and this probe did not run Node. In row 10 Node's answer changed as
 well: both runtimes moved to one new sentence.
@@ -49,6 +49,17 @@ well: both runtimes moved to one new sentence.
 | 23 | a checkpoint path holding `..` is resolved before its repo root is found (relay probe cwd, follow-up brief root) | `--suite shiftwork`: `ruled-j93-4/repo-root-of-a-checkpoint-path-with-dot-dot` and `…-for-a-follow-up`, each with its literal per side | *The G5 divergences settled before generation* (J93-4R), and the divergence table row `shiftwork` — a path through `..` |
 | 24 | a draft's write error quotes the path as given | `--suite shiftwork-draft`: `ruled-j93-4/draft-error-path-checkpoint-under-a-file` and `…-brief-under-a-file`, each with its literal per side | same |
 | 25 | a follow-up `brief_path` ending in a separator is refused as not a file | `--suite shiftwork`: `ruled-j93-4/follow-up-brief-with-a-trailing-separator`, `…-with-two-trailing-separators` and `…-naming-a-directory-with-a-trailing-separator`, each with its literal per side | same (J93-4S) |
+| 26 | a library caller's argument of the wrong kind (`handoff_patch`, `follow_ups`, a follow-up item, `agreements`) is refused and nothing is written | `--suite shiftwork`: `settled/handoff-patch-*`, `settled/follow-ups-*`, `settled/agreements-*` (J93-1 groups 1–4), each with its literal per side | *The G5 divergences settled before generation* (J93-2) |
+| 27 | a follow-up `id` that is a list, an object, a repeated number or missing: `nodes[3].id must be a string` | `--suite shiftwork`: `settled/follow-up-id-*` (groups 5–6) | same |
+| 28 | a follow-up `depends_on` / `touches` of the wrong kind is refused by the schema, not read as characters; a non-string `depends_on` item is `nodes[3].depends_on must be a list of strings` | `--suite shiftwork`: `settled/follow-up-depends-on-*`, `settled/follow-up-touches-*` (groups 7–8; J93-2F) | same |
+| 29 | `agreements.adopt` / `retire` of the wrong kind: refused by name | `--suite shiftwork`: `settled/agreements-adopt-*`, `settled/agreements-retire-*` (group 9) | same |
+| 30 | a NUL or lone surrogate in a checkpoint path: `checkpoint unreadable: its path holds …` | `--suite shiftwork`: `settled/checkpoint-path-with-*` (group 11) | same |
+| 31 | a relay probe holding a NUL or lone surrogate: refused at `clock_in` and at `clock_out` | `--suite shiftwork`: `settled/relay-probe-with-*`, `…-at-clock-out` (group 13; J93-2F) | same |
+| 32 | a draft write refuses a path or text it cannot write | `--suite shiftwork-draft`: `settled/write-*` (groups 14, 16) | same |
+| 33 | a non-finite figure on the ledger refuses a capped candidate; an uncapped dimension is not read | `--suite shiftwork`: `settled/ledger-candidate-spent-is-*`, `…-wallclock-nan-uncapped` (group 15; J93-2F) | same |
+| 34 | the job budget spells a sum past 2^53 as JavaScript does (`…740000`, not `…740992`) | `--suite shiftwork`: `settled/ledger-job-budget-past-2-53` | same; the answer moved at G1 (*Pricing and the job budget*) |
+| 35 | the review hint reads a hand-edited ledger as JavaScript does (`thread` `5`, a writer of unit `"5"`) | `--suite shiftwork`: `ruled-j93-3/review-hint-*`, each with a literal per side | same (J93-3) |
+| 36 | the roles a draft declares are sorted by UTF-16 code unit | `--suite shiftwork-draft`: `ruled-j93-3/declared-roles-sort-by-utf16-code-unit` | same (J93-3) |
 
 **The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
 and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a
@@ -57,6 +68,23 @@ package folded it and accepted it (CHANGELOG, *Changed (npm)*). The Python packa
 unchanged; `--suite shiftwork` `ruled-j93-4/follow-up-brief-through-a-missing-directory-and-dot-dot`
 pins it with a literal per side. Rows 23 and 24 and this answer were measured by J93-4R (row 25 by J93-4S) on the
 0.40.0 source, on cf434525 and on this tree (CPython 3.12.13, Node v26.13.0).
+
+**The npm side of rows 26–36 (J93-D).** Where 0.40's npm package read, threw or wrote, it moved to
+the same answers: `CHANGELOG.md` → *Changed (npm)*, entries 2 to 8 (rows 26 and 29–33, and four
+npm-only answers: a follow-up `brief_path` holding a NUL or lone surrogate, the ledger's spelling,
+a non-string `touches` item and a probe that ignores SIGTERM). Rows 27, 28, 34, 35 and 36
+already had Node's answer in 0.40 (the Python package moved). The 20,000-deep checkpoint is not a
+row: both runtimes raise, each its own class, by ruling (`docs/porting.md`, the divergence table).
+
+**How rows 26–36 were measured (J93-D).** The conformance specs above were run, input by input,
+three ways: on the 0.40.0 source (a copy of `runtime-py` and `runtime-ts` at tag `v0.40.0`, the
+TypeScript built there), on this tree, and on Node; the harness is the one `--suite shiftwork`
+uses (`tools/conformance/lib/shiftwork_j93.mjs`, `j93Run`). All 107 specs (101 `settled/` and 6
+`ruled-j93-3/`) gave the same answer on this tree's Python and on its Node; 78 gave a
+different Python answer than 0.40.0 and 78 a different npm answer. Row 34 was also run on the tree
+before G5 (`70ebd8fa`), where it already had the new answer. Rows 26 and 29 were run once more
+as a script over the library calls (`clock_out` with `agreements={"adopt": "abc"}` and the others)
+to read what the 0.40 call wrote.
 
 **Every row has a case.** Rows 2, 7 (the empty path) and 8 had none when this note was first
 written; J90-RF added a two-runtime case and a literal per side for each, each red under a

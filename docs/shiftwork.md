@@ -715,12 +715,14 @@ any inference overcount. Spec:
 `docs/superpowers/specs/2026-11-03-shiftwork-touches-design.md`.
 
 **Where the code lives.** The batcher itself is
-`runtime-py/src/bantamkit/workplan.py` and `runtime-ts/src/workplan.ts` — Layer
-1, hand-written on both sides against `ex-flow`'s semantics rather than taking
-`ex-flow` as a dependency, for the reason in
-[porting.md](porting.md#ex-flow-a-fifth-library-evaluated-and-rejected).
-The checkpoint reader is `shiftwork.plan_batches` / `planBatches`, and the two
-are compared by the `workplan` suite (`node tools/conformance/run.mjs --suite
+`runtime-ts/src/workplan.ts` — Layer 1, written once in TypeScript against `ex-flow`'s
+semantics rather than taking `ex-flow` as a dependency, for the reason in
+[porting.md](porting.md#ex-flow-a-fifth-library-evaluated-and-rejected). Python runs the
+module compiled from it (`_generated/workplan.py`, behind the shim
+`runtime-py/src/bantamkit/workplan.py`; #314). The checkpoint reader is `shiftwork.plan_batches` /
+`planBatches`, generated the same way since #316 G5 (`_generated/shiftwork.py` and
+`_generated/shiftworkcore.py` behind the shim `runtime-py/src/bantamkit/shiftwork.py`); the two runtimes'
+answers are compared by the `workplan` suite (`node tools/conformance/run.mjs --suite
 workplan`).
 
 #### `reviews`: a review needs another role (#263)
