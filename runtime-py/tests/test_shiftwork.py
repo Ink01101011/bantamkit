@@ -1832,10 +1832,13 @@ def test_the_module_walks_depends_on_in_exactly_one_place():
     generated one the field is executed only by `batch_view` (the one read), `follow_up_unit`
     (the WRITER, #260: the key on a new unit) and `draft_plan` (tickets, #226), and the planner
     (`workplan_plan`, the adapter onto the generated planner) is entered from `batch_view` and
-    `draft_plan` only.
+    `draft_plan` only. J93-RF: the hand-written module names `depends_on` in one place,
+    `_draft_ticket`, which refuses a tuple or a set there as main's `draft` did and walks nothing.
     """
     source = Path(ops.__file__).read_text(encoding="utf-8")
-    assert depends_on_owners(source) == {}
+    # J93-RF (owner ruling 2026-11-29, "refuse like main"): `_draft_ticket` reads a ticket's
+    # `depends_on` only to refuse a tuple or a set as main's `isinstance` did; it walks nothing.
+    assert depends_on_owners(source) == {"_draft_ticket": 2}
     tree = ast.parse(source)
     assert [
         n
@@ -3601,6 +3604,8 @@ def test_win32_resolve_answers_the_shapes_j93r_found_refused(monkeypatch):
     each of these with `path.resolve on win32 of a path not drive-absolute is outside the subset`;
     each is what Node v26.13.0's `path.win32.resolve` printed for the same working directory and
     `=D:` variable (`process.cwd` and `process.env` replaced)."""
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
     rows = [
         (
             "C:\\x",
@@ -3628,6 +3633,8 @@ def test_win32_resolve_answers_the_shapes_j93r_found_refused(monkeypatch):
 
 
 def _j93rf_win32_corpus(count, seed):
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
     import random
 
     cwds = [
@@ -3747,6 +3754,8 @@ def test_win32_resolve_answers_as_node_over_a_generated_corpus(tmp_path, monkeyp
     `process.cwd` and `process.env` (case-insensitive, as on Windows) are replaced per case; the
     adapter sees the same through its `_os` seam. 0 differences. Skipped where there is no
     `node`."""
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
     node = shutil.which("node")
     if node is None:  # pragma: no cover - environment-dependent
         pytest.skip("node is not on PATH")
@@ -3786,6 +3795,8 @@ def test_a_unc_checkpoint_walks_to_its_repo_root_as_node_does(monkeypatch):
     """J93-RF: `_repo_root` (clock_in with an open question, clock_out with follow-ups) on Windows
     resolves the checkpoint path and walks `dirname` to the nearest `.git`. Each row is the root and
     the `.git` paths asked, in order, that the same loop over Node's `path.win32` printed."""
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
     from bantamkit._generated import shiftwork as generated
 
     gits = {"\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.git", "C:\\work\\repo\\.git"}
@@ -3830,6 +3841,8 @@ def test_a_windows_device_checkpoint_path_is_refused_by_the_join_subset(monkeypa
     `.git` onto it, and the `path.join` win32 port's subset refuses a colon past a drive and a
     device root (docs/porting.md, the known limit under *Shiftwork's arguments*). Node answers
     both."""
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
     from bantamkit._generated import shiftwork as generated
 
     monkeypatch.setattr(generated, "py_exists", lambda p, *_: False)
