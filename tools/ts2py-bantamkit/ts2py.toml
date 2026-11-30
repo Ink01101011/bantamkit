@@ -408,6 +408,9 @@ module = "runtime-ts/src/pysem.ts"
 name = "pyWordchar"
 py_name = "py_wordchar"
 kind = "function"
+# J94-3P: the adapter is `unicodedata.category(ch)[0] in "LNM"`: an exact `bool` for any `str`
+# (`category` refuses anything else, TypeError), as `pyWordchar` answers a boolean.
+contract = "bool"
 why = "Python is the reference: `pyWordchar` is `unicodedata.category(ch)[0] in 'LNM'` (retrieval.py's `_wordchar`), with `pyNfkcLower`'s Unicode-version drift."
 
 # J94-3 (#316 G6: skilllabel).
@@ -416,6 +419,9 @@ module = "runtime-ts/src/pysem.ts"
 name = "pyMark"
 py_name = "py_mark"
 kind = "function"
+# J94-3P: the adapter is `unicodedata.category(ch) in ("Mn", "Mc")`: an exact `bool` for any `str`
+# (`category` refuses anything else, TypeError), as `pyMark` answers a boolean.
+contract = "bool"
 why = "Python is the reference: `pyMark` is `unicodedata.category(ch) in ('Mn', 'Mc')` (skillmine.py's `_label_units`, which `tokenizeLabel` ports), with `pyNfkcLower`'s Unicode-version drift."
 
 [[adapter]]

@@ -163,7 +163,7 @@ def _tokenize_v2__typed(text):
             flush_word(i)
             if run_at < 0:
                 run_at = i
-        elif _js_truthy(cp >= 97 and cp <= 122 or cp >= 48 and cp <= 57 or cp >= 65 and cp <= 90 if cp < 128 else py_wordchar((_jsu_s[i] if type(i) is int and 0 <= i < len(_jsu_s) else _js_str_at(s, i)) if step == 1 else _js_units_slice(_jsu_s, i, _js_num(i + 2)))):
+        elif cp >= 97 and cp <= 122 or cp >= 48 and cp <= 57 or cp >= 65 and cp <= 90 if cp < 128 else py_wordchar((_jsu_s[i] if type(i) is int and 0 <= i < len(_jsu_s) else _js_str_at(s, i)) if step == 1 else _js_units_slice(_jsu_s, i, _js_num(i + 2))):
             flush_run(i)
             if word_at < 0:
                 word_at = i
@@ -219,7 +219,7 @@ def tokenize_v2(text):
             flush_word(i)
             if run_at < 0:
                 run_at = i
-        elif _js_truthy(cp >= 97 and cp <= 122 or cp >= 48 and cp <= 57 or cp >= 65 and cp <= 90 if cp < 128 else py_wordchar((_jsu_s[i] if type(i) is int and 0 <= i < len(_jsu_s) else _js_str_at(s, i)) if step == 1 else _js_units_slice(_jsu_s, i, _js_num(i + 2)))):
+        elif cp >= 97 and cp <= 122 or cp >= 48 and cp <= 57 or cp >= 65 and cp <= 90 if cp < 128 else py_wordchar((_jsu_s[i] if type(i) is int and 0 <= i < len(_jsu_s) else _js_str_at(s, i)) if step == 1 else _js_units_slice(_jsu_s, i, _js_num(i + 2))):
             flush_run(i)
             if word_at < 0:
                 word_at = i
@@ -695,7 +695,7 @@ def _stale__typed(description):
     for word in STALE_WORDS:
         if _js_m_startsWith(s, word):
             next = _js_from_code_point(_js_coalesce_value(_js_m_codePointAt(s, _js_len(word)), 0))
-            return _js_strict_eq(len(_jsu_s), _js_len(word)) or not _js_truthy(_js_or(py_wordchar(next), lambda: next == "_"))
+            return _js_strict_eq(len(_jsu_s), _js_len(word)) or not (py_wordchar(next) or next == "_")
     return False
 
 
@@ -711,7 +711,7 @@ def stale(description):
     for word in STALE_WORDS:
         if _js_m_startsWith(s, word):
             next = _js_from_code_point(_js_coalesce_value(_js_m_codePointAt(s, _js_len(word)), 0))
-            return _js_strict_eq(_js_len(s), _js_len(word)) or not _js_truthy(_js_or(py_wordchar(next), lambda: next == "_"))
+            return _js_strict_eq(_js_len(s), _js_len(word)) or not (py_wordchar(next) or next == "_")
     return False
 
 

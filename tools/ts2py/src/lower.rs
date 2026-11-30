@@ -728,6 +728,12 @@ pub struct Lowerer<'s> {
     imported_rets: HashMap<String, Fact>,
     /// J91-3 (#341): adapter functions whose row promises a `str` (`Contract::Str`).
     str_fns: HashSet<String>,
+    /// J94-3P: the `const` bindings of a for-of over a proven `str`, each element one code point
+    /// (Python iterates a `str` by code point, as a JS for-of does), so `ch.codePointAt(0)` is
+    /// `ord(ch)`.
+    code_points: HashSet<Key>,
+    /// J94-3P: adapter functions whose row promises a `bool` (`Contract::Bool`).
+    bool_fns: HashSet<String>,
     /// J88-2: `import * as fs from 'node:fs'`: local name -> the module specifier.
     namespaces: HashMap<String, String>,
     /// J88-2: lines to emit before the statement being lowered (an arrow function used as a value
@@ -943,6 +949,8 @@ impl<'s> Lowerer<'s> {
             seal: None,
             imported_rets: HashMap::new(),
             str_fns: HashSet::new(),
+            code_points: HashSet::new(),
+            bool_fns: HashSet::new(),
             namespaces: HashMap::new(),
             pre: Vec::new(),
             cur_indent: 0,
@@ -4113,6 +4121,14 @@ impl<'s> Lowerer<'s> {
             BindingPattern::BindingIdentifier(id) => {
                 let name = py_name(id.name.as_str(), false, false);
                 self.bind(id.name.as_str(), element.clone());
+                // J94-3P: each element of a proven `str` is one code point (a `str` of length 1).
+                if right.is_str
+                    && !right.top
+                    && v.kind == VariableDeclarationKind::Const
+                    && let Some(key) = self.var_key(id.name.as_str())
+                {
+                    self.code_points.insert(key);
+                }
                 out.push(format!("{p}for {name} in {}:", right.code));
             }
             BindingPattern::ArrayPattern(a) => {
@@ -6048,6 +6064,38 @@ impl<'s> Lowerer<'s> {
                     ))
                 }
             }
+            // J94-3P: `ch.codePointAt(0)`, `ch` the `const` of a for-of over a proven `str`
+            // (`code_points`): one code point, which `codePointAt(0)` answers in JS whether it
+            // is one UTF-16 unit or two. `ord(ch)`, an int in [0, 0x10FFFF] (an index).
+            "codePointAt"
+                if args.len() == 1
+                    && matches!(call.arguments.first().and_then(|a| a.as_expression()).map(strip),
+                        Some(Expression::NumericLiteral(n)) if n.value == 0.0)
+                    && matches!(strip_parens(object), Expression::Identifier(id)
+                        if self.var_key(id.name.as_str()).is_some_and(|k| self.code_points.contains(&k))) =>
+            {
+                Some(len_idx(returned(
+                    Ret::Num,
+                    format!("ord({})", receiver.code),
+                )))
+            }
+            // J94-3P: `s.codePointAt(0)`, `s` a proven `str` held in a name (read twice): a
+            // one-code-point `s` (each for-of element of a string) is its own code point, which
+            // `codePointAt(0)` answers in JS for every such `s` (an astral one, two units, is its
+            // pair combined; a lone surrogate, one unit, is that unit). Any other `s` (empty, or
+            // longer) goes to the helper, as before.
+            "codePointAt"
+                if receiver.is_str
+                    && is_name(&receiver.code)
+                    && args.len() == 1
+                    && matches!(call.arguments.first().and_then(|a| a.as_expression()).map(strip),
+                        Some(Expression::NumericLiteral(n)) if n.value == 0.0) =>
+            {
+                let r = &receiver.code;
+                Some(Py::atom(format!(
+                    "(ord({r}) if len({r}) == 1 else _js_m_codePointAt({r}, 0))"
+                )))
+            }
             "startsWith" if receiver.is_str && one_str => Some(returned(
                 Ret::Bool,
                 format!("_js_str_starts_with({})", all(args)),
@@ -6176,6 +6224,13 @@ impl<'s> Lowerer<'s> {
                 if self.str_fns.contains(name) && !self.is_scoped(name) {
                     return Py {
                         is_str: true,
+                        ..called
+                    };
+                }
+                // J94-3P: an adapter whose row promises a `bool` (`Contract::Bool`): its answer.
+                if self.bool_fns.contains(name) && !self.is_scoped(name) {
+                    return Py {
+                        is_bool: true,
                         ..called
                     };
                 }
@@ -7485,6 +7540,9 @@ impl<'s> Lowerer<'s> {
                             }
                             if adapter.contract == Some(Contract::Str) {
                                 self.str_fns.insert(local.to_string());
+                            }
+                            if adapter.contract == Some(Contract::Bool) {
+                                self.bool_fns.insert(local.to_string());
                             }
                             if adapter.is(Some("node:crypto"), "createHash") {
                                 self.hash_fns.insert(local.to_string());

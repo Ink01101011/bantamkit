@@ -1685,3 +1685,52 @@ gains `py_mark`.
 | Import | Python | Faithful because | Measured |
 |---|---|---|---|
 | `pyMark` (`pysem.ts`) | `unicodedata.category(ch) in ('Mn', 'Mc')` | Python is the reference: skillmine.py's `_label_units` made this test | every code point but the surrogates: Node v26.13.0 (Unicode 17.0) and CPython 3.12 (`unidata_version` 15.0.0) class 2,530 and 2,437 as marks, and all 93 that differ are unassigned in CPython's tables (the `pyNfkcLower` drift); `--suite skill-miner` (`tokenize_label — ...` and the four `LITERAL: tokenize_label` cases per side) |
+
+## J94-3P rules (#316 G6: the label tokenizer's speed, without a changed answer)
+
+J94-3 measured `tokenize_label` generated at 1.6x to 10.9x the hand-written body pure and 1.1x to
+3.1x compiled. cProfile of the Thai prompt put 79% of the time in the stopword scan
+(`STOP_UNITS.find((w) => ... && w.every(...))`: a `_js_m_find` over 17 entries per unit, each a
+lambda with a nested `_js_m_every` lambda); the rest was `_js_m_codePointAt` on every character
+(its UTF-16 view lookup), and the `_js_and` / `_js_or` thunks and `_js_truthy` tests around the
+two unproven adapter answers (`pyMark`, `pyWordchar`). The scan is a TypeScript shape, respelled in
+`skilllabel.ts`; the other two recur in G6 (`skillfile.ts` reads `ch.codePointAt(0)` of a for-of
+element and tests `pyWordchar`-style adapters; so do `statusline.ts`, `docread.ts`,
+`memory/pyyaml.ts`, `memory/dreamre.ts`), so they are emitter rules. `tests/j94p.rs` pins both
+against what Node v26.13.0 printed for `tests/fixtures/j94p_probe.ts`, pure and (with
+`TS2PY_MYPYC`) compiled, and each fast form against the general one in Python.
+
+- **`ch.codePointAt(0)` of a for-of element of a proven `str` is `ord(ch)`** (an index). Python
+  iterates a `str` by code point, as a JS for-of iterates a string, so each `ch` is one code point:
+  the number `codePointAt(0)` answers, whether `ch` is one UTF-16 unit or an astral pair (a lone
+  surrogate is one unit and one code point). Only for a `const` binding of a for-of whose iterable
+  is a proven `str` (`code_points`, keyed as `consts` are); a for-of over an array, or the guarded
+  entry's for-of over an unproven value, keeps `_js_m_codePointAt`. Checked: every code point the
+  interpreter holds through both (1,114,112, surrogates included).
+- **`s.codePointAt(0)` of any other proven `str` held in a name** is `(ord(s) if len(s) == 1 else
+  _js_m_codePointAt(s, 0))`: a one-code-point `s` is the case above, anything else (empty, longer,
+  a surrogate pair Python holds as two code points) the helper. Not proven a number (an empty `s`
+  answers `undefined`). Checked: 20,000 seeded short strings, two-code-point surrogate pairs among
+  them.
+- **An adapter row's `bool` contract** (`adapters::Contract::Bool`, `contract = "bool"`): the
+  function answers an exact `bool` or raises, whatever its arguments, so a call is a proven `bool`:
+  `if f(x):` without `_js_truthy`, and `f(x) && y` / `f(x) || y` are Python's `and` / `or` when `y`
+  is one too (the J87 rule), with no thunk. Taken by two rows, `pyWordchar` and `pyMark`, whose
+  adapters are `unicodedata.category(ch)[0] in "LNM"` and `unicodedata.category(ch) in ("Mn",
+  "Mc")`: `in` answers a `bool`, and `category` refuses anything but a one-character `str`
+  (TypeError) under either lowering. `tests/j94p.rs` compiles one source with the row and without
+  its contract and pins the same answers and the same TypeError.
+
+In `skilllabel.ts` (Node answers as before; `--suite skill-miner` and 80,000 seeded strings
+against J94-3's hand-written reference, `tokenize_label` and `_label_units` both): the scan asks
+`STOP_BY_FIRST` (the `STOP_UNITS` entries under their first unit, in `STOP_UNITS` order, so the
+first that matches is the entry `find` picked) through `stopAt`, a counted loop; `labelUnits`
+takes the run as one string (so its for-of elements are code points), keeps the newest unit in
+`last` instead of reading `units[units.length - 1]`, and tests `pend`, `units` and then the join
+in one `&&` (all pure, so the order is not observable); `tokenizeLabel` calls `flushWord` /
+`flushRun` only when there is a word or run open (each tests that itself first).
+
+Moved: `_generated/skilllabel.py` (its source) and `_generated/retrieval.py` (four lines: the
+`pyWordchar` tests of `tokenize_v2` and `stale`, each in its typed and its guarded body, lose
+`_js_truthy` / `_js_or`), and `_generated/pyyaml.py` (one line: `resolveImplicitTag`'s
+`value.codePointAt(0)` of a proven `str` takes the named form).

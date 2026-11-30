@@ -19,7 +19,6 @@ export const LABEL_STOPWORDS: readonly string[] = [
 // Thai and Lao following vowels (SARA A, AA, AM, LAKKHANGYAO; Lao A, AA, AM): category Lo, yet
 // they close the syllable before them, so they join the unit before them as a mark does.
 const FOLLOWING: ReadonlySet<number> = new Set([0x0e30, 0x0e32, 0x0e33, 0x0e45, 0x0eb0, 0x0eb2, 0x0eb3]);
-const joins = (ch: string): boolean => pyMark(ch) || FOLLOWING.has(ch.codePointAt(0)!);
 // Thai and Lao leading vowels: written before the consonant they follow in speech.
 const leading = (cp: number): boolean => (cp >= 0x0e40 && cp <= 0x0e44) || (cp >= 0x0ec0 && cp <= 0x0ec4);
 // NFKC decomposes SARA AM (U+0E33, U+0EB3) into NIKHAHIT + SARA AA; recompose it.
@@ -28,28 +27,66 @@ const labelFold = (text: string): string =>
 
 /**
  * A no-space run as units: a combining mark or a following vowel joins the unit before it, a
- * leading vowel the unit after it.
+ * leading vowel the unit after it. `last` is the unit a joining character extends (the newest
+ * one), so it is pushed to without reading the list back.
  */
-function labelUnits(run: readonly string[]): string[] {
+function labelUnits(run: string): string[] {
   const units: string[][] = [];
+  let last: string[] = [];
   let pend: string[] = [];
   for (const ch of run) {
-    if (joins(ch) && units.length > 0 && pend.length === 0) units[units.length - 1]!.push(ch);
-    else if (leading(ch.codePointAt(0)!)) pend.push(ch);
+    const cp = ch.codePointAt(0)!;
+    // A character joins (a mark, `pyMark`, or a following vowel) only after a unit, with no
+    // leading vowel pending.
+    if (pend.length === 0 && units.length > 0 && (pyMark(ch) || FOLLOWING.has(cp))) last.push(ch);
+    else if (leading(cp)) pend.push(ch);
     else {
       pend.push(ch);
       units.push(pend);
+      last = pend;
       pend = [];
     }
   }
   if (pend.length > 0) units.push(pend);
-  return units.map((u) => u.join(''));
+  const out: string[] = [];
+  for (const u of units) out.push(u.join(''));
+  return out;
 }
 
 // Longest first (in units); a tie keeps `LABEL_STOPWORDS` order (the sort is stable).
-const STOP_UNITS: readonly string[][] = LABEL_STOPWORDS.map((w) => labelUnits([...labelFold(w)])).sort(
+const STOP_UNITS: readonly string[][] = LABEL_STOPWORDS.map((w) => labelUnits(labelFold(w))).sort(
   (a, b) => b.length - a.length,
 );
+
+/** `STOP_UNITS` under each one's first unit, in `STOP_UNITS` order (J94-3P). */
+function stopIndex(): Map<string, string[][]> {
+  const index = new Map<string, string[][]>();
+  for (const w of STOP_UNITS) {
+    const at = index.get(w[0]!);
+    if (at === undefined) index.set(w[0]!, [w]);
+    else at.push(w);
+  }
+  return index;
+}
+const STOP_BY_FIRST: ReadonlyMap<string, readonly string[][]> = stopIndex();
+
+/**
+ * The length in units of the first `STOP_UNITS` entry that `us` holds at `i`, or 0. Only the
+ * entries whose first unit is `us[i]` can match, and `STOP_BY_FIRST` keeps their order, so this
+ * is the entry `STOP_UNITS.find` would pick; the scan asks one Map per unit instead of trying
+ * every stopword (J94-3P).
+ */
+function stopAt(us: readonly string[], i: number): number {
+  const at = STOP_BY_FIRST.get(us[i]!);
+  if (at === undefined) return 0;
+  for (const w of at) {
+    if (i + w.length > us.length) continue;
+    let k = 1;
+    while (k < w.length && us[i + k] === w[k]) k += 1;
+    if (k === w.length) return k;
+  }
+  return 0;
+}
 
 /**
  * #299: English function words dropped from a label. Before this, a cluster mined from one
@@ -169,7 +206,7 @@ export function tokenizeLabel(text: string): string[] {
   };
   const flushRun = (): void => {
     if (run.length === 0) return;
-    const us = labelUnits(run);
+    const us = labelUnits(run.join(''));
     run = [];
     let seg: string[] = [];
     const emit = (): void => {
@@ -179,10 +216,10 @@ export function tokenizeLabel(text: string): string[] {
     };
     let i = 0;
     while (i < us.length) {
-      const stop = STOP_UNITS.find((w) => i + w.length <= us.length && w.every((u, k) => us[i + k] === u));
-      if (stop !== undefined) {
+      const stop = stopAt(us, i);
+      if (stop > 0) {
         emit();
-        i += stop.length;
+        i += stop;
       } else {
         seg.push(us[i]!);
         i += 1;
@@ -192,11 +229,13 @@ export function tokenizeLabel(text: string): string[] {
   };
   for (const ch of s) {
     const cp = ch.codePointAt(0)!;
+    // The open word (run) is flushed only when there is one: each flush tests that itself, and
+    // a call per character of a long run is what the test saves (J94-3P).
     if (nospace(cp)) {
-      flushWord();
+      if (word.length > 0) flushWord();
       run.push(ch);
     } else if (pyWordchar(ch)) {
-      flushRun();
+      if (run.length > 0) flushRun();
       word.push(ch);
     } else {
       flushWord();
