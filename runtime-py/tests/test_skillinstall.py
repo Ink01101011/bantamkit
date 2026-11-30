@@ -422,10 +422,11 @@ def test_triggers_step_skips_no_record_and_an_empty_list(tmp_path):
     assert (target(tmp_path, "fixing-a") / "SKILL.md").read_bytes() == before
 
 
-@pytest.mark.parametrize("bad", ["\n    - c-fixing-a", "\n    k: c-fixing-a", " 7"])
+@pytest.mark.parametrize("bad", [" 7", " true", " [c-fixing-a]"])
 def test_triggers_step_skips_a_non_string_cluster_id_only(tmp_path, bad):
-    # f1 (#301): a list, mapping or number `bantamkit-cluster` is no id; that skill alone is
-    # skipped, as the Node step skips it (a list or mapping raised TypeError here).
+    # f1 (#301): a number, bool or list `bantamkit-cluster` is no id; that skill alone is
+    # skipped, as the Node step skips it. (A block list or mapping under the key was a case here
+    # while PyYAML read the frontmatter; since #316 G6, J94-4, parse refuses it, as Node does.)
     for name in ("fixing-a", "fixing-b"):
         si.install(record(name), draft(name), None, tmp_path, NOW, auto=False)
     skill = target(tmp_path, "fixing-a") / "SKILL.md"

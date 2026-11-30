@@ -88,11 +88,12 @@ const SKILL_TEXTS = [
 ];
 
 /**
- * THE ONE RULING (docs/porting.md, row `skillfile`): a `metadata:` value nested deeper than one
- * level of scalars. PyYAML reads it and `validate` names the key; the port's frontmatter reader
- * refuses every shape it does not implement (#120's standing ruling, the same divergence as
- * `hooks/native-mirror-ruled`), so `parse_skill` refuses the file. Both sides treat it as NOT A
- * VALID SKILL; the refusal-bit twin compares exactly that, and per-side literals pin each answer.
+ * WAS THE ONE RULING (docs/porting.md, row `skillfile`): a `metadata:` value nested deeper than
+ * one level of scalars. The hand-written reference read it with PyYAML and `validate` named the
+ * key; the port's frontmatter reader refuses every shape it does not implement (#120), so
+ * `parse_skill` refused the file. Since #316 G6 (J94-4) the Python is generated from the port and
+ * reads with the same codec, no PyYAML (owner rulings 2026-11-29 and 2026-11-30: Python as
+ * Node), so both refuse the file with the port's sentence: an agreeing case and a literal.
  */
 const RULED_TEXTS = [
   ['a mapping under a metadata key', '---\nname: a-b\ndescription: d\nmetadata:\n  bantamkit-x:\n    deep: v\n---\n\n## Steps\n\n1. x\n'],
@@ -591,26 +592,15 @@ export async function run(ctx) {
   cases.push({ name: 'literal (python): a failed rename leaves no temp', kind: 'json', expected: py4[before].tree, actual: py4[failIdx].tree });
   cases.push({ name: 'literal (node): a failed rename leaves no temp', kind: 'json', expected: nd4[before].tree, actual: nd4[failIdx].tree });
 
-  // 5. the ruling, its refusal-bit twin and the per-side literals
+  // 5. the former ruling (J94-4: equal since the Python is generated), and the literal per side
   const rops = RULED_TEXTS.map(([, t]) => ({ op: 'validate_text', text: t, dirname: 'a-b' }));
   const py6 = ctx.runPython(REF, { bed: bed('py-ruled'), ops: rops }).results;
   const nd6 = await runNode(ctx, bed('node-ruled'), rops);
-  const valid = (r) => r.error === undefined && r.found.length === 0;
   RULED_TEXTS.forEach(([l], i) => {
-    cases.push({
-      name: `ruled: ${l}`,
-      kind: 'json',
-      expected: py6[i],
-      actual: nd6[i],
-      ruling:
-        'RULED DIFFERENT (docs/porting.md, row `skillfile`): PyYAML reads a metadata value nested ' +
-        'below one level and validate names it (`metadata bantamkit-x must be a string`); the ' +
-        "port's frontmatter reader refuses every shape it does not implement (#120), so parse " +
-        'refuses the file (`SKILL.md frontmatter is not a readable mapping`). Both refuse the skill.',
-    });
-    cases.push({ name: `ruled twin: ${l} is not a valid skill on either side`, kind: 'json', expected: valid(py6[i]), actual: valid(nd6[i]) });
-    cases.push({ name: `literal (python): ${l}`, kind: 'json', expected: { found: ['metadata bantamkit-x must be a string'] }, actual: py6[i] });
-    cases.push({ name: `literal (node): ${l}`, kind: 'json', expected: { error: 'SKILL.md frontmatter is not a readable mapping' }, actual: nd6[i] });
+    cases.push({ name: `nested metadata (was ruled): ${l}`, kind: 'json', expected: py6[i], actual: nd6[i] });
+    const want = { error: 'SKILL.md frontmatter is not a readable mapping' };
+    cases.push({ name: `literal (python): ${l}`, kind: 'json', expected: want, actual: py6[i] });
+    cases.push({ name: `literal (node): ${l}`, kind: 'json', expected: want, actual: nd6[i] });
   });
 
   // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes

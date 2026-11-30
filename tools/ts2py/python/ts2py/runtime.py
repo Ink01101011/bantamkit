@@ -3167,7 +3167,8 @@ def _js_date_to_iso(value):
 def _js_date_utc(value, part):
     """`new Date(value).getUTC<part>()` (J93-3) for a number (a boolean or `null` read through
     ToNumber, `undefined` as NaN; a string, which `Date.parse` would read, is outside the subset),
-    `part` one of `FullYear`, `Month` (0-based), `Date`, `Hours`, `Minutes`, `Seconds`. TimeClip
+    `part` one of `FullYear`, `Month` (0-based), `Date`, `Hours`, `Minutes`, `Seconds` and (J94-4)
+    `Milliseconds`. TimeClip
     as `_js_date_to_iso`'s: a value that is not finite or past 8.64e15 in magnitude is an invalid
     Date, whose every getter answers NaN (no RangeError: only `toISOString` throws); else the time
     truncated toward zero and split on UTC days by floor division, so a time before 1970 counts
@@ -3196,6 +3197,8 @@ def _js_date_utc(value, part):
         return rest // 60_000 % 60
     if part == "Seconds":
         return rest // 1000 % 60
+    if part == "Milliseconds":
+        return rest % 1000  # J94-4: the millisecond of the second, 0-999 before 1970 too
     raise TypeError("ts2py: Date.prototype.getUTC" + str(part) + " is outside the subset")
 
 

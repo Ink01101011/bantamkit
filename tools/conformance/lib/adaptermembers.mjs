@@ -134,8 +134,8 @@ export function adapterReads(repoRoot, sources) {
             (runtime['`new Date(...).toISOString()`, which lower.rs lowers to the runtime\'s ISO formatter'] ??= new Set()).add(`${name}.${member}`);
             continue;
           }
-          // J93-3: `new Date(ms).getUTC<Field>()` is lowered at compile time too (`_js_date_utc`).
-          if (/^getUTC(FullYear|Month|Date|Hours|Minutes|Seconds)$/.test(member) && name === 'Date' && ts.isNewExpression(receiver)) {
+          // J93-3: `new Date(ms).getUTC<Field>()` is lowered at compile time too (`_js_date_utc`); J94-4: `Milliseconds`.
+          if (/^getUTC(FullYear|Month|Date|Hours|Minutes|Seconds|Milliseconds)$/.test(member) && name === 'Date' && ts.isNewExpression(receiver)) {
             (runtime['`new Date(ms).getUTC<Field>()`, which lower.rs lowers to the runtime\'s `_js_date_utc`'] ??= new Set()).add(`${name}.${member}`);
             continue;
           }

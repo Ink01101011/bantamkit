@@ -166,7 +166,7 @@ module = "node:fs"
 name = "mkdirSync"
 py_name = "mkdir_sync"
 kind = "function"
-why = "Node builtin, `{recursive: true}` only: `os.makedirs(exist_ok=True)` (EEXIST for a file in the way, ENOTDIR for a file on the path, as libuv's recursive mkdir); tests/g2.rs."
+why = "Node builtin, `{recursive: true}`: `os.makedirs(exist_ok=True)` (EEXIST for a file in the way, ENOTDIR for a file on the path, as libuv's recursive mkdir); tests/g2.rs. J94-4: no options is mkdir(2) of the one directory (`os.mkdir`, mode 0o777 under the umask: EEXIST, ENOENT as libuv's); tests/j94_4.rs."
 
 [[adapter]]
 module = "node:fs"
@@ -180,7 +180,7 @@ module = "node:fs"
 name = "rmSync"
 py_name = "rm_sync"
 kind = "function"
-why = "Node builtin, `{force: true}` only: unlink, a missing path ignored, a directory refused with an error carrying a string `code` (Node ERR_FS_EISDIR, here CPython's IsADirectoryError)."
+why = "Node builtin, `{force: true}`: unlink, a missing path ignored, a directory refused with an error carrying a string `code` (Node ERR_FS_EISDIR, here CPython's IsADirectoryError). J94-4: `{recursive: true, force: true}` is Node v26's `binding.rmSync` (src/node_file.cc): a missing path nothing to do, else `std::filesystem::remove_all` once (a symlink removed, never followed; depth first in directory order; the first failure stops it, ENOENT answering as done); tests/j94_4.rs."
 
 [[adapter]]
 module = "node:fs"
@@ -208,7 +208,14 @@ module = "node:fs"
 name = "writeSync"
 py_name = "write_sync"
 kind = "function"
-why = "Node builtin, `(fd, buffer)` only: one write(2) of the whole buffer answering the count, as Node's single `writeBuffer` (neither loops)."
+why = "Node builtin, `(fd, buffer)`: one write(2) of the whole buffer answering the count, as Node's single `writeBuffer` (neither loops). J94-4: `(fd, buffer, offset, length)` with both inside the buffer is one write(2) of that slice; tests/j94_4.rs."
+
+[[adapter]]
+module = "node:fs"
+name = "fsyncSync"
+py_name = "fsync_sync"
+kind = "function"
+why = "Node builtin (J94-4): fsync(2), which `os.fsync` calls; tests/j94_4.rs."
 
 [[adapter]]
 module = "node:fs"
@@ -575,6 +582,36 @@ name = "VALID_OUTCOMES"
 py_name = "VALID_OUTCOMES"
 kind = "constant"
 why = "The constant ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `VALID_OUTCOMES`, `['error', 'success']`), imported lazily."
+
+# J94-4 (#316 G6: skillfile).
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "parseFrontmatterCodec"
+py_name = "parse_frontmatter_codec"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the `parseFrontmatter` row is the memory store's (#315's owner ruling), and the skill file reads with the codec alone (owner ruling 2026-11-30 on J94-2's frontmatter divergences, Python as Node). `parseFrontmatterCodec` is `parseFrontmatter` on Node."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "isTextKey"
+py_name = "is_text_key"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "wellFormed"
+py_name = "well_formed"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "FactParseError"
+py_name = "FactParseError"
+kind = "class"
+methods = []
+why = "The class ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call), so `instanceof FactParseError` is `isinstance` of the class the codec raises; imported lazily."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"

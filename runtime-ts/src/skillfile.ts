@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { FactParseError, isTextKey, parseFrontmatter, wellFormed } from './memory/factfile.js';
+import { FactParseError, isTextKey, parseFrontmatterCodec, wellFormed } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
 import { dumpJson, fromJs, parseJson, toJs, type PyValue } from './pyjson.js';
 import { cmpCodepoint, pyRepr, pyStrip } from './pysem.js';
@@ -41,10 +41,7 @@ const BACKUP_NAME = /^(\d{8}T\d{6}\.\d{3}Z)(?:-(\d+))?$/;
 let counter = 0;
 
 export class SkillFileError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SkillFileError';
-  }
+  override name = 'SkillFileError';
 }
 
 /** A metadata value as the frontmatter reader produced it; `validate` judges it. */
@@ -96,9 +93,9 @@ export function parseSkill(text: string): SkillDoc {
     got = readFront(front.text);
   }
   const meta = got.meta;
-  if (breakRefused(got.read)) throw new SkillFileError(UNREADABLE);
+  if (breakRefused(got.seen)) throw new SkillFileError(UNREADABLE);
   // a key PyYAML reads as a bool or a null (`yes:`, `null:`) is no `str` key there
-  if (!Object.keys(meta).every(isTextKey)) throw new SkillFileError(UNREADABLE);
+  if (!Object.keys(meta).every((k) => isTextKey(k))) throw new SkillFileError(UNREADABLE);
   const name = meta.name;
   if (typeof name !== 'string') throw new SkillFileError('SKILL.md has no string name');
   let description = meta.description;
@@ -111,8 +108,11 @@ export function parseSkill(text: string): SkillDoc {
   if (!Object.keys(metadata).every((k) => !front.placed.includes(k) && isTextKey(k))) {
     throw new SkillFileError('SKILL.md metadata is not a mapping');
   }
+  // a `__proto__:` key is never one of `md`'s own keys (assigning it sets the prototype, or is
+  // ignored for a string): skipped by name, the same record (#316 G6, J94-4: the generated Python
+  // has no prototype to set; owner ruling 2026-11-30 (c), Python as Node)
   const md: Record<string, MetaValue> = {};
-  for (const [k, v] of Object.entries(metadata)) md[k] = wellFormedDeep(v);
+  for (const [k, v] of Object.entries(metadata)) if (k !== '__proto__') md[k] = wellFormedDeep(v);
   return { name, description, metadata: md, body: pyStrip(parts[2]) };
 }
 
@@ -484,17 +484,17 @@ function judge(front: string, p: number, at: BreakAt): boolean {
  * what follows it is read as the line PyYAML reads (`cutComments`) when the codec reads that;
  * else the text as it stands is read and its breaks are judged (`judge`).
  */
-function readFront(text: string): { meta: Record<string, unknown>; read: string } {
+function readFront(text: string): { meta: Record<string, unknown>; seen: string } {
   const cut = cutComments(text);
   if (cut !== text) {
     try {
-      return { meta: parseFrontmatter(cut) as Record<string, unknown>, read: cut };
+      return { meta: parseFrontmatterCodec(cut) as Record<string, unknown>, seen: cut };
     } catch (e) {
       if (!(e instanceof FactParseError)) throw e;
     }
   }
   try {
-    return { meta: parseFrontmatter(text) as Record<string, unknown>, read: text };
+    return { meta: parseFrontmatterCodec(text) as Record<string, unknown>, seen: text };
   } catch (e) {
     if (e instanceof FactParseError) throw new SkillFileError(UNREADABLE);
     throw e;
@@ -505,7 +505,7 @@ function readFront(text: string): { meta: Record<string, unknown>; read: string 
 function holdsText(v: unknown, needle: string): boolean {
   if (typeof v === 'string') return v.includes(needle);
   if (Array.isArray(v)) return v.some((x) => holdsText(x, needle));
-  if (isMapping(v)) return Object.values(v).some((x) => holdsText(x, needle));
+  if (isMapping(v)) return Object.keys(v).some((k) => holdsText(v[k], needle));
   return false;
 }
 
@@ -589,7 +589,8 @@ export function stamp(text: string, metadataUpdates: Record<string, string>): st
     if (!key.startsWith(KEY_PREFIX)) throw new SkillFileError(`metadata key ${pyRepr(key)} is not a ${KEY_PREFIX} key`);
     if (typeof metadataUpdates[key] !== 'string') throw new SkillFileError(`metadata ${key} must be a string`);
   }
-  const metadata: Record<string, MetaValue> = { ...doc.metadata, ...metadataUpdates, [HASH_KEY]: '' };
+  const metadata: Record<string, MetaValue> = { ...doc.metadata, ...metadataUpdates };
+  metadata[HASH_KEY] = '';
   const draft: SkillDoc = { name: doc.name, description: doc.description, metadata, body: doc.body };
   metadata[HASH_KEY] = canonicalHash(render(draft));
   return render(draft);
@@ -645,36 +646,49 @@ export function render(doc: SkillDoc): string {
 
 // ------------------------------------------------------------------------ the writes
 
-/** The seams tests and the conformance suite replace to inject a failure at a step. */
+function fsyncSeam(fd: number): void {
+  fs.fsyncSync(fd);
+}
+
+function writeSeam(file: string, data: Uint8Array): void {
+  // 'wx': a temp name is predictable, so an entry already at it (a planted symlink, a
+  // file another writer owns) is refused, never truncated or followed (#250).
+  let fd: number;
+  try {
+    fd = fs.openSync(file, 'wx', 0o644);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw taken(file);
+    throw e;
+  }
+  try {
+    let off = 0;
+    while (off < data.length) off += fs.writeSync(fd, data, off, data.length - off);
+    seams.fsync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function renameSeam(src: string, dst: string): void {
+  fs.renameSync(src, dst);
+}
+
+function tempSeam(target: string, kind: string): string {
+  counter += 1;
+  return `${target}.${kind}-${process.pid}-${counter}`;
+}
+
+/**
+ * The seams tests and the conformance suite replace to inject a failure at a step. Each is a
+ * named function so ts2py compiles the object (#316 G6, J94-4: a call `seams.f(...)` of a
+ * module object of functions is `seams["f"](...)`, which the Python shim's `_write`,
+ * `_rename`, `_fsync` and `_temp` replace as these are replaced here).
+ */
 export const seams = {
-  fsync(fd: number): void {
-    fs.fsyncSync(fd);
-  },
-  write(file: string, data: Uint8Array): void {
-    // 'wx': a temp name is predictable, so an entry already at it (a planted symlink, a
-    // file another writer owns) is refused, never truncated or followed (#250).
-    let fd: number;
-    try {
-      fd = fs.openSync(file, 'wx', 0o644);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw taken(file);
-      throw e;
-    }
-    try {
-      let off = 0;
-      while (off < data.length) off += fs.writeSync(fd, data, off, data.length - off);
-      seams.fsync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-  },
-  rename(src: string, dst: string): void {
-    fs.renameSync(src, dst);
-  },
-  temp(target: string, kind: string): string {
-    counter += 1;
-    return `${target}.${kind}-${process.pid}-${counter}`;
-  },
+  fsync: fsyncSeam,
+  write: writeSeam,
+  rename: renameSeam,
+  temp: tempSeam,
 };
 
 const temp = (target: string, kind: string): string => seams.temp(target, kind);
@@ -757,7 +771,8 @@ function build(target: string, files: Record<string, Uint8Array>): string {
   const tmp = claim(target, 'tmp', mkdirTemp);
   try {
     for (const rel of rels) {
-      const file = path.join(tmp, ...rel.split('/'));
+      let file = tmp;
+      for (const part of rel.split('/')) file = path.join(file, part);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       seams.write(file, files[rel]!);
     }
@@ -833,11 +848,11 @@ export function backupStamp(now: string): string {
   } catch {
     throw new SkillFileError(`not a timestamp: ${pyRepr(String(now))}`);
   }
-  const t = new Date(ms);
   const p = (n: number, w = 2): string => String(n).padStart(w, '0');
   return (
-    `${p(t.getUTCFullYear(), 4)}${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}` +
-    `T${p(t.getUTCHours())}${p(t.getUTCMinutes())}${p(t.getUTCSeconds())}.${p(t.getUTCMilliseconds(), 3)}Z`
+    `${p(new Date(ms).getUTCFullYear(), 4)}${p(new Date(ms).getUTCMonth() + 1)}${p(new Date(ms).getUTCDate())}` +
+    `T${p(new Date(ms).getUTCHours())}${p(new Date(ms).getUTCMinutes())}${p(new Date(ms).getUTCSeconds())}` +
+    `.${p(new Date(ms).getUTCMilliseconds(), 3)}Z`
   );
 }
 
@@ -863,7 +878,7 @@ function newBackup(root: string, name: string, now: string, fill: (tmp: string) 
 }
 
 export function backupAbsent(root: string, name: string, now: string): string {
-  return newBackup(root, name, now, (tmp) => seams.write(path.join(tmp, ABSENT_MARKER), new Uint8Array(0)));
+  return newBackup(root, name, now, (tmp) => seams.write(path.join(tmp, ABSENT_MARKER), Buffer.alloc(0)));
 }
 
 export function backupDir(root: string, target: string, now: string): string {

@@ -1734,3 +1734,47 @@ Moved: `_generated/skilllabel.py` (its source) and `_generated/retrieval.py` (fo
 `pyWordchar` tests of `tokenize_v2` and `stale`, each in its typed and its guarded body, lose
 `_js_truthy` / `_js_or`), and `_generated/pyyaml.py` (one line: `resolveImplicitTag`'s
 `value.codePointAt(0)` of a proven `str` takes the named form).
+
+## J94-4 rules (#316 G6: `skillfile.ts`, the skill file, generated)
+
+`skillfile.ts` is compiled in the G1-G6 call to `_generated/skillfile.py`; `bantamkit/skillfile.py`
+is now the Python surface over it (`SkillDoc` a dataclass, a codec `PyScalar` metadata value as
+its Python value, `Path` answers, `SkillFileError` a `ValueError`, Node's fs `TypeError` a plain
+one, the seams `_write` / `_fsync` / `_rename` / `_temp` module attributes the generated `seams`
+table calls through). The first compile counted **31 refusals**; two are rules, the rest closed in
+the TypeScript (Node's answers unchanged: `npm test`) or by adapter rows:
+
+- 3 imports from `memory/factfile.ts` (`FactParseError`, `isTextKey`, `wellFormed`): rows. The
+  frontmatter is read by a new export, `parseFrontmatterCodec` (on Node `parseFrontmatter`
+  itself), because the `parseFrontmatter` row is the memory store's, which falls back to PyYAML
+  (#315); the skill file reads with the codec alone (owner ruling 2026-11-30, Python as Node).
+  `_generated/factfile.py` moves by that one function.
+- the `SkillFileError` constructor (now `override name = 'SkillFileError'`, the same own
+  property); `got.read` (a member name a class in the call declares: the field is `seen`);
+  `.every(isTextKey)` (an arrow); `Object.values(v)` (`Object.keys(v)` and `v[k]`, the same
+  order); `[HASH_KEY]: ''` (assigned after the spread: the key keeps its first place either way);
+  `path.join(tmp, ...parts)` (joined one part at a time: the parts are plain, `checkRel`);
+  `new Date(ms)` held in a binding (each getter on `new Date(ms)`, the J93-3 form);
+  `new Uint8Array(0)` (`Buffer.alloc(0)`, a `Uint8Array` too: `writeSync` writes the same 0 bytes);
+  the four seams as object methods (named module functions in a `const` table, the rule below).
+- found by running the generated module: a `__proto__:` metadata key, which the compiled code
+  refused (`assigning __proto__ is outside the subset`) where Node drops it (assigning a string
+  to `__proto__` is ignored, an object sets the prototype; neither is an own key). `parseSkill`
+  skips the key by name, the same record (owner ruling 2026-11-30 (c), Python as Node).
+
+| # | Rule | Status | Pinned by (`tools/ts2py-bantamkit/tests/`) |
+|---|---|---|---|
+| G6-1 | `o.f(...)` where `o` is a module `const` bound to an object literal whose every property is `key: name` (or the shorthand) for an identifier key other than `__proto__`, and the key `f` names a module function declaration (not a generator, not shadowed) -> `o["f"](...)`: the function the key holds WHEN THE CALL RUNS, so a replacement (`seams.write = ...` in Node, `_g.seams["write"] = ...` in Python) is the one called. JS also passes `o` as `this`, which no compiled function declaration reads. A table with any other property (a value that is not a name, a spread, a computed or quoted key, a method) or a `let` keeps the refusal | new | `j94_4.rs` probe (calls before and after a replacement made by the compiled code itself) and `j94_4_only_a_table_of_module_functions_is_called_by_key`; red when the call is bound to the function the key held at import |
+| G6-2 | `new Date(ms).getUTCMilliseconds()` -> `_js_date_utc(ms, "Milliseconds")`: `rest % 1000` of the UTC day split, counted back before 1970; NaN for an invalid Date (G5-2's TimeClip) | extended (G5-2's six fields) | `j94_4.rs` probe (24 instants: ±0, ±1, ±999, ±1000, ±1001, ±1.5, ±0.999, both TimeClip ends and one past, NaN, ±Infinity, year 9999's last millisecond and year 10000's first); red under `abs(ms) % 1000` |
+
+### Adapters (J94-4, #316 G6: `skillfile`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `parseFrontmatterCodec`, `isTextKey`, `wellFormed`, `FactParseError` (`memory/factfile.ts`) | `_generated/factfile.py`'s `parse_frontmatter`, `is_text_key`, `well_formed` and its `FactParseError` class, imported lazily | compiled from the same TypeScript in the #315 codec call; no PyYAML fallback | `--suite skill-file` (J94-1's 63 frontmatter shapes, J94-2's rules, the five J94-2 divergences pinned equal) and J94-2's sweeps (124,896 frontmatters, 0 differ from Node) |
+| `fs.fsyncSync` (new), `fs.mkdirSync(p)` with no options, `fs.rmSync(p, {recursive: true, force: true})`, `fs.writeSync(fd, buf, offset, length)` (widened) | `os.fsync`; `os.mkdir(p, 0o777)`; Node v26's `binding.rmSync` with `recursive` ported (`std::filesystem::remove_all` once: `lstat`, a directory's entries depth first in directory order then the directory, a symlink removed and never followed, the first failure stops it, ENOENT answering as done); one `os.write` of `memoryview(buf)[offset:offset + length]` | Node builtin | `j94_4.rs` probe against Node (EEXIST, ENOENT, a written slice, a tree holding a symlink to a directory outside it, a symlink to a directory itself, a missing path); `--suite skill-file` `dir/undo-whose-backup-is-a-symlink` (the backup link removed, the owner's ruling) |
+| a NUL in any `node:fs` path (`_node_path`) | Node's TypeError, `code` `ERR_INVALID_ARG_VALUE`, now with Node's sentence: `The argument '<arg>' must be a string, Uint8Array, or URL without null bytes. Received <inspected path>` (`oldPath` / `newPath` for `renameSync`, `existingPath` / `newPath` for `linkSync`, else `path`) | Node's `getValidatedPath` | `j94_4.rs` probe (mkdir, open, both rename arguments, rmSync, a 202-unit path cut at 128); `--suite skill-file` `dir/write-with-a-nul-in-the-name` |
+
+Moved: `_generated/skillfile.py` (new), `_generated/factfile.py` (`parse_frontmatter_codec`),
+`_generated/_ts2py_runtime.py` (`_js_date_utc`'s `Milliseconds`) and `_generated/_ts2py_adapters.py`
+(the rows above). Every other generated module recompiles byte for byte.

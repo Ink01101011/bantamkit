@@ -141,6 +141,16 @@ const CH = (path, mode) => ({ fn: 'chmod', path, mode });
   P('ls-before-a-document-marker-in-quotes', '---\nname: a-b\ndescription: "x\u2028--- y"\n---\n\n## Steps\n\n1. x\n');
   P('nel-in-a-block-scalar-onto-column-0', '---\nname: a-b\ndescription: |\n  x\u0085y\n---\n\n## Steps\n\n1. x\n');
   P('ps-in-a-nested-value-onto-column-0', '---\nname: a-b\ndescription: d\nmetadata:\n  k: x\u2029y\n---\n\n## Steps\n\n1. x\n');
+  // J94-4 (#316 G6): one case of each of J94-2's five frontmatter divergences, which the owner
+  // ruled 2026-11-30 Python as Node (no PyYAML emulation): equal since skillfile is generated.
+  // (a) a YAML 1.1 break PyYAML folds in a quoted scalar; (b) a line under an empty-valued key
+  // the codec does not take; (c) a `__proto__` metadata key; (d) a text key the codec cannot lex;
+  // (e) an invalid date key (a raw ValueError on the hand-written reference).
+  P('j94-2a-cr-in-double-quotes', '---\nname: a-b\ndescription: "x\ry"\n---\n\n## Steps\n\n1. x\n');
+  P('j94-2b-metadata-line-the-codec-does-not-take', '---\nname: a-b\ndescription: d\nmetadata:\n  ...\n---\n\n## Steps\n\n1. x\n');
+  P('j94-2c-proto-metadata-key', '---\nname: a-b\ndescription: d\nmetadata:\n  bantamkit-a: z\n  __proto__: x\n---\n\n## Steps\n\n1. x\n');
+  P('j94-2d-octal-text-metadata-key', '---\nname: a-b\ndescription: d\nmetadata:\n  0o17: x\n---\n\n## Steps\n\n1. x\n');
+  P('j94-2e-invalid-date-metadata-key', '---\nname: a-b\ndescription: d\nmetadata:\n  2026-02-30: x\n---\n\n## Steps\n\n1. x\n');
   // validate over the same shapes a user writes by hand
   V('thai-name-dir-matches', '---\nname: ทดสอบ\ndescription: d\n---\n\n## Steps\n\n1. x\n', 'ทดสอบ');
   V('nfd-name-vs-nfc-dir', '---\nname: cafe\u0301\ndescription: d\n---\n\n## Steps\n\n1. x\n', 'caf\u00e9');

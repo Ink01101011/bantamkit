@@ -624,17 +624,21 @@ def _os_char(c):
     return c
 
 
-def _node_path(path, what):
+def _node_path(path, what, arg="path"):
     """A path as the OS receives it: a string, handed over the way Python's own `os` functions
     encode it, so a POSIX surrogateescape path (U+DC80..U+DCFF standing for the undecodable bytes
     of a real name, as `os.getcwd` / `os.listdir` return it) is that real name, as on main and in
     the hand-written store and lock (J88-RF F4b: target-specific I/O, docs/porting.md). A lone
     surrogate Python cannot encode at all is the U+FFFD that Node's UTF-8 encoding of the string
-    writes. A NUL is the TypeError Node throws (code `ERR_INVALID_ARG_VALUE`)."""
+    writes. A NUL is the TypeError Node throws (code `ERR_INVALID_ARG_VALUE`), with Node's
+    sentence (J94-4: `getValidatedPath`'s, naming the argument `arg` and the inspected path)."""
     if not isinstance(path, str):
         raise TypeError(f"ts2py: {what} of anything but a string path is outside the subset")
     if "\0" in path:
-        error = _JsTypeError("The argument 'path' must be a string without null bytes")
+        error = _JsTypeError(
+            f"The argument '{arg}' must be a string, Uint8Array, or URL without null bytes."
+            " Received " + _js_received(path)
+        )
         error.code = "ERR_INVALID_ARG_VALUE"
         raise error
     return _os_text(path)
@@ -787,7 +791,12 @@ def readdir_sync(path, *rest):
 def mkdir_sync(path, options=_JS_UNDEFINED, *_):
     """`fs.mkdirSync(path, {recursive: true})`: every missing directory made (mode 0o777 under the
     umask), an existing directory accepted; an existing file is EEXIST, a file on the way ENOTDIR,
-    as `os.makedirs(exist_ok=True)` raises them. Without `recursive` it is outside the subset."""
+    as `os.makedirs(exist_ok=True)` raises them. J94-4: `fs.mkdirSync(path)` with no options is
+    mkdir(2) of that one directory, mode 0o777 under the umask (`os.mkdir`), an existing entry
+    EEXIST and a missing parent ENOENT, as libuv's. Any other options are outside the subset."""
+    if options is _JS_UNDEFINED:
+        _os.mkdir(_node_path(path, "fs.mkdirSync"), 0o777)
+        return _JS_UNDEFINED
     recursive = isinstance(options, dict) and set(options) == {"recursive"}
     if not (recursive and options["recursive"] is True):
         raise TypeError("ts2py: fs.mkdirSync without {recursive: true} is outside the subset")
@@ -798,16 +807,52 @@ def mkdir_sync(path, options=_JS_UNDEFINED, *_):
 def rename_sync(old, new, *_):
     """`fs.renameSync(old, new)`: rename(2), replacing `new` (`os.replace`, which is MoveFileEx's
     replace on Windows, as libuv's rename is)."""
-    _os.replace(_node_path(old, "fs.renameSync"), _node_path(new, "fs.renameSync"))
+    _os.replace(
+        _node_path(old, "fs.renameSync", "oldPath"), _node_path(new, "fs.renameSync", "newPath")
+    )
     return _JS_UNDEFINED
+
+
+def _remove_all(path):
+    """`std::filesystem::remove_all(path)` as Node's `binding.rmSync` calls it (J94-4): the entry
+    as `lstat` sees it (a symlink is never followed: the link itself is removed); a directory's
+    entries first, depth first, in the order the directory gives them, then the directory; the
+    first failure stops the walk and is raised, so what was removed before it stays removed."""
+    st = _os.lstat(path)
+    if _stat.S_ISDIR(st.st_mode):
+        with _os.scandir(path) as entries:
+            for entry in entries:
+                _remove_all(_os.path.join(path, entry.name))
+        _os.rmdir(path)
+    else:
+        _os.unlink(path)
 
 
 def rm_sync(path, options=_JS_UNDEFINED, *_):
     """`fs.rmSync(path, {force: true})`: a file or symlink unlinked, a missing path ignored; a
     directory is refused (Node's ERR_FS_EISDIR, here CPython's IsADirectoryError, both an error with
-    a string `code`). `recursive` is outside the subset."""
+    a string `code`). J94-4: `{recursive: true, force: true}` is Node's `binding.rmSync` with
+    `recursive` (Node v26, src/node_file.cc): a missing path is nothing to do; else
+    `std::filesystem::remove_all` once (`maxRetries` 0), which `_remove_all` ports, a missing
+    entry met on the way (ENOENT) answering as done and any other failure raised as CPython's
+    OSError. Any other options are outside the subset."""
+    if (
+        isinstance(options, dict)
+        and len(options) == 2
+        and options.get("recursive") is True
+        and options.get("force") is True
+    ):
+        path = _node_path(path, "fs.rmSync")
+        try:
+            _remove_all(path)
+        except FileNotFoundError:
+            pass
+        return _JS_UNDEFINED
     if not (isinstance(options, dict) and set(options) == {"force"} and options["force"] is True):
-        raise TypeError("ts2py: fs.rmSync without exactly {force: true} is outside the subset")
+        raise TypeError(
+            "ts2py: fs.rmSync without exactly {force: true} or {recursive: true, force: true}"
+            " is outside the subset"
+        )
     path = _node_path(path, "fs.rmSync")
     try:
         st = _os.lstat(path)
@@ -824,7 +869,10 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
 
 def link_sync(existing, new, *_):
     """`fs.linkSync(existing, new)`: link(2), as `os.link` calls it."""
-    _os.link(_node_path(existing, "fs.linkSync"), _node_path(new, "fs.linkSync"))
+    _os.link(
+        _node_path(existing, "fs.linkSync", "existingPath"),
+        _node_path(new, "fs.linkSync", "newPath"),
+    )
     return _JS_UNDEFINED
 
 
@@ -855,6 +903,14 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
+def fsync_sync(fd, *_):
+    """`fs.fsyncSync(fd)` (J94-4): fsync(2) (`os.fsync`); a failure is CPython's OSError."""
+    if isinstance(fd, bool) or not isinstance(fd, int):
+        raise TypeError("ts2py: fs.fsyncSync of anything but a descriptor is outside the subset")
+    _os.fsync(fd)
+    return _JS_UNDEFINED
+
+
 def close_sync(fd, *_):
     """`fs.closeSync(fd)`: `os.close`."""
     if isinstance(fd, bool) or not isinstance(fd, int):
@@ -867,9 +923,22 @@ def write_sync(fd, data, *rest):
     """`fs.writeSync(fd, buffer)`: ONE write(2) of the whole buffer at the descriptor's position,
     answering the count written, as Node's single `writeBuffer` call does (neither loops). J93-4:
     `fs.writeSync(fd, string)` is Node's `writeString`, ONE write(2) of the string's UTF-8
-    (`_node_utf8`: a lone surrogate as U+FFFD's bytes), answering the count written."""
+    (`_node_utf8`: a lone surrogate as U+FFFD's bytes), answering the count written. J94-4:
+    `fs.writeSync(fd, buffer, offset, length)` is ONE write(2) of `buffer[offset:offset + length]`
+    at the descriptor's position, for integer `offset` and `length` inside the buffer (Node's
+    range checks pass); any other pair is outside the subset."""
     if not rest and isinstance(data, str):
         return _os.write(fd, _node_utf8(data))
+    if len(rest) == 2 and isinstance(data, (bytes, bytearray, memoryview)):
+        offset, length = rest
+        if (
+            type(offset) is int
+            and type(length) is int
+            and 0 <= offset <= len(data)
+            and 0 <= length <= len(data) - offset
+        ):
+            return _os.write(fd, memoryview(data)[offset : offset + length])
+        raise TypeError("ts2py: fs.writeSync with that offset or length is outside the subset")
     if rest or not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError("ts2py: fs.writeSync of anything but (fd, buffer) is outside the subset")
     return _os.write(fd, data)
@@ -1464,6 +1533,10 @@ def __getattr__(name):
         from .pyyaml import PyScalar as value
     elif name == "VALID_OUTCOMES":
         from .factfile import VALID_OUTCOMES as value
+    elif name == "FactParseError":
+        # J94-4: the compiled codec's refusal class, so `instanceof FactParseError` in a module
+        # compiled in another call is `isinstance` of the class the codec raises.
+        from .factfile import FactParseError as value
     elif name == "SKILL_LAYER":
         # J89-6: the skill layer's label, and the two recall-file sentences component.ts says.
         from ..memory.skills import SKILL_LAYER as value
@@ -1705,6 +1778,23 @@ def parse_frontmatter(front, *_):
     if codec is None:
         return _factfile("parse_frontmatter")(front)
     return codec.held_frontmatter(front)
+
+
+def parse_frontmatter_codec(front, *_):
+    """`parseFrontmatterCodec` (factfile.ts, J94-4): `_generated/factfile.py`'s `parse_frontmatter`
+    alone, with no PyYAML fallback (the skill file's reader: owner ruling 2026-11-30, Python as
+    Node), so a frontmatter the codec refuses raises its `FactParseError` as Node's does."""
+    return _factfile("parse_frontmatter")(front)
+
+
+def is_text_key(key, *_):
+    """`isTextKey` (factfile.ts, J94-4): `_generated/factfile.py`'s, compiled from it."""
+    return _factfile("is_text_key")(key)
+
+
+def well_formed(text, *_):
+    """`wellFormed` (factfile.ts, J94-4): `_generated/factfile.py`'s, compiled from it."""
+    return _factfile("well_formed")(text)
 
 
 def py_list(value, *_):

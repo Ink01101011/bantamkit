@@ -826,19 +826,6 @@
   ]
  },
  "dir/write-with-a-nul-in-the-name": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 4, value edges: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-4 generates `skillfile`. Was: a NUL in the target path: CPython raises ValueError (embedded null character), Node TypeError (ERR_INVALID_ARG_VALUE); neither writes",
-  "until": "J94-4",
-  "py": [
-   {
-    "r": {
-     "raised": "ValueError",
-     "msg": "mkdir: embedded null character in path"
-    },
-    "files": {
-     "skills": "<dir>"
-    }
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -904,57 +891,6 @@
   ]
  },
  "dir/undo-whose-backup-is-a-symlink": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 2, symlinks: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-4 generates `skillfile`. Was: a backup entry that is a symlink to a directory: both restore its contents, then the reference's `shutil.rmtree(ignore_errors=True)` refuses a symlink silently and LEAVES the backup link; the port's `rmSync` removes the link",
-  "until": "J94-4",
-  "py": [
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "real": "<dir>",
-     "real/x": "<dir>"
-    }
-   },
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "backups": "<dir>",
-     "backups/a-b": "<dir>",
-     "real": "<dir>",
-     "real/x": "<dir>"
-    }
-   },
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "backups": "<dir>",
-     "backups/a-b": "<dir>",
-     "backups/a-b/20261129T120000.000Z": "->../../real",
-     "real": "<dir>",
-     "real/x": "<dir>"
-    }
-   },
-   {
-    "r": {
-     "value": "restored a-b from its backup of 20261129T120000.000Z"
-    },
-    "files": {
-     "backups": "<dir>",
-     "backups/a-b": "<dir>",
-     "backups/a-b/20261129T120000.000Z": "->../../real",
-     "real": "<dir>",
-     "real/x": "<dir>",
-     "skills": "<dir>",
-     "skills/a-b": "<dir>",
-     "skills/a-b/x": "<dir>"
-    }
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -1102,20 +1038,6 @@
   ]
  },
  "dir/write-state-number-shapes": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 4, value edges: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-4 generates `skillfile`. Was: an integer at 2**53 in skills-state.json: the reference writes `9007199254740992`, the port `9007199254740992.0` (pyjson spells a JS number past 2**53 as a float)",
-  "until": "J94-4",
-  "py": [
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "home": "<dir>",
-     "home/.bantamkit": "<dir>",
-     "home/.bantamkit/skills-state.json": "ewogICJza2lsbHMiOiB7CiAgICAiYSI6IHsKICAgICAgImJpZyI6IDkwMDcxOTkyNTQ3NDA5OTIsCiAgICAgICJlIjogMWUrMjEsCiAgICAgICJmIjogMS41LAogICAgICAibmVnIjogMCwKICAgICAgInMiOiAi4LmE4LiX4Lii4oCoIiwKICAgICAgInoiOiAwCiAgICB9CiAgfSwKICAidmVyc2lvbiI6IDEKfQo="
-    }
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -2743,6 +2665,52 @@
   "pin": [
    null,
    "RAISE SkillFileError"
+  ]
+ },
+ "parse/j94-2a-cr-in-double-quotes": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "x\ry",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/j94-2b-metadata-line-the-codec-does-not-take": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/j94-2c-proto-metadata-key": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "d",
+    "metadata": {
+     "bantamkit-a": "z"
+    },
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/j94-2d-octal-text-metadata-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/j94-2e-invalid-date-metadata-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
   ]
  }
 }

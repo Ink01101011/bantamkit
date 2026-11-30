@@ -2681,6 +2681,8 @@ def _js_date_utc(value, part):
         return rest // 60_000 % 60
     if part == "Seconds":
         return rest // 1000 % 60
+    if part == "Milliseconds":
+        return rest % 1000  # J94-4: the millisecond of the second, 0-999 before 1970 too
     raise TypeError("ts2py: Date.prototype.getUTC" + str(part) + " is outside the subset")
 
 

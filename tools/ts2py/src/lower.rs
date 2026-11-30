@@ -716,6 +716,10 @@ pub struct Lowerer<'s> {
     generator_call_ok: bool,
     /// J87: frozen module constants bound to an object literal (read by member only).
     frozen_objects: HashSet<String>,
+    /// J94-4 (#316 G6): module `const`s bound to an object literal whose every property is a
+    /// plain key naming a module function (`{ write: writeSeam }`, a seam table): each key and
+    /// the function it names, so `o.key(...)` is `o["key"](...)`.
+    fn_objects: HashMap<String, HashMap<String, String>>,
     /// J87: `const` bindings (never reassigned), which a guard may narrow.
     consts: HashSet<Key>,
     /// J87: narrowed facts in force, innermost last: (binding, what it is here).
@@ -928,6 +932,7 @@ impl<'s> Lowerer<'s> {
             rets: Vec::new(),
             sigs: HashMap::new(),
             module_consts: HashSet::new(),
+            fn_objects: HashMap::new(),
             entries_aliases: HashSet::new(),
             module_lets: HashSet::new(),
             global_writes: Vec::new(),
@@ -1552,6 +1557,11 @@ impl<'s> Lowerer<'s> {
                                         {
                                             self.frozen.insert(id.name.to_string());
                                             self.frozen_objects.insert(id.name.to_string());
+                                        }
+                                        if let Some(Expression::ObjectExpression(o)) = init
+                                            && let Some(table) = fn_table(o)
+                                        {
+                                            self.fn_objects.insert(id.name.to_string(), table);
                                         }
                                         self.declare_annotation(
                                             id.name.as_str(),
@@ -6311,7 +6321,13 @@ impl<'s> Lowerer<'s> {
                 if let Some(part) = method.strip_prefix("getUTC")
                     && matches!(
                         part,
-                        "FullYear" | "Month" | "Date" | "Hours" | "Minutes" | "Seconds"
+                        "FullYear"
+                            | "Month"
+                            | "Date"
+                            | "Hours"
+                            | "Minutes"
+                            | "Seconds"
+                            | "Milliseconds"
                     )
                     && c.arguments.is_empty()
                     && let Expression::NewExpression(n) = strip(&m.object)
@@ -6343,6 +6359,32 @@ impl<'s> Lowerer<'s> {
                         Ret::Str,
                         format!("hash_hex({}, {})", py_str(alg), value.code),
                     );
+                }
+                // J94-4 (#316 G6): `o.f(...)` for `o` a module `const` bound to an object literal
+                // of module functions (`fn_objects`, a seam table) and `f` one of its keys that
+                // names a function declaration: `o["f"](...)`, the function the key holds when
+                // the call runs (a test may have replaced it). JS also passes `o` as `this`, which
+                // no compiled function declaration reads.
+                if let Expression::Identifier(object) = strip(&m.object)
+                    && !self.is_scoped(object.name.as_str())
+                    && let Some(func) = self
+                        .fn_objects
+                        .get(object.name.as_str())
+                        .and_then(|table| table.get(method))
+                    && self.sigs.contains_key(func.as_str())
+                    && !self.generator_fns.contains(func.as_str())
+                    && !self.is_scoped(func.as_str())
+                {
+                    let receiver = self.expr(&m.object);
+                    let Some(args) = self.args(&c.arguments, None, false) else {
+                        return Py::atom("None");
+                    };
+                    return Py::atom(format!(
+                        "{}[{}]({})",
+                        receiver.at(ATOM),
+                        py_str(method),
+                        args.join(", ")
+                    ));
                 }
                 if let Expression::Identifier(object) = strip(&m.object)
                     && !self.is_local(object.name.as_str())
@@ -9794,6 +9836,33 @@ fn has_word(line: &str, word: &str) -> bool {
         !line[..at].chars().next_back().is_some_and(ident)
             && !line[at + word.len()..].chars().next().is_some_and(ident)
     })
+}
+
+/// J94-4 (#316 G6): an object literal whose every property is `key: name` (or the shorthand
+/// `name`) for an identifier key other than `__proto__` and an identifier value: each key and the
+/// name it holds. `None` for anything else (a spread, a computed or quoted key, a method, any
+/// other value), so only a plain table of functions is a `fn_objects` entry.
+fn fn_table(o: &ObjectExpression<'_>) -> Option<HashMap<String, String>> {
+    let mut table = HashMap::new();
+    for p in &o.properties {
+        let ObjectPropertyKind::ObjectProperty(p) = p else {
+            return None;
+        };
+        if p.computed || p.method || p.kind != PropertyKind::Init {
+            return None;
+        }
+        let PropertyKey::StaticIdentifier(key) = &p.key else {
+            return None;
+        };
+        if key.name == "__proto__" {
+            return None;
+        }
+        let Expression::Identifier(value) = &p.value else {
+            return None;
+        };
+        table.insert(key.name.to_string(), value.name.to_string());
+    }
+    if table.is_empty() { None } else { Some(table) }
 }
 
 #[cfg(test)]

@@ -556,11 +556,14 @@ def _os_char(c):
     return c
 
 
-def _node_path(path, what):
+def _node_path(path, what, arg="path"):
     if not isinstance(path, str):
         raise TypeError(f"ts2py: {what} of anything but a string path is outside the subset")
     if "\0" in path:
-        error = _JsTypeError("The argument 'path' must be a string without null bytes")
+        error = _JsTypeError(
+            f"The argument '{arg}' must be a string, Uint8Array, or URL without null bytes."
+            " Received " + _js_received(path)
+        )
         error.code = "ERR_INVALID_ARG_VALUE"
         raise error
     return _os_text(path)
@@ -675,6 +678,9 @@ def readdir_sync(path, *rest):
 
 
 def mkdir_sync(path, options=_JS_UNDEFINED, *_):
+    if options is _JS_UNDEFINED:
+        _os.mkdir(_node_path(path, "fs.mkdirSync"), 0o777)
+        return _JS_UNDEFINED
     recursive = isinstance(options, dict) and set(options) == {"recursive"}
     if not (recursive and options["recursive"] is True):
         raise TypeError("ts2py: fs.mkdirSync without {recursive: true} is outside the subset")
@@ -683,13 +689,41 @@ def mkdir_sync(path, options=_JS_UNDEFINED, *_):
 
 
 def rename_sync(old, new, *_):
-    _os.replace(_node_path(old, "fs.renameSync"), _node_path(new, "fs.renameSync"))
+    _os.replace(
+        _node_path(old, "fs.renameSync", "oldPath"), _node_path(new, "fs.renameSync", "newPath")
+    )
     return _JS_UNDEFINED
 
 
+def _remove_all(path):
+    st = _os.lstat(path)
+    if _stat.S_ISDIR(st.st_mode):
+        with _os.scandir(path) as entries:
+            for entry in entries:
+                _remove_all(_os.path.join(path, entry.name))
+        _os.rmdir(path)
+    else:
+        _os.unlink(path)
+
+
 def rm_sync(path, options=_JS_UNDEFINED, *_):
+    if (
+        isinstance(options, dict)
+        and len(options) == 2
+        and options.get("recursive") is True
+        and options.get("force") is True
+    ):
+        path = _node_path(path, "fs.rmSync")
+        try:
+            _remove_all(path)
+        except FileNotFoundError:
+            pass
+        return _JS_UNDEFINED
     if not (isinstance(options, dict) and set(options) == {"force"} and options["force"] is True):
-        raise TypeError("ts2py: fs.rmSync without exactly {force: true} is outside the subset")
+        raise TypeError(
+            "ts2py: fs.rmSync without exactly {force: true} or {recursive: true, force: true}"
+            " is outside the subset"
+        )
     path = _node_path(path, "fs.rmSync")
     try:
         st = _os.lstat(path)
@@ -705,7 +739,10 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
 
 
 def link_sync(existing, new, *_):
-    _os.link(_node_path(existing, "fs.linkSync"), _node_path(new, "fs.linkSync"))
+    _os.link(
+        _node_path(existing, "fs.linkSync", "existingPath"),
+        _node_path(new, "fs.linkSync", "newPath"),
+    )
     return _JS_UNDEFINED
 
 
@@ -732,6 +769,13 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
+def fsync_sync(fd, *_):
+    if isinstance(fd, bool) or not isinstance(fd, int):
+        raise TypeError("ts2py: fs.fsyncSync of anything but a descriptor is outside the subset")
+    _os.fsync(fd)
+    return _JS_UNDEFINED
+
+
 def close_sync(fd, *_):
     if isinstance(fd, bool) or not isinstance(fd, int):
         raise TypeError("ts2py: fs.closeSync of anything but a descriptor is outside the subset")
@@ -742,6 +786,16 @@ def close_sync(fd, *_):
 def write_sync(fd, data, *rest):
     if not rest and isinstance(data, str):
         return _os.write(fd, _node_utf8(data))
+    if len(rest) == 2 and isinstance(data, (bytes, bytearray, memoryview)):
+        offset, length = rest
+        if (
+            type(offset) is int
+            and type(length) is int
+            and 0 <= offset <= len(data)
+            and 0 <= length <= len(data) - offset
+        ):
+            return _os.write(fd, memoryview(data)[offset : offset + length])
+        raise TypeError("ts2py: fs.writeSync with that offset or length is outside the subset")
     if rest or not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError("ts2py: fs.writeSync of anything but (fd, buffer) is outside the subset")
     return _os.write(fd, data)
@@ -1228,6 +1282,8 @@ def __getattr__(name):
         from .pyyaml import PyScalar as value
     elif name == "VALID_OUTCOMES":
         from .factfile import VALID_OUTCOMES as value
+    elif name == "FactParseError":
+        from .factfile import FactParseError as value
     elif name == "SKILL_LAYER":
         from ..memory.skills import SKILL_LAYER as value
     elif name in ("QUERY_IGNORED", "RECALL_NEEDS_QUERY_OR_FILE"):
@@ -1410,6 +1466,18 @@ def parse_frontmatter(front, *_):
     if codec is None:
         return _factfile("parse_frontmatter")(front)
     return codec.held_frontmatter(front)
+
+
+def parse_frontmatter_codec(front, *_):
+    return _factfile("parse_frontmatter")(front)
+
+
+def is_text_key(key, *_):
+    return _factfile("is_text_key")(key)
+
+
+def well_formed(text, *_):
+    return _factfile("well_formed")(text)
 
 
 def py_list(value, *_):
