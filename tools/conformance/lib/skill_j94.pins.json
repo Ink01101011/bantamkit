@@ -1732,51 +1732,6 @@
   ]
  },
  "own-roots/cwd-with-dot-dot": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-9 generates `skillreport`. Was: a cwd spelled `<p>/x/..` (x missing): the reference does not find `<p>/.bantamkit/skills` (os.path.isdir through a missing `x`), the port normalises the path first and lists it",
-  "until": "J94-9",
-  "py": [
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "home": "<dir>",
-     "home/.bantamkit": "<dir>",
-     "home/.bantamkit/skills": "<dir>"
-    }
-   },
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "home": "<dir>",
-     "home/.bantamkit": "<dir>",
-     "home/.bantamkit/skills": "<dir>",
-     "proj": "<dir>",
-     "proj/.bantamkit": "<dir>",
-     "proj/.bantamkit/skills": "<dir>"
-    }
-   },
-   {
-    "r": {
-     "value": [
-      [
-       "bantamkit-user",
-       "<dir>/home/.bantamkit/skills"
-      ]
-     ]
-    },
-    "files": {
-     "home": "<dir>",
-     "home/.bantamkit": "<dir>",
-     "home/.bantamkit/skills": "<dir>",
-     "proj": "<dir>",
-     "proj/.bantamkit": "<dir>",
-     "proj/.bantamkit/skills": "<dir>"
-    }
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -2617,6 +2572,36 @@
    null,
    null,
    "e-f"
+  ]
+ },
+ "paths/state-path-of-a-home-with-dot-dot": {
+  "pin": [
+   "/h/.bantamkit/skill-audit.json"
+  ]
+ },
+ "paths/state-path-of-a-home-with-a-leading-double-slash": {
+  "pin": [
+   "/x/.bantamkit/skill-audit.json"
+  ]
+ },
+ "paths/handoff-path-of-a-home-with-dot-dot": {
+  "pin": [
+   "/h/.bantamkit/skill-handoff/c1/SKILL.md"
+  ]
+ },
+ "paths/handoff-path-of-a-home-with-a-leading-double-slash": {
+  "pin": [
+   "/x/.bantamkit/skill-handoff/c1/SKILL.md"
+  ]
+ },
+ "paths/daily-home-through-a-link-and-dot-dot": {
+  "pin": [
+   null,
+   null,
+   null,
+   [
+    "skill-audit.json"
+   ]
   ]
  }
 }

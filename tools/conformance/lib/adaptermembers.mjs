@@ -30,6 +30,8 @@ const CLASSES = [
   // (`src/memory/skills.ts`'s `SkillStore` was a row until J94-6, #316 G6, compiled memory/skills.ts.)
   { file: 'src/storage/coldfs.ts', type: null, cls: '_ColdFs' },
   { file: 'src/storage/retentionfs.ts', type: null, cls: '_RetentionFs' },
+  // J94-9 (#316 G6): the skill audit's test seam (`skillreportDeps`).
+  { file: 'src/skillreportdeps.ts', type: null, cls: '_SkillreportDeps' },
   // J94-8 (#316 G6): the touch log the miner reads (touch/log.ts is G7, not compiled).
   { file: 'src/touch/log.ts', type: 'TouchLog', cls: 'TouchLog' },
 ];

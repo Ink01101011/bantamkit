@@ -202,6 +202,7 @@ __all__ = [
     "rm_sync",
     "rmdir_sync",
     "retentionFs",
+    "skillreportDeps",
     "spawn_retention_child",
     "touch_reducer",
     "native_memory_dir",
@@ -3273,6 +3274,26 @@ class _ColdFs(_JsObject):
 
 
 coldFs = _ColdFs()
+
+
+class _SkillreportDeps(_JsObject):
+    """`skillreportDeps` (runtime-ts/src/skillreportdeps.ts): the host adapter the skill audit
+    gathers through, one object a Node test swaps `selectAdapter` on. Here it is the shim's
+    `bantamkit.skillreport._select_seam`: the generated `selectAdapter`, or the shim's
+    `select_adapter` when a test patched that name (`test_run_live_never_raises`), looked up
+    when called (J94-9)."""
+
+    _js_name = "Object"
+    _js_own = frozenset({"selectAdapter"})
+    _js_own_methods = frozenset({"selectAdapter"})
+
+    def selectAdapter(self, home, *_):
+        from bantamkit import skillreport as _skillreport
+
+        return _skillreport._select_seam(home)
+
+
+skillreportDeps = _SkillreportDeps()
 
 
 def cold_error_text(error, *_):

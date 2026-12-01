@@ -35,14 +35,15 @@
  * that keeps a leading U+FEFF, as Python's strict `decode("utf-8")` does; `str.partition(':')`
  * is the FIRST colon; `strip(" \t")` strips spaces and tabs only.
  */
-import fs from 'node:fs';
-import path from 'node:path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 import { cmpCodepoint } from './pysem.js';
 import { auditRoots, KIND_NEVER_INVOKED, scanRoots } from './skillaudit.js';
 import type { FindingDict, LabelledRoot, OmissionDict, ScannedSkill } from './skillaudit.js';
 import { parseSkill } from './skillfile.js';
-import { Gathered, HOST_NONE, USAGE_DAYS, selectAdapter } from './skillhost.js';
+import { Gathered, HOST_NONE, USAGE_DAYS } from './skillhost.js';
+import { skillreportDeps } from './skillreportdeps.js';
 import type { UsageSummary } from './skillhost.js';
 import { dumpIndex } from './storage/hotindex.js';
 import { exclusive } from './storage/lock.js';
@@ -58,6 +59,9 @@ export const OWN_PROJECT = 'bantamkit-project';
 export const OWN_USER = 'bantamkit-user';
 export const GENERATED_KEY = 'bantamkit-generated-by';
 const HOST_LOCAL = ['project', 'user'];
+/** Keys read through a binding: `unreadable` and `count` are method names ts2py will not read as a value. */
+const UNREADABLE = 'unreadable';
+const COUNT = 'count';
 
 /** The `skill_audit` MCP prompt (#205 Task 6), a PERSON's command; both servers serve these bytes. */
 export const SKILL_AUDIT_NAME = 'skill_audit';
@@ -70,8 +74,7 @@ export const SKILL_AUDIT_PROMPT_TAIL =
   'Show me this report as it stands. Do not edit settings.json yourself; if a change is ' +
   'proposed above, ask me before applying it.';
 
-/** The injection point a unit test overrides, as `retentionFs` is overridden. */
-export const skillreportDeps = { selectAdapter };
+export { skillreportDeps };
 
 export interface Proposal {
   plugin: string;
@@ -167,7 +170,7 @@ export function propose(
   for (const pid of [...plugins.keys()].sort(cmpCodepoint)) {
     const ids = [...plugins.get(pid)!].sort(cmpCodepoint);
     if (ids.some((i) => (usage.get(i) ?? 0) > 0)) continue;
-    if (!Object.prototype.hasOwnProperty.call(sources, pid)) continue;
+    if (!Object.hasOwn(sources, pid)) continue;
     const file = sources[pid]!;
     const [line, before, after] = locate(file, pid);
     out.push({ plugin: pid, file, line, before, after, skills: ids });
@@ -234,6 +237,15 @@ function stamped(file: string): boolean {
   }
 }
 
+/** Whether a host root holds `directory` as a symlink whose real path is `real`. */
+function linkedFrom(host: readonly string[], directory: string, real: string | null): boolean {
+  for (const r of host) {
+    const p = path.join(r, directory);
+    if (isLink(p) && real !== null && realOr(p) === real) return true;
+  }
+  return false;
+}
+
 /** `[generated ids, layer ids, layer bytes]` over the counted skills outside a plugin. */
 function ownership(found: readonly ScannedSkill[], roots: [string, string][]): [string[], string[], number] {
   const where = new Map(roots);
@@ -248,11 +260,7 @@ function ownership(found: readonly ScannedSkill[], roots: [string, string][]): [
     const file = path.join(where.get(label)!, s.relpath.slice(slash + 1));
     if (stamped(file)) generated.add(s.id);
     if (label !== OWN_PROJECT && label !== OWN_USER) continue;
-    const real = realOr(path.dirname(file));
-    const linked = host.some((r) => {
-      const p = path.join(r, s.directory);
-      return isLink(p) && real !== null && realOr(p) === real;
-    });
+    const linked = linkedFrom(host, s.directory, realOr(path.dirname(file)));
     if (!linked) {
       layer.add(s.id);
       layerBytes += s.bytes;
@@ -365,7 +373,7 @@ export function renderReport(record: SkillRecord): string {
   } else {
     lines.push(
       `usage: ${plural(usage.calls, 'skill call')} over ${usage.span_days} days in ` +
-        `${plural(usage.transcripts, 'transcript')} (${usage.unreadable} unreadable, ` +
+        `${plural(usage.transcripts, 'transcript')} (${usage[UNREADABLE]} unreadable, ` +
         `${usage.skipped_lines} lines skipped)`,
     );
   }
@@ -382,7 +390,7 @@ export function renderReport(record: SkillRecord): string {
     lines.push(`in bantamkit's [skill] layer only, so not in the catalogue bytes and never called never-invoked: ${layer.length} — ${layer.join(', ')}`);
   }
   if (record.omissions.length > 0) {
-    lines.push('omissions: ' + record.omissions.map((o) => `${o.subject} ${o.count} (${o.size} bytes)`).join('; '));
+    lines.push('omissions: ' + record.omissions.map((o) => `${o.subject} ${o[COUNT]} (${o.size} bytes)`).join('; '));
   }
   lines.push(...diffLines(record));
   return lines.join('\n');
@@ -396,7 +404,8 @@ export function statePath(home: string): string {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** Python's `_is_int`: a whole number a JS number holds exactly; `true` is not one. */
-const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+const isInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= -Number.MAX_SAFE_INTEGER && v <= Number.MAX_SAFE_INTEGER;
 
 /**
  * The stored record, or null: missing, unreadable, not JSON, `version !== 1`, or a shape the

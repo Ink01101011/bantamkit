@@ -899,6 +899,9 @@ had (a throw in the sweep half skipped the audit, as `null` does). `retention-ch
 The Python shim's `child_main` is the same two halves, the second synchronous (`skillreport.daily`,
 `skillmine.daily`, `except OSError` as the reference had). No `async` / `await` / `import()` is
 lowered.
+Since J94-9 (#316 G6) the shim's second half calls the generated `skillreport.daily`
+(`bantamkit/_generated/skillreport.py`, through the `bantamkit.skillreport` shim's name, which a
+test replaces) with the two argv strings, as `retentionmain.ts` calls `skillreport.ts`'s; `skillmine.daily` stays the shim's (its drafter half is awaited on Node).
 
 TS refactors (Node's answers unchanged; `npm test` and every Node side of the suites unchanged):
 - coldindex.ts: `ColdIndex.add` renamed `addDocs` (J89-4a's clash rule: an exported compiled class's
@@ -2193,3 +2196,56 @@ Moved: `_generated/skillinstallcore.py`, `skillminecore.py`, `skillpromote.py` (
 `_generated/skillfile.py` (the `undoDir` export), `_generated/_ts2py_runtime.py` (`_js_delete`)
 and `_generated/_ts2py_adapters.py` (the rows above, the widened rows and the corrected
 `rmSync`). Every other generated module recompiles byte for byte.
+
+## J94-9 (#316 G6: `skillreport.ts` and `skillproposecore.ts`, the G1-G6 call)
+
+The skill audit's report (`skillreport.ts`) and the synchronous half of `skill_propose` are
+compiled in the G1-G6 call (they import `skillaudit`, `skillhost`, `skillfile`, the installer,
+miner and promotion cores). `skillpropose.ts` was split statement for statement as J94-7 / J94-8
+split theirs (Node's answers unchanged: `npm test`, the ten `skill*` suites):
+`skillproposecore.ts` (new) holds every name but the four that await a drafter, `render`,
+`approveProposal`, `approveTune` and `approveSplit`; `skillpropose.ts` re-exports the core
+(`export *`) and keeps those four, NOT compiled. The Python shim keeps the same four
+hand-written (Python's drafter is synchronous), with the readers only they use (`_int`, `_num`,
+`_strs`, `_arg`, `_records`, `_pending`, `_skills`, `_waiting`, `_tuning`, `_tune_kinds`,
+`_state`); every other private step it calls is the generated one.
+
+No emitter or runtime rule. TS rewrites (Node unchanged): namespace imports of `node:fs` and
+`node:path` (skillreport's were default imports), `Object.hasOwn` for
+`Object.prototype.hasOwnProperty.call`, `Number.isSafeInteger(v)` spelled `Number.isInteger(v)`
+within `+-MAX_SAFE_INTEGER`, keys read through a binding (`unreadable`, `count`, `with`, `names`,
+`events`, `at`), two closures hoisted out of loops (`linkedFrom`, `retireHalf`), a `forEach`
+with a destructured parameter written as an index loop, three catch bindings renamed `err` (they
+shadowed a local `e`), and the core's imports from the compiled cores (`skilldraftcore`,
+`skillinstallcore`, `skillminecore`, `oserror`).
+
+### Adapters (J94-9)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `skillreportDeps` (`skillreportdeps.ts`, new module: moved out of skillreport.ts unchanged, `methods = ["selectAdapter"]`) | the shim's `bantamkit.skillreport._select_seam(home)`: the generated skillhost `selectAdapter`, or, when a test replaced the shim's `select_adapter`, that function, any exception it raises thrown as a JS `Error` | Node: a test seam (one object a test swaps a method on), as `retentionFs`; Node's `catch {}` takes any throw, the hand-written module caught `Exception` | `--suite skill-host` (`record`, `status`, `daily`); `test_run_live_never_raises`; the adapter member audit (`_SkillreportDeps`) |
+
+**J94-2 item 15, flipped.** `own-roots/cwd-with-dot-dot`, probed on both runtimes with the same
+raw `<p>/proj/x/..` cwd (x missing) directly before the flip: Node lists
+`<p>/proj/.bantamkit/skills` (`path.join` collapses the `..` first), the hand-written Python did
+not (`os.path.isdir` through the missing `x`), so a real divergence; the generated Python now
+answers Node's, the owner's ruling (2026-11-29, paths: Python as Node). The harness handed the
+Node side a joined cwd (`at`) and the Python side the raw one; it now hands both the raw
+spelling (`raw`). The pin is `{nd}`; no pin with an `until` remains.
+
+**Moved toward Node (not ruled; the J94-9 report lists it).** The audit record's path
+(`state_path`, so `daily`, `read_state`, `status_line`, `session_line`) and the hand-off file's
+(`handoff_path`) are `path.join`'s: a home spelled with `..` or a leading `//` is collapsed where
+`pathlib` kept it, so a daily run under a home spelled `<link>/../h` writes under the lexical `h`
+(J94-7's drafts-log and J94-8's proposals-file move). Pinned equal in `--suite skill-host`
+(`paths/*`, five specs, each red with the hand-written modules back). Moved on the Python API
+only (shapes Node's types exclude, not pinned): `surface_key` of a finding whose `kind` or
+`detail` is a whole float prints it as JS does (`1`, not `1.0`); a record read from the file is
+unaffected (`JSON.parse` and the hand-written `_js_float` both read `1.0` as `1`).
+
+**Retention.** `storage/retention.py`'s `child_main` calls the generated `skillreport.daily`
+through the shim's name (see "The child's async half stays in Node" above).
+
+Moved: `_generated/skillreport.py`, `_generated/skillproposecore.py` (new) and
+`_generated/_ts2py_adapters.py` (the row above). Every other generated module recompiles byte
+for byte.

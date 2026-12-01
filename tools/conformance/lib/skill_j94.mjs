@@ -431,6 +431,17 @@ const CH = (path, mode) => ({ fn: 'chmod', path, mode });
     W('home/.bantamkit/skill-proposals.json', JSON.stringify(MINED)),
     { fn: 'status_line', home: 'home' },
   ]);
+  // J94-9 (#316 G6, skillreport and skillproposecore generated; NOT ruled, the J94-9 report lists
+  // it): the audit record's and the hand-off file's paths are `path.join`'s, `..` and a leading
+  // `//` collapsed, where the hand-written `pathlib` kept them; so a daily run under a home spelled
+  // `<link>/../h` writes under the lexical `h`. The same move as J94-7's drafts log and J94-8's
+  // proposals file.
+  const M9 = (name, calls) => add('skill-host', { name: `paths/${name}`, calls, agree: true });
+  M9('state-path-of-a-home-with-dot-dot', [{ fn: 'sr_state_path', home: '/x/../h' }]);
+  M9('state-path-of-a-home-with-a-leading-double-slash', [{ fn: 'sr_state_path', home: '//x//' }]);
+  M9('handoff-path-of-a-home-with-dot-dot', [{ fn: 'handoff_path', home: '/x/../h', cid: 'c1' }]);
+  M9('handoff-path-of-a-home-with-a-leading-double-slash', [{ fn: 'handoff_path', home: '//x//', cid: 'c1' }]);
+  M9('daily-home-through-a-link-and-dot-dot', [MK('deep/d'), MK('h/.bantamkit'), L('deep/d', 'lnk'), { fn: 'sr_daily', home: 'lnk/../h' }]);
   C('skill-host', 'known-skills-of-a-case-variant-root', [W('real/a-b/SKILL.md', skill('a-b')), { fn: 'known_skills', roots: ['REAL'] }]);
   // J94-5 (#316 G6, owner ruling 2026-11-29 item 25, paths: Python as Node): `gather` compares the
   // project root with the user root by `realpathSync.native`, which spells a folded name as the
@@ -550,8 +561,8 @@ const ERRNO = { 1: 'EPERM', 2: 'ENOENT', 13: 'EACCES', 17: 'EEXIST', 20: 'ENOTDI
 async function nodeSide(ctx) {
   const dist = pathToFileURL(join(ctx.runtimeTs, 'dist', '/'));
   const m = async (p) => import(new URL(p, dist));
-  const [sf, sa, sh, si, sm, sp, sr, msk, pyyaml] = await Promise.all(
-    ['skillfile.js', 'skillaudit.js', 'skillhost.js', 'skillinstall.js', 'skillmine.js', 'skillpromote.js', 'skillreport.js', 'memory/skills.js', 'memory/pyyaml.js'].map(m),
+  const [sf, sa, sh, si, sm, sp, sr, msk, pyyaml, spp] = await Promise.all(
+    ['skillfile.js', 'skillaudit.js', 'skillhost.js', 'skillinstall.js', 'skillmine.js', 'skillpromote.js', 'skillreport.js', 'memory/skills.js', 'memory/pyyaml.js', 'skillpropose.js'].map(m),
   );
   const plain = (v) => {
     if (v === null || typeof v === 'string' || typeof v === 'boolean') return v;
@@ -624,7 +635,9 @@ async function nodeSide(ctx) {
       case 'gather':
         return new sh.ClaudeCodeAdapter().gather(at(c.home), at(c.cwd ?? null), Date.parse(NOW)).asDict();
       case 'own_roots':
-        return sr.ownRoots(at(c.home), at(c.cwd ?? null));
+        // J94-9: the cwd as spelled (`raw`), `..` and all, as the reference's `at` hands it over;
+        // `path.join` here would collapse `proj/x/..` before the port could (item 15).
+        return sr.ownRoots(at(c.home), raw(c.cwd ?? null));
       case 'tree_hash':
         return sp.treeHash(at(c.root));
       case 'link_path':
@@ -635,6 +648,14 @@ async function nodeSide(ctx) {
         return sm.statusLine(at(c.home), false);
       case 'proposals_path':
         return sm.proposalsPath(c.home);
+      case 'sr_state_path':
+        return sr.statePath(c.home);
+      case 'handoff_path':
+        return spp.handoffPath(c.home, c.cid);
+      case 'sr_daily':
+        // The audit record's names under the LEXICAL `h` (Node's path.join), not the link's.
+        sr.daily(raw(c.home), null, '2026-11-29T12:00:00Z');
+        return readdirSync(join(root, 'h', '.bantamkit')).filter((n) => n.startsWith('skill-audit')).sort();
       case 'write_proposals':
         return sm.writeProposals(raw(c.home), { clusters: [], version: 1 });
       case 'remove_dir':

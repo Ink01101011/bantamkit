@@ -646,7 +646,9 @@ def test_the_map_over_this_repositorys_python_package_finds_its_own_modules():
     # Since J89-5c `memory/dream.py` is the shim over `_generated/dream.py`: it imports the codec's
     # converters and the store, and the generated modules they reach rank with them.
     assert "memory/factcodec.py" in listed[:3], listed[:6]
-    assert "memory/store.py" in listed[:6], listed[:6]
+    # Since J94-9 `_generated/skillproposecore.py` (it imports the store's neighbours) ranks
+    # fourth, so the shim `memory/store.py` is seventh: still near the top, one place lower.
+    assert "memory/store.py" in listed[:7], listed[:8]
     assert "memory/dream.py" not in listed
     assert result.listing_bytes <= DEFAULT_BUDGET
     assert result.damping > 0.0 and result.iterations == ITERATIONS

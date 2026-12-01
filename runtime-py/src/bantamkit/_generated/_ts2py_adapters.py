@@ -186,6 +186,7 @@ __all__ = [
     "rm_sync",
     "rmdir_sync",
     "retentionFs",
+    "skillreportDeps",
     "spawn_retention_child",
     "touch_reducer",
     "native_memory_dir",
@@ -2676,6 +2677,21 @@ class _ColdFs(_JsObject):
 
 
 coldFs = _ColdFs()
+
+
+class _SkillreportDeps(_JsObject):
+
+    _js_name = "Object"
+    _js_own = frozenset({"selectAdapter"})
+    _js_own_methods = frozenset({"selectAdapter"})
+
+    def selectAdapter(self, home, *_):
+        from bantamkit import skillreport as _skillreport
+
+        return _skillreport._select_seam(home)
+
+
+skillreportDeps = _SkillreportDeps()
 
 
 def cold_error_text(error, *_):

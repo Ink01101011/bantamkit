@@ -127,7 +127,8 @@ const CODEC_SOURCES = ['runtime-ts/src/memory/pyyaml.ts', 'runtime-ts/src/memory
  * catalogue audit (`skillhost.ts`, `skillaudit.ts`) and (J94-6) the `[skill]` recall layer
  * (`memory/skills.ts`), (J94-7) the synchronous half of the skill drafter (`skilldraftcore.ts`) and
  * (J94-8) the installer, the miner and promotion (`skillinstallcore.ts`, `skillminecore.ts`,
- * `skillpromote.ts`).
+ * `skillpromote.ts`) and (J94-9) the skill audit's report and the synchronous half of `skill_propose`
+ * (`skillreport.ts`, `skillproposecore.ts`).
  * One ts2py call into the same package,
  * because the token ledger imports pricing and the event log and the usage ledger import the log
  * segment, and an import between compiled modules resolves only inside one call.
@@ -170,6 +171,9 @@ const G1_SOURCES = [
   'runtime-ts/src/skillinstallcore.ts',
   'runtime-ts/src/skillminecore.ts',
   'runtime-ts/src/skillpromote.ts',
+  // #316 G6 (J94-9): the skill audit's record, report, daily run and lines.
+  'runtime-ts/src/skillreport.ts',
+  'runtime-ts/src/skillproposecore.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

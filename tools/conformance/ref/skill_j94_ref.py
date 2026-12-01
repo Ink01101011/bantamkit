@@ -35,6 +35,7 @@ from bantamkit import skillhost as sh
 from bantamkit import skillinstall as si
 from bantamkit import skillmine as sm
 from bantamkit import skillpromote as sp
+from bantamkit import skillpropose as spp
 from bantamkit import skillreport as sr
 from bantamkit.memory import skills as msk
 
@@ -200,6 +201,13 @@ def call(root: Path, c: dict):
         return sm.status_line(at(c["home"]), False)
     if fn == "proposals_path":
         return str(sm.proposals_path(c["home"]))
+    if fn == "sr_state_path":
+        return str(sr.state_path(c["home"]))
+    if fn == "handoff_path":
+        return str(spp.handoff_path(c["home"], c["cid"]))
+    if fn == "sr_daily":
+        sr.daily(str(root / c["home"]), None, "2026-11-29T12:00:00Z")
+        return sorted(n for n in os.listdir(root / "h" / ".bantamkit") if n.startswith("skill-audit"))
     if fn == "write_proposals":
         return str(sm.write_proposals(str(root / c["home"]), {"clusters": [], "version": 1}))
     if fn == "remove_dir":

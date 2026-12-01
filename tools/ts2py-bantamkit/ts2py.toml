@@ -1066,6 +1066,14 @@ methods = ["writeArchive"]
 why = "Python is the reference: retentionfs.ts is the archive's one write (moved out of retention.ts unchanged, J90-3), the reference's `_write_archive` and `_fsync_dir`: the gzip made before the temp is opened (J90-3F, as Node's), temp, write, `os.fsync`, `os.replace`, the directory fsynced on POSIX, the temp removed on a failure; the gzip is `gzip_sync`'s (the `gzipSync` row: RULED bytes, the same data). `syncs` counts the syncs. A test swaps `writeArchive`. `--suite storage-retention` compares the trees and reports."
 
 [[adapter]]
+module = "runtime-ts/src/skillreportdeps.ts"
+name = "skillreportDeps"
+py_name = "skillreportDeps"
+kind = "imported-class"
+methods = ["selectAdapter"]
+why = "J94-9: skillreportdeps.ts is the skill audit's test seam (moved out of skillreport.ts unchanged): one object a Node test swaps `selectAdapter` on. The adapter's `selectAdapter(home)` is the Python shim's `bantamkit.skillreport._select_seam`: the generated skillhost `selectAdapter`, or, when a test replaced the shim's `select_adapter` (`test_run_live_never_raises`), that function with any exception it raises thrown as a JS `Error` (Node's `catch {}` takes anything; the hand-written module caught `Exception`), looked up when called. Its method dispatches only in skillreport.ts (`ImportedClass`). `--suite skill-host` compares `record`, `status` and `daily`."
+
+[[adapter]]
 module = "runtime-ts/src/storage/retentionspawn.ts"
 name = "spawnRetentionChild"
 py_name = "spawn_retention_child"
