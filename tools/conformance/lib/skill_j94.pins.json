@@ -1915,16 +1915,6 @@
   ]
  },
  "link-path/dot-dot-segment": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a source with a `..` segment: pathlib keeps it in the link path, the port's `path.join` collapses it (both name the same directory on POSIX)",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "value": "/h/x/../.claude/skills/a-b"
-    },
-    "files": {}
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -1935,17 +1925,6 @@
   ]
  },
  "link-path/windows-drive-text": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a Windows path text on POSIX (one component): `Path.parents[2]` raises IndexError, the port answers `.claude/skills/<the whole text>`",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "raised": "IndexError",
-     "msg": "2"
-    },
-    "files": {}
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -1956,17 +1935,6 @@
   ]
  },
  "link-path/windows-unc-text": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a UNC path text on POSIX (one component): IndexError on the reference, a relative `.claude/skills/<text>` on the port",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "raised": "IndexError",
-     "msg": "2"
-    },
-    "files": {}
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -1977,17 +1945,6 @@
   ]
  },
  "link-path/relative-two-parts": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a source with fewer than three parents: IndexError on the reference, `.claude/skills/<name>` on the port",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "raised": "IndexError",
-     "msg": "2"
-    },
-    "files": {}
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -1998,17 +1955,6 @@
   ]
  },
  "link-path/absolute-two-parts": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: an absolute source with fewer than three parents: IndexError on the reference, `/.claude/skills/<name>` on the port",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "raised": "IndexError",
-     "msg": "2"
-    },
-    "files": {}
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -2019,17 +1965,6 @@
   ]
  },
  "link-path/one-part": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillpromote`. Was: a bare name: IndexError on the reference, `.claude/skills/<name>` on the port",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "raised": "IndexError",
-     "msg": "2"
-    },
-    "files": {}
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -2122,55 +2057,6 @@
   ]
  },
  "remove-dir/a-symlinked-skill": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 2, symlinks: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillinstall`. Was: a skill directory that is a symlink: both rename it aside, then the reference's `shutil.rmtree(ignore_errors=True)` refuses the symlink silently and LEAVES `<name>.old-<pid>-<n>` behind; the port removes it (the target directory is kept on both)",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "elsewhere": "<dir>",
-     "elsewhere/a-b": "<dir>",
-     "elsewhere/a-b/SKILL.md": "eA=="
-    }
-   },
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "elsewhere": "<dir>",
-     "elsewhere/a-b": "<dir>",
-     "elsewhere/a-b/SKILL.md": "eA==",
-     "skills": "<dir>"
-    }
-   },
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "elsewhere": "<dir>",
-     "elsewhere/a-b": "<dir>",
-     "elsewhere/a-b/SKILL.md": "eA==",
-     "skills": "<dir>",
-     "skills/a-b": "->../elsewhere/a-b"
-    }
-   },
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "elsewhere": "<dir>",
-     "elsewhere/a-b": "<dir>",
-     "elsewhere/a-b/SKILL.md": "eA==",
-     "skills": "<dir>",
-     "skills/a-b.old-<pid>-<n>": "->../elsewhere/a-b"
-    }
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -2383,17 +2269,6 @@
   ]
  },
  "iso/before-year-1": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 4, value edges: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillinstall`. Was: a time before 0001-01-01: the reference raises OverflowError, the port answers `0000-12-31T23:59:59.999Z`",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "raised": "OverflowError",
-     "msg": "date value out of range"
-    },
-    "files": {}
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -2409,17 +2284,6 @@
   ]
  },
  "iso/year-10000": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 4, value edges: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillinstall`. Was: a time past 9999-12-31: the reference raises OverflowError, the port answers `+010000-01-01T00:00:00.000Z`",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "raised": "OverflowError",
-     "msg": "date value out of range"
-    },
-    "files": {}
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -2485,30 +2349,6 @@
   ]
  },
  "case/repo-key-of-a-case-variant-root": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-8 generates `skillmine`. Was: a repository root named in another case on case-insensitive APFS: `os.path.realpath` keeps the spelling (`REAL/.git`), the port's `realpathSync.native` answers the on-disk case (`real/.git`)",
-  "until": "J94-8",
-  "py": [
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "real": "<dir>",
-     "real/.git": "<dir>",
-     "real/.git/HEAD": "eA=="
-    }
-   },
-   {
-    "r": {
-     "value": "<dir>/REAL/.git"
-    },
-    "files": {
-     "real": "<dir>",
-     "real/.git": "<dir>",
-     "real/.git/HEAD": "eA=="
-    }
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -2530,6 +2370,31 @@
      "real/.git/HEAD": "eA=="
     }
    }
+  ]
+ },
+ "paths/write-proposals-home-through-a-link-and-dot-dot": {
+  "pin": [
+   null,
+   null,
+   null,
+   "<dir>/h/.bantamkit/skill-proposals.json"
+  ]
+ },
+ "paths/proposals-path-of-a-home-with-dot-dot": {
+  "pin": [
+   "/h/.bantamkit/skill-proposals.json"
+  ]
+ },
+ "paths/proposals-path-of-a-home-with-a-leading-double-slash": {
+  "pin": [
+   "/x/.bantamkit/skill-proposals.json"
+  ]
+ },
+ "paths/status-line-promoted-falsy-values": {
+  "pin": [
+   null,
+   null,
+   "skills: off; mined 2026-11-01T00:00:00Z in 1 ms; 0 pending, 0 of 5 auto-installed live, 4 promoted; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)"
   ]
  },
  "case/known-skills-of-a-case-variant-root": {

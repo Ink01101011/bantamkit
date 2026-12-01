@@ -184,8 +184,8 @@ fn j94_4_each_rule_goes_red_under_a_mutation() {
         // remove_all following a symlink into the directory it names
         (
             "rmSync follows a symlink",
-            "    st = _os.lstat(path)\n    if _stat.S_ISDIR(st.st_mode):\n        with _os.scandir(path) as entries:",
-            "    st = _os.stat(path)\n    if _stat.S_ISDIR(st.st_mode):\n        with _os.scandir(path) as entries:",
+            "    flags = _os.O_RDONLY | _os.O_DIRECTORY | _os.O_NOFOLLOW | getattr(_os, \"O_CLOEXEC\", 0)\n",
+            "    flags = _os.O_RDONLY | _os.O_DIRECTORY | getattr(_os, \"O_CLOEXEC\", 0)\n",
         ),
         // writeSync writing from the start of the buffer, not from `offset`
         (

@@ -1010,6 +1010,12 @@ export function undo(root: string, name: string, target: string): string {
   return `restored ${name} from its backup of ${entry}`;
 }
 
+/** J94-8: `undo` under the name `skillinstall.ts` calls it by, since that module exports an `undo`
+ * of its own (ts2py compiles no renamed import). */
+export function undoDir(root: string, name: string, target: string): string {
+  return undo(root, name, target);
+}
+
 export function historyAdd(skillDir: string, version: number): void {
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
     throw new SkillFileError(`version must be a whole number from 1, not ${version}`);

@@ -2083,3 +2083,113 @@ adds `undefined`, `bundle_json` of a tuple value is refused, a count `2.0` / `-0
 
 Moved: `_generated/skilldraftcore.py` (new) and `_generated/_ts2py_adapters.py` (the two rows). Every
 other generated module recompiles byte for byte.
+
+## J94-8 (#316 G6: `skillinstallcore.ts`, `skillminecore.ts` and `skillpromote.ts`, one call)
+
+The installer, the miner and promotion import one another (`{skillinstall, skillmine,
+skillpromote}` is a strongly connected component), so the three are compiled in the G1-G6 call
+together, the J90-2 rule writing each in-call cycle import late. `skillinstall.ts` and
+`skillmine.ts` were split statement for statement as J94-7 split the drafter (Node's answers
+unchanged: `npm test`, the ten `skill*` suites): `skillinstallcore.ts` (new) holds every name but
+`improveStep`, which awaits the tune's drafter (`skilldraft.improve`); `skillminecore.ts` (new)
+holds every name but the once-a-day walk `daily` / `dailyRun`, which awaits `draft` and
+`improveStep`. `skillinstall.ts` / `skillmine.ts` re-export their core (`export *`) and keep the
+awaited half, NOT compiled; the core files import each other and `./skilldraftcore.js`. The
+helpers `improveStep` reads are exported from `skillinstallcore.ts` for it (so Node's
+`skillinstall.js` surface grows by them). `bantamkit/skillinstall.py`, `skillmine.py` and
+`skillpromote.py` are the shims; `improve_step` and `daily` stay hand-written there over the
+shim's names, with the private helpers only `improve_step` reads.
+
+The first compile counted **197 refusals** (163 once the async halves were split out, none of them
+`async` or `await`). Two are rules; the rest were closed in the TypeScript (Node's answers unchanged) or by adapter rows:
+
+- the async halves (3 async functions, 4 `await`s, the `skilldraft.js` imports of `draft`,
+  `improve`, `defaultChain`): split out, above; the synchronous drafter names imported from
+  `./skilldraftcore.js`;
+- 4 default imports (`import fs from`) as namespace imports (`crypto.createHash` as the named
+  `createHash`), which closed every `path.*` / `fs.*` builtin-call refusal but the adapter rows below; 3 renamed imports / exports
+  (`undo as undoDir`: `skillfile.ts` exports `undoDir`, a wrapper, since `skillinstall` exports its
+  own `undo`; `render as renderSkill`: `render`; `liveText as _liveText` / `tally as _tally`:
+  `skillpropose.ts` imports `liveText` / `tally`); 3 Error constructors as `override name`;
+- 9 computed keys and one integer-like key (`'1'` in `versions`) as properties written one by one
+  in the literal's order (`firstVersions`, `zeroCounts`, `pieceCounts`, the files of an install,
+  the trigger metadata); `num /= g` as `num = num / g`;
+- 24 reads of a key a class of the call or the JS builtins name as a method (`r.at`, `r.link`,
+  `i.names`, `p.repo`, `t.test`, `m.index`, `s.events`, `c.entries`) through a key held in a
+  binding (`AT`, `LINK`, ...; J94-5's `labelOf`, the same own-property read on Node);
+- 4 arrows defined in a loop (`inside` hoisted as `within(at, mark, start)`; two `forEach`
+  pairs as counted loops, `return` as `continue`); 4 destructured `for-of` heads (`[name, [n,
+  add]]`) as a binding destructured in the body; `.findIndex` as a loop (`lineIndex`); `.flat()`
+  and `Object.values` as loops over keys; `.map(Number)` and `Math.max(n, ...known)` as a loop;
+  two spreads of a parameter as a copy first; `path.join(root, ...parts)` and `...HOOK_LOG`
+  joined one part at a time (the parts are plain names; `normalize` is idempotent);
+  `Array.from(s)` as `[...s]`; `s.startsWith(x, i)` as `s.slice(i, i + x.length) === x` (and
+  `s[i] === '\\' && s[i + 1] === '\n'`); `turn.subjects ??= {}` spelled out; `lstat(p)?.isX()`
+  as a binding; `(opts.symlink ?? defaultSymlink)(...)` through a binding; shadowing locals
+  renamed (`transcripts`, `meta`, `close`); two parameter properties as declared fields;
+- five regexes ts2py refuses as functions equal to them: `TURN_ID` (the `u` flag and `[\s\S]`:
+  the last `#`, one to eight code points before it, `turnId`), `CHECKPOINT` /
+  `BUNDLE_CHECKPOINT` (`[\s\S]+`: `checkpointMatch`, `bundleCheckpoint`), the run-time `CUT`
+  pattern (`cutTags`: from the left, the first `<tag>`, cut through the first `</tag>` after it
+  or to the end), the sticky `HEREDOC` with its backreference (`heredocAt`, read left to right:
+  no optional piece can be followed by what it starts with, so the pattern never backtracks);
+  `PATH_SPLIT` spelled with `\x0c\x0b` and an escaped `[` (J94-7's CITE); the `.normalize('NFKC')
+  .toLowerCase()` of `isCorrection` as `pyNfkcLower` (Python is the reference: `unicodedata`);
+- `e instanceof Error && typeof e.code === 'string'` (skillpromote's `isOsError`, inline in the
+  judge's rollback) as `isOsError` of a new module `oserror.ts`, reached by an adapter row: an fs
+  failure is CPython's OSError in the generated Python, which no compiled class test sees.
+
+| # | Rule | Pinned by (`tools/ts2py-bantamkit/tests/`) |
+|---|---|---|
+| G6-14 | `delete o[k]` / `delete o.k` (no optional chain) -> `_js_delete(o, k)`: on a plain object (`dict`) the own key, as `_js_put` spells it (`str`, or `_js_str` of anything else), popped if there, and `true` either way (JS answers `true` for a missing or configurable own property; a plain object's own data properties are configurable); written again later the key is appended last, where JS puts a re-added property. A nullish receiver is Node's TypeError (`Cannot convert undefined or null to object`); any other receiver (an array, a class instance, a Map) is outside the subset; `delete` of anything but a member is refused at compile time | `j94_8.rs` probe (a key deleted and written again, a missing key, a nested object's key, a key named by a number, `__proto__` as an own key of a parsed object) against Node; red when the key is kept as `undefined` and when a missing key answers `false` |
+| G6-15 | `class C extends B`, `B` imported from a compiled module of the same call: an Error class when `B` extends `Error`, or another Error class of its module or one it imports, closed over the call before lowering (`ModuleExports::error_classes`, `lib.rs`); C is then a subclass of the generated `B` with the Error face (`override name`, `message`). A class extending any other imported class, one of a module outside the call, or one imported through an import cycle (bound only after the body, J90-2's late import) keeps the refusal | `j94_8.rs` probe (`LeafError extends MidError extends BaseError` across two modules: `instanceof` each, `name`, `message`, a `catch` telling them apart) against Node; `j94_8_only_an_imported_error_class_is_extended`; `g4.rs` `j90_2_an_import_cycle_refuses_a_name_read_at_import` (an Error class through a cycle still refused) |
+
+**Runtime (no emitter rule).** `_js_delete`, above.
+
+**J93-PF.** No generator expression in `_generated/skillinstallcore.py`, `skillminecore.py` or
+`skillpromote.py` holds a lambda (an `ast` walk of the three: 0); the compiled gate runs them.
+
+### Adapters (J94-8, #316 G6: `skillinstallcore`, `skillminecore`, `skillpromote`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `assignOwn` (`pyjson.ts`, new) | `target.update(source)` over two dicts | Python is the reference (`dict.update`, `__proto__` a key) | `j94_8.rs` probe (a parsed `__proto__` key kept; red as `Object.assign`'s drop) |
+| `pyLstrip` (`pysem.ts`, new, `contract = "str"`) | `s.lstrip()` | Python is the reference (`str.lstrip()`, pysem's measured 29-character set) | `--suite skill-miner` (`is_correction`) |
+| `isAgentId` (`touch/log.ts`, new export, new row, `contract = "bool"`) | `touch.log.AGENT_ID.fullmatch(s)` | Python is the reference: touch/log.ts (G7) ports touch/log.py | `--suite skill-install`, `--suite skill-improve` (the #266 join) |
+| `findRepo`, `relPath` (`touch/repo.ts`, new) | `touch.repo.find_repo` answered as `{top, gitdir, id}`; `relpath` of the `Repo` that object names | Python is the reference: touch/repo.ts (G7) ports touch/repo.py | `--suite skill-miner` (`repo_key`, the session pieces' paths) |
+| `TouchLog` (`touch/log.ts`, new, `methods = ["read"]`) | `touch.log.TouchLog(home, repo_id).read()` | Python is the reference (G7) | `--suite skill-miner` (touch rows winning over tool inputs) |
+| `isOsError` (`oserror.ts`, new module, `contract = "bool"`) | any OSError; a `_JsError` with a string `code` | Node: an fs failure always carries `code`; an OSError with no errno CPython names comes only from a hand-written test seam, and the hand-written modules caught every OSError | `j94_8.rs` probe (`EEXIST`, `EINVAL` caught as OS errors, a thrown `Error` not); red as "a JS Error only" |
+| `path.isAbsolute` (new) | `p[:1] == "/"` on POSIX; `win32.isAbsolute` ported on Windows | Node builtin (`ntpath.isabs('\\x')` changed in CPython 3.13, so not used) | `j94_8.rs` probe (eight texts; red as `ntpath`'s drive and backslash answers); Windows unmeasured |
+| `fs.symlinkSync` (new) | `os.symlink(target, path, target_is_directory=type == 'dir')`; Windows `ERROR_PRIVILEGE_NOT_HELD` (1314) raised as EPERM, libuv's mapping | Node builtin | `j94_8.rs` probe (a link made, EEXIST over it); `--suite skill-promote` (the copy fallback) |
+| `fs.readlinkSync` (new) | `os.readlink` of the encoded path, decoded UTF-8 with U+FFFD (the `readdirSync` decode) | Node builtin | `j94_8.rs` probe (a link, a dangling link with `é`, EINVAL on a directory; red under the filesystem decode) |
+| `Buffer.from(buffer)` (widened) | `bytes(buffer)` | Node: a copy of the bytes | `j94_8.rs` probe (`equals` after the copy) |
+| `fs.writeFileSync(path, buffer)` (widened) | the bytes written with the `'utf8'` form's flags and mode | Node builtin | `j94_8.rs` probe (a buffer written and read back) |
+| `fs.rmSync(p, {recursive: true, force: true})` (CORRECTED) | `_remove_all` ported from libc++'s `remove_all_impl`: open as a directory with `O_NOFOLLOW` (a file or link unlinked, the link itself), every entry removed in directory order with a failure among them NOT stopping the walk, then the directory; the walk's last failure (ENOTEMPTY when an entry stayed) raised | Node v26's `binding.rmSync` calls `std::filesystem::remove_all`; libc++'s `posix_readdir` clears the error code at every entry, so a failed entry does not stop it. J94-4's port stopped at the first failure: over a skill with a read-only `references/` the generated Python left `SKILL.md` where Node (and the hand-written `rmtree(ignore_errors=True)`) removed it | `j94_8.rs` probe (a read-only and an unreadable subdirectory: what is left, ENOTEMPTY) against Node; eight shapes probed against Node by hand (equal); red as J94-4's stop-at-first-failure; `--suite skill-install` `remove-dir/a-read-only-skill` |
+
+**Rebound (J90-P7).** `skillpromote.ts`'s `rewrite_dir_atomic` (`[[rebound]]`): the shim routes
+the copy refresh's rewrite through its own `rewrite_dir_atomic`, which `test_skillpromote.py`
+patches to fail the swap; read at call time under mypyc too.
+
+**J94-2 items 16-25, flipped.** Each probed on both runtimes directly before the flip: every one
+a real divergence of the hand-written Python (no harness artifact: `link_path` and `iso` take
+their argument as given on both sides, `remove_dir` and `repo_key` a path with no `..`), and
+the generated Python now answers Node's, which is the owner's ruling (2026-11-29, Python as
+Node): `link-path/*` (16-21), `remove-dir/a-symlinked-skill` (22), `iso/before-year-1` and
+`iso/year-10000` (23, 24), `case/repo-key-of-a-case-variant-root` (25). Each pin is `{nd}`. Item
+15 (`own-roots/cwd-with-dot-dot`) is `skillreport`'s (`until: J94-9`), not flipped here.
+
+**Moved toward Node (not ruled; the J94-8 report lists it).** The proposals file's path
+(`proposals_path`, `write_proposals`, `read_proposals`, the miner cache's `for_home`) is
+`path.join`'s: a home spelled with `..` or a leading `//` is collapsed where `pathlib` kept it,
+so a home spelled `<link>/../h` writes under the lexical `h`, not under the link target's
+parent (J94-7's drafts-log move). The `skills:` status line counts a skill whose `promoted` is `0`
+as promoted, as Node's `!== null && !== false` does; the hand-written `not in (None, False)` left it
+out (`0 == False` in Python). Pinned equal in `--suite skill-miner` (`paths/*`, four specs). Moved
+on the Python API only (shapes Node's types exclude, not pinned): a non-mapping `state` / `doc`
+(a list, a scalar) handed to `live_auto` / `draft_candidate` and the like is read as Node reads it
+(no `TypeError` / `AttributeError`).
+
+Moved: `_generated/skillinstallcore.py`, `skillminecore.py`, `skillpromote.py` (new),
+`_generated/skillfile.py` (the `undoDir` export), `_generated/_ts2py_runtime.py` (`_js_delete`)
+and `_generated/_ts2py_adapters.py` (the rows above, the widened rows and the corrected
+`rmSync`). Every other generated module recompiles byte for byte.

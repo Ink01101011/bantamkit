@@ -30,6 +30,8 @@ const CLASSES = [
   // (`src/memory/skills.ts`'s `SkillStore` was a row until J94-6, #316 G6, compiled memory/skills.ts.)
   { file: 'src/storage/coldfs.ts', type: null, cls: '_ColdFs' },
   { file: 'src/storage/retentionfs.ts', type: null, cls: '_RetentionFs' },
+  // J94-8 (#316 G6): the touch log the miner reads (touch/log.ts is G7, not compiled).
+  { file: 'src/touch/log.ts', type: 'TouchLog', cls: 'TouchLog' },
 ];
 
 /** Declaring file -> the adapter (or shim) that builds that object as a plain dict. */
@@ -47,6 +49,8 @@ const DICTS = [
   { file: 'src/experiment.ts', provider: 'experiment_rank' },
   // J93-4 (#316 G5): the `{status, error}` a relay probe's `spawnSync` answers (`spawn_sync`).
   { file: 'node_modules/@types/node/child_process.d.ts', provider: 'spawn_sync' },
+  // J94-8 (#316 G6): the `{top, gitdir, id}` repository `findRepo` answers (`find_repo`).
+  { file: 'src/touch/repo.ts', provider: 'find_repo' },
 ];
 
 /**

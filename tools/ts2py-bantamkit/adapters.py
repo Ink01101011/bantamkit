@@ -830,18 +830,55 @@ def rename_sync(old, new, *_):
 
 
 def _remove_all(path):
-    """`std::filesystem::remove_all(path)` as Node's `binding.rmSync` calls it (J94-4): the entry
-    as `lstat` sees it (a symlink is never followed: the link itself is removed); a directory's
-    entries first, depth first, in the order the directory gives them, then the directory; the
-    first failure stops the walk and is raised, so what was removed before it stays removed."""
-    st = _os.lstat(path)
-    if _stat.S_ISDIR(st.st_mode):
-        with _os.scandir(path) as entries:
-            for entry in entries:
-                _remove_all(_os.path.join(path, entry.name))
+    """`std::filesystem::remove_all(path)` as Node's `binding.rmSync` calls it, ported from
+    libc++'s `remove_all_impl` (J94-8; J94-4 had the first failure stop the walk, which libc++
+    does not do). The path is opened as a directory without following a link (`O_DIRECTORY |
+    O_NOFOLLOW`): a file or a symlink (ENOTDIR / ELOOP) is unlinked, the link itself and never
+    what it names; any other failure to open (an unreadable directory: EACCES) is the answer. A
+    directory's entries are each removed the same way, in the order the directory gives them,
+    a failure among them NOT stopping the walk (libc++ clears the error at the next `readdir`),
+    then the directory itself is removed; its failure (ENOTEMPTY when an entry stayed) is the
+    answer. Returns the OSError the walk ends with, or None. Windows keeps J94-4's walk
+    (unmeasured)."""
+    if _os.name == "nt":
+        try:
+            st = _os.lstat(path)
+            if _stat.S_ISDIR(st.st_mode):
+                with _os.scandir(path) as entries:
+                    for entry in entries:
+                        error = _remove_all(_os.path.join(path, entry.name))
+                        if error is not None:
+                            return error
+                _os.rmdir(path)
+            else:
+                _os.unlink(path)
+        except OSError as error:
+            return error
+        return None
+    flags = _os.O_RDONLY | _os.O_DIRECTORY | _os.O_NOFOLLOW | getattr(_os, "O_CLOEXEC", 0)
+    try:
+        fd = _os.open(path, flags)
+    except OSError as error:
+        if error.errno not in (_errno.ENOTDIR, _errno.ELOOP):
+            return error
+        try:
+            _os.unlink(path)
+        except OSError as failed:
+            return failed
+        return None
+    try:
+        names = _os.listdir(fd)
+    except OSError:
+        names = []
+    finally:
+        _os.close(fd)
+    for name in names:
+        _remove_all(_os.path.join(path, name))
+    try:
         _os.rmdir(path)
-    else:
-        _os.unlink(path)
+    except OSError as error:
+        return error
+    return None
 
 
 def rm_sync(path, options=_JS_UNDEFINED, *_):
@@ -850,7 +887,7 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
     a string `code`). J94-4: `{recursive: true, force: true}` is Node's `binding.rmSync` with
     `recursive` (Node v26, src/node_file.cc): a missing path is nothing to do; else
     `std::filesystem::remove_all` once (`maxRetries` 0), which `_remove_all` ports, a missing
-    entry met on the way (ENOENT) answering as done and any other failure raised as CPython's
+    path (ENOENT) answering as done and the failure the walk ends with raised as CPython's
     OSError. Any other options are outside the subset."""
     if (
         isinstance(options, dict)
@@ -859,10 +896,9 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
         and options.get("force") is True
     ):
         path = _node_path(path, "fs.rmSync")
-        try:
-            _remove_all(path)
-        except FileNotFoundError:
-            pass
+        error = _remove_all(path)
+        if error is not None and error.errno != _errno.ENOENT:
+            raise error
         return _JS_UNDEFINED
     if not (isinstance(options, dict) and set(options) == {"force"} and options["force"] is True):
         raise TypeError(
@@ -1190,7 +1226,10 @@ def random_bytes(size, *rest):
 
 def buffer_from(value, encoding=_JS_UNDEFINED, *_):
     """`Buffer.from(string, 'utf8')`: the string's UTF-8, a lone surrogate written as U+FFFD's three
-    bytes (EF BF BD), as Node's encoder writes it."""
+    bytes (EF BF BD), as Node's encoder writes it. J94-8: `Buffer.from(buffer)` (a Buffer or a
+    `Uint8Array`, no second argument): a copy of its bytes."""
+    if encoding is _JS_UNDEFINED and isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
     if not isinstance(value, str) or encoding not in (_JS_UNDEFINED, "utf8", "utf-8"):
         raise TypeError("ts2py: Buffer.from of anything but a string as utf8 is outside the subset")
     # J94-4P: the strict encode first, which refuses exactly a code point in U+D800..U+DFFF
@@ -2465,12 +2504,17 @@ def _node_utf8(text):
 def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
     """`fs.writeFileSync(path, string, 'utf8')`: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode
     0o666 under the umask, binary), every byte of the string's UTF-8 written (Node loops until it
-    is), closed. A Buffer, another encoding or an options object is outside the subset."""
-    if rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
+    is), closed. J94-8: `(path, buffer)` with no options, the buffer's bytes written the same
+    way. Another encoding or an options object is outside the subset."""
+    if not rest and options is _JS_UNDEFINED and isinstance(data, (bytes, bytearray, memoryview)):
+        payload = bytes(data)
+    elif rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
         raise TypeError(
-            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8') is outside the subset"
+            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8') or (path, buffer)"
+            " is outside the subset"
         )
-    payload = _node_utf8(data)
+    else:
+        payload = _node_utf8(data)
     fd = _os.open(_node_path(path, "fs.writeFileSync"), _OPEN_FLAGS["w"] | _BINARY, 0o666)
     try:
         view = memoryview(payload)
@@ -3922,3 +3966,144 @@ def mkdtemp_sync(prefix, *rest):
             raise OSError(error.errno, error.strerror, base + "XXXXXX") from None
         return path
     raise FileExistsError(_errno.EEXIST, _os.strerror(_errno.EEXIST), base + "XXXXXX")
+
+
+# J94-8 (#316 G6: skillinstallcore, skillminecore, skillpromote generated).
+
+
+def assign_own(target, source, *_):
+    """`assignOwn(target, source)` (runtime-ts/src/pyjson.ts): Python's `dict.update(source)`, which
+    it ports (every own key of `source` an own data property of `target`, `__proto__` a key like
+    any other; an existing key keeps its place, a new one is appended). Plain objects only."""
+    if not isinstance(target, dict) or not isinstance(source, dict):
+        raise TypeError("ts2py: assignOwn of anything but two plain objects is outside the subset")
+    target.update(source)
+    return _JS_UNDEFINED
+
+
+def py_lstrip(s, *_):
+    """`pyLstrip` (runtime-ts/src/pysem.ts): CPython's `str.lstrip()` with no argument, which it
+    ports; anything but a `str` refused (TypeError)."""
+    if type(s) is not str:
+        raise TypeError("ts2py: pyLstrip of anything but a string is outside the subset")
+    return s.lstrip()
+
+
+def is_agent_id(s, *_):
+    """`isAgentId(s)` (runtime-ts/src/touch/log.ts, `AGENT_ID.test(s)`): Python is the reference,
+    `bantamkit.touch.log.AGENT_ID.fullmatch(s)` (`[A-Za-z0-9_-]{1,64}`, the whole string)."""
+    from bantamkit.touch.log import AGENT_ID
+
+    if type(s) is not str:
+        raise TypeError("ts2py: isAgentId of anything but a string is outside the subset")
+    return AGENT_ID.fullmatch(s) is not None
+
+
+def _repo_out(repo):
+    """A hand-written `bantamkit.touch.repo.Repo` as the plain object `findRepo` answers."""
+    if repo is None:
+        return None
+    return {"top": repo.top, "gitdir": repo.gitdir, "id": repo.id}
+
+
+def find_repo(cwd, *_):
+    """`findRepo(cwd)` (runtime-ts/src/touch/repo.ts, G7, not compiled): Python is the reference,
+    `bantamkit.touch.repo.find_repo`, its `Repo` answered as the plain object `{top, gitdir, id}`
+    the TypeScript returns (null for none)."""
+    from bantamkit.touch.repo import find_repo as _find
+
+    if type(cwd) is not str:
+        raise TypeError("ts2py: findRepo of anything but a string is outside the subset")
+    return _repo_out(_find(cwd))
+
+
+def rel_path(repo, p, *_):
+    """`relPath(repo, p)` (runtime-ts/src/touch/repo.ts): Python is the reference,
+    `bantamkit.touch.repo.relpath` of the `Repo` the plain object names."""
+    from bantamkit.touch.repo import Repo, relpath
+
+    if not isinstance(repo, dict) or type(p) is not str:
+        raise TypeError("ts2py: relPath of anything but a repo and a string is outside the subset")
+    return relpath(Repo(top=repo["top"], gitdir=repo["gitdir"], id=repo["id"]), p)
+
+
+class TouchLog(_JsObject):
+    """`new TouchLog(home, repoId).read()` (runtime-ts/src/touch/log.ts, G7, not compiled): Python
+    is the reference, `bantamkit.touch.log.TouchLog(home, repo_id).read()`, the rows as the dicts
+    it reads them as."""
+
+    _js_name = "TouchLog"
+    _js_own = frozenset({"read"})
+    _js_own_methods = frozenset({"read"})
+
+    def __init__(self, home=_JS_UNDEFINED, repo_id=_JS_UNDEFINED, *_):
+        from bantamkit.touch.log import TouchLog as _Log
+
+        if type(home) is not str or type(repo_id) is not str:
+            raise TypeError("ts2py: a TouchLog of anything but two strings is outside the subset")
+        object.__setattr__(self, "_js_log", _Log(home, repo_id))
+
+    def read(self, *_):
+        return self._js_log.read()
+
+
+def path_is_absolute(p, *_):
+    """`path.isAbsolute(p)`: lib/path.js. POSIX: the first character is `/`. Windows: the first
+    character is `/` or `\\`, or a drive letter, `:` and one of them (`win32.isAbsolute`, ported
+    statement for statement; CPython's `ntpath.isabs` changed its answer for `\\x` in 3.13, so it
+    is not used)."""
+    if type(p) is not str:
+        raise TypeError("ts2py: path.isAbsolute of anything but a string is outside the subset")
+    if _os.name != "nt":
+        return p[:1] == "/"
+    if not p:
+        return False
+    if p[0] in "/\\":
+        return True
+    return len(p) > 2 and p[0].isascii() and p[0].isalpha() and p[1] == ":" and p[2] in "/\\"
+
+
+def symlink_sync(target, path, kind=_JS_UNDEFINED, *_):
+    """`fs.symlinkSync(target, path, type)`: symlink(2) through `os.symlink` (on Windows `'dir'`
+    is a directory link, `target_is_directory`, as libuv's `UV_FS_SYMLINK_DIR`; no junctions); a
+    failure is CPython's OSError of the errno (EEXIST, ENOENT, EACCES, EPERM ...), Windows'
+    ERROR_PRIVILEGE_NOT_HELD as the EPERM libuv maps it to."""
+    if kind is not _JS_UNDEFINED and kind is not None and kind not in ("dir", "file"):
+        raise TypeError("ts2py: fs.symlinkSync types other than dir/file are outside the subset")
+    link = _node_path(path, "fs.symlinkSync", "path")
+    try:
+        _os.symlink(
+            _node_path(target, "fs.symlinkSync", "target"), link, target_is_directory=kind == "dir"
+        )
+    except OSError as error:
+        # Windows ERROR_PRIVILEGE_NOT_HELD (1314, CPython's errno EINVAL): libuv's UV_EPERM.
+        if getattr(error, "winerror", None) == 1314:
+            raise PermissionError(_errno.EPERM, _os.strerror(_errno.EPERM), link) from None
+        raise
+    return _JS_UNDEFINED
+
+
+def readlink_sync(path, *rest):
+    """`fs.readlinkSync(path)` (no options): readlink(2), the link's bytes decoded as Node decodes
+    a name (UTF-8, one U+FFFD per invalid subpart; on Windows any lone surrogate U+FFFD); a failure
+    is CPython's OSError (EINVAL for a path that is no link)."""
+    if rest and rest[0] is not _JS_UNDEFINED:
+        raise TypeError("ts2py: fs.readlinkSync options are outside the subset")
+    p = _node_path(path, "fs.readlinkSync")
+    if _os.name == "nt":
+        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in _os.readlink(p))
+    return _os.readlink(_os.fsencode(p)).decode("utf-8", "replace")
+
+
+def is_os_error(e, *_):
+    """`isOsError(e)` (runtime-ts/src/oserror.ts): `e instanceof Error` with a string `code`. An fs
+    failure is CPython's OSError here, every one an OS error (a Node fs failure always carries a
+    `code`; an OSError with no errno CPython names comes only from a hand-written seam, and the
+    hand-written modules caught every OSError); a JS Error a compiled module or an adapter raised (`_JsError`, Node's
+    `ERR_INVALID_ARG_VALUE` TypeError among them) carries its own `code`. Anything else is no OS
+    error."""
+    if isinstance(e, OSError):
+        return True
+    if isinstance(e, _JsError):
+        return isinstance(e.__dict__.get("code"), str)
+    return False

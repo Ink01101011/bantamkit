@@ -29,8 +29,6 @@ import {
 import { backupDir, backupRoot, parseSkill, readState, SkillFileError, updateState, type SkillsState } from './skillfile.js';
 import { HOST_CLAUDE_CODE, selectAdapter } from './skillhost.js';
 import {
-  _liveText,
-  _tally,
   applyText,
   csv,
   draftEntry,
@@ -38,9 +36,11 @@ import {
   install,
   InstallError,
   installRoot,
+  liveText,
   newVersion,
   removeDir,
   skillText,
+  tally,
   undo,
 } from './skillinstall.js';
 import { PENDING_MAX, ProposalsError, readProposals, writeProposals } from './skillmine.js';
@@ -410,7 +410,7 @@ const applyFailed = (s: string): string => s.replace('nothing was installed', 'n
 /** The reference's `_approve_tune`. */
 async function approveTune(name: string, entry: Rec, t: Rec, home: string, cwd: string | null, now: string, sampler: Sampler | null): Promise<string> {
   const kinds = tuneKinds(t);
-  const live = _liveText(entry);
+  const live = liveText(entry);
   if (live === null) return `skill ${name} has no SKILL.md at ${entry['path'] === undefined || entry['path'] === null ? 'None' : String(entry['path'])}`;
   const [target, raw] = live;
   let text: string;
@@ -438,7 +438,7 @@ async function approveTune(name: string, entry: Rec, t: Rec, home: string, cwd: 
   const versions = isObj(entry['versions']) ? entry['versions'] : {};
   const vk = String(int(entry['version']));
   const v: Rec = Object.hasOwn(versions, vk) && isObj(versions[vk]) ? (versions[vk] as Rec) : {};
-  const counts = { false_fires: _tally(v, 'false_fires'), injects: _tally(v, 'injects'), misses: _tally(v, 'misses') };
+  const counts = { false_fires: tally(v, 'false_fires'), injects: tally(v, 'injects'), misses: tally(v, 'misses') };
   const staged = handoffPath(home, TUNE_HANDOFF + name);
   let final: string;
   let isFile = false;

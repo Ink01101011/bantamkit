@@ -599,6 +599,60 @@ pub struct ModuleExports {
     /// answer: what every return of the body that call runs proved (`Lowerer::export_rets`), from
     /// the previous round of the whole compile (`lib.rs`). Empty in the first round.
     pub rets: HashMap<String, Fact>,
+    /// J94-8: the module's classes that extend `Error`, directly or through another Error class
+    /// (one it declares, or one it imports from a compiled module of the call), by source name.
+    /// A module importing one may extend it in turn (`class InstallError extends SkillFileError`).
+    pub error_classes: HashSet<String>,
+}
+
+/// J94-8: each top-level class of `program` that extends a plain name: (the class, that name,
+/// and where the name is imported from when it is: the resolved module path and the name that
+/// module exports). `lib.rs` closes `ModuleExports::error_classes` over these.
+pub fn class_bases(program: &Program<'_>, path: &str) -> Vec<(String, String, Option<(String, String)>)> {
+    let mut imported: HashMap<String, (String, String)> = HashMap::new();
+    for stmt in &program.body {
+        let Statement::ImportDeclaration(i) = stmt else {
+            continue;
+        };
+        if i.import_kind.is_type() {
+            continue;
+        }
+        let (Some(spec), Some(specifiers)) = (i.source.value.as_str(), &i.specifiers) else {
+            continue;
+        };
+        let Some(target) = resolve_specifier(path, spec) else {
+            continue;
+        };
+        for s in specifiers {
+            if let ImportDeclarationSpecifier::ImportSpecifier(s) = s
+                && !s.import_kind.is_type()
+            {
+                imported.insert(
+                    s.local.name.to_string(),
+                    (target.clone(), s.imported.name().to_string()),
+                );
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        let Some(Declaration::ClassDeclaration(c)) = decl else {
+            continue;
+        };
+        let (Some(id), Some(h)) = (&c.id, &c.heritage) else {
+            continue;
+        };
+        if let Expression::Identifier(base) = strip(&h.expression) {
+            let base = base.name.to_string();
+            let from = imported.get(&base).cloned();
+            out.push((id.name.to_string(), base, from));
+        }
+    }
+    out
 }
 
 /// Everything about the other modules of a multi-module compile a module needs (J86).
@@ -5715,6 +5769,21 @@ impl<'s> Lowerer<'s> {
                     ..Py::atom(format!("_js_typeof({})", value.code))
                 }
             }
+            // J94-8: `delete o[k]` / `delete o.k` (no optional chain): `_js_delete`, the own key of
+            // a plain object removed (true, there or not); anything else is outside the subset.
+            UnaryOperator::Delete => match strip(&u.argument) {
+                Expression::ComputedMemberExpression(m) if !m.optional => {
+                    let object = self.expr(&m.object);
+                    let key = self.expr(&m.expression);
+                    Py::boolean(format!("_js_delete({}, {})", object.code, key.code), ATOM)
+                }
+                Expression::StaticMemberExpression(m) if !m.optional => {
+                    let object = self.expr(&m.object);
+                    let key = py_str(m.property.name.as_str());
+                    Py::boolean(format!("_js_delete({}, {key})", object.code), ATOM)
+                }
+                _ => self.refuse(u.span, "delete of anything but a member"),
+            },
             other => {
                 let construct = format!("operator {}", other.as_str());
                 self.refuse(u.span, construct)
@@ -7794,6 +7863,9 @@ impl<'s> Lowerer<'s> {
                 if module.generators.contains(local) {
                     self.generator_fns.insert(local.to_string());
                 }
+                if is_class && module.error_classes.contains(local) {
+                    self.error_classes.insert(local.to_string());
+                }
                 if is_class {
                     self.classes.insert(local.to_string(), py);
                 }
@@ -8021,9 +8093,15 @@ impl<'s> Lowerer<'s> {
                 Expression::Identifier(base) if base.name == "Error" && !self.is_local("Error") => {
                     Some("_JsError".to_string())
                 }
+                // J94-8: not one imported through an import cycle, which is bound only after the
+                // body (J90-2's late import), so the class statement would run before it exists.
                 Expression::Identifier(base)
                     if self.error_classes.contains(base.name.as_str())
-                        && !self.is_scoped(base.name.as_str()) =>
+                        && !self.is_scoped(base.name.as_str())
+                        && !self
+                            .classes
+                            .get(base.name.as_str())
+                            .is_some_and(|py| self.cyclic_py.contains(py)) =>
                 {
                     Some(self.classes[base.name.as_str()].clone())
                 }

@@ -556,6 +556,20 @@ def _js_put(obj, key, value):
     obj[key] = value
 
 
+def _js_delete(obj, key):
+    """J94-8: `delete obj[key]` / `delete obj.key` on a plain object: its own key removed when
+    there (written again later, it is appended last, where JS puts a re-added property), and
+    `true` either way, as JS answers for a configurable or missing own property. A nullish
+    receiver throws Node's TypeError; anything else (an array, a class instance, a Map) is outside
+    the subset."""
+    if isinstance(obj, dict):
+        obj.pop(key if isinstance(key, str) else _js_str(key), None)
+        return True
+    if obj is None or obj is _JS_UNDEFINED:
+        raise _JsTypeError("Cannot convert undefined or null to object")
+    raise TypeError("ts2py: delete on anything but a plain object is outside the subset")
+
+
 def _js_len(value):
     """`value.length`: UTF-16 code units for a string, element count for an array."""
     # J90-P: a plain list first (its element count, the branch below).

@@ -477,6 +477,15 @@ def _js_put(obj, key, value):
     obj[key] = value
 
 
+def _js_delete(obj, key):
+    if isinstance(obj, dict):
+        obj.pop(key if isinstance(key, str) else _js_str(key), None)
+        return True
+    if obj is None or obj is _JS_UNDEFINED:
+        raise _JsTypeError("Cannot convert undefined or null to object")
+    raise TypeError("ts2py: delete on anything but a plain object is outside the subset")
+
+
 def _js_len(value):
     if type(value) is list:
         return len(value)

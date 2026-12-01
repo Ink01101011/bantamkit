@@ -93,6 +93,11 @@ MODULES = {
     "skills.py": TS / "memory" / "skills.ts",
     # #316 G6 (J94-7), the same call: the synchronous half of the skill drafter.
     "skilldraftcore.py": TS / "skilldraftcore.ts",
+    # #316 G6 (J94-8), the same call: the installer, the miner and promotion (their synchronous
+    # halves; `skillinstall.ts` / `skillmine.ts` keep the awaited `improveStep` / `daily`).
+    "skillinstallcore.py": TS / "skillinstallcore.ts",
+    "skillminecore.py": TS / "skillminecore.ts",
+    "skillpromote.py": TS / "skillpromote.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -120,6 +125,8 @@ REGENERATE = (
     "runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts runtime-ts/src/skilllabel.ts "
     "runtime-ts/src/skillfile.ts runtime-ts/src/skillhost.ts runtime-ts/src/skillaudit.ts "
     "runtime-ts/src/memory/skills.ts runtime-ts/src/skilldraftcore.ts "
+    "runtime-ts/src/skillinstallcore.ts runtime-ts/src/skillminecore.ts "
+    "runtime-ts/src/skillpromote.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -266,7 +273,7 @@ _G1_G4 = [
         "memory/dream", "memory/component", "storage/lock", "storage/hotindex", "storage/coldindex",
         "storage/retention", "storage/tiers", "storage/index", "shiftworkcore",
         "shiftwork", "skilllabel", "skillfile", "skillhost", "skillaudit", "memory/skills",
-        "skilldraftcore",
+        "skilldraftcore", "skillinstallcore", "skillminecore", "skillpromote",
     )
 ]
 

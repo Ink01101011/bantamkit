@@ -711,14 +711,45 @@ def rename_sync(old, new, *_):
 
 
 def _remove_all(path):
-    st = _os.lstat(path)
-    if _stat.S_ISDIR(st.st_mode):
-        with _os.scandir(path) as entries:
-            for entry in entries:
-                _remove_all(_os.path.join(path, entry.name))
+    if _os.name == "nt":
+        try:
+            st = _os.lstat(path)
+            if _stat.S_ISDIR(st.st_mode):
+                with _os.scandir(path) as entries:
+                    for entry in entries:
+                        error = _remove_all(_os.path.join(path, entry.name))
+                        if error is not None:
+                            return error
+                _os.rmdir(path)
+            else:
+                _os.unlink(path)
+        except OSError as error:
+            return error
+        return None
+    flags = _os.O_RDONLY | _os.O_DIRECTORY | _os.O_NOFOLLOW | getattr(_os, "O_CLOEXEC", 0)
+    try:
+        fd = _os.open(path, flags)
+    except OSError as error:
+        if error.errno not in (_errno.ENOTDIR, _errno.ELOOP):
+            return error
+        try:
+            _os.unlink(path)
+        except OSError as failed:
+            return failed
+        return None
+    try:
+        names = _os.listdir(fd)
+    except OSError:
+        names = []
+    finally:
+        _os.close(fd)
+    for name in names:
+        _remove_all(_os.path.join(path, name))
+    try:
         _os.rmdir(path)
-    else:
-        _os.unlink(path)
+    except OSError as error:
+        return error
+    return None
 
 
 def rm_sync(path, options=_JS_UNDEFINED, *_):
@@ -729,10 +760,9 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
         and options.get("force") is True
     ):
         path = _node_path(path, "fs.rmSync")
-        try:
-            _remove_all(path)
-        except FileNotFoundError:
-            pass
+        error = _remove_all(path)
+        if error is not None and error.errno != _errno.ENOENT:
+            raise error
         return _JS_UNDEFINED
     if not (isinstance(options, dict) and set(options) == {"force"} and options["force"] is True):
         raise TypeError(
@@ -1019,6 +1049,8 @@ def random_bytes(size, *rest):
 
 
 def buffer_from(value, encoding=_JS_UNDEFINED, *_):
+    if encoding is _JS_UNDEFINED and isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
     if not isinstance(value, str) or encoding not in (_JS_UNDEFINED, "utf8", "utf-8"):
         raise TypeError("ts2py: Buffer.from of anything but a string as utf8 is outside the subset")
     try:
@@ -2001,11 +2033,15 @@ def _node_utf8(text):
 
 
 def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
-    if rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
+    if not rest and options is _JS_UNDEFINED and isinstance(data, (bytes, bytearray, memoryview)):
+        payload = bytes(data)
+    elif rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
         raise TypeError(
-            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8') is outside the subset"
+            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8') or (path, buffer)"
+            " is outside the subset"
         )
-    payload = _node_utf8(data)
+    else:
+        payload = _node_utf8(data)
     fd = _os.open(_node_path(path, "fs.writeFileSync"), _OPEN_FLAGS["w"] | _BINARY, 0o666)
     try:
         view = memoryview(payload)
@@ -3188,3 +3224,109 @@ def mkdtemp_sync(prefix, *rest):
             raise OSError(error.errno, error.strerror, base + "XXXXXX") from None
         return path
     raise FileExistsError(_errno.EEXIST, _os.strerror(_errno.EEXIST), base + "XXXXXX")
+
+
+
+
+def assign_own(target, source, *_):
+    if not isinstance(target, dict) or not isinstance(source, dict):
+        raise TypeError("ts2py: assignOwn of anything but two plain objects is outside the subset")
+    target.update(source)
+    return _JS_UNDEFINED
+
+
+def py_lstrip(s, *_):
+    if type(s) is not str:
+        raise TypeError("ts2py: pyLstrip of anything but a string is outside the subset")
+    return s.lstrip()
+
+
+def is_agent_id(s, *_):
+    from bantamkit.touch.log import AGENT_ID
+
+    if type(s) is not str:
+        raise TypeError("ts2py: isAgentId of anything but a string is outside the subset")
+    return AGENT_ID.fullmatch(s) is not None
+
+
+def _repo_out(repo):
+    if repo is None:
+        return None
+    return {"top": repo.top, "gitdir": repo.gitdir, "id": repo.id}
+
+
+def find_repo(cwd, *_):
+    from bantamkit.touch.repo import find_repo as _find
+
+    if type(cwd) is not str:
+        raise TypeError("ts2py: findRepo of anything but a string is outside the subset")
+    return _repo_out(_find(cwd))
+
+
+def rel_path(repo, p, *_):
+    from bantamkit.touch.repo import Repo, relpath
+
+    if not isinstance(repo, dict) or type(p) is not str:
+        raise TypeError("ts2py: relPath of anything but a repo and a string is outside the subset")
+    return relpath(Repo(top=repo["top"], gitdir=repo["gitdir"], id=repo["id"]), p)
+
+
+class TouchLog(_JsObject):
+
+    _js_name = "TouchLog"
+    _js_own = frozenset({"read"})
+    _js_own_methods = frozenset({"read"})
+
+    def __init__(self, home=_JS_UNDEFINED, repo_id=_JS_UNDEFINED, *_):
+        from bantamkit.touch.log import TouchLog as _Log
+
+        if type(home) is not str or type(repo_id) is not str:
+            raise TypeError("ts2py: a TouchLog of anything but two strings is outside the subset")
+        object.__setattr__(self, "_js_log", _Log(home, repo_id))
+
+    def read(self, *_):
+        return self._js_log.read()
+
+
+def path_is_absolute(p, *_):
+    if type(p) is not str:
+        raise TypeError("ts2py: path.isAbsolute of anything but a string is outside the subset")
+    if _os.name != "nt":
+        return p[:1] == "/"
+    if not p:
+        return False
+    if p[0] in "/\\":
+        return True
+    return len(p) > 2 and p[0].isascii() and p[0].isalpha() and p[1] == ":" and p[2] in "/\\"
+
+
+def symlink_sync(target, path, kind=_JS_UNDEFINED, *_):
+    if kind is not _JS_UNDEFINED and kind is not None and kind not in ("dir", "file"):
+        raise TypeError("ts2py: fs.symlinkSync types other than dir/file are outside the subset")
+    link = _node_path(path, "fs.symlinkSync", "path")
+    try:
+        _os.symlink(
+            _node_path(target, "fs.symlinkSync", "target"), link, target_is_directory=kind == "dir"
+        )
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            raise PermissionError(_errno.EPERM, _os.strerror(_errno.EPERM), link) from None
+        raise
+    return _JS_UNDEFINED
+
+
+def readlink_sync(path, *rest):
+    if rest and rest[0] is not _JS_UNDEFINED:
+        raise TypeError("ts2py: fs.readlinkSync options are outside the subset")
+    p = _node_path(path, "fs.readlinkSync")
+    if _os.name == "nt":
+        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in _os.readlink(p))
+    return _os.readlink(_os.fsencode(p)).decode("utf-8", "replace")
+
+
+def is_os_error(e, *_):
+    if isinstance(e, OSError):
+        return True
+    if isinstance(e, _JsError):
+        return isinstance(e.__dict__.get("code"), str)
+    return False

@@ -196,6 +196,12 @@ def call(root: Path, c: dict):
         return str(sp.link_path(c["source"]))
     if fn == "repo_key":
         return sm.repo_key(at(c["root"]))
+    if fn == "status_line":
+        return sm.status_line(at(c["home"]), False)
+    if fn == "proposals_path":
+        return str(sm.proposals_path(c["home"]))
+    if fn == "write_proposals":
+        return str(sm.write_proposals(str(root / c["home"]), {"clusters": [], "version": 1}))
     if fn == "remove_dir":
         return si._remove_dir(Path(at(c["target"])))
     if fn == "si_undo":

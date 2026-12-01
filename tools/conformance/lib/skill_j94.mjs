@@ -413,6 +413,24 @@ const CH = (path, mode) => ({ fn: 'chmod', path, mode });
 {
   const C = (suite, name, calls) => add(suite, { name: `case/${name}`, calls, agree: true });
   C('skill-miner', 'repo-key-of-a-case-variant-root', [W('real/.git/HEAD', 'x'), { fn: 'repo_key', root: 'REAL' }]);
+  // J94-8 (#316 G6, skillmine generated; NOT ruled, the J94-8 report lists it): the proposals
+  // file's path is `path.join`'s, `..` and a leading `//` collapsed, where the hand-written
+  // `pathlib` kept them; so a home spelled `<link>/../h` writes under the lexical `h`, not under
+  // the link target's parent. The same move as J94-7's drafts log.
+  const M8 = (name, calls) => add('skill-miner', { name: `paths/${name}`, calls, agree: true });
+  M8('write-proposals-home-through-a-link-and-dot-dot', [MK('deep/d'), MK('h'), L('deep/d', 'lnk'), { fn: 'write_proposals', home: 'lnk/../h' }]);
+  M8('proposals-path-of-a-home-with-dot-dot', [{ fn: 'proposals_path', home: '/x/../h' }]);
+  M8('proposals-path-of-a-home-with-a-leading-double-slash', [{ fn: 'proposals_path', home: '//x//' }]);
+  // J94-8 (NOT ruled, the J94-8 report lists it): the status line counts a skill promoted when its
+  // `promoted` is anything but null, absent or false, `0` included; the hand-written Python's
+  // `not in (None, False)` left `0` out (`0 == False`), so it printed 3 here where Node prints 4.
+  const PROMOTED = { version: 1, skills: { a: { promoted: 0 }, b: { promoted: '' }, c: { promoted: [] }, d: { promoted: {} }, e: { promoted: false }, f: { promoted: null }, g: {} } };
+  const MINED = { clusters: [], miner: { error: null, ms: 1 }, ts: '2026-11-01T00:00:00Z', version: 1 };
+  M8('status-line-promoted-falsy-values', [
+    W('home/.bantamkit/skills-state.json', JSON.stringify(PROMOTED)),
+    W('home/.bantamkit/skill-proposals.json', JSON.stringify(MINED)),
+    { fn: 'status_line', home: 'home' },
+  ]);
   C('skill-host', 'known-skills-of-a-case-variant-root', [W('real/a-b/SKILL.md', skill('a-b')), { fn: 'known_skills', roots: ['REAL'] }]);
   // J94-5 (#316 G6, owner ruling 2026-11-29 item 25, paths: Python as Node): `gather` compares the
   // project root with the user root by `realpathSync.native`, which spells a folded name as the
@@ -613,6 +631,12 @@ async function nodeSide(ctx) {
         return sp.linkPath(c.source);
       case 'repo_key':
         return sm.repoKey(at(c.root));
+      case 'status_line':
+        return sm.statusLine(at(c.home), false);
+      case 'proposals_path':
+        return sm.proposalsPath(c.home);
+      case 'write_proposals':
+        return sm.writeProposals(raw(c.home), { clusters: [], version: 1 });
       case 'remove_dir':
         return si.removeDir(at(c.target)) ?? null;
       case 'si_undo':

@@ -32,6 +32,11 @@ module = "storage/logsegment.ts"
 name = "exclusive"
 why = "tests/test_storage_log.py patches the log segment's `exclusive` with a spy."
 
+[[rebound]]
+module = "skillpromote.ts"
+name = "rewrite_dir_atomic"
+why = "J94-8: bantamkit/skillpromote.py routes the copy refresh's rewrite through its own `rewrite_dir_atomic` (tests/test_skillpromote.py patches it to fail the swap)."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
@@ -270,7 +275,7 @@ why = "Node builtin: `os.urandom` (both the OS CSPRNG); the bytes are random eit
 name = "Buffer.from"
 py_name = "buffer_from"
 kind = "function"
-why = "Node global, `(string, 'utf8')` only: UTF-8, a lone surrogate written EF BF BD as Node's encoder writes it (tests/g2.rs)."
+why = "Node global, `(string, 'utf8')`: UTF-8, a lone surrogate written EF BF BD as Node's encoder writes it (tests/g2.rs). J94-8: `(buffer)` with no encoding, a copy of the bytes (skillinstall's `newVersion` compares a history file read back with `Buffer.from(u8).equals(raw)`)."
 
 [[adapter]]
 name = "Buffer.concat"
@@ -781,7 +786,7 @@ module = "node:fs"
 name = "writeFileSync"
 py_name = "write_file_sync"
 kind = "function"
-why = "Node builtin, `(path, string, 'utf8')` only: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode 0o666 under the umask, binary on Windows) and every byte of the string's UTF-8 written (Node loops until it is; a lone surrogate is U+FFFD's three bytes, as Node's encoder writes it), the path under the G2 path policy. The flags and mode are what `Path.write_text` opens with, which the hand-written queries module used for the sidecar and the term cache (tests/g3_store.rs `j89_5a_*`)."
+why = "Node builtin, `(path, string, 'utf8')` only: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode 0o666 under the umask, binary on Windows) and every byte of the string's UTF-8 written (Node loops until it is; a lone surrogate is U+FFFD's three bytes, as Node's encoder writes it), the path under the G2 path policy. The flags and mode are what `Path.write_text` opens with, which the hand-written queries module used for the sidecar and the term cache (tests/g3_store.rs `j89_5a_*`). J94-8: `(path, buffer)` with no options too, the buffer's bytes written the same way (the miner's proposals file and cache, written with `open(tmp, 'wb')` by the hand-written skillmine: the same flags and mode)."
 
 # J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts that is not compiled.
 [[adapter]]
@@ -1381,3 +1386,79 @@ name = "mkdtempSync"
 py_name = "mkdtemp_sync"
 kind = "function"
 why = "Node builtin, no options: libuv's `uv_fs_mkdtemp`, mkdtemp(3) of `prefix + 'XXXXXX'`: six characters of `[A-Za-z0-9]`, mode 0o700, a taken name drawn again, the path answered; any other mkdir(2) failure CPython's OSError of that errno with the template as its filename (Node: `EACCES: permission denied, mkdtemp '<prefix>XXXXXX'`), a NUL in the prefix Node's TypeError. The name made never reaches an answer (skilldraftcore's `shared` audits it as the root labelled `draft`, reports skill names only and removes it). `tools/ts2py-bantamkit/tests/j94_7.rs` pins the mode, the name's shape and the ENOENT/ENOTDIR/EACCES failures against Node; `--suite skill-draft` compares the gate."
+
+# J94-8 (#316 G6: skillinstallcore, skillminecore and skillpromote generated in one call).
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "assignOwn"
+py_name = "assign_own"
+kind = "function"
+why = "Python is the reference: `assignOwn` is Python's `dict.update(source)` over plain objects (its doc comment: every own key of `source` an own data property of `target`, `__proto__` included); the hand-written skillinstall and skillpromote wrote `state.clear(); state.update(fresh)`. Plain objects only, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyLstrip"
+py_name = "py_lstrip"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `pyLstrip` is CPython's `str.lstrip()` with no argument (pysem.ts measured its 29-character set against `str.isspace()`, as for `pyStrip`); the hand-written skillmine's `is_correction` called `.lstrip()`. An exact `str` for a `str`, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/touch/log.ts"
+name = "isAgentId"
+py_name = "is_agent_id"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `isAgentId` is `AGENT_ID.test(s)`, `/^[A-Za-z0-9_-]{1,64}$/`, the port of touch/log.py's `AGENT_ID.fullmatch(s)` (ASCII classes, `$` the end of the input without the m flag, as `fullmatch` is); touch/log.ts is G7 and not compiled. The #266 join reads it: `--suite skill-install` and `--suite skill-improve` compare the agent-attributed uses."
+
+[[adapter]]
+module = "runtime-ts/src/touch/repo.ts"
+name = "findRepo"
+py_name = "find_repo"
+kind = "function"
+why = "Python is the reference: touch/repo.ts ports touch/repo.py (G7, not compiled); `find_repo`'s frozen `Repo` is answered as the plain object `{top, gitdir, id}` the TypeScript returns, null for none. `--suite skill-miner` compares `repo_key` and the session pieces' repositories."
+
+[[adapter]]
+module = "runtime-ts/src/touch/repo.ts"
+name = "relPath"
+py_name = "rel_path"
+kind = "function"
+why = "Python is the reference: `relPath` ports touch/repo.py's `relpath(repo, path)`, called with the `Repo` the plain object names (the one `findRepo` answered). The hand-written skillmine called `relpath` on the same repository and path."
+
+[[adapter]]
+module = "runtime-ts/src/touch/log.ts"
+name = "TouchLog"
+py_name = "TouchLog"
+kind = "class"
+methods = ["read"]
+why = "Python is the reference: touch/log.ts ports touch/log.py (G7, not compiled); `new TouchLog(home, repoId).read()` is `TouchLog(home, repo_id).read()`, the rows the dicts it decodes, as the hand-written skillmine read them. Only `read` is reached."
+
+[[adapter]]
+module = "node:path"
+name = "isAbsolute"
+py_name = "path_is_absolute"
+kind = "function"
+contract = "bool"
+why = "Node builtin: lib/path.js's `posix.isAbsolute` (the first character `/`) and, on Windows, `win32.isAbsolute` ported statement for statement (a leading `/` or `\\`, or a drive letter, `:` and one of them). CPython's `posixpath.isabs` is the same test; `ntpath.isabs('\\\\x')` answers True on CPython <= 3.12 and False on 3.13+, so it is not used. Windows unmeasured (no Windows host)."
+
+[[adapter]]
+module = "node:fs"
+name = "symlinkSync"
+py_name = "symlink_sync"
+kind = "function"
+why = "Node builtin: symlink(2) through `os.symlink` (`'dir'` is `target_is_directory` on Windows, libuv's `UV_FS_SYMLINK_DIR`; no junctions on either side), a failure CPython's OSError of the errno libuv reports (EEXIST, EACCES, EPERM: skillpromote falls back to a copy on EPERM/EACCES). `--suite skill-promote` compares the link and the copy fallback."
+
+[[adapter]]
+module = "node:fs"
+name = "readlinkSync"
+py_name = "readlink_sync"
+kind = "function"
+why = "Node builtin, no options: readlink(2), the target's bytes decoded as Node decodes a name (UTF-8 with one U+FFFD per invalid subpart, the `readdirSync` row's decode); a failure CPython's OSError (EINVAL for a path that is no link). skillpromote's `real` follows a dangling link with it; `--suite skill-promote` (J94-1's dangling and looping link specs)."
+
+[[adapter]]
+module = "runtime-ts/src/oserror.ts"
+name = "isOsError"
+py_name = "is_os_error"
+kind = "function"
+contract = "bool"
+why = "Node builtin semantics: `e instanceof Error && typeof e.code === 'string'`, true for every fs failure (an errno `code`) and a Node argument error (`ERR_*`). In the generated Python an fs failure is CPython's OSError, which no compiled class test (`isinstance(e, _JsError)`) sees, so the test is an adapter: any OSError (a Node fs failure always carries a `code`; an OSError without a named errno only comes from a hand-written test seam, which the hand-written modules caught as they caught every OSError), or a JS Error with a string `code`. The hand-written skillpromote tested `isinstance(e, OSError)`. `--suite skill-promote` (the copy fallback on EPERM/EACCES, a refused link) and `--suite skill-improve` (a rollback whose history file is missing)."

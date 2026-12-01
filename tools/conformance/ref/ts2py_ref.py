@@ -155,6 +155,8 @@ def _adapters(request) -> dict:
             adapters.spawn_sync("exit 3", _probe_options(str(fact.parent))),
             adapters.spawn_sync("true", _probe_options(str(fact.parent / "no-such-dir"))),
         ],
+        # J94-8: the repository this checkout is (`{top, gitdir, id}`).
+        "find_repo": [adapters.find_repo(str(Path(__file__).resolve().parents[3]))],
         "component._context_in": [
             component._context_in(
                 types.SimpleNamespace(weights={}, strong_window=["p"], graph=None)
