@@ -84,6 +84,7 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_sort_lex,
     _js_sort_num,
     _js_sort_unique,
+    _js_sorted_keys,
     _js_str,
     _js_str_slice,
     _js_strict_eq,
@@ -1203,7 +1204,7 @@ def _js_method_HotIndex_load(self):
         return None
     sh = _js_get(top, "shards")
     prints = sh
-    fams = _js_m_sort(_js_object_keys(sh), cmp_codepoint)
+    fams = _js_sorted_keys(sh, cmp_codepoint)
     if len(fams) != len(FAMILIES) or _js_m_some(fams, lambda f, i, *_: not _js_strict_eq(f, _js_list_at(FAMILIES, i))):
         return None
     if not all(_is_fps(_js_get(sh, f)) for f in FAMILIES):

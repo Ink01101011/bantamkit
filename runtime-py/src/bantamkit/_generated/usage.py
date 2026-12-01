@@ -34,7 +34,6 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_m_map,
     _js_m_set,
     _js_m_slice,
-    _js_m_split,
     _js_m_toFixed,
     _js_m_toString,
     _js_max,
@@ -49,6 +48,7 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_re_exec,
     _js_row,
     _js_size,
+    _js_split_len,
     _js_str,
     _js_str_slice,
     _js_strict_eq,
@@ -302,7 +302,7 @@ def _weights_of(events, now):
 
 
 def _count_newlines(b):
-    return len(_js_m_split(_js_m_toString(b, "latin1"), "\n")) - 1
+    return _js_split_len(_js_m_toString(b, "latin1"), "\n") - 1
 
 
 _MISSED: _JsAny = _JsMap()

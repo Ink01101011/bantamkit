@@ -35,6 +35,9 @@ const DICTS = [
   { file: 'src/storage/nativefact.ts', provider: 'parse_native' },
   { file: 'src/memory/dreamre.ts', provider: 'py_relative_scan' },
   { file: 'src/memory/grantconfig.ts', provider: 'parse_config_document' },
+  // J94-4P (#316 G6): `parseJsonJs`'s `{t, tags, value}` (`PyJsDocument`), before the file's other
+  // shapes, which `parse_json` builds.
+  { file: 'src/pyjson.ts', type: 'PyJsDocument', provider: 'parse_json_js' },
   { file: 'src/pyjson.ts', provider: 'parse_json' },
   { file: 'src/touch/recallfile.ts', provider: 'file_links' },
   { file: 'src/touch/context.ts', provider: 'component._context_in' },
@@ -144,7 +147,7 @@ export function adapterReads(repoRoot, sources) {
             (classes[cls.cls] ??= new Set()).add(member);
             continue;
           }
-          const dict = DICTS.find((d) => d.file === declFile);
+          const dict = DICTS.find((d) => d.file === declFile && (d.type === undefined || d.type === name));
           if (dict) {
             const literals = {};
             const declared = [];

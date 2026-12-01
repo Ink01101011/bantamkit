@@ -983,12 +983,30 @@ def _js_m_startsWith(receiver, prefix):
     raise _js_outside("startsWith", receiver)
 
 
+def _js_split_len(receiver, separator):
+    """J94-4P: `len(_js_m_split(receiver, separator))`. For two `str`s and a non-empty separator,
+    `_js_m_split` splits the receiver's UTF-16 units at each of the separator's, left to right and
+    never overlapping, which is what `str.count` counts: one part more than that. An ASCII
+    separator is counted in the receiver itself: the units differ from its characters only where
+    an astral character is two surrogate units, and no ASCII unit is either of those."""
+    if type(receiver) is str and type(separator) is str and separator:
+        if separator.isascii():
+            return receiver.count(separator) + 1
+        return _js_code_units(receiver).count(_js_code_units(separator)) + 1
+    return len(_js_m_split(receiver, separator))
+
+
 def _js_m_split(receiver, separator):
     if isinstance(receiver, str) and isinstance(separator, (_js_re.Pattern, _JsGlobalRegExp)):
         return _js_split_regex(receiver, separator)
     if isinstance(receiver, str) and isinstance(separator, str):
         if receiver.isascii() and separator.isascii():
             return list(receiver) if separator == "" else receiver.split(separator)
+        # J94-4P: a non-empty ASCII separator and a receiver with no surrogate code point: the
+        # cuts fall where they fall in its units (no ASCII unit is half of an astral character),
+        # and each part, holding no surrogate, is canonical as `str.split` gives it.
+        if separator and separator.isascii() and _js_lacks_surrogate(receiver):
+            return receiver.split(separator)
         # J86: by UTF-16 code unit, so `""` splits an astral character into its two surrogates
         # and a separator that is half of a pair is found inside one, as in JS.
         units = _js_code_units(receiver)
@@ -997,7 +1015,7 @@ def _js_m_split(receiver, separator):
         parts = units.split(_js_code_units(separator))
         # J89-2: with no surrogate anywhere in the units, every part is already canonical
         # (`_js_from_units` would return it unchanged), so the per-part pass is skipped.
-        if _JS_SURROGATE.search(units) is None:
+        if _js_lacks_surrogate(units):
             return parts
         return [_js_from_units(part) for part in parts]
     raise _js_outside("split", receiver)
@@ -1270,6 +1288,16 @@ def _js_utf16(text):
     return text.encode("utf-16-be", "surrogatepass")
 
 
+def _js_sorted_keys(value, compare):
+    """J94-4P: `Object.keys(value).sort(compare)`, `compare` an adapter whose row promises
+    code-point order (the compiler checks it). A dict whose keys are all `str`s has exactly those
+    own keys, which code-point order (`str`'s own `<`; no two keys tie) puts in `sorted`'s order
+    whatever order `Object.keys` gave them; anything else is the general lowering."""
+    if type(value) is dict and set(map(type, value)) <= _JS_STR_ONLY:
+        return sorted(value)
+    return _js_m_sort(_js_object_keys(value), compare)
+
+
 def _js_m_sort(receiver, compare=_JS_UNDEFINED):
     """`.sort`: stable, in place, returns the array; `undefined` last; NaN from `compare` is 0."""
     items = _js_array("sort", receiver)
@@ -1436,11 +1464,22 @@ _JS_TRAIL_MIN: _Final = chr(0xDC00)
 _JS_TRAIL_MAX: _Final = chr(0xDFFF)
 
 
+def _js_lacks_surrogate(text):
+    """J94-4P: `_JS_SURROGATE.search(text) is None`: whether `text` holds no code point in
+    U+D800..U+DFFF. Python's strict UTF-8 encoder refuses exactly those (`UnicodeEncodeError`) and
+    encodes every other code point, and it runs several times faster than the regex scan."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _js_from_units(text):
     """The canonical spelling of a JS string held as code units: every lead surrogate followed by a
     trail surrogate joined into its astral character, lone surrogates kept. Two halves that meet by
     concatenation form one character in JS, so they must here too."""
-    if text.isascii() or _JS_SURROGATE.search(text) is None:
+    if text.isascii() or _js_lacks_surrogate(text):
         return text
     return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
 

@@ -22,6 +22,7 @@ import zlib as _zlib
 
 from __RUNTIME__ import (
     _JS_UNDEFINED,
+    _js_lacks_surrogate,
     _js_lifted,
     _js_m_toLowerCase,
     _js_num,
@@ -1177,8 +1178,13 @@ def buffer_from(value, encoding=_JS_UNDEFINED, *_):
     bytes (EF BF BD), as Node's encoder writes it."""
     if not isinstance(value, str) or encoding not in (_JS_UNDEFINED, "utf8", "utf-8"):
         raise TypeError("ts2py: Buffer.from of anything but a string as utf8 is outside the subset")
-    if not value.isascii() and any(0xD800 <= ord(c) <= 0xDFFF for c in value):
-        value = "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in value)
+    # J94-4P: the strict encode first, which refuses exactly a code point in U+D800..U+DFFF
+    # (`UnicodeEncodeError`); only then the scan that writes each as U+FFFD (EF BF BD).
+    try:
+        return value.encode("utf-8")
+    except UnicodeEncodeError:
+        pass
+    value = "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in value)
     return value.encode("utf-8")
 
 
@@ -1793,7 +1799,13 @@ def is_text_key(key, *_):
 
 
 def well_formed(text, *_):
-    """`wellFormed` (factfile.ts, J94-4): `_generated/factfile.py`'s, compiled from it."""
+    """`wellFormed` (factfile.ts, J94-4): `_generated/factfile.py`'s, compiled from it.
+
+    J94-4P: a `str` holding no code point in U+D800..U+DFFF (`_js_lacks_surrogate`) is answered
+    as it is: its UTF-16 units hold surrogates only in the pairs of its astral characters, so the
+    lone-surrogate pattern matches nothing and the compiled `replace` answers the same string."""
+    if type(text) is str and _js_lacks_surrogate(text):
+        return text
     return _factfile("well_formed")(text)
 
 
@@ -2205,15 +2217,78 @@ def parse_json(text, *_):
     J89-5d/J89-5e row. `RecursionError` stays mapped the same way, as the backstop."""
     if not isinstance(text, str):
         raise TypeError("ts2py: parseJson of anything but a string is outside the subset")
+    return _tagged(_json_loads_bounded(text))
+
+
+def _json_loads_bounded(text, **options):
+    # `parse_json`'s read (J94-4P: shared with `parse_json_js`, which may pass `parse_int`): the
+    # 512 depth, then `json.loads`.
     if _json_too_deep(text):
         raise _JsRangeError("Maximum call stack size exceeded")
     try:
-        value = _stdlib312().json_loads(text)
+        return _stdlib312().json_loads(text, **options)
     except RecursionError:
         raise _JsRangeError("Maximum call stack size exceeded") from None
     except ValueError as error:
         raise PyJSONDecodeError(str(error)) from None
-    return _tagged(value)
+
+
+def _json_tag(item):
+    # J94-4P: the `t` `_tagged` gives a value `json.loads` builds (each matched by exact type).
+    kind = type(item)
+    if kind is str:
+        return "str"
+    if kind is dict:
+        return "dict"
+    if kind is list:
+        return "list"
+    if kind is int:
+        return "int"
+    if item is None:
+        return "null"
+    if kind is bool:
+        return "bool"
+    if kind is float:
+        return "float"
+    raise TypeError("ts2py: parseJsonJs of a " + kind.__name__ + " is outside the subset")
+
+
+_JSON_DIGITS_TO_ZERO = bytes.maketrans(b"123456789", b"000000000")
+_JSON_SIXTEEN_ZEROS = b"0" * 16
+
+
+def parse_json_js(text, *_):
+    """`parseJsonJs` (runtime-ts/src/pyjson.ts, J94-4P): `toJs(parseJson(text))` with the tag of the
+    document and, for a dict, of each value, as `{t, tags, value}`; `parse_json`'s refusals.
+
+    `to_js(_tagged(v))` of what `json.loads` built is `v` again, container for container and in
+    the same order, but for an int past 2**53, which `to_js` rounds (`_js_num`). An int token of
+    15 digits or fewer is below 2**53, so a text with no run of 16 ASCII digits (no byte of a
+    multi-byte UTF-8 sequence is one) has none, and `v` is the answer. A text with such a run (a
+    hex digest may hold one) is read with a `parse_int` that is `int` and notes an int outside
+    +-2**53 (`int(token)` is what `json.loads` makes of an int token itself, its `ValueError`
+    included); only a `v` holding one takes the tagged way. `v` is fresh from `json.loads`:
+    nothing else holds it."""
+    if not isinstance(text, str):
+        raise TypeError("ts2py: parseJsonJs of anything but a string is outside the subset")
+    digits = text.encode("utf-8", "surrogatepass").translate(_JSON_DIGITS_TO_ZERO)
+    unsafe = []
+    if _JSON_SIXTEEN_ZEROS in digits:
+
+        def parse_int(token):
+            number = int(token)
+            if not -(2**53) <= number <= 2**53:
+                unsafe.append(number)
+            return number
+
+        value = _json_loads_bounded(text, parse_int=parse_int)
+    else:
+        value = _json_loads_bounded(text)
+    tags = _JsMap()
+    if type(value) is dict:
+        tags._entries = {k: _json_tag(v) for k, v in value.items()}
+    value_js = _to_js(_tagged(value)) if unsafe else value
+    return {"t": _json_tag(value), "tags": tags, "value": value_js}
 
 
 def _untagged_fast(item):
@@ -2296,23 +2371,48 @@ _DUMP_OPTIONS = frozenset({"indent", "sortKeys", "ensureAscii", "separators"})
 def dump_json(value, options=_JS_UNDEFINED, *_):
     """`dumpJson` (runtime-ts/src/pyjson.ts): `json.dumps` with the options it ports (`indent`,
     `sort_keys`, `ensure_ascii`, `separators`; `allow_nan` and float `repr` as CPython's)."""
+    options = _json_dump_options(options)
+    plain = _untagged(value)
+    return _json.dumps(plain, **_json_dump_kwargs(options))
+
+
+def dump_json_js(value, options=_JS_UNDEFINED, *_):
+    """`dumpJsonJs` (runtime-ts/src/pyjson.ts, J94-4P): `dump_json(from_js(value), options)`. The
+    value is lifted in one pass (`_js_lifted`, which builds what `_untagged(from_js(value))` is);
+    a value it does not take (it raises: a compiled class instance, an int past the double range,
+    one nested past the stack) goes through `from_js` and `dump_json` themselves, so the answer or
+    refusal is theirs. The lift only reads, so starting over cannot change either."""
+    try:
+        plain = _js_lifted(value)
+    except Exception:  # noqa: BLE001 - every refusal is the general path's to answer
+        return dump_json(from_js(value), options)
+    options = _json_dump_options(options)
+    return _json.dumps(plain, **_json_dump_kwargs(options))
+
+
+def _json_dump_options(options):
+    # `dump_json`'s options, refused before the value is untagged (J94-4P: shared with
+    # `dump_json_js`, and split from `_json_dump_kwargs` to keep `dump_json`'s order).
     if options is _JS_UNDEFINED:
         options = {}
     if not isinstance(options, dict) or not set(options) <= _DUMP_OPTIONS:
         raise TypeError("ts2py: dumpJson with those options is outside the subset")
+    return options
 
+
+def _json_dump_kwargs(options):
+    # `dump_json`'s options as `json.dumps` keywords, read after the value is untagged.
     def opt(name, default):
         got = options.get(name, _JS_UNDEFINED)
         return default if got is _JS_UNDEFINED or got is None else got
 
     separators = opt("separators", None)
-    return _json.dumps(
-        _untagged(value),
-        indent=opt("indent", None),
-        sort_keys=opt("sortKeys", False) is True,
-        ensure_ascii=opt("ensureAscii", True) is not False,
-        separators=None if separators is None else (separators[0], separators[1]),
-    )
+    return {
+        "indent": opt("indent", None),
+        "sort_keys": opt("sortKeys", False) is True,
+        "ensure_ascii": opt("ensureAscii", True) is not False,
+        "separators": None if separators is None else (separators[0], separators[1]),
+    }
 
 
 def encode_basestring_ascii(text, *_):

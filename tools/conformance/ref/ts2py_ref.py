@@ -140,6 +140,11 @@ def _adapters(request) -> dict:
             adapters.parse_config_document(text) for text in ("", "- 1\n", "a: [x, 1]\nb: 2\n")
         ],
         "parse_json": [adapters.parse_json('{"a": [1, 1.5, "s", true, null, {}]}')],
+        # J94-4P: `{t, tags, value}` of a dict document, of one with a 16-digit run, and of a list.
+        "parse_json_js": [
+            adapters.parse_json_js(text)
+            for text in ('{"version": 1, "skills": {}}', '{"h": "1234567890123456", "n": 2}', "[1]")
+        ],
         "file_links": [adapters.file_links(str(fact), [])],
         "experiment_rank": [
             adapters.experiment_rank([{"id": "a", "score": "1", "sha": "0" * 40}], "minimize")

@@ -675,3 +675,19 @@ test('parse refuses what the reader refuses, as the reference now does (job73 C8
   assert.equal(doc.description, 'fish & chips!');
   assert.deepEqual(doc.metadata, { k: 'a {b} c', j: '{}' });
 });
+
+test('yamlQuote and hasSteps answer as their one-pass forms must (J94-4P)', () => {
+  // The fast path of a string nothing in it changes, beside each unit that sends it the long way.
+  assert.equal(sf.yamlQuote('plain ไทย words'), '"plain ไทย words"');
+  assert.equal(sf.yamlQuote('say "hi"'), '"say \\"hi\\""');
+  assert.equal(sf.yamlQuote('a\\b'), '"a\\\\b"');
+  assert.equal(sf.yamlQuote('tab\there'), '"tab\\there"');
+  assert.equal(sf.yamlQuote('nel\u0085 ls  bom﻿'), '"nel\\u0085 ls\\u2028 bom\\ufeff"');
+  assert.equal(sf.yamlQuote('\u{1F600} lone \ud83d'), '"\u{1F600} lone \\ud83d"');
+  // A `#` heading breaks the section; a line of blanks (spaces, tabs) is no step.
+  assert.equal(sf.hasSteps('## Steps\n# H\n1. x'), false);
+  assert.equal(sf.hasSteps('## Steps\n#tag\n'), true);
+  assert.equal(sf.hasSteps('## Steps\n\t \n'), false);
+  assert.equal(sf.hasSteps('## Steps\n\t \n\tx'), true);
+  assert.equal(sf.hasSteps('## Steps  \n\n## Next\n1. x'), false);
+});

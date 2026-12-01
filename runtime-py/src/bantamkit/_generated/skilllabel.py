@@ -111,7 +111,7 @@ LABEL_STOPWORDS_EN: _JsAny = _JsSet(["a", "about", "after", "all", "also", "an",
 
 
 def _label_word_kept(word):
-    return len([*word]) > 1 and not _JS_RE_0.search(_js_code_units(word)) is not None and not _js_m_has(LABEL_STOPWORDS_EN, word)
+    return len(word) > 1 and not _JS_RE_0.search(_js_code_units(word)) is not None and not _js_m_has(LABEL_STOPWORDS_EN, word)
 
 
 def _tokenize_label__typed(text):

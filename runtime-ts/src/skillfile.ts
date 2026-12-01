@@ -14,7 +14,7 @@ import * as path from 'node:path';
 
 import { FactParseError, isTextKey, parseFrontmatterCodec, wellFormed } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
-import { dumpJson, fromJs, parseJson, toJs, type PyValue } from './pyjson.js';
+import { dumpJsonJs, parseJsonJs, type PyJsDocument } from './pyjson.js';
 import { cmpCodepoint, pyRepr, pyStrip } from './pysem.js';
 import { exclusive } from './storage/lock.js';
 import { parseNow } from './storage/retention.js';
@@ -523,21 +523,35 @@ export function bodyLines(body: string): number {
 }
 
 export function hasSteps(body: string): boolean {
-  const lines = body.split('\n');
-  for (let i = 0; i < lines.length; i += 1) {
-    if (lines[i]!.replace(/[ \t]+$/, '') !== '## Steps') continue;
-    for (const nxt of lines.slice(i + 1)) {
-      if (HEADING_BREAK.test(nxt)) return false;
-      if (nxt.replace(/^[ \t]+|[ \t]+$/g, '') !== '') return true;
+  // One pass (J94-4P): the first `## Steps` line opens the section; past it, a heading break
+  // answers false (only a line starting `#` can be one) and a line holding anything but blanks
+  // (anything left once its leading `[ \t]` run is gone) true.
+  let inSteps = false;
+  for (const line of body.split('\n')) {
+    if (!inSteps) {
+      inSteps = line.replace(/[ \t]+$/, '') === '## Steps';
+      continue;
     }
-    return false;
+    if (line.startsWith('#') && HEADING_BREAK.test(line)) return false;
+    if (line.replace(/^[ \t]+/, '') !== '') return true;
   }
   return false;
 }
 
 export function validate(doc: SkillDoc, dirname: string | null = null): string[] {
+  // The record's fields read once each, in the order the rules read them (J94-4P: `doc` is a
+  // plain record; in `validateFields` the three strings are proven `str`s in the generated Python).
+  return validateFields(doc.name, doc.description, doc.body, doc.metadata, dirname);
+}
+
+function validateFields(
+  name: string,
+  description: string,
+  body: string,
+  metadata: Record<string, unknown>,
+  dirname: string | null,
+): string[] {
   const out: string[] = [];
-  const name = doc.name;
   if (cpLen(name) > NAME_MAX || !NAME_RE.test(name)) {
     out.push(`name ${pyRepr(name)} must be 1-${NAME_MAX} characters of a-z, 0-9 and single inner hyphens`);
   } else if (GENERIC_NAMES.includes(name)) {
@@ -546,14 +560,14 @@ export function validate(doc: SkillDoc, dirname: string | null = null): string[]
   if (dirname !== null && dirname !== name) {
     out.push(`name ${pyRepr(name)} does not match its directory ${pyRepr(dirname)}`);
   }
-  const d = cpLen(doc.description);
+  const d = cpLen(description);
   if (d > DESC_MAX) out.push(`description is ${d} characters; at most ${DESC_MAX}`);
-  const n = bodyLines(doc.body);
+  const n = bodyLines(body);
   if (n > BODY_MAX_LINES) out.push(`body is ${n} lines; at most ${BODY_MAX_LINES}`);
-  for (const key of Object.keys(doc.metadata).sort(cmpCodepoint)) {
-    if (typeof doc.metadata[key] !== 'string') out.push(`metadata ${key} must be a string`);
+  for (const key of Object.keys(metadata).sort(cmpCodepoint)) {
+    if (typeof metadata[key] !== 'string') out.push(`metadata ${key} must be a string`);
   }
-  if (!hasSteps(doc.body)) out.push('## Steps is missing or empty');
+  if (!hasSteps(body)) out.push('## Steps is missing or empty');
   return out;
 }
 
@@ -563,10 +577,12 @@ export function canonicalHash(text: string): string {
   text = wellFormed(lf(text));
   const parts = splitFront(text);
   if (parts !== null && (parts[0] === '' || parts[0] === '﻿')) {
-    const lines = parts[1].split('\n').map((l) => {
+    // A for-of, not `.map` (J94-4P): each `l` is then a proven string where it is read.
+    const lines: string[] = [];
+    for (const l of parts[1].split('\n')) {
       const m = HASH_LINE.exec(l);
-      return m === null ? l : `${m[0]} ""`;
-    });
+      lines.push(m === null ? l : `${m[0]} ""`);
+    }
     text = `${parts[0]}---\n${lines.join('\n')}---\n${parts[2]}`;
   }
   return createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
@@ -608,19 +624,27 @@ const ESCAPES: Record<string, string> = {
   '\f': '\\f',
 };
 const ESCAPED = new Set([0x2028, 0x2029, 0xfeff, 0xfffe, 0xffff]);
+// Every unit `yamlQuote`'s loop does not copy as it is (`ESCAPES`' keys are `"`, `\\` and controls).
+const QUOTE_CHANGES = /["\\\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff\ud800-\udfff]/;
 
 /** A one-line YAML double-quoted scalar both readers take back as `s` (see the reference). */
 export function yamlQuote(s: string): string {
-  let out = '"';
+  // J94-4P: a string holding no unit the loop below would write otherwise (an `ESCAPES` key, a
+  // control, C1, an `ESCAPED` code point or any surrogate unit, an astral pair's included) is its
+  // characters as they are, between the quotes.
+  if (!QUOTE_CHANGES.test(s)) return `"${s}"`;
+  // Gathered as parts and joined once, as the reference gathers it (J94-4P).
+  const parts: string[] = ['"'];
   for (const ch of s) {
     const o = ch.codePointAt(0)!;
     const esc = ESCAPES[ch];
-    if (esc !== undefined) out += esc;
-    else if (o < 0x20 || (o >= 0x7f && o <= 0x9f) || ESCAPED.has(o) || (o >= 0xd800 && o <= 0xdfff)) {
-      out += `\\u${o.toString(16).padStart(4, '0')}`;
-    } else out += ch;
+    if (esc !== undefined) parts.push(esc);
+    else if (o < 0x20 || (o >= 0x7f && o <= 0x9f) || (o >= 0x2028 && ESCAPED.has(o)) || (o >= 0xd800 && o <= 0xdfff)) {
+      parts.push(`\\u${o.toString(16).padStart(4, '0')}`);
+    } else parts.push(ch);
   }
-  return `${out}"`;
+  parts.push('"');
+  return parts.join('');
 }
 
 function nameScalar(name: string): string {
@@ -630,11 +654,12 @@ function nameScalar(name: string): string {
 
 export function render(doc: SkillDoc): string {
   const lines = ['---', `name: ${nameScalar(doc.name)}`, `description: ${yamlQuote(doc.description)}`];
-  const keys = Object.keys(doc.metadata).sort(cmpCodepoint);
+  const metadata = doc.metadata;
+  const keys = Object.keys(metadata).sort(cmpCodepoint);
   if (keys.length > 0) {
     lines.push('metadata:');
     for (const key of keys) {
-      const value = doc.metadata[key];
+      const value = metadata[key];
       if (!KEY_RE.test(key)) throw new SkillFileError(`metadata key ${pyRepr(key)} cannot be written`);
       if (typeof value !== 'string') throw new SkillFileError(`metadata ${key} must be a string`);
       lines.push(`  ${key}: ${yamlQuote(value)}`);
@@ -848,12 +873,9 @@ export function backupStamp(now: string): string {
   } catch {
     throw new SkillFileError(`not a timestamp: ${pyRepr(String(now))}`);
   }
-  const p = (n: number, w = 2): string => String(n).padStart(w, '0');
-  return (
-    `${p(new Date(ms).getUTCFullYear(), 4)}${p(new Date(ms).getUTCMonth() + 1)}${p(new Date(ms).getUTCDate())}` +
-    `T${p(new Date(ms).getUTCHours())}${p(new Date(ms).getUTCMinutes())}${p(new Date(ms).getUTCSeconds())}` +
-    `.${p(new Date(ms).getUTCMilliseconds(), 3)}Z`
-  );
+  // `parseNow` answers years 1-9999 only, which `toISOString` spells `YYYY-MM-DDTHH:mm:ss.sssZ`:
+  // the stamp is that less its `-` and `:` (J94-4P; each field zero-padded as before).
+  return new Date(ms).toISOString().replace(/[-:]/g, '');
 }
 
 function newBackup(root: string, name: string, now: string, fill: (tmp: string) => void): string {
@@ -1043,24 +1065,24 @@ export function readState(home: string): SkillsState {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { version: STATE_VERSION, skills: {} };
     throw e;
   }
-  let py: PyValue;
+  let got: PyJsDocument;
   try {
-    py = parseJson(STRICT.decode(raw));
+    got = parseJsonJs(STRICT.decode(raw));
   } catch {
     throw new SkillFileError(`${STATE_NAME} is not readable JSON`);
   }
-  const version = py.t === 'dict' ? py.v.get('version') : undefined;
-  const skills = py.t === 'dict' ? py.v.get('skills') : undefined;
-  if (version?.t !== 'int' || version.v !== BigInt(STATE_VERSION) || skills?.t !== 'dict') {
+  // A Python `int` 1 (not `1.0`, not `true`): the tag says `int`, and `toJs` of an int is 1
+  // only for the int 1 (J94-4P: the tags of the top level, not the whole tagged tree).
+  const doc = got.value as SkillsState;
+  if (got.t !== 'dict' || got.tags.get('version') !== 'int' || doc.version !== STATE_VERSION || got.tags.get('skills') !== 'dict') {
     throw new SkillFileError(`${STATE_NAME} is not a version ${STATE_VERSION} skills state`);
   }
-  const doc = toJs(py);
-  return doc as SkillsState;
+  return doc;
 }
 
 export function stateBytes(state: Record<string, unknown>): Buffer {
   const doc = { ...state, version: STATE_VERSION };
-  return Buffer.from(`${dumpJson(fromJs(doc), { indent: 2, sortKeys: true, ensureAscii: false })}\n`, 'utf8');
+  return Buffer.from(`${dumpJsonJs(doc, { indent: 2, sortKeys: true, ensureAscii: false })}\n`, 'utf8');
 }
 
 export function writeState(home: string, state: Record<string, unknown>): void {

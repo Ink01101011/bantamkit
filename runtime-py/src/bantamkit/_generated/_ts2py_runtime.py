@@ -826,17 +826,27 @@ def _js_m_startsWith(receiver, prefix):
     raise _js_outside("startsWith", receiver)
 
 
+def _js_split_len(receiver, separator):
+    if type(receiver) is str and type(separator) is str and separator:
+        if separator.isascii():
+            return receiver.count(separator) + 1
+        return _js_code_units(receiver).count(_js_code_units(separator)) + 1
+    return len(_js_m_split(receiver, separator))
+
+
 def _js_m_split(receiver, separator):
     if isinstance(receiver, str) and isinstance(separator, (_js_re.Pattern, _JsGlobalRegExp)):
         return _js_split_regex(receiver, separator)
     if isinstance(receiver, str) and isinstance(separator, str):
         if receiver.isascii() and separator.isascii():
             return list(receiver) if separator == "" else receiver.split(separator)
+        if separator and separator.isascii() and _js_lacks_surrogate(receiver):
+            return receiver.split(separator)
         units = _js_code_units(receiver)
         if separator == "":
             return list(units)
         parts = units.split(_js_code_units(separator))
-        if _JS_SURROGATE.search(units) is None:
+        if _js_lacks_surrogate(units):
             return parts
         return [_js_from_units(part) for part in parts]
     raise _js_outside("split", receiver)
@@ -1066,6 +1076,12 @@ def _js_utf16(text):
     return text.encode("utf-16-be", "surrogatepass")
 
 
+def _js_sorted_keys(value, compare):
+    if type(value) is dict and set(map(type, value)) <= _JS_STR_ONLY:
+        return sorted(value)
+    return _js_m_sort(_js_object_keys(value), compare)
+
+
 def _js_m_sort(receiver, compare=_JS_UNDEFINED):
     items = _js_array("sort", receiver)
     present = [item for item in items if item is not _JS_UNDEFINED]
@@ -1204,8 +1220,16 @@ _JS_TRAIL_MIN: _Final = chr(0xDC00)
 _JS_TRAIL_MAX: _Final = chr(0xDFFF)
 
 
+def _js_lacks_surrogate(text):
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _js_from_units(text):
-    if text.isascii() or _JS_SURROGATE.search(text) is None:
+    if text.isascii() or _js_lacks_surrogate(text):
         return text
     return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
 

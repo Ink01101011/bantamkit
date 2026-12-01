@@ -21,15 +21,14 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_json_stringify,
     _js_len,
     _js_m_has,
-    _js_m_sort,
     _js_m_toLowerCase,
     _js_m_trim,
     _js_now,
     _js_object_assign,
     _js_object_from_entries,
-    _js_object_keys,
     _js_re,
     _js_size,
+    _js_sorted_keys,
     _js_str,
     _js_throw,
     _js_truthy,
@@ -97,14 +96,14 @@ def encode_record(epoch_ms, tool, outcome, detail):
 
 
 def _record_object__typed(epoch_ms, tool, outcome, detail):
-    sorted_ = _js_object_from_entries([[key, _js_get(detail, key)] for key in _js_m_sort(_js_object_keys(detail), cmp_codepoint)])
+    sorted_ = _js_object_from_entries([[key, _js_get(detail, key)] for key in _js_sorted_keys(detail, cmp_codepoint)])
     return {"v": SCHEMA_VERSION, "ts": _format_timestamp__typed(epoch_ms), "tool": tool, "outcome": outcome, "detail": sorted_}
 
 
 def _record_object(epoch_ms, tool, outcome, detail):
     if _js_is_double(epoch_ms) and type(tool) is str and type(outcome) is str:
         return _record_object__typed(epoch_ms, tool, outcome, detail)
-    sorted_ = _js_object_from_entries([[key, _js_get(detail, key)] for key in _js_m_sort(_js_object_keys(detail), cmp_codepoint)])
+    sorted_ = _js_object_from_entries([[key, _js_get(detail, key)] for key in _js_sorted_keys(detail, cmp_codepoint)])
     return {"v": SCHEMA_VERSION, "ts": format_timestamp(epoch_ms), "tool": tool, "outcome": outcome, "detail": sorted_}
 
 

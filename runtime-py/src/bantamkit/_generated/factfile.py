@@ -4,6 +4,7 @@
 """Generated from `runtime-ts/src/memory/factfile.ts` by tools/ts2py; the TypeScript source is the documentation."""
 
 from ._ts2py_runtime import (  # noqa: F401
+    _JS_OBJECT_PROTO_NAMES,
     _JS_OBJECT_PROTOTYPE,
     _JS_UNDEFINED,
     _ClassVar,
@@ -55,7 +56,6 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_put,
     _js_re,
     _js_re_exec,
-    _js_re_replace,
     _js_regexp_dynamic,
     _js_rows,
     _js_spread,
@@ -476,7 +476,7 @@ def _scan_node__typed(front, pos):
         return _scan_flow_sequence__typed(front, pos)
     if ch == "|" or ch == ">":
         return _scan_block_scalar__typed(front, pos)
-    refused = _js_get(_REFUSED_INDICATORS, ch)
+    refused = _REFUSED_INDICATORS.get(ch, _JS_UNDEFINED) if ch not in _JS_OBJECT_PROTO_NAMES else _js_get(_REFUSED_INDICATORS, ch)
     if refused is not _JS_UNDEFINED:
         _refuse_indicator__typed(front, pos, refused)
     if (ch == "-" or ch == "?" or ch == ":") and _blank_or_end(_js_units_at(_jsu_front, front, _js_num(pos + 1))):
@@ -909,7 +909,7 @@ def _scan_plain__typed(front, pos):
         cut = raw if hash_ == -1 else _js_units_slice(_jsu_raw, 0, hash_)
         if _js_str_includes(cut, "\t"):
             raise FactParseError("a tab inside a plain scalar is not readable YAML — PyYAML's pure-Python scanner rejects it too: " + _js_str(_line__typed(front, i)))
-        piece = _js_re_replace(_js_re_replace(cut, _JS_RE_9, ""), _JS_RE_10, "")
+        piece = cut.rstrip(" \t").lstrip(" \t")
         if len(pieces) > 0 and piece == "":
             rest = _js_get(_js_re_exec(_JS_RE_4, _js_units_slice(_jsu_front, i)), 0)
             _jsu_rest = _js_code_units(rest)
@@ -945,7 +945,7 @@ def _scan_plain(front, pos):
         cut = raw if hash_ == -1 else _js_m_slice(raw, 0, hash_)
         if _js_m_includes(cut, "\t"):
             raise FactParseError("a tab inside a plain scalar is not readable YAML — PyYAML's pure-Python scanner rejects it too: " + _js_str(_line(front, i)))
-        piece = _js_re_replace(_js_m_replace(cut, _JS_RE_9, ""), _JS_RE_10, "")
+        piece = _js_m_replace(cut, _JS_RE_9, "").lstrip(" \t")
         if len(pieces) > 0 and piece == "":
             rest = _js_get(_js_m_exec(_JS_RE_4, _js_m_slice(front, i)), 0)
             _jsu_rest = _js_code_units(rest)
@@ -1070,7 +1070,7 @@ def _unescape__typed(front, at):
     simple = _js_m_get(_UNESCAPE, code)
     if simple is not _JS_UNDEFINED:
         return [simple, 2]
-    width = _js_get(_NUMERIC_ESCAPE, code)
+    width = _NUMERIC_ESCAPE.get(code, _JS_UNDEFINED) if code not in _JS_OBJECT_PROTO_NAMES else _js_get(_NUMERIC_ESCAPE, code)
     if width is _JS_UNDEFINED:
         raise FactParseError("unknown escape \\" + code)
     digits = _js_units_slice(_jsu_front, _js_num(at + 2), _js_num(_js_num(at + 2) + width))

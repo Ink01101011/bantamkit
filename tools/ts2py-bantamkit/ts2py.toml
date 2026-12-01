@@ -596,14 +596,16 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "isTextKey"
 py_name = "is_text_key"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily."
+contract = "bool"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J94-4P: `contract = \"bool\"`, because that function is `isinstance(construct_plain(key), str)`, an exact `bool` or a raise."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
 name = "wellFormed"
 py_name = "well_formed"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily."
+contract = "str"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J94-4P: a `str` holding no code point in U+D800..U+DFFF is answered as it is (`_js_lacks_surrogate`: the lone-surrogate pattern matches none of its units, so `replace` answers the same string); `contract = \"str\"`, because both answers are exact `str`s (`_js_m_replace` refuses anything but a `str` receiver, and `re.sub` / `_js_from_units` answer a plain `str` even of a subclass) or a raise."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -1318,3 +1320,18 @@ name = "CANDIDATE_DIMENSIONS"
 py_name = "CANDIDATE_DIMENSIONS"
 kind = "constant"
 why = "Python is the reference: `bantamkit.experiment.CANDIDATE_DIMENSIONS`, `('tokens', 'wallclock_ms')`, the two a candidate budget caps, in the port's order; imported lazily, as a list."
+
+# J94-4P (#316 G6): the tag round trip of the skill state, one adapter call each way.
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "parseJsonJs"
+py_name = "parse_json_js"
+kind = "function"
+why = "Python is the reference: `parseJsonJs(s)` is `toJs(parseJson(s))` with the tags of the document and of a dict document's values, and `parseJson` is `json.loads` (the `parseJson` row). The adapter is that `json.loads` with `parse_json`'s refusals (the 512 depth, `PyJSONDecodeError`), the tags read from its value by exact type, and the value itself as `toJs` of its tags would build it: the same containers, in the same order, when no integer token can be past 2**53 (no run of 16 digits in the text, or else a `parse_int` of `int` that saw none outside +-2**53), else `to_js` of the tagged tree. `tools/ts2py-bantamkit/tests/j94_4p.rs` holds it to `toJs(parseJson(s))` and its tags over 20,009 seeded texts; `--suite skill-file` reads every state shape on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "dumpJsonJs"
+py_name = "dump_json_js"
+kind = "function"
+why = "Python is the reference: `dumpJsonJs(v, o)` is `dumpJson(fromJs(v), o)` (the two rows above it). The adapter is `json.dumps` of `_js_lifted(v)` (what `untag(from_js(v))` is, built in one pass, the `dumpJsValue` row's lift), and for a value that lift refuses (any exception) `dump_json(from_js(v), o)` itself, so its answer or refusal is that call's. `tools/ts2py-bantamkit/tests/j94_4p.rs` holds the two equal over 20,006 seeded values; `--suite skill-file` compares the state bytes."

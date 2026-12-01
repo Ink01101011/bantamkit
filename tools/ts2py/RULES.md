@@ -1778,3 +1778,58 @@ the TypeScript (Node's answers unchanged: `npm test`) or by adapter rows:
 Moved: `_generated/skillfile.py` (new), `_generated/factfile.py` (`parse_frontmatter_codec`),
 `_generated/_ts2py_runtime.py` (`_js_date_utc`'s `Milliseconds`) and `_generated/_ts2py_adapters.py`
 (the rows above). Every other generated module recompiles byte for byte.
+
+## J94-4P rules (#316 G6: the skill file's speed, without a changed answer)
+
+J94-4 measured the generated `skillfile` slower than the hand-written body on seven functions
+(`canonical_hash` 10.6x pure, `read_state` 3.8x, `validate` 3.7x, `yaml_quote` 3.6x, `render`
+3.1x, `state_bytes` 2.2x, `backup_stamp` 1.7x). Each cause was measured again (cProfile, then
+the timing script) and fixed where it lives: an adapter shape in the adapter, a shape J94-5..J94-9
+spell too in the emitter or the runtime, a one-off in `skillfile.ts` (Node's answers unchanged:
+`npm test`, the ten `skill*` suites). `tests/j94_4p.rs` pins every emitter rule against what Node
+v26.13.0 printed for `tests/fixtures/j94_4p_probe.ts`, pure and (with `TS2PY_MYPYC`) compiled, each
+fast form beside an `opaque` twin, and each fast form equal to the general path it stands for in
+Python over 53,221 seeded values (a surrogate pair held as two Python code points, `toString` and
+`__proto__` keys, non-`str` values among them).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-3 | `s.split(sep)` of a proven `str` by a proven `str` (no regex) is a fresh list of exact `str`s (`own`, `elem` a `str`): `_js_m_split` answers `str.split`, `list()` or `_js_from_units` parts, each an exact `str`. A for-of over it binds proven `str`s, so `line.replace(re, lit)` in its body is `_js_re_replace` and `line.startsWith(p)` is `str.startswith` | `j94_4p.rs` (`lines` against `lines_opaque`) |
+| G6-4 | `s.split(sep).length` (the call written `_js_m_split(s, sep)`) is `_js_split_len(s, sep)`: for two `str`s and a non-empty separator, the count of the separator's UTF-16 units in the receiver's plus one (`str.count`, left to right, never overlapping, as `split` cuts); an ASCII separator is counted in the `str` itself (no ASCII unit is half of an astral character); anything else `len(_js_m_split(s, sep))` | `j94_4p.rs` (`parts`, and `_js_split_len` against the units split) |
+| G6-5 | `s.replace(/^[C]+/, '')` / `s.replace(/[C]+$/, '')` of a proven `str`, no flag, `C` a class listing ASCII characters one by one (a space, a printable character other than `\ ] [ ^ -`, or `\t \n \r \f \v`) is `s.lstrip(C)` / `s.rstrip(C)`. Without the `m` flag `^` and `$` match only at the ends of the input in JS (Python's `$` would also match before a final `\n`: `rstrip` does not); `C` is ASCII, so each unit removed is its own code point and no surrogate pair is cut. A range, a negation, a class escape or another quantifier keeps `_js_re_replace` | `j94_4p.rs` (`lines`: `[ \t]+$` and `^[ \t.]+` over lines with tabs, dots, Thai, astral and lone surrogates) |
+| G6-6 | `t += r` of a local `t`, `arith` proving `t + r` a `str`: written `t += r` (CPython's and mypyc's in-place append; `t = t + r` / `_js_cat(t, r)` copied `t` on every call, quadratic in a loop). Where `arith` wrote `_js_cat(t, r)` and `r` is a name or literal, `_js_cat`'s own test is inlined (`_JS_TRAIL_MIN <= r[:1] <= _JS_TRAIL_MAX and _JS_LEAD_MIN <= t[-1:] <= _JS_LEAD_MAX`, `""` below every bound for an empty side) and chooses `t = _js_cat(t, r)` or `t += r`; `r` a for-of code point is tested as it is. Anything else is `t = value` | `j94_4p.rs` (`append`: a lead ending `t` and a trail starting `r` join into one astral character in both) |
+| G6-7 | `C[k]` of a module `const` bound to a plain object literal (every property `key: value` or the shorthand, an identifier or string key other than `__proto__`; a `dict` in Python whatever is done to it later), `k` a name proven a `str`: `C.get(k, _JS_UNDEFINED) if k not in _JS_OBJECT_PROTO_NAMES else _js_get(C, k)`, which is `_js_get`'s own first branch for that pair of types; `k` a for-of code point (type wrappers looked through) is `C.get(k, _JS_UNDEFINED)` alone, since every `Object.prototype` name is longer than one character | `j94_4p.rs` (`table`, `tableKey` with `toString`, `"`, `''`, and the opaque twin) |
+| G6-8 | `n.toString(R)` of a proven index (an int in `[0, 2**52]`) and a literal radix 2, 8, 10 or 16 is `format(n, "b" / "o" / "d" / "x")`: the lower-case unprefixed digits `Number.prototype.toString(R)` writes for a whole number; any other radix keeps `_js_m_toString` | `j94_4p.rs` (`radix` 0..39 in five bases against Node; 0..4,999, 2**52 - 1 and 2**52 against `_js_m_toString`) |
+| G6-9 | `Object.keys(o).sort(cmp)`, `Object` the builtin and `cmp` an adapter whose row promises `compare-codepoints` (not a local, not an arrow): `_js_sorted_keys(o, cmp)`, which is `sorted(o)` for a `dict` whose keys are all `str`s (its own keys are exactly what `Object.keys` answers; code-point order is `str`'s own `<` and no two keys tie, so the order `Object.keys` gave them is gone) and `_js_m_sort(_js_object_keys(o), cmp)` for anything else | `j94_4p_keys_sorted_by_code_point_are_sorted` (3,006 values: index-like keys, astral and lone-surrogate keys, non-dicts, an int key; an arrow, a module function and an adapter with no contract keep the general sort) |
+| G6-10 | `[...s].length` of a proven `str` is `len(s)`: Python iterates a `str` by code point, so the `[*s]` the general lowering builds has `len(s)` items whatever `s` holds; the list is not built. Taken by `cpLen` here and `skilllabel.ts`'s `[...word].length` | `j94_4p.rs` (`cpLen` against Node, a lead joined to a trail by a template; the opaque twin keeps `[*s]`) |
+
+**Runtime (no emitter rule).** `_js_lacks_surrogate(text)` is `text.encode("utf-8")` succeeding: the
+strict encoder refuses exactly a code point in U+D800..U+DFFF, several times faster than the
+`_JS_SURROGATE` scan it replaces in `_js_m_split` and `_js_from_units`. `_js_m_split` by a non-empty
+ASCII separator of a receiver with no surrogate code point is `str.split` itself (the cuts fall
+where they fall in its units, and each part is canonical).
+
+### Adapters (J94-4P)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `Buffer.from(s, 'utf8')` (`buffer_from`) | the strict `s.encode("utf-8")` first; only on `UnicodeEncodeError` the scan writing each U+D800..U+DFFF as U+FFFD (EF BF BD) | the strict encoder refuses exactly those code points | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,001 strings and a literal of Node's bytes) |
+| `wellFormed` (`well_formed`), now `contract = "str"` | a `str` holding no surrogate code point answered as it is, else the compiled `wellFormed` | its lone-surrogate pattern matches none of such a string's units; both answers are exact `str`s or a raise | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,003 values against the compiled function) |
+| `isTextKey` (`is_text_key`), now `contract = "bool"` | unchanged | the compiled function is `isinstance(construct_plain(key), str)` | `--suite skill-file` |
+| `parseJsonJs` (new, `pyjson.ts`) | `json.loads` with `parse_json`'s refusals, the tags by exact type, and the value itself (no tagged tree) unless an int outside +-2**53 is present: a text with no run of 16 digits holds none; one with such a run is read with a `parse_int` of `int` that notes one | `toJs` of the tags of a `json.loads` value is that value, container for container, but for the ints `_js_num` rounds | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,009 texts, the 4,300-digit `ValueError` included) |
+| `dumpJsonJs` (new, `pyjson.ts`) | `json.dumps` of `_js_lifted(v)`; for a value the lift refuses, `dump_json(from_js(v), o)` itself | the lift builds what `untag(from_js(v))` is | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,006 values with four option sets) |
+
+In `skillfile.ts` (Node answers as before: `npm test`, the ten `skill*` suites, and each respelling
+against the form it replaced on Node): `hasSteps` one pass (only a line starting `#` is tested
+against `HEADING_BREAK`; a non-blank line is one whose leading `[ \t]` run is not all of it);
+`validate` reads the record's four fields once, in the order the rules read them, and judges them in
+`validateFields`, whose three strings are proven `str`s; `render` reads `doc.metadata` once;
+`yamlQuote` answers `"s"` at once for a string `QUOTE_CHANGES` finds nothing in (an `ESCAPES` key, a
+control, C1, an `ESCAPED` code point, any surrogate unit), and otherwise gathers parts and joins once
+(checked on Node against the old loop over every code point and 300,000 seeded strings, 0 differ);
+`backupStamp` is `toISOString()` less `-` and `:` (`parseNow` answers years 1-9999 only, which
+`toISOString` spells `YYYY-MM-DDTHH:mm:ss.sssZ`; 200,010 instants against the old field-by-field
+form, 0 differ); `canonicalHash` takes the front lines in a for-of instead of `.map`, so each line
+is a proven `str`; `readState` / `stateBytes` call `parseJsonJs` / `dumpJsonJs`. The mirrored
+`yamlQuote and hasSteps answer as their one-pass forms must` tests (Node and pytest) pin the
+respellings' edges.

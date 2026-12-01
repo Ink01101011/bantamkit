@@ -655,3 +655,18 @@ def test_braces_and_ampersands_inside_scalars_are_text():
     )
     assert doc.description == "fish & chips!"
     assert doc.metadata == {"k": "a {b} c", "j": "{}"}
+
+
+def test_yaml_quote_and_has_steps_answer_as_their_one_pass_forms_must():
+    """J94-4P: mirrors the Node test of the same name."""
+    assert sf.yaml_quote("plain ไทย words") == '"plain ไทย words"'
+    assert sf.yaml_quote('say "hi"') == '"say \\"hi\\""'
+    assert sf.yaml_quote("a\\b") == '"a\\\\b"'
+    assert sf.yaml_quote("tab\there") == '"tab\\there"'
+    assert sf.yaml_quote("nel\u0085 ls  bom﻿") == '"nel\\u0085 ls\\u2028 bom\\ufeff"'
+    assert sf.yaml_quote("\U0001f600 lone \ud83d") == '"\U0001f600 lone \\ud83d"'
+    assert sf.has_steps("## Steps\n# H\n1. x") is False
+    assert sf.has_steps("## Steps\n#tag\n") is True
+    assert sf.has_steps("## Steps\n\t \n") is False
+    assert sf.has_steps("## Steps\n\t \n\tx") is True
+    assert sf.has_steps("## Steps  \n\n## Next\n1. x") is False

@@ -61,13 +61,13 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_number,
     _js_number_is_integer,
     _js_object_entries,
-    _js_object_keys,
     _js_put,
     _js_re,
     _js_re_exec,
     _js_row,
     _js_rows,
     _js_size,
+    _js_sorted_keys,
     _js_str,
     _js_str_len,
     _js_strict_eq,
@@ -1351,7 +1351,7 @@ def search_archived(checkpoint, search, home):
             continue
         if not _is_obj(bundle):
             continue
-        for r in _js_m_sort(_js_object_keys(bundle), cmp_codepoint):
+        for r in _js_sorted_keys(bundle, cmp_codepoint):
             value = _js_get(bundle, r)
             if not isinstance(value, str):
                 continue
