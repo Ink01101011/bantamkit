@@ -387,6 +387,11 @@ const CH = (path, mode) => ({ fn: 'chmod', path, mode });
   const C = (suite, name, calls) => add(suite, { name: `case/${name}`, calls, agree: true });
   C('skill-miner', 'repo-key-of-a-case-variant-root', [W('real/.git/HEAD', 'x'), { fn: 'repo_key', root: 'REAL' }]);
   C('skill-host', 'known-skills-of-a-case-variant-root', [W('real/a-b/SKILL.md', skill('a-b')), { fn: 'known_skills', roots: ['REAL'] }]);
+  // J94-5 (#316 G6, owner ruling 2026-11-29 item 25, paths: Python as Node): `gather` compares the
+  // project root with the user root by `realpathSync.native`, which spells a folded name as the
+  // filesystem does, so a cwd that is a case variant of the home adds no `project` root. The
+  // hand-written Python (`os.path.realpath`, the spelling as given) listed it.
+  C('skill-host', 'gather-cwd-a-case-variant-of-the-home', [W('home/.claude/skills/a-b/SKILL.md', skill('a-b')), { fn: 'gather', home: 'home', cwd: 'HOME' }]);
   C('skillaudit', 'audit-of-a-case-variant-root', [W('real/a-b/SKILL.md', skill('a-b')), { fn: 'audit_roots', roots: [['u', 'REAL']] }]);
   C('skillaudit', 'own-roots-cwd-a-case-variant-of-the-home', [MK('home/.bantamkit/skills'), { fn: 'own_roots', home: 'home', cwd: 'HOME' }]);
   C('skill-layer', 'store-of-a-case-variant-root', [W('real/a-b/SKILL.md', skill('a-b')), { fn: 'store', roots: ['REAL'] }]);
@@ -563,6 +568,8 @@ async function nodeSide(ctx) {
         return JSON.parse(sa.auditRoots(c.roots.map(([label, p]) => ({ label, path: at(p) })), { enabled: c.enabled ?? [], check: c.check ?? 'all' }).asJson());
       case 'known_skills':
         return [...sh.knownSkills(c.roots.map(at))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      case 'gather':
+        return new sh.ClaudeCodeAdapter().gather(at(c.home), at(c.cwd ?? null), Date.parse(NOW)).asDict();
       case 'own_roots':
         return sr.ownRoots(at(c.home), at(c.cwd ?? null));
       case 'tree_hash':

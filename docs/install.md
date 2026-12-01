@@ -83,7 +83,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/storage/coldindex.ts runtime-ts/src/storage/retention.ts \
   runtime-ts/src/storage/tiers.ts runtime-ts/src/storage/index.ts \
   runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts runtime-ts/src/skilllabel.ts \
-  runtime-ts/src/skillfile.ts \
+  runtime-ts/src/skillfile.ts runtime-ts/src/skillhost.ts runtime-ts/src/skillaudit.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py

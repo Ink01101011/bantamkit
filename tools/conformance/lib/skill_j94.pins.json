@@ -2604,6 +2604,31 @@
    ]
   ]
  },
+ "case/gather-cwd-a-case-variant-of-the-home": {
+  "pin": [
+   null,
+   {
+    "enabled": [],
+    "host": "claude-code",
+    "roots": [
+     [
+      "user",
+      "<dir>/home/.claude/skills"
+     ]
+    ],
+    "sources": {},
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "skipped_lines": 0,
+     "span_days": 0,
+     "transcripts": 0,
+     "unreadable": 0
+    },
+    "versions": null
+   }
+  ]
+ },
  "case/audit-of-a-case-variant-root": {
   "pin": [
    null,

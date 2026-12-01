@@ -6545,6 +6545,17 @@ impl<'s> Lowerer<'s> {
                 {
                     return self.static_call(object.name.as_str(), method, c);
                 }
+                // J94-5 (#316 G6): `ns.f.g(...)`, `ns` a namespace-imported Node module
+                // (`fs.realpathSync.native(p)`): the module's adapter row named `f.g`, called
+                // with the arguments as given; no row is a refusal, as for `ns.f(...)`.
+                if let Expression::StaticMemberExpression(inner) = strip(&m.object)
+                    && let Expression::Identifier(ns) = strip(&inner.object)
+                    && !self.is_local(ns.name.as_str())
+                    && self.namespaces.contains_key(ns.name.as_str())
+                {
+                    let dotted = format!("{}.{method}", inner.property.name);
+                    return self.static_call(ns.name.as_str(), &dotted, c);
+                }
                 // J88-2: `C.m(...)`, a static method a compiled class declares.
                 if let Expression::Identifier(object) = strip(&m.object)
                     && !self.is_scoped(object.name.as_str())

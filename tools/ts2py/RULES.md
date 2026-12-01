@@ -1833,3 +1833,56 @@ form, 0 differ); `canonicalHash` takes the front lines in a for-of instead of `.
 is a proven `str`; `readState` / `stateBytes` call `parseJsonJs` / `dumpJsonJs`. The mirrored
 `yamlQuote and hasSteps answer as their one-pass forms must` tests (Node and pytest) pin the
 respellings' edges.
+
+## J94-5 rules (#316 G6: `skillhost.ts` and `skillaudit.ts`, the host facts and the catalogue audit, generated)
+
+`skillhost.ts` and `skillaudit.ts` are compiled in the G1-G6 call to `_generated/skillhost.py` and
+`_generated/skillaudit.py`; `bantamkit/skillhost.py` and `bantamkit/skillaudit.py` are now the Python
+surface over them (the frozen dataclasses `UsageScan`, `Gathered`, `Audit`, `Finding`, `Omission`,
+the `_Skill` record and its properties, keyword arguments for the one options object, dicts handed
+over as Maps, `os.PathLike` roots, `_jsonl_files` answering `Path`s for the miner, `_walk` / `_load`
+/ `_scan` for the tests; `SkillAuditError` is the generated class, a `bantamkit.client.BantamError`).
+The first compile counted **73 refusals** (40 skillhost, 33 skillaudit); one is a rule, the rest
+closed in the TypeScript (Node's answers unchanged: `npm test`, the ten `skill*` suites) or by
+adapter rows:
+
+- five classes' parameter properties (`constructor(readonly x)`, 23 fields, 31 refused reads)
+  as declared fields assigned in the constructor; 2 default imports (`import fs from`) as namespace imports; 11 `path.join` calls
+  through them, and 3 spreads of a non-array (`join(root, ...rel)`) joined one part at a time
+  (`joinAll`, which starts from `path.join(root)`: `normalize` is idempotent, so the answer is the
+  one-shot join's); `Object.prototype.hasOwnProperty.call` as `Object.hasOwn`; 5 computed keys
+  (`SEVERITY`) as `Object.fromEntries`; 3 destructured parameters and 3 non-arrow callbacks as
+  arrows; `r instanceof Map` as two functions (`sortedRecord`, `sortedMapRecord`); a local `own`
+  shadowing the module's (`ownRoots`); `pending.shift()` / `unshift(...)` as a recursive `visit`
+  pushing `[rel, files]` before its sorted subdirectories (the same depth-first order, gathered
+  before the callers read it: nothing they do between two listings writes a file);
+- `r.label` read as a value: `memory/retrieval.ts`'s classes declare a `label()` METHOD and ts2py
+  decides by name (J86-R), so the label is read by a key held in a binding (`labelOf`, the same
+  own-property read on Node);
+- the `u`-flag classes and the `PY_WS_CLASS` substitution moved to `pysem.ts` as `pyIsAlpha`,
+  `pyHasAlnum` and `pyStartsWithSpace` (rows below).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-11 | `ns.f.g(...)`, `ns` a namespace-imported module (not a local): the module's adapter row named `f.g`, called with the arguments as given (`fs.realpathSync.native(p)` -> `realpath_sync_native(p)`); no such row is the refusal `ns.f(...)` gives (`<module> function f.g: no declared adapter`). `lib/adaptermembers.mjs` files the `.native` read under the compile-time lowerings | `tools/ts2py-bantamkit/tests/j94_5.rs` (the probe against Node, `fs.promises.readFile` and `fs.realpathSync.other` refused; red when the rule is bound to the JS walk: `cross -> deep/..` answers `<dir>` there and `<dir>/real` from realpath(3)) |
+
+**Runtime (no emitter rule).** `buf.indexOf(value, offset)` and `buf.includes(value)` take a
+non-empty Buffer `value` (node_buffer.cc `IndexOfBuffer`: the offset rule of the number form; an
+empty Buffer is outside the subset), and `buf.lastIndexOf(byte, offset)` searches back
+(`IndexOfOffset` with `is_forward` false: NaN or missing the whole buffer, a negative offset counted
+from the end and -1 before the start, one past the end the whole buffer), on a Buffer and on a
+`subarray` (a `memoryview`). Pinned in `j94_5.rs` (23 searches against Node; red under an
+off-by-one bound, an ignored offset, and `includes` taking the string path).
+
+### Adapters (J94-5, #316 G6: `skillhost`, `skillaudit`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `fs.realpathSync` (new) | Node v26's JS `realpathSync` ported statement for statement on POSIX: `path.resolve`, an `lstat` walk from `/`, a link `stat`ed then `readlink`ed once per `dev:ino` (decoded as Node decodes a name), resolved against the part before it and the walk restarted, `reachedPipeOrSocket` stopping it; CPython's strict `ntpath.realpath` on Windows (unmeasured) | Node builtin | `j94_5.rs` probe against Node (live, relative, absolute, dangling and looping links, `cross -> deep/..`, a link to a FIFO with a tail, a missing tail, a file used as a directory); red as `os.path.realpath(strict=True)` and without the pipe stop |
+| `fs.realpathSync.native` (new, G6-11) | `_realpath_native` (the `nodeRealpath` row's realpath(3) through ctypes) of the path as `_node_path` hands it over | Node builtin; owner ruling 2026-11-29 (J94-1 item 25, paths: Python as Node) for the case-variant spelling | `j94_5.rs` probe; `--suite skill-host` `case/gather-cwd-a-case-variant-of-the-home` (the hand-written Python, `os.path.realpath`, listed a `project` root there; Node and the generated Python do not); red as the non-strict `os.path.realpath` |
+| `fs.readdirSync(p, {withFileTypes: true})` (widened), `fs.Dirent` (new class) | `os.scandir`: `name`, and the type from `is_symlink()`, `is_dir(follow_symlinks=False)`, `is_file(follow_symlinks=False)` (`d_type`, an `lstat` where the directory reports none); a non-ASCII listing decoded as the `readdirSync` row decodes it | Node builtin (`getDirents`) | `j94_5.rs` probe (a file, a directory, links to each, a dangling link, a FIFO, accented and astral names; APFS refuses a name that is not UTF-8, so the decode is the `readdirSync` row's, not re-measured); red when a link is typed by what it names, and with no link type |
+| `pyStartsWithSpace`, `pyIsAlpha`, `pyHasAlnum` (`pysem.ts`, new, `contract = "bool"`) | `s[:1].isspace()`, `ch.isalpha()`, `any(c.isalnum() for c in s)`; anything but a `str` refused (TypeError) | Python is the reference: skillaudit.py's fold test, `_is_letter` and `_has_content` | every code point but the surrogates, Node v26.13.0 (Unicode 17.0) against CPython 3.12.13 (15.0.0): the space test 29 and 29, equal; `\p{L}` 145,672 against `isalpha` 136,104 and `[\p{L}\p{N}]` 147,596 against `isalnum` 137,935, and every one of the 9,568 and 9,661 that differ is unassigned in CPython's tables (the `pyNfkcLower` drift); `--suite skillaudit` (the phrase and fold cases) |
+
+Moved: `_generated/skillhost.py` and `_generated/skillaudit.py` (new), `_generated/_ts2py_runtime.py`
+(the Buffer searches) and `_generated/_ts2py_adapters.py` (the rows above). Every other generated
+module recompiles byte for byte.

@@ -22,6 +22,8 @@ import { join, relative, sep } from 'node:path';
 const CLASSES = [
   { file: 'node_modules/@types/node/fs.d.ts', type: 'Stats', cls: 'Stats' },
   { file: 'node_modules/@types/node/fs.d.ts', type: 'BigIntStats', cls: 'BigIntStats' },
+  // J94-5 (#316 G6): `readdirSync(p, {withFileTypes: true})`'s entries (skillaudit, skillhost).
+  { file: 'node_modules/@types/node/fs.d.ts', type: 'Dirent<string>', cls: 'Dirent' },
   { file: 'node_modules/@types/node/crypto.d.ts', type: 'Hash', cls: 'Hash' },
   { file: 'node_modules/@types/node/util.d.ts', type: 'TextDecoder', cls: 'TextDecoder' },
   { file: 'node_modules/typescript/lib/lib.es5.d.ts', type: 'Date', cls: 'Date' },
@@ -140,6 +142,12 @@ export function adapterReads(repoRoot, sources) {
           // J93-3: `new Date(ms).getUTC<Field>()` is lowered at compile time too (`_js_date_utc`); J94-4: `Milliseconds`.
           if (/^getUTC(FullYear|Month|Date|Hours|Minutes|Seconds|Milliseconds)$/.test(member) && name === 'Date' && ts.isNewExpression(receiver)) {
             (runtime['`new Date(ms).getUTC<Field>()`, which lower.rs lowers to the runtime\'s `_js_date_utc`'] ??= new Set()).add(`${name}.${member}`);
+            continue;
+          }
+          // J94-5 (G6-11): `fs.realpathSync.native(p)` is lowered at compile time to the `node:fs`
+          // row named `realpathSync.native`, never read off the adapter's `realpathSync`.
+          if (member === 'native' && name === 'typeof realpathSync' && ts.isCallExpression(node.parent)) {
+            (runtime['`ns.f.g(...)` of a namespace-imported module, which lower.rs lowers to the row named `f.g`'] ??= new Set()).add(`${name}.${member}`);
             continue;
           }
           const cls = CLASSES.find((c) => c.file === declFile && (c.type === null || c.type === name));

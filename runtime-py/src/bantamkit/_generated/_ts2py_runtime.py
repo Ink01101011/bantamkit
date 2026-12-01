@@ -802,6 +802,8 @@ def _js_same_value_zero(left, right):
 
 
 def _js_m_includes(receiver, item):
+    if isinstance(receiver, _JS_BYTES):
+        return _js_buffer_index_of(receiver, item, _JS_UNDEFINED) != -1
     if isinstance(receiver, str):
         needle = _js_str(item)
         if receiver.isascii() and needle.isascii():
@@ -1318,6 +1320,8 @@ def _js_m_indexOf(receiver, search, position=_JS_UNDEFINED):
 
 
 def _js_m_lastIndexOf(receiver, search, position=_JS_UNDEFINED):
+    if isinstance(receiver, _JS_BYTES):
+        return _js_buffer_last_index_of(receiver, search, position)
     units = _js_code_units(_js_string_receiver("lastIndexOf", receiver))
     needle = _js_code_units(_js_str(search))
     number = _js_to_number(_js_to_primitive(position))
@@ -3019,10 +3023,16 @@ def _js_m_toFixed(receiver, digits=_JS_UNDEFINED):
 
 
 def _js_buffer_index_of(buffer, search, offset):
-    if isinstance(search, bool) or not isinstance(search, (int, float)):
+    if isinstance(search, _JS_BYTES):
+        needle = bytes(search)
+        if not needle:
+            raise TypeError("ts2py: Buffer.indexOf of an empty Buffer is outside the subset")
+    elif isinstance(search, bool) or not isinstance(search, (int, float)):
         raise TypeError("ts2py: Buffer.indexOf of anything but a byte number is outside the subset")
-    number = _js_to_number(_js_to_primitive(search))
-    byte = 0 if number != number or number in (_js_math.inf, -_js_math.inf) else int(number) % 256
+    else:
+        number = _js_to_number(_js_to_primitive(search))
+        infinite = number in (_js_math.inf, -_js_math.inf)
+        needle = 0 if number != number or infinite else int(number) % 256
     length = len(buffer)
     start = _js_to_number(_js_to_primitive(offset)) if offset is not _JS_UNDEFINED else 0
     if start != start:
@@ -3033,8 +3043,33 @@ def _js_buffer_index_of(buffer, search, offset):
     if start >= length:
         return -1
     if isinstance(buffer, (bytes, bytearray)):
-        return buffer.find(byte, int(start))
-    return bytes(buffer).find(byte, int(start))
+        return buffer.find(needle, int(start))
+    return bytes(buffer).find(needle, int(start))
+
+
+def _js_buffer_last_index_of(buffer, search, offset):
+    if isinstance(search, bool) or not isinstance(search, (int, float)):
+        raise TypeError(
+            "ts2py: Buffer.lastIndexOf of anything but a byte number is outside the subset"
+        )
+    number = _js_to_number(_js_to_primitive(search))
+    byte = 0 if number != number or number in (_js_math.inf, -_js_math.inf) else int(number) % 256
+    length = len(buffer)
+    start = _js_to_number(_js_to_primitive(offset)) if offset is not _JS_UNDEFINED else length
+    if start != start:
+        start = length
+    start = _js_to_integer(start)
+    if start < 0:
+        if start + length < 0:
+            return -1
+        start = length + start
+    elif start + 1 > length:
+        start = length - 1
+    if start < 0 or length == 0:
+        return -1
+    if isinstance(buffer, (bytes, bytearray)):
+        return buffer.rfind(byte, 0, int(start) + 1)
+    return bytes(buffer).rfind(byte, 0, int(start) + 1)
 
 
 

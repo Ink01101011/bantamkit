@@ -350,3 +350,35 @@ const MARK = /^[\p{Mn}\p{Mc}]$/u;
 export function pyMark(ch: string): boolean {
   return MARK.test(ch);
 }
+
+const STARTS_WITH_PY_SPACE = new RegExp(`^${PY_WS_CLASS}`);
+
+/**
+ * `s[:1].isspace()`: whether `s` starts with a character CPython's `str.isspace()` calls
+ * whitespace (`PY_WS`). Moved here from `skillaudit.ts`'s `startsWithSpace` (#316 G6, J94-5) so
+ * ts2py's adapter seam maps it; job44 unit F4 gated the regex against the set for every code point.
+ */
+export function pyStartsWithSpace(s: string): boolean {
+  return STARTS_WITH_PY_SPACE.test(s);
+}
+
+const LETTER = /\p{L}/u;
+
+/**
+ * `ch.isalpha()` for ONE code point: CPython's `L*` categories (`Lu Ll Lt Lm Lo`), and nothing
+ * wider. Moved here from `skillaudit.ts`'s `LETTER` (#316 G6, J94-5); the same drift as
+ * `pyNfkcLower` (Node's ICU is newer).
+ */
+export function pyIsAlpha(ch: string): boolean {
+  return LETTER.test(ch);
+}
+
+const ALNUM = /[\p{L}\p{N}]/u;
+
+/**
+ * `any(c.isalnum() for c in s)`: whether `s` holds a letter or a numeric character. Moved here
+ * from `skillaudit.ts`'s `ALNUM` (#316 G6, J94-5); the same drift as `pyNfkcLower`.
+ */
+export function pyHasAlnum(s: string): boolean {
+  return ALNUM.test(s);
+}

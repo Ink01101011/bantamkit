@@ -107,6 +107,7 @@ __all__ = [
     "BigIntStats",
     "CountsView",
     "Date",
+    "Dirent",
     "Hash",
     "PyOSError",
     "PyUnicodeDecodeError",
@@ -241,6 +242,11 @@ __all__ = [
     "via_enabled",
     "via_label",
     "via_pick",
+    "py_has_alnum",
+    "py_is_alpha",
+    "py_starts_with_space",
+    "realpath_sync",
+    "realpath_sync_native",
 ]
 
 
@@ -769,9 +775,20 @@ def fstat_sync(fd, *rest):
 def readdir_sync(path, *rest):
     """`fs.readdirSync(path)`: the entry names in the order the directory gives them (`.` and `..`
     left out), each decoded from its bytes as Node decodes them (UTF-8, one U+FFFD per invalid
-    subpart); on Windows the UTF-16 names with any lone surrogate as U+FFFD."""
+    subpart); on Windows the UTF-16 names with any lone surrogate as U+FFFD. J94-5: `{withFileTypes:
+    true}` as the one option, a `Dirent` per entry (`_readdir_dirents`)."""
     if rest:
-        raise TypeError("ts2py: fs.readdirSync options are outside the subset")
+        options = rest[0]
+        if not (
+            len(rest) == 1
+            and isinstance(options, dict)
+            and len(options) == 1
+            and options.get("withFileTypes") is True
+        ):
+            raise TypeError(
+                "ts2py: fs.readdirSync options other than withFileTypes are outside the subset"
+            )
+        return _readdir_dirents(_node_path(path, "fs.readdirSync"))
     path = _node_path(path, "fs.readdirSync")
     # J90-P4: a listing of ASCII names only is the same list whichever way it is decoded (an
     # ASCII byte is itself under UTF-8 with "replace" and under the filesystem encoding), so it is
@@ -3807,3 +3824,147 @@ def py_resolve_target(path, *_):
         return str(_stdlib312().path_resolve(path))
     except (OSError, RuntimeError):
         return path
+
+
+# ---------------------------------------------------------------- J94-5 (#316 G6): skillaudit, skillhost
+
+
+def realpath_sync(path, *rest):
+    """`fs.realpathSync(path)` (no options): Node v26's JS `realpathSync` (lib/fs.js), statement for
+    statement on POSIX. `path.resolve` first (so `..` is popped lexically), then each component is
+    `lstat`ed from the root; a symlink's target (`stat` once, which throws for a dangling link or a
+    loop, then `readlink`, decoded as Node decodes a name) is resolved against the part before it,
+    the rest of the path joined on, and the walk starts over, a link read once per `dev:ino`. A
+    component known not to be a link is not `lstat`ed again; after a link whose target is a pipe
+    or a socket, the first such component ends the walk (`reachedPipeOrSocket`). Every failure is
+    the OSError CPython raises for that call, as Node throws it. The answer keeps the spelling it
+    was given (no case folding). On Windows, CPython's strict `ntpath.realpath` (unmeasured
+    there, as `_realpath_native`)."""
+    if rest:
+        raise TypeError("ts2py: fs.realpathSync options are outside the subset")
+    text = _node_path(path, "fs.realpathSync")
+    if _os.name == "nt":
+        return _os.path.realpath(text, strict=True)
+    p = path_resolve(text)
+    seen_links = {}
+    known_hard = set()
+    reached_pipe_or_socket = False
+    current = base = "/"
+    pos = 1
+    while pos < len(p):
+        result = p.find("/", pos)
+        previous = current
+        if result == -1:
+            last = p[pos:]
+            current += last
+            base = previous + last
+            pos = len(p)
+        else:
+            current += p[pos : result + 1]
+            base = previous + p[pos:result]
+            pos = result + 1
+        if base in known_hard:
+            if reached_pipe_or_socket:
+                break
+            continue
+        st = _os.lstat(base)
+        if not _stat.S_ISLNK(st.st_mode):
+            known_hard.add(base)
+            continue
+        link_id = (st.st_dev, st.st_ino)
+        link_target = seen_links.get(link_id)
+        if link_target is None:
+            target = _os.stat(base)
+            mode = target.st_mode
+            reached_pipe_or_socket = _stat.S_ISFIFO(mode) or _stat.S_ISSOCK(mode)
+            link_target = _os.readlink(_os.fsencode(base)).decode("utf-8", "replace")
+        resolved_link = path_resolve(previous, link_target)
+        seen_links[link_id] = link_target
+        p = path_resolve(resolved_link, p[pos:])
+        current = base = "/"
+        pos = 1
+    return p
+
+
+def realpath_sync_native(path, *rest):
+    """`fs.realpathSync.native(path)` (no options): libuv's `uv_fs_realpath`, `realpath(3)` on POSIX
+    (`_realpath_native`: the path as `_node_path` hands it to the OS, the answer decoded as Node
+    decodes a name), so a name a case-insensitive filesystem folds is answered as the filesystem
+    spells it; a relative path is resolved against the working directory, as realpath(3) does.
+    Any failure an OSError, as Node throws."""
+    if rest:
+        raise TypeError("ts2py: fs.realpathSync.native options are outside the subset")
+    return _realpath_native(_node_path(path, "fs.realpathSync.native"))
+
+
+class Dirent(_JsObject):
+    """`fs.Dirent` from `readdirSync(path, {withFileTypes: true})`: `name` and the type tests,
+    each answered from the entry's type as the directory reports it (`d_type`), an `lstat` where it
+    reports none, as libuv and Node's `getDirents` decide it; a symbolic link is never followed.
+    `os.scandir`'s `is_symlink()` / `is_dir(follow_symlinks=False)` / `is_file(follow_symlinks=
+    False)` make the same tests."""
+
+    _js_name = "Dirent"
+    _js_own = frozenset({"name", "isDirectory", "isFile", "isSymbolicLink"})
+    _js_own_methods = frozenset({"isDirectory", "isFile", "isSymbolicLink"})
+
+    def __init__(self, name, kind, *_):
+        self.__dict__.update(name=name, _js_kind=kind)
+
+    def isDirectory(self, *_):
+        return self._js_kind == "dir"
+
+    def isFile(self, *_):
+        return self._js_kind == "file"
+
+    def isSymbolicLink(self, *_):
+        return self._js_kind == "link"
+
+
+def _dirent_kind(entry):
+    if entry.is_symlink():
+        return "link"
+    if entry.is_dir(follow_symlinks=False):
+        return "dir"
+    if entry.is_file(follow_symlinks=False):
+        return "file"
+    return "other"
+
+
+def _readdir_dirents(path):
+    """`fs.readdirSync(path, {withFileTypes: true})`: a `Dirent` per entry in the directory's own
+    order, each name decoded as `readdir_sync` decodes it (UTF-8 with U+FFFD; on Windows each lone
+    surrogate U+FFFD)."""
+    with _os.scandir(path) as it:
+        entries = [(entry.name, _dirent_kind(entry)) for entry in it]
+    if "".join(name for name, _ in entries).isascii():
+        return [Dirent(name, kind) for name, kind in entries]
+    if _os.name == "nt":
+        return [
+            Dirent("".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in name), kind)
+            for name, kind in entries
+        ]
+    with _os.scandir(_os.fsencode(path)) as it:
+        raw = [(entry.name, _dirent_kind(entry)) for entry in it]
+    return [Dirent(name.decode("utf-8", "replace"), kind) for name, kind in raw]
+
+
+def py_starts_with_space(s, *_):
+    """`pyStartsWithSpace` (pysem.ts): `s[:1].isspace()`, an exact `bool` for a `str` (J94-5)."""
+    if type(s) is not str:
+        raise TypeError("ts2py: pyStartsWithSpace of anything but a string is outside the subset")
+    return s[:1].isspace()
+
+
+def py_is_alpha(ch, *_):
+    """`pyIsAlpha` (pysem.ts): `ch.isalpha()` for one code point, an exact `bool` (J94-5)."""
+    if type(ch) is not str:
+        raise TypeError("ts2py: pyIsAlpha of anything but a string is outside the subset")
+    return ch.isalpha()
+
+
+def py_has_alnum(s, *_):
+    """`pyHasAlnum` (pysem.ts): `any(c.isalnum() for c in s)`, an exact `bool` (J94-5)."""
+    if type(s) is not str:
+        raise TypeError("ts2py: pyHasAlnum of anything but a string is outside the subset")
+    return any(c.isalnum() for c in s)

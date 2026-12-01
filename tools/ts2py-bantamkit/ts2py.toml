@@ -1335,3 +1335,50 @@ name = "dumpJsonJs"
 py_name = "dump_json_js"
 kind = "function"
 why = "Python is the reference: `dumpJsonJs(v, o)` is `dumpJson(fromJs(v), o)` (the two rows above it). The adapter is `json.dumps` of `_js_lifted(v)` (what `untag(from_js(v))` is, built in one pass, the `dumpJsValue` row's lift), and for a value that lift refuses (any exception) `dump_json(from_js(v), o)` itself, so its answer or refusal is that call's. `tools/ts2py-bantamkit/tests/j94_4p.rs` holds the two equal over 20,006 seeded values; `--suite skill-file` compares the state bytes."
+
+# J94-5 (#316 G6: skillaudit, skillhost generated).
+[[adapter]]
+module = "node:fs"
+name = "realpathSync"
+py_name = "realpath_sync"
+kind = "function"
+why = "Node builtin, no options: Node v26's JS `realpathSync` (lib/fs.js) ported statement for statement on POSIX: `path.resolve`, then an `lstat` walk from the root, a link's target `stat`ed (a dangling link or a loop throws) and `readlink`ed once per `dev:ino`, resolved against the part before it and the walk restarted, the pipe-or-socket stop kept; the spelling as given (no case folding); each failure CPython's OSError. Windows: CPython's strict `ntpath.realpath`, unmeasured. `tools/ts2py-bantamkit/tests/j94_5.rs` pins it against Node (live, dangling and looping links, `..` through a link, relative and absolute link targets, a link to a FIFO, a missing tail, a file used as a directory, a case variant); `--suite skillaudit` and `--suite skill-host` (the J94-1 symlink specs) compare the scans."
+
+[[adapter]]
+module = "node:fs"
+name = "realpathSync.native"
+py_name = "realpath_sync_native"
+kind = "function"
+why = "Node builtin, no options (J94-5: `fs.realpathSync.native(p)`, called through the namespace, the emitter's `ns.f.g` rule): libuv's `uv_fs_realpath`, `realpath(3)` on POSIX, the `nodeRealpath` row's `_realpath_native` (ctypes; the name a case-insensitive filesystem folds answered as the filesystem spells it, a relative path against the working directory), every failure an OSError. Owner ruling 2026-11-29 (J94-1 item 25, paths: Python as Node): the hand-written `skillhost` used `os.path.realpath`, which keeps a case variant's spelling. `tools/ts2py-bantamkit/tests/j94_5.rs` pins it against Node; `--suite skill-host` compares `gather`."
+
+[[adapter]]
+module = "node:fs"
+name = "Dirent"
+py_name = "Dirent"
+kind = "class"
+methods = ["isDirectory", "isFile", "isSymbolicLink"]
+why = "Node builtin: `fs.Dirent` from `readdirSync(p, {withFileTypes: true})` (J94-5, the `readdirSync` row widened): `name` and the three type tests from the entry's own type (`d_type`, an `lstat` where the directory reports none), never following a link, as libuv and `getDirents` decide them; `os.scandir`'s `is_symlink()`, `is_dir(follow_symlinks=False)`, `is_file(follow_symlinks=False)` make the same tests. Names decoded as the `readdirSync` row decodes them. `tools/ts2py-bantamkit/tests/j94_5.rs` pins it against Node (a file, a directory, a symlink to each, a dangling link, a FIFO, non-UTF-8 and astral names)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyStartsWithSpace"
+py_name = "py_starts_with_space"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyStartsWithSpace` is `s[:1].isspace()` (skillaudit.py's fold test, `line[:1].isspace()`); on Node the `PY_WS` class job44 unit F4 gated against `str.isspace()` for every code point. The adapter answers an exact `bool` for a `str` and refuses anything else (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyIsAlpha"
+py_name = "py_is_alpha"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyIsAlpha` is `ch.isalpha()` for one code point (skillaudit.py's `_is_letter`), with `pyNfkcLower`'s Unicode-version drift (RULES.md, J94-5: the code points Node's `\\p{L}` and CPython's `isalpha` class differently). An exact `bool` for a `str`, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyHasAlnum"
+py_name = "py_has_alnum"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyHasAlnum` is `any(c.isalnum() for c in s)` (skillaudit.py's `_has_content`), with `pyNfkcLower`'s Unicode-version drift (RULES.md, J94-5: the code points Node's `[\\p{L}\\p{N}]` and CPython's `isalnum` class differently). An exact `bool` for a `str`, anything else refused (TypeError)."

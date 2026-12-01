@@ -957,6 +957,9 @@ def _js_same_value_zero(left, right):
 
 
 def _js_m_includes(receiver, item):
+    if isinstance(receiver, _JS_BYTES):
+        # J94-5: `buf.includes(value)` is `buf.indexOf(value) !== -1` (lib/buffer.js).
+        return _js_buffer_index_of(receiver, item, _JS_UNDEFINED) != -1
     if isinstance(receiver, str):
         needle = _js_str(item)
         if receiver.isascii() and needle.isascii():
@@ -1580,7 +1583,9 @@ def _js_m_indexOf(receiver, search, position=_JS_UNDEFINED):
 
 def _js_m_lastIndexOf(receiver, search, position=_JS_UNDEFINED):
     """`s.lastIndexOf(search, position)` in UTF-16 code units; a NaN or missing position is
-    +Infinity."""
+    +Infinity. J94-5: `buf.lastIndexOf(byte, offset)` on a Buffer, `byte` a number."""
+    if isinstance(receiver, _JS_BYTES):
+        return _js_buffer_last_index_of(receiver, search, position)
     units = _js_code_units(_js_string_receiver("lastIndexOf", receiver))
     needle = _js_code_units(_js_str(search))
     number = _js_to_number(_js_to_primitive(position))
@@ -3588,11 +3593,19 @@ def _js_buffer_index_of(buffer, search, offset):
     """`buf.indexOf(value, byteOffset)` for a number `value` (lib/buffer.js `bidirectionalIndexOf`
     and node_buffer.cc `IndexOfNumber`): the byte `value >>> 0` truncated to eight bits; the
     offset is ToNumber, NaN (or missing) is 0, a negative one counts from the end (clamped to 0),
-    and a fraction truncates toward zero."""
-    if isinstance(search, bool) or not isinstance(search, (int, float)):
+    and a fraction truncates toward zero. J94-5: a NON-EMPTY Buffer `value` (node_buffer.cc
+    `IndexOfBuffer`, the same offset rule) is the first index at or after the offset where its
+    bytes start; an empty one is outside the subset."""
+    if isinstance(search, _JS_BYTES):
+        needle = bytes(search)
+        if not needle:
+            raise TypeError("ts2py: Buffer.indexOf of an empty Buffer is outside the subset")
+    elif isinstance(search, bool) or not isinstance(search, (int, float)):
         raise TypeError("ts2py: Buffer.indexOf of anything but a byte number is outside the subset")
-    number = _js_to_number(_js_to_primitive(search))
-    byte = 0 if number != number or number in (_js_math.inf, -_js_math.inf) else int(number) % 256
+    else:
+        number = _js_to_number(_js_to_primitive(search))
+        infinite = number in (_js_math.inf, -_js_math.inf)
+        needle = 0 if number != number or infinite else int(number) % 256
     length = len(buffer)
     start = _js_to_number(_js_to_primitive(offset)) if offset is not _JS_UNDEFINED else 0
     if start != start:
@@ -3603,8 +3616,39 @@ def _js_buffer_index_of(buffer, search, offset):
     if start >= length:
         return -1
     if isinstance(buffer, (bytes, bytearray)):
-        return buffer.find(byte, int(start))
-    return bytes(buffer).find(byte, int(start))
+        return buffer.find(needle, int(start))
+    return bytes(buffer).find(needle, int(start))
+
+
+def _js_buffer_last_index_of(buffer, search, offset):
+    """`buf.lastIndexOf(value, byteOffset)` for a number `value` (J94-5; lib/buffer.js
+    `bidirectionalIndexOf` and node_buffer.cc `IndexOfNumber` / `IndexOfOffset` searching back):
+    the byte `value >>> 0` truncated to eight bits; the offset is ToNumber, NaN (or missing) the
+    whole buffer, a fraction truncated toward zero, a negative one counted from the end (before
+    the start: -1), one past the end the whole buffer; the last index at or before it holding the
+    byte, else -1."""
+    if isinstance(search, bool) or not isinstance(search, (int, float)):
+        raise TypeError(
+            "ts2py: Buffer.lastIndexOf of anything but a byte number is outside the subset"
+        )
+    number = _js_to_number(_js_to_primitive(search))
+    byte = 0 if number != number or number in (_js_math.inf, -_js_math.inf) else int(number) % 256
+    length = len(buffer)
+    start = _js_to_number(_js_to_primitive(offset)) if offset is not _JS_UNDEFINED else length
+    if start != start:
+        start = length
+    start = _js_to_integer(start)
+    if start < 0:
+        if start + length < 0:
+            return -1
+        start = length + start
+    elif start + 1 > length:
+        start = length - 1
+    if start < 0 or length == 0:
+        return -1
+    if isinstance(buffer, (bytes, bytearray)):
+        return buffer.rfind(byte, 0, int(start) + 1)
+    return bytes(buffer).rfind(byte, 0, int(start) + 1)
 
 
 # ---------------------------------------------------------------- J89-3 (#316 G3): numeric lowering

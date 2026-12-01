@@ -73,7 +73,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { BantamError } from './errors.js';
-import { cmpCodepoint, PY_WS_CLASS, pyStrip } from './pysem.js';
+import { cmpCodepoint, pyHasAlnum, pyIsAlpha, pyStartsWithSpace, pyStrip } from './pysem.js';
 import { reprValue } from './pyjson.js';
 
 // The file a skill IS. Case-sensitive: the host loads this name and so does this reader.
@@ -119,13 +119,13 @@ export const KIND_NEVER_INVOKED = 'never-invoked';
 export const KIND_FRONTMATTER = 'frontmatter-malformed';
 export const KIND_NAME_MISMATCH = 'name-mismatch';
 
-export const SEVERITY: Readonly<Record<string, string>> = {
-  [KIND_SHARED_PHRASE]: 'high',
-  [KIND_OVER_BUDGET]: 'high',
-  [KIND_NEVER_INVOKED]: 'low',
-  [KIND_FRONTMATTER]: 'medium',
-  [KIND_NAME_MISMATCH]: 'medium',
-};
+export const SEVERITY: Readonly<Record<string, string>> = Object.fromEntries([
+  [KIND_SHARED_PHRASE, 'high'],
+  [KIND_OVER_BUDGET, 'high'],
+  [KIND_NEVER_INVOKED, 'low'],
+  [KIND_FRONTMATTER, 'medium'],
+  [KIND_NAME_MISMATCH, 'medium'],
+]);
 
 /** Reporting order for findings, and the order the contract lists them in. */
 export const FINDING_ORDER = [
@@ -217,10 +217,9 @@ export class SkillAuditError extends BantamError {}
  *   that argument and would have to re-establish it.
  */
 
-/** `line[:1].isspace()`: whether the line is a FOLD rather than a key. */
-const STARTS_WITH_PY_SPACE = new RegExp(`^${PY_WS_CLASS}`);
+/** `line[:1].isspace()`: whether the line is a FOLD rather than a key (`pysem.pyStartsWithSpace`). */
 function startsWithSpace(line: string): boolean {
-  return STARTS_WITH_PY_SPACE.test(line);
+  return pyStartsWithSpace(line);
 }
 
 /** `sorted(paths, key=lambda p: p.parts)`: a tuple comparison, segment by segment. */
@@ -233,10 +232,8 @@ function cmpParts(a: readonly string[], b: readonly string[]): number {
   return a.length - b.length;
 }
 
-/** `str.isalpha()` for ONE character: `L*` and nothing wider. */
-const LETTER = /\p{L}/u;
-/** `str.isalnum()`: `L*` plus every numeric category. */
-const ALNUM = /[\p{L}\p{N}]/u;
+// `str.isalpha()` for ONE character (`L*` and nothing wider) is `pysem.pyIsAlpha`; `str.isalnum()`
+// over a phrase (`L*` plus every numeric category) is `pysem.pyHasAlnum`.
 
 // ---------------------------------------------------------------------------- the answer
 
@@ -255,12 +252,17 @@ export interface OmissionDict {
  * at all. `what` is the paths, relative to the root, in scan order.
  */
 export class Omission {
-  constructor(
-    public readonly subject: string,
-    public readonly count: number,
-    public readonly size: number = 0,
-    public readonly what: string = '',
-  ) {}
+  public readonly subject: string;
+  public readonly count: number;
+  public readonly size: number;
+  public readonly what: string;
+
+  constructor(subject: string, count: number, size: number = 0, what: string = '') {
+    this.subject = subject;
+    this.count = count;
+    this.size = size;
+    this.what = what;
+  }
 
   asDict(): OmissionDict {
     return { subject: this.subject, count: this.count, size: this.size, what: this.what };
@@ -281,11 +283,15 @@ export interface FindingDict {
  * is a machine fact and not a sentence. Wording for a person is Layer 2's job.
  */
 export class Finding {
-  constructor(
-    public readonly kind: string,
-    public readonly skills: readonly string[],
-    public readonly detail: string,
-  ) {}
+  public readonly kind: string;
+  public readonly skills: readonly string[];
+  public readonly detail: string;
+
+  constructor(kind: string, skills: readonly string[], detail: string) {
+    this.kind = kind;
+    this.skills = skills;
+    this.detail = detail;
+  }
 
   get severity(): string {
     return SEVERITY[this.kind]!;
@@ -306,13 +312,25 @@ export interface AuditDict {
 
 /** The whole answer. `skills` plus every omission's `count` is every `SKILL.md` found. */
 export class Audit {
+  public readonly roots: readonly string[];
+  public readonly skills: number;
+  public readonly catalogueBytes: number;
+  public readonly findings: readonly Finding[];
+  public readonly omissions: readonly Omission[];
+
   constructor(
-    public readonly roots: readonly string[],
-    public readonly skills: number,
-    public readonly catalogueBytes: number,
-    public readonly findings: readonly Finding[] = [],
-    public readonly omissions: readonly Omission[] = [],
-  ) {}
+    roots: readonly string[],
+    skills: number,
+    catalogueBytes: number,
+    findings: readonly Finding[] = [],
+    omissions: readonly Omission[] = [],
+  ) {
+    this.roots = roots;
+    this.skills = skills;
+    this.catalogueBytes = catalogueBytes;
+    this.findings = findings;
+    this.omissions = omissions;
+  }
 
   asDict(): AuditDict {
     return {
@@ -372,6 +390,13 @@ const descriptionBytes = (s: Skill): number => Buffer.byteLength(s.description, 
 
 // ------------------------------------------------------------------------------ the scan
 
+/** `path.join(root, ...parts)`, one part at a time (each a plain entry name the walk read). */
+function joinAll(root: string, parts: readonly string[]): string {
+  let out = join(root);
+  for (const part of parts) out = join(out, part);
+  return out;
+}
+
 /** `os.path.realpath`: the real path, or the path as given when it cannot be resolved. */
 function realOf(path: string): string {
   try {
@@ -413,7 +438,7 @@ function scanTree(root: string): { files: string[][]; versions: string[][]; link
   const linked = new Set<string>();
   const entered = new Set<string>();
   const visit = (rel: string[], chain: ReadonlySet<string>, viaLink: boolean): void => {
-    const here = join(root, ...rel);
+    const here = joinAll(root, rel);
     let entries;
     try {
       entries = readdirSync(here, { withFileTypes: true });
@@ -596,7 +621,7 @@ function parseFrontmatter(text: string): [Map<string, string> | null, string | n
  */
 function isLetter(chars: readonly string[], index: number): boolean {
   if (index < 0 || index >= chars.length) return false;
-  return LETTER.test(chars[index]!);
+  return pyIsAlpha(chars[index]!);
 }
 
 /**
@@ -622,7 +647,7 @@ function delimiters(chars: readonly string[], quote: string): number[] {
  * quoted phrases is punctuation, and reporting two skills that both use a dash as a collision
  * is the metric failing, not a finding.
  */
-const hasContent = (phrase: string): boolean => ALNUM.test(phrase);
+const hasContent = (phrase: string): boolean => pyHasAlnum(phrase);
 
 /**
  * Every literal quoted phrase in `text`, in order, deduplicated.
@@ -704,7 +729,7 @@ function load(root: string, parts: readonly string[]): Skill {
   }
   let text: string;
   try {
-    text = STRICT_UTF8.decode(readFileSync(join(root, ...parts)));
+    text = STRICT_UTF8.decode(readFileSync(joinAll(root, parts)));
   } catch {
     // A byte no strict decoder accepts, or a file that would not open. NOT repaired with
     // `U+FFFD` and not skipped in silence: what the catalogue would have paid for it is
@@ -870,7 +895,7 @@ function applyDedupe(found: Skill[]): void {
 /** Stamp how the walk reached `parts`: through a link or not, and the real directory. */
 function reach(skill: Skill, root: string, parts: readonly string[], linked: ReadonlySet<string>): Skill {
   skill.linked = linked.has(parts.join('/'));
-  skill.real = realOf(join(root, ...parts.slice(0, -1)));
+  skill.real = realOf(joinAll(root, parts.slice(0, -1)));
   return skill;
 }
 
@@ -1044,7 +1069,7 @@ export function scan(
 
 /** The argument refusals `audit` and `auditRoots` share, in the order both raise them. */
 function checkArgs(check: string, budget: bigint | null): void {
-  if (!Object.prototype.hasOwnProperty.call(CHECK_FAMILIES, check)) {
+  if (!Object.hasOwn(CHECK_FAMILIES, check)) {
     throw new SkillAuditError(
       `unknown check ${reprValue({ t: 'str', v: check })}; this tool checks: ` +
         `${Object.keys(CHECK_FAMILIES).sort(cmpCodepoint).join(', ')}`,
@@ -1090,9 +1115,8 @@ function findingsOf(
     const over = BigInt(catalogueBytes) - budget;
     findings.push(new Finding(KIND_OVER_BUDGET, [], `${catalogueBytes} > ${budget}, over by ${over}`));
   }
-  const byId = (a: Skill, b: Skill): number => cmpCodepoint(skillId(a), skillId(b));
   if (wanted.has(KIND_NEVER_INVOKED) && usage !== null) {
-    for (const skill of [...counted].sort(byId)) {
+    for (const skill of [...counted].sort((a, b) => cmpCodepoint(skillId(a), skillId(b)))) {
       // `usage.get(id, 0) == 0` on the reference, which never raises: a float compares, and
       // `0.0 == 0` is True. This used to be `BigInt(calls ?? 0) === 0n`, which throws an
       // UNCAUGHT `RangeError` on any fractional value where the reference simply answers.
@@ -1104,12 +1128,12 @@ function findingsOf(
     }
   }
   if (wanted.has(KIND_FRONTMATTER)) {
-    for (const skill of [...found].sort(byId)) {
+    for (const skill of [...found].sort((a, b) => cmpCodepoint(skillId(a), skillId(b)))) {
       if (skill.malformed !== null) findings.push(new Finding(KIND_FRONTMATTER, [skillId(skill)], skill.malformed));
     }
   }
   if (wanted.has(KIND_NAME_MISMATCH)) {
-    for (const skill of [...counted].sort(byId)) {
+    for (const skill of [...counted].sort((a, b) => cmpCodepoint(skillId(a), skillId(b)))) {
       if (skill.name !== '' && skill.name !== skill.directory) {
         findings.push(new Finding(KIND_NAME_MISMATCH, [skillId(skill)], skill.name));
       }
@@ -1158,7 +1182,9 @@ function decideMany(
 ): Skill[] {
   let found: Skill[] = [];
   const versionDirs: string[][] = [];
-  for (const { label, path: root } of roots) {
+  for (const labelled of roots) {
+    const label = labelOf(labelled);
+    const root = labelled.path;
     const tree = scanTree(root);
     for (const parts of tree.files) {
       const skill = reach(load(root, parts), root, parts, tree.linked);
@@ -1173,6 +1199,16 @@ function decideMany(
   found = dropAliases(found);
   applyDedupe(found);
   return found;
+}
+
+/**
+ * `r.label`, read by a key held in a binding: `memory/retrieval.ts`'s classes declare a `label()`
+ * METHOD, and ts2py, which has no type checker, refuses a member of that name read as a value on
+ * any receiver (J86-R). The same own-property read on Node.
+ */
+const LABEL_KEY = 'label';
+function labelOf(r: LabelledRoot): string {
+  return r[LABEL_KEY];
 }
 
 export function scanRoots(
@@ -1193,7 +1229,7 @@ export function auditRoots(roots: readonly LabelledRoot[], options: AuditOptions
   const budget = options.budget === undefined || options.budget === null ? null : BigInt(options.budget);
   checkArgs(check, budget);
   if (roots.length === 0) throw new SkillAuditError('roots must not be empty; name at least one directory of skills');
-  const labels = roots.map((r) => r.label);
+  const labels = roots.map((r) => labelOf(r));
   for (const label of labels) {
     if (label === '' || label.includes('/') || labels.filter((l) => l === label).length > 1) {
       throw new SkillAuditError(
@@ -1201,7 +1237,7 @@ export function auditRoots(roots: readonly LabelledRoot[], options: AuditOptions
       );
     }
   }
-  for (const { path: root } of roots) checkRoot(root);
+  for (const labelled of roots) checkRoot(labelled.path);
   const found = decideMany(roots, options.enabled ?? null, options.versions ?? null);
   const { counted, catalogueBytes, findings } = findingsOf(found, check, budget, options.usage ?? null);
   return new Audit(

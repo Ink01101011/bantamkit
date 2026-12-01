@@ -180,6 +180,9 @@ def call(root: Path, c: dict):
         return json.loads(a.as_json())
     if fn == "known_skills":
         return sorted(sh.known_skills([at(r) for r in c["roots"]]))
+    if fn == "gather":
+        now_ms = 1_795_953_600_000  # 2026-11-29T12:00:00.000Z, the harness's NOW
+        return sh.ClaudeCodeAdapter().gather(at(c["home"]), at(c.get("cwd")), now_ms).as_dict()
     if fn == "own_roots":
         return [list(x) for x in sr.own_roots(at(c["home"]), at(c.get("cwd")))]
     if fn == "tree_hash":
