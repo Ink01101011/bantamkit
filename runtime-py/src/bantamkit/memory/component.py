@@ -5,10 +5,10 @@
 `tools/ts2py` (`docs/porting.md`, *Generated modules*; do not edit it, regenerate it), so the two
 runtimes run one source and every sentence an agent reads off its memory is spelled once. The
 modules component.ts calls that are not compiled yet are the hand-written ones, reached through
-adapter rows (`tools/ts2py-bantamkit/ts2py.toml`): the
-skill layer (`skills.SkillStore`, `skill_roots`, `triggers_enabled`, `SkillStore.fire` over
-`replynative.frame` and `skillmine.tokenize_label`), the touch modules (`touch.context`'s via
-admission, `recall_file`'s repository half), `assets.load_skill` and `str.lower()`.
+adapter rows (`tools/ts2py-bantamkit/ts2py.toml`): the touch modules (`touch.context`'s via
+admission, `recall_file`'s repository half), `assets.load_skill` and `str.lower()`. The skill
+layer was one until #316 G6 (J94-6) compiled `memory/skills.ts` in the same call: the generated
+component builds and fires the generated `SkillStore` itself, `replynative.frame` its one row.
 
 This module is the SHIM: the Python surface the hand-written component had, converted at every
 crossing (`docs/porting.md`, *The component's shim*):
@@ -39,9 +39,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from bantamkit._generated import _ts2py_adapters as _adapters
 from bantamkit._generated import component as _g
 from bantamkit._generated import native as _gnative
+from bantamkit._generated import skills as _gskills
 from bantamkit._generated._ts2py_runtime import _JsTypeError
 from bantamkit.agent import Agent, ToolDef
 from bantamkit.assets import load_skill, load_tool
@@ -194,8 +194,6 @@ def _recall_out(d: Any) -> RecallOutcome:
 
 def _store_out(core: Any) -> Any:
     """The store a Python caller holds for a layer the generated component holds."""
-    if isinstance(core, _adapters.SkillStore):
-        return core._js_skill
     shim = core.__dict__.get("_bk_shim")
     if shim is not None:
         return shim
@@ -206,6 +204,9 @@ def _store_out(core: Any) -> Any:
         shim._core = core
         object.__setattr__(core, "_bk_shim", shim)
         return shim
+    if isinstance(core, _gskills.SkillStore):
+        # Built by the generated component (`addSkills`, `layered`): its Python face, made once.
+        return SkillStore._of(core)
     raise TypeError(f"not a memory layer: {core!r}")
 
 
@@ -217,7 +218,7 @@ def _store_in(store: Any) -> Any:
         object.__setattr__(store._core, "_bk_shim", store)
         return store._core
     if isinstance(store, SkillStore):
-        return _adapters.SkillStore._of(store)
+        return store._core
     raise TypeError(f"not a memory layer: {store!r}")
 
 

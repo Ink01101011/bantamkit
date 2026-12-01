@@ -898,9 +898,11 @@ py_name = "format_fixed3"
 kind = "function"
 why = "Python is the reference: `formatFixed3` is `f\"{value:.3f}\"`, round half to even on the exact binary value (its doc comment), which CPython's `format` is; the one spelling it adds is no sign on a value that rounds to zero (`-0.0` is `0.000`), and `inf` / `-inf` / `nan`. dream.ts only re-exports it (component.ts prints the two similarity figures with it); the compiled dream never calls it. J89-5c fuzzed it against Node (RULES.md, Adapters)."
 
-# J89-6 (#316 G3 U4: memory/component). The skill layer, the touch modules, the asset pack and
-# the reply-language frame are not compiled; each row reaches the hand-written module the
-# TypeScript ports.
+# J89-6 (#316 G3 U4: memory/component). The touch modules, the asset pack and the reply-language
+# frame are not compiled; each row reaches the hand-written module the TypeScript ports. The skill
+# layer's six rows (`SKILL_LAYER`, `SkillStore`, `skillRoots`, `triggersEnabled`, `isSkillStore`,
+# `fireOn`) were here until J94-6 (#316 G6) compiled memory/skills.ts in the same call: the
+# component reaches the generated module itself now.
 [[adapter]]
 module = "node:path"
 name = "resolve"
@@ -921,49 +923,6 @@ name = "pyLower"
 py_name = "py_lower"
 kind = "function"
 why = "`pyLower` stood for `str.lower()`, the call component.py's `normalize_name` made; on CPython 3.11 to 3.13 that is not Node's `toLowerCase()` for the 55 code points CPython's table has no lowercase for (U+1C89) or a final sigma beside a code point the two tables classify apart, so the adapter is the runtime's `_js_m_toLowerCase` (J89-7b), which answers as Node does on every code point and never refuses."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "SKILL_LAYER"
-py_name = "SKILL_LAYER"
-kind = "constant"
-why = "Python is the reference: `bantamkit.memory.skills.SKILL_LAYER`, the same `skill` label the port declares (`--suite skill-layer`)."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "SkillStore"
-py_name = "SkillStore"
-kind = "imported-class"
-methods = ["archivedRecall", "candidates", "count", "lookup", "offer", "pool", "resolve"]
-why = "Python is the reference: skills.ts is the port of `bantamkit.memory.skills.SkillStore` (#206 X8; `--suite skill-layer` compares the two over the same SKILL.md trees). The adapter is that class with the TypeScript spelling of the seven methods component.ts calls and its `root` as a string; facts and pools cross as the generated store's shapes (the store shim's `_fact_in` / `_pool_in`), a `skipped` list is the caller's own, a shadow `Set` is read as the Python set it stands for, and `offer()` answers the reference's offer unchanged (only `fireOn` reads it)."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "skillRoots"
-py_name = "skill_roots"
-kind = "function"
-why = "Python is the reference: `skillRoots` ports `skills.skill_roots` (`--suite skill-layer`); the adapter is that function, its `Path`s as strings."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "triggersEnabled"
-py_name = "triggers_enabled"
-kind = "function"
-why = "Python is the reference: `triggersEnabled` ports `skills.triggers_enabled` (#301), read every call; the adapter is that function."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "isSkillStore"
-py_name = "is_skill_store"
-kind = "function"
-why = "`store instanceof SkillStore` (its doc comment), named so the compiled component asks it of the adapter class: the adapter is `isinstance` of the `SkillStore` adapter above."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "fireOn"
-py_name = "fire_on"
-kind = "function"
-why = "Python is the reference: `fireOn` is `SkillStore.fire(tokenizeLabel(frame(query)), shown, offer)` (its doc comment), the three calls component.py's `_fire` makes on `skills.SkillStore.fire`, `skillmine.tokenize_label` and `replynative.frame`. The adapter makes them, and answers the fired fact as the generated store's shape."
 
 [[adapter]]
 module = "runtime-ts/src/assets.ts"
@@ -1398,3 +1357,12 @@ py_name = "py_has_alnum"
 kind = "function"
 contract = "bool"
 why = "Python is the reference: `pyHasAlnum` is `any(c.isalnum() for c in s)` (skillaudit.py's `_has_content`), with `pyNfkcLower`'s Unicode-version drift (RULES.md, J94-5: the code points Node's `[\\p{L}\\p{N}]` and CPython's `isalnum` class differently). An exact `bool` for a `str`, anything else refused (TypeError)."
+
+# J94-6 (#316 G6: memory/skills generated).
+[[adapter]]
+module = "runtime-ts/src/replynative.ts"
+name = "frame"
+py_name = "frame"
+kind = "function"
+contract = "str"
+why = "Python is the reference: replynative.ts is the port of `bantamkit.replynative` (its header: every regex written to mean the same thing in Python `re`), and `frame(prompt)` is that module's `frame`, the call the G3 `fireOn` row made on it before memory/skills.ts was compiled (J89-6). The adapter is that function; a prompt that is not a `str` is refused (TypeError), as a `str` contract asks. `--suite reply-native` and `--suite hooks` compare the frame; `--suite skill-layer` and the `#301` trigger tests the fire it feeds."

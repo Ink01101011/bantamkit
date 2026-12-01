@@ -27,7 +27,7 @@ const CLASSES = [
   { file: 'node_modules/@types/node/crypto.d.ts', type: 'Hash', cls: 'Hash' },
   { file: 'node_modules/@types/node/util.d.ts', type: 'TextDecoder', cls: 'TextDecoder' },
   { file: 'node_modules/typescript/lib/lib.es5.d.ts', type: 'Date', cls: 'Date' },
-  { file: 'src/memory/skills.ts', type: 'SkillStore', cls: 'SkillStore' },
+  // (`src/memory/skills.ts`'s `SkillStore` was a row until J94-6, #316 G6, compiled memory/skills.ts.)
   { file: 'src/storage/coldfs.ts', type: null, cls: '_ColdFs' },
   { file: 'src/storage/retentionfs.ts', type: null, cls: '_RetentionFs' },
 ];

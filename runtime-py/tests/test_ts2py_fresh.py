@@ -89,6 +89,8 @@ MODULES = {
     # #316 G6 (J94-5), the same call: the host facts the audit reads, and the catalogue audit.
     "skillhost.py": TS / "skillhost.ts",
     "skillaudit.py": TS / "skillaudit.ts",
+    # #316 G6 (J94-6), the same call: the read-only `[skill]` recall layer.
+    "skills.py": TS / "memory" / "skills.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -115,6 +117,7 @@ REGENERATE = (
     "runtime-ts/src/storage/tiers.ts runtime-ts/src/storage/index.ts "
     "runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts runtime-ts/src/skilllabel.ts "
     "runtime-ts/src/skillfile.ts runtime-ts/src/skillhost.ts runtime-ts/src/skillaudit.ts "
+    "runtime-ts/src/memory/skills.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -260,7 +263,7 @@ _G1_G4 = [
         "memory/retrieval", "memory/store", "memory/native", "memory/queries", "memory/layers",
         "memory/dream", "memory/component", "storage/lock", "storage/hotindex", "storage/coldindex",
         "storage/retention", "storage/tiers", "storage/index", "shiftworkcore",
-        "shiftwork", "skilllabel", "skillfile", "skillhost", "skillaudit",
+        "shiftwork", "skilllabel", "skillfile", "skillhost", "skillaudit", "memory/skills",
     )
 ]
 

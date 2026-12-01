@@ -69,12 +69,13 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, SKILL_LAYER, BantamError, buffer_byte_length, cmp_codepoint, file_links, fire_on, format_fixed3, homedir, is_skill_store, load_skill, path_resolve, py_home, py_is_dir, py_join, py_lower, py_name, py_parent, py_realpath, py_resolve, py_strip, PyOSError, PyUnicodeDecodeError, skill_roots, SkillStore, triggers_enabled, via_enabled, via_label, via_pick
+from ._ts2py_adapters import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, BantamError, buffer_byte_length, cmp_codepoint, file_links, format_fixed3, homedir, load_skill, path_resolve, py_home, py_is_dir, py_join, py_lower, py_name, py_parent, py_realpath, py_resolve, py_strip, PyOSError, PyUnicodeDecodeError, via_enabled, via_label, via_pick
 from .dream import SUPERSEDED_HEADING, dream
 from .layers import MEMORY_DIR_ENV, PROJECT_STORE, count_facts, load_grants, resolve_project_store
 from .native import NATIVE_LAYER, NativeStore
 from .queries import BODY_EXCERPT, LIST_LIMIT, WRITE_FAILED, check_queries, fact_sha, layer_terms, read_sidecar, sidecar_path, SidecarWriteError, write_entries
 from .retrieval import BM25F, query_terms, QueryScorer, stale, weight_of
+from .skills import SKILL_LAYER, fire_on, is_skill_store, skill_roots, SkillStore, triggers_enabled
 from .store import DEFAULT_INDEX_BUDGET, MIN_RATIO_RANGE, RECALL_MIN_SCORE_RATIO, all_names, empty_pool, MemoryBudgetExceeded, MemoryStore as _js_bound_MemoryStore, MemoryValidationError, pick_hits, pool_of, py_text
 from .usage import UsageLedger as _js_bound_UsageLedger
 MemoryStore: _JsAny = _js_bound_MemoryStore
@@ -193,15 +194,15 @@ _layer_label__typed = layer_label
 
 
 def _is_read_only(store):
-    return _js_or(_js_instanceof(store, NativeStore), lambda: is_skill_store(store))
+    return _js_instanceof(store, NativeStore) or is_skill_store(store)
 
 
 def _lends_shadow(store):
-    return _js_or(not _js_truthy(_is_read_only(store)), lambda: is_skill_store(store))
+    return not _is_read_only(store) or is_skill_store(store)
 
 
 def _count_of(store):
-    return _js_invoke(store, "count") if _js_truthy(_is_read_only(store)) else count_facts(_js_get(store, "root"))
+    return _js_invoke(store, "count") if _is_read_only(store) else count_facts(_js_get(store, "root"))
 
 
 @_mypyc_attr(native_class=False)
@@ -340,7 +341,7 @@ class Memory(_JsObject):
 
     def fire(self, query, shown):
         at = self.layerAt(SKILL_LAYER)
-        if _js_lt(at, 0) or self.offer is None or not _js_truthy(triggers_enabled()):
+        if _js_lt(at, 0) or self.offer is None or not triggers_enabled():
             return None
         label = _js_get(_js_get(self.layers, at), 0)
         fact = fire_on(query, shown, self.offer)
@@ -401,7 +402,7 @@ class Memory(_JsObject):
             names = _JS_UNDEFINED
             _js_caught33 = None
             try:
-                pool = _js_invoke(store, "pool", [], [], _JsSet(seen)) if _js_truthy(_is_read_only(store)) else _js_invoke(store, "pool", [], [])
+                pool = _js_invoke(store, "pool", [], [], _JsSet(seen)) if _is_read_only(store) else _js_invoke(store, "pool", [], [])
                 names = _js_m_sort([n for n in [*_JsSet([py_text(n) for n in _js_array("map", all_names(pool))])] if not _js_m_has(seen, n)], cmp_codepoint)
             except Exception as _js_error33:
                 _js_caught33 = _js_catch(_js_error33)
@@ -714,7 +715,7 @@ class Memory(_JsObject):
 
     @staticmethod
     def layerCount(store):
-        if not _js_truthy(_is_read_only(store)):
+        if not _is_read_only(store):
             return Memory.factCount(_js_get(store, "root"))
         _js_caught47 = None
         try:
@@ -926,14 +927,14 @@ def _js_method_Memory_pooled(self, query, budget, min_ratio, context=_JS_UNDEFIN
         try:
             if outcome is not None:
                 native = _is_read_only(store)
-                got = _js_invoke(store, "candidates", left_out, shadow) if _js_truthy(native) else _js_invoke(store, "candidates", left_out)
-                if _js_truthy(_lends_shadow(store)):
+                got = _js_invoke(store, "candidates", left_out, shadow) if native else _js_invoke(store, "candidates", left_out)
+                if _lends_shadow(store):
                     for f in got:
                         _js_m_add(shadow, py_text(_js_get(f, "name")))
                 pools.append(pool_of([f for f in _js_array("filter", got) if _js_strict_eq(_js_get(f, "outcome"), outcome)], q, every_row))
-            elif _js_truthy(_is_read_only(store)):
+            elif _is_read_only(store):
                 pool = _js_invoke(store, "pool", q, left_out, shadow, every_row)
-                if _js_truthy(_lends_shadow(store)):
+                if _lends_shadow(store):
                     for name in all_names(pool):
                         _js_m_add(shadow, name)
                 pools.append(pool)
@@ -942,7 +943,7 @@ def _js_method_Memory_pooled(self, query, budget, min_ratio, context=_JS_UNDEFIN
                 for name in all_names(pool):
                     _js_m_add(shadow, name)
                 pools.append(pool)
-            if _js_truthy(is_skill_store(store)):
+            if is_skill_store(store):
                 self.offer = _js_invoke(store, "offer")
         except Exception as _js_error20:
             _js_caught20 = _js_catch(_js_error20)
@@ -966,7 +967,7 @@ def _js_method_Memory_pooled(self, query, budget, min_ratio, context=_JS_UNDEFIN
         _js_caught22 = None
         try:
             store = _js_list_at(stores, i)
-            got = _js_invoke(store, "candidates", _js_list_at(left, i), shadow) if _js_truthy(_is_read_only(store)) else _js_invoke(store, "candidates", _js_list_at(left, i))
+            got = _js_invoke(store, "candidates", _js_list_at(left, i), shadow) if _is_read_only(store) else _js_invoke(store, "candidates", _js_list_at(left, i))
             if outcome is not None:
                 got = [f for f in _js_array("filter", got) if _js_strict_eq(_js_get(f, "outcome"), outcome)]
             return pool_of(got, q, every_row)

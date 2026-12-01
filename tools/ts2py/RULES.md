@@ -772,9 +772,9 @@ unchanged, and every module the call already compiled recompiles byte for byte.
 | `path.resolve` (node:path) | `path.posix.resolve` ported over `_normalize_string` (path_join's port); on win32 `path.win32.resolve` ported statement for statement (J93-RF, owner ruling 2026-11-29): UNC, rooted, drive-relative (the `=D:` per-drive working directory through `GetEnvironmentVariableW`, else the process's, else the drive root) and `\\?\` / `\\.\` device paths, 0 differences from Node v26.13.0 over a generated corpus run through the `_os` seam on macOS (`test_shiftwork.py::test_win32_resolve_answers_as_node_over_a_generated_corpus`; unmeasured on a Windows host; a device path then meets the `path.join` win32 subset in `repoRoot`, a known 1.0.0 limit in docs/porting.md) | Node builtin, reproduced; `sameDirectory`'s fallback and, since J93-4R, `shiftwork.ts`'s `repoRoot` (D2) are its callers |
 | `pyHome` (pyfs.ts) | `str(Path.home())` | its doc comment |
 | `pyLower` (pysem.ts) | `_js_m_toLowerCase` (J89-7b; `str.lower()` until then) | `normalize_name`'s call, as Node answers it on every CPython (`str.lower()` keeps U+1C89 on 3.11-3.13) |
-| `SKILL_LAYER`, `SkillStore`, `skillRoots`, `triggersEnabled` (skills.ts) | `bantamkit.memory.skills`' own, `SkillStore` with the TypeScript spelling of the seven methods called (`pool`, `candidates`, `lookup`, `count`, `archivedRecall`, `offer`, `resolve`) and `root`; facts and pools as the generated store's shapes | skills.ts is the port (`--suite skill-layer`) |
-| `isSkillStore` (skills.ts) | `isinstance(store, SkillStore)` (the adapter) | `instanceof SkillStore` |
-| `fireOn` (skills.ts) | `SkillStore.fire(tokenize_label(frame(query)), shown, offer)` | the three calls `_fire` made |
+| ~~`SKILL_LAYER`, `SkillStore`, `skillRoots`, `triggersEnabled` (skills.ts)~~ GENERATED since J94-6 (#316 G6): the component imports them from `_generated/skills.py`, compiled in the same call | was `bantamkit.memory.skills`' own, `SkillStore` with the TypeScript spelling of the seven methods called (`pool`, `candidates`, `lookup`, `count`, `archivedRecall`, `offer`, `resolve`) and `root`; facts and pools as the generated store's shapes | skills.ts is the port (`--suite skill-layer`) |
+| ~~`isSkillStore` (skills.ts)~~ GENERATED since J94-6 | was `isinstance(store, SkillStore)` (the adapter) | `instanceof SkillStore` |
+| ~~`fireOn` (skills.ts)~~ GENERATED since J94-6; its `frame` is the J94-6 row | was `SkillStore.fire(tokenize_label(frame(query)), shown, offer)` | the three calls `_fire` made |
 | `loadSkill` (assets.ts) | `bantamkit.assets.load_skill` | assets.ts mirrors it |
 | `viaEnabled`, `viaPick`, `viaLabel` (touch/context.ts) | `touch.context`'s three, a `Set` as a set, `(fact, path)` as an array | context.ts is the port |
 | `fileLinks` (touch/recallfile.ts) | `current_cwd`, `find_repo`, `TouchGraph.load` over the Python layers, `ls_files`, `FileSet`, `recallfile`'s sentences, `shortest_suffix`, `history_line`, `linked_names`, in `recall_file`'s order | the repository half of `recall_file`, moved out of component.ts statement for statement |
@@ -1948,3 +1948,70 @@ Moved: `_generated/skillaudit.py` (the respellings, the new rows), `_generated/s
 `_generated/retention.py` (G6-13: a code-point slice joined), `_generated/_ts2py_runtime.py` and
 `_generated/_ts2py_adapters.py` (the pieces above). Every other generated module recompiles byte
 for byte.
+
+## J94-6 (#316 G6: `memory/skills.ts`, the read-only `[skill]` recall layer, generated)
+
+`memory/skills.ts` is compiled in the G1-G6 call to `_generated/skills.py`; `bantamkit/memory/skills.py`
+is now the Python surface over it (`SkillStore` with `Path` roots, `Fact` / `Pool` dataclasses
+through the store shim's `_fact_in` / `_fact_out` / `_pool_out`, the reference's
+`(facts, {name: phrases})` offer with each phrase a tuple, the static `fire`, the Python-only
+`snapshot()`; `promoted_names` a frozenset, `triggers_of` tuples; `TRIGGERS_KEY`, `TRIGGERS_ENV` and
+`TRIGGERS_TOP` importable here as before, now the generated module's own). `memory/component.py`'s
+`_store_in` hands the generated component a shim's `_core`, and `_store_out` gives a generated
+`SkillStore` the component built its shim (`SkillStore._of`), as `NativeStore` is handled. The six
+G3 adapter rows (`SKILL_LAYER`, `SkillStore` and its seven methods, `skillRoots`, `triggersEnabled`,
+`isSkillStore`, `fireOn`) are deleted from `ts2py.toml` and `adapters.py`: the component's import
+of `./skills.js` resolves inside the call (`from .skills import ...`), and `_generated/component.py`
+moves by that import and by the `bool` facts it now has of `isSkillStore` and `triggersEnabled`
+(`_js_truthy` / `_js_or` gone around them). `lib/adaptermembers.mjs` drops its `SkillStore` row.
+
+The first compile counted **5 refusals**, no rule; all closed in the TypeScript (Node's answers
+unchanged: `npm test`, the ten `skill*` suites) or by one adapter row:
+
+- `import { frame } from '../replynative.js'`: a row (below).
+- `/^[\s\S]+\.(?:tmp|old)-[0-9]+-[0-9]+$/` (`[\s\S]`, refused as in J90-3): `notASkillDir(n)`, the
+  last two `-` parts digit runs (`/^[0-9]+$/`) and what is before them longer than four units and
+  ending `.tmp` or `.old`. A digit run holds no `-`, so the regex's two runs are exactly those
+  parts; the same answer as the regex on Node over 300,014 seeded names (14,782 matched), pieces of
+  the pattern, line terminators, astral characters and lone surrogates among them.
+- `Object.prototype.hasOwnProperty.call(entry, 'promoted')` as `Object.hasOwn(entry, 'promoted')`.
+- two `skipped?.push(...)` as `if (skipped != null) skipped.push(...)` (native.ts's spelling).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| (none) | no emitter or runtime rule: the module compiles with the G1-G6 rules as they stand | `tools/ts2py-bantamkit/tests/g3_store.rs` `j89_6_component_compiles_with_the_g3_call` (the component imports the skill layer from `.skills`, the skill layer imports `frame` from the adapters); F4 and `test_ts2py_fresh.py` (the bytes) |
+
+**J93-PF.** No generator expression in `_generated/skills.py` holds a lambda (`any(_same(user, r) for
+r in roots)` holds none; the listing's `&&` thunk is in a list comprehension, which mypyc compiles
+correctly); the compiled gate runs it.
+
+### Adapters (J94-6, #316 G6: `memory/skills`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `frame` (`replynative.ts`, new, `contract = "str"`) | `bantamkit.replynative.frame` of a `str`; anything else refused (TypeError) | Python is the reference: replynative.ts ports `replynative.py`, every regex written to mean the same in `re`; the call the G3 `fireOn` row made | `--suite reply-native` (`frame+classify` over the prompt table), `--suite hooks`, `--suite skill-layer`, the #301 trigger tests in `test_memory_skills.py` |
+
+**Moved toward Node (not ruled).** The hand-written `_NOT_A_SKILL_DIR` was `.+` with `fullmatch`, and
+`.` stops at a line feed, so a set-aside directory whose `<name>` held an LF (`a\nb.tmp-1-2`) was
+listed, read and named in `skipped` (`count` one more); Node's `[\s\S]+` leaves it out silently,
+and so does the generated Python. Pinned equal in `--suite skill-layer`
+(`store/set-aside-names-with-line-terminators`); reported to the owner (J94-6).
+
+**J94-2 items 13 and 14, flipped.** Item 13 (`store/symlink-loop-entry`): the generated `isDir`
+answers false for a looping entry and the layer offers the rest, as on Node; the pin is `{nd}`.
+Item 14 (`roots/store-path-with-dot-dot`) was the harness, not the runtimes: `skill_j94.mjs` joined
+the store path with `path.join`, which collapsed `..` before `skillRoots` saw it, while the
+reference got `str(root / p)`. `skillRoots` keeps `..` (`pyParent` is `PurePath.parent`), as
+`skill_roots` does: both answer the user root alone when handed the same string. The harness now
+hands `skill_roots` the path as spelled on both sides (`raw`), and the pin is `{nd}` holding that
+agreed answer (the old `py` literal), not J94-2's `nd`.
+
+**`SkillStore.fire` compared (new).** No suite compared the trigger choice across the runtimes (the
+#301 tests were per side), so a mutation of the generated `fire` stayed green in `--suite
+skill-layer`. Eight `fire/*` specs in `skill_j94.mjs` (a `fire` step on both harness sides) now pin
+the longest trigger then the name, a shown and a promoted skill never firing, a one-token phrase,
+the order of a run, Thai and astral tokens, and the sixth phrase not read.
+
+Moved: `_generated/skills.py` (new), `_generated/component.py` (the import and the `bool` facts) and
+`_generated/_ts2py_adapters.py` (the rows above). Every other generated module recompiles byte for
+byte.

@@ -17,6 +17,7 @@ import pytest
 from bantamkit.memory.divergence import (
     ABSENT,
     ACCOUNTED_WRITER_ENV,
+    NOT_STORE_LEVERS,
     PRESENT,
     UNREADABLE,
     DivergenceReport,
@@ -799,3 +800,26 @@ def test_every_registered_environment_variable_measurably_moves_this_resolver(tm
             f"bantamkit_store_root() honours, and it does not honour it. A register that "
             f"can be satisfied by editing the register is decoration."
         )
+
+
+def test_every_name_ruled_out_as_a_store_lever_moves_neither_resolver(tmp_path, monkeypatch):
+    """The third node (#316 G6, J94-6): `NOT_STORE_LEVERS` cannot silence the population guard.
+
+    Each name in it is one the scan still finds (an entry left behind is red), is not also
+    registered as a lever, and MEASURABLY moves neither `bantamkit_store_root()` nor the writer's
+    own `resolve_project_store()`: set to a real directory, both answer what they answer unset.
+    """
+    from bantamkit.memory.layers import resolve_project_store
+
+    assert NOT_STORE_LEVERS, "an empty exclusion list makes this node vacuous: delete it instead"
+    population = writer_store_env_names()
+    for name in sorted(NOT_STORE_LEVERS):
+        assert name in population, f"{name} is excluded but no writer module spells it any more"
+        assert name not in ACCOUNTED_WRITER_ENV
+        assert resolver_honours_env(name, tmp_path) is False
+        monkeypatch.delenv(name, raising=False)
+        before = resolve_project_store(tmp_path)
+        monkeypatch.setenv(name, str(tmp_path))
+        after = resolve_project_store(tmp_path)
+        monkeypatch.delenv(name)
+        assert (after.path, after.origin, after.state) == (before.path, before.origin, before.state)

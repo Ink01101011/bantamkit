@@ -1,8 +1,9 @@
 /**
  * bantamkit's own learned skills as a read-only recall layer, tagged `[skill]` (#206, X8).
- * Port of `runtime-py/src/bantamkit/memory/skills.py`; the reference's docstring is the
- * contract (roots, what is left out silently and what is named, read-only, no hot index).
- * `tools/conformance/suites/skill-layer.mjs` compares the two.
+ * Port of the hand-written `runtime-py/src/bantamkit/memory/skills.py`, whose docstring is the
+ * contract (roots, what is left out silently and what is named, read-only, no hot index). Since
+ * #316 G6 (J94-6) the Python is generated from this file (`_generated/skills.py`, the shim
+ * `memory/skills.py`); `tools/conformance/suites/skill-layer.mjs` compares the two.
  */
 import * as fs from 'node:fs';
 
@@ -35,8 +36,20 @@ export const TRIGGERS_TOP = 5;
 export const TRIGGERS_DEFAULT = false;
 const ON: ReadonlySet<string> = new Set(['on', '1', 'true', 'yes']);
 
-// What `skillfile`'s temp naming calls a directory it is building or has set aside.
-const NOT_A_SKILL_DIR = /^[\s\S]+\.(?:tmp|old)-[0-9]+-[0-9]+$/;
+// What `skillfile`'s temp naming calls a directory it is building or has set aside: `<name>.tmp-<pid>-<n>`
+// or `<name>.old-<pid>-<n>`, `<name>` any one or more characters (line terminators included).
+// Spelled as tests on the last two `-` parts, not as `/^[\s\S]+\.(?:tmp|old)-[0-9]+-[0-9]+$/` (#316
+// G6, J94-6: ts2py refuses `[\s\S]`, as J90-3's three were spelled): a digit run holds no `-`, so
+// the two runs are the parts after the last two `-`, and what is before them ends `.tmp` or `.old`
+// after at least one character. The same answer on Node over 300,000 seeded names.
+const DIGITS = /^[0-9]+$/;
+function notASkillDir(n: string): boolean {
+  const parts = n.split('-');
+  const k = parts.length;
+  if (k < 3 || !DIGITS.test(parts[k - 1]!) || !DIGITS.test(parts[k - 2]!)) return false;
+  const head = parts.slice(0, k - 2).join('-');
+  return head.length > 4 && (head.endsWith('.tmp') || head.endsWith('.old'));
+}
 const EMPTY: ReadonlySet<string> = new Set();
 
 /** One pool walk's offered skills, in listing order, and each one's trigger phrases (#302). */
@@ -72,7 +85,7 @@ export function promotedNames(home: string): ReadonlySet<string> {
   const out = new Set<string>();
   for (const [name, entry] of Object.entries(skills)) {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    if (!Object.prototype.hasOwnProperty.call(entry, 'promoted')) continue;
+    if (!Object.hasOwn(entry, 'promoted')) continue;
     const value = (entry as Record<string, unknown>).promoted;
     if (value !== null && value !== undefined && value !== false) out.add(name);
   }
@@ -154,7 +167,7 @@ export class SkillStore {
         throw asPyOSError(e, root);
       }
       const dirs = names
-        .filter((n) => !n.startsWith('.') && !NOT_A_SKILL_DIR.test(n) && isDir(pyJoin(root, n)))
+        .filter((n) => !n.startsWith('.') && !notASkillDir(n) && isDir(pyJoin(root, n)))
         .sort(cmpCodepoint);
       for (const n of dirs) {
         const p = pyJoin(root, n, SKILL_FILE);
@@ -217,13 +230,13 @@ export class SkillStore {
         fact = this.read(p);
       } catch (e) {
         if (!(e instanceof BantamError)) throw e;
-        skipped?.push({ file, reason: e.message });
+        if (skipped != null) skipped.push({ file, reason: e.message });
         continue;
       }
       const name = fact.name as string;
       const first = held.get(name);
       if (first !== undefined) {
-        skipped?.push({ file, reason: `${DUPLICATE} '${name}': ${first} holds it` });
+        if (skipped != null) skipped.push({ file, reason: `${DUPLICATE} '${name}': ${first} holds it` });
         continue;
       }
       held.set(name, p);
@@ -297,8 +310,8 @@ export class SkillStore {
 
 /**
  * Whether a layer is the skill layer: `component.ts`'s `instanceof SkillStore`, named here
- * (#316 G3 U4, J89-6) so the compiled component reaches it through one adapter row (skills.ts is
- * not compiled; the Python adapter is `isinstance` of the `SkillStore` adapter).
+ * (#316 G3 U4, J89-6) so the compiled component reached it through one adapter row; compiled
+ * itself since J94-6, it is `isinstance` of the generated class.
  */
 export function isSkillStore(store: unknown): store is SkillStore {
   return store instanceof SkillStore;
@@ -307,8 +320,8 @@ export function isSkillStore(store: unknown): store is SkillStore {
 /**
  * #301: the one skill a trigger phrase in `query` fires against `offer`, or `null` —
  * `SkillStore.fire(tokenizeLabel(frame(query)), shown, offer)`, the three calls `Memory.fire`
- * made, moved here unchanged (#316 G3 U4, J89-6) so the compiled component reaches them through
- * one adapter row; the Python adapter makes the same three calls on the reference's functions.
+ * made, moved here unchanged (#316 G3 U4, J89-6) so the compiled component reached them through
+ * one adapter row; compiled itself since J94-6, with `frame` the one adapter row.
  */
 export function fireOn(query: string, shown: ReadonlySet<string>, offer: Offer): Fact | null {
   return SkillStore.fire(tokenizeLabel(frame(query)), shown, offer);

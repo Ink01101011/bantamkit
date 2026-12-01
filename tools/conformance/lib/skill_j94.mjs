@@ -243,7 +243,34 @@ const CH = (path, mode) => ({ fn: 'chmod', path, mode });
   S('surrogate-bytes-skill', [WB('skills/a-b/SKILL.md', [...Buffer.from('---\nname: a-b\ndescription: d', 'utf8'), 0xed, 0xa0, 0x80, ...Buffer.from('\n---\n', 'utf8')])]);
   S('dir-names-sorting', [W('skills/b-b/SKILL.md', skill('b-b')), W('skills/a-a/SKILL.md', skill('a-a')), W('skills/\u00e9-a/SKILL.md', skill('\u00e9-a')), W('skills/z-z/SKILL.md', skill('z-z')), W('skills/\ud83d\ude00-a/SKILL.md', skill('x-x')), W('skills/\uff41-a/SKILL.md', skill('y-y'))]);
   S('temp-and-old-dirs-and-hidden', [W('skills/a-b.tmp-1-2/SKILL.md', skill('a-b')), W('skills/a-b.old-1-2/SKILL.md', skill('a-b')), W('skills/.h/SKILL.md', skill('h')), W('skills/a-b.tmp-x-2/SKILL.md', skill('a-b'))]);
+  // J94-6: a set-aside name whose `<name>` holds a line terminator. Node's `[\s\S]+` (now the
+  // `notASkillDir` tests) leaves all three out; the hand-written Python's `.+` stopped at the LF and
+  // offered `a\nb.tmp-1-2` (a `skipped` line). Generated, Python leaves it out too; not ruled (J94-6
+  // report).
+  S('set-aside-names-with-line-terminators', [W('skills/a\nb.tmp-1-2/SKILL.md', skill('a-b')), W('skills/a\rb.old-1-2/SKILL.md', skill('a-b')), W('skills/a\u2028b.tmp-3-4/SKILL.md', skill('a-b')), W('skills/a\nb.tmp-1/SKILL.md', skill('a-b'))]);
+  // J94-6: `SkillStore.fire` over the walk's own offer (#301, #302): the longest trigger, then the
+  // name; a shown or promoted skill never fires; at most TRIGGERS_TOP phrases, two tokens or more.
+  // No suite compared the choice across runtimes before (the trigger tests were per side).
+  const T = (t) => `metadata:\n  bantamkit-triggers: "${t}"\n`;
+  const F = (name, files, tokens, shown = []) =>
+    add('skill-layer', { name: `fire/${name}`, calls: [...files, { fn: 'fire', roots: ['skills'], tokens, shown }], agree: true });
+  const TRIO = [
+    W('skills/a-b/SKILL.md', skill('a-b', undefined, T('run deploy|x y'))),
+    W('skills/e-f/SKILL.md', skill('e-f', undefined, T('run deploy now'))),
+    W('skills/c-d/SKILL.md', skill('c-d', undefined, T('solo|deploy now|run deploy now'))),
+  ];
+  F('longest-then-name', TRIO, ['zzz', 'run', 'deploy', 'now', 'zzz']);
+  F('a-shown-skill-never-fires', TRIO, ['zzz', 'run', 'deploy', 'now', 'zzz'], ['c-d']);
+  F('a-shorter-run-only', TRIO, ['x', 'y', 'deploy', 'now']);
+  F('a-one-token-phrase-never-fires', TRIO, ['solo']);
+  F('no-run-in-order', TRIO, ['now', 'deploy', 'run']);
+  F('thai-and-astral-tokens', [W('skills/a-b/SKILL.md', skill('a-b', undefined, T('เปิด chrome|\u{20000} x')))], ['zzz', '\u{20000}', 'x']);
+  F('the-sixth-phrase-is-not-read', [W('skills/a-b/SKILL.md', skill('a-b', undefined, T('p1 q|p2 q|p3 q|p4 q|p5 q|p6 q')))], ['p6', 'q']);
+  F('a-promoted-skill-never-fires', [...TRIO, MK('home/.bantamkit'), W('home/.bantamkit/skills-state.json', '{"version": 1, "skills": {"c-d": {"promoted": "2026-11-01"}}}')], ['run', 'deploy', 'now']);
   add('skill-layer', { name: 'roots/home-is-a-symlink-to-the-project', agree: true, calls: [MK('proj/.bantamkit/memory'), MK('proj/.bantamkit/skills'), L('proj', 'home'), { fn: 'skill_roots', store: 'proj/.bantamkit/memory', home: 'home' }] });
+  // J94-6: `skill_roots` takes its paths as spelled on both sides (`raw`, below): until J94-6 the
+  // Node half joined with `path.join`, which collapsed this `..` before `skillRoots` saw it, and
+  // that was the whole of J94-1 item 14 (`skillRoots` keeps `..` as `skill_roots` does).
   add('skill-layer', { name: 'roots/store-path-with-dot-dot', agree: true, calls: [MK('proj/.bantamkit/memory'), { fn: 'skill_roots', store: 'proj/.bantamkit/x/../memory', home: 'home' }] });
   add('skill-layer', { name: 'roots/store-path-with-trailing-slash', agree: true, calls: [MK('proj/.bantamkit/memory'), { fn: 'skill_roots', store: 'proj/.bantamkit/memory/', home: 'home' }] });
 }
@@ -520,6 +547,8 @@ async function nodeSide(ctx) {
   const docIn = (o) => ({ name: o.name, description: o.description, metadata: { ...(o.metadata ?? {}) }, body: o.body ?? '' });
   return (root, c) => {
     const at = (p) => (p === null || p === undefined ? null : isAbsolute(p) ? p : join(root, p));
+    // A path as spelled, `..` and all, as the reference's `str(root / p)` hands it over (J94-6).
+    const raw = (p) => (p === null || p === undefined ? null : isAbsolute(p) ? p : `${root}/${p}`);
     const files = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Buffer.from(v, 'base64')]));
     switch (c.fn) {
       case 'write':
@@ -556,6 +585,12 @@ async function nodeSide(ctx) {
         return sf.readState(at(c.home));
       case 'write_state':
         return sf.writeState(at(c.home), c.state) ?? null;
+      case 'fire': {
+        const store = new msk.SkillStore(c.roots.map(at), at(c.home ?? 'home'));
+        store.candidates([]);
+        const got = msk.SkillStore.fire(c.tokens, new Set(c.shown), store.offer());
+        return got === null ? null : got.name;
+      }
       case 'store': {
         const store = new msk.SkillStore(c.roots.map(at), at(c.home ?? 'home'));
         const skipped = [];
@@ -563,7 +598,7 @@ async function nodeSide(ctx) {
         return { names, skipped, count: store.count() };
       }
       case 'skill_roots':
-        return msk.skillRoots(at(c.store), at(c.home));
+        return msk.skillRoots(raw(c.store), raw(c.home));
       case 'audit_roots':
         return JSON.parse(sa.auditRoots(c.roots.map(([label, p]) => ({ label, path: at(p) })), { enabled: c.enabled ?? [], check: c.check ?? 'all' }).asJson());
       case 'known_skills':

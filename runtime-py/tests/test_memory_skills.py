@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from bantamkit._generated import skills as generated
 from bantamkit.memory import Memory
 from bantamkit.memory.skills import (
     SKILL_LAYER,
@@ -204,6 +205,23 @@ def test_build_and_hidden_directories_are_not_skills(bed):
     assert store.count() == 0
     skipped: list[dict[str, str]] = []
     assert store.candidates(skipped) == [] and skipped == []
+
+
+def test_set_aside_names_are_left_out_and_near_misses_are_listed(bed):
+    # #316 G6 (J94-6): the generated layer's `notASkillDir` (skills.ts), which answers as Node's
+    # `[\s\S]+` pattern did: a line terminator in `<name>` is left out too (the hand-written `.+`
+    # stopped at the LF). Mirrored in memory-skills.test.mjs.
+    _, proj, _ = bed
+    out = ["x.tmp-1-2", "a-b.old-0-0", "a\nb.tmp-1-2", "a\u2028b.old-3-4", "a.b.tmp-12-345"]
+    out.append("é.tmp-1-2")
+    kept = [".tmp-x-2", "a.tmp-1-", "a.tmp--2", "a.TMP-1-2", "a.tmp-1-2-x", "a.tmp-١-2", "tmp-1-2"]
+    kept.append("a.tmp-1")
+    for d in out + kept:
+        _skill(proj, "a-b", "decode", dirname=d)
+    skipped: list[dict[str, str]] = []
+    assert SkillStore([proj]).candidates(skipped) == []
+    listed = sorted(s["file"][: -len("/SKILL.md")] for s in skipped)
+    assert listed == sorted(d for d in kept if not d.startswith("."))
 
 
 def test_project_first_and_a_duplicate_name_is_skipped(bed):
@@ -477,13 +495,15 @@ def test_a_trigger_recall_reads_each_skill_file_once(mem_with_skills, monkeypatc
     monkeypatch.setenv("BANTAMKIT_SKILL_TRIGGERS", "on")
     m = mem_with_skills({"web-driving": CHROME, "tab-other": {"description": "o"}})
     reads: list[str] = []
-    real = SkillStore._read
+    # #316 G6 (J94-6): the recall walks the generated `SkillStore` the component holds, so the
+    # read it makes per file is that class's `read` (a plain class under mypyc too).
+    real = generated.SkillStore.read
 
     def counted(self, path):
-        reads.append(path.parent.name)
+        reads.append(Path(path).parent.name)
         return real(self, path)
 
-    monkeypatch.setattr(SkillStore, "_read", counted)
+    monkeypatch.setattr(generated.SkillStore, "read", counted)
     for prompt in ("zzz เปิด chrome zzz", "kubernetes ingress"):  # one fires, one does not
         reads.clear()
         m.recall_outcome(prompt, 3, stamp=False)
@@ -500,7 +520,7 @@ def test_a_skill_layer_that_cannot_be_read_fires_nothing(mem_with_skills, monkey
     def broken(self, *a, **kw):
         raise OSError("gone")
 
-    monkeypatch.setattr(SkillStore, "pool", broken)
+    monkeypatch.setattr(generated.SkillStore, "pool", broken)  # the class the component holds
     o = m.recall_outcome("zzz เปิด chrome zzz", 3, stamp=False)
     assert (o.fired, o.unreadable) == (None, 1)
 

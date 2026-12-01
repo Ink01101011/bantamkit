@@ -1091,43 +1091,6 @@
   ]
  },
  "store/symlink-loop-entry": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 2, symlinks: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-6 generates `memory/skills`. Was: a symlink loop among the skill directories: the reference's listing raises OSError ELOOP out of the layer (every recall that reaches the skill layer fails), the port skips the entry and offers the rest",
-  "until": "J94-6",
-  "py": [
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "skills": "<dir>",
-     "skills/c-d": "<dir>",
-     "skills/c-d/SKILL.md": "LS0tCm5hbWU6IGMtZApkZXNjcmlwdGlvbjogRG9lcyBjLWQuIFVzZSB3aGVuIGFza2VkLgotLS0KCiMjIFdoZW4gdG8gdXNlCgpXaGVuIGl0IGFwcGxpZXMuCgojIyBTdGVwcwoKMS4gRG8gaXQgKEoxLTEpLgo="
-    }
-   },
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "skills": "<dir>",
-     "skills/a-b": "->a-b",
-     "skills/c-d": "<dir>",
-     "skills/c-d/SKILL.md": "LS0tCm5hbWU6IGMtZApkZXNjcmlwdGlvbjogRG9lcyBjLWQuIFVzZSB3aGVuIGFza2VkLgotLS0KCiMjIFdoZW4gdG8gdXNlCgpXaGVuIGl0IGFwcGxpZXMuCgojIyBTdGVwcwoKMS4gRG8gaXQgKEoxLTEpLgo="
-    }
-   },
-   {
-    "r": {
-     "raised": "OSError",
-     "errno": "ELOOP"
-    },
-    "files": {
-     "skills": "<dir>",
-     "skills/a-b": "->a-b",
-     "skills/c-d": "<dir>",
-     "skills/c-d/SKILL.md": "LS0tCm5hbWU6IGMtZApkZXNjcmlwdGlvbjogRG9lcyBjLWQuIFVzZSB3aGVuIGFza2VkLgotLS0KCiMjIFdoZW4gdG8gdXNlCgpXaGVuIGl0IGFwcGxpZXMuCgojIyBTdGVwcwoKMS4gRG8gaXQgKEoxLTEpLgo="
-    }
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -1413,32 +1376,6 @@
   ]
  },
  "roots/store-path-with-dot-dot": {
-  "ruled": "RULED (owner 2026-11-29, #316 G6 ruling 3, paths: Python as Node): the expected answer is the port's (`nd`); the hand-written Python differs until J94-6 generates `memory/skills`. Was: a project store spelled `<p>/.bantamkit/x/../memory`: pathlib keeps `..`, so the store's parent is not `.bantamkit` and the reference has no project skills root; the port normalises and lists `<p>/.bantamkit/skills`",
-  "until": "J94-6",
-  "py": [
-   {
-    "r": {
-     "value": null
-    },
-    "files": {
-     "proj": "<dir>",
-     "proj/.bantamkit": "<dir>",
-     "proj/.bantamkit/memory": "<dir>"
-    }
-   },
-   {
-    "r": {
-     "value": [
-      "<dir>/home/.bantamkit/skills"
-     ]
-    },
-    "files": {
-     "proj": "<dir>",
-     "proj/.bantamkit": "<dir>",
-     "proj/.bantamkit/memory": "<dir>"
-    }
-   }
-  ],
   "nd": [
    {
     "r": {
@@ -1453,7 +1390,6 @@
    {
     "r": {
      "value": [
-      "<dir>/proj/.bantamkit/skills",
       "<dir>/home/.bantamkit/skills"
      ]
     },
@@ -2736,6 +2672,86 @@
   ],
   "msgs": [
    "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "store/set-aside-names-with-line-terminators": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   {
+    "count": 1,
+    "names": [],
+    "skipped": [
+     {
+      "file": "a\nb.tmp-1/SKILL.md",
+      "reason": "malformed skill <dir>/skills/a\nb.tmp-1/SKILL.md: name 'a-b' does not match its directory 'a\\nb.tmp-1'"
+     }
+    ]
+   }
+  ]
+ },
+ "fire/longest-then-name": {
+  "pin": [
+   null,
+   null,
+   null,
+   "c-d"
+  ]
+ },
+ "fire/a-shown-skill-never-fires": {
+  "pin": [
+   null,
+   null,
+   null,
+   "e-f"
+  ]
+ },
+ "fire/a-shorter-run-only": {
+  "pin": [
+   null,
+   null,
+   null,
+   "a-b"
+  ]
+ },
+ "fire/a-one-token-phrase-never-fires": {
+  "pin": [
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "fire/no-run-in-order": {
+  "pin": [
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "fire/thai-and-astral-tokens": {
+  "pin": [
+   null,
+   "a-b"
+  ]
+ },
+ "fire/the-sixth-phrase-is-not-read": {
+  "pin": [
+   null,
+   null
+  ]
+ },
+ "fire/a-promoted-skill-never-fires": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   "e-f"
   ]
  }
 }

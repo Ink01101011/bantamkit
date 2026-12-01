@@ -340,6 +340,22 @@ class DivergenceReport:
 # cannot come to be talking about different variables.
 ACCOUNTED_WRITER_ENV: frozenset[str] = frozenset({MEMORY_DIR_ENV})
 
+# NAMES RULED OUT AS STORE LEVERS (#316 G6, J94-6), each with the reason it cannot move the store
+# the writer resolves. The scan reads every `BANTAMKIT_*` name a module of this package (or the
+# generated body behind a shim) spells in code, and since `memory/skills.py` became a shim over
+# `_generated/skills.py` that includes the #301 trigger switch, which the hand-written module read
+# through `skillinstall.TRIGGERS_ENV` and so never spelled here. This is not a silencer: a name
+# in it must MEASURABLY move neither `bantamkit_store_root()` nor the writer's own
+# `resolve_project_store()`, must still be one the scan finds, and must not also be registered
+# above (`tests/test_memory_divergence.py`, the third node).
+NOT_STORE_LEVERS: dict[str, str] = {
+    "BANTAMKIT_SKILL_TRIGGERS": (
+        "the #301 switch for firing a skill on a trigger phrase "
+        "(`memory/skills.triggers_enabled`): it decides whether a recall appends one `[skill]` "
+        "line, and nothing resolves a store through it"
+    ),
+}
+
 _ENV_NAME_RE = re.compile(r"BANTAMKIT_[A-Z0-9_]+")
 _GENERATED_IMPORT_RE = re.compile(r"^from bantamkit\._generated import (\w+) as ", re.MULTILINE)
 
@@ -411,7 +427,7 @@ def writer_store_env_names() -> frozenset[str]:
 
 def unaccounted_writer_env() -> frozenset[str]:
     """Names the writer honours that this resolver has not been taught. Must stay empty."""
-    return writer_store_env_names() - ACCOUNTED_WRITER_ENV
+    return writer_store_env_names() - ACCOUNTED_WRITER_ENV - frozenset(NOT_STORE_LEVERS)
 
 
 def resolver_honours_env(name: str, target: str | Path) -> bool:

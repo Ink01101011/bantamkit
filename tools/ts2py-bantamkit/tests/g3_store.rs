@@ -231,29 +231,28 @@ fn j89_4a_a_method_name_still_refuses_a_property_read_of_that_name() {
 #[test]
 fn j89_4a_imported_class_methods_stay_in_their_module() {
     // J90-2: `HotIndex` is compiled since #316 G4; J90-3: so is `ColdIndex`, whose `add` (renamed
-    // `addDocs`) was the method here that a builtin shares. The adapter class now is `SkillStore`
-    // (`lookup`): it is a method in the module that imports the class and nowhere else, and a
-    // property of the same name on anything else still reads.
-    let importer = "import { SkillStore } from './memory/skills.js';\nexport function f(c: SkillStore, seen: Set<string>, pool: { lookup: string[] }): unknown {\n  seen.add('x');\n  return [pool.lookup, c.lookup('x')];\n}\n";
-    let other = "export function g(seen: Set<string>, o: { lookup(k: string): string }): unknown {\n  seen.add('x');\n  return o.lookup('y');\n}\n";
+    // `addDocs`) was the method here that a builtin shares. J94-6: so is `SkillStore`, whose
+    // `lookup` was next (memory/skills.ts, #316 G6). The imported-class row now is `coldFs`
+    // (`readFileSync`, storage/coldfs.ts): it is a method in the module that imports it and nowhere
+    // else, and a property of the same name on anything else still reads.
+    let importer = "import { coldFs } from './storage/coldfs.js';\nexport function f(seen: Set<string>, pool: { readFileSync: string[] }): unknown {\n  seen.add('x');\n  return [pool.readFileSync, coldFs.readFileSync('x')];\n}\n";
+    let other = "export function g(seen: Set<string>, o: { readFileSync(k: string): string }): unknown {\n  seen.add('x');\n  return o.readFileSync('y');\n}\n";
     let modules = compile_package(&[("runtime-ts/src/importer.ts", importer)]);
     let code = &modules[0].code;
     assert!(code.contains("_js_m_add(seen, \"x\")"), "{code}");
     assert!(
-        code.contains("_js_get(pool, \"lookup\")")
-            && code.contains("_js_invoke(c, \"lookup\", \"x\")"),
+        code.contains("_js_get(pool, \"readFileSync\")")
+            && code.contains("coldFs.readFileSync(\"x\")"),
         "{code}"
     );
-    // In a module that does not import it, `lookup` is no method anyone declares: refused.
+    // In a module that does not import it, `readFileSync` is no method anyone declares: refused.
     let lines = refusals(&[
         ("runtime-ts/src/importer.ts", importer),
         ("runtime-ts/src/other.ts", other),
     ]);
     assert!(
-        lines
-            .iter()
-            .any(|l| l
-                .starts_with("runtime-ts/src/other.ts:3:10: unsupported builtin method .lookup")),
+        lines.iter().any(|l| l
+            .starts_with("runtime-ts/src/other.ts:3:10: unsupported builtin method .readFileSync")),
         "{lines:?}"
     );
 }
@@ -824,7 +823,10 @@ fn j89_5c_split_with_a_limit_is_refused() {
 
 /// J89-6 (#316 G3 U4, `memory/component.ts`): the component compiles together with every module
 /// of the G1/G2/G3 call, with no refusal (J89-6's census counted 82), and reaches the hand-written
-/// modules it calls only through adapter rows.
+/// modules it calls only through adapter rows. J94-6 (#316 G6): the skill layer is compiled in the
+/// call now (`memory/skills.ts`, with what it imports: `skilllabel`, `skillfile`, and the retention
+/// and tiers `skillfile` reaches), so the component imports it from `.skills` and its six G3 rows
+/// are gone; `replynative.frame` is the skill layer's one row.
 #[test]
 fn j89_6_component_compiles_with_the_g3_call() {
     let root = repo_root();
@@ -845,6 +847,11 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
         "runtime-ts/src/storage/coldindex.ts",
+        "runtime-ts/src/storage/retention.ts",
+        "runtime-ts/src/storage/tiers.ts",
+        "runtime-ts/src/skilllabel.ts",
+        "runtime-ts/src/skillfile.ts",
+        "runtime-ts/src/memory/skills.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -865,19 +872,28 @@ fn j89_6_component_compiles_with_the_g3_call() {
         component.contains("class Memory(_JsObject):"),
         "{component}"
     );
-    for adapter in [
-        "file_links",
-        "fire_on",
-        "is_skill_store",
-        "SkillStore",
-        "py_lower",
-        "path_resolve",
-    ] {
+    for adapter in ["file_links", "py_lower", "path_resolve"] {
         assert!(
             component.contains(adapter),
             "{adapter} missing in:\n{component}"
         );
     }
+    assert!(
+        component.contains(
+            "from .skills import SKILL_LAYER, fire_on, is_skill_store, skill_roots, SkillStore, triggers_enabled"
+        ),
+        "the skill layer is not imported from the compiled module:\n{component}"
+    );
+    let skills = &modules
+        .iter()
+        .find(|m| m.py_module == "skills")
+        .unwrap()
+        .code;
+    assert!(skills.contains("class SkillStore(_JsObject):"), "{skills}");
+    assert!(
+        skills.contains(" frame,"),
+        "the frame row is not imported:\n{skills}"
+    );
 }
 
 /// J89-6: the two adapter rows that reproduce something Node answers rather than a reference call.

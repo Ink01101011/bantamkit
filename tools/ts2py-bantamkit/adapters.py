@@ -229,16 +229,12 @@ __all__ = [
     "py_slot_groups",
     "py_sub_spaces",
     "py_unresolved_terms",
-    "SkillStore",
     "file_links",
-    "fire_on",
-    "is_skill_store",
+    "frame",
     "load_skill",
     "path_resolve",
     "py_home",
     "py_lower",
-    "skill_roots",
-    "triggers_enabled",
     "via_enabled",
     "via_label",
     "via_pick",
@@ -1562,10 +1558,9 @@ def __getattr__(name):
         # J94-4: the compiled codec's refusal class, so `instanceof FactParseError` in a module
         # compiled in another call is `isinstance` of the class the codec raises.
         from .factfile import FactParseError as value
-    elif name == "SKILL_LAYER":
-        # J89-6: the skill layer's label, and the two recall-file sentences component.ts says.
-        from ..memory.skills import SKILL_LAYER as value
     elif name in ("QUERY_IGNORED", "RECALL_NEEDS_QUERY_OR_FILE"):
+        # J89-6: the two recall-file sentences component.ts says (the skill layer's label,
+        # `SKILL_LAYER`, was here until J94-6 compiled memory/skills.ts).
         from ..touch import recallfile as _recallfile
 
         value = getattr(_recallfile, name)
@@ -2918,125 +2913,15 @@ def py_lower(text, *_):
     return _js_m_toLowerCase(text)
 
 
-def _store_shim():
-    # The store shim's conversions (a `Fact` / `Pool` as the generated store holds one), imported
-    # on first use: the shim imports this module.
-    from ..memory import store as shim
+def frame(prompt, *_):
+    """`frame` (replynative.ts): `bantamkit.replynative.frame`, which replynative.ts ports (#292),
+    the call the G3 `fireOn` row made before memory/skills.ts was compiled (J94-6). A `str`
+    answers a `str` (the row's `str` contract); anything else is refused."""
+    if not isinstance(prompt, str):
+        raise TypeError("ts2py: frame of anything but a string is outside the subset")
+    from ..replynative import frame as _frame
 
-    return shim
-
-
-def _python_set(values):
-    """A compiled `Set` (or any iterable of names) as the Python set the reference takes."""
-    return frozenset() if values is _JS_UNDEFINED or values is None else frozenset(values)
-
-
-def _skipped_list(skipped):
-    return None if skipped is _JS_UNDEFINED else skipped
-
-
-class SkillStore(_JsObject):
-    """`SkillStore` (runtime-ts/src/memory/skills.ts): `bantamkit.memory.skills.SkillStore`, which
-    it ports (#206 X8), with the TypeScript spelling of the methods component.ts calls; facts and
-    pools as the generated store's shapes, `root` as a string."""
-
-    _js_name = "SkillStore"
-    _js_own = frozenset(
-        {"archivedRecall", "candidates", "count", "lookup", "offer", "pool", "resolve", "root"}
-    )
-    _js_own_methods = frozenset(
-        {"archivedRecall", "candidates", "count", "lookup", "offer", "pool", "resolve"}
-    )
-
-    def __init__(self, roots, home=None, *_):
-        from ..memory.skills import SkillStore as _Skills
-
-        if home is _JS_UNDEFINED:
-            home = None
-        self._bind(_Skills(list(roots), home))
-
-    def _bind(self, skills):
-        object.__setattr__(self, "_js_skill", skills)
-        object.__setattr__(self, "root", str(skills.root))
-
-    @classmethod
-    def _of(cls, skills):
-        """This adapter over a hand-written `SkillStore` already built (a caller's own layer)."""
-        adapter = cls.__new__(cls)
-        adapter._bind(skills)
-        return adapter
-
-    def _call(self, method, *args):
-        from ..client import BantamError as _Native
-
-        try:
-            return getattr(self._js_skill, method)(*args)
-        except _Native as error:
-            raise _native_bantam_error(error) from None
-
-    def candidates(self, skipped=_JS_UNDEFINED, shadow=_JS_UNDEFINED, *_):
-        got = self._call("candidates", _skipped_list(skipped), _python_set(shadow))
-        fact_in = _store_shim()._fact_in
-        return [fact_in(f) for f in got]
-
-    def offer(self, *_):
-        # Opaque to the compiled component, which only hands it back to `fireOn`.
-        return self._call("offer")
-
-    def count(self, *_):
-        return self._call("count")
-
-    def pool(self, q, skipped=_JS_UNDEFINED, shadow=_JS_UNDEFINED, every_row=False, *_):
-        if every_row is _JS_UNDEFINED:
-            every_row = False
-        got = self._call(
-            "pool", list(q), _skipped_list(skipped), _python_set(shadow), bool(every_row)
-        )
-        return _store_shim()._pool_in(got)
-
-    def resolve(self, pool, row, *_):
-        return pool["facts"][row]
-
-    def lookup(self, name, stamp=False, skipped=_JS_UNDEFINED, *_):
-        if stamp is _JS_UNDEFINED:
-            stamp = False
-        got = self._call("lookup", name, stamp, _skipped_list(skipped))
-        return None if got is None else _store_shim()._fact_in(got)
-
-    def archivedRecall(self, query, k, exclude=_JS_UNDEFINED, *_):
-        got = self._call("archived_recall", query, k, [] if exclude is _JS_UNDEFINED else exclude)
-        fact_in = _store_shim()._fact_in
-        return [fact_in(f) for f in got]
-
-
-def is_skill_store(store, *_):
-    """`isSkillStore` (skills.ts): `store instanceof SkillStore`, of the adapter class above."""
-    return isinstance(store, SkillStore)
-
-
-def skill_roots(project_store, home, *_):
-    """`skillRoots` (skills.ts): `skills.skill_roots`, its paths as strings."""
-    from ..memory.skills import skill_roots as _roots
-
-    return [str(p) for p in _roots(project_store, home)]
-
-
-def triggers_enabled(*_):
-    """`triggersEnabled` (skills.ts): `skills.triggers_enabled`, read every call."""
-    from ..memory.skills import triggers_enabled as _enabled
-
-    return _enabled()
-
-
-def fire_on(query, shown, offer, *_):
-    """`fireOn` (skills.ts): `SkillStore.fire(tokenize_label(frame(query)), shown, offer)`, the
-    fired fact as the generated store's shape."""
-    from ..memory.skills import SkillStore as _Skills
-    from ..replynative import frame
-    from ..skillmine import tokenize_label
-
-    fact = _Skills.fire(tokenize_label(frame(query)), set(shown), offer)
-    return None if fact is None else _store_shim()._fact_in(fact)
+    return str(_frame(prompt))
 
 
 def load_skill(name, *_):

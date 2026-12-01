@@ -164,6 +164,11 @@ def call(root: Path, c: dict):
         return sf.read_state(at(c["home"]))
     if fn == "write_state":
         return sf.write_state(at(c["home"]), c["state"])
+    if fn == "fire":
+        store = msk.SkillStore([at(r) for r in c["roots"]], at(c.get("home") or "home"))
+        store.candidates([])
+        got = msk.SkillStore.fire(c["tokens"], set(c["shown"]), store.offer())
+        return None if got is None else got.name
     if fn == "store":
         store = msk.SkillStore([at(r) for r in c["roots"]], at(c.get("home") or "home"))
         skipped: list = []
