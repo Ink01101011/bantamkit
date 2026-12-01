@@ -229,6 +229,8 @@ __all__ = [
     "py_has_alnum",
     "py_is_alpha",
     "py_starts_with_space",
+    "py_starts_with_alpha",
+    "py_ends_with_alpha",
     "realpath_sync",
     "realpath_sync_native",
 ]
@@ -3236,6 +3238,18 @@ def py_is_alpha(ch, *_):
     if type(ch) is not str:
         raise TypeError("ts2py: pyIsAlpha of anything but a string is outside the subset")
     return ch.isalpha()
+
+
+def py_starts_with_alpha(s, *_):
+    if type(s) is not str:
+        raise TypeError("ts2py: pyStartsWithAlpha of anything but a string is outside the subset")
+    return s[:1].isalpha()
+
+
+def py_ends_with_alpha(s, *_):
+    if type(s) is not str:
+        raise TypeError("ts2py: pyEndsWithAlpha of anything but a string is outside the subset")
+    return s[-1:].isalpha()
 
 
 def py_has_alnum(s, *_):

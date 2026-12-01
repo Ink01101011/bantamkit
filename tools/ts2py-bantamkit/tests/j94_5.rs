@@ -221,17 +221,19 @@ fn j94_5_each_piece_goes_red_under_a_mutation() {
         );
     }
     for (what, from, to) in [
-        // `lastIndexOf` searching strictly before the offset
+        // `lastIndexOf` searching strictly before the offset (J94-5P: the whole-offset fast path
+        // answers the probe's searches; `tools/ts2py/tests/j94_5p.rs` holds it equal to the
+        // general path, whose own lines that check turns red)
         (
             "Buffer.lastIndexOf bound",
-            "        return buffer.rfind(byte, 0, int(start) + 1)",
-            "        return buffer.rfind(byte, 0, int(start))",
+            "        end = size if offset is _JS_UNDEFINED or offset >= size else offset + 1\n",
+            "        end = size if offset is _JS_UNDEFINED or offset >= size else offset\n",
         ),
         // a Buffer needle searched from 0 whatever the offset
         (
             "Buffer.indexOf offset",
-            "        return buffer.find(needle, int(start))",
-            "        return buffer.find(needle)",
+            "            return buffer.find(search, at)\n",
+            "            return buffer.find(search)\n",
         ),
         // `includes` on a Buffer as the general (string) path
         (

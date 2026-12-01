@@ -359,6 +359,16 @@ fn contents_fact(method: &str, receiver: &Py, args: &[Fact]) -> Option<Fact> {
                 ..Fact::default()
             })
         }
+        // J94-5P (G6-13): `xs.slice(a, b)` of a proven list is a fresh list of the receiver's own
+        // elements (`_js_m_slice` answers `items[lo:hi]` of the list it was handed), so what the
+        // receiver's elements are proven to be its elements are too; `.join(sep)` of it is then
+        // `_js_list_join`, as of any proven list.
+        "slice" if receiver.is_list && !receiver.top && args.len() <= 2 => Some(Fact {
+            list: true,
+            own: true,
+            elem: receiver.elem.clone(),
+            ..Fact::default()
+        }),
         "match" if args.len() == 1 && args[0].gregex && !args[0].top => Some(Fact {
             nn: Some(Box::new(Fact {
                 list: true,
@@ -4664,6 +4674,16 @@ impl<'s> Lowerer<'s> {
             Expression::LogicalExpression(l) => self.logical(l),
             Expression::UnaryExpression(u) => self.unary(u),
             Expression::ConditionalExpression(c) => {
+                // J94-5P (G6-12): `Object.hasOwn(o, k) ? o[k] : undefined`, `o` and `k` names or
+                // literals read twice by the source itself: `_js_own_get(o, k)`, the own value or
+                // `undefined` (`dict.get` for a plain object and a `str` key, else the test and the
+                // read as written here).
+                if let Some((object, key)) = self.own_read(c) {
+                    let (o, k) = (self.expr(object), self.expr(key));
+                    if simple_operand(&o.code) && simple_operand(&k.code) {
+                        return Py::atom(format!("_js_own_get({}, {})", o.code, k.code));
+                    }
+                }
                 let test = self.expr(&c.test);
                 let test = truthy(test);
                 // J90-P: each branch under what the test being true (false) proves.
@@ -7290,6 +7310,47 @@ impl<'s> Lowerer<'s> {
         }
         let inner = code.strip_prefix("[*_JsSet(")?.strip_suffix(")]")?;
         one_expression(inner).then(|| inner.to_string())
+    }
+
+    /// J94-5P (G6-12): the `o` and `k` of `Object.hasOwn(o, k) ? o[k] : undefined`, `Object` and
+    /// `undefined` the builtins (not a local, not a class), `o` the same name in the test and the
+    /// read, and `k` the same name or the same string literal: nothing in the expression runs code
+    /// between the test and the read, so reading `o` and `k` once each is the same.
+    fn own_read<'b, 'c>(
+        &self,
+        c: &'b ConditionalExpression<'c>,
+    ) -> Option<(&'b Expression<'c>, &'b Expression<'c>)> {
+        let Expression::CallExpression(call) = strip(&c.test) else {
+            return None;
+        };
+        let Expression::StaticMemberExpression(callee) = strip(&call.callee) else {
+            return None;
+        };
+        let builtin = matches!(strip(&callee.object), Expression::Identifier(id)
+            if id.name == "Object" && !self.is_local("Object") && !self.classes.contains_key("Object"));
+        if !builtin
+            || call.optional
+            || callee.optional
+            || callee.property.name != "hasOwn"
+            || call.arguments.len() != 2
+        {
+            return None;
+        }
+        let object = call.arguments[0].as_expression()?;
+        let key = call.arguments[1].as_expression()?;
+        let Expression::ComputedMemberExpression(read) = strip(&c.consequent) else {
+            return None;
+        };
+        let undefined = matches!(strip(&c.alternate), Expression::Identifier(u)
+            if u.name == "undefined" && !self.is_local("undefined"));
+        let same_name = |a: &Expression<'_>, b: &Expression<'_>| {
+            matches!((strip(a), strip(b)), (Expression::Identifier(x), Expression::Identifier(y)) if x.name == y.name)
+        };
+        let same_key = same_name(key, &read.expression)
+            || matches!((strip(key), strip(&read.expression)),
+                (Expression::StringLiteral(x), Expression::StringLiteral(y)) if x.value == y.value);
+        (undefined && !read.optional && same_name(object, &read.object) && same_key)
+            .then_some((object, key))
     }
 
     /// J94-4P: `Object.keys(e)` of the builtin `Object` (not a local, not a class), one argument

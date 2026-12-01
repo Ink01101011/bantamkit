@@ -2249,6 +2249,12 @@ def _js_object_has_own(obj, key):
     raise TypeError(f"ts2py: Object.hasOwn on {type(obj).__name__} is outside the subset")
 
 
+def _js_own_get(obj, key):
+    if type(obj) is dict and type(key) is str:
+        return obj.get(key, _JS_UNDEFINED)
+    return _js_get(obj, key) if _js_object_has_own(obj, key) else _JS_UNDEFINED
+
+
 def _js_object_from_entries(entries):
     if not isinstance(entries, list):
         raise TypeError("ts2py: Object.fromEntries of anything but an array is outside the subset")
@@ -3023,6 +3029,16 @@ def _js_m_toFixed(receiver, digits=_JS_UNDEFINED):
 
 
 def _js_buffer_index_of(buffer, search, offset):
+    kind = type(search)
+    if (kind is bytes and search or kind is int and 0 <= search <= 255) and (
+        offset is _JS_UNDEFINED or type(offset) is int and offset >= 0
+    ):
+        at = 0 if offset is _JS_UNDEFINED else offset
+        if at >= len(buffer):
+            return -1
+        if type(buffer) is bytes or type(buffer) is bytearray:
+            return buffer.find(search, at)
+        return bytes(buffer).find(search, at)
     if isinstance(search, _JS_BYTES):
         needle = bytes(search)
         if not needle:
@@ -3048,6 +3064,18 @@ def _js_buffer_index_of(buffer, search, offset):
 
 
 def _js_buffer_last_index_of(buffer, search, offset):
+    if (
+        type(search) is int
+        and 0 <= search <= 255
+        and (offset is _JS_UNDEFINED or type(offset) is int and offset >= 0)
+    ):
+        size = len(buffer)
+        if size == 0:
+            return -1
+        end = size if offset is _JS_UNDEFINED or offset >= size else offset + 1
+        if type(buffer) is bytes or type(buffer) is bytearray:
+            return buffer.rfind(search, 0, end)
+        return bytes(buffer).rfind(search, 0, end)
     if isinstance(search, bool) or not isinstance(search, (int, float)):
         raise TypeError(
             "ts2py: Buffer.lastIndexOf of anything but a byte number is outside the subset"

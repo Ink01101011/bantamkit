@@ -73,7 +73,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { BantamError } from './errors.js';
-import { cmpCodepoint, pyHasAlnum, pyIsAlpha, pyStartsWithSpace, pyStrip } from './pysem.js';
+import { cmpCodepoint, pyEndsWithAlpha, pyHasAlnum, pyStartsWithAlpha, pyStartsWithSpace, pyStrip } from './pysem.js';
 import { reprValue } from './pyjson.js';
 
 // The file a skill IS. Case-sensitive: the host loads this name and so does this reader.
@@ -164,15 +164,11 @@ const KEY_ROUTER = 'router';
 /** The values YAML spells `true` with. A `router:` carrying anything else is not a router. */
 const TRUE_VALUES = new Set(['true', 'True', 'TRUE', 'yes', 'Yes', 'YES', 'on', 'On', 'ON']);
 
-/** The two characters a YAML scalar can be wrapped in whole. A value opens with at most one. */
-const SCALAR_QUOTES = ['"', "'"] as const;
-
 // The escape character inside a DOUBLE-quoted scalar, and the only two sequences this reader
 // resolves — `\"` for a quote and `\\` for a backslash. Every other `\x` is left as written,
 // because inventing YAML's full escape table is a second thing two runtimes would have to
 // agree about character for character.
 const BACKSLASH = '\\';
-const DOUBLE_ESCAPES = new Set(['"', BACKSLASH]);
 
 /**
  * The audit could not be run at all: the message names what was seen at `root`.
@@ -232,8 +228,9 @@ function cmpParts(a: readonly string[], b: readonly string[]): number {
   return a.length - b.length;
 }
 
-// `str.isalpha()` for ONE character (`L*` and nothing wider) is `pysem.pyIsAlpha`; `str.isalnum()`
-// over a phrase (`L*` plus every numeric category) is `pysem.pyHasAlnum`.
+// `str.isalpha()` of the code point a text starts or ends with (`L*` and nothing wider) is
+// `pysem.pyStartsWithAlpha` / `pyEndsWithAlpha`; `str.isalnum()` over a phrase (`L*` plus every
+// numeric category) is `pysem.pyHasAlnum`.
 
 // ---------------------------------------------------------------------------- the answer
 
@@ -489,54 +486,39 @@ function scanTree(root: string): { files: string[][]; versions: string[][]; link
 // -------------------------------------------------------------- the whole-value scalar
 
 /**
- * Index of the quote that CLOSES a scalar opened at index 0, or `-1` when none does.
+ * A scalar opened at index 0 whose CLOSING quote is its last unit: the whole value is one scalar.
  *
  * YAML has exactly two escape rules for this and this reader implements exactly two: inside a
- * `"` scalar a backslash escapes whatever follows it, so `\"` does not close; inside a `'`
- * scalar a doubled `''` is one literal apostrophe, so it does not close either. A quote that
- * is never closed returns `-1`, which is what makes an unterminated value a literal.
+ * `"` scalar a backslash escapes whatever unit follows it, so `\"` does not close; inside a `'`
+ * scalar a doubled `''` is one literal apostrophe, so it does not close either. The first quote
+ * neither rule consumes closes the scalar, and a value is one scalar only when that quote is its
+ * last unit; one that is never closed is a literal.
+ *
+ * Each pattern is that scan written as its token loop (J94-5P, #316 G6): after the opening quote,
+ * runs of plain units and escape tokens (`\` and any unit, spelled as the two classes that make
+ * up "any": a quote or a backslash, or neither; `''`), then the closing quote at `$` (the end of
+ * the input: no `m` flag). The tokens are told apart by their first unit, so the only way through
+ * is the scan's own, and `$` holds exactly when the quote the scan stops at is the last unit.
+ * Without the `u` flag a class matches one UTF-16 unit, as the scan read one, and a negated class
+ * matches a line terminator too.
  */
-function scalarClose(value: string, quote: string): number {
-  let index = 1;
-  while (index < value.length) {
-    const char = value[index]!;
-    if (quote === '"' && char === BACKSLASH) {
-      index += 2;
-      continue;
-    }
-    if (char === quote) {
-      if (quote === "'" && value.slice(index + 1, index + 2) === quote) {
-        index += 2;
-        continue;
-      }
-      return index;
-    }
-    index += 1;
-  }
-  return -1;
-}
+const WHOLE_DOUBLE = /^"[^"\\]*(?:\\(?:["\\]|[^"\\])[^"\\]*)*"$/;
+const WHOLE_SINGLE = /^'[^']*(?:''[^']*)*'$/;
 
 /**
- * The content of a quoted scalar as the host's parser would hand it over.
+ * The content of a `"` scalar as the host's parser would hand it over: `\\` is one backslash and
+ * `\"` one quote, and every other `\x` stays as written.
  *
- * Only the escapes `scalarClose` honours are resolved, so the two functions cannot disagree
- * about what was inside the scalar and what closed it.
+ * Scanned left to right, a run of backslashes pairs up from its first (nothing before a run can
+ * reach into it: an escape takes one unit and the unit before the run is not a backslash), which
+ * is how `split` cuts it; inside each piece no `\\` is left, so every `\"` there is an escape.
  */
-function unescape(content: string, quote: string): string {
-  if (quote === "'") return content.split("''").join("'");
-  let out = '';
-  let index = 0;
-  while (index < content.length) {
-    const char = content[index]!;
-    if (char === BACKSLASH && DOUBLE_ESCAPES.has(content.slice(index + 1, index + 2))) {
-      out += content[index + 1]!;
-      index += 2;
-      continue;
-    }
-    out += char;
-    index += 1;
-  }
-  return out;
+function unescapeDouble(content: string): string {
+  if (!content.includes(BACKSLASH)) return content;
+  return content
+    .split(BACKSLASH + BACKSLASH)
+    .map((piece) => piece.split(BACKSLASH + '"').join('"'))
+    .join(BACKSLASH);
 }
 
 /**
@@ -547,10 +529,8 @@ function unescape(content: string, quote: string): string {
  * both of its phrases survive. `"never closed` never closes and is left alone too.
  */
 export function unwrapScalar(value: string): string {
-  for (const quote of SCALAR_QUOTES) {
-    if (value.length < 2 || !value.startsWith(quote)) continue;
-    if (scalarClose(value, quote) === value.length - 1) return unescape(value.slice(1, -1), quote);
-  }
+  if (WHOLE_DOUBLE.test(value)) return unescapeDouble(value.slice(1, -1));
+  if (WHOLE_SINGLE.test(value)) return value.slice(1, -1).split("''").join("'");
   return value;
 }
 
@@ -611,35 +591,54 @@ function parseFrontmatter(text: string): [Map<string, string> | null, string | n
 // ----------------------------------------------------------------------------- phrases
 
 /**
- * `_is_letter(text, index)` on the reference, and `text` is a CODE POINT array here for the
- * reason porting note 1 gives: `str[i]` in Python is the i-th code point, `str[i]` in
- * JavaScript is the i-th UTF-16 code UNIT, and above U+FFFF those are not the same character.
- * Indexing units hands `\p{L}` a lone surrogate, which is not a letter in any category, so a
- * non-BMP letter beside an apostrophe stops flanking it and the apostrophe becomes a delimiter
- * the reference suppressed. Measured on `trigger-kit/1.0.0/skills/astral-a` and `astral-b`:
- * unit indexing invents a `shared-trigger-phrase` over `并发` that the reference does not emit.
+ * The texts between consecutive APOSTROPHE delimiters in `text`, the text before the first and
+ * after the last included (one more than there are delimiters). For `"`, which always delimits,
+ * that is `text.split('"')`.
+ *
+ * `'` delimits only where it is not flanked by letters on BOTH sides, which is what separates
+ * `'race condition'` from `don't`. Measured on the fixture tree: the naive rule reports a third
+ * `shared-trigger-phrase` over the junk string between two contractions, so this is the one line
+ * that separates a correct reader from a plausible one.
+ *
+ * `split` cuts at every `'` (an ASCII unit never cuts a surrogate pair); a `'` that does not
+ * delimit is put back between its two pieces. Its neighbours are the CODE POINT the text before
+ * it ends with and the one the piece after it starts with (`pyEndsWithAlpha`,
+ * `pyStartsWithAlpha`); an empty side is the start or the end of the text or another `'`, none
+ * of them a letter. Code points, not units, for the reason porting note 1 gives: `str[i]` in
+ * Python is the i-th code point, `str[i]` in JavaScript is the i-th UTF-16 code UNIT, and above
+ * U+FFFF those are not the same character. A unit would hand `\p{L}` a lone surrogate, which is
+ * not a letter in any category, so a non-BMP letter beside an apostrophe would stop flanking it
+ * and the apostrophe would become a delimiter the reference suppressed. Measured on
+ * `trigger-kit/1.0.0/skills/astral-a` and `astral-b`: unit indexing invents a
+ * `shared-trigger-phrase` over `并发` that the reference does not emit.
  */
-function isLetter(chars: readonly string[], index: number): boolean {
-  if (index < 0 || index >= chars.length) return false;
-  return pyIsAlpha(chars[index]!);
+function betweenApostrophes(text: string): string[] {
+  const out: string[] = [];
+  let current: string | null = null;
+  for (const piece of text.split("'")) {
+    if (current === null) {
+      current = piece;
+    } else if (pyEndsWithAlpha(current) && pyStartsWithAlpha(piece)) {
+      current += "'" + piece;
+    } else {
+      out.push(current);
+      current = piece;
+    }
+  }
+  if (current !== null) out.push(current);
+  return out;
 }
 
 /**
- * The positions where `quote` opens or closes a phrase, in CODE POINTS.
- *
- * `"` always delimits. `'` delimits only where it is not flanked by letters on BOTH sides,
- * which is what separates `'race condition'` from `don't`. Measured on the fixture tree: the
- * naive rule reports a third `shared-trigger-phrase` over the junk string between two
- * contractions, so this is the one line that separates a correct reader from a plausible one.
+ * Into `found`, each pair's text not yet in it: the text between the first and second delimiter,
+ * the third and fourth, ... (the odd entries of `texts`, never the last: the text after the last
+ * delimiter opens nothing).
  */
-function delimiters(chars: readonly string[], quote: string): number[] {
-  const positions: number[] = [];
-  for (let index = 0; index < chars.length; index += 1) {
-    if (chars[index] !== quote) continue;
-    if (quote === "'" && isLetter(chars, index - 1) && isLetter(chars, index + 1)) continue;
-    positions.push(index);
+function pairTexts(found: string[], texts: readonly string[]): void {
+  for (let i = 1; i + 1 < texts.length; i += 2) {
+    const phrase = texts[i]!;
+    if (hasContent(phrase) && !found.includes(phrase)) found.push(phrase);
   }
-  return positions;
 }
 
 /**
@@ -656,17 +655,9 @@ const hasContent = (phrase: string): boolean => pyHasAlnum(phrase);
  * character, and an unpaired trailing delimiter opens nothing.
  */
 export function phrases(text: string): string[] {
-  // `list(text)`: every index below is a CODE POINT index, and every slice is rejoined from
-  // code points, because the reference indexes and slices code points. See `isLetter`.
-  const chars = [...text];
   const found: string[] = [];
-  for (const quote of SCALAR_QUOTES) {
-    const positions = delimiters(chars, quote);
-    for (let i = 0; i + 1 < positions.length; i += 2) {
-      const phrase = chars.slice(positions[i]! + 1, positions[i + 1]!).join('');
-      if (hasContent(phrase) && !found.includes(phrase)) found.push(phrase);
-    }
-  }
+  pairTexts(found, text.split('"'));
+  pairTexts(found, betweenApostrophes(text));
   return found;
 }
 

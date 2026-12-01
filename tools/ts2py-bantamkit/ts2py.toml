@@ -1377,6 +1377,22 @@ why = "Python is the reference: `pyIsAlpha` is `ch.isalpha()` for one code point
 
 [[adapter]]
 module = "runtime-ts/src/pysem.ts"
+name = "pyStartsWithAlpha"
+py_name = "py_starts_with_alpha"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyStartsWithAlpha` is `s[:1].isalpha()`, the code point a text starts with judged as skillaudit.py's `_is_letter` judges one (J94-5P: the apostrophe's right neighbour), with `pyIsAlpha`'s Unicode-version drift (RULES.md, J94-5). On Node `/^\\p{L}/u`: a surrogate pair is one code point and a lone surrogate no letter, as in CPython. An exact `bool` for a `str`, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyEndsWithAlpha"
+py_name = "py_ends_with_alpha"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyEndsWithAlpha` is `s[-1:].isalpha()`, the code point a text ends with judged as skillaudit.py's `_is_letter` judges one (J94-5P: the apostrophe's left neighbour), with `pyIsAlpha`'s Unicode-version drift (RULES.md, J94-5). On Node `/\\p{L}$/u` (no `m` flag: the end of the input). An exact `bool` for a `str`, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
 name = "pyHasAlnum"
 py_name = "py_has_alnum"
 kind = "function"

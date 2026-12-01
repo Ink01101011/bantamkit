@@ -373,6 +373,23 @@ export function pyIsAlpha(ch: string): boolean {
   return LETTER.test(ch);
 }
 
+const STARTS_WITH_LETTER = /^\p{L}/u;
+const ENDS_WITH_LETTER = /\p{L}$/u;
+
+/**
+ * `s[:1].isalpha()` / `s[-1:].isalpha()`: whether `s` starts (ends) with a code point
+ * `pyIsAlpha` calls a letter; false for `''`. With the `u` flag a surrogate pair is one code
+ * point and a lone surrogate is none of `\p{L}`, as in CPython. Added for skillaudit's apostrophe
+ * test (#316 G6, J94-5P); the same drift as `pyIsAlpha`.
+ */
+export function pyStartsWithAlpha(s: string): boolean {
+  return STARTS_WITH_LETTER.test(s);
+}
+
+export function pyEndsWithAlpha(s: string): boolean {
+  return ENDS_WITH_LETTER.test(s);
+}
+
 const ALNUM = /[\p{L}\p{N}]/u;
 
 /**

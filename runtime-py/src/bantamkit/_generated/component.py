@@ -448,7 +448,7 @@ class Memory(_JsObject):
             if fact is None:
                 remaining = _js_num(_js_num(remaining) - 1)
                 continue
-            facts.append({"layer": label, "name": name, "description": py_text(_js_get(fact, "description")), "body": _js_m_join(_js_m_slice([*py_text(_js_get(fact, "body"))], 0, BODY_EXCERPT), "")})
+            facts.append({"layer": label, "name": name, "description": py_text(_js_get(fact, "description")), "body": _js_list_join(_js_m_slice([*py_text(_js_get(fact, "body"))], 0, BODY_EXCERPT), "")})
         return {"result": "missing", "facts": facts, "remaining": remaining, "instructions": load_skill("memory-queries")}
 
     def queriesWrite(self, facts):

@@ -43,8 +43,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_number,
     _js_object_entries,
     _js_object_from_entries,
-    _js_object_has_own,
     _js_or_value,
+    _js_own_get,
     _js_re,
     _js_re_exec,
     _js_row,
@@ -117,7 +117,7 @@ def _is_obj(v):
 
 
 def _own(o, k):
-    return _js_get(o, k) if _js_object_has_own(o, k) else _JS_UNDEFINED
+    return _js_own_get(o, k)
 
 
 _STRICT: _JsAny = TextDecoder("utf-8", {"fatal": True, "ignoreBOM": True})

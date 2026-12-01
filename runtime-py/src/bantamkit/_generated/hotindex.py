@@ -74,6 +74,7 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_object_keys,
     _js_or,
     _js_or_value,
+    _js_own_get,
     _js_put,
     _js_re,
     _js_re_exec,
@@ -666,7 +667,7 @@ class HotIndex(_JsObject):
     def lens(self, name):
         data = self.whole()
         raw = _js_get(data, "lensRaw")
-        got = _js_m_get(_js_get(data, "lens"), name) if raw is None else _js_get(raw, name) if _js_object_has_own(raw, name) else _JS_UNDEFINED
+        got = _js_m_get(_js_get(data, "lens"), name) if raw is None else _js_own_get(raw, name)
         return got if _is_lens(got) else None
 
     def lensTotal(self):

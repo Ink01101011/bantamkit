@@ -1886,3 +1886,65 @@ off-by-one bound, an ignored offset, and `includes` taking the string path).
 Moved: `_generated/skillhost.py` and `_generated/skillaudit.py` (new), `_generated/_ts2py_runtime.py`
 (the Buffer searches) and `_generated/_ts2py_adapters.py` (the rows above). Every other generated
 module recompiles byte for byte.
+
+## J94-5P rules (#316 G6: the skill audit's and the host facts' speed, without a changed answer)
+
+J94-5 measured the generated `skillaudit` and `skillhost` slower than the hand-written bodies on six
+functions (pure: `unwrap_scalar` 4.84x, `phrases` 3.66x, `count_skill_usage` 1.47x, `gather`
+1.42x, `audit` and `scan_roots` over 300 skills 1.37x and 1.35x). The causes were measured again
+(cProfile, then the timing script) and fixed where they live. `unescape` and `scalarClose` walked
+the value one UTF-16 unit at a time (`_js_add` per unit, `_js_num` / `_js_str` index arithmetic),
+and `delimiters` walked a code-point array the same way; even the best per-unit lowering
+(`t += r` in place and an int index, written by hand) measured 71.5 µs against the hand-written
+23.9 µs for `unwrap_scalar` (3.0x), so those three became TypeScript respellings that split and
+match instead of walking (Node's answers unchanged, below). The 300-skill rows were those three
+functions. `count_skill_usage` and `gather` (which is `count_skill_usage` on that bed) spent the
+difference in `_candidate_lines`' Buffer searches (`_js_buffer_index_of`'s ToNumber /
+ToIntegerOrInfinity steps on every call) and in `own(o, k)`. `tests/j94_5p.rs` pins the rules
+against Node v26.13.0 for `tests/fixtures/j94_5p_probe.ts`, pure and (with `TS2PY_MYPYC`)
+compiled, each beside an `opaque` twin, and each fast form against the general path in Python
+over 272,073 seeded checks; `j94_5p_each_runtime_piece_goes_red` mutates each runtime piece.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-12 | `Object.hasOwn(o, k) ? o[k] : undefined`, `Object` and `undefined` the builtins, `o` the same name in the test and the read and `k` the same name or string literal (nothing in the expression runs code between them, so each is read once): `_js_own_get(o, k)`, which is `o.get(k, _JS_UNDEFINED)` for a `dict` and a `str` key (an own key's value, else `undefined` without reading `Object.prototype`) and otherwise the test and the read as the general lowering writes them (`_js_get(o, k) if _js_object_has_own(o, k) else _JS_UNDEFINED`, refusals and errors included). `skillhost.ts`'s `own`; `skillinstall.ts` and `skillpromote.ts` spell it too | `j94_5p.rs` (`ownOf`, `ownLiteral` against Node: a `JSON.parse`d object owning `__proto__` and `toString`, a literal owning `constructor`, the `Object.prototype` names it does not own; `_js_own_get` against the general form over dicts, lists, strings, numbers, `null`, `undefined`, a Map and a Set by 24 keys) |
+| G6-13 | `xs.slice(a, b)` of a proven list is a fresh list of the receiver's own elements (`contents_fact`: `list`, `own`, the receiver's `elem`), so `.join(sep)` of it is `_js_list_join` (`"".join`, then `_js_from_units`, which makes a lead and a trail joined side by side one code point; a non-`str` element takes `_js_m_join` itself). `[...s].slice(0, n).join('')` is how `skilldraft.ts` and `skillinstall.ts` cut text | `j94_5p.rs` (`head`, `middle`, `glued` against Node, a lead and a trail glued; `_js_list_join` of a slice against `_js_m_join` over 3,000 seeded split lists and three separators) |
+
+**Runtime (no emitter rule).** `_js_buffer_index_of(buf, search, offset)` answers a non-empty
+`bytes` needle or a byte number 0..255, with no offset or a whole offset >= 0, at once
+(`buf.find(search, offset)`, -1 at or past the end; a `memoryview` copied first, as before): every
+step of the general path leaves those arguments as they are. `_js_buffer_last_index_of(buf, byte,
+offset)` likewise for a byte 0..255 and no offset or a whole offset >= 0 (`rfind` up to the offset
+clamped to the last index, -1 in an empty buffer). Pinned in `j94_5p.rs` against the general path
+(the same search with the offset or the byte as a float, or the needle as a `bytearray`) over
+1,500 seeded buffers as `bytes`, `bytearray` and a `memoryview` into a wider buffer, every offset
+from 0 to two past the end and none; red when the offset is ignored, when a `subarray` is searched
+in its whole buffer, when `lastIndexOf` stops one short, and under J94-5's two mutants of the
+general path (`indexOf` from 0, `lastIndexOf` strictly before the offset). The fast path answers
+`j94_5.rs`'s probe searches now, so that test's two Buffer mutants mutate the fast path's lines.
+
+### Adapters (J94-5P)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `pyStartsWithAlpha`, `pyEndsWithAlpha` (`pysem.ts`, new, `contract = "bool"`) | `s[:1].isalpha()`, `s[-1:].isalpha()`; anything but a `str` refused (TypeError) | Python is the reference (`_is_letter` of the code point either side of a `'`); on Node `/^\p{L}/u` and `/\p{L}$/u`, so a pair is one code point and a lone surrogate no letter | `tools/ts2py-bantamkit/tests/j94_5p.rs` (28 texts against Node; against `py_is_alpha` of the first and last code point over every code point and 20,000 seeded texts; red when either reads the wrong code point). Every code point but the surrogates, Node v26.13.0 against CPython 3.12.13 (Unicode 15.0.0): 145,672 letters at either end on Node (the same set for both functions) against 136,104 `isalpha`, and each of the 9,568 that differ is unassigned in CPython's tables, `pyIsAlpha`'s drift |
+
+In `skillaudit.ts` (Node answers as before: `npm test`, the ten `skill*` suites, and each
+respelling against the form it replaced on Node over 300,000 seeded strings of quotes, backslash
+runs, letters, Thai, astral letters and symbols, lone surrogates, line terminators and combining
+marks, 0 differ): `unwrapScalar` is two whole-value patterns, `WHOLE_DOUBLE`
+(`^"[^"\\]*(?:\\(?:["\\]|[^"\\])[^"\\]*)*"$`) and `WHOLE_SINGLE` (`^'[^']*(?:''[^']*)*'$`), the
+scan's token loop unrolled (tokens disjoint by their first unit, so the scan's way through is the
+only one, and `$` is the end of the input); a `"` scalar's content is split at `\\` and each piece's
+`\"` resolved (a backslash run pairs from its first unit, as the scan read it); `phrases` splits at
+`"` (always a delimiter) and at `'`, putting back each `'` whose neighbours are letters
+(`betweenApostrophes`), and takes every other text (`pairTexts`). The mirrored `unwrapScalar and
+phrases answer as the per-unit scans they replaced` tests (Node and pytest) pin the edges, and a
+corpus of 100,098 strings (every escape form, lone and astral units, ASCII) answers the same from
+the generated Python and Node (0 differ, by UTF-16 units).
+
+Moved: `_generated/skillaudit.py` (the respellings, the new rows), `_generated/skillhost.py`
+(G6-12), `_generated/hotindex.py` (G6-12: `HotIndex.lens`), `_generated/component.py` and
+`_generated/retention.py` (G6-13: a code-point slice joined), `_generated/_ts2py_runtime.py` and
+`_generated/_ts2py_adapters.py` (the pieces above). Every other generated module recompiles byte
+for byte.

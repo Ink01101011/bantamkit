@@ -38,7 +38,6 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_m_equals,
     _js_m_get,
     _js_m_has,
-    _js_m_join,
     _js_m_keys,
     _js_m_map,
     _js_m_push,
@@ -306,7 +305,7 @@ def hook_log_reducer(rows):
         return _JS_UNDEFINED
     for row in rows:
         ts = _js_get(row, "ts")
-        day = _js_m_join(_js_m_slice([*ts], 0, 10), "") if isinstance(ts, str) else "?"
+        day = _js_list_join(_js_m_slice([*ts], 0, 10), "") if isinstance(ts, str) else "?"
         c = (days._entries.get(day, _JS_UNDEFINED) if type(days) is _JsMap else _js_m_get(days, day))
         if c is _JS_UNDEFINED:
             c = _JsMap()

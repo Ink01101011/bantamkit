@@ -2646,6 +2646,17 @@ def _js_object_has_own(obj, key):
     raise TypeError(f"ts2py: Object.hasOwn on {type(obj).__name__} is outside the subset")
 
 
+def _js_own_get(obj, key):
+    """`Object.hasOwn(obj, key) ? obj[key] : undefined` (J94-5P, G6-12): the own property's value,
+    else `undefined`. A plain object read by a `str` key is `dict.get` (the key is either its own,
+    and `obj[key]` is that value, or not, and the answer is `undefined` without reading
+    `Object.prototype`); anything else is the test and the read as the general lowering writes
+    them, refusals and errors included."""
+    if type(obj) is dict and type(key) is str:
+        return obj.get(key, _JS_UNDEFINED)
+    return _js_get(obj, key) if _js_object_has_own(obj, key) else _JS_UNDEFINED
+
+
 def _js_object_from_entries(entries):
     """`Object.fromEntries(entries)` over an array of `[key, value]` arrays: each key an OWN data
     property (CreateDataProperty, so `__proto__` is a key, not the prototype), a repeated key
@@ -3595,7 +3606,21 @@ def _js_buffer_index_of(buffer, search, offset):
     offset is ToNumber, NaN (or missing) is 0, a negative one counts from the end (clamped to 0),
     and a fraction truncates toward zero. J94-5: a NON-EMPTY Buffer `value` (node_buffer.cc
     `IndexOfBuffer`, the same offset rule) is the first index at or after the offset where its
-    bytes start; an empty one is outside the subset."""
+    bytes start; an empty one is outside the subset.
+
+    J94-5P: a non-empty `bytes` needle or a byte number 0..255, with no offset or a whole offset
+    >= 0, is answered at once: every step below leaves those as they are (the byte is its own
+    `% 256`, the offset its own ToNumber and ToIntegerOrInfinity)."""
+    kind = type(search)
+    if (kind is bytes and search or kind is int and 0 <= search <= 255) and (
+        offset is _JS_UNDEFINED or type(offset) is int and offset >= 0
+    ):
+        at = 0 if offset is _JS_UNDEFINED else offset
+        if at >= len(buffer):
+            return -1
+        if type(buffer) is bytes or type(buffer) is bytearray:
+            return buffer.find(search, at)
+        return bytes(buffer).find(search, at)
     if isinstance(search, _JS_BYTES):
         needle = bytes(search)
         if not needle:
@@ -3626,7 +3651,22 @@ def _js_buffer_last_index_of(buffer, search, offset):
     the byte `value >>> 0` truncated to eight bits; the offset is ToNumber, NaN (or missing) the
     whole buffer, a fraction truncated toward zero, a negative one counted from the end (before
     the start: -1), one past the end the whole buffer; the last index at or before it holding the
-    byte, else -1."""
+    byte, else -1.
+
+    J94-5P: a byte number 0..255 with no offset or a whole offset >= 0 is answered at once (the
+    offset clamped to the last index, as below; nothing in an empty buffer)."""
+    if (
+        type(search) is int
+        and 0 <= search <= 255
+        and (offset is _JS_UNDEFINED or type(offset) is int and offset >= 0)
+    ):
+        size = len(buffer)
+        if size == 0:
+            return -1
+        end = size if offset is _JS_UNDEFINED or offset >= size else offset + 1
+        if type(buffer) is bytes or type(buffer) is bytearray:
+            return buffer.rfind(search, 0, end)
+        return bytes(buffer).rfind(search, 0, end)
     if isinstance(search, bool) or not isinstance(search, (int, float)):
         raise TypeError(
             "ts2py: Buffer.lastIndexOf of anything but a byte number is outside the subset"

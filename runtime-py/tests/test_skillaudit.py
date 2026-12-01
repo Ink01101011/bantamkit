@@ -1604,3 +1604,44 @@ def test_a_promotion_link_is_still_counted_once_at_its_source(tmp_path):
     (user / "p").symlink_to(Path("..", "own", "p"), target_is_directory=True)
     found = skillaudit.scan_roots([("bantamkit-user", own), ("user", user)])
     assert [(s.relpath, s.omitted) for s in found] == [("bantamkit-user/p/SKILL.md", None)]
+
+
+SCAN_TABLE = [
+    ('"\\\\\\""', '\\"'),
+    ('"x\\y"', "x\\y"),
+    ('"\\\\\\\\"', "\\\\"),
+    ('"a\\"b"', 'a"b'),
+    ("'''", "'''"),
+    ("''''", "'"),
+    ('"a\nb"', "a\nb"),
+    ('"a"\n', '"a"\n'),
+    ('"\ud800"', "\ud800"),
+    ('"\U00020000"', "\U00020000"),
+    ('"\\\U00020000"', "\\\U00020000"),
+    ("'a''b''c'", "a'b'c"),
+    ('"\\\\"\\""', '"\\\\"\\""'),
+]
+PHRASE_TABLE = [
+    ("\"a\" 'b' \"a\"", ["a", "b"]),
+    ("don't 'x' won't", ["x"]),
+    ("\U00020000's 'y'", ["y"]),
+    ("a'\ud800'b'", []),
+    ("''", []),
+    ('"a"b"c"', ["a", "c"]),
+    ("x 'α' y", ["α"]),
+    ("it's 'ok'", ["ok"]),
+    ('"a" "b', ["a"]),
+    ("'a'b'c'", ["a'b'c"]),
+    ("'\U00020000'\U00020000'", ["\U00020000'\U00020000"]),
+]
+
+
+def test_unwrap_scalar_and_phrases_answer_as_the_per_unit_scans_they_replaced():
+    """J94-5P (#316 G6): what the per-unit scans answered on Node, row for row (mirrored in
+    runtime-ts/test/skillaudit.test.mjs): escape runs, a doubled `''` run, a line terminator
+    inside and after the scalar, lone and astral units after a backslash, apostrophes flanked by
+    astral letters and by lone surrogates."""
+    for value, unwrapped in SCAN_TABLE:
+        assert skillaudit.unwrap_scalar(value) == unwrapped, value
+    for text, found in PHRASE_TABLE:
+        assert list(skillaudit.phrases(text)) == found, text
