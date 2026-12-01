@@ -125,7 +125,8 @@ const CODEC_SOURCES = ['runtime-ts/src/memory/pyyaml.ts', 'runtime-ts/src/memory
  * shiftwork (`shiftworkcore.ts`) and (J93-4) its I/O half (`shiftwork.ts`); G6 (J94-3) the miner's label tokenizer
  * (`skilllabel.ts`), (J94-4) the skill file (`skillfile.ts`), (J94-5) the host facts and the
  * catalogue audit (`skillhost.ts`, `skillaudit.ts`) and (J94-6) the `[skill]` recall layer
- * (`memory/skills.ts`). One ts2py call into the same package,
+ * (`memory/skills.ts`) and (J94-7) the synchronous half of the skill drafter (`skilldraftcore.ts`).
+ * One ts2py call into the same package,
  * because the token ledger imports pricing and the event log and the usage ledger import the log
  * segment, and an import between compiled modules resolves only inside one call.
  */
@@ -161,6 +162,8 @@ const G1_SOURCES = [
   'runtime-ts/src/skillaudit.ts',
   // #316 G6 (J94-6): the read-only `[skill]` recall layer.
   'runtime-ts/src/memory/skills.ts',
+  // #316 G6 (J94-7): the synchronous half of the skill drafter.
+  'runtime-ts/src/skilldraftcore.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

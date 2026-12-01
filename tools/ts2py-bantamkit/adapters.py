@@ -3869,3 +3869,56 @@ def py_has_alnum(s, *_):
     if type(s) is not str:
         raise TypeError("ts2py: pyHasAlnum of anything but a string is outside the subset")
     return any(c.isalnum() for c in s)
+
+
+# ---------------------------------------------------------------- J94-7 (#316 G6): skilldraftcore
+
+
+def tmpdir(*_):
+    """`os.tmpdir()` (Node v26, lib/os.js): on POSIX the first of `TMPDIR`, `TMP`, `TEMP` that is
+    set and not empty, else `/tmp`; one trailing `/` cut when the text is longer than one
+    character. No writability test and no fallback (CPython's `tempfile.gettempdir` tries
+    `TMPDIR`, `TEMP`, `TMP`, tests each by writing a file, then falls back to `/tmp`, `/var/tmp`
+    and the working directory). Windows: `TEMP`, `TMP`, then `%SystemRoot%\\temp` (or
+    `%windir%\\temp`), one trailing backslash cut unless it follows a drive's colon (unmeasured:
+    no Windows host)."""
+    env = _os.environ
+    if _os.name == "nt":
+        path = (
+            env.get("TEMP")
+            or env.get("TMP")
+            or (env.get("SystemRoot") or env.get("windir") or "") + "\\temp"
+        )
+        if len(path) > 1 and path.endswith("\\") and not path.endswith(":\\"):
+            path = path[:-1]
+        return path
+    path = env.get("TMPDIR") or env.get("TMP") or env.get("TEMP") or "/tmp"
+    if len(path) > 1 and path.endswith("/"):
+        path = path[:-1]
+    return path
+
+
+_MKDTEMP_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def mkdtemp_sync(prefix, *rest):
+    """`fs.mkdtempSync(prefix)` (no options): libuv's `uv_fs_mkdtemp`, mkdtemp(3) of
+    `prefix + "XXXXXX"`: six characters drawn from `[A-Za-z0-9]` replace the X's and the directory
+    is made with mode 0o700 (under the umask), a name already taken drawn again; the path made is
+    answered (the prefix as the OS received it, `_node_path`). Every other failure is raised as CPython's OSError for mkdir(2)'s errno (EACCES,
+    ENOENT, ENOTDIR, ...), with the template as its filename, as Node's error names
+    `mkdtemp '<prefix>XXXXXX'`; nothing is made. A NUL in the prefix is Node's TypeError
+    (`ERR_INVALID_ARG_VALUE`, the argument named `prefix`). Options are outside the subset."""
+    if rest and rest[0] is not _JS_UNDEFINED:
+        raise TypeError("ts2py: fs.mkdtempSync with options is outside the subset")
+    base = _node_path(prefix, "fs.mkdtempSync", "prefix")
+    for _attempt in range(62**3):
+        path = base + "".join(_secrets.choice(_MKDTEMP_LETTERS) for _ in range(6))
+        try:
+            _os.mkdir(path, 0o700)
+        except FileExistsError:
+            continue
+        except OSError as error:
+            raise OSError(error.errno, error.strerror, base + "XXXXXX") from None
+        return path
+    raise FileExistsError(_errno.EEXIST, _os.strerror(_errno.EEXIST), base + "XXXXXX")

@@ -2015,3 +2015,71 @@ the order of a run, Thai and astral tokens, and the sixth phrase not read.
 Moved: `_generated/skills.py` (new), `_generated/component.py` (the import and the `bool` facts) and
 `_generated/_ts2py_adapters.py` (the rows above). Every other generated module recompiles byte for
 byte.
+
+
+## J94-7 (#316 G6: `skilldraftcore.ts`, the synchronous half of the skill drafter, generated)
+
+`skilldraft.ts` was split in two, statement for statement (Node's answers unchanged: `npm test`, the
+ten `skill*` suites). `skilldraftcore.ts` (new) holds every synchronous name: the bundle, the prompt,
+the gate and its helpers, `endpointConfig` / `targetRoot` / `activeDrafter`, `draftsLog` / `logLine`
+/ `promptSha256`, the tune's `improveBundle` / `improvePrompt` / `spliceDescription` /
+`improveCheck`; it is compiled in the G1-G6 call to `_generated/skilldraftcore.py`. `skilldraft.ts`
+re-exports it (`export *`) and keeps the async half, NOT compiled: `Drafter`, `Unreachable`, the
+three drafters (`ask` awaits the MCP client's sampling or `client.ts`), `defaultChain`, and the two
+X5 walks `draft` and `improve`, which await them. No `async`, `await` or `client.ts` is lowered
+(ts2py refuses all three): `client` is reached only from the uncompiled half, as the G4 retention
+child keeps its awaited half in `storage/retentionmain.ts`. Node's importers (`skillinstall.ts`,
+`skillmine.ts`, `skillpropose.ts`, the tests, the suites) still import `./skilldraft.js`; a unit
+that compiles one of them must import the synchronous names from `./skilldraftcore.js` (and cannot
+compile a call to `draft` or `improve`).
+
+`bantamkit/skilldraft.py` is the shim: the constants and every synchronous function call the
+generated module (a `Mapping` handed over as a dict, a path as `os.fspath`), converting at the
+crossing (`(system, user)` tuples, `evidence_ids` a `set`, `TUNE_KINDS` a tuple, `GateResult` /
+`DraftOutcome` dataclasses with `skillfile.SkillDoc`, `drafts_log` a `Path`, the generated skill
+file's refusal as `skillfile.SkillFileError`). The drafters, `default_chain`, `draft` and `improve`
+stay in the shim, synchronous, each walk the Node walk over the generated pieces.
+
+The first compile of `skilldraft.ts` as it stood counted **19 refusals**, no rule. Thirteen are the
+async half, moved out (two async methods, two async functions, two `await`s, six `d.label` reads of a
+drafter's getter, the `client.ts` import); the other five, and one met by the first test run, were
+closed in the TypeScript or by two adapter rows:
+
+- `const prompt = ...` inside `bundle` shadows the exported `prompt`: renamed `cut`.
+- `/\[([^[\] \t\r\n\f\v]+)\](?!\()/g` (an unescaped `[` in a class, `\f` / `\v`): the same class as
+  `[^\[\] \t\r\n\x0c\x0b]` (an identity escape without the u flag; the same two code units).
+- `items[items.length - 1] += ...`: `const last = items.length - 1; items[last] = ...`.
+- `item.matchAll(CITE)`: `item.match(CITE) ?? []`, each whole match `[` + group 1 + `]`, so group 1
+  is the match without its two brackets (the same ids in the same order).
+- and, met by the first test run: `fs.writeFileSync(p, Buffer.from(text, 'utf8'))` as
+  `fs.writeFileSync(p, text, 'utf8')` (the bytes Node writes for both; the row lowers the second).
+- `fs.mkdtempSync`, `os.tmpdir`: two rows (below).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| (none) | no emitter or runtime rule: the module compiles with the G1-G6 rules as they stand | F4 and `test_ts2py_fresh.py` (the bytes); `--suite skill-draft` |
+
+**J93-PF.** No generator expression in `_generated/skilldraftcore.py` holds a lambda (its three
+lambdas are `_js_m_map` / `_js_m_filter` callbacks in function bodies); the compiled gate runs it.
+
+### Adapters (J94-7, #316 G6: `skilldraftcore`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `tmpdir` (`node:os`) | TMPDIR, TMP, TEMP (the first set and not empty), else `/tmp`; one trailing `/` cut from a text longer than one character | Node v26's lib/os.js on POSIX; no writability test and no fallback, where `tempfile.gettempdir` tries TMPDIR, TEMP, TMP, tests each and falls back to `/tmp`, `/var/tmp`, the cwd. Windows (TEMP, TMP, `%SystemRoot%\temp`) unmeasured | `tests/j94_7.rs` over twelve environments, red under the CPython order, every trailing slash cut, and `gettempdir` |
+| `mkdtempSync` (`node:fs`, no options) | `prefix` + six of `[A-Za-z0-9]`, `os.mkdir(path, 0o700)`, a taken name drawn again; any other failure CPython's OSError of that errno with `<prefix>XXXXXX` as its filename; a NUL Node's TypeError | libuv's `uv_fs_mkdtemp` (mkdtemp(3)); the name made never reaches an answer (the draft root is removed and only skill names are reported) | `tests/j94_7.rs`: the mode, the name's shape, ENOENT / ENOTDIR / EACCES, red under the default mode, eight characters and `tempfile`'s fallback; `--suite skill-draft` (`J94-7 edge: the gate under ...`) |
+
+**Moved toward Node (not ruled; the J94-7 report lists each).** Pinned in `--suite skill-draft` as
+agreeing `J94-7 edge` cases with per-side literals; each goes red with the hand-written module back:
+the gate under an unwritable, missing or file TMPDIR (Python fell back and answered; it now raises
+EACCES / ENOENT / ENOTDIR as Node throws); the drafts log of a home spelled with `..` or a leading
+`//` (`pathlib` kept them; `path.join` collapses them, so a walk whose home is `<link>/../h` logs
+under the lexical `h`); a record whose `evidence` or `pitfalls` is a number or a bool (Python raised
+TypeError; it is read as none); a tune count that is `None` or a bool (Python printed `None` /
+`True`; Node's `?? 0` and `String`). Python-API shapes Node's types exclude moved with them, not
+pinned: `evidence_ids` of a mapping without `evidence` raises, an evidence entry that is no dict
+adds `undefined`, `bundle_json` of a tuple value is refused, a count `2.0` / `-0.0` / `nan` prints
+`2` / `0` / `NaN`.
+
+Moved: `_generated/skilldraftcore.py` (new) and `_generated/_ts2py_adapters.py` (the two rows). Every
+other generated module recompiles byte for byte.

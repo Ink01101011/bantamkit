@@ -1366,3 +1366,18 @@ py_name = "frame"
 kind = "function"
 contract = "str"
 why = "Python is the reference: replynative.ts is the port of `bantamkit.replynative` (its header: every regex written to mean the same thing in Python `re`), and `frame(prompt)` is that module's `frame`, the call the G3 `fireOn` row made on it before memory/skills.ts was compiled (J89-6). The adapter is that function; a prompt that is not a `str` is refused (TypeError), as a `str` contract asks. `--suite reply-native` and `--suite hooks` compare the frame; `--suite skill-layer` and the `#301` trigger tests the fire it feeds."
+
+# J94-7 (#316 G6: skilldraftcore generated, the synchronous half of skilldraft).
+[[adapter]]
+module = "node:os"
+name = "tmpdir"
+py_name = "tmpdir"
+kind = "function"
+why = "Node builtin: `os.tmpdir()` as Node v26's lib/os.js answers it on POSIX: the first of TMPDIR, TMP, TEMP that is set and not empty, else `/tmp`, one trailing `/` cut from a text longer than one character; nothing tested, nothing fallen back to. The hand-written skilldraft used `tempfile.mkdtemp`, whose `gettempdir` reads TMPDIR, TEMP, TMP in that order, tests each by writing a file and falls back to `/tmp`, `/var/tmp` and the working directory: the two differ only where that test fails (an unwritable or missing TMPDIR), where Node's `mkdtempSync` throws and the generated Python now raises too (`--suite skill-draft`, `gate under TMPDIR ...`; J94-7 report, moved without a ruling). Windows (TEMP, TMP, `%SystemRoot%\\temp`) unmeasured. `tools/ts2py-bantamkit/tests/j94_7.rs` pins it against Node over twelve environments."
+
+[[adapter]]
+module = "node:fs"
+name = "mkdtempSync"
+py_name = "mkdtemp_sync"
+kind = "function"
+why = "Node builtin, no options: libuv's `uv_fs_mkdtemp`, mkdtemp(3) of `prefix + 'XXXXXX'`: six characters of `[A-Za-z0-9]`, mode 0o700, a taken name drawn again, the path answered; any other mkdir(2) failure CPython's OSError of that errno with the template as its filename (Node: `EACCES: permission denied, mkdtemp '<prefix>XXXXXX'`), a NUL in the prefix Node's TypeError. The name made never reaches an answer (skilldraftcore's `shared` audits it as the root labelled `draft`, reports skill names only and removes it). `tools/ts2py-bantamkit/tests/j94_7.rs` pins the mode, the name's shape and the ENOENT/ENOTDIR/EACCES failures against Node; `--suite skill-draft` compares the gate."

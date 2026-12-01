@@ -32,7 +32,7 @@
  * prompt tells the drafter to leave `metadata` out, and no fixture here holds the shape.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -269,6 +269,76 @@ const DRAFTS = [
 
 const ANSWERS = { good: GOOD, failing: FAILING, collide: COLLIDE, fenced: '```markdown\n' + GOOD + '\n```\n' };
 
+/**
+ * J94-7 (#316 G6): [label, the case for one side, the answer pinned]. Generating `skilldraftcore`
+ * moved the hand-written Python's answer on each to Node's (no owner ruling yet; the J94-7 report
+ * lists them): the gate under an unusable TMPDIR raised nowhere in Python (`tempfile` fell back to
+ * `/tmp`) and now raises mkdir(2)'s error as Node's `mkdtempSync` does; the drafts log's path is
+ * `path.join`'s (`..` and a leading `//` collapsed) where `pathlib` kept them, so a home spelled
+ * `<link>/../h` logs under the lexical `h`, not under the link target's parent; a record whose
+ * `evidence` or `pitfalls` is a number or a bool is read as having none where Python raised
+ * TypeError; a tune count that is `None` or a bool is printed as Node prints it.
+ */
+const J7_EDGES = [
+  ['the gate under an unwritable TMPDIR', ({ tmpgate, j7 }) => tmpgate(join(j7, 'tmp-ro')), { raised: 'EACCES' }],
+  ['the gate under a missing TMPDIR', ({ tmpgate, j7 }) => tmpgate(join(j7, 'missing')), { raised: 'ENOENT' }],
+  ['the gate under a TMPDIR that is a file', ({ tmpgate, j7 }) => tmpgate(join(j7, 'tmp-file')), { raised: 'ENOTDIR' }],
+  ['the gate under a TMPDIR with a trailing slash', ({ tmpgate, j7 }) => tmpgate(`${join(j7, 'tmp-ok')}/`), { ok: true, reasons: [] }],
+  ['the drafts log of a home spelled with ..', ({ j7 }) => ({ op: 'paths', home: `${j7}/x/..` }), { log: '<j7>/.bantamkit/skill-drafts.jsonl', target: '<j7>/.bantamkit/skills' }],
+  ['the drafts log of a home spelled //x//', () => ({ op: 'paths', home: '//x//' }), { log: '/x/.bantamkit/skill-drafts.jsonl', target: '/x/.bantamkit/skills' }],
+  [
+    'a walk logs under the lexical home (<link>/../h)',
+    ({ sideRoot }) => ({
+      op: 'logwalk',
+      home: `${sideRoot}/lnk/../h`,
+      now: NOW,
+      probe: { lexical: join(sideRoot, 'h', '.bantamkit', 'skill-drafts.jsonl'), physical: join(sideRoot, 'deep', 'h', '.bantamkit', 'skill-drafts.jsonl') },
+    }),
+    { lexical: true, physical: false },
+  ],
+  [
+    'a record whose evidence and pitfalls are scalars',
+    () => ({ op: 'bundle', record: { id: 'c', evidence: 5, pitfalls: true, keywords: ['k'] } }),
+    { json: '{\n  "cluster": "c",\n  "evidence": [],\n  "keywords": [\n    "k"\n  ],\n  "level": "",\n  "pitfalls": [],\n  "steps": []\n}' },
+  ],
+  [
+    'tune counts that are null and bools',
+    () => ({ op: 'counts', counts: { injects: null, false_fires: true, misses: false } }),
+    { line: 'The counts: 0 injections, true of them in a session that never used it; false pieces of its work done without it.' },
+  ],
+];
+
+/** The Node half of one J94-7 edge (the reference's `run_edge`). */
+async function nodeEdge(sd, c) {
+  if (c.op === 'tmpgate') {
+    const saved = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
+    try {
+      delete process.env.TMP;
+      delete process.env.TEMP;
+      process.env.TMPDIR = c.tmpdir;
+      try {
+        const g = sd.gate(c.text, sd.bundle(c.record), c.home, c.cwd);
+        return { ok: g.ok, reasons: g.reasons };
+      } catch (e) {
+        return { raised: e.code };
+      }
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
+  if (c.op === 'paths') return { log: sd.draftsLog(c.home), target: sd.targetRoot({ level: 'project', top: c.home }, c.home) };
+  if (c.op === 'logwalk') {
+    await sd.draft({ id: 'c' }, [], c.home, null, c.now);
+    return Object.fromEntries(Object.entries(c.probe).map(([k, p]) => [k, existsSync(p)]));
+  }
+  if (c.op === 'bundle') return { json: sd.bundleJson(sd.bundle(c.record)) };
+  if (c.op === 'counts') return { line: sd.improvePrompt(['narrow'], 'x', sd.bundle({}), c.counts)[1].split('\n').find((l) => l.startsWith('The counts:')) };
+  throw new Error(c.op);
+}
+
 // --------------------------------------------------------------------------- run
 
 const b64 = (buf) => Buffer.from(buf).toString('base64');
@@ -315,8 +385,28 @@ export async function run(ctx) {
       return { record: { ...RECORD, ...(over ?? {}) }, home, cwd: null, now: NOW, chain: chainSpec(spec, side, i) };
     });
 
+  // J94-7 (#316 G6: skilldraftcore generated): the edges generating it moved the Python answer
+  // toward Node's, each pinned below as an agreeing case plus a per-side literal. POSIX only (a
+  // mode-0o500 directory and a symlink); the EACCES literal needs a caller that is not root.
+  const j7 = join(root, 'j94-7');
+  const posix = process.platform !== 'win32';
+  const edgeCases = (side) => {
+    if (!posix) return [];
+    mkdirSync(join(j7, 'tmp-ok'), { recursive: true });
+    mkdirSync(join(j7, 'tmp-ro'), { recursive: true });
+    chmodSync(join(j7, 'tmp-ro'), 0o500);
+    writeFileSync(join(j7, 'tmp-file'), 'f');
+    const sideRoot = join(j7, side);
+    mkdirSync(join(sideRoot, 'deep', 'sub'), { recursive: true });
+    if (!existsSync(join(sideRoot, 'lnk'))) symlinkSync(join(sideRoot, 'deep', 'sub'), join(sideRoot, 'lnk'));
+    const tmpgate = (tmpdir) => ({ op: 'tmpgate', tmpdir, text: GOOD, record: RECORD, home: bedOn, cwd: null });
+    return J7_EDGES.map(([, make]) =>
+      make({ tmpgate, j7, sideRoot }),
+    );
+  };
+
   let py;
-  const node = { bundles: [], unfence: [], gates: [], env: [], drafts: [] };
+  const node = { bundles: [], unfence: [], gates: [], env: [], drafts: [], edges: [] };
   try {
     py = ctx.runPython(REF, {
       bundles: BUNDLES.map(([, r]) => r),
@@ -324,6 +414,7 @@ export async function run(ctx) {
       gates: gateCases,
       env: envCases,
       drafts: draftCases('py'),
+      edges: edgeCases('py'),
     });
 
     for (const [, r] of BUNDLES) {
@@ -384,8 +475,10 @@ export async function run(ctx) {
         log: existsSync(log) ? b64(readFileSync(log)) : null,
       });
     }
+    for (const c of edgeCases('node')) node.edges.push(await nodeEdge(sd, c));
   } finally {
     stub.child.kill('SIGTERM');
+    if (posix && existsSync(join(j7, 'tmp-ro'))) chmodSync(join(j7, 'tmp-ro'), 0o700);
   }
 
   const rows = readFileSync(stub.log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -462,6 +555,20 @@ export async function run(ctx) {
     ['the endpoint refused; the host agent', ['host agent', false, ['endpoint m1'], 0, 0]],
   ]) {
     literal(`X5 order: ${label}`, want, order(py, 'py', label), order(node, 'node', label));
+  }
+
+  // J94-7: each edge agrees, and holds the answer Node gives (masked: `<j7>` the edge root).
+  const maskJ7 = (v) => JSON.parse(JSON.stringify(v).split(JSON.stringify(j7).slice(1, -1)).join('<j7>'));
+  const root0 = process.getuid?.() === 0;
+  if (posix) {
+    J7_EDGES.forEach(([label, , want], i) => {
+      cases.push({ name: `J94-7 edge: ${label}`, kind: 'json', expected: maskJ7(py.edges[i]), actual: maskJ7(node.edges[i]) });
+      if (root0 && label.includes('unwritable')) return; // root writes a mode-0o500 directory
+      literal(`J94-7 edge: ${label}`, want, maskJ7(py.edges[i]), maskJ7(node.edges[i]));
+    });
+    if (root0) notes.push('J94-7: run as root, the unwritable-TMPDIR literal is not checked');
+  } else {
+    notes.push('J94-7 edges: POSIX only (a mode-0o500 directory and a symlink), skipped on win32');
   }
 
   notes.push('one stub process serves both runtimes; every endpoint request is read back off its log');

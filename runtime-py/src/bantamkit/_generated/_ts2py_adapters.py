@@ -3150,3 +3150,41 @@ def py_has_alnum(s, *_):
     if type(s) is not str:
         raise TypeError("ts2py: pyHasAlnum of anything but a string is outside the subset")
     return any(c.isalnum() for c in s)
+
+
+
+
+def tmpdir(*_):
+    env = _os.environ
+    if _os.name == "nt":
+        path = (
+            env.get("TEMP")
+            or env.get("TMP")
+            or (env.get("SystemRoot") or env.get("windir") or "") + "\\temp"
+        )
+        if len(path) > 1 and path.endswith("\\") and not path.endswith(":\\"):
+            path = path[:-1]
+        return path
+    path = env.get("TMPDIR") or env.get("TMP") or env.get("TEMP") or "/tmp"
+    if len(path) > 1 and path.endswith("/"):
+        path = path[:-1]
+    return path
+
+
+_MKDTEMP_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def mkdtemp_sync(prefix, *rest):
+    if rest and rest[0] is not _JS_UNDEFINED:
+        raise TypeError("ts2py: fs.mkdtempSync with options is outside the subset")
+    base = _node_path(prefix, "fs.mkdtempSync", "prefix")
+    for _attempt in range(62**3):
+        path = base + "".join(_secrets.choice(_MKDTEMP_LETTERS) for _ in range(6))
+        try:
+            _os.mkdir(path, 0o700)
+        except FileExistsError:
+            continue
+        except OSError as error:
+            raise OSError(error.errno, error.strerror, base + "XXXXXX") from None
+        return path
+    raise FileExistsError(_errno.EEXIST, _os.strerror(_errno.EEXIST), base + "XXXXXX")
