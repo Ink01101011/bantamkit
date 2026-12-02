@@ -14,7 +14,8 @@ import * as path from 'node:path';
 
 import { isOsError } from './oserror.js';
 import { assignOwn } from './pyjson.js';
-import { cmpCodepoint, pyRepr } from './pysem.js';
+import { cmpCodepoint, pyCut, pyRepr } from './pysem.js';
+import { wellFormed } from './memory/factfile.js';
 import {
   HASH_KEY,
   SKILL_FILE,
@@ -78,7 +79,6 @@ export const CORRECTED = 'corrected in the next turn: ';
 /** The only values that turn automatic installs and edits on (0.37.0: opt-in). Any other
  * value, `off`/`0`/`false`/`no`, an empty one, an unknown word or none at all, leaves them off. */
 const ON = new Set(['on', '1', 'true', 'yes']);
-const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 export type Rec = Record<string, unknown>;
 
@@ -101,7 +101,16 @@ export function autoEnabled(): boolean {
   return ON.has((process.env[AUTO_ENV] ?? '').trim().toLowerCase());
 }
 
-const clean = (s: string): string => s.replace(LONE, '�');
+const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+/**
+ * Each lone surrogate U+FFFD. J94-8P: for a string this is factfile's `wellFormed` (the same
+ * pattern and replacement, as J94-7P found skilldraftcore's `clean`), whose adapter row answers a
+ * string with no surrogate as it is; anything else (a shape the types exclude, reached through
+ * the API) still takes `s.replace` and Node's TypeError for it.
+ */
+const clean = (s: string): string => (typeof s === 'string' ? wellFormed(s) : (s as unknown as string).replace(LONE, '\ufffd'));
+// J94-8P: `cut` (`[...s].slice(0, n).join('')`) is `pysem.ts`'s `pyCut`, called by that name; every
+// text cut here is `clean`ed first.
 export const isObj = (v: unknown): v is Rec => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** J94-8: record keys read through a binding: ts2py takes `r['at']` / `r['names']` for the JS
  * method of that name (J86-R, J94-5's `labelOf`); the same own-property read. */
@@ -118,8 +127,7 @@ function firstVersions(): Rec {
   out['1'] = { false_fires: 0, injects: 0, successes: 0, uses: 0 };
   return out;
 }
-const cut = (s: string, n: number): string => [...s].slice(0, n).join('');
-export const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map(clean) : []);
+export const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => clean(x)) : []);
 
 export function int(v: unknown): number | null {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER ? v : null;
@@ -152,14 +160,18 @@ export function evidenceIds(cluster: Rec): string[] {
 const quote = (text: string): string[] => text.split('\n').map((line) => (line ? `  > ${line}` : '  >'));
 
 function failureNote(failure: string, n: number): string {
-  if (failure.startsWith(CORRECTED)) return CORRECTED + cut(failure.slice(CORRECTED.length), n);
-  return cut(failure, n);
+  if (failure.startsWith(CORRECTED)) return CORRECTED + pyCut(failure.slice(CORRECTED.length), n);
+  return pyCut(failure, n);
 }
 
 export function evidenceMarkdown(cluster: Rec, name: string, level: string): string {
   const n = level === LEVEL_PROJECT ? EVIDENCE_PROJECT_CHARS : EVIDENCE_USER_CHARS;
-  const cid = typeof cluster['id'] === 'string' ? clean(cluster['id']) : '';
-  const source = typeof cluster['source'] === 'string' ? clean(cluster['source']) : '';
+  // J94-8P: each field is read once into a local its `typeof` test narrows (the same values for a
+  // record of data properties, which every caller passes), as J94-7P read the drafter's bundle.
+  const cidRaw = cluster['id'];
+  const cid = typeof cidRaw === 'string' ? clean(cidRaw) : '';
+  const sourceRaw = cluster['source'];
+  const source = typeof sourceRaw === 'string' ? clean(sourceRaw) : '';
   const successes = int(cluster['successes']);
   const members = int(cluster['members']);
   const lines = [
@@ -168,22 +180,29 @@ export function evidenceMarkdown(cluster: Rec, name: string, level: string): str
     `Cluster \`${cid}\` (${source}): ${successes ?? 0} successful of ${members ?? 0} pieces of work, ${level} level.`,
     `Every step in SKILL.md cites one of the ids below. Prompts are cut to ${n} characters.`,
   ];
-  for (const e of Array.isArray(cluster['evidence']) ? cluster['evidence'] : []) {
-    if (!isObj(e) || typeof e['id'] !== 'string' || !e['id']) continue;
+  const evidence = cluster['evidence'];
+  for (const e of Array.isArray(evidence) ? evidence : []) {
+    if (!isObj(e)) continue;
+    const id = e['id'];
+    if (typeof id !== 'string' || !id) continue;
     const ok = e['ok'];
     const result = ok === true ? 'success' : ok === false ? 'failure' : 'not known';
-    const signals = isObj(e['signals']) ? e['signals'] : {};
+    const given = e['signals'];
+    const signals = isObj(given) ? given : {};
     const on = Object.keys(signals)
       .sort(cmpCodepoint)
       .filter((k) => signals[k] === true)
-      .map(clean);
+      .map((k) => clean(k));
     const tools = strs(e['tools']);
     const paths = strs(e['paths']);
     const commits = strs(e['commits']);
-    const ts = typeof e['ts'] === 'string' ? clean(e['ts']) : '';
+    const tsRaw = e['ts'];
+    const ts = typeof tsRaw === 'string' ? clean(tsRaw) : '';
+    const failure = e['failure'];
+    const promptRaw = e['prompt'];
     lines.push(
       '',
-      `## ${clean(e['id'])}`,
+      `## ${clean(id)}`,
       '',
       `- Result: ${result}`,
       `- Time: ${ts || 'not known'}`,
@@ -195,8 +214,8 @@ export function evidenceMarkdown(cluster: Rec, name: string, level: string): str
       lines.push('- Commits:');
       for (const c of commits) lines.push(`  - ${c}`);
     }
-    if (typeof e['failure'] === 'string' && e['failure']) lines.push(`- Failure: ${failureNote(clean(e['failure']), n)}`);
-    const prompt = typeof e['prompt'] === 'string' ? cut(clean(e['prompt']), n) : '';
+    if (typeof failure === 'string' && failure) lines.push(`- Failure: ${failureNote(clean(failure), n)}`);
+    const prompt = typeof promptRaw === 'string' ? pyCut(clean(promptRaw), n) : '';
     if (prompt) lines.push('- Prompt:', '', ...quote(prompt));
   }
   return `${lines.join('\n')}\n`;
@@ -1032,13 +1051,14 @@ export const STEPS = '## Steps';
 const HEADING = /^#{1,2}(?:[ \t]|$)/;
 const NUMBERED = /^[ \t]{0,3}[0-9]{1,9}[.)](?:[ \t]|$)/;
 const EDGE = /^[ \t]+|[ \t]+$/g;
+const TRAIL_SPACE_TAB = /[ \t]+$/;
 const stripSpaceTab = (s: string): string => s.replace(/^[ \t]+|[ \t]+$/g, '');
 
 /** `- [<id>] <note>`: the correcting prompt's first line (or the failure's), cut. */
 export function pitfallLine(evidenceId: string, failure: string): string {
   const note0 = failure.startsWith(CORRECTED) ? failure.slice(CORRECTED.length) : failure;
   const note = clean(note0).split('\n')[0]!.replace(EDGE, '');
-  return `- [${clean(evidenceId)}] ${cut(note, PITFALL_CHARS)}`;
+  return `- [${clean(evidenceId)}] ${pyCut(note, PITFALL_CHARS)}`;
 }
 
 /** J94-8: `ls.findIndex((line) => line.replace(/[ \t]+$/, '') === heading)` as a loop. */
@@ -1049,14 +1069,32 @@ function lineIndex(ls: readonly string[], heading: string): number {
 
 /** The reference's `append_to_section`. */
 export function appendToSection(body: string, heading: string, lines: readonly string[]): string {
-  const ls = body.split('\n');
-  const idx = lineIndex(ls, heading);
-  if (idx < 0) return (body ? body.replace(/\n+$/, '') + '\n\n' : '') + heading + '\n\n' + lines.join('\n');
-  let end = idx + 1;
-  while (end < ls.length && !HEADING.test(ls[end]!)) end += 1;
+  // J94-8P: one pass over the lines (a for-of over the split itself: each line a string, which
+  // `ls` below, spliced, no longer proves) finds what `lineIndex(ls, heading)`, the scan for the
+  // next `HEADING` and the section's non-blank lines found in three: the heading line is never
+  // tested as the end, and nothing is read past the end.
+  let idx = -1;
   const content: number[] = [];
-  for (let k = idx + 1; k < end; k++) if (stripSpaceTab(ls[k]!)) content.push(k);
-  if (content.length === 1 && stripSpaceTab(ls[content[0]!]!) === 'None.') {
+  let only = '';
+  let k = 0;
+  for (const line of body.split('\n')) {
+    if (idx < 0) {
+      if (line.replace(TRAIL_SPACE_TAB, '') === heading) idx = k;
+    } else if (line.startsWith('#') && HEADING.test(line)) {
+      // (`HEADING` matches only a line starting `#`: the test is skipped for every other.)
+      break;
+    } else {
+      const t = line.replace(EDGE, '');
+      if (t) {
+        content.push(k);
+        only = t;
+      }
+    }
+    k += 1;
+  }
+  if (idx < 0) return (body ? body.replace(/\n+$/, '') + '\n\n' : '') + heading + '\n\n' + lines.join('\n');
+  const ls = body.split('\n');
+  if (content.length === 1 && only === 'None.') {
     const repl = [...lines];
     ls.splice(content[0]!, 1, ...repl);
     return ls.join('\n');

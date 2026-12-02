@@ -2362,3 +2362,84 @@ Moved: `_generated/skilldraftcore.py` (the respellings, G6-16, G6-17), `_generat
 (G6-17), `_generated/skillinstallcore.py`, `_generated/skillminecore.py` and
 `_generated/skillreport.py` (G6-16), and `_generated/_ts2py_adapters.py` (`pyCut`, `wellFormed`).
 Every other generated module recompiles byte for byte.
+
+## J94-8P rules (#316 G6: the installer's, the miner's and the promotion's speed, without a changed answer)
+
+J94-8 measured the generated `skillinstallcore` / `skillminecore` / `skillpromote` slower than the
+hand-written modules on most rows (pure at e3e5c2aa: `similarity` 11.9x, `commit_subject` 6.2x,
+`clean_prompt` 6.2x, `evidence_markdown` 6.0x, `append_to_section` 4.4x, `mine` 2.3x,
+`pitfall_line` 2.0x, `proposals_bytes` 2.0x, `session_pieces` 1.8x, `is_correction` 1.4x).
+Measured again (cProfile, then the timing script), each cause was fixed where it lives. No emitter
+rule is new; four runtime helpers answer a common case first, the rest are TypeScript respellings
+(Node's answers unchanged), adapter rows reused, and one shim cache.
+
+**Runtime (no emitter rule).** Each a first test inside the helper, answering what its general path
+answers for the same arguments:
+
+- `_js_mul`: two ints in the exact range with a zero factor: `-0.0` when the other is negative,
+  else `0` (the general path's `_js_double_out(float(l) * float(r))`); `similarity`'s and the
+  trigger filter's products of counts.
+- `_js_div`: two ints in the exact range, the divisor positive and dividing the dividend: `l // r`
+  (IEEE division of two exact doubles is exact when the quotient is an integer).
+- `_js_abs`: a float, or an int in the exact range: `abs(value)`.
+- `_js_m_slice`: a plain `list` with an int start and an int or absent end: the list slice, which
+  clamps an int bound as `_js_slice_bound` does and answers a new list.
+
+**TypeScript respellings (Node's answers unchanged).**
+
+- `cutTags` (`skillminecore.ts`): the text between a `<` and the first `>` after it is looked up in
+  a `Set` of `CUT_TAGS` (no tag holds `>`), instead of `startsWith` per tag per `<`; the `>` is kept
+  while still ahead.
+- `heredocAt`: one anchored pattern (`HEREDOC`) for the hand-written left-to-right scan; its doc
+  comment carries why the two accept the same strings (no alternative can backtrack into another).
+- `clusterTriggers`: the order's last key is `cmpCodepoint` of the keys (tokens joined by U+0000,
+  which no token holds and which sorts below every unit, so the keys' code-point order is the
+  tuples'), so the sort is `_js_sort_lex` (J90-P2); `cmpSeq` is gone. The filter's two right-hand
+  products are computed once.
+- `cutCp`, `clean`, `cut` (both modules): `pyCut` and factfile's `wellFormed` (J94-7P's adapter
+  rows), as `skilldraftcore.ts` does; the installer's `clean` keeps its `typeof` guard so a value the
+  types exclude still raises Node's `s.replace is not a function`.
+- `proposalsBytes`: `dumpJsonJs(doc, o)` (J94-4P), which is `dumpJson(fromJs(doc), o)`.
+- `evidenceMarkdown`: each field read once into a local the `typeof` test narrows; `.map(clean)` an
+  arrow (a comprehension).
+- `appendToSection`: one pass over `body.split('\n')` (each line a proven `str`; `ls`, spliced,
+  would no longer prove it) finds the heading, the section's end and its non-blank lines; a line
+  not starting `#` skips the `HEADING` test.
+
+**Shim.** `skillmine.similarity` keeps each frozen `Signature`'s JS form in a `WeakKeyDictionary`
+(`_sig_js`); a `Signature` subclass or one holding anything but three `frozenset`s is converted
+afresh on every call, as before.
+
+`within` (`skillminecore.ts`) was judged and left: it runs only on the `TRIGGERS_TOP` kept phrases
+and is absent from every profile, so J94-6P's starts-map respelling would buy nothing measurable.
+
+Pinned: `tests/j94_8p.rs` (the four fast paths against the same runtime with them taken out, 97,596
+checks, answer, type and sign of zero, raise and message; red under seven mutants), the mirrored
+`J94-8P respellings ... answer as before on their edges` tests (Node and pytest, the answers Node
+gave at e3e5c2aa), `test_similarity_reads_each_signature_as_it_is_now`, the ten `skill*` suites
+and J94-8's four seeded sweeps (6,100 calls; 0 differences generated vs Node, and each side equal
+to what J94-8 recorded).
+
+Measured against the hand-written modules at 25d33861 (pure) and their mypyc build at 6027f2c5
+(interleaved, best of 7, one process per tree, J94-8's bench rows, seed 7; e3e5c2aa in brackets),
+work / hand pure, then compiled:
+
+| Row | Pure | Compiled | Left over (cProfile) |
+|---|---|---|---|
+| `mine` (150 pieces) | 1.56x (2.31x) | 1.22x (1.64x) | the shared `skilllabel` tokenizer is the same cost in both; the rest is phrase building through `_js_list_join` / `_js_mul` / `_js_is_double` |
+| `proposals_bytes` | 1.58x (1.90x) | 1.46x (1.74x) | `dumpJsonJs`'s lift, about 2.7 µs of a 4-key document; the indenting encoder is CPython's in both |
+| `similarity` (40x40) | 6.37x (11.6x) | 2.16x (5.61x) | the generated body: per-element membership over `_JsSet`s and JS-number arithmetic, where the hand-written one was C set operations on `frozenset`s |
+| `commit_subject` | 3.45x (5.96x) | 1.66x (2.86x) | the shell-word scan's helpers (`shellWord`, `blankAt`, `optionValue`), each a few calls per word |
+| `clean_prompt` | 1.25x (6.21x) | 0.55x (2.72x) | |
+| `is_correction` | 1.19x (1.26x) | 1.06x (1.05x) | |
+| `session_pieces` (cold) | 1.37x (1.72x) | 1.09x (1.40x) | `_js_get` dispatch on the parsed records; `parseNow` is equal |
+| `evidence_markdown` (20) | 1.39x (6.13x) | 0.82x (4.88x) | |
+| `append_to_section` | 1.74x (4.35x) | 1.31x (2.29x) | the second split for `ls` and the `EDGE` replace per line through `_js_m_replace` |
+| `pitfall_line` | 0.90x (2.00x) | 0.87x (1.97x) | |
+| `link_path` | 0.48x (0.47x) | 0.49x (0.49x) | |
+
+Every tree answered the bench's digest `64ac3008efee`.
+
+Moved: `_generated/_ts2py_runtime.py` (the four fast paths), `_generated/skillinstallcore.py` and
+`_generated/skillminecore.py` (the respellings). Every other generated module recompiles byte for
+byte.

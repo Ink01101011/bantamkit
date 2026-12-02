@@ -439,3 +439,102 @@ test('a backfill on probation day 30 is still removed as unused', () => {
   assert.deepEqual(si.triggersStep(state, doc, h, at(30)), ['added triggers to skill fixing-a']);
   assert.deepEqual(si.probationStep(state, {}, h, at(30)), ['removed unused skill fixing-a']);
 });
+// J94-8P: `appendToSection` (one pass), `evidenceMarkdown` (each field read once), `clean` (factfile's
+// `wellFormed` for a string) and `cut` (`pyCut`) answer as before on the edges their new forms could
+// get wrong (Node's answers at e3e5c2aa); mirrored in test_skillinstall.py.
+test('the J94-8P respellings of the installer answer as before on their edges', () => {
+  const B = '# T\n\n## Steps\n\n1. a\n\n## Pitfalls\n\n- p\n';
+  const cases = [
+    [B, '## Steps', ['2. b']],
+    [B, '## Pitfalls', ['- q']],
+    [B, '## When to use', ['x']],
+    ['## Steps\n## Pitfalls\n- p', '## Steps', ['1. a']],
+    ['## Steps \t\n\n  None.  \n\n## Pitfalls\n', '## Steps', ['1. a', '2. b']],
+    ['## Steps\n\nNone.\nx\n', '## Steps', ['1. a']],
+    ['## Steps\n#x\n### deep\n#\t\n1. a\n', '## Steps', ['2. b']],
+    ['## Steps\n1. a\n#', '## Steps', ['2. b']],
+    ['x\n## Steps\n1. a\n   \n\t\n## Next\n', '## Steps', ['2. b']],
+    ['', '## Steps', ['1. a']],
+    ['## Steps\n\n1. a\n## Steps\n\n1. z\n', '## Steps', ['2. b']],
+  ];
+  assert.deepEqual(
+    cases.map(([b, h, l]) => si.appendToSection(b, h, l)),
+    [
+    "# T\n\n## Steps\n\n1. a\n2. b\n\n## Pitfalls\n\n- p\n",
+    "# T\n\n## Steps\n\n1. a\n\n## Pitfalls\n\n- p\n- q\n",
+    "# T\n\n## Steps\n\n1. a\n\n## Pitfalls\n\n- p\n\n## When to use\n\nx",
+    "## Steps\n\n1. a\n\n## Pitfalls\n- p",
+    "## Steps \t\n\n1. a\n2. b\n\n## Pitfalls\n",
+    "## Steps\n\nNone.\nx\n1. a\n",
+    "## Steps\n#x\n### deep\n2. b\n\n#\t\n1. a\n",
+    "## Steps\n1. a\n2. b\n\n#",
+    "x\n## Steps\n1. a\n2. b\n   \n\t\n## Next\n",
+    "## Steps\n\n1. a",
+    "## Steps\n\n1. a\n2. b\n\n## Steps\n\n1. z\n"
+  ],
+  );
+  const evidence = [
+    {
+      id: 'e1',
+      ok: true,
+      ts: 't',
+      signals: { b: true, a: true, c: false },
+      tools: ['T'],
+      paths: ['p'],
+      commits: ['c1'],
+      failure: 'corrected in the next turn: no\ud800',
+      prompt: 'x'.repeat(10),
+    },
+    { id: '', ok: false },
+    { id: 5 },
+    'junk',
+    { id: 'e2', ok: null, failure: '', prompt: '' },
+    { id: 'e3', failure: 3, prompt: 7, ts: 9, signals: [] },
+  ];
+  const cl = { id: 'c\ud800', source: 's', successes: 2, members: 3, evidence };
+  assert.deepEqual(
+    si.evidenceMarkdown(cl, 'n\udc00', 'user').split('\n'),
+    [
+    "# Evidence: n\ufffd",
+    "",
+    "Cluster `c\ufffd` (s): 2 successful of 3 pieces of work, user level.",
+    "Every step in SKILL.md cites one of the ids below. Prompts are cut to 500 characters.",
+    "",
+    "## e1",
+    "",
+    "- Result: success",
+    "- Time: t",
+    "- Signals: a, b",
+    "- Tools: T",
+    "- Paths: `p`",
+    "- Commits:",
+    "  - c1",
+    "- Failure: corrected in the next turn: no\ufffd",
+    "- Prompt:",
+    "",
+    "  > xxxxxxxxxx",
+    "",
+    "## e2",
+    "",
+    "- Result: not known",
+    "- Time: not known",
+    "- Signals: none",
+    "- Tools: none",
+    "- Paths: none",
+    "",
+    "## e3",
+    "",
+    "- Result: not known",
+    "- Time: not known",
+    "- Signals: none",
+    "- Tools: none",
+    "- Paths: none",
+    ""
+  ],
+  );
+  assert.deepEqual(si.evidenceMarkdown({ evidence: 'x' }, 'n', 'project').split('\n'), ["# Evidence: n", "", "Cluster `` (): 0 successful of 0 pieces of work, project level.", "Every step in SKILL.md cites one of the ids below. Prompts are cut to 80 characters.", ""]);
+  assert.equal(si.pitfallLine('e\ud800', 'corrected in the next turn:  a\nb'), "- [e\ufffd] a");
+  // A shape the types exclude keeps Node's TypeError (the `s.replace` of the old `clean`).
+  assert.throws(() => si.pitfallLine(5, 'x'), { name: 'TypeError', message: 's.replace is not a function' });
+  assert.throws(() => si.evidenceMarkdown({}, 5, 'user'), { name: 'TypeError', message: 's.replace is not a function' });
+});

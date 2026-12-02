@@ -1065,6 +1065,8 @@ def _js_m_slice(receiver, start=_JS_UNDEFINED, end=_JS_UNDEFINED):
         else:
             hi = max(length + end, 0) if end < 0 else min(end, length)
         return units[lo:hi] if ascii_ else _js_from_units(units[lo:hi])
+    if type(receiver) is list and type(start) is int and (end is _JS_UNDEFINED or type(end) is int):
+        return receiver[start:] if end is _JS_UNDEFINED else receiver[start:end]
     if isinstance(receiver, str):
         units = _js_code_units(receiver)
         length = len(units)
@@ -1617,12 +1619,12 @@ def _js_mul(left, right):
     if (
         kind is int
         and type(right) is int
-        and left
-        and right
         and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
         and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
     ):
-        return _js_num(left * right)
+        if left and right:
+            return _js_num(left * right)
+        return -0.0 if left < 0 or right < 0 else 0
     left, right = _js_to_numeric(left), _js_to_numeric(right)
     if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
         a, b = _js_bigint_operands(left, right)
@@ -1636,6 +1638,14 @@ def _js_mul(left, right):
 
 def _js_div(left, right):
     kind, other = type(left), type(right)
+    if (
+        kind is int
+        and other is int
+        and 0 < right <= _JS_SAFE_MAX
+        and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
+        and left % right == 0
+    ):
+        return left // right
     if (
         (kind is float or (kind is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX))
         and (other is float or (other is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX))
@@ -1710,6 +1720,9 @@ def _js_floor(value):
 
 
 def _js_abs(value):
+    kind = type(value)
+    if kind is float or (kind is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX):
+        return abs(value)
     return abs(_js_math_arg(value))
 
 

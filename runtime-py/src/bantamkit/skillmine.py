@@ -78,6 +78,7 @@ notices into the user's record, and a prompt made only of them is empty and star
 from __future__ import annotations
 
 import os
+import weakref
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -204,6 +205,25 @@ def _sig_in(s: Signature) -> dict[str, Any]:
     }
 
 
+#: J94-8P: the generated object each `Signature` is handed over as, built once per (equal)
+#: signature instead of three Sets per side on every `similarity` call. `similarity` only reads
+#: the Sets. Kept only for a `Signature` of three frozensets (what `signature` builds): it is then
+#: immutable and hashable, and an equal one holds equal sets, so either's object answers; any
+#: other (a mutable set handed in through the API) is converted on every call, as before.
+_SIG_JS: weakref.WeakKeyDictionary[Signature, dict[str, Any]] = weakref.WeakKeyDictionary()
+
+
+def _sig_js(s: Signature) -> dict[str, Any]:
+    if type(s) is not Signature or not (
+        type(s.keywords) is frozenset and type(s.ngrams) is frozenset and type(s.paths) is frozenset
+    ):
+        return _sig_in(s)
+    got = _SIG_JS.get(s)
+    if got is None:
+        got = _SIG_JS[s] = _sig_in(s)
+    return got
+
+
 def _sig_out(d: Any) -> Signature:
     return Signature(frozenset(d["keywords"]), frozenset(d["ngrams"]), frozenset(d["paths"]))
 
@@ -316,7 +336,7 @@ def signature(piece: Piece, df: Mapping[str, int], n: int) -> Signature:
 
 def similarity(a: Signature, b: Signature) -> tuple[int, int]:
     """The weighted Jaccard of two signatures as an exact fraction `(num, den)`."""
-    num, den = _g.similarity(_sig_in(a), _sig_in(b))
+    num, den = _g.similarity(_sig_js(a), _sig_js(b))
     return num, den
 
 

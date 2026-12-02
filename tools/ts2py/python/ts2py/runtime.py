@@ -1285,6 +1285,11 @@ def _js_m_slice(receiver, start=_JS_UNDEFINED, end=_JS_UNDEFINED):
         else:
             hi = max(length + end, 0) if end < 0 else min(end, length)
         return units[lo:hi] if ascii_ else _js_from_units(units[lo:hi])
+    # J94-8P: a list cut at plain int bounds (or to its end) is Python's own list slice, which
+    # clamps an int bound as `_js_slice_bound` does (a negative one counted from the end, then
+    # into [0, length]) and answers a new list.
+    if type(receiver) is list and type(start) is int and (end is _JS_UNDEFINED or type(end) is int):
+        return receiver[start:] if end is _JS_UNDEFINED else receiver[start:end]
     if isinstance(receiver, str):
         # J86: string positions are UTF-16 code units; a cut through a pair leaves a lone surrogate.
         units = _js_code_units(receiver)
@@ -1938,12 +1943,14 @@ def _js_mul(left, right):
     if (
         kind is int
         and type(right) is int
-        and left
-        and right
         and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
         and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
     ):
-        return _js_num(left * right)
+        if left and right:
+            return _js_num(left * right)
+        # J94-8P: a zero factor is the general path's `_js_double_out(float(left) * float(right))`:
+        # -0.0 when the other factor is negative, else 0.
+        return -0.0 if left < 0 or right < 0 else 0
     left, right = _js_to_numeric(left), _js_to_numeric(right)
     if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
         a, b = _js_bigint_operands(left, right)
@@ -1958,9 +1965,20 @@ def _js_mul(left, right):
 def _js_div(left, right):
     """`left / right`: IEEE division of the two doubles, so `1 / 0` is Infinity and `0 / 0` NaN;
     two BigInts divide truncating toward zero and a BigInt zero divisor is a RangeError."""
+    kind, other = type(left), type(right)
+    # J94-8P: two ints in the exact range, the divisor positive and dividing the dividend: the
+    # quotient, which IEEE division of the two (each exact as a double) answers exactly and
+    # `_js_double_out` makes that int (+0 for a zero dividend: the divisor is positive).
+    if (
+        kind is int
+        and other is int
+        and 0 < right <= _JS_SAFE_MAX
+        and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
+        and left % right == 0
+    ):
+        return left // right
     # J89-2: the general path's answer for two numbers that are floats or ints in the exact range,
     # the divisor not zero.
-    kind, other = type(left), type(right)
     if (
         (kind is float or (kind is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX))
         and (other is float or (other is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX))
@@ -2044,6 +2062,10 @@ def _js_floor(value):
 
 def _js_abs(value):
     """`Math.abs`."""
+    # J94-8P: a float, or an int in the exact range, is its own `_js_math_arg`.
+    kind = type(value)
+    if kind is float or (kind is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX):
+        return abs(value)
     return abs(_js_math_arg(value))
 
 

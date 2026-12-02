@@ -29,8 +29,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 
-import { dumpJson, fromJs } from './pyjson.js';
-import { cmpCodepoint, pyLstrip, pyNfkcLower, pyStrip } from './pysem.js';
+import { dumpJsonJs } from './pyjson.js';
+import { cmpCodepoint, pyCut, pyLstrip, pyNfkcLower, pyStrip } from './pysem.js';
+import { wellFormed } from './memory/factfile.js';
 import { frame } from './replynative.js';
 import { tokenizeLabel } from './skilllabel.js';
 import { exclusive } from './storage/lock.js';
@@ -493,15 +494,6 @@ function within(short: readonly string[], long: readonly string[]): boolean {
   return false;
 }
 
-/** Python's tuple-of-str order: element by element in code-point order, a prefix first. */
-function cmpSeq(a: readonly string[], b: readonly string[]): number {
-  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
-    const d = cmpCodepoint(a[i]!, b[i]!);
-    if (d !== 0) return d;
-  }
-  return a.length - b.length;
-}
-
 /**
  * A cluster's trigger phrases, space-joined (spec §2). Python's `cluster_triggers`.
  *
@@ -523,14 +515,20 @@ export function clusterTriggers(members: readonly Piece[], df: ReadonlyMap<strin
   }
   const [sNum, sDen] = TRIGGER_SHARE;
   const [dNum, dDen] = TRIGGER_DF_MAX;
-  const kept = [...counts.keys()].filter(
-    (k) => counts.get(k)! * sDen >= ok.length * sNum && (df.get(k) ?? 0) * dDen <= n * dNum,
-  );
+  // J94-8P: the two right-hand products are the same for every key: computed once (the same
+  // numbers JS computed per key).
+  const need = ok.length * sNum;
+  const cap = n * dNum;
+  const kept = [...counts.keys()].filter((k) => counts.get(k)! * sDen >= need && (df.get(k) ?? 0) * dDen <= cap);
+  // The last key is Python's tuple-of-str order of the two phrases (element by element in
+  // code-point order, a prefix first), read off their keys: a key is its tokens joined by
+  // U+0000, which no token holds and which sorts below every unit a token holds, so the keys'
+  // code-point order is the tuples' (J94-8P: a code-point part, sorted by key in Python).
   kept.sort(
     (a, b) =>
       counts.get(b)! - counts.get(a)! ||
       seq.get(b)!.length - seq.get(a)!.length ||
-      cmpSeq(seq.get(a)!, seq.get(b)!),
+      cmpCodepoint(a, b),
   );
   const top = kept.slice(0, TRIGGERS_TOP).map((k) => seq.get(k)!);
   const longs = top.filter((ph) => ph.length === 3);
@@ -920,7 +918,7 @@ export function proposalsPath(home: string): string {
 
 /** Indented, sorted keys, UTF-8; a lone surrogate becomes U+FFFD in the encoding. */
 export function proposalsBytes(doc: ProposalsDoc): Buffer {
-  return Buffer.from(`${dumpJson(fromJs(doc), { indent: 2, sortKeys: true, ensureAscii: false })}\n`, 'utf8');
+  return Buffer.from(`${dumpJsonJs(doc, { indent: 2, sortKeys: true, ensureAscii: false })}\n`, 'utf8');
 }
 
 /** The previous proposals document, null when there is none; a non-version-1 file is REFUSED. */
@@ -1018,6 +1016,9 @@ export const CUT_TAGS: readonly string[] = [
   'ide_diagnostics',
   'browser_instruction',
 ];
+const CUT_TAG_SET: ReadonlySet<string> = new Set(CUT_TAGS);
+/** The longest `CUT_TAGS` name, in UTF-16 units. */
+const CUT_TAG_MAX = CUT_TAGS.reduce((n, t) => Math.max(n, t.length), 0);
 export const PATH_TOOLS: readonly string[] = ['Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
 export const PATH_KEYS: readonly string[] = ['file_path', 'path', 'notebook_path'];
 export const BASH_TOOL = 'Bash';
@@ -1036,12 +1037,16 @@ function cutTags(text: string): string {
   for (;;) {
     let at = text.indexOf('<', from);
     let tag: string | null = null;
+    // J94-8P: `<t>` stands at `at` exactly when the text between `at` and the first `>` after it
+    // is `t` (no tag holds `>`), so that text is looked up once instead of trying every tag. `gt`
+    // is kept while it is still ahead of `at`; with no `>` ahead no tag can start at or after `at`.
+    let gt = -1;
     while (at !== -1 && tag === null) {
-      for (const t of CUT_TAGS) {
-        if (text.slice(at, at + t.length + 2) === `<${t}>`) {
-          tag = t;
-          break;
-        }
+      if (gt < at) gt = text.indexOf('>', at);
+      if (gt === -1) break;
+      if (gt - at - 1 <= CUT_TAG_MAX) {
+        const name = text.slice(at + 1, gt);
+        if (CUT_TAG_SET.has(name)) tag = name;
       }
       if (tag === null) at = text.indexOf('<', at + 1);
     }
@@ -1054,11 +1059,12 @@ function cutTags(text: string): string {
 }
 const WORD_CHAR = /^[a-z0-9]$/;
 const QUOTES = /[‘’]/g;
-const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 const SUBAGENTS = 'subagents';
 
-const wellFormed = (text: string): string => text.replace(LONE, '�');
-const cutCp = (text: string, n: number = EVIDENCE_PROMPT_CHARS): string => [...text].slice(0, n).join('');
+// J94-8P: this module's `wellFormed` was factfile's statement for statement (the same pattern,
+// U+FFFD), now imported; `cutCp` is `pyCut` (`[...text].slice(0, n).join('')` in pysem.ts), and
+// every text it cuts has been through `wellFormed`.
+const cutCp = (text: string, n: number = EVIDENCE_PROMPT_CHARS): string => pyCut(text, n);
 
 function userText(content: unknown): string | null {
   if (typeof content === 'string') return content;
@@ -1123,45 +1129,21 @@ const SHELL_STOP = new Set([';', '&', '|', '(', ')', '<', '>', '\n']);
 const DQ_ESCAPES = new Set(['"', '\\', '$', '`', '\n']);
 /** Short options whose value follows them: a cluster reaching one of these holds no `-m`. */
 const VALUE_FLAGS = new Set(['F', 'C', 'c', 't']);
-const isBlank = (c: string | undefined): boolean => c === ' ' || c === '\t';
-const isWordStart = (c: string | undefined): boolean =>
-  c !== undefined && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_');
-const isWord = (c: string | undefined): boolean => isWordStart(c) || (c !== undefined && c >= '0' && c <= '9');
 
 /**
  * J94-8: the sticky `/"?\$\(cat[ \t]*<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n/y` at
- * `i`, without the backreference ts2py refuses: `[the match's length, group 2]` or null. Each
+ * `i`, without the backreference ts2py refuses: `[the match's length, group 2]` or null.
+ * J94-8P: J94-8 read it left to right one character at a time; it is now `HEREDOC` (the three
+ * quotings of the tag as three alternatives, no backreference) anchored on `s.slice(i)`. Each
  * optional piece is followed by something it cannot start with (a `"` by `$`, a `-` by a blank or
- * the tag, a quote by a tag letter, the tag by its closing quote or a blank or `\n`), so the
- * pattern never backtracks and reading it left to right is its match.
+ * the tag, a quote by a tag letter, the tag by its closing quote or a blank or `\n`), so neither
+ * pattern backtracks into another answer and the two match the same text with the same tag.
  */
+const HEREDOC = /^"?\$\(cat[ \t]*<<-?[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|([A-Za-z_][A-Za-z0-9_]*))[ \t]*\n/;
 function heredocAt(s: string, i: number): [number, string] | null {
-  let j = i;
-  if (s[j] === '"') j += 1;
-  if (s.slice(j, j + 5) !== '$(cat') return null;
-  j += 5;
-  while (isBlank(s[j])) j += 1;
-  if (s.slice(j, j + 2) !== '<<') return null;
-  j += 2;
-  if (s[j] === '-') j += 1;
-  while (isBlank(s[j])) j += 1;
-  let quote = '';
-  if (s[j] === "'" || s[j] === '"') {
-    quote = s[j]!;
-    j += 1;
-  }
-  if (!isWordStart(s[j])) return null;
-  let k = j + 1;
-  while (isWord(s[k])) k += 1;
-  const tag = s.slice(j, k);
-  j = k;
-  if (quote !== '') {
-    if (s[j] !== quote) return null;
-    j += 1;
-  }
-  while (isBlank(s[j])) j += 1;
-  if (s[j] !== '\n') return null;
-  return [j + 1 - i, tag];
+  const m = HEREDOC.exec(s.slice(i));
+  if (m === null) return null;
+  return [m[0].length, (m[1] ?? m[2] ?? m[3])!];
 }
 
 function blankAt(s: string, i: number): number {

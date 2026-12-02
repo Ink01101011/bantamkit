@@ -1055,3 +1055,111 @@ test('the proposal record carries triggers', () => {
   doc = sm.mine(corpus([['bravo', 3, 0]]), null, NOW);
   assert.deepEqual(byWord(doc).bravo.triggers, []);
 });
+// J94-8P: `cutTags` (the text up to the first `>` looked up), `heredocAt` (one anchored pattern) and
+// the trigger order (keys compared by code point) answer as before on the edges their new forms
+// could get wrong (Node's answers at e3e5c2aa); mirrored in test_skillmine.py.
+test('the J94-8P respellings of the miner answer as before on their edges', () => {
+  const clean = [
+    'a <system-reminder>x</system-reminder> b',
+    '<local-command-stdout>x',
+    '<local-command-caveat>x</local-command-caveat>y<local-command-stderr>z',
+    '<browser_instruction>q</browser_instruction>w',
+    'a <b <system-reminder>c</system-reminder> d',
+    'x < y and <system-reminder> z',
+    '<<system-reminder>>x</system-reminder>>',
+    'p < q',
+    'a > b <ide_selection>s</ide_selection> c',
+    '<system-reminder >x</system-reminder>',
+    '<System-reminder>x</System-reminder>y',
+    '<system-reminder>a</system-reminder><system-reminder>b',
+    '<x' + 'y'.repeat(30) + '> <task-notification>t</task-notification>',
+    '<ide_opened_file>😀</ide_opened_file>ก<ide_diagnostics>',
+  ];
+  assert.deepEqual(
+    clean.map((t) => sm.cleanPrompt(t)),
+    [
+      "a  b",
+      "",
+      "y",
+      "w",
+      "a <b  d",
+      "x < y and",
+      "<>",
+      "p < q",
+      "a > b  c",
+      "<system-reminder >x</system-reminder>",
+      "<System-reminder>x</System-reminder>y",
+      "",
+      "<xyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy>",
+      "\u0e01"
+    ],
+  );
+  const commits = [
+    'git commit -m "$(cat <<\'EOF\'\nfeat: a\n\nbody\nEOF\n)"',
+    'git commit -m "$(cat <<"EOF"\nfeat: b\nEOF\n)"',
+    'git commit -m "$(cat <<EOF\nfeat: c\nEOF\n)"',
+    'git commit -m "$(cat <<-  EOF  \nfeat: d\n  EOF\n)"',
+    'git commit -m "$(cat <<\'EOF"\nfeat: e\nEOF\n)"',
+    'git commit -m "$(cat <<\'EOF\' x\nfeat: f\nEOF\n)"',
+    'git commit -m "$(cat <<1EOF\nfeat: g\n1EOF\n)"',
+    'git commit -m "$(cat <<\'\'\nfeat: h\n)"',
+    'git commit -m $(cat <<E_1\nfeat: i\nE_1\n)',
+    'git commit -m "$(cat\t<<\t\'T\'\t\nfeat: j\nT\n)"',
+    'git commit -m "$(cat <<EOF',
+    'git commit -m "$(cat <<EOFé\nfeat: k\n)"',
+    'git commit -m "$(cat <EOF\nfeat: l\nEOF\n)"',
+  ];
+  assert.deepEqual(
+    commits.map((t) => sm.commitSubject(t)),
+    [
+      "feat: a",
+      "feat: b",
+      "feat: c",
+      "feat: d",
+      "$(cat <<'EOF",
+      "$(cat <<'EOF' x",
+      "$(cat <<1EOF",
+      "$(cat <<''",
+      "feat: i",
+      "feat: j",
+      "$(cat <<EOF",
+      "$(cat <<EOF\u00e9",
+      "$(cat <EOF"
+    ],
+  );
+  const noise = [...Array(30).keys()].map((i) => tp(10 + i, `n${i} m${i}`));
+  for (const [prompt, want] of [
+    [() => 'a bc ab c zz yy ab cd a bcd', [
+      "ab cd bcd",
+      "ab zz yy",
+      "bc ab zz",
+      "yy ab cd",
+      "zz yy ab"
+    ]],
+    [(i) => `ข้อ ความ ab abc ab ab x${i}`, [
+      "ab abc ab",
+      "abc ab ab",
+      "\u0e02\u0e49\u0e2d \u0e04\u0e27\u0e32 \u0e27\u0e32\u0e21",
+      "\u0e04\u0e27\u0e32 \u0e27\u0e32\u0e21 ab",
+      "\u0e27\u0e32\u0e21 ab abc"
+    ]],
+  ]) {
+    const members = [0, 1, 2].map((i) => tp(i, prompt(i)));
+    const [df, n] = sm.phraseDocFreq([...members, ...noise]);
+    assert.deepEqual(sm.clusterTriggers(members, df, n), want);
+  }
+});
+
+// J94-8P: the share's right-hand product is computed once; 2 of 4 successes is exactly 1/2.
+test('the share cut at exactly one half keeps and one fewer drops', () => {
+  for (const [k, want] of [
+    [2, ['gamma delta']],
+    [1, []],
+  ]) {
+    const members = [...Array(k).keys()].map((i) => tp(i, 'gamma delta'));
+    for (let i = 0; i < 4 - k; i++) members.push(tp(5 + i, `other${i} thing${i}`));
+    const noise = [...Array(30).keys()].map((i) => tp(10 + i, `noise item${i}`));
+    const [df, n] = sm.phraseDocFreq([...members, ...noise]);
+    assert.deepEqual(sm.clusterTriggers(members, df, n), want);
+  }
+});
