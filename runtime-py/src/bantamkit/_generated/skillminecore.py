@@ -2606,7 +2606,7 @@ def _status_line__typed(home, sampling=_JS_UNDEFINED):
     if _js_caught53 is not None:
         if _js_instanceof(_js_caught53, ProposalsError):
             return _js_cat("skills: " + p + "miner refused: " + _js_str(_js_get(_js_caught53, "message")), tail)
-        return "skills: " + p + "miner refused: " + PROPOSALS_NAME + " is not readable" + tail
+        return "".join(("skills: ", p, "miner refused: ", PROPOSALS_NAME, " is not readable", tail))
     if doc is None:
         return "skills: " + p + "miner never ran" + tail
     miner = _js_get(doc, "miner") if _is_obj(_js_get(doc, "miner")) else {}
@@ -2628,7 +2628,7 @@ def _status_line__typed(home, sampling=_JS_UNDEFINED):
         live = "?"
         promoted = "?"
     ms = _non_neg_int(_js_get(miner, "ms"))
-    return "skills: " + p + "mined " + _js_str(ts) + " in " + _js_str("?" if ms is None else ms) + " ms; " + _js_str(pending) + " pending, " + _js_str(live) + " of " + _js_str(AUTO_LIVE_MAX) + " auto-installed live, " + _js_str(promoted) + " promoted" + tail
+    return "".join(("skills: ", p, "mined ", _js_str(ts), " in ", _js_str("?" if ms is None else ms), " ms; ", _js_str(pending), " pending, ", _js_str(live), " of ", _js_str(AUTO_LIVE_MAX), " auto-installed live, ", _js_str(promoted), " promoted", tail))
 
 
 def status_line(home, sampling=_JS_UNDEFINED):
@@ -2647,7 +2647,7 @@ def status_line(home, sampling=_JS_UNDEFINED):
     if _js_caught55 is not None:
         if _js_instanceof(_js_caught55, ProposalsError):
             return _js_cat("skills: " + p + "miner refused: " + _js_str(_js_get(_js_caught55, "message")), tail)
-        return "skills: " + p + "miner refused: " + PROPOSALS_NAME + " is not readable" + tail
+        return "".join(("skills: ", p, "miner refused: ", PROPOSALS_NAME, " is not readable", tail))
     if doc is None:
         return "skills: " + p + "miner never ran" + tail
     miner = _js_get(doc, "miner") if _is_obj(_js_get(doc, "miner")) else {}
@@ -2669,7 +2669,7 @@ def status_line(home, sampling=_JS_UNDEFINED):
         live = "?"
         promoted = "?"
     ms = _non_neg_int(_js_get(miner, "ms"))
-    return "skills: " + p + "mined " + _js_str(ts) + " in " + _js_str("?" if ms is None else ms) + " ms; " + _js_str(pending) + " pending, " + _js_str(live) + " of " + _js_str(AUTO_LIVE_MAX) + " auto-installed live, " + _js_str(promoted) + " promoted" + tail
+    return "".join(("skills: ", p, "mined ", _js_str(ts), " in ", _js_str("?" if ms is None else ms), " ms; ", _js_str(pending), " pending, ", _js_str(live), " of ", _js_str(AUTO_LIVE_MAX), " auto-installed live, ", _js_str(promoted), " promoted", tail))
 
 
 # Imported last: these modules import this one back (an import cycle).

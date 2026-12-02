@@ -196,7 +196,7 @@ def _validate_outcome_status__typed(type_, outcome, status):
             raise MemoryValidationError("invalid outcome '" + _js_str(outcome) + "'; must be one of " + _py_list_text(VALID_OUTCOMES))
         lesson_type = type_ in OUTCOME_TYPES
         if not lesson_type:
-            raise MemoryValidationError("invalid outcome '" + _js_str(outcome) + "' for type '" + type_ + "'; outcome is only for feedback and project facts")
+            raise MemoryValidationError("".join(("invalid outcome '", _js_str(outcome), "' for type '", type_, "'; outcome is only for feedback and project facts")))
     if status is not None and not _js_m_includes(VALID_STATUSES, status):
         raise MemoryValidationError("invalid status '" + _js_str(status) + "'; must be one of " + _py_list_text__typed(VALID_STATUSES))
     return _JS_UNDEFINED
@@ -210,7 +210,7 @@ def _validate_outcome_status(type_, outcome, status):
             raise MemoryValidationError("invalid outcome '" + _js_str(outcome) + "'; must be one of " + _py_list_text(VALID_OUTCOMES))
         lesson_type = _js_m_includes(OUTCOME_TYPES, type_)
         if not lesson_type:
-            raise MemoryValidationError("invalid outcome '" + _js_str(outcome) + "' for type '" + _js_str(type_) + "'; outcome is only for feedback and project facts")
+            raise MemoryValidationError("".join(("invalid outcome '", _js_str(outcome), "' for type '", _js_str(type_), "'; outcome is only for feedback and project facts")))
     if status is not None and not _js_m_includes(VALID_STATUSES, status):
         raise MemoryValidationError("invalid status '" + _js_str(status) + "'; must be one of " + _py_list_text__typed(VALID_STATUSES))
     return _JS_UNDEFINED
@@ -814,7 +814,7 @@ def py_compare_lt(a, b):
             return _js_lt(_js_get(x, "sec"), _js_get(y, "sec")) if not _js_strict_eq(_js_get(x, "sec"), _js_get(y, "sec")) else _js_lt(_js_get(x, "us"), _js_get(y, "us"))
         if _js_get(x, "kind") == "date" and _js_get(y, "kind") == "datetime" or _js_get(x, "kind") == "datetime" and _js_get(y, "kind") == "date":
             raise _js_throw(_py_type_error("can't compare datetime.datetime to datetime.date"))
-    raise _js_throw(_py_type_error("'<' not supported between instances of '" + _js_str(_type_name(a)) + "' and '" + _js_str(_type_name(b)) + "'"))
+    raise _js_throw(_py_type_error("".join(("'<' not supported between instances of '", _js_str(_type_name(a)), "' and '", _js_str(_type_name(b)), "'"))))
 
 
 def _sort_scored__typed(scored):
@@ -942,7 +942,7 @@ class MemoryStore(_JsObject):
             return True
 
     def unwritable(self, error):
-        return MemoryValidationError("memory store is not writable: " + _js_str(self.root) + ": " + _js_str(py_os_error_strerror(error)) + "; the directory" + " exists but cannot be written to, so nothing was written")
+        return MemoryValidationError("".join(("memory store is not writable: ", _js_str(self.root), ": ", _js_str(py_os_error_strerror(error)), "; the directory")) + " exists but cannot be written to, so nothing was written")
 
     def save(self, type_, name, description, body, links=_JS_UNDEFINED, keywords=_JS_UNDEFINED, outcome=_JS_UNDEFINED, status=_JS_UNDEFINED, dup_exempt=_JS_UNDEFINED):
         return _js_method_MemoryStore_save(self, type_, name, description, body, links, keywords, outcome, status, dup_exempt)
@@ -1028,14 +1028,14 @@ class MemoryStore(_JsObject):
         if _js_m_has(live, name) or _js_m_includes(self.archived(), name):
             raise MemoryValidationError("cannot merge into '" + _js_str(name) + "': a fact of that name exists")
         if not _js_m_includes(VALID_TYPES, type_):
-            raise MemoryValidationError("invalid type '" + _js_str(type_) + "'; must be one of [" + _js_list_join(["'" + _js_str(t) + "'" for t in VALID_TYPES], ", ") + "]")
+            raise MemoryValidationError("".join(("invalid type '", _js_str(type_), "'; must be one of [", _js_list_join(["'" + _js_str(t) + "'" for t in VALID_TYPES], ", "), "]")))
         _validate_outcome_status(type_, outcome, status)
         new_tokens = _tokens__typed(_js_str(name) + " " + _js_str(description))
         for key, other in _js_rows(live, 2, (0, 1)):
             if _js_m_includes(distinct, key):
                 continue
             if jaccard(new_tokens, _tokens__typed(py_text(_js_get(other, "name")) + " " + py_text(_js_get(other, "description")))) >= DUPLICATE_JACCARD:
-                raise MemoryValidationError("cannot merge into '" + _js_str(name) + "': it duplicates the live fact '" + _js_str(key) + "'")
+                raise MemoryValidationError("".join(("cannot merge into '", _js_str(name), "': it duplicates the live fact '", _js_str(key), "'")))
         consumed = [_js_m_get(live, n) for n in distinct]
         links = []
         for fact in consumed:
@@ -1055,7 +1055,7 @@ class MemoryStore(_JsObject):
         if _js_truthy(apply):
             saved = self.save(type_, name, description, full_body, links, [], outcome, status, distinct)
             if _js_get(saved, "status") == "duplicate":
-                raise MemoryValidationError("cannot merge into '" + _js_str(name) + "': it duplicates the live fact '" + py_text(_js_coalesce_value(_js_get(saved, "similar"), None)) + "'")
+                raise MemoryValidationError("".join(("cannot merge into '", _js_str(name), "': it duplicates the live fact '", py_text(_js_coalesce_value(_js_get(saved, "similar"), None)), "'")))
             for n in distinct:
                 self.archive(n)
         return {"consumed": consumed, "producedText": format_fact(projected), "linkedFrom": linked_from, "applied": apply}
@@ -1247,7 +1247,7 @@ class MemoryStore(_JsObject):
         for fact in self.facts(findings):
             valid = py_text(_js_get(fact, "type")) in VALID_TYPES
             if not valid:
-                raise MemoryValidationError("fact '" + py_text(_js_get(fact, "name")) + "' has invalid type '" + py_text(_js_get(fact, "type")) + "'")
+                raise MemoryValidationError("".join(("fact '", py_text(_js_get(fact, "name")), "' has invalid type '", py_text(_js_get(fact, "type")), "'")))
         if len(findings) > 0:
             raise MemoryValidationError(_js_list_at(findings, 0))
         self.checkIndexBudget()
@@ -1329,7 +1329,7 @@ class MemoryStore(_JsObject):
         return py_join(self.root, "facts", py_text(name) + ".md")
 
     def indexLine(self, fact):
-        return "- [[" + py_text(_js_get(fact, "name")) + "]] (" + py_text(_js_get(fact, "type")) + ") — " + py_text(_js_get(fact, "description")) + "\n"
+        return "".join(("- [[", py_text(_js_get(fact, "name")), "]] (", py_text(_js_get(fact, "type")), ") — ", py_text(_js_get(fact, "description")), "\n"))
 
     def byEviction(self, facts, used=_JS_UNDEFINED):
         return _js_method_MemoryStore_byEviction(self, facts, used)
@@ -1366,7 +1366,7 @@ class MemoryStore(_JsObject):
         if detail is _JS_UNDEFINED:
             detail = ""
         because = _js_cat(_js_str(py_os_error_strerror(error)), (" (" + _js_str(detail) + ")" if _js_truthy(detail) else ""))
-        return MemoryValidationError("memory store is unreadable: " + _js_str(directory) + ": " + because + "; " + _js_str(consequence))
+        return MemoryValidationError("".join(("memory store is unreadable: ", _js_str(directory), ": ", because, "; ", _js_str(consequence))))
 
     def facts(self, findings=_JS_UNDEFINED, skipped=_JS_UNDEFINED):
         out = []
@@ -1407,7 +1407,7 @@ class MemoryStore(_JsObject):
             tolerant = False
         size = buffer_byte_length(self.indexTextOf(tolerant), "utf8")
         if _js_gt(size, self.indexBudget):
-            raise MemoryBudgetExceeded("memory index is " + _js_str(size) + " bytes, budget is " + _js_str(self.indexBudget) + ": " + "compact the store or tersen descriptions")
+            raise MemoryBudgetExceeded("".join(("memory index is ", _js_str(size), " bytes, budget is ", _js_str(self.indexBudget), ": ")) + "compact the store or tersen descriptions")
         return _JS_UNDEFINED
 
     @staticmethod
@@ -1469,7 +1469,7 @@ def _js_method_MemoryStore_save(self, type_, name, description, body, links=_JS_
         dup_exempt = []
     self.ensureDirs()
     if not _js_m_includes(VALID_TYPES, type_):
-        raise MemoryValidationError("invalid type '" + _js_str(type_) + "'; must be one of [" + _js_list_join(["'" + _js_str(t) + "'" for t in VALID_TYPES], ", ") + "]")
+        raise MemoryValidationError("".join(("invalid type '", _js_str(type_), "'; must be one of [", _js_list_join(["'" + _js_str(t) + "'" for t in VALID_TYPES], ", "), "]")))
     _validate_outcome_status(type_, outcome, status)
     if not _js_m_test(_NAME_RE, _js_or_value(name, "")):
         raise MemoryValidationError("invalid name '" + _js_str(name) + "'; must match " + _NAME_PATTERN)
@@ -1610,7 +1610,7 @@ def _js_method_MemoryStore_candidatesDone(self, older_than_days=_JS_UNDEFINED, t
             if a is None or b is None:
                 continue
             if _js_gt(_js_num(_js_num(a) - _js_num(b)), older_than_days):
-                out.append([fact, "older than " + _js_str(older_than_days) + "d (created " + _js_str(_js_m_slice(_js_get(fact, "created"), 0, 10)) + ")"])
+                out.append([fact, "".join(("older than ", _js_str(older_than_days), "d (created ", _js_str(_js_m_slice(_js_get(fact, "created"), 0, 10)), ")"))])
     return out
 
 
@@ -1735,9 +1735,9 @@ def _js_method_MemoryStore_readFact(self, path, findings=_JS_UNDEFINED):
         value = timestamp_text(raw)
         if findings is not _JS_UNDEFINED and (value != raw if type(value) is type(raw) is str or type(value) is type(raw) is int and -9007199254740992 <= value <= 9007199254740992 and -9007199254740992 <= raw <= 9007199254740992 else not _js_strict_eq(value, raw)):
             if type(findings) is list:
-                findings.append("fact '" + py_text(name) + "' in " + _js_str(file) + ": " + key + " is the unquoted timestamp " + _js_str(value) + ", " + ("read as '" + _js_str(value) + "'; quote it"))
+                findings.append("".join(("fact '", py_text(name), "' in ", _js_str(file), ": ", key, " is the unquoted timestamp ", _js_str(value), ", ")) + ("read as '" + _js_str(value) + "'; quote it"))
             else:
-                _js_m_push(findings, "fact '" + py_text(name) + "' in " + _js_str(file) + ": " + key + " is the unquoted timestamp " + _js_str(value) + ", " + ("read as '" + _js_str(value) + "'; quote it"))
+                _js_m_push(findings, "".join(("fact '", py_text(name), "' in ", _js_str(file), ": ", key, " is the unquoted timestamp ", _js_str(value), ", ")) + ("read as '" + _js_str(value) + "'; quote it"))
         if type(stamps) is list and type(key) is int and 0 <= key < len(stamps):
             stamps[key] = value
         else:
@@ -1745,18 +1745,18 @@ def _js_method_MemoryStore_readFact(self, path, findings=_JS_UNDEFINED):
     suffix = py_suffix(file)
     stem = file if suffix == "" else _js_m_slice(file, 0, _js_num(_js_num(_js_len(file)) - _js_num(_js_len(suffix))))
     if findings is not _JS_UNDEFINED and stem != py_text(name):
-        _js_m_push(findings, "fact '" + py_text(name) + "' in " + _js_str(file) + ": the file name does not match the fact name; " + ("rename the file to " + py_text(name) + ".md or the fact to " + _js_str(stem)))
+        _js_m_push(findings, "".join(("fact '", py_text(name), "' in ", _js_str(file), ": the file name does not match the fact name; ")) + ("rename the file to " + py_text(name) + ".md or the fact to " + _js_str(stem)))
     raw_created = _js_get(stamps, "created")
     description = _js_get(meta, "description")
     broken = _not_one_line(description) if isinstance(description, str) else None
     if broken is not None:
         description = _js_dispatch(description, "replace", _js_m_replace, _NOT_ONE_LINE, " ")
         if findings is not _JS_UNDEFINED:
-            _js_m_push(findings, "fact '" + py_text(name) + "' in " + _js_str(file) + ": the description is not one line " + ("(it holds the control character " + broken + "), read as '" + _js_str(description) + "'; make it one line"))
+            _js_m_push(findings, "".join(("fact '", py_text(name), "' in ", _js_str(file), ": the description is not one line ")) + "".join(("(it holds the control character ", broken, "), read as '", _js_str(description), "'; make it one line")))
     links = py_list(_js_get(meta, "links"))
     keywords = _js_get(meta, "keywords") if _js_in("keywords", meta) else []
     if not (isinstance(keywords, list) and _js_every_string(keywords)):
-        raise MemoryValidationError("fact '" + py_text(name) + "' in " + _js_str(file) + ": keywords must be a list of strings")
+        raise MemoryValidationError("".join(("fact '", py_text(name), "' in ", _js_str(file), ": keywords must be a list of strings")))
     return {"name": name, "description": description, "type": _js_get(alias, "type"), "body": py_strip(_js_get(parts, 2)), "links": links, "keywords": [*keywords], **_js_spread({"extra": extra_of(meta)} if _js_gt(_js_len(extra_of(meta)), 0) else {}), "last_recalled": _js_coalesce_value(_js_get(stamps, "last_recalled"), None), "created": raw_created if _js_truthy(py_truthy(raw_created)) else py_mtime_date(path), "outcome": _js_get(alias, "outcome"), "status": _js_get(alias, "status"), "source": path}
 
 

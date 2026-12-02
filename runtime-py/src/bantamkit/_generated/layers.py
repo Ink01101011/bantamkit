@@ -77,7 +77,7 @@ def _count_into_binding__typed(path, searched_from, origin):
     if _js_caught2 is not None:
         if not _js_instanceof(_js_caught2, PyOSError):
             raise _js_caught2
-        raise MemoryValidationError("memory store is unreadable: " + _js_str(py_join(path, "facts")) + ": " + _js_str(py_os_error_strerror(_js_caught2)) + "; a store that " + "could not be listed is not a store with nothing in it, and answering " + "'empty' here is the conflation this binding exists to end")
+        raise MemoryValidationError("".join(("memory store is unreadable: ", _js_str(py_join(path, "facts")), ": ", _js_str(py_os_error_strerror(_js_caught2)), "; a store that ")) + "could not be listed is not a store with nothing in it, and answering " + "'empty' here is the conflation this binding exists to end")
     return {"path": path, "state": "populated" if _js_truthy(count) else "empty", "factCount": count, "searchedFrom": searched_from, "origin": origin}
 
 
@@ -93,7 +93,7 @@ def _count_into_binding(path, searched_from, origin):
     if _js_caught3 is not None:
         if not _js_instanceof(_js_caught3, PyOSError):
             raise _js_caught3
-        raise MemoryValidationError("memory store is unreadable: " + _js_str(py_join(path, "facts")) + ": " + _js_str(py_os_error_strerror(_js_caught3)) + "; a store that " + "could not be listed is not a store with nothing in it, and answering " + "'empty' here is the conflation this binding exists to end")
+        raise MemoryValidationError("".join(("memory store is unreadable: ", _js_str(py_join(path, "facts")), ": ", _js_str(py_os_error_strerror(_js_caught3)), "; a store that ")) + "could not be listed is not a store with nothing in it, and answering " + "'empty' here is the conflation this binding exists to end")
     return {"path": path, "state": "populated" if _js_truthy(count) else "empty", "factCount": count, "searchedFrom": searched_from, "origin": origin}
 
 
@@ -103,7 +103,7 @@ def _pinned_store():
         return None
     pin = py_expanduser(raw)
     if not _js_truthy(py_is_absolute(pin)):
-        raise MemoryValidationError("pinned memory store must be an absolute path, got " + _js_str(py_repr(raw)) + " " + ("(" + MEMORY_DIR_ENV + "=" + _js_str(raw) + "); a relative pin is resolved against a cwd ") + "the MCP host chose, which is what the pin exists to override")
+        raise MemoryValidationError("pinned memory store must be an absolute path, got " + _js_str(py_repr(raw)) + " " + "".join(("(", MEMORY_DIR_ENV, "=", _js_str(raw), "); a relative pin is resolved against a cwd ")) + "the MCP host chose, which is what the pin exists to override")
     is_dir = _JS_UNDEFINED
     _js_caught4 = None
     try:
@@ -113,9 +113,9 @@ def _pinned_store():
     if _js_caught4 is not None:
         if not _js_instanceof(_js_caught4, PyOSError):
             raise _js_caught4
-        raise MemoryValidationError("pinned memory store is unreachable: " + _js_str(pin) + ": " + _js_str(py_os_error_strerror(_js_caught4)) + " " + ("(" + MEMORY_DIR_ENV + "=" + _js_str(raw) + "); nothing was created"))
+        raise MemoryValidationError("".join(("pinned memory store is unreachable: ", _js_str(pin), ": ", _js_str(py_os_error_strerror(_js_caught4)), " ")) + "".join(("(", MEMORY_DIR_ENV, "=", _js_str(raw), "); nothing was created")))
     if not _js_truthy(is_dir):
-        raise MemoryValidationError("pinned memory store is not a directory: " + _js_str(pin) + " (" + MEMORY_DIR_ENV + "=" + _js_str(raw) + ")")
+        raise MemoryValidationError("".join(("pinned memory store is not a directory: ", _js_str(pin), " (", MEMORY_DIR_ENV, "=", _js_str(raw), ")")))
     return pin
 
 
@@ -173,7 +173,7 @@ def load_grants(project_store):
         resolved = py_resolve(py_join(py_parent(config_path), _js_get(entry, "value")))
         if not _js_truthy(py_is_dir(resolved)):
             shape = "is not a directory" if _js_truthy(py_exists(resolved)) else "does not exist"
-            raise MemoryValidationError("granted store " + shape + ": " + _js_str(resolved) + " (from " + _js_str(config_path) + ")")
+            raise MemoryValidationError("".join(("granted store ", shape, ": ", _js_str(resolved), " (from ", _js_str(config_path), ")")))
         grants.append(resolved)
     return grants
 
@@ -182,7 +182,7 @@ _load_grants__typed = load_grants
 
 
 def tab_sentence(line, column):
-    return "line " + _js_str(line) + ", column " + _js_str(column) + ": a tab cannot start a YAML token; indent with spaces"
+    return "".join(("line ", _js_str(line), ", column ", _js_str(column), ": a tab cannot start a YAML token; indent with spaces"))
 
 
 _tab_sentence__typed = tab_sentence

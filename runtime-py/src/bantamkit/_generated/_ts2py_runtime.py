@@ -987,6 +987,12 @@ def _js_every_integer(receiver):
 
 def _js_every_string(receiver):
     items = _js_array("every", receiver)
+    if len(items) < 8:
+        for item in items:
+            if type(item) is not str:
+                break
+        else:
+            return True
     if set(map(type, items)) <= _JS_STR_ONLY:
         return True
     return all(_js_typeof(item) == "string" for item in items)
@@ -1692,6 +1698,8 @@ def _js_mod(left, right):
 
 
 def _js_neg(value):
+    if type(value) is int and value and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        return -value
     value = _js_to_numeric(value)
     if isinstance(value, _JsBigInt):
         return _JsBigInt(-value.value)

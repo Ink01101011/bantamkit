@@ -385,7 +385,7 @@ def _promote__typed(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFIN
         return refuse("no skill named " + _js_str(py_repr(name)) + " is installed")
     source = _js_get(entry, "path")
     if not _js_truthy(_is_file(path_join(source, SKILL_FILE))):
-        return refuse("skill " + name + " has no " + _js_str(SKILL_FILE) + " at " + _js_str(source))
+        return refuse("".join(("skill ", name, " has no ", _js_str(SKILL_FILE), " at ", _js_str(source))))
     gathered = _js_coalesce(_js_get(opts, "gathered"), lambda: _js_invoke(select_adapter(home), "gather", home, cwd, now_ms))
     if not _js_strict_eq(_js_get(gathered, "host"), HOST_CLAUDE_CODE):
         return refuse("promotion is Claude Code only; this host has no skill directory")
@@ -398,7 +398,7 @@ def _promote__typed(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFIN
     limit = _js_coalesce(budget, lambda: skill_budget())
     total = _catalogue_bytes__typed(gathered, home, cwd, source)
     if _js_gt(total, limit):
-        return refuse("promoting " + name + " would take the catalogue to " + _js_str(total) + " bytes, over the budget of " + _js_str(limit))
+        return refuse("".join(("promoting ", name, " would take the catalogue to ", _js_str(total), " bytes, over the budget of ", _js_str(limit))))
     mkdir_sync(path_dirname(link), {"recursive": True})
     rec = {"at": now, "link": link}
     _js_caught18 = None
@@ -441,7 +441,7 @@ def promote(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFINED):
         return refuse("no skill named " + _js_str(py_repr(name)) + " is installed")
     source = _js_get(entry, "path")
     if not _js_truthy(_is_file(path_join(source, SKILL_FILE))):
-        return refuse("skill " + _js_str(name) + " has no " + _js_str(SKILL_FILE) + " at " + _js_str(source))
+        return refuse("".join(("skill ", _js_str(name), " has no ", _js_str(SKILL_FILE), " at ", _js_str(source))))
     gathered = _js_coalesce(_js_get(opts, "gathered"), lambda: _js_invoke(select_adapter(home), "gather", home, cwd, now_ms))
     if not _js_strict_eq(_js_get(gathered, "host"), HOST_CLAUDE_CODE):
         return refuse("promotion is Claude Code only; this host has no skill directory")
@@ -454,7 +454,7 @@ def promote(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFINED):
     limit = _js_coalesce(budget, lambda: skill_budget())
     total = catalogue_bytes(gathered, home, cwd, source)
     if _js_gt(total, limit):
-        return refuse("promoting " + _js_str(name) + " would take the catalogue to " + _js_str(total) + " bytes, over the budget of " + _js_str(limit))
+        return refuse("".join(("promoting ", _js_str(name), " would take the catalogue to ", _js_str(total), " bytes, over the budget of ", _js_str(limit))))
     mkdir_sync(path_dirname(link), {"recursive": True})
     rec = {"at": now, "link": link}
     _js_caught20 = None
@@ -510,7 +510,7 @@ _counter: _JsAny = 0
 def _remove_dir__typed(target):
     global _counter
     _counter = _js_add(_counter, 1)
-    aside = target + ".old-" + _js_str(process_pid()) + "-" + _js_str(_counter)
+    aside = "".join((target, ".old-", _js_str(process_pid()), "-", _js_str(_counter)))
     rename_sync(target, aside)
     _js_caught24 = None
     try:
@@ -527,7 +527,7 @@ def _remove_dir(target):
     if type(target) is str:
         return _remove_dir__typed(target)
     _counter = _js_add(_counter, 1)
-    aside = _js_str(target) + ".old-" + _js_str(process_pid()) + "-" + _js_str(_counter)
+    aside = "".join((_js_str(target), ".old-", _js_str(process_pid()), "-", _js_str(_counter)))
     rename_sync(target, aside)
     _js_caught25 = None
     try:

@@ -156,5 +156,5 @@ def refusal(view):
         left = _js_get(_js_get(view, "remaining"), dim)
         short = _js_lt(left, _js_get(view, "per_unit")) if dim == "tokens" else _js_le(left, 0)
         if short:
-            return "budget " + _js_str(dim) + " spent: " + _js_str(_js_num(_js_num(cap) - _js_num(left))) + " of " + _js_str(cap) + "; raise job.budget or stop the job"
+            return "".join(("budget ", _js_str(dim), " spent: ", _js_str(_js_num(_js_num(cap) - _js_num(left))), " of ", _js_str(cap), "; raise job.budget or stop the job"))
     return None

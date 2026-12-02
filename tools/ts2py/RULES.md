@@ -2443,3 +2443,77 @@ Every tree answered the bench's digest `64ac3008efee`.
 Moved: `_generated/_ts2py_runtime.py` (the four fast paths), `_generated/skillinstallcore.py` and
 `_generated/skillminecore.py` (the respellings). Every other generated module recompiles byte for
 byte.
+
+## J94-9P rules (#316 G6: the skill audit report's speed, without a changed answer)
+
+J94-9 measured the generated `skillreport` slower than the hand-written module (pure at 6a773656,
+interleaved, best of 7: `render_report` 5.10x, `session_line` 1.64x, `status_line` 1.47x; compiled
+`render_report` 2.04x). Measured again (cProfile, then piece timings), each cause was fixed where it
+lives: one emitter rule (G6-18), two runtime fast paths, and TypeScript respellings (Node's answers
+unchanged). No adapter row is new.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-18 | A template literal of five parts or more (literal pieces and substitutions counted alike) whose every junction is safe (no `_js_cat`: J86's lead-meets-trail test) is one `"".join((p1, ..., pn))` of its parts in order, each part what the `+` chain would have used (a literal, a proven `str` at its own precedence, else `_js_str(x)`). Every part is an exact `str`, so the join is the chain's string, and the parts are evaluated left to right as the chain evaluates them; the join builds the result once, where CPython and mypyc copy each `+` intermediate (measured: from five parts the join is faster, pure and compiled). Four parts or fewer keep the `+` chain; a template with any unsafe junction keeps the chain with its `_js_cat`. Taken by 26 generated modules (every template of five parts or more) | `tests/j94_9p.rs` (the probe against Node v26.13.0 pure and, with `TS2PY_MYPYC`, compiled: lone surrogates on either side of every junction, `-0`, `NaN`, `1e21`, arrays and objects through `_js_str`; the written forms, the three-part chain, the `_js_cat` chain and a surrogate literal kept out of the join) |
+
+**Runtime (no emitter rule).** Each a first test inside the helper, answering what its general path
+answers for the same argument:
+
+- `_js_neg`: a nonzero `int` (not a `bool`) in `[-2**53, 2**53]` is `-value` (its own ToNumeric and
+  `_js_num`; the negation is exact). Zero keeps the general path (`-0.0`). `_is_int`'s
+  `_js_neg(9007199254740991)` (the bound `-Number.MAX_SAFE_INTEGER`) cost about 250 ns per call.
+- `_js_every_string`: a list of fewer than eight items is walked; every item a `str` answers True
+  (the set test's answer), any other item leaves the answer to the paths below.
+
+**TypeScript respellings (Node's answers unchanged; V8's TypeError sentences kept).**
+
+- `renderReport`, `statusLine`: the severity counts are three locals, not a `Map` (a `Map` key is
+  SameValueZero, `===` for a string, and only `high`, `medium`, `low` are read back); each
+  `severity` read once; the loop keeps `for (const f of record.findings)`, so a non-iterable
+  `findings` throws `record.findings is not iterable` as before.
+- `renderReport`'s finding line: `skills`, `severity`, `kind`, `detail` each read once in the
+  template's order; a `str` is its own `${x}`; `generated` is a `Set` when it is an array
+  (`includes` and `Set.has` both SameValueZero), else `includes` as before. A `skills` that is no
+  array takes the old `f.skills.map(...)` spelling, so it throws `f.skills.map is not a function`.
+- `renderReport`'s `generated` and `layer` lines: an array is joined as `[...xs].join(', ')` (the
+  same elements; the compiler proves the copy a list); anything else keeps `xs.join(', ')`, so a
+  string throws `generated.join is not a function` / `layer.join is not a function`.
+- `readState`: `findings.every(isRecord)` is `allRecords(findings)`, one loop (no array
+  `readState` sees has a hole: it is `JSON.parse`'s).
+- `surfaceKey`: `skills` read once and joined as a copy; `kind` and `detail` in the template's
+  order, a `str` its own `String(x)`.
+- `surfaceable`: for an array, the filter is one loop reading `wellFormed`'s fields in its order,
+  `kind` once; for anything else, `record.findings.filter(...)` as spelled before (its TypeError).
+
+Judged and left: the per-read `_js_get` (about 40 ns pure against 6 ns for `d[k]`) bounds the pure
+`render_report`. An emitter rule reading a proven-`dict` field inline was measured (the loop 30 to
+about 23.5 µs pure against the hand-written 9.2 µs) and not taken: it would not reach the target and
+J90-P6 declined the same expansion for wheel size. A typed local inside `_js_get` breaks the mypyc
+build. A single-skill shortcut for `who` (no `_js_list_join` of one name) measured no gain compiled
+(19.5 against 19.5 µs) and was dropped.
+
+Pinned: `tests/j94_9p.rs` (G6-18 as above; the two fast paths against the same runtime with them
+taken out, 26,585 checks, answer, type and sign of zero, raise and message; red under five mutants),
+the mirrored `J94-9P respellings answer as before on their edges` tests (Node and pytest, reading
+`tools/conformance/fixtures/skillreport-edges.json`: the records and what Node answered at
+6a773656, and the eight TypeError sentences Node threw), and the ten `skill*` suites.
+
+Measured against the hand-written module at 98c1acb2 (pure) and its mypyc build at 74e84872
+(interleaved, best of 7, one process per tree, J94-9's bench rows; every tree answered the digest
+`78a869743d98`), before (6a773656) and after, generated / hand, pure then compiled:
+
+| Row | Pure before | Pure after | Compiled before | Compiled after | Left over (cProfile) |
+|---|---|---|---|---|---|
+| `render_report` (60 skills) | 5.15x | 3.04x | 2.00x | 1.25x | pure: `_js_get` per field read (about 40 ns against 6 ns), the `_JsSet` membership expression per name, `_js_list_join`'s surrogate check of the report |
+| `status_line` | 1.48x | 1.13x | 1.01x | 0.94x | `JSON.parse` of the record is equal |
+| `session_line` | 1.63x | 1.25x | 1.03x | 0.88x | |
+| `skillpropose.render_list` | 1.15x | 1.15x | 0.71x | 0.71x | |
+| `skillpropose.session_line` | 1.03x | 1.04x | 0.92x | 0.93x | |
+| `run_live` | 1.00x | 1.00x | 0.99x | 0.98x | |
+| `daily` | 1.00x | 0.99x | 0.99x | 0.98x | |
+
+The pure `render_report` stays above 1.3x (see *Judged and left*).
+
+Moved: every generated module holding a template of five parts or more (G6-18):
+`_generated/component.py`, `_generated/dream.py`, `_generated/factfile.py`, `_generated/hotindex.py`, `_generated/jobbudget.py`, `_generated/layers.py`, `_generated/logsegment.py`, `_generated/native.py`, `_generated/pricing.py`, `_generated/pyyaml.py`, `_generated/queries.py`, `_generated/shiftwork.py`, `_generated/shiftworkcore.py`, `_generated/skillaudit.py`, `_generated/skilldraftcore.py`, `_generated/skillfile.py`, `_generated/skillinstallcore.py`, `_generated/skillminecore.py`, `_generated/skillpromote.py`, `_generated/skillproposecore.py`, `_generated/skillreport.py`, `_generated/skills.py`, `_generated/store.py`, `_generated/tiers.py`, `_generated/usage.py`, `_generated/workplan.py`; `_generated/_ts2py_runtime.py` (the two fast paths); `_generated/skillreport.py` also
+for the respellings. Every other generated module recompiles byte for byte.

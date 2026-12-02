@@ -1017,7 +1017,7 @@ def validate(doc, dirname=_JS_UNDEFINED):
 def _validate_fields__typed(name, description, body, metadata, dirname):
     out = []
     if _cp_len__typed(name) > NAME_MAX or not _NAME_RE.search(_js_code_units(name)) is not None:
-        out.append("name " + _js_str(py_repr(name)) + " must be 1-" + _js_str(NAME_MAX) + " characters of a-z, 0-9 and single inner hyphens")
+        out.append("".join(("name ", _js_str(py_repr(name)), " must be 1-", _js_str(NAME_MAX), " characters of a-z, 0-9 and single inner hyphens")))
     elif name in GENERIC_NAMES:
         out.append("name " + _js_str(py_repr(name)) + " is a generic word; name the action instead")
     if dirname is not None and dirname != name:
@@ -1041,7 +1041,7 @@ def _validate_fields(name, description, body, metadata, dirname):
         return _validate_fields__typed(name, description, body, metadata, dirname)
     out = []
     if _cp_len(name) > NAME_MAX or not _js_m_test(_NAME_RE, name):
-        out.append("name " + _js_str(py_repr(name)) + " must be 1-" + _js_str(NAME_MAX) + " characters of a-z, 0-9 and single inner hyphens")
+        out.append("".join(("name ", _js_str(py_repr(name)), " must be 1-", _js_str(NAME_MAX), " characters of a-z, 0-9 and single inner hyphens")))
     elif _js_m_includes(GENERIC_NAMES, name):
         out.append("name " + _js_str(py_repr(name)) + " is a generic word; name the action instead")
     if dirname is not None and not _js_strict_eq(dirname, name):
@@ -1068,7 +1068,7 @@ def _canonical_hash__typed(text):
         for l in _js_m_split(parts[1], "\n"):
             m = _js_re_exec(_HASH_LINE, l)
             lines.append(l if m is None else (m[0] if type(m) is list and 0 < len(m) else _js_get(m, 0)) + " \"\"")
-        text = parts[0] + "---\n" + _js_list_join(lines, "\n") + "---\n" + parts[2]
+        text = "".join((parts[0], "---\n", _js_list_join(lines, "\n"), "---\n", parts[2]))
     return _js_invoke(_js_invoke(create_hash("sha256"), "update", buffer_from(text, "utf8")), "digest", "hex")
 
 
@@ -1082,7 +1082,7 @@ def canonical_hash(text):
         for l in _js_m_split(parts[1], "\n"):
             m = _js_m_exec(_HASH_LINE, l)
             lines.append(l if m is None else (m[0] if type(m) is list and 0 < len(m) else _js_get(m, 0)) + " \"\"")
-        text = _js_str(parts[0]) + "---\n" + _js_list_join(lines, "\n") + "---\n" + _js_str(parts[2])
+        text = "".join((_js_str(parts[0]), "---\n", _js_list_join(lines, "\n"), "---\n", _js_str(parts[2])))
     return _js_invoke(_js_invoke(create_hash("sha256"), "update", buffer_from(text, "utf8")), "digest", "hex")
 
 
@@ -1120,7 +1120,7 @@ def _stamp__typed(text, metadata_updates):
     doc = _parse_skill__typed(text)
     for key in _js_sorted_keys(metadata_updates, cmp_codepoint):
         if not _js_m_startsWith(key, KEY_PREFIX):
-            raise SkillFileError("metadata key " + _js_str(py_repr(key)) + " is not a " + KEY_PREFIX + " key")
+            raise SkillFileError("".join(("metadata key ", _js_str(py_repr(key)), " is not a ", KEY_PREFIX, " key")))
         if not isinstance(_js_get(metadata_updates, key), str):
             raise SkillFileError("metadata " + _js_str(key) + " must be a string")
     metadata = {**_js_spread(_js_get(doc, "metadata")), **_js_spread(metadata_updates)}
@@ -1136,7 +1136,7 @@ def stamp(text, metadata_updates):
     doc = parse_skill(text)
     for key in _js_sorted_keys(metadata_updates, cmp_codepoint):
         if not _js_m_startsWith(key, KEY_PREFIX):
-            raise SkillFileError("metadata key " + _js_str(py_repr(key)) + " is not a " + KEY_PREFIX + " key")
+            raise SkillFileError("".join(("metadata key ", _js_str(py_repr(key)), " is not a ", KEY_PREFIX, " key")))
         if not isinstance(_js_get(metadata_updates, key), str):
             raise SkillFileError("metadata " + _js_str(key) + " must be a string")
     metadata = {**_js_spread(_js_get(doc, "metadata")), **_js_spread(metadata_updates)}
@@ -1284,7 +1284,7 @@ _rename_seam__typed = _rename_seam
 def _temp_seam__typed(target, kind):
     global _counter
     _counter = _js_add(_counter, 1)
-    return target + "." + kind + "-" + _js_str(process_pid()) + "-" + _js_str(_counter)
+    return "".join((target, ".", kind, "-", _js_str(process_pid()), "-", _js_str(_counter)))
 
 
 def _temp_seam(target, kind):
@@ -1292,7 +1292,7 @@ def _temp_seam(target, kind):
     if type(target) is str and type(kind) is str:
         return _temp_seam__typed(target, kind)
     _counter = _js_add(_counter, 1)
-    return _js_str(target) + "." + _js_str(kind) + "-" + _js_str(process_pid()) + "-" + _js_str(_counter)
+    return "".join((_js_str(target), ".", _js_str(kind), "-", _js_str(process_pid()), "-", _js_str(_counter)))
 
 
 seams: _JsAny = {"fsync": _fsync_seam, "write": _write_seam, "rename": _rename_seam, "temp": _temp_seam}

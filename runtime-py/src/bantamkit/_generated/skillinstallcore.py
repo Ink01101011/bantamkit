@@ -282,7 +282,7 @@ def _evidence_markdown__typed(cluster, name, level):
     source = _clean__typed(source_raw) if isinstance(source_raw, str) else ""
     successes = int_(_js_get(cluster, "successes"))
     members = int_(_js_get(cluster, "members"))
-    lines = ["# Evidence: " + _js_str(_clean__typed(name)), "", "Cluster `" + _js_str(cid) + "` (" + _js_str(source) + "): " + _js_str(_js_coalesce_value(successes, 0)) + " successful of " + _js_str(_js_coalesce_value(members, 0)) + " pieces of work, " + level + " level.", "Every step in SKILL.md cites one of the ids below. Prompts are cut to " + _js_str(n) + " characters."]
+    lines = ["# Evidence: " + _js_str(_clean__typed(name)), "", "".join(("Cluster `", _js_str(cid), "` (", _js_str(source), "): ", _js_str(_js_coalesce_value(successes, 0)), " successful of ", _js_str(_js_coalesce_value(members, 0)), " pieces of work, ", level, " level.")), "Every step in SKILL.md cites one of the ids below. Prompts are cut to " + _js_str(n) + " characters."]
     evidence = _js_get(cluster, "evidence")
     for e in evidence if isinstance(evidence, list) else []:
         if not is_obj(e):
@@ -325,7 +325,7 @@ def evidence_markdown(cluster, name, level):
     source = _clean__typed(source_raw) if isinstance(source_raw, str) else ""
     successes = int_(_js_get(cluster, "successes"))
     members = int_(_js_get(cluster, "members"))
-    lines = ["# Evidence: " + _js_str(_clean(name)), "", "Cluster `" + _js_str(cid) + "` (" + _js_str(source) + "): " + _js_str(_js_coalesce_value(successes, 0)) + " successful of " + _js_str(_js_coalesce_value(members, 0)) + " pieces of work, " + _js_str(level) + " level.", "Every step in SKILL.md cites one of the ids below. Prompts are cut to " + _js_str(n) + " characters."]
+    lines = ["# Evidence: " + _js_str(_clean(name)), "", "".join(("Cluster `", _js_str(cid), "` (", _js_str(source), "): ", _js_str(_js_coalesce_value(successes, 0)), " successful of ", _js_str(_js_coalesce_value(members, 0)), " pieces of work, ", _js_str(level), " level.")), "Every step in SKILL.md cites one of the ids below. Prompts are cut to " + _js_str(n) + " characters."]
     evidence = _js_get(cluster, "evidence")
     for e in evidence if isinstance(evidence, list) else []:
         if not is_obj(e):
@@ -404,7 +404,7 @@ _counter: _JsAny = 0
 def _remove_dir__typed(target):
     global _counter
     _counter = _js_add(_counter, 1)
-    aside = target + ".old-" + _js_str(process_pid()) + "-" + _js_str(_counter)
+    aside = "".join((target, ".old-", _js_str(process_pid()), "-", _js_str(_counter)))
     rename_sync(target, aside)
     _rm_tree__typed(aside)
     return _JS_UNDEFINED
@@ -415,7 +415,7 @@ def remove_dir(target):
     if type(target) is str:
         return _remove_dir__typed(target)
     _counter = _js_add(_counter, 1)
-    aside = _js_str(target) + ".old-" + _js_str(process_pid()) + "-" + _js_str(_counter)
+    aside = "".join((_js_str(target), ".old-", _js_str(process_pid()), "-", _js_str(_counter)))
     rename_sync(target, aside)
     _rm_tree__typed(aside)
     return _JS_UNDEFINED
@@ -1991,7 +1991,7 @@ def _skill_diff__typed(old_text, new_text):
     lo = _js_max(0, _js_num(p - 3))
     hi_a = _js_min(len(a), _js_num(_js_num(len(a) - s) + 3))
     hi_b = _js_num(_js_num(len(b) - s) + _js_num(hi_a - _js_num(len(a) - s)))
-    return _js_list_join(["--- a/SKILL.md", "+++ b/SKILL.md", "@@ -" + _js_str(_js_num(lo + 1)) + "," + _js_str(_js_num(hi_a - lo)) + " +" + _js_str(_js_num(lo + 1)) + "," + _js_str(_js_num(hi_b - lo)) + " @@", *[_js_add(" ", x) for x in _js_m_slice(a, lo, p)], *[_js_add("-", x) for x in _js_m_slice(a, p, _js_num(len(a) - s))], *[_js_add("+", x) for x in _js_m_slice(b, p, _js_num(len(b) - s))], *[_js_add(" ", x) for x in _js_m_slice(a, _js_num(len(a) - s), hi_a)]], "\n")
+    return _js_list_join(["--- a/SKILL.md", "+++ b/SKILL.md", "".join(("@@ -", _js_str(_js_num(lo + 1)), ",", _js_str(_js_num(hi_a - lo)), " +", _js_str(_js_num(lo + 1)), ",", _js_str(_js_num(hi_b - lo)), " @@")), *[_js_add(" ", x) for x in _js_m_slice(a, lo, p)], *[_js_add("-", x) for x in _js_m_slice(a, p, _js_num(len(a) - s))], *[_js_add("+", x) for x in _js_m_slice(b, p, _js_num(len(b) - s))], *[_js_add(" ", x) for x in _js_m_slice(a, _js_num(len(a) - s), hi_a)]], "\n")
 
 
 def skill_diff(old_text, new_text):
@@ -2010,7 +2010,7 @@ def skill_diff(old_text, new_text):
     lo = _js_max(0, _js_num(p - 3))
     hi_a = _js_min(len(a), _js_num(_js_num(len(a) - s) + 3))
     hi_b = _js_num(_js_num(len(b) - s) + _js_num(hi_a - _js_num(len(a) - s)))
-    return _js_list_join(["--- a/SKILL.md", "+++ b/SKILL.md", "@@ -" + _js_str(_js_num(lo + 1)) + "," + _js_str(_js_num(hi_a - lo)) + " +" + _js_str(_js_num(lo + 1)) + "," + _js_str(_js_num(hi_b - lo)) + " @@", *[_js_add(" ", x) for x in _js_m_slice(a, lo, p)], *[_js_add("-", x) for x in _js_m_slice(a, p, _js_num(len(a) - s))], *[_js_add("+", x) for x in _js_m_slice(b, p, _js_num(len(b) - s))], *[_js_add(" ", x) for x in _js_m_slice(a, _js_num(len(a) - s), hi_a)]], "\n")
+    return _js_list_join(["--- a/SKILL.md", "+++ b/SKILL.md", "".join(("@@ -", _js_str(_js_num(lo + 1)), ",", _js_str(_js_num(hi_a - lo)), " +", _js_str(_js_num(lo + 1)), ",", _js_str(_js_num(hi_b - lo)), " @@")), *[_js_add(" ", x) for x in _js_m_slice(a, lo, p)], *[_js_add("-", x) for x in _js_m_slice(a, p, _js_num(len(a) - s))], *[_js_add("+", x) for x in _js_m_slice(b, p, _js_num(len(b) - s))], *[_js_add(" ", x) for x in _js_m_slice(a, _js_num(len(a) - s), hi_a)]], "\n")
 
 
 def csv(v):

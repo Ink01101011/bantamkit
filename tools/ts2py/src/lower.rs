@@ -5328,6 +5328,20 @@ impl<'s> Lowerer<'s> {
             };
         }
         let safe_start = parts[0].1;
+        // J94-9P (G6-18): five parts or more, every junction safe (no `_js_cat`): one `"".join`
+        // of the parts in order. Each part is an exact `str` (a literal, a proven `str` or
+        // `_js_str(...)`), so the join is the `+` chain's string, the parts evaluated left to
+        // right as the chain evaluates them; CPython and mypyc copy each `+` intermediate.
+        if parts.len() >= TEMPLATE_JOIN_MIN && parts.windows(2).all(|w| w[0].2 || w[1].1) {
+            let safe_end = parts[parts.len() - 1].2;
+            let items: Vec<String> = parts.into_iter().map(|(code, _, _)| code).collect();
+            return Py {
+                is_str: true,
+                safe_start,
+                safe_end,
+                ..Py::atom(format!("\"\".join(({}))", items.join(", ")))
+            };
+        }
         let mut parts = parts.into_iter();
         let (first, _, mut end_safe) = parts.next().expect("not empty");
         let mut code = first;
@@ -9574,6 +9588,10 @@ const JS_NON_SPACE_CLASS: &str = "[^\\t\\n\\u000b\\u000c\\r \\u00a0\\u1680\\u200
 /// Deepest group nesting accepted: Python's `re` parser recurses per group, so a deep enough
 /// nesting is a `RecursionError` at import rather than a pattern.
 const REGEX_MAX_DEPTH: usize = 64;
+
+/// G6-18 (J94-9P): the fewest parts a template literal joins with one `"".join` instead of a
+/// `+` chain (measured: from five parts the join is faster pure and compiled).
+const TEMPLATE_JOIN_MIN: usize = 5;
 
 /// Largest `{n,m}` bound accepted: past `re`'s MAXREPEAT a bound is an error at import.
 const REGEX_MAX_REPEAT: u32 = 65_535;

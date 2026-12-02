@@ -240,7 +240,7 @@ def _proposal_lines(r):
     source = _js_get(r, "source") if str_(_js_get(r, "source")) else "?"
     level = _js_get(r, "level") if str_(_js_get(r, "level")) else "?"
     id_ = _js_get(r, "id")
-    return ["- " + _js_str(id_) + ": " + _js_str(source) + ", " + num(_js_get(r, "successes")) + " of " + num(_js_get(r, "bar")) + " successes, " + _js_str(level) + " level", "  keywords: " + _js_or_value(_js_list_join(strs(_js_get(r, "keywords")), ", "), "-"), "  steps: " + _js_or_value(_js_list_join(strs(_js_get(r, "steps")), "; "), "-"), "  pitfalls: " + _js_or_value(_js_list_join(pitfalls, "; "), "-"), "  evidence: " + _js_or_value(_js_list_join(ids, ", "), "-"), "  approve: " + COMMAND + " approve " + _js_str(id_) + "   reject: " + COMMAND + " reject " + _js_str(id_)]
+    return ["".join(("- ", _js_str(id_), ": ", _js_str(source), ", ", num(_js_get(r, "successes")), " of ", num(_js_get(r, "bar")), " successes, ", _js_str(level), " level")), "  keywords: " + _js_or_value(_js_list_join(strs(_js_get(r, "keywords")), ", "), "-"), "  steps: " + _js_or_value(_js_list_join(strs(_js_get(r, "steps")), "; "), "-"), "  pitfalls: " + _js_or_value(_js_list_join(pitfalls, "; "), "-"), "  evidence: " + _js_or_value(_js_list_join(ids, ", "), "-"), "".join(("  approve: ", COMMAND, " approve ", _js_str(id_), "   reject: ", COMMAND, " reject ", _js_str(id_)))]
 
 
 def _waiting_lines__typed(name, p):
@@ -250,7 +250,7 @@ def _waiting_lines__typed(name, p):
     diff = _js_get(p, "diff")
     if _js_truthy(_js_and_value(str_(diff), diff)):
         _js_m_push(out, "  ```diff", *["  " + _js_str(line) for line in _js_m_split(diff, "\n")], "  ```")
-    out.append("  approve: " + COMMAND + " approve " + name + "   reject: " + COMMAND + " reject " + name)
+    out.append("".join(("  approve: ", COMMAND, " approve ", name, "   reject: ", COMMAND, " reject ", name)))
     return out
 
 
@@ -263,7 +263,7 @@ def _waiting_lines(name, p):
     diff = _js_get(p, "diff")
     if _js_truthy(_js_and_value(str_(diff), diff)):
         _js_m_push(out, "  ```diff", *["  " + _js_str(line) for line in _js_m_split(diff, "\n")], "  ```")
-    out.append("  approve: " + COMMAND + " approve " + _js_str(name) + "   reject: " + COMMAND + " reject " + _js_str(name))
+    out.append("".join(("  approve: ", COMMAND, " approve ", _js_str(name), "   reject: ", COMMAND, " reject ", _js_str(name))))
     return out
 
 
@@ -327,7 +327,7 @@ def _render_list__typed(home):
         return EMPTY
     lines = ["bantamkit skill proposals", "", *out, *([""] if _js_truthy(len(out)) else [])]
     if _js_truthy(len(open)):
-        lines.append("Pending (" + _js_str(len(open)) + " of at most " + _js_str(PENDING_MAX) + "):")
+        lines.append("".join(("Pending (", _js_str(len(open)), " of at most ", _js_str(PENDING_MAX), "):")))
         for r in open:
             _js_m_push(lines, *_proposal_lines(r))
     else:
@@ -340,13 +340,13 @@ def _render_list__typed(home):
     if _js_truthy(_js_size(tunes)):
         lines.extend(("", "Waiting on a drafter (applied without asking once drafted):",))
         for name, t in _js_rows(tunes, 2, (0, 1)):
-            lines.extend(("- " + _js_str(name) + ": " + _js_list_join(tune_kinds(t), " and ") + " its description", "  draft it: " + COMMAND + " approve " + _js_str(name) + "   drop it: " + COMMAND + " reject " + _js_str(name),))
+            lines.extend(("".join(("- ", _js_str(name), ": ", _js_list_join(tune_kinds(t), " and "), " its description")), "".join(("  draft it: ", COMMAND, " approve ", _js_str(name), "   drop it: ", COMMAND, " reject ", _js_str(name))),))
     lines.append("")
     if _js_truthy(_js_size(live)):
         lines.append("Installed:")
         for n in _js_m_sort([*_js_m_keys(live)], cmp_codepoint):
             lines.append(_skill_line(n, (live._entries.get(n, _JS_UNDEFINED) if type(live) is _JsMap and (type(n) is str or type(n) is int and -9007199254740992 <= n <= 9007199254740992) else _js_m_get(live, n))))
-        lines.append("  undo: " + COMMAND + " undo <name>   promote: " + COMMAND + " promote <name>   demote: " + COMMAND + " demote <name>")
+        lines.append("".join(("  undo: ", COMMAND, " undo <name>   promote: ", COMMAND, " promote <name>   demote: ", COMMAND, " demote <name>")))
     else:
         lines.append("No skill is installed.")
     return _js_list_join(lines, "\n")
@@ -384,7 +384,7 @@ def render_list(home):
         return EMPTY
     lines = ["bantamkit skill proposals", "", *out, *([""] if _js_truthy(len(out)) else [])]
     if _js_truthy(len(open)):
-        lines.append("Pending (" + _js_str(len(open)) + " of at most " + _js_str(PENDING_MAX) + "):")
+        lines.append("".join(("Pending (", _js_str(len(open)), " of at most ", _js_str(PENDING_MAX), "):")))
         for r in open:
             _js_m_push(lines, *_proposal_lines(r))
     else:
@@ -397,13 +397,13 @@ def render_list(home):
     if _js_truthy(_js_size(tunes)):
         lines.extend(("", "Waiting on a drafter (applied without asking once drafted):",))
         for name, t in _js_rows(tunes, 2, (0, 1)):
-            lines.extend(("- " + _js_str(name) + ": " + _js_list_join(tune_kinds(t), " and ") + " its description", "  draft it: " + COMMAND + " approve " + _js_str(name) + "   drop it: " + COMMAND + " reject " + _js_str(name),))
+            lines.extend(("".join(("- ", _js_str(name), ": ", _js_list_join(tune_kinds(t), " and "), " its description")), "".join(("  draft it: ", COMMAND, " approve ", _js_str(name), "   drop it: ", COMMAND, " reject ", _js_str(name))),))
     lines.append("")
     if _js_truthy(_js_size(live)):
         lines.append("Installed:")
         for n in _js_m_sort([*_js_m_keys(live)], cmp_codepoint):
             lines.append(_skill_line(n, (live._entries.get(n, _JS_UNDEFINED) if type(live) is _JsMap and (type(n) is str or type(n) is int and -9007199254740992 <= n <= 9007199254740992) else _js_m_get(live, n))))
-        lines.append("  undo: " + COMMAND + " undo <name>   promote: " + COMMAND + " promote <name>   demote: " + COMMAND + " demote <name>")
+        lines.append("".join(("  undo: ", COMMAND, " undo <name>   promote: ", COMMAND, " promote <name>   demote: ", COMMAND, " demote <name>")))
     else:
         lines.append("No skill is installed.")
     return _js_list_join(lines, "\n")
@@ -411,7 +411,7 @@ def render_list(home):
 
 def handoff_text(rec, handoff, home):
     id_ = _js_get(rec, "id")
-    return "No sampling client or endpoint drafted proposal " + _js_str(id_) + ", so you draft it.\n\n" + ("1. Write ONE file, " + _js_str(handoff_path(home, id_)) + ", with your own file tools, following these instructions:\n\n") + (_js_str(_js_get(handoff, "instructions")) + "\n\n") + ("The evidence bundle:\n\n```json\n" + _js_str(bundle_json(_js_get(handoff, "bundle"))) + "\n```\n\n") + ("2. Then run " + COMMAND + " approve " + _js_str(id_) + " again. bantamkit gates the file, adds its metadata and installs it under ") + (_js_str(_js_get(handoff, "target")) + ", with references/evidence.md written from the evidence. Write nothing else.")
+    return "No sampling client or endpoint drafted proposal " + _js_str(id_) + ", so you draft it.\n\n" + ("1. Write ONE file, " + _js_str(handoff_path(home, id_)) + ", with your own file tools, following these instructions:\n\n") + (_js_str(_js_get(handoff, "instructions")) + "\n\n") + ("The evidence bundle:\n\n```json\n" + _js_str(bundle_json(_js_get(handoff, "bundle"))) + "\n```\n\n") + "".join(("2. Then run ", COMMAND, " approve ", _js_str(id_), " again. bantamkit gates the file, adds its metadata and installs it under ")) + (_js_str(_js_get(handoff, "target")) + ", with references/evidence.md written from the evidence. Write nothing else.")
 
 
 _handoff_text__typed = handoff_text
@@ -469,7 +469,7 @@ def install_now(rec, doc, text, level, home, cwd, now):
     if not _js_truthy(_js_get(p, "ok")):
         record_refusal(home, _js_get(got, "name"), now, _js_get(p, "reason"))
     said = _js_get(p, "reason") if _js_truthy(_js_get(p, "ok")) else "not promoted: " + _js_str(_js_get(p, "reason"))
-    return "installed skill " + _js_str(_js_get(got, "name")) + " at " + _js_str(_js_get(got, "path")) + " (" + _js_str(_js_get(got, "level")) + " level).\n" + _js_str(said) + "\nundo: " + COMMAND + " undo " + _js_str(_js_get(got, "name"))
+    return "".join(("installed skill ", _js_str(_js_get(got, "name")), " at ", _js_str(_js_get(got, "path")), " (", _js_str(_js_get(got, "level")), " level).\n", _js_str(said), "\nundo: ", COMMAND, " undo ", _js_str(_js_get(got, "name"))))
 
 
 _install_now__typed = install_now
@@ -479,13 +479,13 @@ TUNE_HANDOFF: _JsAny = "tune-"
 
 
 def _tune_handoff_text__typed(name, handoff, p):
-    return "No sampling client or endpoint drafted the tune of " + name + ", so you draft it.\n\n" + ("1. Write ONE file, " + p + ", with your own file tools, following these instructions:\n\n") + (_js_str(_js_get(handoff, "instructions")) + "\n") + ("2. Then run " + COMMAND + " approve " + name + " again. bantamkit takes only the description from ") + ("the file, gates the skill with it and applies it as " + name + "'s next version. Write ") + "nothing else."
+    return "No sampling client or endpoint drafted the tune of " + name + ", so you draft it.\n\n" + ("1. Write ONE file, " + p + ", with your own file tools, following these instructions:\n\n") + (_js_str(_js_get(handoff, "instructions")) + "\n") + "".join(("2. Then run ", COMMAND, " approve ", name, " again. bantamkit takes only the description from ")) + ("the file, gates the skill with it and applies it as " + name + "'s next version. Write ") + "nothing else."
 
 
 def tune_handoff_text(name, handoff, p):
     if type(name) is str and type(p) is str:
         return _tune_handoff_text__typed(name, handoff, p)
-    return "No sampling client or endpoint drafted the tune of " + _js_str(name) + ", so you draft it.\n\n" + ("1. Write ONE file, " + _js_str(p) + ", with your own file tools, following these instructions:\n\n") + (_js_str(_js_get(handoff, "instructions")) + "\n") + ("2. Then run " + COMMAND + " approve " + _js_str(name) + " again. bantamkit takes only the description from ") + ("the file, gates the skill with it and applies it as " + _js_str(name) + "'s next version. Write ") + "nothing else."
+    return "No sampling client or endpoint drafted the tune of " + _js_str(name) + ", so you draft it.\n\n" + ("1. Write ONE file, " + _js_str(p) + ", with your own file tools, following these instructions:\n\n") + (_js_str(_js_get(handoff, "instructions")) + "\n") + "".join(("2. Then run ", COMMAND, " approve ", _js_str(name), " again. bantamkit takes only the description from ")) + ("the file, gates the skill with it and applies it as " + _js_str(name) + "'s next version. Write ") + "nothing else."
 
 
 def apply_failed(s):
@@ -534,7 +534,7 @@ def _split_handoff_text__typed(name, todo, home):
         handoff = _js_get((todo[i] if type(i) is int and i < len(todo) else _js_list_at(todo, i)), 1)
         out.extend((_js_str(i + 1) + ". Write ONE file, " + _js_str(handoff_path(home, cid)) + ", with your own file tools, following " + "these instructions:", "", _js_get(handoff, "instructions"), "", "The evidence bundle of cluster " + _js_str(cid) + ":", "", "```json\n" + _js_str(bundle_json(_js_get(handoff, "bundle"))) + "\n```", "",))
         i = i + 1
-    out.append(_js_str(len(todo) + 1) + ". Then run " + COMMAND + " approve " + name + " again. bantamkit gates each file, " + ("installs both skills and removes " + name + " (undo: " + COMMAND + " undo " + name + "). Write nothing ") + "else.")
+    out.append("".join((_js_str(len(todo) + 1), ". Then run ", COMMAND, " approve ", name, " again. bantamkit gates each file, ")) + "".join(("installs both skills and removes ", name, " (undo: ", COMMAND, " undo ", name, "). Write nothing ")) + "else.")
     return _js_list_join(out, "\n")
 
 
@@ -548,7 +548,7 @@ def split_handoff_text(name, todo, home):
         handoff = _js_get((todo[i] if type(todo) is list and type(i) is int and 0 <= i < len(todo) else _js_get(todo, i)), 1)
         out.extend((_js_str(_js_num(i + 1)) + ". Write ONE file, " + _js_str(handoff_path(home, cid)) + ", with your own file tools, following " + "these instructions:", "", _js_get(handoff, "instructions"), "", "The evidence bundle of cluster " + _js_str(cid) + ":", "", "```json\n" + _js_str(bundle_json(_js_get(handoff, "bundle"))) + "\n```", "",))
         i = _js_num(i + 1)
-    out.append(_js_str(_js_add(_js_len(todo), 1)) + ". Then run " + COMMAND + " approve " + _js_str(name) + " again. bantamkit gates each file, " + ("installs both skills and removes " + _js_str(name) + " (undo: " + COMMAND + " undo " + _js_str(name) + "). Write nothing ") + "else.")
+    out.append("".join((_js_str(_js_add(_js_len(todo), 1)), ". Then run ", COMMAND, " approve ", _js_str(name), " again. bantamkit gates each file, ")) + "".join(("installs both skills and removes ", _js_str(name), " (undo: ", COMMAND, " undo ", _js_str(name), "). Write nothing ")) + "else.")
     return _js_list_join(out, "\n")
 
 
@@ -764,13 +764,13 @@ def _approve_item__typed(name, p, home, now):
                 _js_put(_js_get(fresh, "removed"), name, gone)
             return _JS_UNDEFINED
         update_state(home, _js_fn32)
-        return "removed skill " + name + ".\nundo: " + COMMAND + " undo " + name
+        return "".join(("removed skill ", name, ".\nundo: ", COMMAND, " undo ", name))
     if _js_get(p, "kind") == "merge":
         other = _js_get(p, _WITH) if str_(_js_get(p, _WITH)) else "?"
-        return "merging " + name + " with " + _js_str(other) + " is not done for you: merge them by hand, then " + COMMAND + " reject " + name
+        return "".join(("merging ", name, " with ", _js_str(other), " is not done for you: merge them by hand, then ", COMMAND, " reject ", name))
     text = _js_get(p, "text")
     if not str_(text):
-        return "the proposed " + _js_str(_js_get(p, "kind")) + " change to " + name + " carries no text to apply"
+        return "".join(("the proposed ", _js_str(_js_get(p, "kind")), " change to ", name, " carries no text to apply"))
     base = _js_get(p, "base") if str_(_js_get(p, "base")) else None
     said = _JS_UNDEFINED
     _js_caught33 = None
@@ -823,13 +823,13 @@ def approve_item(name, p, home, now):
                 _js_put(_js_get(fresh, "removed"), name, gone)
             return _JS_UNDEFINED
         update_state(home, _js_fn36)
-        return "removed skill " + _js_str(name) + ".\nundo: " + COMMAND + " undo " + _js_str(name)
+        return "".join(("removed skill ", _js_str(name), ".\nundo: ", COMMAND, " undo ", _js_str(name)))
     if _js_get(p, "kind") == "merge":
         other = _js_get(p, _WITH) if str_(_js_get(p, _WITH)) else "?"
-        return "merging " + _js_str(name) + " with " + _js_str(other) + " is not done for you: merge them by hand, then " + COMMAND + " reject " + _js_str(name)
+        return "".join(("merging ", _js_str(name), " with ", _js_str(other), " is not done for you: merge them by hand, then ", COMMAND, " reject ", _js_str(name)))
     text = _js_get(p, "text")
     if not str_(text):
-        return "the proposed " + _js_str(_js_get(p, "kind")) + " change to " + _js_str(name) + " carries no text to apply"
+        return "".join(("the proposed ", _js_str(_js_get(p, "kind")), " change to ", _js_str(name), " carries no text to apply"))
     base = _js_get(p, "base") if str_(_js_get(p, "base")) else None
     said = _JS_UNDEFINED
     _js_caught37 = None
@@ -887,13 +887,13 @@ def _clip(text, room):
 def _event_item__typed(event):
     _jsu_event = _js_code_units(event)
     def _js_fn38(n=_JS_UNDEFINED, *_js_extra):
-        return "installed " + _js_str(n) + " on probation (undo: " + COMMAND + " undo " + _js_str(n) + ")"
+        return "".join(("installed ", _js_str(n), " on probation (undo: ", COMMAND, " undo ", _js_str(n), ")"))
     def _js_fn39(n=_JS_UNDEFINED, *_js_extra):
-        return "removed unused " + _js_str(n) + " (undo: " + COMMAND + " undo " + _js_str(n) + ")"
+        return "".join(("removed unused ", _js_str(n), " (undo: ", COMMAND, " undo ", _js_str(n), ")"))
     def _js_fn40(n=_JS_UNDEFINED, *_js_extra):
         return _js_str(n) + " unused but edited: removal waits on you"
     def _js_fn41(n=_JS_UNDEFINED, *_js_extra):
-        return "promoted " + _js_str(n) + " (undo: " + COMMAND + " demote " + _js_str(n) + ")"
+        return "".join(("promoted ", _js_str(n), " (undo: ", COMMAND, " demote ", _js_str(n), ")"))
     def _js_fn42(n=_JS_UNDEFINED, *_js_extra):
         return "improved " + _js_str(n)
     def _js_fn43(n=_JS_UNDEFINED, *_js_extra):
@@ -903,7 +903,7 @@ def _event_item__typed(event):
     def _js_fn45(n=_JS_UNDEFINED, *_js_extra):
         return "splitting " + _js_str(n) + " waits on you"
     def _js_fn46(n=_JS_UNDEFINED, *_js_extra):
-        return _js_str(n) + " waits on a drafter (" + COMMAND + " approve " + _js_str(n) + ")"
+        return "".join((_js_str(n), " waits on a drafter (", COMMAND, " approve ", _js_str(n), ")"))
     forms = [["installed skill ", _js_fn38], ["removed unused skill ", _js_fn39], ["proposed removing edited skill ", _js_fn40], ["promoted skill ", _js_fn41], ["improved skill ", _js_fn42], ["proposed a change to ", _js_fn43], ["proposed merging ", _js_fn44], ["proposed splitting ", _js_fn45], ["waiting on a drafter to tune ", _js_fn46]]
     for _js_r7 in forms:
         prefix, fmt = _js_r7 if type(_js_r7) is list and len(_js_r7) == 2 else _js_row(_js_r7, 2, (0, 1))
@@ -916,13 +916,13 @@ def event_item(event):
     if type(event) is str:
         return _event_item__typed(event)
     def _js_fn47(n=_JS_UNDEFINED, *_js_extra):
-        return "installed " + _js_str(n) + " on probation (undo: " + COMMAND + " undo " + _js_str(n) + ")"
+        return "".join(("installed ", _js_str(n), " on probation (undo: ", COMMAND, " undo ", _js_str(n), ")"))
     def _js_fn48(n=_JS_UNDEFINED, *_js_extra):
-        return "removed unused " + _js_str(n) + " (undo: " + COMMAND + " undo " + _js_str(n) + ")"
+        return "".join(("removed unused ", _js_str(n), " (undo: ", COMMAND, " undo ", _js_str(n), ")"))
     def _js_fn49(n=_JS_UNDEFINED, *_js_extra):
         return _js_str(n) + " unused but edited: removal waits on you"
     def _js_fn50(n=_JS_UNDEFINED, *_js_extra):
-        return "promoted " + _js_str(n) + " (undo: " + COMMAND + " demote " + _js_str(n) + ")"
+        return "".join(("promoted ", _js_str(n), " (undo: ", COMMAND, " demote ", _js_str(n), ")"))
     def _js_fn51(n=_JS_UNDEFINED, *_js_extra):
         return "improved " + _js_str(n)
     def _js_fn52(n=_JS_UNDEFINED, *_js_extra):
@@ -932,7 +932,7 @@ def event_item(event):
     def _js_fn54(n=_JS_UNDEFINED, *_js_extra):
         return "splitting " + _js_str(n) + " waits on you"
     def _js_fn55(n=_JS_UNDEFINED, *_js_extra):
-        return _js_str(n) + " waits on a drafter (" + COMMAND + " approve " + _js_str(n) + ")"
+        return "".join((_js_str(n), " waits on a drafter (", COMMAND, " approve ", _js_str(n), ")"))
     forms = [["installed skill ", _js_fn47], ["removed unused skill ", _js_fn48], ["proposed removing edited skill ", _js_fn49], ["promoted skill ", _js_fn50], ["improved skill ", _js_fn51], ["proposed a change to ", _js_fn52], ["proposed merging ", _js_fn53], ["proposed splitting ", _js_fn54], ["waiting on a drafter to tune ", _js_fn55]]
     for _js_r8 in forms:
         prefix, fmt = _js_r8 if type(_js_r8) is list and len(_js_r8) == 2 else _js_row(_js_r8, 2, (0, 1))

@@ -409,7 +409,7 @@ def _frozen__typed(log, doc):
             now = text(field(declared, key))
             was = (_js_h9._entries.get(key, _JS_UNDEFINED) if type(_js_h9 := _js_get(line, "v")) is _JsMap and (type(key) is str or type(key) is int and -9007199254740992 <= key <= 9007199254740992) else _js_m_get(_js_h9, key))
             if was is _JS_UNDEFINED or _js_get(was, "t") != "str" or (_js_h10 != now if type(_js_h10 := _js_get(was, "v")) is type(now) is str or type(_js_h10) is type(now) is int and -9007199254740992 <= _js_h10 <= 9007199254740992 and -9007199254740992 <= now <= 9007199254740992 else not _js_strict_eq(_js_h10, now)):
-                return [line, "job.experiment." + _js_str(key) + " is frozen at " + _js_str(_ledger_text(was)) + "; the checkpoint says " + _js_str(now)]
+                return [line, "".join(("job.experiment.", _js_str(key), " is frozen at ", _js_str(_ledger_text(was)), "; the checkpoint says ", _js_str(now)))]
         return [line, None]
     return [None, None]
 
@@ -430,7 +430,7 @@ def _frozen(log, doc):
             now = text(field(declared, key))
             was = (_js_h12._entries.get(key, _JS_UNDEFINED) if type(_js_h12 := _js_get(line, "v")) is _JsMap and (type(key) is str or type(key) is int and -9007199254740992 <= key <= 9007199254740992) else _js_m_get(_js_h12, key))
             if was is _JS_UNDEFINED or _js_get(was, "t") != "str" or (_js_h13 != now if type(_js_h13 := _js_get(was, "v")) is type(now) is str or type(_js_h13) is type(now) is int and -9007199254740992 <= _js_h13 <= 9007199254740992 and -9007199254740992 <= now <= 9007199254740992 else not _js_strict_eq(_js_h13, now)):
-                return [line, "job.experiment." + _js_str(key) + " is frozen at " + _js_str(_ledger_text(was)) + "; the checkpoint says " + _js_str(now)]
+                return [line, "".join(("job.experiment.", _js_str(key), " is frozen at ", _js_str(_ledger_text(was)), "; the checkpoint says ", _js_str(now)))]
         return [line, None]
     return [None, None]
 
@@ -481,7 +481,7 @@ def _candidate_gate(log, doc, unit):
     holders = [text(field(u, "id")) for u in [u for u in [u for u in _js_array("map", _js_get(sub_list(sub_dict(doc, "plan"), "units"), "v"))] if not _js_strict_eq(text(field(u, "id")), id_) and _js_m_has(_js_get(u, "v"), "candidate") and _briefed(log, text(field(u, "id")))]]
     cap = field(declared, "concurrency_cap")
     if len(holders) >= _js_number(_js_get(cap, "v")):
-        return "experiment allows " + _js_str(py_format(cap)) + " candidates in flight; " + _js_list_join(holders, ", ") + " hold them"
+        return "".join(("experiment allows ", _js_str(py_format(cap)), " candidates in flight; ", _js_list_join(holders, ", "), " hold them"))
     limit = _js_m_get(_js_get(declared, "v"), "candidate_budget")
     used = experiment_spent([_exact_line(line) for line in _ledger__typed(log)], id_)
     for dim in CANDIDATE_DIMENSIONS:
@@ -490,9 +490,9 @@ def _candidate_gate(log, doc, unit):
             continue
         used_ = _js_get(used, dim)
         if used_ is None:
-            return "candidate " + _js_str(id_) + " budget " + _js_str(dim) + " spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+            return "".join(("candidate ", _js_str(id_), " budget ", _js_str(dim), " spent is not a finite number on the ledger; correct the ledger line or drop the candidate"))
         if _js_ge(used_, _js_get(cap_, "v")):
-            return "candidate " + _js_str(id_) + " budget " + _js_str(dim) + " spent: " + _js_str(_js_get(used, dim)) + " of " + _js_str(py_format(cap_)) + "; drop it or raise job.experiment.candidate_budget"
+            return "".join(("candidate ", _js_str(id_), " budget ", _js_str(dim), " spent: ", _js_str(_js_get(used, dim)), " of ", _js_str(py_format(cap_)), "; drop it or raise job.experiment.candidate_budget"))
     return None
 
 
@@ -597,7 +597,7 @@ def _contention(log, doc, unit):
     for file in mine:
         for other in holders:
             if _js_m_includes(_touches_of(other), file):
-                return "unit " + _js_str(id_) + " touches " + _js_str(file) + ", which " + _js_str(text(field(other, "id"))) + " holds until its clock-out"
+                return "".join(("unit ", _js_str(id_), " touches ", _js_str(file), ", which ", _js_str(text(field(other, "id"))), " holds until its clock-out"))
     return None
 
 
@@ -758,10 +758,10 @@ def _irreversible_gate(doc, unit):
     id_ = text(field(unit, "id"))
     shown_verb = py_format(verb)
     if not _js_truthy(pysem_truthy(_js_m_get(_js_get(unit, "v"), "prove"))):
-        return error_result("unit " + _js_str(id_) + " is irreversible (" + _js_str(shown_verb) + ") and names no prove command")
+        return error_result("".join(("unit ", _js_str(id_), " is irreversible (", _js_str(shown_verb), ") and names no prove command")))
     authorized = _js_m_get(_js_get(sub_dict(doc, "job"), "v"), "authorized")
     if authorized is not _JS_UNDEFINED and not any(_js_strict_eq(_js_get(v, "t"), _js_get(verb, "t")) and _js_strict_eq(_js_get(v, "v"), _js_get(verb, "v")) for v in _js_array("some", _js_get(authorized, "v"))):
-        return dict_([["result", str_("escalate")], ["reason", str_("unit " + _js_str(id_) + " is irreversible (" + _js_str(shown_verb) + "); job.authorized does not grant " + _js_str(shown_verb))]])
+        return dict_([["result", str_("escalate")], ["reason", str_("".join(("unit ", _js_str(id_), " is irreversible (", _js_str(shown_verb), "); job.authorized does not grant ", _js_str(shown_verb))))]])
     return None
 
 
@@ -894,7 +894,7 @@ def _follow_ups_refusal__typed(path, doc, unit, items):
     for item in items:
         brief = (item._entries.get("brief_path", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "brief_path"))
         if brief is _JS_UNDEFINED or _js_get(brief, "t") != "str" or not _js_truthy(_follow_up_brief_is_file(root, _js_get(brief, "v"))):
-            return "follow-up " + _js_str(shown((item._entries.get("id", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "id")))) + " names brief " + _js_str(shown(brief)) + ", which is not a file"
+            return "".join(("follow-up ", _js_str(shown((item._entries.get("id", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "id")))), " names brief ", _js_str(shown(brief)), ", which is not a file"))
     return follow_ups_graph_refusal(doc, unit, items)
 
 
@@ -908,7 +908,7 @@ def _follow_ups_refusal(path, doc, unit, items):
     for item in items:
         brief = (item._entries.get("brief_path", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "brief_path"))
         if brief is _JS_UNDEFINED or _js_get(brief, "t") != "str" or not _js_truthy(_follow_up_brief_is_file(root, _js_get(brief, "v"))):
-            return "follow-up " + _js_str(shown((item._entries.get("id", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "id")))) + " names brief " + _js_str(shown(brief)) + ", which is not a file"
+            return "".join(("follow-up ", _js_str(shown((item._entries.get("id", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "id")))), " names brief ", _js_str(shown(brief)), ", which is not a file"))
     return follow_ups_graph_refusal(doc, unit, items)
 
 
@@ -1145,7 +1145,7 @@ def _clock_out_locked__typed(path, real, unit_id, status, handoff_patch, history
         if not _js_instanceof(_js_caught29, PyOSError):
             raise _js_caught29
         return error_result("accounting log unwritable, checkpoint untouched: " + _js_str(py_os_error_text(_js_caught29)))
-    tmp = real + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".tmp"
+    tmp = "".join((real, ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".tmp"))
     _js_caught30 = None
     try:
         py_write_text_exclusive(tmp, _js_str(dump_json(doc, {"indent": 2})) + "\n")
@@ -1287,7 +1287,7 @@ def _clock_out_locked(path, real, unit_id, status, handoff_patch, history_entry,
         if not _js_instanceof(_js_caught33, PyOSError):
             raise _js_caught33
         return error_result("accounting log unwritable, checkpoint untouched: " + _js_str(py_os_error_text(_js_caught33)))
-    tmp = _js_str(real) + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".tmp"
+    tmp = "".join((_js_str(real), ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".tmp"))
     _js_caught34 = None
     try:
         py_write_text_exclusive(tmp, _js_str(dump_json(doc, {"indent": 2})) + "\n")
@@ -1395,7 +1395,7 @@ def draft(args):
 
 def _landed__typed(dest, data):
     py_mkdir_parents(py_parent(dest))
-    tmp = dest + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".tmp"
+    tmp = "".join((dest, ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".tmp"))
     _js_caught43 = None
     try:
         py_write_bytes_exclusive(tmp, data)
@@ -1418,7 +1418,7 @@ def _landed(dest, data):
     if type(dest) is str and type(data) is str:
         return _landed__typed(dest, data)
     py_mkdir_parents(py_parent(dest))
-    tmp = _js_str(dest) + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".tmp"
+    tmp = "".join((_js_str(dest), ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".tmp"))
     _js_caught45 = None
     try:
         py_write_bytes_exclusive(tmp, data)

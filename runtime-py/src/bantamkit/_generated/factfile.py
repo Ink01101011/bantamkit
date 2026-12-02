@@ -1159,4 +1159,4 @@ def today_local(now=_JS_UNDEFINED):
         if w is _JS_UNDEFINED:
             w = 2
         return _js_m_padStart(_js_str(n), w, "0")
-    return _js_str(pad(_js_invoke(now, "getFullYear"), 4)) + "-" + _js_str(pad(_js_add(_js_invoke(now, "getMonth"), 1))) + "-" + _js_str(pad(_js_invoke(now, "getDate")))
+    return "".join((_js_str(pad(_js_invoke(now, "getFullYear"), 4)), "-", _js_str(pad(_js_add(_js_invoke(now, "getMonth"), 1))), "-", _js_str(pad(_js_invoke(now, "getDate")))))

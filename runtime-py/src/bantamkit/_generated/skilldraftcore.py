@@ -246,7 +246,7 @@ def _citations__typed(body, ids):
             return _JS_UNDEFINED
         for c in cited:
             if not (c in ids._entries if type(ids) is _JsMap and (type(c) is str or type(c) is int and -9007199254740992 <= c <= 9007199254740992) else c in ids._items if type(ids) is _JsSet and (type(c) is str or type(c) is int and -9007199254740992 <= c <= 9007199254740992) else _js_m_has(ids, c)):
-                out.append("step " + _js_str(n) + " cites " + _js_str(c) + ", which is not in the evidence")
+                out.append("".join(("step ", _js_str(n), " cites ", _js_str(c), ", which is not in the evidence")))
         return _JS_UNDEFINED
     _js_m_forEach(_steps__typed(body), _js_fn2)
     return out
@@ -268,7 +268,7 @@ def _citations(body, ids):
             return _JS_UNDEFINED
         for c in cited:
             if not (c in ids._entries if type(ids) is _JsMap and (type(c) is str or type(c) is int and -9007199254740992 <= c <= 9007199254740992) else c in ids._items if type(ids) is _JsSet and (type(c) is str or type(c) is int and -9007199254740992 <= c <= 9007199254740992) else _js_m_has(ids, c)):
-                out.append("step " + _js_str(n) + " cites " + _js_str(c) + ", which is not in the evidence")
+                out.append("".join(("step ", _js_str(n), " cites ", _js_str(c), ", which is not in the evidence")))
         return _JS_UNDEFINED
     _js_m_forEach(_steps(body), _js_fn3)
     return out
@@ -585,7 +585,7 @@ def _improve_prompt__typed(kinds, skill_text, b, counts):
     parts.append(IMPROVE_TAIL)
     def c(k, *_js_extra):
         return _js_coalesce_value(_js_get(counts, k), 0)
-    user = _js_list_join(parts, "\n\n") + ("\n\nThe counts: " + _js_str(c("injects")) + " injections, " + _js_str(c("false_fires")) + " of them in a session ") + ("that never used it; " + _js_str(c("misses")) + " pieces of its work done without it.\n\n") + ("The skill now:\n\n```markdown\n" + well_formed(skill_text) + "```\n\n") + ("The evidence bundle:\n\n```json\n" + _js_str(bundle_json(b)) + "\n```\n")
+    user = _js_list_join(parts, "\n\n") + "".join(("\n\nThe counts: ", _js_str(c("injects")), " injections, ", _js_str(c("false_fires")), " of them in a session ")) + ("that never used it; " + _js_str(c("misses")) + " pieces of its work done without it.\n\n") + ("The skill now:\n\n```markdown\n" + well_formed(skill_text) + "```\n\n") + ("The evidence bundle:\n\n```json\n" + _js_str(bundle_json(b)) + "\n```\n")
     return [IMPROVE_SYSTEM, user]
 
 
@@ -598,7 +598,7 @@ def improve_prompt(kinds, skill_text, b, counts):
     parts.append(IMPROVE_TAIL)
     def c(k, *_js_extra):
         return _js_coalesce_value(_js_get(counts, k), 0)
-    user = _js_list_join(parts, "\n\n") + ("\n\nThe counts: " + _js_str(c("injects")) + " injections, " + _js_str(c("false_fires")) + " of them in a session ") + ("that never used it; " + _js_str(c("misses")) + " pieces of its work done without it.\n\n") + ("The skill now:\n\n```markdown\n" + well_formed(skill_text) + "```\n\n") + ("The evidence bundle:\n\n```json\n" + _js_str(bundle_json(b)) + "\n```\n")
+    user = _js_list_join(parts, "\n\n") + "".join(("\n\nThe counts: ", _js_str(c("injects")), " injections, ", _js_str(c("false_fires")), " of them in a session ")) + ("that never used it; " + _js_str(c("misses")) + " pieces of its work done without it.\n\n") + ("The skill now:\n\n```markdown\n" + well_formed(skill_text) + "```\n\n") + ("The evidence bundle:\n\n```json\n" + _js_str(bundle_json(b)) + "\n```\n")
     return [IMPROVE_SYSTEM, user]
 
 

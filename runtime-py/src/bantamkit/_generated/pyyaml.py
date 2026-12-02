@@ -627,7 +627,7 @@ def _emit_node__typed(e, value, mapping_context, path, seen):
                 if not isinstance(key, str):
                     raise YamlEmitError("cannot emit " + _js_typeof(key) + " key under " + path)
                 if _is_array_index_key(key):
-                    raise YamlEmitError("cannot emit key " + key + " under " + path + ": an array-index key is listed first by Object.entries, so the mapping no longer holds its own order")
+                    raise YamlEmitError("".join(("cannot emit key ", key, " under ", path, ": an array-index key is listed first by Object.entries, so the mapping no longer holds its own order")))
                 _emit_mapping_entry__typed(e, key, item, path + "." + key, seen)
             _js_invoke(e, "popIndent")
     else:
@@ -677,7 +677,7 @@ def _emit_node(e, value, mapping_context, path, seen):
                 if not isinstance(key, str):
                     raise YamlEmitError("cannot emit " + _js_typeof(key) + " key under " + _js_str(path))
                 if _is_array_index_key(key):
-                    raise YamlEmitError("cannot emit key " + key + " under " + _js_str(path) + ": an array-index key is listed first by Object.entries, so the mapping no longer holds its own order")
+                    raise YamlEmitError("".join(("cannot emit key ", key, " under ", _js_str(path), ": an array-index key is listed first by Object.entries, so the mapping no longer holds its own order")))
                 _emit_mapping_entry(e, key, item, _js_str(path) + "." + key, seen)
             _js_invoke(e, "popIndent")
     else:
@@ -834,7 +834,7 @@ def _construct_timestamp__typed(raw):
     max_day = 29 if month == 2 and _LEAP(year) else _js_list_at(_MONTH_DAYS, _js_num(month - 1))
     if day < 1 or _js_gt(day, max_day):
         raise YamlConstructError("day is out of range for month")
-    date = _pad(year, 4) + "-" + _pad(month, 2) + "-" + _pad(day, 2)
+    date = "".join((_pad(year, 4), "-", _pad(month, 2), "-", _pad(day, 2)))
     if h is _JS_UNDEFINED:
         return PyScalar(TIMESTAMP_TAG, "datetime.date", date, date, True, {"kind": "date", "iso": date})
     hour = _js_number(h)
@@ -862,7 +862,7 @@ def _construct_timestamp__typed(raw):
     elif tz is not _JS_UNDEFINED:
         offset = "+00:00"
         aware = True
-    text = _js_cat(date + " " + _pad(hour, 2) + ":" + _pad(minute, 2) + ":" + _pad(second, 2), _js_cat(("." + _pad(micro, 6) if micro != 0 and micro == micro else ""), offset))
+    text = _js_cat("".join((date, " ", _pad(hour, 2), ":", _pad(minute, 2), ":", _pad(second, 2))), _js_cat(("." + _pad(micro, 6) if micro != 0 and micro == micro else ""), offset))
     sec = _js_num(_js_num(_js_num(_js_num(_js_mul(_days_from_civil(year, month, day), 86400) + _js_mul(hour, 3600)) + _js_mul(minute, 60)) + second) - offset_seconds)
     return PyScalar(TIMESTAMP_TAG, "datetime.datetime", text, text, True, {"kind": "datetime", "aware": aware, "sec": sec, "us": micro})
 
@@ -884,7 +884,7 @@ def _construct_timestamp(raw):
     max_day = 29 if month == 2 and _LEAP(year) else _js_list_at(_MONTH_DAYS, _js_num(month - 1))
     if day < 1 or _js_gt(day, max_day):
         raise YamlConstructError("day is out of range for month")
-    date = _pad(year, 4) + "-" + _pad(month, 2) + "-" + _pad(day, 2)
+    date = "".join((_pad(year, 4), "-", _pad(month, 2), "-", _pad(day, 2)))
     if h is _JS_UNDEFINED:
         return PyScalar(TIMESTAMP_TAG, "datetime.date", date, date, True, {"kind": "date", "iso": date})
     hour = _js_number(h)
@@ -912,7 +912,7 @@ def _construct_timestamp(raw):
     elif tz is not _JS_UNDEFINED:
         offset = "+00:00"
         aware = True
-    text = _js_cat(date + " " + _pad(hour, 2) + ":" + _pad(minute, 2) + ":" + _pad(second, 2), _js_cat(("." + _pad(micro, 6) if micro != 0 and micro == micro else ""), offset))
+    text = _js_cat("".join((date, " ", _pad(hour, 2), ":", _pad(minute, 2), ":", _pad(second, 2))), _js_cat(("." + _pad(micro, 6) if micro != 0 and micro == micro else ""), offset))
     sec = _js_num(_js_num(_js_num(_js_num(_js_mul(_days_from_civil(year, month, day), 86400) + _js_mul(hour, 3600)) + _js_mul(minute, 60)) + second) - offset_seconds)
     return PyScalar(TIMESTAMP_TAG, "datetime.datetime", text, text, True, {"kind": "datetime", "aware": aware, "sec": sec, "us": micro})
 

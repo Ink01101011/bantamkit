@@ -226,7 +226,7 @@ def _iso_from_ordinal__typed(ordinal):
         month = _js_num(month + 1)
     def pad(n, w, *_js_extra):
         return _js_m_padStart(_js_str(n), w, "0")
-    return _js_str(pad(year, 4)) + "-" + _js_str(pad(month, 2)) + "-" + _js_str(pad(remaining, 2))
+    return "".join((_js_str(pad(year, 4)), "-", _js_str(pad(month, 2)), "-", _js_str(pad(remaining, 2))))
 
 
 def _iso_from_ordinal(ordinal):
@@ -253,7 +253,7 @@ def _iso_from_ordinal(ordinal):
         month = _js_num(month + 1)
     def pad(n, w, *_js_extra):
         return _js_m_padStart(_js_str(n), w, "0")
-    return _js_str(pad(year, 4)) + "-" + _js_str(pad(month, 2)) + "-" + _js_str(pad(remaining, 2))
+    return "".join((_js_str(pad(year, 4)), "-", _js_str(pad(month, 2)), "-", _js_str(pad(remaining, 2))))
 
 
 def _ordinal_from_iso__typed(text):
@@ -552,7 +552,7 @@ def _merge_bodies__typed(base_body, other_body, base_layer, other_layer, base_da
     if len(superseded) > 0:
         lines = [SUPERSEDED_HEADING, ""]
         for record in superseded:
-            lines.append("- from " + _js_str(_js_get(record, "lostLayer")) + " (" + _js_str(_js_get(record, "lostDate")) + "): " + _js_str(_js_get(record, "lost")))
+            lines.append("".join(("- from ", _js_str(_js_get(record, "lostLayer")), " (", _js_str(_js_get(record, "lostDate")), "): ", _js_str(_js_get(record, "lost")))))
         out.append(_js_list_join(lines, "\n"))
     return [_js_list_join(out, "\n\n"), added, superseded]
 
@@ -617,7 +617,7 @@ def merge_bodies(base_body, other_body, base_layer, other_layer, base_date, othe
     if len(superseded) > 0:
         lines = [SUPERSEDED_HEADING, ""]
         for record in superseded:
-            lines.append("- from " + _js_str(_js_get(record, "lostLayer")) + " (" + _js_str(_js_get(record, "lostDate")) + "): " + _js_str(_js_get(record, "lost")))
+            lines.append("".join(("- from ", _js_str(_js_get(record, "lostLayer")), " (", _js_str(_js_get(record, "lostDate")), "): ", _js_str(_js_get(record, "lost")))))
         out.append(_js_list_join(lines, "\n"))
     return [_js_list_join(out, "\n\n"), added, superseded]
 

@@ -117,7 +117,7 @@ def _on(flag):
 
 
 def tier_line(found):
-    return "storage: core " + _on(_js_get(found, "core")) + "; hooks " + _on(_js_get(found, "hook")) + "; host data " + _on(_js_get(found, "host_data"))
+    return "".join(("storage: core ", _on(_js_get(found, "core")), "; hooks ", _on(_js_get(found, "hook")), "; host data ", _on(_js_get(found, "host_data"))))
 
 
 def _kind_of(p):
@@ -173,7 +173,7 @@ def index_lines(memory):
                 files.append(_js_invoke(idx, "shardPath", family, i))
                 i = _js_num(i + 1)
         held = _js_m_reduce(files, lambda sum, p, *_: _js_add(sum, _size_of(p)), 0)
-        out.append("index facts " + _js_str(kind) + ": " + _plural(docs, "doc") + ", " + _js_str(held) + " bytes, " + ("persisted" if _js_truthy(_js_get(idx, "persisted")) else "in-memory"))
+        out.append("".join(("index facts ", _js_str(kind), ": ", _plural(docs, "doc"), ", ", _js_str(held), " bytes, ", ("persisted" if _js_truthy(_js_get(idx, "persisted")) else "in-memory"))))
     return out
 
 
@@ -222,7 +222,7 @@ def _log_lines__typed(home, detail=_JS_UNDEFINED):
         _js_invoke(seg, "read")
         family = _js_m_get(families, _js_list_at(_js_m_split(name, "/"), 0))
         if _js_truthy(_js_or(detail, lambda: family is _JS_UNDEFINED)):
-            out.append("logs: " + _js_str(name) + " " + _js_str(held) + " (" + _js_str(_js_len(segments)) + " rotated, " + _js_str(_js_get(seg, "skipped")) + " skipped)")
+            out.append("".join(("logs: ", _js_str(name), " ", _js_str(held), " (", _js_str(_js_len(segments)), " rotated, ", _js_str(_js_get(seg, "skipped")), " skipped)")))
             continue
         _js_put(family, 0, _js_add(_js_get(family, 0), 1))
         _js_put(family, 1, _js_add(_js_get(family, 1), held))
@@ -232,7 +232,7 @@ def _log_lines__typed(home, detail=_JS_UNDEFINED):
         n = (sums[0] if type(sums) is list and 0 < len(sums) else _js_get(sums, 0))
         if _js_strict_eq(n, 0):
             continue
-        out.append("logs: " + _js_str(family) + "/* " + _plural(n, "file") + " " + _js_str((sums[1] if type(sums) is list and 1 < len(sums) else _js_get(sums, 1))) + " (" + _js_str((sums[2] if type(sums) is list and 2 < len(sums) else _js_get(sums, 2))) + " rotated, " + _js_str((sums[3] if type(sums) is list and 3 < len(sums) else _js_get(sums, 3))) + " skipped)")
+        out.append("".join(("logs: ", _js_str(family), "/* ", _plural(n, "file"), " ", _js_str((sums[1] if type(sums) is list and 1 < len(sums) else _js_get(sums, 1))), " (", _js_str((sums[2] if type(sums) is list and 2 < len(sums) else _js_get(sums, 2))), " rotated, ", _js_str((sums[3] if type(sums) is list and 3 < len(sums) else _js_get(sums, 3))), " skipped)")))
     return out if len(out) > 0 else ["logs: none"]
 
 
@@ -253,7 +253,7 @@ def log_lines(home, detail=_JS_UNDEFINED):
         _js_invoke(seg, "read")
         family = _js_m_get(families, _js_list_at(_js_m_split(name, "/"), 0))
         if _js_truthy(_js_or(detail, lambda: family is _JS_UNDEFINED)):
-            out.append("logs: " + _js_str(name) + " " + _js_str(held) + " (" + _js_str(_js_len(segments)) + " rotated, " + _js_str(_js_get(seg, "skipped")) + " skipped)")
+            out.append("".join(("logs: ", _js_str(name), " ", _js_str(held), " (", _js_str(_js_len(segments)), " rotated, ", _js_str(_js_get(seg, "skipped")), " skipped)")))
             continue
         _js_put(family, 0, _js_add(_js_get(family, 0), 1))
         _js_put(family, 1, _js_add(_js_get(family, 1), held))
@@ -263,7 +263,7 @@ def log_lines(home, detail=_JS_UNDEFINED):
         n = (sums[0] if type(sums) is list and 0 < len(sums) else _js_get(sums, 0))
         if _js_strict_eq(n, 0):
             continue
-        out.append("logs: " + _js_str(family) + "/* " + _plural(n, "file") + " " + _js_str((sums[1] if type(sums) is list and 1 < len(sums) else _js_get(sums, 1))) + " (" + _js_str((sums[2] if type(sums) is list and 2 < len(sums) else _js_get(sums, 2))) + " rotated, " + _js_str((sums[3] if type(sums) is list and 3 < len(sums) else _js_get(sums, 3))) + " skipped)")
+        out.append("".join(("logs: ", _js_str(family), "/* ", _plural(n, "file"), " ", _js_str((sums[1] if type(sums) is list and 1 < len(sums) else _js_get(sums, 1))), " (", _js_str((sums[2] if type(sums) is list and 2 < len(sums) else _js_get(sums, 2))), " rotated, ", _js_str((sums[3] if type(sums) is list and 3 < len(sums) else _js_get(sums, 3))), " skipped)")))
     return out if len(out) > 0 else ["logs: none"]
 
 
@@ -300,7 +300,7 @@ def retention_line(home):
         _js_caught13 = _js_catch(_js_error13)
     if _js_caught13 is not None:
         pass
-    return "retention: " + ("" if enabled() else "off; ") + "last ran " + _js_str(ran) + "; refused " + _js_str(refused)
+    return "".join(("retention: ", ("" if enabled() else "off; "), "last ran ", _js_str(ran), "; refused ", _js_str(refused)))
 
 
 _retention_line__typed = retention_line

@@ -115,7 +115,7 @@ _write_all__typed = _write_all
 
 
 def _write_over__typed(target, data):
-    tmp = target + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".tmp"
+    tmp = "".join((target, ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".tmp"))
     fd = open_sync(tmp, "wx")
     _js_caught2 = None
     try:
@@ -135,7 +135,7 @@ def _write_over__typed(target, data):
 def write_over(target, data):
     if type(target) is str:
         return _write_over__typed(target, data)
-    tmp = _js_str(target) + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".tmp"
+    tmp = "".join((_js_str(target), ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".tmp"))
     fd = open_sync(tmp, "wx")
     _js_caught3 = None
     try:
@@ -153,7 +153,7 @@ def write_over(target, data):
 
 
 def _mark__typed(p):
-    m = p + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".writing"
+    m = "".join((p, ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".writing"))
     _js_caught4 = None
     try:
         close_sync(open_sync(m, "wx"))
@@ -167,7 +167,7 @@ def _mark__typed(p):
 def _mark(p):
     if type(p) is str:
         return _mark__typed(p)
-    m = _js_str(p) + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".writing"
+    m = "".join((_js_str(p), ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".writing"))
     _js_caught5 = None
     try:
         close_sync(open_sync(m, "wx"))
@@ -300,7 +300,7 @@ def _rewrite_held__typed(p, build, stale_ms=_JS_UNDEFINED, poll_ms=_JS_UNDEFINED
         stale_ms = LOCK_STALE_MS
     if poll_ms is _JS_UNDEFINED:
         poll_ms = LOCK_POLL_MS
-    keep = p + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".keep"
+    keep = "".join((p, ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".keep"))
     link_sync(p, keep)
     try:
         data = read_file_sync(keep)
@@ -328,7 +328,7 @@ def rewrite_held(p, build, stale_ms=_JS_UNDEFINED, poll_ms=_JS_UNDEFINED):
         stale_ms = LOCK_STALE_MS
     if poll_ms is _JS_UNDEFINED:
         poll_ms = LOCK_POLL_MS
-    keep = _js_str(p) + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".keep"
+    keep = "".join((_js_str(p), ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".keep"))
     link_sync(p, keep)
     try:
         data = read_file_sync(keep)
@@ -413,7 +413,7 @@ class LogSegment(_JsObject):
         return _js_method_LogSegment_append(self, obj)
 
     def replace(self, target, data):
-        tmp = _js_str(self.path) + "." + _js_str(process_pid()) + "." + _js_m_toString(random_bytes(4), "hex") + ".tmp"
+        tmp = "".join((_js_str(self.path), ".", _js_str(process_pid()), ".", _js_m_toString(random_bytes(4), "hex"), ".tmp"))
         fd = open_sync(tmp, "wx")
         _js_caught18 = None
         try:

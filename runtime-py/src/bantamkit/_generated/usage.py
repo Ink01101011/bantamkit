@@ -221,7 +221,7 @@ def _seed_ts__typed(stamp, now):
     m = _js_re_exec(_STAMP_DAY, stamp)
     if m is None:
         return None
-    ts = _js_str(_js_get(m, 1)) + "-" + _js_str(_js_get(m, 2)) + "-" + _js_str(_js_get(m, 3)) + "T00:00:00Z"
+    ts = "".join((_js_str(_js_get(m, 1)), "-", _js_str(_js_get(m, 2)), "-", _js_str(_js_get(m, 3)), "T00:00:00Z"))
     if _js_number_is_nan(_parse_ts__typed(ts)):
         return None
     return ts if _js_lt(ts, now) else now
@@ -233,7 +233,7 @@ def seed_ts(stamp, now):
     m = _js_m_exec(_STAMP_DAY, stamp)
     if m is None:
         return None
-    ts = _js_str(_js_get(m, 1)) + "-" + _js_str(_js_get(m, 2)) + "-" + _js_str(_js_get(m, 3)) + "T00:00:00Z"
+    ts = "".join((_js_str(_js_get(m, 1)), "-", _js_str(_js_get(m, 2)), "-", _js_str(_js_get(m, 3)), "T00:00:00Z"))
     if _js_number_is_nan(_parse_ts__typed(ts)):
         return None
     return ts if _js_lt(ts, now) else now
@@ -318,7 +318,7 @@ _missed_writes__typed = missed_writes
 def _status_line__typed(ledger_path, lines, skipped):
     missed = _missed_writes__typed(ledger_path)
     tail = ", " + _js_str(missed) + " missed writes" if _js_gt(missed, 0) else ""
-    return "usage ledger: " + ledger_path + " (" + _js_str(lines) + " lines, " + _js_str(skipped) + " skipped" + tail + ")"
+    return "".join(("usage ledger: ", ledger_path, " (", _js_str(lines), " lines, ", _js_str(skipped), " skipped", tail, ")"))
 
 
 def status_line(ledger_path, lines, skipped):
@@ -326,7 +326,7 @@ def status_line(ledger_path, lines, skipped):
         return _status_line__typed(ledger_path, lines, skipped)
     missed = missed_writes(ledger_path)
     tail = ", " + _js_str(missed) + " missed writes" if _js_gt(missed, 0) else ""
-    return "usage ledger: " + _js_str(ledger_path) + " (" + _js_str(lines) + " lines, " + _js_str(skipped) + " skipped" + tail + ")"
+    return "".join(("usage ledger: ", _js_str(ledger_path), " (", _js_str(lines), " lines, ", _js_str(skipped), " skipped", tail, ")"))
 
 
 @_mypyc_attr(native_class=False)

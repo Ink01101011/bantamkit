@@ -145,7 +145,7 @@ def _skipped_note__typed(skipped, rest=_JS_UNDEFINED):
         return ""
     count = len(skipped)
     noun = "fact file" if count == 1 else "fact files"
-    return "\n\n" + _js_str(count) + " " + noun + " could not be read and " + ("was" if count == 1 else "were") + " skipped; " + (_js_str(rest) + ":\n") + _js_list_join(["[" + _js_str(_js_get(s, "layer")) + "] " + _js_str(_js_get(s, "reason")) for s in skipped], "\n")
+    return "".join(("\n\n", _js_str(count), " ", noun, " could not be read and ", ("was" if count == 1 else "were"), " skipped; ")) + (_js_str(rest) + ":\n") + _js_list_join(["[" + _js_str(_js_get(s, "layer")) + "] " + _js_str(_js_get(s, "reason")) for s in skipped], "\n")
 
 
 def _skipped_note(skipped, rest=_JS_UNDEFINED):
@@ -157,7 +157,7 @@ def _skipped_note(skipped, rest=_JS_UNDEFINED):
         return ""
     count = _js_len(skipped)
     noun = "fact file" if _js_strict_eq(count, 1) else "fact files"
-    return "\n\n" + _js_str(count) + " " + noun + " could not be read and " + ("was" if _js_strict_eq(count, 1) else "were") + " skipped; " + (_js_str(rest) + ":\n") + _js_list_join(["[" + _js_str(_js_get(s, "layer")) + "] " + _js_str(_js_get(s, "reason")) for s in _js_array("map", skipped)], "\n")
+    return "".join(("\n\n", _js_str(count), " ", noun, " could not be read and ", ("was" if _js_strict_eq(count, 1) else "were"), " skipped; ")) + (_js_str(rest) + ":\n") + _js_list_join(["[" + _js_str(_js_get(s, "layer")) + "] " + _js_str(_js_get(s, "reason")) for s in _js_array("map", skipped)], "\n")
 
 
 def normalize_name(name):
@@ -535,7 +535,7 @@ class Memory(_JsObject):
             reply = "nothing archived: the index is " + _js_str(_js_get(result, "indexAfter")) + " bytes against a " + (_js_str(_js_get(result, "budget")) + "-byte budget, already at or under the ") + (_js_str(_js_get(result, "target")) + "-byte compaction target.")
             status = "nothing-archived"
         else:
-            lost = _js_list_join(["- " + _js_str(_js_get(fact, "name")) + " (" + _js_str(_js_get(fact, "type")) + ") — " + _js_str(_js_get(fact, "description")) for fact in _js_array("map", archived)], "\n")
+            lost = _js_list_join(["".join(("- ", _js_str(_js_get(fact, "name")), " (", _js_str(_js_get(fact, "type")), ") — ", _js_str(_js_get(fact, "description")))) for fact in _js_array("map", archived)], "\n")
             reply = "archived " + _js_str(_js_len(archived)) + " memories; the index went from " + (_js_str(_js_get(result, "indexBefore")) + " to " + _js_str(_js_get(result, "indexAfter")) + " bytes against a ") + (_js_str(_js_get(result, "budget")) + "-byte budget, leaving " + _js_str(_js_get(result, "headroom")) + " bytes of headroom. ") + ("These moved to " + _js_str(_js_get(result, "archiveDir")) + " and are NOT deleted — they can be ") + ("restored by name:\n" + lost)
             status = "archived"
         return {"reply": reply, "status": status, "archived": _js_len(archived), "indexBefore": _js_get(result, "indexBefore"), "indexAfter": _js_get(result, "indexAfter"), "budget": _js_get(result, "budget")}
@@ -599,16 +599,16 @@ class Memory(_JsObject):
         if binding is None:
             where = "The project store " + _js_str(root) + " is empty."
         elif _js_get(binding, "state") == "designated":
-            where = "No memory store existed at or above " + _js_str(_js_get(binding, "searchedFrom")) + ", so " + _js_str(root) + " " + "was designated for this session; nothing was created there."
+            where = "".join(("No memory store existed at or above ", _js_str(_js_get(binding, "searchedFrom")), ", so ", _js_str(root), " ")) + "was designated for this session; nothing was created there."
         elif _js_get(binding, "origin") == "pin":
-            where = "The project store " + _js_str(root) + " is empty; " + _js_str(MEMORY_DIR_ENV) + " pinned it."
+            where = "".join(("The project store ", _js_str(root), " is empty; ", _js_str(MEMORY_DIR_ENV), " pinned it."))
         elif _js_truthy(self.walkAscended()):
             where = "The project store " + _js_str(root) + " is empty; it was bound by walking up from " + (_js_str(_js_get(binding, "searchedFrom")) + ", which has no store of its own.")
         else:
-            where = "The project store " + _js_str(root) + " is empty; it is " + _js_str(_js_get(binding, "searchedFrom")) + "'s own " + "store, bound without the walk leaving that directory."
+            where = "".join(("The project store ", _js_str(root), " is empty; it is ", _js_str(_js_get(binding, "searchedFrom")), "'s own ")) + "store, bound without the walk leaving that directory."
         remedy = "That is a binding, not a search result — if your facts are in another " + ("store, set " + _js_str(MEMORY_DIR_ENV) + " to its absolute path and restart")
         if _js_truthy(Memory.isProfileStore(root)):
-            return _js_str(where) + " " + remedy + ". Do NOT save here to start it: " + _js_str(root) + " is also the " + "profile layer, so a memory saved there answers for every project on " + "this machine that has no store of its own — give this project a store " + "of its own instead."
+            return "".join((_js_str(where), " ", remedy, ". Do NOT save here to start it: ", _js_str(root), " is also the ")) + "profile layer, so a memory saved there answers for every project on " + "this machine that has no store of its own — give this project a store " + "of its own instead."
         return _js_str(where) + " " + remedy + "; otherwise save a memory to start this one."
 
     def header(self, label, fact, archived=_JS_UNDEFINED):
@@ -675,25 +675,25 @@ class Memory(_JsObject):
     def dreamReply(status, result):
         lines = []
         if status == "nothing-to-consolidate":
-            lines.append("nothing to consolidate: " + _js_str(_js_get(result, "projectRoot")) + " and " + _js_str(_js_get(result, "profileRoot")) + " " + "hold no fact under the same name, and no project fact carries a relative " + "date this pass will resolve.")
+            lines.append("".join(("nothing to consolidate: ", _js_str(_js_get(result, "projectRoot")), " and ", _js_str(_js_get(result, "profileRoot")), " ")) + "hold no fact under the same name, and no project fact carries a relative " + "date this pass will resolve.")
         else:
             identical = len([merge for merge in _js_array("filter", _js_get(result, "merged")) if _js_get(merge, "kind") == "identical"])
             diverged = _js_num(_js_num(_js_len(_js_get(result, "merged"))) - identical)
             verb = "consolidated" if status == "consolidated" else "would consolidate"
-            lines.append(verb + " " + _js_str(_js_len(_js_get(result, "merged"))) + " cross-layer name collision(s) — " + _js_str(identical) + " " + ("byte-identical, " + _js_str(diverged) + " diverged and unioned — and rewrote ") + (_js_str(_js_len(_js_get(result, "rewritten"))) + " project fact(s). The survivor stays in the ") + ("project layer; the profile copy moves to " + _js_str(_js_get(result, "archiveDir")) + " and is NOT ") + "deleted: restore it by name.")
+            lines.append("".join((verb, " ", _js_str(_js_len(_js_get(result, "merged"))), " cross-layer name collision(s) — ", _js_str(identical), " ")) + ("byte-identical, " + _js_str(diverged) + " diverged and unioned — and rewrote ") + (_js_str(_js_len(_js_get(result, "rewritten"))) + " project fact(s). The survivor stays in the ") + ("project layer; the profile copy moves to " + _js_str(_js_get(result, "archiveDir")) + " and is NOT ") + "deleted: restore it by name.")
         for merge in _js_get(result, "merged"):
-            lines.append("- " + py_text(_js_get(merge, "name")) + " (" + _js_str(_js_get(merge, "kind")) + ", name+description similarity " + (_js_str(format_fixed3(_js_get(merge, "jaccard"))) + ") — body " + _js_str(_js_get(merge, "bodyBefore")) + " -> " + _js_str(_js_get(merge, "bodyAfter")) + " ") + ("bytes, " + _js_str(_js_get(merge, "blocksAdded")) + " block(s) kept from the " + _js_str(_js_get(merge, "consumedLayer")) + " ") + ("copy, survivor in " + _js_str(_js_get(merge, "survivorLayer"))))
+            lines.append("".join(("- ", py_text(_js_get(merge, "name")), " (", _js_str(_js_get(merge, "kind")), ", name+description similarity ")) + "".join((_js_str(format_fixed3(_js_get(merge, "jaccard"))), ") — body ", _js_str(_js_get(merge, "bodyBefore")), " -> ", _js_str(_js_get(merge, "bodyAfter")), " ")) + "".join(("bytes, ", _js_str(_js_get(merge, "blocksAdded")), " block(s) kept from the ", _js_str(_js_get(merge, "consumedLayer")), " ")) + ("copy, survivor in " + _js_str(_js_get(merge, "survivorLayer"))))
         for record in _js_get(result, "superseded"):
-            lines.append("- superseded '" + _js_str(_js_get(record, "subject")) + "': the " + _js_str(_js_get(record, "lostLayer")) + " copy " + ("(" + _js_str(_js_get(record, "lostDate")) + ") lost to the " + _js_str(_js_get(record, "keptLayer")) + " copy ") + ("(" + _js_str(_js_get(record, "keptDate")) + "); the older claim is kept verbatim under ") + ("'" + _js_str(SUPERSEDED_HEADING) + "'"))
+            lines.append("".join(("- superseded '", _js_str(_js_get(record, "subject")), "': the ", _js_str(_js_get(record, "lostLayer")), " copy ")) + "".join(("(", _js_str(_js_get(record, "lostDate")), ") lost to the ", _js_str(_js_get(record, "keptLayer")), " copy ")) + ("(" + _js_str(_js_get(record, "keptDate")) + "); the older claim is kept verbatim under ") + ("'" + _js_str(SUPERSEDED_HEADING) + "'"))
         for hit in _js_get(result, "absolutised"):
-            lines.append("- dated " + py_text(_js_get(hit, "name")) + " (" + _js_str(_js_get(hit, "layer")) + "): '" + _js_str(_js_get(hit, "term")) + "' -> " + _js_str(_js_get(hit, "resolved")) + ", " + ("resolved against that fact's own mtime " + _js_str(_js_get(hit, "basis")) + ", not today"))
+            lines.append("".join(("- dated ", py_text(_js_get(hit, "name")), " (", _js_str(_js_get(hit, "layer")), "): '", _js_str(_js_get(hit, "term")), "' -> ", _js_str(_js_get(hit, "resolved")), ", ")) + ("resolved against that fact's own mtime " + _js_str(_js_get(hit, "basis")) + ", not today"))
         for hit in _js_get(result, "unresolved"):
-            lines.append("- left alone in " + py_text(_js_get(hit, "name")) + " (" + _js_str(_js_get(hit, "layer")) + "): '" + _js_str(_js_get(hit, "term")) + "' — no exact day " + "follows from an mtime, so nothing was substituted")
+            lines.append("".join(("- left alone in ", py_text(_js_get(hit, "name")), " (", _js_str(_js_get(hit, "layer")), "): '", _js_str(_js_get(hit, "term")), "' — no exact day ")) + "follows from an mtime, so nothing was substituted")
         for name, reason in _js_rows(_js_get(result, "refused"), 2, (0, 1)):
             lines.append("- refused " + py_text(name) + ": " + _js_str(reason))
         for pair in _js_get(result, "similarUnmerged"):
             lines.append("- similar but NOT merged: " + py_text(_js_get(pair, "projectName")) + " (project) and " + (py_text(_js_get(pair, "profileName")) + " (profile) score " + _js_str(format_fixed3(_js_get(pair, "jaccard"))) + "; this pass merges ") + "on name equality only, so nothing was done about it")
-        lines.append("project index " + _js_str(_js_get(result, "indexBefore")) + " -> " + _js_str(_js_get(result, "indexAfter")) + " bytes against a " + (_js_str(_js_get(result, "budget")) + "-byte budget; the profile index (derived, no file on disk) ") + (_js_str(_js_get(result, "profileIndexBefore")) + " -> " + _js_str(_js_get(result, "profileIndexAfter")) + "; fact bytes ") + ("across both layers " + _js_str(_js_get(result, "factBytesBefore")) + " -> " + _js_str(_js_get(result, "factBytesAfter")) + "."))
+        lines.append("".join(("project index ", _js_str(_js_get(result, "indexBefore")), " -> ", _js_str(_js_get(result, "indexAfter")), " bytes against a ")) + (_js_str(_js_get(result, "budget")) + "-byte budget; the profile index (derived, no file on disk) ") + (_js_str(_js_get(result, "profileIndexBefore")) + " -> " + _js_str(_js_get(result, "profileIndexAfter")) + "; fact bytes ") + "".join(("across both layers ", _js_str(_js_get(result, "factBytesBefore")), " -> ", _js_str(_js_get(result, "factBytesAfter")), ".")))
         if status == "refused-budget":
             lines.append("NOTHING WAS WRITTEN: the merged index would be " + _js_str(_js_get(result, "indexAfter")) + " bytes " + ("against a " + _js_str(_js_get(result, "budget")) + "-byte budget. Call `memory_compact` to archive ") + "the stalest facts, then run this again.")
         elif _js_truthy(_js_get(result, "dryRun")):
@@ -1061,7 +1061,7 @@ def _js_method_Memory_queriesWrite(self, facts):
         if obj is None or not isinstance(name, str) or name == "" or not _js_object_has_own(obj, "queries") or layer is not None and not isinstance(layer, str):
             return _refused__typed("facts[" + _js_str(i) + "] must be an object with a name and queries")
         if layer is not None and not _js_m_includes(labels, layer):
-            return _refused__typed("facts[" + _js_str(i) + "]: no layer named '" + _js_str(layer) + "'; layers are " + _js_list_join(labels, ", "))
+            return _refused__typed("".join(("facts[", _js_str(i), "]: no layer named '", _js_str(layer), "'; layers are ", _js_list_join(labels, ", "))))
         at = None
         fact = None
         j = 0
@@ -1082,7 +1082,7 @@ def _js_method_Memory_queriesWrite(self, facts):
                 break
         if at is None or fact is None:
             where = "any layer" if layer is None else "layer '" + _js_str(layer) + "'"
-            return _refused__typed("facts[" + _js_str(i) + "]: no fact named '" + name + "' in " + where)
+            return _refused__typed("".join(("facts[", _js_str(i), "]: no fact named '", name, "' in ", where)))
         queries = _JS_UNDEFINED
         _js_caught36 = None
         try:

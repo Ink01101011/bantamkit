@@ -712,7 +712,7 @@ class HotIndex(_JsObject):
     def shardPath(self, family, i):
         if self.shardStem is None:
             self.shardStem = path_join(path_dirname(self.path), _js_m_slice(path_basename(self.path), 0, -5))
-        return _js_str(self.shardStem) + "." + _js_str(family) + "-" + _js_m_padStart(_js_str(i), 2, "0") + ".json"
+        return "".join((_js_str(self.shardStem), ".", _js_str(family), "-", _js_m_padStart(_js_str(i), 2, "0"), ".json"))
 
     def loaded(self):
         if self.data is None:
@@ -1247,7 +1247,7 @@ def _js_method_HotIndex_write(self, before):
             key = _js_str(family) + ":" + _js_str(i)
             held = (_js_h7._entries.get(key, _JS_UNDEFINED) if type(_js_h7 := self.shards) is _JsMap else _js_m_get(_js_h7, key))
             if held is _JS_UNDEFINED or (_js_h8 != fp if type(_js_h8 := (held[0] if type(held) is list and 0 < len(held) else _js_get(held, 0))) is type(fp) is str or type(_js_h8) is type(fp) is int and -9007199254740992 <= _js_h8 <= 9007199254740992 and -9007199254740992 <= fp <= 9007199254740992 else not _js_strict_eq(_js_h8, fp)):
-                raise _JsError("hotindex: shard " + _js_str(family) + "-" + _js_str(i) + " not held")
+                raise _JsError("".join(("hotindex: shard ", _js_str(family), "-", _js_str(i), " not held")))
             done = (dumped._entries.get(key, _JS_UNDEFINED) if type(dumped) is _JsMap else _js_m_get(dumped, key))
             texts.append([self.shardPath(family, i), _js_str(_js_m_slice(dump_index({"fingerprint": fp}), 0, -1)) + ",\"terms\":" + _js_str((done[1] if type(done) is list and 1 < len(done) else _js_get(done, 1))) + "}" if done is not _JS_UNDEFINED and _js_strict_eq((done[0] if type(done) is list and 0 < len(done) else _js_get(done, 0)), (held[1] if type(held) is list and 1 < len(held) else _js_get(held, 1))) else dump_index({"fingerprint": fp, "terms": (held[1] if type(held) is list and 1 < len(held) else _js_get(held, 1))})])
     all_ = {"version": _js_get(d, "version"), "kind": _js_get(d, "kind"), "source": _js_get(d, "source"), "dir_mtime_ns": _js_get(d, "dir_mtime_ns"), "full_at": _js_get(d, "full_at"), "files": _js_get(d, "files"), "docs": _js_get(d, "docs"), "skipped": _js_get(d, "skipped"), "loose": _js_get(d, "loose"), "df": _js_coalesce(_js_get(d, "dfRaw"), lambda: _js_get(d, "df")), "avgdl": _js_get(d, "avgdl"), "lens": _js_coalesce(_js_get(d, "lensRaw"), lambda: _js_get(d, "lens")), "lens_total": _js_get(d, "lensTotal"), "boost": _js_get(d, "boost"), "cols": _js_get(d, "cols"), "fingerprint": _js_get(d, "fingerprint"), "shards": _js_get(d, "shards")}
@@ -1346,9 +1346,9 @@ def _js_method_HotIndex_patch(self, data, stats, force=_JS_UNDEFINED):
             _js_m_set(docs, _js_get(doc, "name"), doc)
         elif _js_lt((order._entries.get(file, _JS_UNDEFINED) if type(order) is _JsMap and (type(file) is str or type(file) is int and -9007199254740992 <= file <= 9007199254740992) else _js_m_get(order, file)), _js_m_get(order, _js_get(held, "file"))):
             _js_m_set(docs, _js_get(doc, "name"), doc)
-            _js_m_set(skipped, _js_get(held, "file"), DUPLICATE + " '" + _js_str(_js_get(doc, "name")) + "': " + _js_str(file) + " holds it")
+            _js_m_set(skipped, _js_get(held, "file"), "".join((DUPLICATE, " '", _js_str(_js_get(doc, "name")), "': ", _js_str(file), " holds it")))
         else:
-            _js_m_set(skipped, file, DUPLICATE + " '" + _js_str(_js_get(doc, "name")) + "': " + _js_str(_js_get(held, "file")) + " holds it")
+            _js_m_set(skipped, file, "".join((DUPLICATE, " '", _js_str(_js_get(doc, "name")), "': ", _js_str(_js_get(held, "file")), " holds it")))
     _js_put(data, "files", now_files)
     _js_put(data, "loose", _js_m_sort([*loose], cmp_codepoint))
     if _js_truthy(_js_or(force, lambda: not _js_strict_eq(_derived_key(docs), derived_from))):

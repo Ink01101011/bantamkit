@@ -949,7 +949,7 @@ def _findings_of__typed(found, check, budget, usage):
         _js_m_push(findings, *_shared_phrase_findings(counted))
     if _js_m_has(wanted, KIND_OVER_BUDGET) and budget is not None and _js_gt(_js_bigint(catalogue_bytes), budget):
         over = _js_num(_js_num(_js_bigint(catalogue_bytes)) - _js_num(budget))
-        findings.append(Finding(KIND_OVER_BUDGET, [], _js_str(catalogue_bytes) + " > " + _js_str(budget) + ", over by " + _js_str(over)))
+        findings.append(Finding(KIND_OVER_BUDGET, [], "".join((_js_str(catalogue_bytes), " > ", _js_str(budget), ", over by ", _js_str(over)))))
     if _js_m_has(wanted, KIND_NEVER_INVOKED) and usage is not None:
         for skill in _js_m_sort([*counted], lambda a, b, *_: cmp_codepoint(_skill_id(a), _skill_id(b))):
             calls = _js_coalesce_value(_js_m_get(usage, _skill_id(skill)), 0)
@@ -979,7 +979,7 @@ def _findings_of(found, check, budget, usage):
         _js_m_push(findings, *_shared_phrase_findings(counted))
     if _js_m_has(wanted, KIND_OVER_BUDGET) and budget is not None and _js_gt(_js_bigint(catalogue_bytes), budget):
         over = _js_num(_js_num(_js_bigint(catalogue_bytes)) - _js_num(budget))
-        findings.append(Finding(KIND_OVER_BUDGET, [], _js_str(catalogue_bytes) + " > " + _js_str(budget) + ", over by " + _js_str(over)))
+        findings.append(Finding(KIND_OVER_BUDGET, [], "".join((_js_str(catalogue_bytes), " > ", _js_str(budget), ", over by ", _js_str(over)))))
     if _js_m_has(wanted, KIND_NEVER_INVOKED) and usage is not None:
         for skill in _js_m_sort([*counted], lambda a, b, *_: cmp_codepoint(_skill_id(a), _skill_id(b))):
             calls = _js_coalesce_value(_js_m_get(usage, _skill_id(skill)), 0)

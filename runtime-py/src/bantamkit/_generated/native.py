@@ -137,9 +137,9 @@ class NativeStore(_JsObject):
             if first is not _JS_UNDEFINED:
                 if not _js_is_nullish(skipped):
                     if type(skipped) is list:
-                        skipped.append({"file": file, "reason": _js_str(DUPLICATE) + " '" + _js_str(name) + "': " + _js_str(first) + " holds it"})
+                        skipped.append({"file": file, "reason": "".join((_js_str(DUPLICATE), " '", _js_str(name), "': ", _js_str(first), " holds it"))})
                     else:
-                        _js_m_push(skipped, {"file": file, "reason": _js_str(DUPLICATE) + " '" + _js_str(name) + "': " + _js_str(first) + " holds it"})
+                        _js_m_push(skipped, {"file": file, "reason": "".join((_js_str(DUPLICATE), " '", _js_str(name), "': ", _js_str(first), " holds it"))})
                 continue
             if type(held) is _JsMap and (type(name) is str or type(name) is int and -9007199254740992 <= name <= 9007199254740992) and held._keys is None:
                 held._entries[name] = file

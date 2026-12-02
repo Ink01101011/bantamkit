@@ -1200,6 +1200,14 @@ def _js_every_string(receiver):
     """J90-2: `xs.every((x) => typeof x === 'string')`: a list of Python `str` only is answered at
     once; any other list runs `typeof` on each element, as `_js_m_every` would."""
     items = _js_array("every", receiver)
+    if len(items) < 8:
+        # J94-9P: a short list is walked (cheaper than building the set): every item a `str` is
+        # the set test's True; any other item leaves the answer to the paths below.
+        for item in items:
+            if type(item) is not str:
+                break
+        else:
+            return True
     if set(map(type, items)) <= _JS_STR_ONLY:
         return True
     return all(_js_typeof(item) == "string" for item in items)
@@ -2030,6 +2038,10 @@ def _js_mod(left, right):
 
 def _js_neg(value):
     """Unary `-`: `-0` is a float (an int has no negative zero); a BigInt negates exactly."""
+    if type(value) is int and value and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        # J94-9P: a nonzero int in the exact range is its own ToNumeric and `_js_num`; its
+        # negation is exact (`-MAX_SAFE_INTEGER`, a negative literal past 15 digits).
+        return -value
     value = _js_to_numeric(value)
     if isinstance(value, _JsBigInt):
         return _JsBigInt(-value.value)

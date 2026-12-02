@@ -1,0 +1,826 @@
+{
+ "note": "J94-9P (#316 G6): edge records of the respelled skillreport functions and what Node answered for them at 6a773656, before the respelling (runtime-ts/test/skillreport.test.mjs, runtime-py/tests/test_skillreport.py).",
+ "records": [
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 30,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "generated": [
+    "a",
+    7,
+    "a",
+    "\ud83d"
+   ],
+   "layer": [
+    "L"
+   ],
+   "findings": [
+    {
+     "kind": "shared-trigger-phrase",
+     "severity": "high",
+     "skills": [
+      "a",
+      "b",
+      7,
+      null,
+      "\ud83d"
+     ],
+     "detail": "x"
+    },
+    {
+     "kind": "never-invoked",
+     "severity": "low",
+     "skills": [],
+     "detail": "y"
+    },
+    {
+     "kind": null,
+     "severity": 1,
+     "skills": [
+      "a"
+     ],
+     "detail": {
+      "o": 1
+     }
+    },
+    {
+     "kind": "k",
+     "skills": [
+      "\ude00"
+     ],
+     "detail": "z"
+    },
+    {
+     "kind": "k",
+     "severity": "HIGH",
+     "skills": [
+      true
+     ],
+     "detail": ""
+    },
+    {
+     "kind": "k",
+     "severity": "medium",
+     "skills": [
+      "b"
+     ],
+     "detail": [
+      1,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 30,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "generated": "",
+   "findings": [
+    {
+     "kind": "k",
+     "severity": "low",
+     "skills": [
+      "",
+      "x",
+      0
+     ],
+     "detail": "d"
+    }
+   ]
+  },
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [
+    {
+     "subject": "dup",
+     "count": 2,
+     "size": 10
+    }
+   ],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 30,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "generated": null,
+   "layer": null,
+   "findings": []
+  },
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": null,
+   "proposals": [],
+   "surfaced": [],
+   "findings": [
+    {
+     "kind": "never-invoked",
+     "severity": "low",
+     "skills": [
+      "n"
+     ],
+     "detail": "d"
+    }
+   ]
+  }
+ ],
+ "surfaceable": [
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 30,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "findings": [
+    {
+     "kind": "never-invoked",
+     "severity": "low",
+     "skills": [
+      "n"
+     ],
+     "detail": "d"
+    },
+    {
+     "kind": "never-invoked",
+     "severity": "low",
+     "skills": [
+      "n",
+      3
+     ],
+     "detail": "d"
+    },
+    {
+     "kind": 1,
+     "severity": "high",
+     "skills": [
+      "a"
+     ],
+     "detail": "d"
+    },
+    {
+     "kind": "x",
+     "severity": "high",
+     "skills": "a",
+     "detail": "d"
+    },
+    {
+     "kind": "x",
+     "severity": "high",
+     "skills": [],
+     "detail": 7
+    },
+    {
+     "kind": "x",
+     "severity": "high",
+     "skills": [],
+     "detail": "ok"
+    },
+    {
+     "skills": [
+      "a"
+     ],
+     "kind": "never-invoked",
+     "detail": "d",
+     "severity": "medium"
+    }
+   ]
+  },
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 29,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "findings": [
+    {
+     "kind": "never-invoked",
+     "severity": "low",
+     "skills": [
+      "n"
+     ],
+     "detail": "d"
+    }
+   ]
+  }
+ ],
+ "keys": [
+  {
+   "kind": "k",
+   "skills": [
+    "a",
+    "b"
+   ],
+   "detail": "d"
+  },
+  {
+   "kind": 1,
+   "skills": [
+    "a",
+    null,
+    2
+   ],
+   "detail": null
+  },
+  {
+   "skills": "ab"
+  },
+  {},
+  {
+   "kind": {
+    "a": 1
+   },
+   "skills": [],
+   "detail": [
+    1,
+    [
+     2,
+     3
+    ]
+   ]
+  },
+  {
+   "kind": "\ud800",
+   "skills": [
+    "\udc00"
+   ],
+   "detail": "\ud83d\ude00"
+  }
+ ],
+ "states": [
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 30,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "findings": [
+    {
+     "kind": "k",
+     "severity": "high",
+     "skills": [],
+     "detail": "d"
+    },
+    [
+     1
+    ]
+   ]
+  },
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 30,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "findings": [
+    null
+   ]
+  },
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 30,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "findings": [
+    "s"
+   ]
+  },
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 30,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "findings": [
+    {
+     "severity": "high"
+    },
+    {
+     "severity": "medium"
+    },
+    {
+     "severity": "medium"
+    },
+    {
+     "severity": "low"
+    },
+    {
+     "severity": 3
+    },
+    {
+     "severity": "HIGH"
+    },
+    {}
+   ]
+  },
+  {
+   "version": 1,
+   "ts": "t",
+   "host": "h",
+   "roots": [
+    [
+     "user",
+     "/u"
+    ]
+   ],
+   "skills": 3,
+   "catalogue_bytes": 9,
+   "omissions": [],
+   "usage": {
+    "calls": 0,
+    "counts": {},
+    "span_days": 30,
+    "transcripts": 1,
+    "unreadable": 0,
+    "skipped_lines": 0
+   },
+   "proposals": [],
+   "surfaced": [],
+   "findings": [],
+   "layer": [
+    "a",
+    "b"
+   ]
+  }
+ ],
+ "throws": [
+  [
+   "render",
+   {
+    "version": 1,
+    "ts": "t",
+    "host": "h",
+    "roots": [
+     [
+      "user",
+      "/u"
+     ]
+    ],
+    "skills": 3,
+    "catalogue_bytes": 9,
+    "omissions": [],
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "span_days": 30,
+     "transcripts": 1,
+     "unreadable": 0,
+     "skipped_lines": 0
+    },
+    "proposals": [],
+    "surfaced": [],
+    "findings": [
+     {
+      "kind": "k",
+      "severity": "low",
+      "skills": "abc",
+      "detail": "d"
+     }
+    ]
+   },
+   "TypeError: f.skills.map is not a function"
+  ],
+  [
+   "render",
+   {
+    "version": 1,
+    "ts": "t",
+    "host": "h",
+    "roots": [
+     [
+      "user",
+      "/u"
+     ]
+    ],
+    "skills": 3,
+    "catalogue_bytes": 9,
+    "omissions": [],
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "span_days": 30,
+     "transcripts": 1,
+     "unreadable": 0,
+     "skipped_lines": 0
+    },
+    "proposals": [],
+    "surfaced": [],
+    "findings": 5
+   },
+   "TypeError: record.findings is not iterable"
+  ],
+  [
+   "render",
+   {
+    "version": 1,
+    "ts": "t",
+    "host": "h",
+    "roots": [
+     [
+      "user",
+      "/u"
+     ]
+    ],
+    "skills": 3,
+    "catalogue_bytes": 9,
+    "omissions": [],
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "span_days": 30,
+     "transcripts": 1,
+     "unreadable": 0,
+     "skipped_lines": 0
+    },
+    "proposals": [],
+    "surfaced": [],
+    "generated": 5,
+    "findings": [
+     {
+      "kind": "k",
+      "severity": "low",
+      "skills": [
+       "a"
+      ],
+      "detail": "d"
+     }
+    ]
+   },
+   "TypeError: generated.includes is not a function"
+  ],
+  [
+   "render",
+   {
+    "version": 1,
+    "ts": "t",
+    "host": "h",
+    "roots": [
+     [
+      "user",
+      "/u"
+     ]
+    ],
+    "skills": 3,
+    "catalogue_bytes": 9,
+    "omissions": [],
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "span_days": 30,
+     "transcripts": 1,
+     "unreadable": 0,
+     "skipped_lines": 0
+    },
+    "proposals": [],
+    "surfaced": [],
+    "findings": [
+     null
+    ]
+   },
+   "TypeError: Cannot read properties of null (reading 'severity')"
+  ],
+  [
+   "render",
+   {
+    "version": 1,
+    "ts": "t",
+    "host": "h",
+    "roots": [
+     [
+      "user",
+      "/u"
+     ]
+    ],
+    "skills": 3,
+    "catalogue_bytes": 9,
+    "omissions": [],
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "span_days": 30,
+     "transcripts": 1,
+     "unreadable": 0,
+     "skipped_lines": 0
+    },
+    "proposals": [],
+    "surfaced": [],
+    "findings": [],
+    "layer": "L"
+   },
+   "TypeError: layer.join is not a function"
+  ],
+  [
+   "render",
+   {
+    "version": 1,
+    "ts": "t",
+    "host": "h",
+    "roots": [
+     [
+      "user",
+      "/u"
+     ]
+    ],
+    "skills": 3,
+    "catalogue_bytes": 9,
+    "omissions": [],
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "span_days": 30,
+     "transcripts": 1,
+     "unreadable": 0,
+     "skipped_lines": 0
+    },
+    "proposals": [],
+    "surfaced": [],
+    "generated": "s0",
+    "findings": []
+   },
+   "TypeError: generated.join is not a function"
+  ],
+  [
+   "surfaceable",
+   {
+    "version": 1,
+    "ts": "t",
+    "host": "h",
+    "roots": [
+     [
+      "user",
+      "/u"
+     ]
+    ],
+    "skills": 3,
+    "catalogue_bytes": 9,
+    "omissions": [],
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "span_days": 30,
+     "transcripts": 1,
+     "unreadable": 0,
+     "skipped_lines": 0
+    },
+    "proposals": [],
+    "surfaced": [],
+    "findings": 5
+   },
+   "TypeError: record.findings.filter is not a function"
+  ],
+  [
+   "surfaceable",
+   {
+    "version": 1,
+    "ts": "t",
+    "host": "h",
+    "roots": [
+     [
+      "user",
+      "/u"
+     ]
+    ],
+    "skills": 3,
+    "catalogue_bytes": 9,
+    "omissions": [],
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "span_days": 30,
+     "transcripts": 1,
+     "unreadable": 0,
+     "skipped_lines": 0
+    },
+    "proposals": [],
+    "surfaced": [],
+    "findings": [
+     null
+    ]
+   },
+   "TypeError: Cannot read properties of null (reading 'skills')"
+  ]
+ ],
+ "answers": {
+  "render": [
+   "skill audit \u2014 h, 3 skills, 9 catalogue bytes\nroots: user /u\nusage: 0 skill calls over 30 days in 1 transcript (0 unreadable, 0 lines skipped)\nfindings: 1 high, 1 medium, 1 low\n- high shared-trigger-phrase: a (generated), b, 7 (generated), , \ud83d (generated) \u2014 x\n- low never-invoked: the catalogue \u2014 y\n- 1 null: a (generated) \u2014 [object Object]\n- undefined k: \ude00 \u2014 z\n- HIGH k: true \u2014 \n- medium k: b \u2014 1,2\ngenerated by bantamkit (bantamkit-generated-by): 4 \u2014 a, 7, a, \ud83d\nin bantamkit's [skill] layer only, so not in the catalogue bytes and never called never-invoked: 1 \u2014 L\nproposed change: none \u2014 no enabled plugin has every skill at 0 calls over 30 days",
+   "skill audit \u2014 h, 3 skills, 9 catalogue bytes\nroots: user /u\nusage: 0 skill calls over 30 days in 1 transcript (0 unreadable, 0 lines skipped)\nfindings: 0 high, 0 medium, 1 low\n- low k:  (generated), x, 0 \u2014 d\nproposed change: none \u2014 no enabled plugin has every skill at 0 calls over 30 days",
+   "skill audit \u2014 h, 3 skills, 9 catalogue bytes\nroots: user /u\nusage: 0 skill calls over 30 days in 1 transcript (0 unreadable, 0 lines skipped)\nfindings: 0 high, 0 medium, 0 low\nomissions: dup 2 (10 bytes)\nproposed change: none \u2014 no enabled plugin has every skill at 0 calls over 30 days",
+   "skill audit \u2014 h, 3 skills, 9 catalogue bytes\nroots: user /u\nusage: none \u2014 this host has no usage adapter\nfindings: 0 high, 0 medium, 1 low\n- low never-invoked: n \u2014 d\nproposed change: none \u2014 this host has no usage adapter, so no skill is called never-invoked and nothing is proposed"
+  ],
+  "surfaceable": [
+   [
+    {
+     "kind": "never-invoked",
+     "severity": "low",
+     "skills": [
+      "n"
+     ],
+     "detail": "d"
+    },
+    {
+     "kind": "x",
+     "severity": "high",
+     "skills": [],
+     "detail": "ok"
+    },
+    {
+     "skills": [
+      "a"
+     ],
+     "kind": "never-invoked",
+     "detail": "d",
+     "severity": "medium"
+    }
+   ],
+   []
+  ],
+  "keys": [
+   "k\ta,b\td",
+   "1\ta,,2\tNone",
+   "None\t\tNone",
+   "None\t\tNone",
+   "[object Object]\t\t1,2,3",
+   "\ud800\t\udc00\t\ud83d\ude00"
+  ],
+  "states": [
+   false,
+   false,
+   false,
+   true,
+   true
+  ],
+  "status": [
+   "skill audit: the last record is unreadable; the next run recomputes it",
+   "skill audit: the last record is unreadable; the next run recomputes it",
+   "skill audit: the last record is unreadable; the next run recomputes it",
+   "skill audit: last ran t on h; 3 skills, 9 catalogue bytes; findings 1 high, 2 medium, 1 low; usage over 30 days; 0 changes proposed",
+   "skill audit: last ran t on h; 3 skills (2 in bantamkit's [skill] layer only, not in the bytes), 9 catalogue bytes; findings 0 high, 0 medium, 0 low; usage over 30 days; 0 changes proposed"
+  ]
+ }
+}
