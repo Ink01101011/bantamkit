@@ -137,6 +137,9 @@ const SPECS = [
     why: 'PreToolUse[Read] with a NUL in `file_path`: Python `os.stat` raises ValueError, which the arm does not catch, so the whole hook logs an `error` record (exit 0, nothing on stdout); Node `statSync` throws inside the arm\'s try and the hook returns silently, logging nothing.',
     bed: repo,
     stdin: (r) => J({ hook_event_name: 'PreToolUse', session_id: 's1', transcript_path: 't', cwd: join(r, 'Proj'), tool_name: 'Read', tool_input: { file_path: `${join(r, 'Proj/README.md')}\u0000x` } }),
+    // J95-1B: the ValueError's wording is the interpreter's (3.12+: `stat: embedded null character in
+    // path`; 3.11: `embedded null byte`), so the pin keeps the class and masks the sentence.
+    mask: (text) => text.replace(/ValueError: [^"\\]*null[^"\\]*/g, 'ValueError: <NUL in a path: the wording is the interpreter\'s>'),
   },
   {
     name: 'post-edit/cwd-is-an-array',

@@ -435,7 +435,7 @@
    "log": [
     {
      "event": "error",
-     "error": "ValueError: stat: embedded null character in path"
+     "error": "ValueError: <NUL in a path: the wording is the interpreter's>"
     }
    ],
    "files": {}
