@@ -155,7 +155,10 @@ def run_edge(case: dict) -> dict:
     if op == "bundle":
         return {"json": sd.bundle_json(sd.bundle(case["record"]))}
     if op == "counts":
-        user = sd.improve_prompt(["narrow"], "x", sd.bundle({}), case["counts"])[1]
+        counts = case["counts"]
+        if case.get("floats"):  # J94-RF: text lifted to float, as the suite lifts it with Number
+            counts = {k: float(v) for k, v in counts.items()}
+        user = sd.improve_prompt(["narrow"], "x", sd.bundle({}), counts)[1]
         return {"line": next(x for x in user.split("\n") if x.startswith("The counts:"))}
     raise ValueError(op)
 

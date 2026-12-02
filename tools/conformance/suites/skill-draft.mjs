@@ -218,6 +218,9 @@ const GATES = [
   ['a name the project holds twice', skill({ name: 'proj-taken' }), 'on', true],
   ['a name the project native root holds', skill({ name: 'proj-native', description: 'y' }), 'on', true],
   ['a plugin skill of the same bare name is no collision', skill({ name: 'p1' }), 'on', false],
+  // J94-RF: `<plugins cache>/<name>` is a MARKETPLACE directory, never a skill; the collision walk
+  // skips the plugins root, so a draft named like a marketplace (`mkt`) is no collision.
+  ['a marketplace directory of the same name is no collision', skill({ name: 'mkt' }), 'on', false],
   ['a phrase two installed skills quote', skill({ description: 'Use when a test says "cp1252".' }), 'on', false],
   ['a phrase an enabled plugin skill quotes', skill({ description: 'For "plugphrase".' }), 'on', false],
   ['a phrase a disabled plugin skill quotes', skill({ description: 'For "plugphrase".' }), 'off', false],
@@ -306,6 +309,13 @@ const J7_EDGES = [
     () => ({ op: 'counts', counts: { injects: null, false_fires: true, misses: false } }),
     { line: 'The counts: 0 injections, true of them in a session that never used it; false pieces of its work done without it.' },
   ],
+  // J94-RF (migration row 60): float counts. A float cannot cross the harness's JSON as one (`2.0`
+  // arrives as the int `2`), so the counts go as text and each side lifts them (`float` / `Number`).
+  [
+    'tune counts that are 2.0, -0.0 and nan',
+    () => ({ op: 'counts', floats: true, counts: { injects: '2.0', false_fires: '-0.0', misses: 'nan' } }),
+    { line: 'The counts: 2 injections, 0 of them in a session that never used it; NaN pieces of its work done without it.' },
+  ],
 ];
 
 /** The Node half of one J94-7 edge (the reference's `run_edge`). */
@@ -335,7 +345,10 @@ async function nodeEdge(sd, c) {
     return Object.fromEntries(Object.entries(c.probe).map(([k, p]) => [k, existsSync(p)]));
   }
   if (c.op === 'bundle') return { json: sd.bundleJson(sd.bundle(c.record)) };
-  if (c.op === 'counts') return { line: sd.improvePrompt(['narrow'], 'x', sd.bundle({}), c.counts)[1].split('\n').find((l) => l.startsWith('The counts:')) };
+  if (c.op === 'counts') {
+    const counts = c.floats ? Object.fromEntries(Object.entries(c.counts).map(([k, v]) => [k, Number(v)])) : c.counts;
+    return { line: sd.improvePrompt(['narrow'], 'x', sd.bundle({}), counts)[1].split('\n').find((l) => l.startsWith('The counts:')) };
+  }
   throw new Error(c.op);
 }
 
@@ -536,6 +549,7 @@ export async function run(ctx) {
     ['a step with no citation', ['step 2 cites no evidence id']],
     ['a name a bantamkit skill holds', ["a skill named 'taken-name' already exists at <home>/.bantamkit/skills/taken-name"]],
     ['a phrase a disabled plugin skill quotes', []],
+    ['a marketplace directory of the same name is no collision', []],
     ['a phrase an enabled plugin skill quotes', ["trigger phrase 'plugphrase' is shared with alpha:p1"]],
     ['a good draft', []],
     ['a good draft with a project', []],

@@ -74,6 +74,26 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pep440ToSemver } from './version.mjs';
 import { runNode } from './wire.mjs';
 
+/**
+ * J94-RF (#316 G6, migration row 63): `surface_key` over findings whose fields are whole floats,
+ * `-0.0`, `NaN` and a float in `skills`. A float cannot cross the harness's JSON as a float (`2.0`
+ * arrives as the int `2`), so each is sent as `{"$f": text}` and lifted on each side with
+ * Python's `float(text)` / JS `Number(text)`. Python answers as Node prints numbers (Q4, Q6).
+ */
+const SURFACE_KEY_FLOATS = [
+  { skills: ['a'], kind: { $f: '1.0' }, detail: { $f: '2.0' } },
+  { skills: ['a'], kind: { $f: '-0.0' }, detail: { $f: 'nan' } },
+  { skills: [{ $f: '1.0' }, 'b'], kind: 'k', detail: 'd' },
+];
+const liftFloats = (v) =>
+  Array.isArray(v)
+    ? v.map(liftFloats)
+    : v !== null && typeof v === 'object'
+      ? '$f' in v
+        ? Number(v.$f)
+        : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, liftFloats(x)]))
+      : v;
+
 export const name = 'skill-host';
 export const summary = 'skill audit host adapters: roots, enabled plugins, versions, 30-day Skill and typed-command counts';
 
@@ -401,6 +421,7 @@ function buildBed(base, label) {
   if (label === 'report-full' || label === 'claude-full') {
     ops.push({ op: 'resurface', home, tag: 'resurface' }, { op: 'daily', home, cwd: cwdAbs, now: LATER, tag: 'daily carries surfaced' });
   }
+  if (label === 'report-full') ops.push({ op: 'surfacekey', findings: SURFACE_KEY_FLOATS, tag: 'surface_key of whole floats' });
   ops.push(
     put('not json'),
     { op: 'status', home, env: on, tag: 'status corrupt' },
@@ -579,6 +600,7 @@ export async function run(ctx) {
       const got = withEnv(op.env, () => Array.from({ length: op.calls }, () => R.sessionLine(op.home)));
       return dumpIndex({ lines: got, file: readOr(R.statePath(op.home)) });
     }
+    if (op.op === 'surfacekey') return dumpIndex({ keys: op.findings.map((f) => R.surfaceKey(liftFloats(f))) });
     const now = parseNow(op.now);
     if (op.op === 'usage') return dumpIndex(H.countSkillUsage(op.projects, now, H.USAGE_DAYS, op.known === null ? null : new Set(op.known)).summary());
     if (op.op === 'record' || op.op === 'render') {
@@ -762,6 +784,7 @@ export async function run(ctx) {
     const keys = r.findings.map((f) => `${f.kind}\t${f.skills.join(',')}\t${f.detail}`).sort(cmpCp);
     return keys.length > 0 && JSON.stringify(r.surfaced) === JSON.stringify(keys) && r.ts === LATER;
   });
+  literal('J94-RF: surface_key prints whole floats, -0.0 and NaN as JavaScript does (row 63)', { keys: ['1\ta\t2', '0\ta\tNaN', 'k\t1,b\td'] }, T('report-full', 'surface_key of whole floats'));
   literal('claude-full: a corrupt record is unreadable', 'skill audit: the last record is unreadable; the next run recomputes it', T('claude-full', 'status corrupt'));
   literal('claude-full: a wrong version is unreadable', 'skill audit: the last record is unreadable; the next run recomputes it', T('claude-full', 'status wrong version'));
   literal('claude-full: an error record (version 1.0 reads as 1)', 'skill audit: off; last ran 2026-10-16T00:00:00.000Z; no report — the gather failed', T('claude-full', 'status error record, audit off'));

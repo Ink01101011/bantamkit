@@ -43,6 +43,12 @@ Task 5 (the SessionStart line):
 `env` is applied around the calls (the suite passes `BANTAMKIT_SKILL_AUDIT` unset, or `off`:
 since job73 A6 the switch silences the line, and the harness itself runs with it off).
 
+J94-RF (migration row 63):
+
+    {"op": "surfacekey", "findings": [...]}  -> b64(dumps({"keys": [surface_key(f), ...]}))
+
+with every `{"$f": text}` in a finding lifted to `float(text)` first.
+
 `dumps` is `storage.hotindex.dumps`, which `hotindex.ts` `dumpIndex` mirrors byte for byte.
 """
 
@@ -168,11 +174,23 @@ def _line(op: dict) -> str:
     return _b64(dumps({"lines": lines, "file": _read(path)}))
 
 
+def _lift_floats(v):
+    """`{"$f": text}` -> `float(text)`: a float cannot cross the harness's JSON as one (J94-RF)."""
+    if isinstance(v, list):
+        return [_lift_floats(x) for x in v]
+    if isinstance(v, dict):
+        return float(v["$f"]) if "$f" in v else {k: _lift_floats(x) for k, x in v.items()}
+    return v
+
+
 def _one(op: dict) -> str | None:
     if op["op"] in ("put", "resurface", "daily", "status", "child", "spawn"):
         return _task4(op)
     if op["op"] == "line":
         return _line(op)
+    if op["op"] == "surfacekey":
+        keys = [skillreport.surface_key(_lift_floats(f)) for f in op["findings"]]
+        return _b64(dumps({"keys": keys}))
     now = parse_now(op["now"])
     if op["op"] == "usage":
         known = None if op.get("known") is None else frozenset(op["known"])

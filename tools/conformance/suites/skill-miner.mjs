@@ -1368,6 +1368,8 @@ const readOrNull = (p) => {
   }
 };
 
+const CANDIDATE_NON_MAPPINGS = [[], 'x', 7, true];
+
 async function runNodeDaily(sm, RT, ops) {
   const out = [];
   for (const o of ops) {
@@ -1383,6 +1385,12 @@ async function runNodeDaily(sm, RT, ops) {
       out.push(await withEnvAsync(o.env, () => sm.statusLine(o.home, o.sampling)));
     } else if (o.op === 'read') {
       out.push(o.paths.map(readOrNull));
+    } else if (o.op === 'candidate') {
+      try {
+        out.push(sm.draftCandidate(o.doc));
+      } catch (e) {
+        out.push({ raised: e.constructor.name }); // a raise is an answer here
+      }
     } else throw new Error(o.op);
   }
   return out;
@@ -1464,6 +1472,9 @@ async function dailyCases(ctx, base) {
       status('st-corrupt'),
       status('st-never', { BANTAMKIT_SKILL_AUTO: null }),
       status('st-never', { BANTAMKIT_SKILL_AUTO: ' On ' }),
+      // J94-RF (migration row 63): a proposals doc that is not a mapping drafts nothing on both
+      // sides (Q4, Q6: Python as Node; v0.40.0's Python raised AttributeError).
+      ...CANDIDATE_NON_MAPPINGS.map((doc) => ({ op: 'candidate', doc, tag: `draft_candidate of ${JSON.stringify(doc)}` })),
     ];
   };
   let py;
@@ -1520,6 +1531,12 @@ async function dailyCases(ctx, base) {
     ['python', py, 'py'],
     ['node', nd, 'node'],
   ]) {
+    cases.push({
+      name: `LITERAL: J94-RF draft_candidate of a non-mapping doc answers null — ${side}`,
+      kind: 'json',
+      expected: CANDIDATE_NON_MAPPINGS.map(() => null),
+      actual: CANDIDATE_NON_MAPPINGS.map((d) => T(ans, `draft_candidate of ${JSON.stringify(d)}`)),
+    });
     const full = T(ans, 'full child').changed;
     const backups = full.filter((p) => p.startsWith('home/.bantamkit/skill-backups/'));
     cases.push({
