@@ -16,6 +16,7 @@
  * comparing. `args` entries equal to '<HOME>' are replaced by a scratch directory the spec's
  * `home` function filled.
  */
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -35,6 +36,19 @@ const writeState = (text) => (home) => {
 const rec = (over) => {
   const base = { event: 'UserPromptSubmit', ts: '2026-11-01T00:00:00Z', mode: 'latest', lang: null, rawLang: null, parts: ['core', 'th'], bytes: 885, reason: null };
   return JSON.stringify({ ...base, ...over });
+};
+const GIT_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b' };
+/** A bare-minimum `.git` dir (HEAD and loose refs only) under the spec's directory. */
+const gitHead = (head, refs = {}) => (dir) => {
+  mkdirSync(join(dir, '.git', 'refs', 'heads'), { recursive: true });
+  writeFileSync(join(dir, '.git', 'HEAD'), head);
+  for (const [k, v] of Object.entries(refs)) writeFileSync(join(dir, '.git', k), v);
+};
+/** A repository holding one 68,000,000-byte blob tagged `big` (loose and compressed, so small on disk). */
+const bigBlob = (dir) => {
+  execFileSync('git', ['init', '-q', dir], { env: { ...process.env, ...GIT_ENV } });
+  const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: Buffer.alloc(68_000_000, 'a'), env: { ...process.env, ...GIT_ENV } }).toString().trim();
+  execFileSync('git', ['update-ref', 'refs/tags/big', sha], { cwd: dir, env: { ...process.env, ...GIT_ENV } });
 };
 const GRAPH = {
   strong: { 'src/a.ts': [['f1', null], ['f2', 'sym'], ['f1', 'x']] },
@@ -114,6 +128,16 @@ const SPECS = {
     { name: 'isAgentId/arabic-indic digit', fn: 'log.isAgentId', args: ['٣'] },
     { name: 'isAgentId/fullwidth letter', fn: 'log.isAgentId', args: ['ａ'] },
   ],
+  'touch-refs': [
+    // headPrint reads `.git/HEAD` as text: Python opens it with universal newlines.
+    { name: 'headPrint/HEAD with CRLF', fn: 'repo.headPrint', args: ['<HOME>'], home: gitHead('ref: refs/heads/main\r\n', { 'refs/heads/main': `${'0123456789abcdef'.repeat(2)}01234567\n` }) },
+    { name: 'headPrint/HEAD with an invalid byte', fn: 'repo.headPrint', args: ['<HOME>'], home: gitHead(Buffer.from([...Buffer.from('ref: refs/heads/m'), 0xff, ...Buffer.from('x\n')])) },
+    { name: 'headPrint/HEAD with a CR inside', fn: 'repo.headPrint', args: ['<HOME>'], home: gitHead('ref: refs/heads/a\rb\n'),
+      why: '`.git/HEAD` holding a CR inside the ref name (git itself refuses such a name; a hand-written HEAD): Python `open(..., encoding="utf-8")` reads with universal newlines, so `\\r` becomes `\\n` and both the ref path it reads and the sha16 differ; Node reads raw. A graph cache written by one side is then stale to the other.' },
+    // git(): Node's spawnSync `maxBuffer` (64 MiB) answers null; Python has no cap.
+    { name: 'git/output over 64 MiB', fn: 'repo.gitLen', args: ['<HOME>', ['cat-file', '-p', 'big']], home: bigBlob,
+      why: 'a git answer over 64 MiB (here `cat-file -p` of a 68,000,000-byte blob): Node `spawnSync` stops at `maxBuffer` (ENOBUFS) and `git()` answers null; Python `subprocess.run` has no cap and answers all 68,000,000 characters. Reaching it through `ls-files`/`log`/`status` needs a repository of about a million paths.' },
+  ],
   statusline: [
     // The pure pieces, compared before only through the `--statusline` process.
     { name: 'columns/emoji states are two wide', fn: 'sl.columns', args: ['bantamkit Active 🟢'] },
@@ -130,7 +154,7 @@ const SPECS = {
 
 async function nodeFns(ctx) {
   const D = (m) => import(pathToFileURL(join(ctx.runtimeTs, 'dist', `${m}.js`)).href);
-  const [rn, sl, sum, graph, log, rf] = await Promise.all([D('replynative'), D('statusline'), D('touch/summary'), D('touch/graph'), D('touch/log'), D('touch/recallfile')]);
+  const [rn, sl, sum, graph, log, rf, repo] = await Promise.all([D('replynative'), D('statusline'), D('touch/summary'), D('touch/graph'), D('touch/log'), D('touch/recallfile'), D('touch/repo')]);
   return {
     'rn.frame': (a) => rn.frame(a[0]),
     'rn.classify': (a) => rn.classify(a[0]),
@@ -146,6 +170,15 @@ async function nodeFns(ctx) {
     'rf.normalizeFile': (a) => rf.normalizeFile(a[0]),
     'rf.lastTouch': (a) => rf.lastTouch(a[0], a[1]),
     'rf.linkedNames': (a) => rf.linkedNames(a[0], a[1], a[2]),
+    'repo.headPrint': (a) => {
+      const found = repo.findRepo(a[0]);
+      return found === null ? null : repo.headPrint(found);
+    },
+    'repo.gitLen': (a) => {
+      const found = repo.findRepo(a[0]);
+      const out = found === null ? null : repo.git(found, a[1]);
+      return out === null ? null : out.length;
+    },
   };
 }
 

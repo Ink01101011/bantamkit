@@ -273,5 +273,10 @@ export async function run(ctx) {
     ]),
   );
   notes.push(`${CORPUS.length} texts, ${req.resolve.length} raw references resolved, fixture repo at <scratch>/touch-refs-repo`);
+  // J95-1B (#316 G7 prep): headPrint's text read and git()'s output cap, pinned UNRULED
+  // (lib/g7_j95b.mjs). `--j95b-record=<file>` re-pins them.
+  const j95b = await (await import('../lib/g7_j95b.mjs')).j95bSuite(ctx, 'touch-refs');
+  cases.push(...j95b.cases);
+  notes.push(...j95b.notes);
   return { cases, notes };
 }

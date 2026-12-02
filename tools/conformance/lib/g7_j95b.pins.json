@@ -339,5 +339,31 @@
   "nd": {
    "ok": "reply-native: fixed null; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes)"
   }
+ },
+ "touch-refs headPrint/HEAD with CRLF": {
+  "pin": {
+   "ok": "b2e20e52a27bb421"
+  }
+ },
+ "touch-refs headPrint/HEAD with an invalid byte": {
+  "pin": {
+   "ok": "009835753855fd68"
+  }
+ },
+ "touch-refs headPrint/HEAD with a CR inside": {
+  "py": {
+   "ok": "974a25950d4a7d79"
+  },
+  "nd": {
+   "ok": "a79a047a25032f79"
+  }
+ },
+ "touch-refs git/output over 64 MiB": {
+  "py": {
+   "ok": 68000000
+  },
+  "nd": {
+   "ok": null
+  }
  }
 }

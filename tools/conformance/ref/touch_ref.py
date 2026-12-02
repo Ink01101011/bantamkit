@@ -664,6 +664,17 @@ def _j95b_call(fn: str, a: list[Any]) -> Any:
         return None if got is None else list(got)
     if fn == "rf.linkedNames":
         return rf.linked_names(a[0], a[1], a[2])
+    if fn == "repo.headPrint":
+        from bantamkit.touch.repo import find_repo, head_print
+
+        found = find_repo(a[0])
+        return None if found is None else head_print(found)
+    if fn == "repo.gitLen":
+        from bantamkit.touch.repo import find_repo, git
+
+        found = find_repo(a[0])
+        out = None if found is None else git(found, a[1])
+        return None if out is None else len(out)
     raise SystemExit(f"touch_ref: unknown j95b fn {fn!r}")
 
 
