@@ -175,6 +175,58 @@
    }
   }
  },
+ "post-edit/name-not-on-disk": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Gone.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/name-with-a-newline": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/a\\nb.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/name-astral": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/😀.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/name-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/\\udc80.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
  "usage-event/skill-string": {
   "pin": {
    "exit": 0,
@@ -435,6 +487,29 @@
     }
    ],
    "files": {}
+  }
+ },
+ "post-edit/name-lone-high-surrogate": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/\\ud800.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
   }
  },
  "stdin/empty": {

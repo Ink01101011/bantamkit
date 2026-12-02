@@ -62,6 +62,8 @@ function repo(root, files = { 'Src/Main.ts': 'x\n', 'README.md': 'r\n' }) {
 const worktree = (r) => git(join(r, 'Proj'), 'worktree', 'add', '-q', join(r, 'WT'), '-b', 'wt');
 const J = (o) => Buffer.from(JSON.stringify(o), 'utf8');
 const post = (cwd, file) => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: '', cwd, tool_name: 'Edit', tool_input: { file_path: file }, tool_response: {} });
+/** PostToolUse Edit of `<repo>/Src/<esc>.ts`, `esc` spliced into the JSON text as written (escapes kept). */
+const postRaw = (r, esc) => Buffer.from(`{"hook_event_name":"PostToolUse","session_id":"s1","transcript_path":"","cwd":${JSON.stringify(join(r, 'Proj'))},"tool_name":"Edit","tool_input":{"file_path":${JSON.stringify(join(r, 'Proj', 'Src')).slice(0, -1)}/${esc}.ts"},"tool_response":{}}`, 'utf8');
 const ups = (cwd, prompt) => J({ hook_event_name: 'UserPromptSubmit', session_id: 's1', transcript_path: '', cwd, prompt });
 
 // ======================================================================================== specs
@@ -82,6 +84,11 @@ const SPECS = [
   { name: 'stdin/unknown-event', agree: true, stdin: () => Buffer.from('{"hook_event_name":"Notification"}') },
   { name: 'stdin/big-non-ascii-prompt-no-store', agree: true, // agrees only because no arm reads the prompt with no store: see the chunk divergence below
     bed: repo, stdin: (r) => ups(join(r, 'Proj'), 'ทดสอบ'.repeat(40000)) },
+  // File names a touch row can carry that are not on disk or not plain text.
+  { name: 'post-edit/name-not-on-disk', agree: true, bed: repo, stdin: (r) => postRaw(r, 'Gone') },
+  { name: 'post-edit/name-with-a-newline', agree: true, bed: repo, stdin: (r) => postRaw(r, 'a\\nb') },
+  { name: 'post-edit/name-astral', agree: true, bed: repo, stdin: (r) => postRaw(r, '\\ud83d\\ude00') },
+  { name: 'post-edit/name-lone-low-surrogate', agree: true, bed: repo, stdin: (r) => postRaw(r, '\\udc80') },
   // The PostToolUse usage event for Skill / Agent / MCP tools and odd scalar shapes (no suite read
   // `tool-metrics/events.jsonl` before J95-1). The cwd is outside any repo, so only the usage event is written.
   ...[
@@ -142,6 +149,12 @@ const SPECS = [
     name: 'usage-event/tool-name-a-number',
     why: 'PostToolUse with `tool_name: 5`: Python reads a non-string tool as `?` and appends the usage event; Node keeps `5` (`input.tool_name || \'?\'`), `tool.startsWith` throws TypeError, the hook logs an `error` record and writes no usage event.',
     stdin: () => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: '', cwd: '/nonexistent-j95/x', tool_name: 5, tool_input: {}, tool_response: {} }),
+  },
+  {
+    name: 'post-edit/name-lone-high-surrogate',
+    why: 'Edit of `<repo>/Src/\\ud800.ts` (a JSON escape; no such file can exist): Python `os.path.realpath` raises UnicodeEncodeError (a ValueError) and `relpath` answers None, so nothing is recorded; Node realpaths per component and records `Src/\\ud800.ts` in the touch log.',
+    bed: repo,
+    stdin: (r) => postRaw(r, '\\ud800'),
   },
   {
     name: 'stdin/empty',
