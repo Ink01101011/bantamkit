@@ -51,7 +51,10 @@ fn bed(work: &std::path::Path) {
 
 fn unbed(work: &std::path::Path) {
     for (shape, ro) in [("one", "references"), ("two", "a")] {
-        let _ = std::fs::set_permissions(work.join(shape).join(ro), std::fs::Permissions::from_mode(0o755));
+        let _ = std::fs::set_permissions(
+            work.join(shape).join(ro),
+            std::fs::Permissions::from_mode(0o755),
+        );
     }
 }
 
@@ -65,8 +68,14 @@ fn options() -> ts2py::Options {
 fn compiled() -> Vec<ts2py::Compiled> {
     ts2py::compile_modules(
         &[
-            ("runtime-ts/src/j94_8_base.ts", include_str!("fixtures/j94_8_base.ts")),
-            ("runtime-ts/src/j94_8_probe.ts", include_str!("fixtures/j94_8_probe.ts")),
+            (
+                "runtime-ts/src/j94_8_base.ts",
+                include_str!("fixtures/j94_8_base.ts"),
+            ),
+            (
+                "runtime-ts/src/j94_8_probe.ts",
+                include_str!("fixtures/j94_8_probe.ts"),
+            ),
         ],
         &options(),
     )
@@ -98,7 +107,10 @@ fn answer(runtime: &str, adapters: &str, base: &str, probe: &str, name: &str) ->
     unbed(&work);
     std::fs::remove_dir_all(&dir).unwrap();
     if run.status.success() {
-        String::from_utf8(run.stdout).unwrap().trim_end().to_string()
+        String::from_utf8(run.stdout)
+            .unwrap()
+            .trim_end()
+            .to_string()
     } else {
         let err = String::from_utf8_lossy(&run.stderr).to_string();
         format!("raised: {}", err.trim_end().lines().last().unwrap_or(""))
@@ -145,10 +157,13 @@ fn j94_8_only_an_imported_error_class_is_extended() {
     .err()
     .expect("a class extending a non-Error class compiled");
     assert!(
-        refused.iter().any(|l| l.contains("extends anything but an Error class")),
+        refused
+            .iter()
+            .any(|l| l.contains("extends anything but an Error class")),
         "{refused:?}"
     );
-    let outside = "import { BaseError } from './j94_8_base.js';\nexport class Child extends BaseError {}\n";
+    let outside =
+        "import { BaseError } from './j94_8_base.js';\nexport class Child extends BaseError {}\n";
     let refused = ts2py::compile_modules(&[("runtime-ts/src/j94_8_child.ts", outside)], &options())
         .err()
         .expect("a class extending a class of a module outside the call compiled");

@@ -219,7 +219,10 @@ pub fn compile_modules(
         .iter()
         .zip(&programs)
         .map(|((display_path, _), program)| {
-            (display_path.to_string(), lower::class_bases(program, display_path))
+            (
+                display_path.to_string(),
+                lower::class_bases(program, display_path),
+            )
         })
         .collect();
     loop {
@@ -231,9 +234,7 @@ pub fn compile_modules(
                         .modules
                         .get(module)
                         .is_some_and(|m| m.error_classes.contains(name)),
-                    None => {
-                        base == "Error" || ctx.modules[path].error_classes.contains(base)
-                    }
+                    None => base == "Error" || ctx.modules[path].error_classes.contains(base),
                 };
                 if is_error
                     && let Some(m) = ctx.modules.get_mut(path)

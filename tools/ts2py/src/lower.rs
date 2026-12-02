@@ -608,7 +608,10 @@ pub struct ModuleExports {
 /// J94-8: each top-level class of `program` that extends a plain name: (the class, that name,
 /// and where the name is imported from when it is: the resolved module path and the name that
 /// module exports). `lib.rs` closes `ModuleExports::error_classes` over these.
-pub fn class_bases(program: &Program<'_>, path: &str) -> Vec<(String, String, Option<(String, String)>)> {
+pub fn class_bases(
+    program: &Program<'_>,
+    path: &str,
+) -> Vec<(String, String, Option<(String, String)>)> {
     let mut imported: HashMap<String, (String, String)> = HashMap::new();
     for stmt in &program.body {
         let Statement::ImportDeclaration(i) = stmt else {
@@ -7455,9 +7458,7 @@ impl<'s> Lowerer<'s> {
         };
         let undefined = matches!(strip(&c.alternate), Expression::Identifier(u)
             if u.name == "undefined" && !self.is_local("undefined"));
-        let same_name = |a: &Expression<'_>, b: &Expression<'_>| {
-            matches!((strip(a), strip(b)), (Expression::Identifier(x), Expression::Identifier(y)) if x.name == y.name)
-        };
+        let same_name = |a: &Expression<'_>, b: &Expression<'_>| matches!((strip(a), strip(b)), (Expression::Identifier(x), Expression::Identifier(y)) if x.name == y.name);
         let same_key = same_name(key, &read.expression)
             || matches!((strip(key), strip(&read.expression)),
                 (Expression::StringLiteral(x), Expression::StringLiteral(y)) if x.value == y.value);

@@ -41,7 +41,8 @@ const ENVS: [(Option<&str>, Option<&str>, Option<&str>); 12] = [
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ts2py-{name}-{}", std::process::id()));
     if dir.exists() {
-        let _ = std::fs::set_permissions(dir.join("bed/ro"), std::fs::Permissions::from_mode(0o700));
+        let _ =
+            std::fs::set_permissions(dir.join("bed/ro"), std::fs::Permissions::from_mode(0o700));
         let _ = std::fs::remove_dir_all(&dir);
     }
     std::fs::create_dir_all(&dir).unwrap();
@@ -105,15 +106,28 @@ fn answer(runtime: &str, adapters: &str, code: &str, name: &str) -> String {
         }
         let run = cmd.output().expect("run python (set TS2PY_PYTHON)");
         if run.status.success() {
-            lines.push(String::from_utf8(run.stdout).unwrap().trim_end().to_string());
+            lines.push(
+                String::from_utf8(run.stdout)
+                    .unwrap()
+                    .trim_end()
+                    .to_string(),
+            );
         } else {
             let err = String::from_utf8_lossy(&run.stderr).to_string();
-            lines.push(format!("raised: {}", err.trim_end().lines().last().unwrap_or("")));
+            lines.push(format!(
+                "raised: {}",
+                err.trim_end().lines().last().unwrap_or("")
+            ));
         }
     }
     let mut modes: Vec<String> = std::fs::read_dir(work.join("w"))
         .unwrap()
-        .map(|e| format!("{:o}", e.unwrap().metadata().unwrap().permissions().mode() & 0o777))
+        .map(|e| {
+            format!(
+                "{:o}",
+                e.unwrap().metadata().unwrap().permissions().mode() & 0o777
+            )
+        })
         .collect();
     modes.dedup();
     std::fs::set_permissions(work.join("ro"), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -132,7 +146,10 @@ fn j94_7_rows_answer_like_node() {
         assert!(code.contains(lowered), "`{lowered}` missing in:\n{code}");
     }
     let adapters = ts2py_bantamkit::adapters_module("._ts2py_runtime");
-    assert_eq!(answer(ts2py::RUNTIME, &adapters, &code, "j94-7-probe"), want());
+    assert_eq!(
+        answer(ts2py::RUNTIME, &adapters, &code, "j94-7-probe"),
+        want()
+    );
 }
 
 /// One mutation per row, each a plausible wrong port of it: the answer moves.

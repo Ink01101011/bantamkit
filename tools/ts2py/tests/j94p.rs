@@ -225,22 +225,38 @@ fn j94p_a_bool_contract_is_a_proven_bool() {
     let dir = scratch("j94p-bool");
     std::fs::write(dir.join("ts2py.toml"), BOOL_HOST).unwrap();
     std::fs::write(dir.join("adapters.py"), BOOL_ADAPTERS).unwrap();
-    let host = Arc::new(ts2py::Host::load(&dir.join("ts2py.toml")).unwrap_or_else(|e| panic!("{e}")));
+    let host =
+        Arc::new(ts2py::Host::load(&dir.join("ts2py.toml")).unwrap_or_else(|e| panic!("{e}")));
     let options = |host: Arc<ts2py::Host>| ts2py::Options {
         runtime_module: Some("._ts2py_runtime".to_string()),
         host,
         ..ts2py::Options::default()
     };
     let code = ts2py::compile(BOOL_APP, "src/app.ts", &options(host.clone())).unwrap();
-    assert!(code.contains("        if is_mark(ch) and ch != \"\u{301}\":\n"), "{code}");
-    assert!(code.contains("    return is_mark(s) or s == \"_\"\n"), "{code}");
-    assert!(!code.contains("_js_truthy(is_mark") && !code.contains("lambda"), "{code}");
+    assert!(
+        code.contains("        if is_mark(ch) and ch != \"\u{301}\":\n"),
+        "{code}"
+    );
+    assert!(
+        code.contains("    return is_mark(s) or s == \"_\"\n"),
+        "{code}"
+    );
+    assert!(
+        !code.contains("_js_truthy(is_mark") && !code.contains("lambda"),
+        "{code}"
+    );
     // The same row without its contract: the general forms.
     let mut plain = (*host).clone();
     plain.adapters.rows[0].contract = None;
     let code_plain = ts2py::compile(BOOL_APP, "src/app.ts", &options(Arc::new(plain))).unwrap();
-    assert!(code_plain.contains("_js_truthy(_js_and(is_mark(ch), lambda"), "{code_plain}");
-    assert!(code_plain.contains("_js_or(is_mark(s), lambda"), "{code_plain}");
+    assert!(
+        code_plain.contains("_js_truthy(_js_and(is_mark(ch), lambda"),
+        "{code_plain}"
+    );
+    assert!(
+        code_plain.contains("_js_or(is_mark(s), lambda"),
+        "{code_plain}"
+    );
     for (name, code) in [("bool", &code), ("plain", &code_plain)] {
         let run_dir = dir.join(name);
         let pkg = run_dir.join("pkg");

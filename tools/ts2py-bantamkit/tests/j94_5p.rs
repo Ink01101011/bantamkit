@@ -124,7 +124,11 @@ fn j94_5p_each_adapter_goes_red() {
             "    return s[:1].isalpha()\n",
         ),
     ] {
-        assert_eq!(adapters.matches(from).count(), 1, "{label}: not in the module once");
+        assert_eq!(
+            adapters.matches(from).count(),
+            1,
+            "{label}: not in the module once"
+        );
         let got = answers(&adapters.replacen(from, to, 1));
         assert!(
             !got.starts_with(&format!("{NODE}\n")) || !got.ends_with(" bad 0\n"),

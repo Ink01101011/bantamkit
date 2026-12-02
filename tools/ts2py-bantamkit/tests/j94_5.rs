@@ -156,10 +156,7 @@ fn j94_5_only_a_declared_row_answers_ns_f_g() {
         let refused = ts2py::compile_modules(&[("runtime-ts/src/t.ts", source)], &options())
             .err()
             .unwrap_or_else(|| panic!("compiled:\n{source}"));
-        assert!(
-            refused.iter().any(|l| l.contains(refusal)),
-            "{refused:?}"
-        );
+        assert!(refused.iter().any(|l| l.contains(refusal)), "{refused:?}");
     }
 }
 
@@ -242,7 +239,10 @@ fn j94_5_each_piece_goes_red_under_a_mutation() {
             "    if False:\n        # J94-5: `buf.includes(value)`",
         ),
     ] {
-        assert!(ts2py::RUNTIME.contains(from), "{what}: the mutation site moved");
+        assert!(
+            ts2py::RUNTIME.contains(from),
+            "{what}: the mutation site moved"
+        );
         let runtime = ts2py::RUNTIME.replacen(from, to, 1);
         assert_ne!(
             answer(&runtime, &adapters, &code, "j94-5-mutant-runtime"),
