@@ -152,7 +152,6 @@ def session_line(home: str | Path) -> str | None:
     return _g.session_line(_p(home))
 
 
-
 Sampler = Callable[[str, str], str]
 
 
@@ -179,8 +178,6 @@ def _arg(value: Any, name: str) -> str | None:
     if value.startswith(prefix):
         value = value[len(prefix) :]
     return value or None
-
-
 
 
 def _records(doc: Mapping[str, Any] | None) -> list[dict[str, Any]]:
@@ -216,8 +213,6 @@ def _waiting(state: Mapping[str, Any] | None) -> list[tuple[str, dict[str, Any]]
 # --------------------------------------------------------------------------------- list
 
 
-
-
 def _tuning(state: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
     """Description tunes waiting on a drafter (Task 10b's `entry.tune`), by name."""
     out = {}
@@ -234,19 +229,7 @@ def _tune_kinds(t: Mapping[str, Any]) -> list[str]:
     return [k for k in TUNE_KINDS if k in _strs(t.get("kinds"))]
 
 
-
-
-
-
-
-
 # ------------------------------------------------------------------------------ approve
-
-
-
-
-
-
 
 
 def _approve_proposal(
@@ -324,8 +307,6 @@ def _approve_proposal(
     rec["draft"] = draft_entry(out.drafter, out.text, now)
     write_proposals(home, doc)
     return _install(rec, doc, out.text, level, home, cwd, now)
-
-
 
 
 def _approve_split(
@@ -483,12 +464,6 @@ def _approve_split(
     return f"split skill {name} into {' and '.join(done)}.\nundo: {COMMAND} undo {name}"
 
 
-
-
-
-
-
-
 def _approve_tune(
     name: str,
     entry: Mapping[str, Any],
@@ -584,14 +559,6 @@ def _approve_tune(
         f"{name} was edited by hand, so its tuned description waits on you as a proposed "
         f"change: {COMMAND} list shows it"
     )
-
-
-
-
-
-
-
-
 
 
 def _state(home: str | Path) -> dict[str, Any] | None:
@@ -715,19 +682,6 @@ def render(
 
 
 # --------------------------------------------------------------------- the SessionStart line
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 __all__ = [

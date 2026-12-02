@@ -723,10 +723,13 @@ export async function run(ctx) {
       `${UNICODE_VERSION_TEXTS.length} RULED (the Unicode version under \`isalpha\`/\`\\p{L}\`) ` +
       `with ${UNICODE_VERSION_TEXTS.length} literal companions and ${UNICODE_VERSION_TWINS.length} ` +
       `NON-ruled ascii twins, each with its own both-sides literal`,
-    'ruled: CPython 3.12.13 unidata 15.0.0 against Node 25.2.1 Unicode 16.0 (ICU 77.1) — ' +
-      '4,924 of 1,112,064 code points disagree for alpha and 5,004 for alnum, all one-directional ' +
-      '(the port says letter where the reference does not). U+1C89 is the first. See ' +
-      'docs/porting.md, "`str.isalpha()` against `\\p{L}`"',
+    // J94-RF: this run's Node and Unicode are read, not written down; the counts are the
+    // measurement's, and say which runtimes they were measured on.
+    `ruled: the reference's unicodedata against Node ${process.version} Unicode ${process.versions.unicode} ` +
+      `(ICU ${process.versions.icu}) in this run. Measured on CPython 3.12.13 unidata 15.0.0 against ` +
+      'Node 25.2.1 Unicode 16.0: 4,924 of 1,112,064 code points disagreed for alpha and 5,004 for ' +
+      'alnum, all one-directional (the port says letter where the reference does not), U+1C89 the ' +
+      'first; the gap moves with either Unicode. See docs/porting.md, "`str.isalpha()` against `\\p{L}`"',
   );
   // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
   // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).

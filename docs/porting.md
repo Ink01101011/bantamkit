@@ -4358,6 +4358,25 @@ Q1 is item 14 above. Ruling 25's second site, the host's gather with a cwd that 
 of the home, moved with `realpathSync.native` (J94-5; `--suite skill-host`
 `case/gather-cwd-a-case-variant-of-the-home`; entry 56).
 
+**OPEN: three differences the G6 review found, not ruled and not accepted (J94-R findings 4, 5
+and 12; written down by J94-RF, behaviour unchanged).** None is pinned; each waits for the owner.
+
+- `improve_step` on a proposals record whose `evidence` is a number or a bool (predates G6): Python
+  raises `TypeError` and `daily` swallows it, so the step's run ends there; Node skips the record.
+  Reproduce: an installed skill whose `cluster` names a record `{"id": "c1", "evidence": 5}` in
+  `skill-proposals.json`, then `improve_step`: `for ev in (rec.get("evidence") or [])` at
+  `skillinstall.py:554` iterates the `5`; `skillinstall.ts:122` takes `[]` unless it is an array.
+- `find_repo` on a cwd spelled in another case on a case-insensitive disk (predates G6): Python
+  keeps the spelling given (`os.path.realpath`), Node answers the on-disk spelling
+  (`realpathSync.native`), so the repo top and the repo id differ. Reproduce (macOS, APFS):
+  `git init <d>/Repo`, then `find_repo("<d>/repo")` answers top `<d>/repo`, id `00cae02f0d350f79`
+  in Python and `findRepo` top `<d>/Repo`, id `066cd0e371f1b98f` in Node (J94-RF, one run).
+- The Windows branch of the `fs.rmSync` adapter's `_remove_all` (`_ts2py_adapters.py`) decides
+  directory-or-not from `os.lstat`'s mode and recurses into what it calls a directory, so a
+  directory junction may have its TARGET's contents deleted where Node removes only the junction.
+  Read from code, unmeasured (no Windows run). Reproduce on Windows: `mklink /J <d>\j <t>`, a file
+  in `<t>`, then `rm_sync("<d>", {"recursive": True, "force": True})`, and look in `<t>`.
+
 **Speed.** Each generating unit had a speed unit (J94-3P to J94-9P) that measured the generated
 module against the hand-written one, interleaved, best of 7, pure and compiled with mypyc, and
 fixed each cause where it lives (`RULES.md`, the `J94-<n>P` sections, with the tables). The rows
