@@ -1405,6 +1405,14 @@ why = "Python is the reference: `assignOwn` is Python's `dict.update(source)` ov
 
 [[adapter]]
 module = "runtime-ts/src/pysem.ts"
+name = "pyCut"
+py_name = "py_cut"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `pyCut(s, n)` is CPython's `s[:n]` for a count `n` >= 0, the first `n` code points with a lone surrogate counted as one (pysem.ts: `[...s].slice(0, n).join('')`, the string itself when it has no more); the hand-written skilldraft's `bundle` cut each evidence prompt with `[:500]`. An exact `str` for a `str` and an `int`, anything else refused (TypeError). J94-7P: `--suite skill-draft` and the J94-7P corpus (lone surrogates, astral characters, cuts at every position) against Node."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
 name = "pyLstrip"
 py_name = "py_lstrip"
 kind = "function"

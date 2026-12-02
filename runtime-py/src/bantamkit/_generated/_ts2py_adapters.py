@@ -23,7 +23,6 @@ import zlib as _zlib
 
 from ._ts2py_runtime import (
     _JS_UNDEFINED,
-    _js_lacks_surrogate,
     _js_lifted,
     _js_m_toLowerCase,
     _js_num,
@@ -1526,8 +1525,13 @@ def is_text_key(key, *_):
 
 
 def well_formed(text, *_):
-    if type(text) is str and _js_lacks_surrogate(text):
-        return text
+    if type(text) is str:
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            pass
+        else:
+            return text
     return _factfile("well_formed")(text)
 
 
@@ -3249,6 +3253,12 @@ def assign_own(target, source, *_):
         raise TypeError("ts2py: assignOwn of anything but two plain objects is outside the subset")
     target.update(source)
     return _JS_UNDEFINED
+
+
+def py_cut(s, n, *_):
+    if type(s) is not str or type(n) is not int or n < 0:
+        raise TypeError("ts2py: pyCut of anything but a string and a count is outside the subset")
+    return s[:n]
 
 
 def py_lstrip(s, *_):

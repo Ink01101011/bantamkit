@@ -2309,3 +2309,56 @@ dict (`--suite skill-layer` and pytest).
 
 Moved: `_generated/skills.py` (the respelling) and `_generated/_ts2py_runtime.py` (`_js_m_split`).
 Every other generated module recompiles byte for byte.
+
+## J94-7P rules (#316 G6: the skill drafter's speed, without a changed answer)
+
+J94-7 measured the generated `skilldraftcore` slower than the hand-written `skilldraft` on three
+rows (`unfence` 12x, bundle + prompt + sha 2.9x pure / 2.6x compiled, `improve_prompt` 1.9x /
+1.8x). Measured again at 3e164ecb (cProfile, then the timing script): `unfence` spent 0.65 s of
+0.68 s in `re.Pattern.sub` under `_js_m_replace`, the edge pattern `^[ \t\r\n]+|[ \t\r\n]+$` run
+over the whole answer twice (the second time because the binding was not proven a string); the
+bundle path ran `clean`'s lone-surrogate `re.sub` through `_js_dispatch` / `_js_m_replace` per
+string (216 a bundle), the `[...s]` list per evidence prompt (`cpCut`, 3.9 µs a call against
+0.06 for `s[:500]`) and `dump_json(from_js(b))`'s tagged lift. Each was fixed where it lives:
+
+- **`unfence`, the emitter (G6-16, G6-17).** The edge pattern is now `str.strip`, and the binding
+  it initialises a proven `str` (so `endsWith`, `slice` and `length` are its own).
+- **`clean`, a TypeScript respelling.** It was factfile's `wellFormed` statement for statement
+  (the same lone-surrogate pattern, U+FFFD): `skilldraftcore.ts` calls `wellFormed` itself, whose
+  adapter row answers a `str` with no surrogate as it is. The row's test is now written inline (the
+  strict UTF-8 encode, one call fewer per string; `j94_4p.rs` pins the row against the compiled
+  function).
+- **`cpCut`, a new adapter row** (`pysem.ts` `pyCut`, Python's `s[:n]`; below).
+- **`bundleJson`, the adapter J94-4P made for it**: `dumpJsonJs(b, o)`, which is
+  `dumpJson(fromJs(b), o)` (Node unchanged; `j94_4p.rs` holds the Python equal over 20,006 values
+  with this option set).
+- **`bundle` and `signals`, a TypeScript respelling**: each field read once into a local the
+  `typeof` test narrows (the same values for a record of data properties, which every caller
+  passes), and `.map(clean)` an arrow, so the map is a comprehension.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-16 | `s.replace(/^[C]+\|[C]+$/g, '')` of a proven `str`, the same class `C` on both sides (G6-5's: ASCII characters listed one by one) and the `g` flag, is `s.strip(C)`: the first branch takes the leading run, the second the trailing run (the leftmost position whose rest is all `C`), a string all of `C` is taken whole by the first, and without the `m` flag neither anchor matches inside. The pattern of a G6-5 or G6-16 form may be a module `const` bound to the literal (not exported, the name not shadowed: ts2py refuses a local shadowing a module name), read as the literal (`replace` sets `lastIndex` to 0 for a `g` pattern and ignores it otherwise). Two classes, a one-sided `g`, the alternation without `g` (one match), an exported pattern, another replacement or an unproven receiver keep the general path. Taken by `skilldraftcore.ts` (`unfence`), and by `skillinstallcore.ts` (`stripSpaceTab`), `skillminecore.ts` (`messageAt`) and `skillreport.ts` (`stripWs`), which spell `/^[ \t]+\|[ \t]+$/g` | `tests/j94_7p.rs` (the probe against Node v26.13.0 pure and, with `TS2PY_MYPYC`, compiled: every ASCII control, NBSP, U+2028/U+2029, lone surrogates, astral text; 80,000 seeded checks against `_js_m_replace`; the written forms and the six kept general) |
+| G6-17 | A method name a compiled class also declares (`replace` here) is dispatched (`_js_dispatch`); when the receiver or an argument is still optimistic in a type-fact round, the dispatched answer is optimistic too, as the builtin call's below it already was. Before, the first round (where a module `const` read is optimistic) pinned "nothing proven" on the binding the call initialised, and facts only shrink, so `unfence`'s `text` stayed unproven in a multi-module compile (where `Box`-like classes declare `replace`) and was proven alone | `tests/j94_7p.rs` (`bound`: `text` proven; red with the old dispatch, the written-form test failing); moved `_generated/skillfile.py` (two `_js_m_test` of a now-proven `node` are `_JS_RE_n.search(_js_code_units(node))`, J87's own form) |
+
+### Adapters (J94-7P)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `pyCut` (new, `pysem.ts`) | `s[:n]` for a `str` and an `int` `n` >= 0; anything else TypeError | Python is the reference (the hand-written `bundle` cut with `[:500]`); `pysem.ts` ports it as `[...s].slice(0, n).join('')`, a spread keeping a lone surrogate whole, the string itself when it has no more | `--suite skill-draft` (exactly 500 code points, 501, astral past the cut); the mirrored `the bundle and unfence answer as before on the J94-7P edges` tests (a lone surrogate and a pair at the cut); the J94-7P corpus (20,000 calls against Node) |
+| `wellFormed` (changed) | the surrogate-free test inline (`text.encode("utf-8")`), else the compiled function | the same test as `_js_lacks_surrogate`, one call fewer | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,003 values against the compiled function) |
+
+Measured against the hand-written module at 2859b509 (interleaved, best of 7, one load, the
+J94-7 inputs; pure / compiled with mypyc, the generated at 3e164ecb in brackets): `unfence` 0.28x /
+0.27x (12.3x / 12.3x), bundle + prompt + sha 0.95x / 0.85x (2.92x / 2.56x), `bundle_json` 1.13x /
+1.12x (1.78x / 1.70x; both indent the JSON with CPython's pure-Python encoder, the rest is the
+lift), `improve_prompt` 1.11x / 1.09x (1.82x / 1.73x), the gate 0.99x / 0.86x (flat). Pinned: the ten `skill*`
+suites, `tests/j94_7p.rs`, the mirrored edge tests (Node and pytest), the J94-7 three-way sweep
+(seeds 13 and 29, 10,000 calls each, 0 differences generated vs Node), and a corpus of 20,000
+`unfence` / `bundle` / `bundleJson` / `promptSha256` calls against Node (lone surrogates, astral
+characters, every ASCII control, U+2028/U+2029, nested fences, prompts at the cut; 0 differences).
+
+Moved: `_generated/skilldraftcore.py` (the respellings, G6-16, G6-17), `_generated/skillfile.py`
+(G6-17), `_generated/skillinstallcore.py`, `_generated/skillminecore.py` and
+`_generated/skillreport.py` (G6-16), and `_generated/_ts2py_adapters.py` (`pyCut`, `wellFormed`).
+Every other generated module recompiles byte for byte.

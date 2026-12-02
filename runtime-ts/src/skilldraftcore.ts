@@ -19,8 +19,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { dumpJson, fromJs } from './pyjson.js';
-import { cmpCodepoint, pyRepr } from './pysem.js';
+import { wellFormed } from './memory/factfile.js';
+import { dumpJsonJs } from './pyjson.js';
+import { cmpCodepoint, pyCut, pyRepr } from './pysem.js';
 import { KIND_SHARED_PHRASE, auditRoots } from './skillaudit.js';
 import type { LabelledRoot } from './skillaudit.js';
 import {
@@ -79,7 +80,6 @@ export const DRAFT_INSTRUCTIONS = [
   'Answer with the SKILL.md text only: no preamble, no explanation, no code fence around it.',
 ].join('\n');
 
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const ITEM = /^[ \t]{0,3}(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)/;
 // The `[` inside the class escaped and `\f\v` spelled `\x0c\x0b`: the same class (an identity
 // escape without the u flag; the same two code units), in the syntax ts2py lowers.
@@ -108,34 +108,37 @@ export interface Bundle {
   steps: string[];
 }
 
-const clean = (s: string): string => s.replace(LONE_SURROGATE, '�');
-const str = (v: unknown): string => (typeof v === 'string' ? clean(v) : '');
+// `wellFormed` (each lone surrogate U+FFFD) was this module's own `clean`, the same replace by the
+// same pattern (J94-7P: factfile's, whose adapter row answers a `str` with no surrogate as it is).
+const str = (v: unknown): string => (typeof v === 'string' ? wellFormed(v) : '');
 const strs = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map(clean) : [];
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => wellFormed(x)) : [];
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-const cpCut = (s: string, n: number): string => {
-  const cps = [...s];
-  return cps.length <= n ? s : cps.slice(0, n).join('');
-};
 
 function signals(v: unknown): Record<string, boolean> {
   if (!isObj(v)) return {};
   const out: Record<string, boolean> = {};
   for (const k of Object.keys(v).sort(cmpCodepoint)) {
-    if (typeof v[k] === 'boolean') out[clean(k)] = v[k] as boolean;
+    const x = v[k];
+    if (typeof x === 'boolean') out[wellFormed(k)] = x;
   }
   return out;
 }
 
-/** The evidence bundle for one proposals record, built from named fields only (X4). */
+/**
+ * The evidence bundle for one proposals record, built from named fields only (X4). J94-7P: each
+ * field is read once into a local the `typeof` test narrows (the same values for a record of data
+ * properties, which every caller passes), so ts2py proves what it tests.
+ */
 export function bundle(cluster: Record<string, unknown>): Bundle {
   const evidence: EvidenceItem[] = [];
   const ev = cluster.evidence;
   for (const e of Array.isArray(ev) ? ev : []) {
     if (!isObj(e)) continue;
-    // Cut on the raw text, then clean: Python's `str[:n]` counts a lone surrogate as one.
-    const cut = typeof e.prompt === 'string' ? clean(cpCut(e.prompt, EVIDENCE_PROMPT_CHARS)) : '';
+    // Cut on the raw text, then `wellFormed`: Python's `str[:n]` counts a lone surrogate as one.
+    const raw = e.prompt;
+    const cut = typeof raw === 'string' ? wellFormed(pyCut(raw, EVIDENCE_PROMPT_CHARS)) : '';
     evidence.push({
       id: str(e.id),
       paths: strs(e.paths),
@@ -148,7 +151,8 @@ export function bundle(cluster: Record<string, unknown>): Bundle {
   const pf = cluster.pitfalls;
   for (const p of Array.isArray(pf) ? pf : []) {
     if (!isObj(p)) continue;
-    pitfalls.push({ failure: typeof p.failure === 'string' ? clean(p.failure) : null, id: str(p.id) });
+    const failure = p.failure;
+    pitfalls.push({ failure: typeof failure === 'string' ? wellFormed(failure) : null, id: str(p.id) });
   }
   return {
     cluster: str(cluster.id),
@@ -161,7 +165,7 @@ export function bundle(cluster: Record<string, unknown>): Bundle {
 }
 
 export function bundleJson(b: Bundle): string {
-  return dumpJson(fromJs(b), { indent: 2, sortKeys: true, ensureAscii: false });
+  return dumpJsonJs(b, { indent: 2, sortKeys: true, ensureAscii: false });
 }
 
 /** `[system, user]`: the exact two messages every drafter that drafts is sent. */
@@ -179,7 +183,7 @@ export function evidenceIds(b: Bundle): Set<string> {
 
 /** The answer with surrounding blank space cut, and one code fence around it all removed. */
 export function unfence(answer: string): string {
-  let text = clean(answer).split('\r\n').join('\n').replace(EDGE_WS, '');
+  let text = wellFormed(answer).split('\r\n').join('\n').replace(EDGE_WS, '');
   const m = FENCE_OPEN.exec(text);
   if (m !== null && text.endsWith('\n```')) {
     text = text.slice(m[0].length, text.length - '\n```'.length).replace(EDGE_WS, '');
@@ -344,7 +348,7 @@ function shared(
  */
 export function gate(text: string, b: Bundle, home: string, cwd: string | null, own: string | null = null): GateResult {
   // A lone surrogate is U+FFFD before any reader sees it (PyYAML refuses one raw).
-  text = clean(text);
+  text = wellFormed(text);
   let doc: SkillDoc;
   try {
     doc = parseSkill(text);
@@ -458,12 +462,12 @@ export function improveBundle(cluster: Record<string, unknown> | null, clusterId
   const b: Bundle =
     cluster !== null
       ? bundle(cluster)
-      : { cluster: clean(clusterId), evidence: [], keywords: [], level: '', pitfalls: [], steps: [] };
+      : { cluster: wellFormed(clusterId), evidence: [], keywords: [], level: '', pitfalls: [], steps: [] };
   const have = evidenceIds(b);
   for (const i of ids) {
-    if (typeof i !== 'string' || !i || have.has(clean(i))) continue;
-    have.add(clean(i));
-    b.evidence.push({ id: clean(i), paths: [], prompt: '', signals: {}, tools: [] });
+    if (typeof i !== 'string' || !i || have.has(wellFormed(i))) continue;
+    have.add(wellFormed(i));
+    b.evidence.push({ id: wellFormed(i), paths: [], prompt: '', signals: {}, tools: [] });
   }
   return b;
 }
@@ -483,7 +487,7 @@ export function improvePrompt(
     parts.join('\n\n') +
     `\n\nThe counts: ${c('injects')} injections, ${c('false_fires')} of them in a session ` +
     `that never used it; ${c('misses')} pieces of its work done without it.\n\n` +
-    `The skill now:\n\n\`\`\`markdown\n${clean(skillText)}\`\`\`\n\n` +
+    `The skill now:\n\n\`\`\`markdown\n${wellFormed(skillText)}\`\`\`\n\n` +
     `The evidence bundle:\n\n\`\`\`json\n${bundleJson(b)}\n\`\`\`\n`;
   return [IMPROVE_SYSTEM, user];
 }
@@ -491,7 +495,7 @@ export function improvePrompt(
 /** `skillText` with the description of `answer`; SkillFileError when it has none to take. */
 export function spliceDescription(answer: string, skillText: string): string {
   const got = parseSkill(unfence(answer));
-  const doc = parseSkill(clean(skillText));
+  const doc = parseSkill(wellFormed(skillText));
   return render({ name: doc.name, description: got.description, metadata: doc.metadata, body: doc.body });
 }
 

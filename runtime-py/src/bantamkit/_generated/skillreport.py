@@ -143,11 +143,14 @@ def _plural(count, word):
     return _js_str(count) + " " + _js_str(word) if _js_strict_eq(count, 1) else _js_str(count) + " " + _js_str(word) + "s"
 
 
+def _strip_ws__typed(s):
+    return s.strip(" \t")
+
+
 def _strip_ws(s):
+    if type(s) is str:
+        return _strip_ws__typed(s)
     return _js_dispatch(s, "replace", _js_m_replace, _JS_RE_0, "")
-
-
-_strip_ws__typed = _strip_ws
 
 
 def _locate__typed(file, plugin):

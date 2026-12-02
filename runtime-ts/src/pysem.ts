@@ -138,6 +138,16 @@ export function pySearchWord(alternatives: string, text: string): string | null 
   return m === null ? null : m[1]!;
 }
 
+/**
+ * `s[:n]` for a count `n` >= 0: the first `n` code points, a lone surrogate counted as one (a
+ * spread splits a string by code point and keeps a lone surrogate whole), or `s` itself when it
+ * has no more (J94-7P; the Python adapter is `s[:n]`).
+ */
+export function pyCut(s: string, n: number): string {
+  const cps = [...s];
+  return cps.length <= n ? s : cps.slice(0, n).join('');
+}
+
 const PY_LSTRIP = new RegExp(`^${PY_WS_CLASS}+`);
 
 /** `str.lstrip()` with no argument. */

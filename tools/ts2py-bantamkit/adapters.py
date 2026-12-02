@@ -22,7 +22,6 @@ import zlib as _zlib
 
 from __RUNTIME__ import (
     _JS_UNDEFINED,
-    _js_lacks_surrogate,
     _js_lifted,
     _js_m_toLowerCase,
     _js_num,
@@ -1855,11 +1854,17 @@ def is_text_key(key, *_):
 def well_formed(text, *_):
     """`wellFormed` (factfile.ts, J94-4): `_generated/factfile.py`'s, compiled from it.
 
-    J94-4P: a `str` holding no code point in U+D800..U+DFFF (`_js_lacks_surrogate`) is answered
+    J94-4P: a `str` holding no code point in U+D800..U+DFFF (the strict UTF-8 encode) is answered
     as it is: its UTF-16 units hold surrogates only in the pairs of its astral characters, so the
-    lone-surrogate pattern matches nothing and the compiled `replace` answers the same string."""
-    if type(text) is str and _js_lacks_surrogate(text):
-        return text
+    lone-surrogate pattern matches nothing and the compiled `replace` answers the same string.
+    J94-7P: that test (the strict UTF-8 encode) written inline, one call fewer per string."""
+    if type(text) is str:
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            pass
+        else:
+            return text
     return _factfile("well_formed")(text)
 
 
@@ -4000,6 +4005,15 @@ def assign_own(target, source, *_):
         raise TypeError("ts2py: assignOwn of anything but two plain objects is outside the subset")
     target.update(source)
     return _JS_UNDEFINED
+
+
+def py_cut(s, n, *_):
+    """`pyCut` (runtime-ts/src/pysem.ts, J94-7P): CPython's `s[:n]` for an `int` `n` >= 0, the
+    first `n` code points (a lone surrogate one of them), which `[...s].slice(0, n).join('')` ports;
+    anything else refused (TypeError)."""
+    if type(s) is not str or type(n) is not int or n < 0:
+        raise TypeError("ts2py: pyCut of anything but a string and a count is outside the subset")
+    return s[:n]
 
 
 def py_lstrip(s, *_):

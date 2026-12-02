@@ -1825,11 +1825,14 @@ _NUMBERED: _JsAny = _JS_RE_4
 _EDGE: _JsAny = _JS_RE_5
 
 
+def _strip_space_tab__typed(s):
+    return s.strip(" \t")
+
+
 def _strip_space_tab(s):
+    if type(s) is str:
+        return _strip_space_tab__typed(s)
     return _js_dispatch(s, "replace", _js_m_replace, _JS_RE_5, "")
-
-
-_strip_space_tab__typed = _strip_space_tab
 
 
 def _pitfall_line__typed(evidence_id, failure):

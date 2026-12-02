@@ -816,9 +816,9 @@ def _judge__typed(front, p, at):
         item = _JS_RE_15.search(_js_code_units(r)) is not None
         if _js_gt(n, _js_get(at, "m")) or _js_strict_eq(n, _js_get(at, "m")) and item or n == 0 and _js_strict_eq(_js_get(at, "m"), 0) and _JS_RE_16.search(_js_code_units(r)) is not None:
             node = _js_re_replace(_js_units_slice(_jsu_r, 1), _JS_RE_12, "") if item else r
-            if _js_m_test(_JS_RE_17, node):
+            if _JS_RE_17.search(_js_code_units(node)) is not None:
                 return True
-            return _js_m_test(_JS_RE_16, node) and not _js_m_test(_JS_RE_18, node)
+            return _JS_RE_16.search(_js_code_units(node)) is not None and not _JS_RE_18.search(_js_code_units(node)) is not None
     if _js_gt(n, _js_get(at, "m")):
         return True
     kv = _js_re_exec(_JS_RE_19, r)

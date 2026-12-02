@@ -382,3 +382,44 @@ test('the prompt bytes literal', () => {
   );
   assert.equal(sd.promptSha256(empty), '419d0266e51ae598d30536559562cd4843bd3293a71358323f8a1ebb4b52467f');
 });
+
+// J94-7P: the cut, `wellFormed`, the code-point key order and `unfence` as the generated Python
+// answers them (`pyCut`, the `wellFormed` row, `dumpJsonJs`, `strip` for the edge pattern).
+test('the bundle and unfence answer as before on the J94-7P edges', () => {
+  const b = sd.bundle({
+    id: 'c',
+    evidence: [
+      { id: 'e1', prompt: 'a'.repeat(499) + '\ud800' + 'b' },
+      { id: 'e2', prompt: 'a'.repeat(499) + '\u{1F600}' + 'b' },
+      { id: 'e3', prompt: 'x'.repeat(498) + '\udc80\ud800' + 'y' },
+      { id: 'e4', prompt: 'z'.repeat(500), signals: { '\u{1F600}': true, '\uff5a': true, a: false, b: 1, '\udc80': true } },
+    ],
+  });
+  assert.deepEqual(
+    b.evidence.map((e) => e.prompt),
+    ['a'.repeat(499) + '\ufffd', 'a'.repeat(499) + '\u{1F600}', 'x'.repeat(498) + '\ufffd\ufffd', 'z'.repeat(500)],
+  );
+  assert.deepEqual(Object.entries(b.evidence[3].signals), [['a', false], ['\ufffd', true], ['\uff5a', true], ['\u{1F600}', true]]);
+  // `sortKeys` orders the cleaned keys: U+FFFD after U+FF5A.
+  assert.ok(sd.bundleJson(b).includes('"signals": {\n        "a": false,\n        "\uff5a": true,\n        "\ufffd": true,\n        "\u{1F600}": true\n      }'));
+  const lists = sd.bundle({
+    keywords: ['k\ud800'],
+    steps: ['\udfffs'],
+    evidence: [{ id: 'e', tools: ['t\udc80'], paths: ['p\ud83d'] }],
+    pitfalls: [{ id: 'p', failure: 'f\udc80' }],
+  });
+  assert.deepEqual(
+    [lists.keywords, lists.steps, lists.evidence[0].tools, lists.evidence[0].paths, lists.pitfalls[0].failure],
+    [['k\ufffd'], ['\ufffds'], ['t\ufffd'], ['p\ufffd'], 'f\ufffd'],
+  );
+  for (const [answer, want] of [
+    ['\r\n```md\r\n body \r\n```\r\n', 'body'],
+    ['```\n```js\nx\n```\n```', '```js\nx\n```'],
+    ['\u2028```\nx\n```', '\u2028```\nx\n```'],
+    ['\u000b a \t', '\u000b a'],
+    ['```\n```', ''],
+    [' \ud800 ', '\ufffd'],
+  ]) {
+    assert.equal(sd.unfence(answer), want, JSON.stringify(answer));
+  }
+});

@@ -801,6 +801,10 @@ pub struct Lowerer<'s> {
     /// J94-4P: module `const`s bound to a plain object literal (`plain_object`): a `dict` in
     /// Python whatever is done to it later (no rebinding, no prototype change in the subset).
     plain_objects: HashSet<String>,
+    /// J94-7P: module `const`s, not exported, bound to a regex literal with no flag or `g`: the
+    /// pattern's text and whether it is `g`, for the `replace` forms that read the pattern (G6-5,
+    /// G6-16) through the name as through the literal.
+    regex_consts: HashMap<String, (String, bool)>,
     /// J94-4P: the argument's code of the array literal just lowered when it is `[...s]`, one
     /// spread of a proven `str` and nothing else (`array` sets it, a `.length` read takes it).
     str_spread: Option<String>,
@@ -1037,6 +1041,7 @@ impl<'s> Lowerer<'s> {
             generator_call_ok: false,
             frozen_objects: HashSet::new(),
             plain_objects: HashSet::new(),
+            regex_consts: HashMap::new(),
             str_spread: None,
             consts: HashSet::new(),
             narrow: Vec::new(),
@@ -1653,6 +1658,19 @@ impl<'s> Lowerer<'s> {
                                             && plain_object(o)
                                         {
                                             self.plain_objects.insert(id.name.to_string());
+                                        }
+                                        if !public
+                                            && let Some(Expression::RegExpLiteral(r)) = init
+                                            && (r.regex.flags.is_empty()
+                                                || r.regex.flags == RegExpFlags::G)
+                                        {
+                                            self.regex_consts.insert(
+                                                id.name.to_string(),
+                                                (
+                                                    r.regex.pattern.text.to_string(),
+                                                    r.regex.flags == RegExpFlags::G,
+                                                ),
+                                            );
                                         }
                                         if let Some(Expression::ObjectExpression(o)) = init
                                             && let Some(table) = fn_table(o)
@@ -6230,18 +6248,21 @@ impl<'s> Lowerer<'s> {
             // them that starts (ends) the string removed, which is `str.lstrip(C)` (`rstrip`). `C`
             // is ASCII, so each unit it matches is its own code point, and taking units off an end
             // leaves no new surrogate pair, so the answer is canonical as it stands.
+            //
+            // J94-7P (G6-16): the pattern read through a module `const` bound to the literal
+            // (`regex_consts`, not exported, the name not shadowed; `replace` resets or ignores
+            // `lastIndex`, so the shared object answers as a fresh literal would), and the
+            // alternation `^[C]+|[C]+$` with the `g` flag, the same class on both sides, is
+            // `str.strip(C)`: the first branch takes the leading run, the second the trailing run
+            // (the leftmost position whose rest is all `C`), and a string all of `C` is taken
+            // whole by the first.
             "replace"
                 if receiver.is_str
                     && args.len() == 2
-                    && let Some(Expression::RegExpLiteral(r)) = call
-                        .arguments
-                        .first()
-                        .and_then(|a| a.as_expression())
-                        .map(strip)
-                    && r.regex.flags.is_empty()
+                    && let Some((pattern, global)) = self.regex_pattern(call.arguments.first())
                     && matches!(call.arguments.get(1).and_then(|a| a.as_expression()).map(strip),
                         Some(Expression::StringLiteral(l)) if l.value.is_empty())
-                    && let Some((side, chars)) = strip_class(r.regex.pattern.text.as_str()) =>
+                    && let Some((side, chars)) = strip_class(pattern.as_str(), global) =>
             {
                 Some(returned(
                     Ret::Str,
@@ -6957,7 +6978,15 @@ impl<'s> Lowerer<'s> {
                     // (`_js_m_toString` dispatches to an instance itself.)
                     let mut all = vec![receiver.code, py_str(method), format!("_js_m_{method}")];
                     all.extend(args);
-                    return Py::atom(format!("_js_dispatch({})", all.join(", ")));
+                    let dispatched = Py::atom(format!("_js_dispatch({})", all.join(", ")));
+                    // J94-7P (G6-17): under an optimistic operand the answer is optimistic too, as the
+                    // builtin's below is: a round that has not proven the operand yet must not
+                    // pin "nothing proven" on the binding it initialises (facts only shrink).
+                    return if optimistic {
+                        dispatched.with_fact(None)
+                    } else {
+                        dispatched
+                    };
                 }
                 // J91-3 (#341): what the call proves of its answer from the receiver's or the
                 // argument's contents (`contents_fact`), taken before the codes are moved.
@@ -7760,6 +7789,25 @@ impl<'s> Lowerer<'s> {
             parts.push(py_str(piece));
         }
         Py::atom(format!("_js_regexp_dynamic({})", parts.join(", ")))
+    }
+
+    /// J94-7P: a `replace` pattern argument's text and whether it is `g`: a regex literal with no
+    /// flag or `g`, or a name bound to one in `regex_consts` and not shadowed here.
+    fn regex_pattern(&self, arg: Option<&Argument<'_>>) -> Option<(String, bool)> {
+        match arg.and_then(|a| a.as_expression()).map(strip)? {
+            Expression::RegExpLiteral(r)
+                if r.regex.flags.is_empty() || r.regex.flags == RegExpFlags::G =>
+            {
+                Some((
+                    r.regex.pattern.text.to_string(),
+                    r.regex.flags == RegExpFlags::G,
+                ))
+            }
+            Expression::Identifier(id) if !self.is_scoped(id.name.as_str()) => {
+                self.regex_consts.get(id.name.as_str()).cloned()
+            }
+            _ => None,
+        }
     }
 
     fn regex(&mut self, r: &RegExpLiteral<'_>) -> Py {
@@ -10196,8 +10244,15 @@ fn has_word(line: &str, word: &str) -> bool {
 /// characters one by one: a space, a printable ASCII character other than `\\ ] [ ^ -`, or one of
 /// the escapes `\\t \\n \\r \\f \\v`. Anything else (a range, a negation, a class escape, an empty
 /// class, another quantifier) is None.
-fn strip_class(pattern: &str) -> Option<(&'static str, String)> {
-    let (side, class) = if let Some(rest) = pattern.strip_prefix("^[") {
+/// J94-7P (G6-16): with the `g` flag, only `^[C]+|[C]+$` (the same `C` twice) is taken, as
+/// `("strip", C)`; a one-sided form keeps G6-5's no-flag condition.
+fn strip_class(pattern: &str, global: bool) -> Option<(&'static str, String)> {
+    let (side, class) = if global {
+        let (left, right) = pattern.split_once("]+|[")?;
+        let class = left.strip_prefix("^[")?;
+        (class == right.strip_suffix("]+$")?).then_some(())?;
+        ("strip", class)
+    } else if let Some(rest) = pattern.strip_prefix("^[") {
         ("lstrip", rest.strip_suffix("]+")?)
     } else {
         ("rstrip", pattern.strip_prefix('[')?.strip_suffix("]+$")?)

@@ -1769,7 +1769,7 @@ def _message_at__typed(s, i):
     if m is not None:
         lines = []
         for line in _js_m_split(_js_units_slice(_jsu_s, _js_num(i + m[0])), "\n"):
-            if _js_dispatch(line, "replace", _js_m_replace, _JS_RE_7, "") == m[1]:
+            if line.strip(" \t") == m[1]:
                 break
             lines.append(line)
         return _js_list_join(lines, "\n")
