@@ -307,6 +307,115 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
     (`dict` for the tuple key). The npm package takes JSON only, so none of these has an npm
     counterpart.
 
+Entries 41 to 63 are the skill catalogue, generated in #316 G6 (J94-3 to J94-9). Each answer
+moved to the npm package's by an owner ruling: the 25 skill divergences J94-1 pinned (2026-11-29),
+J94-2's five frontmatter divergences (2026-11-30), and the answers generation moved without a
+ruling, which the owner ruled Python as Node on 2026-12-02. Every "before" was run on the 0.40.0
+source, every "after" on this tree and on Node, with the same input (J94-D). J94-1's item 14 (a
+store path through `..` in `skill_roots`) is not an entry: the 0.40 Python already gave the answer
+both runtimes give now (the user root alone), and the owner accepted that answer on 2026-12-02.
+
+41. **A `SKILL.md` whose `metadata` holds a nested value is not a readable skill.** `validate` of
+    a skill whose frontmatter has `metadata:` / `  bantamkit-x:` / `    deep: v` (or a block
+    sequence under the key) answered `metadata bantamkit-x must be a string` in 0.40; it now
+    answers `SKILL.md frontmatter is not a readable mapping`. The skill file reads its frontmatter
+    with the fact-file codec alone, as the npm package does, and no longer falls back to PyYAML.
+    The skill layer skips such a skill on both runtimes, as before.
+42. **A CR or U+0085 inside a frontmatter value is kept as text.** `description: "x<CR>y"` and
+    `description: "x<U+0085>y"` were read as `x y` (PyYAML folds the break to a space); they are
+    now `x\ry` and `x\u0085y`. A plain value broken by U+2028 and continued on an indented line,
+    `description: x<U+2028>  y`, was `x\u2028y` and is now `x\u2028  y`.
+43. **A line under an empty-valued key that the codec does not read is refused.** `metadata:` /
+    `  ...` raised `SKILL.md metadata is not a mapping`; it now raises `SKILL.md frontmatter is not
+    a readable mapping`.
+44. **A metadata key `__proto__` is dropped.** `metadata:` / `  bantamkit-a: z` / `  __proto__: x`
+    gave `metadata` `{"__proto__": "x", "bantamkit-a": "z"}`; it is now `{"bantamkit-a": "z"}`.
+45. **A metadata key the codec cannot read is refused.** `metadata:` / `  0o17: x` gave
+    `{"0o17": "x"}`, and the keys `"q"`, `a b` and `é` were read the same way; each now raises
+    `SKILL.md frontmatter is not a readable mapping`.
+46. **An invalid date as a metadata key is refused, not a crash.** `metadata:` / `  2026-02-30: x`
+    raised `ValueError: day is out of range for month` out of `parse_skill`; it now raises
+    `SKILL.md frontmatter is not a readable mapping` (`SkillFileError`).
+47. **A NUL in a skill directory's path is Node's `TypeError`.** `write_dir_atomic` of a target
+    `skills/a<NUL>b` raised `ValueError: mkdir: embedded null character in path`; it now raises
+    `TypeError: The argument 'path' must be a string, Uint8Array, or URL without null bytes.
+    Received '<path>'`.
+48. **Undo removes a backup that is a symbolic link once it is restored.** `undo` of a skill whose
+    backup `backups/a-b/20261129T120000.000Z` is a link to a directory answered `restored a-b from
+    its backup of 20261129T120000.000Z` and left the link in place; it answers the same and the
+    link is gone, as a restored directory backup is.
+49. **An integer at 2^53 in `skills-state.json` is written as a double.** `write_state` with
+    `"big": 9007199254740992` wrote `"big": 9007199254740992`; it now writes `"big":
+    9007199254740992.0`, the npm package's bytes.
+50. **A skill directory that is a symbolic-link loop is skipped.** A skills root holding
+    `a-b -> a-b` beside a good skill `c-d` raised `OSError` (ELOOP) out of the `[skill]` layer; it
+    now offers `c-d` (`count` 1, `skipped` empty).
+51. **A project root under a working directory spelled with `..` is found.** `own_roots` with
+    `cwd` `proj/x/..`, where `proj/x` does not exist, answered only the user root
+    `<home>/.bantamkit/skills`; it now answers `<proj>/.bantamkit/skills` first, as `path.join`
+    collapses the `..`.
+52. **A promotion link path is answered for every source.** `link_path('/h/x/../.bantamkit/skills/a-b')`
+    was `/h/x/../.claude/skills/a-b`; it is now `/h/.claude/skills/a-b`. A source with fewer than
+    three parts or in Windows spelling raised `IndexError: 2`: `skills/a-b` and `a-b` now answer
+    `.claude/skills/a-b`, `/skills/a-b` answers `/.claude/skills/a-b`, and
+    `C:\Users\u\.bantamkit\skills\a-b` answers `.claude/skills/C:\Users\u\.bantamkit\skills\a-b`.
+53. **Removing a symlinked skill removes its set-aside link.** Uninstalling a skill whose
+    directory `skills/a-b` is a link to `../elsewhere/a-b` left `skills/a-b.old-<pid>-<n>`, a link,
+    behind; it is now removed. The target `elsewhere/a-b` is kept in both.
+54. **An install time outside the years 1 to 9999 is spelled as JavaScript spells it.** The
+    installer's timestamp of `-62135596800001` ms and of `253402300800000` ms raised
+    `OverflowError: date value out of range`; they are now `0000-12-31T23:59:59.999Z` and
+    `+010000-01-01T00:00:00.000Z`.
+55. **The miner's repository key is the on-disk spelling.** On a case-insensitive file system,
+    `repo_key` of `REAL` where the directory is `real` answered `<dir>/REAL/.git`; it now answers
+    `<dir>/real/.git` (`realpath` asks the file system, as the npm package does).
+56. **A working directory that is a case variant of the home is not a project.** The host's
+    gather with home `home` and cwd `HOME` (the same directory on a case-insensitive file system)
+    listed a `project` root `<dir>/HOME/.claude/skills` beside the `user` root; it now lists the
+    `user` root alone.
+57. **A set-aside skill directory whose name holds a line feed is skipped silently.** A skills root
+    holding `a<LF>b.tmp-1-2/SKILL.md` listed it, read it and named it in `skipped` (`count` 2); it
+    is now left out as every set-aside directory is (`count` 1). A name with no trailing
+    `-<digits>-<digits>` is still read and skipped as malformed.
+58. **The skill drafter's gate does not fall back from an unusable `TMPDIR`.** With `TMPDIR` a
+    directory it cannot write, a missing directory, or a file, the gate answered `ok` (Python's
+    `tempfile` fell back to `/tmp`); it now raises the error of creating its scratch directory
+    there, `EACCES`, `ENOENT` and `ENOTDIR`, as the npm package does. A `TMPDIR` with a trailing
+    slash still works.
+59. **A cluster record whose `evidence` or `pitfalls` is a number or a boolean has none.** The
+    bundle of `{"id": "c", "evidence": 5, "pitfalls": true, "keywords": ["k"]}` raised
+    `TypeError`; it now has `"evidence": []` and `"pitfalls": []`.
+60. **A tune prompt prints its counts as JavaScript does.** Counts `injects` `None`,
+    `false_fires` `True`, `misses` `False` printed `The counts: None injections, True of them in a
+    session that never used it; False pieces of its work done without it.`; they now print `0
+    injections, true of them ...; false pieces ...`. A count `2.0`, `-0.0` or `nan` printed `2.0`,
+    `-0.0`, `nan` and now prints `2`, `0`, `NaN`.
+61. **The skill files under a home spelled with `..` or a leading `//` are where `path.join` puts
+    them.** The drafts log, the proposals file, the audit record and the hand-off file
+    (`drafts_log`, `target_root`, `proposals_path`, `write_proposals`, `skillreport.state_path`,
+    `skillpropose.handoff_path`) kept the spelling: home `/x/../h` gave
+    `/x/../h/.bantamkit/skill-audit.json` and home `//x//` gave `//x/.bantamkit/skill-audit.json`;
+    they are now `/h/.bantamkit/skill-audit.json` and `/x/.bantamkit/skill-audit.json`. So under a
+    home spelled `<link>/../h`, where `<link>` points into another directory, the drafts log and
+    the proposals file were written under the link target's parent and are now written under the
+    lexical `h`, and the daily audit, which wrote no record there, writes
+    `h/.bantamkit/skill-audit.json`.
+62. **A skill whose `promoted` is `0` counts as promoted.** The `skills:` status line over a state
+    whose skills hold `promoted` `0`, `""`, `[]`, `{}`, `false`, `null` and nothing said `3
+    promoted`; it now says `4 promoted` (`0` counted, as JavaScript's `!== null && !== false`
+    counts it).
+63. **Library calls with values the npm types exclude answer as the npm package does.** These
+    shapes reach only a Python caller who builds the value by hand: `skilldraft.evidence_ids({})`
+    returned an empty set and now raises `TypeError`, as the npm package's `evidenceIds({})` throws
+    one (the sentences differ: Python's names the generated code's `_JsUndefined`, Node's says
+    `b.evidence is not iterable`); an evidence entry that is not a mapping
+    (`{"evidence": [{"id": "a"}, 5], "pitfalls": []}`) now adds the generated code's `undefined`
+    value beside `"a"`; `bundle_json({"k": (1, 2)})` wrote a list and now raises `TypeError`
+    (`cannot lift object into a PyValue`); `skillinstall.live_auto` and `skillmine.draft_candidate`
+    of a list or a string raised `AttributeError` and now answer `[]` and `None`;
+    `skillreport.surface_key` of a finding whose `kind` and `detail` are `1.0` and `2.0` answered
+    `1.0\ta\t2.0` and now answers `1\ta\t2`.
+
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1

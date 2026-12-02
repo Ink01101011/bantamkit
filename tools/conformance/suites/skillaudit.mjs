@@ -172,10 +172,15 @@ const PHRASE_TEXTS = [
  * reference does not, never the other way round, because 16.0 only ADDED characters. The first
  * is U+1C89 (CYRILLIC CAPITAL LETTER TJE), which is `Cn` — unassigned — in 15.0.0.
  *
- * `_is_letter` is the apostrophe guard, so a letter on one side and not the other flips
- * whether an apostrophe delimits: the REFERENCE finds a phrase here where the port finds
- * none. `_has_content` is the punctuation filter, so it flips the other way: the PORT keeps a
- * phrase the reference drops. Both directions are ruled below, each with a literal companion
+ * The apostrophe guard (`_is_letter` / `isLetter` when this was measured; since #316 G6 the
+ * generated `betweenApostrophes` asks `pysem.ts`'s `pyEndsWithAlpha` / `pyStartsWithAlpha`,
+ * whose adapter rows answer `str.isalpha()` in Python and `\p{L}` on Node) decides whether an
+ * apostrophe delimits, so a letter on one side and not the other flips it: the REFERENCE finds
+ * a phrase here where the port finds none. `_has_content` / `hasContent` (since G6
+ * `pyHasAlnum`) is the punctuation filter, so it flips the other way: the PORT keeps a
+ * phrase the reference drops. Recounted by J94-D on Node v26.13.0 (Unicode 17.0) and CPython
+ * 3.12.13 (15.0.0): 9,568 code points more are letters on Node and 9,661 more alphanumeric,
+ * U+1C89 still among them. Both directions are ruled below, each with a literal companion
  * saying which side answers what. See docs/porting.md, "`str.isalpha()` against `\p{L}`".
  */
 const UNICODE_VERSION_TEXTS = [
@@ -223,7 +228,7 @@ const UNICODE_VERSION_RULING =
   '25.2.1 carries Unicode 16.0 (ICU 77.1), 4,924 code points disagree for alpha and 5,004 for ' +
   'alnum, and every disagreement is one-directional — the port says letter where the reference ' +
   'does not, never the reverse, because 16.0 only added characters. U+1C89 is the first of ' +
-  'them: a letter in 16.0 and unassigned (Cn) in 15.0.0. It reaches two sites. In `_is_letter` ' +
+  'them: a letter in 16.0 and unassigned (Cn) in 15.0.0. It reaches two sites. In `_is_letter` (since G6 `pyEndsWithAlpha` / `pyStartsWithAlpha`) ' +
   'it is the apostrophe guard, so the REFERENCE emits a `shared-trigger-phrase` the port does ' +
   'not; in `_has_content` it is the punctuation filter, so the PORT keeps a phrase the ' +
   'reference drops. Not lifted, because the fix is one of two things this program will not ' +

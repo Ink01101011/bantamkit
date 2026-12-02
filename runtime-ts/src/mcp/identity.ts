@@ -725,8 +725,8 @@ const GIT_COMMIT_REFUSAL =
 /**
  * #316 G4 (J90-P8). The Python runtime ships a mypyc-compiled wheel and a pure one built from
  * the same `.py` files, so its `code_digest` and `build_id` cannot tell them apart and its
- * `compiled` field does: `mypyc (25 compiled, 1 interpreted)` or `none (0 compiled, 26
- * interpreted)` (the 24 generated modules and `_ts2py_runtime`, as of #316 G5). This runtime answers the same field in the same `<kind> (<detail>)` shape,
+ * `compiled` field does: `mypyc (36 compiled, 1 interpreted)` or `none (0 compiled, 37
+ * interpreted)` (the 35 generated modules and `_ts2py_runtime`, as of #316 G6). This runtime answers the same field in the same `<kind> (<detail>)` shape,
  * as a string rather than an `{unavailable}` object: nothing failed to be derived here, there
  * is no compiled build of a JavaScript package to report.
  */

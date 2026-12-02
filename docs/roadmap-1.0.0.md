@@ -380,6 +380,19 @@ over 2,788 lines of TypeScript, because `shiftwork.ts` was split in two and type
 other rows of the table, and its totals, were not rerun by this pass and were written before the
 tree changed under them: the same rerun reads G6 at 9 new calls (the table: 5).
 
+**What G6 took (J94-D, #316 G6).** Measured on this tree, not estimated: **18 new rules**
+(`RULES.md` G6-1 to G6-18: two in J94-4, eight in the J94-4P speed pass, one in J94-5, two in
+J94-5P, two in J94-8, two in J94-7P, one in J94-9P), **31 adapter rows added and 6 removed**
+(`git diff 5928e146 HEAD -- tools/ts2py-bantamkit/ts2py.toml`: 171 `[[adapter]]` rows before, 196
+after; the six removed are the G3 rows for the skill layer, which J94-6 compiled in the call), 16
+units (J94-1 and J94-2 before generation, seven generating units J94-3 to J94-9, seven speed units
+J94-3P to J94-9P) plus this docs pass and a review, and **12,984 generated lines** over 8,847 lines
+of TypeScript (`wc -l` of the eleven `_generated/` modules and their eleven sources), above the
+estimate's 5,129–6,190 because typed bodies write functions twice. The async halves of
+`skilldraft.ts`, `skillinstall.ts`, `skillmine.ts` and `skillpropose.ts` were not compiled: ts2py
+does not lower `async`/`await`, and the owner ruled on 2026-12-02 that they stay hand-written on
+both sides for 1.0.0 (`docs/porting.md`, *G6 as it stands*).
+
 The pyfs seam is the largest adapter surface and is not in the adapter column: 25 modules import
 25 distinct names from `memory/pyfs.ts` (62 exports), and since pyfs ports CPython's `os`
 behaviour, each of those becomes a Python-native adapter where Python IS the reference (the
@@ -684,8 +697,8 @@ The user-facing note #333 asks the 1.0.0 release notes to carry, kept here until
 
 > **Part of the Python package is now generated from TypeScript.** bantamkit's core logic (the
 > memory store, recall, layers, dream, the storage layer's lock, indexes, retention and tiers,
-> the fact-file codec, the event log, the token ledger, pricing, the work planner and shift work)
-> is written
+> the fact-file codec, the event log, the token ledger, pricing, the work planner, shift work and
+> the skill catalogue) is written
 > once, in `runtime-ts/src`, and a Rust compiler in the repository, `tools/ts2py`, compiles it
 > into the Python modules under `bantamkit/_generated/`. Those files ship in the wheel, so
 > `pip install bantamkit` and `npx bantamkit-mcp` need no Rust. On macOS (Apple silicon) and

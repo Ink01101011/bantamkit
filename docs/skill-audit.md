@@ -180,7 +180,8 @@ is new, in one SessionStart line. The spec is
 `docs/superpowers/specs/2026-10-15-skill-audit-command-and-auto-design.md` (decisions K1–K3).
 
 **The split.** The `skill_audit` TOOL still reads nothing but `root`. `skillhost`
-(`runtime-py/src/bantamkit/skillhost.py`, `runtime-ts/src/skillhost.ts`) is the layer that reads
+(`runtime-ts/src/skillhost.ts`; the Python is generated from it, `bantamkit/skillhost.py` a shim
+over `_generated/skillhost.py`, #316 G6) is the layer that reads
 the machine, and only the prompt and the daily run call it. `skillreport` builds the record, the
 proposals, the report, the status line and the SessionStart line. The pure core gained one entry,
 `audit_roots` / `auditRoots`: several labelled roots audited as ONE catalogue.

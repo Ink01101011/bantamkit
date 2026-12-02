@@ -163,7 +163,10 @@ A chain, first answer wins:
    `skill_propose` command; one `sampling/createMessage`, `maxTokens` 4096);
 2. **an OpenAI-compatible endpoint**, `BANTAMKIT_LLM_URL` + `BANTAMKIT_LLM_MODEL` (both set;
    `POST <url>/chat/completions`, `Authorization: Bearer none`). Node has its own client
-   (`runtime-ts/src/client.ts`) sending the same request bytes as Python's `client.py`;
+   (`runtime-ts/src/client.ts`) sending the same request bytes as Python's `client.py`. The
+   drafters and the walks that await them (`draft`, `improve`) stay hand-written in each runtime;
+   the bundle, the prompt and the gate are generated from `skilldraftcore.ts` (#316 G6,
+   `docs/porting.md`, *G6 as it stands*);
 3. **the host agent**, when you run the command: it is handed the evidence bundle and the path to
    write `SKILL.md` to with its own file tools.
 

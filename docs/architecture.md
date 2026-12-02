@@ -43,13 +43,16 @@ for these modules, and `tools/ts2py` (a Rust compiler built on oxc; its subset i
 |---|---|---|---|
 | `workplan.py` | `workplan.ts` | 1 — Core | `bantamkit/workplan.py` |
 | `pyyaml.py`, `factfile.py` | `memory/pyyaml.ts`, `memory/factfile.ts` | 1 — Core | `bantamkit/memory/factcodec.py` |
-| `store.py`, `native.py`, `retrieval.py`, `usage.py`, `queries.py`, `layers.py`, `dream.py`, `component.py` | `memory/*.ts`, same names | 1 — Core | `bantamkit/memory/<name>.py` |
+| `store.py`, `native.py`, `retrieval.py`, `usage.py`, `queries.py`, `layers.py`, `dream.py`, `component.py`, `skills.py` (#316 G6) | `memory/*.ts`, same names | 1 — Core | `bantamkit/memory/<name>.py` |
 | `pricing.py`, `tokenledger.py`, `jobbudget.py` | `pricing.ts`, `tokenledger.ts`, `jobbudget.ts` | 1 — Core (token accounting) | `bantamkit/<name>.py` |
 | `logsegment.py` | `storage/logsegment.ts` | 1 — Core | `bantamkit/storage/logsegment.py` |
 | `lock.py`, `hotindex.py`, `coldindex.py`, `retention.py`, `tiers.py` | `storage/*.ts`, same names | 1 — Core (the storage layer, #204) | `bantamkit/storage/<name>.py` |
 | `index.py` | `storage/index.ts` (the re-export table) | 1 — Core | none: `bantamkit/storage/__init__.py` stays the hand-written package file over the shims |
 | `eventlog.py` | `eventlog.ts` | 5 — Composition | `bantamkit/eventlog.py` |
 | `shiftworkcore.py`, `shiftwork.py` | `shiftworkcore.ts` (the judgements over a checkpoint already read), `shiftwork.ts` (the read, the ledger, the lock, the relay probe, `clock_in`, `clock_out`, `status`, `plan_batches`, the draft's write; #316 G5) | 5 — Composition | `bantamkit/shiftwork.py`: signatures, constants, the tag boundary between native values and the generated code's tagged ones, and the `time` attribute that stamps every ledger line |
+| `skillfile.py`, `skillhost.py`, `skillaudit.py`, `skilllabel.py`, `skillpromote.py`, `skillreport.py` | `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `skilllabel.ts`, `skillpromote.ts`, `skillreport.ts` (#316 G6) | the layer of the hand-written module each replaced; generation moved none (`skillaudit.py` is one of `test_layers.py`'s core modules) | `bantamkit/<name>.py` (`skilllabel` through `bantamkit/skillmine.py`) |
+| `skilldraftcore.py`, `skillinstallcore.py`, `skillminecore.py`, `skillproposecore.py` | `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillproposecore.ts`: the synchronous half of `skilldraft.ts`, `skillinstall.ts`, `skillmine.ts` and `skillpropose.ts`, which re-export it and keep, uncompiled, the half that awaits a drafter (#316 G6) | as the row above | `bantamkit/skilldraft.py`, `skillinstall.py`, `skillmine.py`, `skillpropose.py`; each also keeps that awaiting half hand-written in Python (`docs/porting.md`, *G6 as it stands*) |
+| none: reached through an adapter row | `oserror.ts` (`isOsError`), `skillreportdeps.ts` (the `skillreportDeps` test seam), both Node-only modules (#316 G6) | as the row above | — |
 | `_ts2py_runtime.py`, `_ts2py_adapters.py` | `tools/ts2py/python/ts2py/runtime.py`, `tools/ts2py-bantamkit/adapters.py` | support, no layer | — |
 
 A generated module stays in the layer its TypeScript source is in; generation moves no
@@ -66,7 +69,7 @@ boundary. Two seams keep it there:
   error. JS semantics the subset needs (`===`, UTF-16 strings, `sort`) are in
   `_ts2py_runtime.py`.
 
-**The compiled build.** The same 24 modules and `_ts2py_runtime.py` are also compiled with mypyc
+**The compiled build.** The same 35 modules and `_ts2py_runtime.py` are also compiled with mypyc
 into the platform wheels on PyPI (`BANTAMKIT_MYPYC=1` in `runtime-py/hatch_build.py`,
 `tools/release/build-wheels.sh`); `_ts2py_adapters.py` stays interpreted. Compiling moves no
 layer and changes no answer: the conformance suites run against both builds

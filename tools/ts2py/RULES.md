@@ -1775,7 +1775,7 @@ the TypeScript (Node's answers unchanged: `npm test`) or by adapter rows:
 | Import | Python | Faithful because | Measured |
 |---|---|---|---|
 | `parseFrontmatterCodec`, `isTextKey`, `wellFormed`, `FactParseError` (`memory/factfile.ts`) | `_generated/factfile.py`'s `parse_frontmatter`, `is_text_key`, `well_formed` and its `FactParseError` class, imported lazily | compiled from the same TypeScript in the #315 codec call; no PyYAML fallback | `--suite skill-file` (J94-1's 63 frontmatter shapes, J94-2's rules, the five J94-2 divergences pinned equal) and J94-2's sweeps (124,896 frontmatters, 0 differ from Node) |
-| `fs.fsyncSync` (new), `fs.mkdirSync(p)` with no options, `fs.rmSync(p, {recursive: true, force: true})`, `fs.writeSync(fd, buf, offset, length)` (widened) | `os.fsync`; `os.mkdir(p, 0o777)`; Node v26's `binding.rmSync` with `recursive` ported (`std::filesystem::remove_all` once: `lstat`, a directory's entries depth first in directory order then the directory, a symlink removed and never followed, the first failure stops it, ENOENT answering as done); one `os.write` of `memoryview(buf)[offset:offset + length]` | Node builtin | `j94_4.rs` probe against Node (EEXIST, ENOENT, a written slice, a tree holding a symlink to a directory outside it, a symlink to a directory itself, a missing path); `--suite skill-file` `dir/undo-whose-backup-is-a-symlink` (the backup link removed, the owner's ruling) |
+| `fs.fsyncSync` (new), `fs.mkdirSync(p)` with no options, `fs.rmSync(p, {recursive: true, force: true})`, `fs.writeSync(fd, buf, offset, length)` (widened) | `os.fsync`; `os.mkdir(p, 0o777)`; Node v26's `binding.rmSync` with `recursive` ported (`std::filesystem::remove_all` once: `lstat`, a directory's entries depth first in directory order then the directory, a symlink removed and never followed, the first failure stops it, ENOENT answering as done; CORRECTED by J94-8: Node's `remove_all` carries on past a failed entry, see *Adapters (J94-8)*); one `os.write` of `memoryview(buf)[offset:offset + length]` | Node builtin | `j94_4.rs` probe against Node (EEXIST, ENOENT, a written slice, a tree holding a symlink to a directory outside it, a symlink to a directory itself, a missing path); `--suite skill-file` `dir/undo-whose-backup-is-a-symlink` (the backup link removed, the owner's ruling) |
 | a NUL in any `node:fs` path (`_node_path`) | Node's TypeError, `code` `ERR_INVALID_ARG_VALUE`, now with Node's sentence: `The argument '<arg>' must be a string, Uint8Array, or URL without null bytes. Received <inspected path>` (`oldPath` / `newPath` for `renameSync`, `existingPath` / `newPath` for `linkSync`, else `path`) | Node's `getValidatedPath` | `j94_4.rs` probe (mkdir, open, both rename arguments, rmSync, a 202-unit path cut at 128); `--suite skill-file` `dir/write-with-a-nul-in-the-name` |
 
 Moved: `_generated/skillfile.py` (new), `_generated/factfile.py` (`parse_frontmatter_codec`),
@@ -2517,3 +2517,31 @@ The pure `render_report` stays above 1.3x (see *Judged and left*).
 Moved: every generated module holding a template of five parts or more (G6-18):
 `_generated/component.py`, `_generated/dream.py`, `_generated/factfile.py`, `_generated/hotindex.py`, `_generated/jobbudget.py`, `_generated/layers.py`, `_generated/logsegment.py`, `_generated/native.py`, `_generated/pricing.py`, `_generated/pyyaml.py`, `_generated/queries.py`, `_generated/shiftwork.py`, `_generated/shiftworkcore.py`, `_generated/skillaudit.py`, `_generated/skilldraftcore.py`, `_generated/skillfile.py`, `_generated/skillinstallcore.py`, `_generated/skillminecore.py`, `_generated/skillpromote.py`, `_generated/skillproposecore.py`, `_generated/skillreport.py`, `_generated/skills.py`, `_generated/store.py`, `_generated/tiers.py`, `_generated/usage.py`, `_generated/workplan.py`; `_generated/_ts2py_runtime.py` (the two fast paths); `_generated/skillreport.py` also
 for the respellings. Every other generated module recompiles byte for byte.
+
+## G6 in one list (J94-D)
+
+Every rule G6 added, by number, with the section that holds its text and pins. The numbers run in
+the order the rules landed (J94-8's G6-14 and G6-15 before J94-7P's G6-16 and G6-17); none is
+reused or skipped. `docs/porting.md`, *G6 as it stands*, has the adapter rows in one table.
+
+| # | In short | Section |
+|---|---|---|
+| G6-1 | a call through a module `const` table of module functions reads the key when it runs | J94-4 rules |
+| G6-2 | `new Date(ms).getUTCMilliseconds()` | J94-4 rules |
+| G6-3 | `s.split(sep)` of a proven `str` is a fresh list of `str`s | J94-4P rules |
+| G6-4 | `s.split(sep).length` counts the separator | J94-4P rules |
+| G6-5 | a one-sided `replace(/^[C]+/, '')` / `(/[C]+$/, '')` is `lstrip` / `rstrip` | J94-4P rules |
+| G6-6 | `t += r` of a proven `str` appends in place | J94-4P rules |
+| G6-7 | `C[k]` of a module object literal by a proven `str` key | J94-4P rules |
+| G6-8 | `n.toString(R)` of a proven index, radix 2, 8, 10 or 16 | J94-4P rules |
+| G6-9 | `Object.keys(o).sort(cmp)` with a code-point comparator | J94-4P rules |
+| G6-10 | `[...s].length` of a proven `str` | J94-4P rules |
+| G6-11 | `ns.f.g(...)` through an adapter row named `f.g` (`realpathSync.native`) | J94-5 rules |
+| G6-12 | `Object.hasOwn(o, k) ? o[k] : undefined` | J94-5P rules |
+| G6-13 | `xs.slice(a, b)` of a proven list, and its `.join` | J94-5P rules |
+| G6-14 | `delete o[k]` / `delete o.k` | J94-8 |
+| G6-15 | `class C extends B`, `B` an Error class imported in the call | J94-8 |
+| G6-16 | the two-sided `replace(/^[C]+\|[C]+$/g, '')` is `strip(C)` | J94-7P rules |
+| G6-17 | a dispatched method's answer stays optimistic in a type-fact round | J94-7P rules |
+| G6-18 | a template literal of five safe parts or more is one `"".join` | J94-9P rules |
+
