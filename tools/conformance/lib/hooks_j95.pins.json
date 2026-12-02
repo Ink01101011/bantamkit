@@ -1,0 +1,361 @@
+{
+ "post-edit/canonical": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n"
+   }
+  }
+ },
+ "post-edit/relative-file-from-process-cwd": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n"
+   }
+  }
+ },
+ "post-edit/symlinked-cwd": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n"
+   }
+  }
+ },
+ "post-edit/linked-worktree": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID WT>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n"
+   }
+  }
+ },
+ "post-edit/bare-repo-cwd": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {}
+  }
+ },
+ "post-edit/no-git-on-path": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {}
+  }
+ },
+ "post-edit/file-outside-repo": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}"
+   }
+  }
+ },
+ "stdin/bom-before-object": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/invalid-utf8-in-a-string": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}"
+   }
+  }
+ },
+ "stdin/lone-surrogate-escape-in-prompt": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}"
+   }
+  }
+ },
+ "stdin/truncated-object": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/unknown-event": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Notification",
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/big-non-ascii-prompt-no-store": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}"
+   }
+  }
+ },
+ "post-edit/file-path-in-another-case": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n"
+   }
+  }
+ },
+ "post-edit/cwd-in-another-case": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n"
+   }
+  }
+ },
+ "post-edit/gitfile-with-a-bom": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {}
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID WT>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n"
+   }
+  }
+ },
+ "post-edit/nfd-name-on-disk-given-nfc": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"café/x.txt\"}\n"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"café/x.txt\"}\n"
+   }
+  }
+ },
+ "pre-read/nul-in-file-path": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "error",
+     "error": "ValueError: stat: embedded null character in path"
+    }
+   ],
+   "files": {}
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {}
+  }
+ },
+ "post-edit/cwd-is-an-array": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {}
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "error",
+     "error": "TypeError [ERR_INVALID_ARG_TYPE]: The \"paths[0]\" argument must be of type string. Received an instance of Array"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/empty": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": null,
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/top-level-array": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": null,
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/multibyte-split-across-64k-pipe-chunks": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 9,
+     "sha256IsOfTheInput": false
+    }
+   ],
+   "files": {}
+  }
+ }
+}

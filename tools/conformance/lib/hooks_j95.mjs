@@ -1,0 +1,283 @@
+/**
+ * #316 G7 prep (J95-1): the hook adapter's user paths no `hooks`/`touch-*` case reached, the
+ * hand-written Python against the port, as PROCESSES, before any G7 module is generated.
+ *
+ * WHY. G7 generates the Python of the hook adapter and the touch modules from their TypeScript,
+ * and a two-runtime differential is blind to a bug Node already has: once generated, Python
+ * inherits it. These specs feed `bantamkit-mcp --hook` RAW STDIN BYTES (the `hooks` suite only
+ * ever sends `JSON.stringify(payload)`), over a git bed shaped like a user's: a file path or cwd
+ * spelled in another case on a case-insensitive disk, a linked worktree, a `.git` file with a
+ * BOM, a symlinked cwd, a bare repo, no git on PATH, an NFD file name, a NUL in a path, a
+ * non-string cwd, a BOM / invalid UTF-8 / a lone surrogate / a truncated object on stdin, and a
+ * prompt larger than one 64 KiB pipe chunk.
+ *
+ * ONE BED PATH, TWO RUNS. Each spec builds its bed once at one absolute path, runs the reference,
+ * restores the bed, runs the port; HOME is per side. What is compared is the exit code, stdout,
+ * the hook-log records (`ts`/`ms` dropped, an `error` reduced to its exception line) and every
+ * file the run left under `<HOME>/.bantamkit` except the hook log, with the bed path, HOME and
+ * each touch-log `ts` masked and a touch log's repo id named by which spelling it hashes.
+ *
+ * TWO KINDS OF SPEC (the J93-1/J94-1 shape):
+ *   - agree: the observations must be identical, and each side must equal the literal in
+ *     `hooks_j95.pins.json`, so a change made to both sides at once still fails.
+ *   - unruled: the sides differ today. A `ruling: UNRULED DIVERGENCE (J95-1)` case (required to
+ *     differ: red, STALE, the day they agree) and a literal per side (red the day either moves).
+ *     Not ruled in docs/porting.md and not fixed: the owner rules each one.
+ *
+ * `--j95-record=<file>` (a runner option) writes the observations as a pins file instead of
+ * comparing; `--j95-only=1` runs these specs and nothing else of `hooks`.
+ * POSIX only (symlinks, a case-insensitive-disk probe); the case-variant specs are withheld
+ * where the bed's disk is case-sensitive, since there the variant spelling does not exist.
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const CLI_REF = join(HERE, '..', 'ref', 'cli_ref.py');
+const PINS = join(HERE, 'hooks_j95.pins.json');
+export const UNRULED = 'UNRULED DIVERGENCE (J95-1): not ruled in docs/porting.md and not fixed; ';
+
+const SCRUBBED = ['BANTAMKIT_MEMORY_DIR', 'CLAUDE_COWORK_MEMORY_PATH_OVERRIDE', 'TOOL_METRICS_DIR', 'BANTAMKIT_DREAM_TIMEOUT_MS', 'BANTAMKIT_ASSETS', 'COLUMNS', 'LINES', 'BANTAMKIT_REPLY_NATIVE', 'BANTAMKIT_REPLY_LANG', 'BANTAMKIT_VIA'];
+const GIT_ENV = { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b', GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z', GIT_CONFIG_NOSYSTEM: '1' };
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: 'ignore', env: { ...process.env, ...GIT_ENV } });
+const sha16 = (s) => createHash('sha256').update(s, 'utf8').digest('hex').slice(0, 16);
+
+function repo(root, files = { 'Src/Main.ts': 'x\n', 'README.md': 'r\n' }) {
+  const top = join(root, 'Proj');
+  mkdirSync(top, { recursive: true });
+  git(top, 'init', '-q');
+  git(top, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  for (const [p, t] of Object.entries(files)) {
+    mkdirSync(dirname(join(top, p)), { recursive: true });
+    writeFileSync(join(top, p), t);
+  }
+  git(top, 'add', '-A');
+  git(top, 'commit', '-q', '-m', 'init');
+  return top;
+}
+const worktree = (r) => git(join(r, 'Proj'), 'worktree', 'add', '-q', join(r, 'WT'), '-b', 'wt');
+const J = (o) => Buffer.from(JSON.stringify(o), 'utf8');
+const post = (cwd, file) => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: '', cwd, tool_name: 'Edit', tool_input: { file_path: file }, tool_response: {} });
+const ups = (cwd, prompt) => J({ hook_event_name: 'UserPromptSubmit', session_id: 's1', transcript_path: '', cwd, prompt });
+
+// ======================================================================================== specs
+
+const SPECS = [
+  // ----------------------------------------------------------------------- agreeing paths
+  { name: 'post-edit/canonical', agree: true, bed: repo, stdin: (r) => post(join(r, 'Proj'), join(r, 'Proj/Src/Main.ts')) },
+  { name: 'post-edit/relative-file-from-process-cwd', agree: true, bed: repo, stdin: (r) => post(join(r, 'Proj'), 'Src/Main.ts'), cwd: (r) => join(r, 'Proj') },
+  { name: 'post-edit/symlinked-cwd', agree: true, bed: (r) => { repo(r); symlinkSync(join(r, 'Proj'), join(r, 'Link')); }, stdin: (r) => post(join(r, 'Link'), join(r, 'Link/Src/Main.ts')) },
+  { name: 'post-edit/linked-worktree', agree: true, bed: (r) => { repo(r); worktree(r); }, stdin: (r) => post(join(r, 'WT'), join(r, 'WT/Src/Main.ts')) },
+  { name: 'post-edit/bare-repo-cwd', agree: true, bed: (r) => { repo(r); git(r, 'clone', '-q', '--bare', join(r, 'Proj'), join(r, 'Bare.git')); }, stdin: (r) => post(join(r, 'Bare.git'), join(r, 'Bare.git/HEAD')) },
+  { name: 'post-edit/no-git-on-path', agree: true, bed: repo, stdin: (r) => post(join(r, 'Proj'), join(r, 'Proj/Src/Main.ts')), env: { PATH: '/nonexistent-j95' } },
+  { name: 'post-edit/file-outside-repo', agree: true, bed: (r) => { repo(r); writeFileSync(join(r, 'out.txt'), 'o'); }, stdin: (r) => post(join(r, 'Proj'), join(r, 'out.txt')) },
+  { name: 'stdin/bom-before-object', agree: true, bed: repo, stdin: (r) => Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), post(join(r, 'Proj'), join(r, 'Proj/Src/Main.ts'))]) },
+  { name: 'stdin/invalid-utf8-in-a-string', agree: true, bed: repo, stdin: (r) => Buffer.concat([ups(join(r, 'Proj'), 'how do I fix the hook').subarray(0, -2), Buffer.from([0xff, 0xfe, 0xc3]), Buffer.from('"}')]) },
+  { name: 'stdin/lone-surrogate-escape-in-prompt', agree: true, bed: repo, stdin: (r) => Buffer.from(ups(join(r, 'Proj'), '@').toString('utf8').replace('"prompt":"@"', '"prompt":"why does \\ud800 the hook break when saving memory"'), 'utf8') },
+  { name: 'stdin/truncated-object', agree: true, stdin: () => Buffer.from('{"hook_event_name":"UserPromptSubmit","prompt":"secret pass') },
+  { name: 'stdin/unknown-event', agree: true, stdin: () => Buffer.from('{"hook_event_name":"Notification"}') },
+  { name: 'stdin/big-non-ascii-prompt-no-store', agree: true, // agrees only because no arm reads the prompt with no store: see the chunk divergence below
+    bed: repo, stdin: (r) => ups(join(r, 'Proj'), 'ทดสอบ'.repeat(40000)) },
+  // ---------------------------------------------------------------------- the divergences
+  {
+    name: 'post-edit/file-path-in-another-case',
+    caseInsensitive: true,
+    why: 'touch/repo `relpath` realpaths the file with os.path.realpath (keeps the spelling given), so a path spelled in another case than the on-disk toplevel is "outside the repo" and no touch is recorded; relPath uses fs.realpathSync.native (the on-disk spelling) and records `Src/Main.ts`.',
+    bed: repo,
+    stdin: (r) => post(join(r, 'Proj'), join(r, 'proj/src/main.ts')),
+  },
+  {
+    name: 'post-edit/cwd-in-another-case',
+    caseInsensitive: true,
+    why: 'touch/repo `find_repo` keeps the cwd spelling, so the repo top is `<bed>/proj` and its id the hash of that spelling, and the file under the on-disk spelling is then outside it (nothing recorded); findRepo answers the on-disk top `<bed>/Proj`, its canonical id, and records the touch there (the OQ2 seam of job94).',
+    bed: repo,
+    stdin: (r) => post(join(r, 'proj/src'), join(r, 'Proj/Src/Main.ts')),
+  },
+  {
+    name: 'post-edit/gitfile-with-a-bom',
+    why: 'a linked worktree whose `.git` file starts with U+FEFF: JS `.trim()` strips the BOM and findRepo reads `gitdir:`; Python `.strip()` does not, so find_repo walks past the worktree to the bed (no repo) and the hook writes nothing, not even the git probe.',
+    bed: (r) => { repo(r); worktree(r); writeFileSync(join(r, 'WT/.git'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), readFileSync(join(r, 'WT/.git'))])); },
+    stdin: (r) => post(join(r, 'WT'), join(r, 'WT/Src/Main.ts')),
+  },
+  {
+    name: 'post-edit/nfd-name-on-disk-given-nfc',
+    caseInsensitive: true,
+    why: 'a directory created NFD (`cafe` + U+0301) and edited under its NFC spelling (U+00E9): relPath realpaths with realpathSync.native, which answers the on-disk NFD bytes, so the touch row\'s path is NFD; Python keeps the NFC spelling given, which is also what `git ls-files` lists on macOS (core.precomposeunicode), so the Node row is the one no tracked path matches.',
+    bed: (r) => repo(r, { 'cafe\u0301/x.txt': 'x\n' }),
+    stdin: (r) => post(join(r, 'Proj'), join(r, 'Proj/caf\u00e9/x.txt')),
+  },
+  {
+    name: 'pre-read/nul-in-file-path',
+    why: 'PreToolUse[Read] with a NUL in `file_path`: Python `os.stat` raises ValueError, which the arm does not catch, so the whole hook logs an `error` record (exit 0, nothing on stdout); Node `statSync` throws inside the arm\'s try and the hook returns silently, logging nothing.',
+    bed: repo,
+    stdin: (r) => J({ hook_event_name: 'PreToolUse', session_id: 's1', transcript_path: 't', cwd: join(r, 'Proj'), tool_name: 'Read', tool_input: { file_path: `${join(r, 'Proj/README.md')}\u0000x` } }),
+  },
+  {
+    name: 'post-edit/cwd-is-an-array',
+    why: 'a non-string truthy `cwd`: Python `str(payload.get("cwd") or os.getcwd())` is "[\'<bed>/Proj\']", a relative path under the process cwd, outside any repo, and the hook logs nothing at all; Node `String([...])` is `<bed>/Proj`, and `applyRegistrationStorePin` then throws ERR_INVALID_ARG_TYPE on the array, logged as an `error` record.',
+    bed: (r) => { repo(r); mkdirSync(join(r, 'Other')); },
+    stdin: (r) => post([join(r, 'Proj')], join(r, 'Proj/Src/Main.ts')),
+    cwd: (r) => join(r, 'Other'),
+  },
+  {
+    name: 'stdin/empty',
+    why: 'no `hook_event_name` (empty stdin, `null`, an array): the `ignored` record is `{"event": null, "action": "ignored"}` on Python and `{"action": "ignored"}` on Node (JSON.stringify drops `undefined`).',
+    stdin: () => Buffer.alloc(0),
+  },
+  {
+    name: 'stdin/top-level-array',
+    why: 'as stdin/empty: Python logs `"event": null`, Node omits the key.',
+    stdin: () => Buffer.from('[1]'),
+  },
+  {
+    name: 'stdin/multibyte-split-across-64k-pipe-chunks',
+    why: 'Node reads stdin with `for await (chunk of process.stdin) raw += chunk`, decoding each 64 KiB pipe chunk on its own, so a UTF-8 character cut by a chunk boundary becomes U+FFFD pieces; Python decodes all the bytes at once. On this unparseable input the parse-error record\'s `bytes`/`sha256` differ; on a valid >64 KiB non-ASCII prompt the prompt itself reaches the arms altered on Node (measured: 107,999 vs 108,002 code points).',
+    stdin: () => Buffer.from(`{"x":"${'ก'.repeat(70000)}`, 'utf8'),
+    nodeAltered: true,
+  },
+];
+
+// ================================================================================== the runs
+
+function runSide(ctx, side, spec, bedRoot, home) {
+  const input = spec.stdin ? spec.stdin(bedRoot) : Buffer.alloc(0);
+  const cwd = spec.cwd ? spec.cwd(bedRoot) : bedRoot;
+  const extra = spec.env || {};
+  if (side === 'py') {
+    const env = { HOME: home, USERPROFILE: home, ...extra };
+    for (const k of SCRUBBED) if (!(k in env)) env[k] = null;
+    const a = ctx.runPython(CLI_REF, { argv: ['--hook'], cwd, env, timeout: 120, stdin: input.toString('base64') });
+    if (a.error) throw new Error(`hooks_j95: cli_ref.py: ${a.error}`);
+    return { exit: a.exit, stdout: Buffer.from(a.stdout || '', 'base64').toString('utf8') };
+  }
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  for (const k of SCRUBBED) delete env[k];
+  Object.assign(env, extra);
+  const r = spawnSync(process.execPath, [join(ctx.runtimeTs, 'dist', 'cli.js'), '--hook'], { input, cwd, env, timeout: 120_000, maxBuffer: 1 << 26 });
+  if (r.error) throw r.error;
+  return { exit: r.status, stdout: (r.stdout || Buffer.alloc(0)).toString('utf8') };
+}
+
+function tree(dir, base = dir, out = {}) {
+  if (!existsSync(dir)) return out;
+  for (const f of readdirSync(dir).sort()) {
+    const p = join(dir, f);
+    const rel = p.slice(base.length + 1);
+    if (statSync(p).isDirectory()) tree(p, base, out);
+    else if (rel !== join('hooks', 'hook-log.jsonl')) out[rel] = readFileSync(p).toString('utf8');
+  }
+  return out;
+}
+
+function observe(ctx, side, spec, bedRoot, home) {
+  const r = runSide(ctx, side, spec, bedRoot, home);
+  const logf = join(home, '.bantamkit', 'hooks', 'hook-log.jsonl');
+  const log = existsSync(logf)
+    ? readFileSync(logf, 'utf8').split('\n').filter((l) => l.trim()).map((l) => {
+        const o = JSON.parse(l);
+        delete o.ts;
+        delete o.ms;
+        if (typeof o.error === 'string') {
+          // Python: the traceback's last line; Node: the stack's first line. The class and message.
+          const lines = o.error.split('\n').filter((x) => x.trim());
+          o.error = side === 'py' ? lines[lines.length - 1] : lines[0];
+        }
+        if (o.event === 'parse-error') {
+          // The input carries the bed path, so its size and digest move with the scratch dir: kept
+          // as how far each is from the bytes actually sent.
+          const sent = spec.stdin(bedRoot);
+          o.bytesOver = o.bytes - sent.length;
+          o.sha256IsOfTheInput = o.sha256 === createHash('sha256').update(sent).digest('hex');
+          delete o.bytes;
+          delete o.sha256;
+        }
+        return o;
+      })
+    : null;
+  const ids = { [sha16(join(bedRoot, 'Proj'))]: '<ID Proj>', [sha16(join(bedRoot, 'proj'))]: '<ID proj>', [sha16(join(bedRoot, 'WT'))]: '<ID WT>' };
+  const files = {};
+  for (const [k, v] of Object.entries(tree(join(home, '.bantamkit')))) {
+    const key = k.replace(/[0-9a-f]{16}/g, (m) => ids[m] || '<ID ?>');
+    files[key] = k.startsWith('touch') ? v.replace(/"ts":"[^"]*"/g, '"ts":"<TS>"') : k.endsWith('git-probe.json') ? '<probe>' : v;
+  }
+  const text = JSON.stringify({ exit: r.exit, stdout: r.stdout, log, files });
+  return JSON.parse(text.replaceAll(home, '<HOME>').replaceAll(bedRoot, '<BED>'));
+}
+
+function caseInsensitiveDisk(dir) {
+  mkdirSync(join(dir, 'CaseProbe'), { recursive: true });
+  const yes = existsSync(join(dir, 'caseprobe'));
+  rmSync(join(dir, 'CaseProbe'), { recursive: true, force: true });
+  return yes;
+}
+
+/** The cases and notes for the `hooks` suite. */
+export async function j95Suite(ctx) {
+  const cases = [];
+  const notes = [];
+  if (process.platform === 'win32') {
+    notes.push('J95-1: the hook-process specs are POSIX only and are withheld on win32');
+    return { cases, notes };
+  }
+  const recordTo = ctx.options && ctx.options['j95-record'];
+  const pins = recordTo ? {} : JSON.parse(readFileSync(PINS, 'utf8'));
+  const recorded = {};
+  const top = join(ctx.scratch, 'hooks-j95');
+  mkdirSync(top, { recursive: true });
+  const ci = caseInsensitiveDisk(top);
+  let withheld = 0;
+  for (const spec of SPECS) {
+    if (spec.caseInsensitive && !ci) {
+      withheld += 1;
+      continue;
+    }
+    const root = join(top, spec.name.replace(/[^\w.-]+/g, '_'));
+    const bedRoot = join(root, 'bed');
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(bedRoot, { recursive: true });
+    if (spec.bed) spec.bed(bedRoot);
+    cpSync(bedRoot, `${root}.pristine`, { recursive: true, verbatimSymlinks: true });
+    const obs = {};
+    for (const side of ['py', 'node']) {
+      rmSync(bedRoot, { recursive: true, force: true });
+      cpSync(`${root}.pristine`, bedRoot, { recursive: true, verbatimSymlinks: true });
+      const home = join(root, `home-${side}`);
+      rmSync(home, { recursive: true, force: true });
+      mkdirSync(home, { recursive: true });
+      obs[side] = observe(ctx, side, spec, bedRoot, home);
+    }
+    rmSync(root, { recursive: true, force: true });
+    rmSync(`${root}.pristine`, { recursive: true, force: true });
+    const label = `J95-1 ${spec.name}`;
+    if (recordTo) {
+      recorded[spec.name] = spec.agree ? { pin: obs.py } : { py: obs.py, nd: obs.node };
+      continue;
+    }
+    const pin = pins[spec.name];
+    if (!pin) throw new Error(`hooks_j95: no pin for ${spec.name} in ${PINS}`);
+    if (spec.agree) {
+      cases.push({ name: `${label}: the two runtimes agree`, kind: 'json', expected: obs.py, actual: obs.node });
+      cases.push({ name: `${label}: the reference`, kind: 'json', expected: pin.pin, actual: obs.py });
+      cases.push({ name: `${label}: the port`, kind: 'json', expected: pin.pin, actual: obs.node });
+    } else if (spec.nodeAltered) {
+      // The port's answer depends on where the pipe cut the input, so its literal is the BIT.
+      const bit = (o) => ({ exit: o.exit, stdout: o.stdout, event: o.log && o.log[0] && o.log[0].event, altered: !!(o.log && o.log[0] && o.log[0].bytesOver !== 0) });
+      cases.push({ name: `${label}: ruling`, kind: 'json', expected: bit(obs.py), actual: bit(obs.node), ruling: UNRULED + spec.why });
+      cases.push({ name: `${label}: the reference`, kind: 'json', expected: pin.py, actual: obs.py });
+      cases.push({ name: `${label}: the port (the bit)`, kind: 'json', expected: bit(pin.nd), actual: bit(obs.node) });
+    } else {
+      cases.push({ name: `${label}: ruling`, kind: 'json', expected: obs.py, actual: obs.node, ruling: UNRULED + spec.why });
+      cases.push({ name: `${label}: the reference`, kind: 'json', expected: pin.py, actual: obs.py });
+      cases.push({ name: `${label}: the port`, kind: 'json', expected: pin.nd, actual: obs.node });
+    }
+  }
+  if (recordTo) writeFileSync(recordTo, `${JSON.stringify(recorded, null, 1)}\n`);
+  notes.push(
+    `J95-1: ${SPECS.filter((s) => s.agree).length} agreeing and ${SPECS.filter((s) => !s.agree).length} UNRULED DIVERGENCE hook-process specs` +
+      ` (${cases.length} cases${withheld ? `, ${withheld} case-variant specs withheld: case-sensitive disk` : ''})`,
+  );
+  return { cases, notes };
+}

@@ -333,6 +333,12 @@ function factsDiff(before, after) {
 export async function run(ctx) {
   const cases = [];
   const notes = [];
+  // #316 G7 prep (J95-1): raw-stdin hook processes over user-shaped git beds, pinned per side
+  // (lib/hooks_j95.mjs). `--j95-only=1` runs that block alone; `--j95-record=<file>` re-pins it.
+  const j95 = await (await import('../lib/hooks_j95.mjs')).j95Suite(ctx);
+  if (ctx.options && (ctx.options['j95-only'] || ctx.options['j95-record'])) return j95;
+  cases.push(...j95.cases);
+  notes.push(...j95.notes);
   const root = join(ctx.scratch, 'hooks');
   mkdirSync(root, { recursive: true });
 
