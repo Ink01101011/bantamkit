@@ -157,6 +157,22 @@ const SPECS = [
     stdin: (r) => postRaw(r, '\\ud800'),
   },
   {
+    // J95-1B: the row `post-edit/name-lone-low-surrogate` records on both sides, read back by the
+    // next SessionStart. The home is seeded with that row and a fresh update-check record (so
+    // Node spawns no update probe).
+    name: 'session-start/after-a-lone-low-surrogate-row',
+    why: 'J95-1B. The touch row both runtimes record for an Edit of `Src/\\udc80.ts` makes the next SessionStart differ: Python `touch.summary.cap_bytes` raises UnicodeEncodeError inside the touch summary, which is dropped silently (no touch line, `touchBytes: 0`, nothing logged); Node injects `[bantamkit touch] last session here (...): edited 1 file — Src/\\udc80.ts` and its commit (`touchBytes: 104`).',
+    bed: repo,
+    home: (h, r) => {
+      mkdirSync(join(h, '.bantamkit', 'touch'), { recursive: true });
+      writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
+      writeFileSync(join(h, '.bantamkit', 'touch', `${sha16(join(r, 'Proj'))}.jsonl`), '{"ts":"2026-01-01T00:00:00Z","session":"s1","seq":1,"op":"edit","path":"Src/\\udc80.ts"}\n');
+    },
+    stdin: (r) => J({ hook_event_name: 'SessionStart', session_id: 's2', transcript_path: '', cwd: join(r, 'Proj'), source: 'startup' }),
+    // The seeded update-check stamp and the age of the 2026-01-01 row move with the clock.
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/\(2026-01-01, [^)]*\)/g, '(2026-01-01, <AGE>)'),
+  },
+  {
     name: 'stdin/empty',
     why: 'no `hook_event_name` (empty stdin, `null`, an array): the `ignored` record is `{"event": null, "action": "ignored"}` on Python and `{"action": "ignored"}` on Node (JSON.stringify drops `undefined`).',
     stdin: () => Buffer.alloc(0),
@@ -239,7 +255,8 @@ function observe(ctx, side, spec, bedRoot, home) {
   }
   // The PostToolUse usage event (`~/.claude/tool-metrics/events.jsonl`; TOOL_METRICS_DIR is scrubbed).
   for (const [k, v] of Object.entries(tree(join(home, '.claude')))) files[`~claude/${k}`] = v.replace(/"ts":"[^"]*"/g, '"ts":"<TS>"');
-  const text = JSON.stringify({ exit: r.exit, stdout: r.stdout, log, files });
+  let text = JSON.stringify({ exit: r.exit, stdout: r.stdout, log, files });
+  if (spec.mask) text = spec.mask(text);
   // The usage event's `project` is the cwd with `/`, `\\` and `:` turned into `-`: mask that spelling too.
   const slug = bedRoot.replace(/[\\/:]/g, '-');
   return JSON.parse(text.replaceAll(home, '<HOME>').replaceAll(bedRoot, '<BED>').replaceAll(slug, '<BED-SLUG>'));
@@ -285,6 +302,7 @@ export async function j95Suite(ctx) {
       const home = join(root, `home-${side}`);
       rmSync(home, { recursive: true, force: true });
       mkdirSync(home, { recursive: true });
+      if (spec.home) spec.home(home, bedRoot);
       obs[side] = observe(ctx, side, spec, bedRoot, home);
     }
     rmSync(root, { recursive: true, force: true });

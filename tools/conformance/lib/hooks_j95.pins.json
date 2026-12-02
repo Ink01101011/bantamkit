@@ -583,5 +583,75 @@
    ],
    "files": {}
   }
+ },
+ "session-start/after-a-lone-low-surrogate-row": {
+  "py": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "node-only",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/\\udc80.ts\"}\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit touch] last session here (2026-01-01, <AGE>): edited 1 file — Src/\\udc80.ts; commits: init\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj",
+     "bytes": 450,
+     "touchBytes": 104,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "fresh",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/\\udc80.ts\"}\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
  }
 }
