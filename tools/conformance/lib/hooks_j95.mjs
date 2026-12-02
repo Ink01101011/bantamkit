@@ -9,7 +9,8 @@
  * spelled in another case on a case-insensitive disk, a linked worktree, a `.git` file with a
  * BOM, a symlinked cwd, a bare repo, no git on PATH, an NFD file name, a NUL in a path, a
  * non-string cwd, a BOM / invalid UTF-8 / a lone surrogate / a truncated object on stdin, and a
- * prompt larger than one 64 KiB pipe chunk.
+ * prompt larger than one 64 KiB pipe chunk; and the PostToolUse usage event
+ * (`~/.claude/tool-metrics/events.jsonl`) for Skill / Agent / MCP tools and odd scalar shapes.
  *
  * ONE BED PATH, TWO RUNS. Each spec builds its bed once at one absolute path, runs the reference,
  * restores the bed, runs the port; HOME is per side. What is compared is the exit code, stdout,
@@ -81,6 +82,21 @@ const SPECS = [
   { name: 'stdin/unknown-event', agree: true, stdin: () => Buffer.from('{"hook_event_name":"Notification"}') },
   { name: 'stdin/big-non-ascii-prompt-no-store', agree: true, // agrees only because no arm reads the prompt with no store: see the chunk divergence below
     bed: repo, stdin: (r) => ups(join(r, 'Proj'), 'ทดสอบ'.repeat(40000)) },
+  // The PostToolUse usage event for Skill / Agent / MCP tools and odd scalar shapes (no suite read
+  // `tool-metrics/events.jsonl` before J95-1). The cwd is outside any repo, so only the usage event is written.
+  ...[
+    ['skill-string', { tool_name: 'Skill', tool_input: { skill: 'pdf' }, tool_use_id: 'tu1' }],
+    ['skill-number-and-big-tool-use-id', { tool_name: 'Skill', tool_input: { skill: 7 }, tool_use_id: 1e21 }],
+    ['skill-array', { tool_name: 'Skill', tool_input: { skill: ['a', null, 2.5] } }],
+    ['skill-object-null-tool-use-id', { tool_name: 'Skill', tool_input: { skill: { a: 1 } }, tool_use_id: null }],
+    ['agent-empty-type', { tool_name: 'Agent', tool_input: { subagent_type: '' } }],
+    ['agent-zero-type', { tool_name: 'Agent', tool_input: { subagent_type: 0 } }],
+    ['mcp-tool', { tool_name: 'mcp__bantamkit__memory_recall', tool_input: { query: 'x' } }],
+    ['no-tool-name', {}],
+    ['session-number', { tool_name: 'Bash', session_id: 12 }],
+    ['windows-cwd', { tool_name: 'Bash', cwd: 'C:\\Users\\me\\proj' }],
+    ['tool-input-array', { tool_name: 'Skill', tool_input: ['x'] }],
+  ].map(([n, extra]) => ({ name: `usage-event/${n}`, agree: true, stdin: () => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: '', cwd: '/nonexistent-j95/x', tool_input: {}, tool_response: {}, ...extra }) })),
   // ---------------------------------------------------------------------- the divergences
   {
     name: 'post-edit/file-path-in-another-case',
@@ -121,6 +137,11 @@ const SPECS = [
     bed: (r) => { repo(r); mkdirSync(join(r, 'Other')); },
     stdin: (r) => post([join(r, 'Proj')], join(r, 'Proj/Src/Main.ts')),
     cwd: (r) => join(r, 'Other'),
+  },
+  {
+    name: 'usage-event/tool-name-a-number',
+    why: 'PostToolUse with `tool_name: 5`: Python reads a non-string tool as `?` and appends the usage event; Node keeps `5` (`input.tool_name || \'?\'`), `tool.startsWith` throws TypeError, the hook logs an `error` record and writes no usage event.',
+    stdin: () => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: '', cwd: '/nonexistent-j95/x', tool_name: 5, tool_input: {}, tool_response: {} }),
   },
   {
     name: 'stdin/empty',
@@ -203,8 +224,12 @@ function observe(ctx, side, spec, bedRoot, home) {
     const key = k.replace(/[0-9a-f]{16}/g, (m) => ids[m] || '<ID ?>');
     files[key] = k.startsWith('touch') ? v.replace(/"ts":"[^"]*"/g, '"ts":"<TS>"') : k.endsWith('git-probe.json') ? '<probe>' : v;
   }
+  // The PostToolUse usage event (`~/.claude/tool-metrics/events.jsonl`; TOOL_METRICS_DIR is scrubbed).
+  for (const [k, v] of Object.entries(tree(join(home, '.claude')))) files[`~claude/${k}`] = v.replace(/"ts":"[^"]*"/g, '"ts":"<TS>"');
   const text = JSON.stringify({ exit: r.exit, stdout: r.stdout, log, files });
-  return JSON.parse(text.replaceAll(home, '<HOME>').replaceAll(bedRoot, '<BED>'));
+  // The usage event's `project` is the cwd with `/`, `\\` and `:` turned into `-`: mask that spelling too.
+  const slug = bedRoot.replace(/[\\/:]/g, '-');
+  return JSON.parse(text.replaceAll(home, '<HOME>').replaceAll(bedRoot, '<BED>').replaceAll(slug, '<BED-SLUG>'));
 }
 
 function caseInsensitiveDisk(dir) {
