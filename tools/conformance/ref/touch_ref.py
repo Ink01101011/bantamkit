@@ -619,6 +619,64 @@ def run_bound(req: dict[str, Any]) -> dict[str, Any]:
 
 # -------------------------------------------------------------------------- dispatch
 
+# ------------------------------------------------------------------ J95-1B (#316 G7 prep)
+#
+# `{"suite": "j95b", "calls": [[fn, args], ...]}` -> `{"results": [{"ok": value} | {"threw": class}]}`.
+# Direct calls of the pure G7 functions no other section asks for (`cap_bytes`, `sha16_text`,
+# `AGENT_ID`, the statusline pieces, `replynative.frame`/`status_line`, the recallfile helpers), so
+# `lib/g7_j95b.mjs` can compare them per function and pin a refusal as a class name. `home` in
+# `rn.statusLine` is a scratch directory the harness wrote.
+
+
+def _j95b_call(fn: str, a: list[Any]) -> Any:
+    import bantamkit.statusline as sl
+    from bantamkit import replynative as rn
+    from bantamkit.touch import graph as tg
+    from bantamkit.touch import log as tl
+    from bantamkit.touch import recallfile as rf
+
+    if fn == "rn.frame":
+        return rn.frame(a[0])
+    if fn == "rn.classify":
+        return rn.classify(a[0])
+    if fn == "rn.statusLine":
+        return rn.status_line(a[0])
+    if fn == "sum.capBytes":
+        return tsum.cap_bytes(a[0], a[1])
+    if fn == "sum.lastSessionLine":
+        return tsum.last_session_line(a[0], a[1], lambda p: p, a[2], a[3])
+    if fn == "sum.compactLine":
+        return tsum.compact_line(a[0], a[1], lambda p: p)
+    if fn == "graph.sha16Text":
+        return tg.sha16_text(a[0])
+    if fn == "log.isAgentId":
+        return tl.AGENT_ID.fullmatch(a[0]) is not None
+    if fn == "sl.columns":
+        return sl.columns(a[0])
+    if fn == "sl.parse":
+        return [list(x) for x in sl.parse(base64.b64decode(a[0]))]
+    if fn == "sl.render":
+        return sl.render(sl.summarise(sl.parse(base64.b64decode(a[0]))))
+    if fn == "rf.normalizeFile":
+        return rf.normalize_file(a[0])
+    if fn == "rf.lastTouch":
+        got = rf.last_touch(a[0], a[1])
+        return None if got is None else list(got)
+    if fn == "rf.linkedNames":
+        return rf.linked_names(a[0], a[1], a[2])
+    raise SystemExit(f"touch_ref: unknown j95b fn {fn!r}")
+
+
+def run_j95b(req: dict[str, Any]) -> dict[str, Any]:
+    out: list[Any] = []
+    for fn, args in req["calls"]:
+        try:
+            out.append({"ok": _j95b_call(fn, args)})
+        except Exception as e:  # noqa: BLE001 - the refusal's class is the compared answer
+            out.append({"threw": type(e).__name__})
+    return {"results": out}
+
+
 SUITES = {
     "touch-log": run_log,
     "touch-refs": run_refs,
@@ -627,6 +685,7 @@ SUITES = {
     "touch-context": run_context,
     "touch-summary": run_summary,
     "touch-bound": run_bound,
+    "j95b": run_j95b,
 }
 
 
