@@ -267,6 +267,19 @@ const CH = (path, mode) => ({ fn: 'chmod', path, mode });
   F('thai-and-astral-tokens', [W('skills/a-b/SKILL.md', skill('a-b', undefined, T('เปิด chrome|\u{20000} x')))], ['zzz', '\u{20000}', 'x']);
   F('the-sixth-phrase-is-not-read', [W('skills/a-b/SKILL.md', skill('a-b', undefined, T('p1 q|p2 q|p3 q|p4 q|p5 q|p6 q')))], ['p6', 'q']);
   F('a-promoted-skill-never-fires', [...TRIO, MK('home/.bantamkit'), W('home/.bantamkit/skills-state.json', '{"version": 1, "skills": {"c-d": {"promoted": "2026-11-01"}}}')], ['run', 'deploy', 'now']);
+  // J94-6P: `fire` looks for a run only where its first token stands, in order, stops at the first
+  // start whose run would pass the end, and skips a phrase that could not displace the best one.
+  F('a-run-ending-the-prompt', TRIO, ['zzz', 'deploy', 'now']);
+  F('a-first-token-seen-twice', TRIO, ['run', 'zzz', 'run', 'deploy', 'zz']);
+  add('skill-layer', {
+    name: 'fire/a-later-root-wins-a-tie-by-name',
+    calls: [
+      W('skills/x-y/SKILL.md', skill('x-y', undefined, T('run deploy'))),
+      W('user/a-b/SKILL.md', skill('a-b', undefined, T('deploy now'))),
+      { fn: 'fire', roots: ['skills', 'user'], tokens: ['run', 'deploy', 'now'], shown: [] },
+    ],
+    agree: true,
+  });
   add('skill-layer', { name: 'roots/home-is-a-symlink-to-the-project', agree: true, calls: [MK('proj/.bantamkit/memory'), MK('proj/.bantamkit/skills'), L('proj', 'home'), { fn: 'skill_roots', store: 'proj/.bantamkit/memory', home: 'home' }] });
   // J94-6: `skill_roots` takes its paths as spelled on both sides (`raw`, below): until J94-6 the
   // Node half joined with `path.join`, which collapsed this `..` before `skillRoots` saw it, and

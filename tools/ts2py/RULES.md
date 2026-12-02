@@ -2249,3 +2249,63 @@ through the shim's name (see "The child's async half stays in Node" above).
 Moved: `_generated/skillreport.py`, `_generated/skillproposecore.py` (new) and
 `_generated/_ts2py_adapters.py` (the row above). Every other generated module recompiles byte
 for byte.
+
+## J94-6P (#316 G6: the `[skill]` layer's speed, without a changed answer)
+
+J94-6 measured the generated layer slower than the hand-written one on three rows (`fire` 7.92x
+pure / 1.61x compiled, the shim's `offer` 40.7x / 34.8x, `keywords_of` 1.54x / 1.29x). Measured
+again at e3dac8a2 (`cause.py`, a 30-skill bed, 25 tokens): the shim's `fire` 1,854 µs, of which
+the generated `fire` body 1,847 and the input conversion 9; the shim's `offer` 40 µs, of which
+`_fact_out` of the 30 offered facts 26 and the core `offer` 6; `keywords_of` 0.62 µs, of which
+`_js_m_split` 0.25 (`str.split` alone 0.12) and one `py_strip` call per part. Each was fixed where
+it lives:
+
+- **`fire`, a TypeScript respelling** (one module; Node's answers unchanged). Every window of every
+  phrase ran a `_js_m_every` lambda (a closure per window) under `_js_le` / `_js_add` / `_js_num`
+  loop arithmetic. A lowering of that loop could not reach the hand-written body, whose window
+  test is one slice compare in C, so `fire` now looks for a phrase only where its first token
+  stands: `startsOf(tokens)` maps each token to its positions once per call (a `Map`, which groups
+  keys by SameValueZero, so every `===`-equal pair is under one key), and `occurs` tries those
+  starts in order, testing every token of the run with `===` (NaN never matches itself), ends at
+  the first start whose run would pass the end, and answers true for an empty phrase (`every` of
+  nothing); a phrase that could not displace the best one (shorter, or as long under a name not
+  before it) is not looked for, every test being pure. On Node, 300,000 seeded offers and token
+  lists (NaN, `-0`, `undefined`, `null`, `true`, empty phrases, lone surrogates and astral tokens
+  among them) answer as the old loop (0 differ, 191,036 firing), and the generated Python answers
+  Node's over the same corpus (0 differ). The shape recurs once (`skillminecore.ts`'s `within`,
+  J94-8P's to judge); it is no emitter rule, since the win is the algorithm, not the lowering.
+- **`offer`, in the shim.** The shim converted every offered fact with `_fact_out` on every call;
+  the hand-written layer answered the `Fact`s its walk had built. The shim now keeps the last walk
+  (the generated `candidates`' own `offered` list, by identity) with its `Fact`s and phrases: the
+  ones its own `candidates` returned, or, after a walk it did not convert (`pool`, `lookup`, the
+  generated component's), that walk's converted once on the first `offer`. Each call answers a new
+  list and a new dict; the `Fact`s are `candidates`' own, as in the hand-written layer.
+- **`keywords_of`, the runtime and the shim.** `_js_m_split` now tests two exact `str`s and a
+  non-empty ASCII separator first, with J94-4P's surrogate test inlined (`str.split` when the
+  receiver encodes as UTF-8), before the regex and `isinstance` steps, which every other argument
+  still takes as before; the shim answers the generated list without a copy (the generated
+  function builds a fresh one on every call). The rest is one `py_strip` adapter call per part
+  where the hand-written body called `str.strip` (an adapter row many modules share, not changed).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| (none) | no emitter rule. Runtime: `_js_m_split`'s fast path above | `tests/j94_4p.rs` `j94_4p_fast_forms_answer_as_the_general_path` (53,221 seeded checks against the UTF-16 units split; red, 106 bad, with the surrogate test dropped from the fast path) |
+
+Measured against the hand-written layer at eb110afb (interleaved, best of 7, one load; 30 skills,
+the generated pure and compiled with mypyc): `fire` 0.55x pure / 0.25x compiled (from 11.1x /
+1.76x), `fire` with no phrase present 0.27x / 0.11x (from 12.2x / 1.91x), `offer` 0.25x / 0.25x
+(from 42.3x / 35.8x; the first `offer` after a walk the shim did not convert still pays one
+`_fact_out` per fact), `keywords_of` 1.35x / 1.20x (from 1.57x / 1.39x: 0.17 µs per `SKILL.md`
+read, the `py_strip` calls above); the 30-skill rows 0.94x-1.13x pure and 0.72x-1.10x compiled.
+
+Pinned: three new `fire/*` specs in `skill_j94.mjs` (a run ending the prompt, a first token seen
+twice with the run at the second, a later root's skill winning a tie by name), the mirrored
+`fire answers as the window loop it replaced on the edges a skill file cannot hold` tests (Node
+and pytest: NaN, an empty phrase, `-0`), and `test_offer_answers_the_last_walks_own_facts`. Each
+part goes red under a mutant: the end test `>=`, only the first start tried, a tie never taken by
+name, one start per token (`--suite skill-layer`); the first token not tested, an empty phrase not
+occurring (the mirrored tests); the offer ignoring a later walk, or answering its held list or
+dict (`--suite skill-layer` and pytest).
+
+Moved: `_generated/skills.py` (the respelling) and `_generated/_ts2py_runtime.py` (`_js_m_split`).
+Every other generated module recompiles byte for byte.

@@ -1014,6 +1014,18 @@ def _js_split_len(receiver, separator):
 
 
 def _js_m_split(receiver, separator):
+    # J94-6P: two exact `str`s and a non-empty ASCII separator first (every split by a literal),
+    # with the J94-4P test below inlined: no surrogate code point in the receiver, so the cuts are
+    # `str.split`'s and each part is canonical. Anything else takes the steps below, as before.
+    if type(receiver) is str and type(separator) is str and separator and separator.isascii():
+        if receiver.isascii():
+            return receiver.split(separator)
+        try:
+            receiver.encode("utf-8")
+        except UnicodeEncodeError:
+            pass
+        else:
+            return receiver.split(separator)
     if isinstance(receiver, str) and isinstance(separator, (_js_re.Pattern, _JsGlobalRegExp)):
         return _js_split_regex(receiver, separator)
     if isinstance(receiver, str) and isinstance(separator, str):

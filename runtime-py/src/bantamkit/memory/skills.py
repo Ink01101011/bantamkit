@@ -91,7 +91,8 @@ def promoted_names(home: Path | str) -> frozenset[str]:
 
 def keywords_of(value: Any) -> list[str]:
     """`metadata.bantamkit-keywords` split on `,`, each stripped, the empty ones dropped."""
-    return list(_g.keywords_of(value))
+    # The generated function answers a fresh list on every call (J94-6P: no copy of it here).
+    return _g.keywords_of(value)
 
 
 def triggers_enabled() -> bool:
@@ -107,6 +108,15 @@ def triggers_of(value: Any) -> list[tuple[str, ...]]:
     writes more, and a hand-edited file must not buy more matching work or more ways in.
     """
     return [tuple(phrase) for phrase in _g.triggers_of(value)]
+
+
+#: A walk's list as the generated `candidates` answered it, its `Fact`s, and (once `offer` has
+#: asked) its trigger phrases as the reference's `{name: [tuple, ...]}`.
+_Faces = tuple[Any, tuple[Fact, ...], "dict[str, list[tuple[str, ...]]] | None"]
+
+
+def _phrases_out(triggers: Any) -> dict[str, list[tuple[str, ...]]]:
+    return {name: [tuple(ph) for ph in phrases] for name, phrases in triggers}
 
 
 def _shadow_in(shadow: Any) -> Any:
@@ -126,6 +136,7 @@ class SkillStore:
             [str(r) for r in self.roots], None if self._home is None else str(self._home)
         )
         object.__setattr__(self._core, "_bk_shim", self)
+        self._faces: _Faces | None = None
 
     @classmethod
     def _of(cls, core: Any) -> SkillStore:
@@ -135,6 +146,7 @@ class SkillStore:
         shim.root = Path(core.root)
         shim._home = None if core.home is None else Path(core.home)
         shim._core = core
+        shim._faces = None
         object.__setattr__(core, "_bk_shim", shim)
         return shim
 
@@ -163,15 +175,30 @@ class SkillStore:
         A skill that cannot be offered, and the second one claiming a name, go to `skipped`.
         """
         got = self._core.candidates(_undefined(skipped), _shadow_in(shadow))
-        return [_fact_out(d) for d in got]
+        facts = [_fact_out(d) for d in got]
+        # J94-6P: the walk's own list (the generated `candidates` keeps it as its `offered`) and
+        # its Python faces, so `offer` answers these same `Fact`s while that walk is the offer.
+        self._faces = (got, tuple(facts), None)
+        return facts
 
     def offer(self) -> Offer:
         """What the last `candidates` walk offered, and each offered skill's trigger phrases."""
-        offered, triggers = self._core.offer()
-        return (
-            [_fact_out(d) for d in offered],
-            {name: [tuple(ph) for ph in phrases] for name, phrases in triggers},
-        )
+        # J94-6P: the offer is the last walk's (the generated `candidates` keeps its list as
+        # `offered`), converted once per walk: the `Fact`s this shim's own `candidates` answered,
+        # or, after a walk it did not convert (a `pool`, a `lookup`, the generated component's),
+        # that walk's facts converted here on the first `offer`. As in the hand-written layer,
+        # each call answers a new list and a new dict, and the phrase lists are the layer's own.
+        walk = self._core.offered
+        faces = self._faces
+        if faces is None or faces[0] is not walk:
+            offered, triggers = self._core.offer()
+            facts, phrases = tuple(_fact_out(d) for d in offered), _phrases_out(triggers)
+        else:
+            facts, phrases = faces[1], faces[2]
+            if phrases is None:
+                phrases = _phrases_out(self._core.offer()[1])
+        self._faces = (walk, facts, phrases)
+        return list(facts), dict(phrases)
 
     @staticmethod
     def fire(tokens: Sequence[str], shown: Collection[str], offer: Offer) -> Fact | None:

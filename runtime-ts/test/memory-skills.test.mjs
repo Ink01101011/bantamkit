@@ -563,3 +563,17 @@ test('a skipped duplicate lends the kept skill no triggers', () =>
       assert.equal(quiet(m, 'zzz เปิด chrome zzz', 3).fired, 'web-driving');
     }),
   ));
+
+test('fire answers as the window loop it replaced on the edges a skill file cannot hold', () => {
+  // J94-6P: `fire` looks for a run only where its first token stands (a Map, SameValueZero) and
+  // tests every token of it with `===`, so NaN never matches itself; an empty phrase occurs (at 0,
+  // as `every` of nothing is true), so it fires even with no tokens. Mirrored in pytest.
+  const x = { name: 'x' };
+  const y = { name: 'y' };
+  const offer = (phrases) => [[x, y], new Map([['x', phrases], ['y', [['b', 'c']]]])];
+  assert.equal(SkillStore.fire([NaN, 'b'], new Set(), offer([[NaN, 'b']])), null);
+  assert.equal(SkillStore.fire(['a', NaN, 'b', 'c'], new Set(), offer([[NaN, 'b']])), y);
+  assert.equal(SkillStore.fire([], new Set(), offer([[]])), x);
+  assert.equal(SkillStore.fire(['b', 'c'], new Set(), offer([[]])), y);
+  assert.equal(SkillStore.fire([-0, 'b'], new Set(), offer([[0, 'b'], ['q']])), x);
+});

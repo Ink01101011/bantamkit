@@ -267,16 +267,15 @@ export class SkillStore {
   static fire(tokens: readonly string[], shown: ReadonlySet<string>, offer: Offer): Fact | null {
     let best: { k: number; name: string; fact: Fact } | null = null;
     const [offered, triggers] = offer;
+    const starts = startsOf(tokens);
     for (const fact of offered) {
       const name = fact.name as string;
       if (shown.has(name)) continue;
       for (const ph of triggers.get(name) ?? []) {
         const k = ph.length;
-        let hit = false;
-        for (let i = 0; i + k <= tokens.length && !hit; i++) hit = ph.every((t, j) => tokens[i + j] === t);
-        if (hit && (best === null || k > best.k || (k === best.k && cmpCodepoint(name, best.name) < 0))) {
-          best = { k, name, fact };
-        }
+        // A phrase that could not displace `best` is not looked for: every test here is pure.
+        if (best !== null && (k < best.k || (k === best.k && cmpCodepoint(name, best.name) >= 0))) continue;
+        if (occurs(ph, tokens, starts)) best = { k, name, fact };
       }
     }
     return best === null ? null : best.fact;
@@ -325,6 +324,42 @@ export function isSkillStore(store: unknown): store is SkillStore {
  */
 export function fireOn(query: string, shown: ReadonlySet<string>, offer: Offer): Fact | null {
   return SkillStore.fire(tokenizeLabel(frame(query)), shown, offer);
+}
+
+/**
+ * Where each token stands in `tokens`, ascending, by the token (#316 G6, J94-6P). A `Map` groups
+ * keys by SameValueZero, which every `===`-equal pair is, so a phrase whose first token is at `i`
+ * finds `i` under that token; `occurs` still tests every token of the run with `===`.
+ */
+function startsOf(tokens: readonly string[]): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    const at = out.get(t);
+    if (at === undefined) out.set(t, [i]);
+    else at.push(i);
+  }
+  return out;
+}
+
+/**
+ * Whether `ph` occurs as a contiguous run of `tokens` (`starts` is `startsOf(tokens)`): the answer
+ * of `for (i = 0; i + k <= tokens.length; i++) if (ph.every((t, j) => tokens[i + j] === t))`, the
+ * loop `fire` ran before J94-6P, without trying a window that does not start with `ph[0]`. An
+ * empty phrase occurs (at 0, as `every` of nothing is true); the starts ascend, so the first one
+ * whose run would pass the end ends the search.
+ */
+function occurs(ph: readonly string[], tokens: readonly string[], starts: ReadonlyMap<string, number[]>): boolean {
+  const k = ph.length;
+  if (k === 0) return true;
+  const n = tokens.length;
+  for (const i of starts.get(ph[0]!) ?? []) {
+    if (i + k > n) return false;
+    let j = 0;
+    while (j < k && tokens[i + j] === ph[j]) j += 1;
+    if (j === k) return true;
+  }
+  return false;
 }
 
 function isDir(p: string): boolean {

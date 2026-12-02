@@ -2574,6 +2574,29 @@
    "e-f"
   ]
  },
+ "fire/a-run-ending-the-prompt": {
+  "pin": [
+   null,
+   null,
+   null,
+   "c-d"
+  ]
+ },
+ "fire/a-first-token-seen-twice": {
+  "pin": [
+   null,
+   null,
+   null,
+   "a-b"
+  ]
+ },
+ "fire/a-later-root-wins-a-tie-by-name": {
+  "pin": [
+   null,
+   null,
+   "a-b"
+  ]
+ },
  "paths/state-path-of-a-home-with-dot-dot": {
   "pin": [
    "/h/.bantamkit/skill-audit.json"

@@ -533,3 +533,48 @@ def test_a_skipped_duplicate_lends_the_kept_skill_no_triggers(bed, monkeypatch):
     m = Memory.layered(start=project)
     assert m.recall_outcome("zzz chrome tab zzz", 3, stamp=False).fired is None
     assert m.recall_outcome("zzz เปิด chrome zzz", 3, stamp=False).fired == "web-driving"
+
+
+def test_fire_answers_as_the_window_loop_it_replaced_on_the_edges_a_skill_file_cannot_hold():
+    # J94-6P: `fire` looks for a run only where its first token stands (a Map, SameValueZero) and
+    # tests every token of it with `===`, so NaN never matches itself; an empty phrase occurs (at 0,
+    # as `every` of nothing is true), so it fires even with no tokens. Mirrored in
+    # memory-skills.test.mjs; the generated class, as the recall calls it.
+    from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet
+
+    nan = float("nan")
+    x, y = {"name": "x"}, {"name": "y"}
+
+    def fire(tokens, phrases):
+        offer = [[x, y], _JsMap([["x", phrases], ["y", [["b", "c"]]]])]
+        return generated.SkillStore.fire(tokens, _JsSet(), offer)
+
+    assert fire([nan, "b"], [[nan, "b"]]) is None
+    assert fire(["a", nan, "b", "c"], [[nan, "b"]]) is y
+    assert fire([], [[]]) is x
+    assert fire(["b", "c"], [[]]) is y
+    assert fire([-0.0, "b"], [[0, "b"], ["q"]]) is x
+
+
+def test_offer_answers_the_last_walks_own_facts(bed):
+    # J94-6P: the shim's `offer` answers the `Fact`s its own `candidates` walk returned (as the
+    # hand-written layer did), and a later walk -- a `pool`, a `lookup` -- is the offer after it.
+    project, proj, _ = bed
+    _skill(proj, "a-b", "first", triggers="run deploy")
+    _skill(proj, "c-d", "second", triggers="deploy now")
+    store = SkillStore([proj])
+    facts = store.candidates()
+    offered, phrases = store.offer()
+    assert [f.name for f in offered] == ["a-b", "c-d"]
+    assert all(o is f for o, f in zip(offered, facts, strict=True))
+    assert phrases == {"a-b": [("run", "deploy")], "c-d": [("deploy", "now")]}
+    offered.append(facts[0])
+    phrases.clear()
+    again, phrases = store.offer()
+    assert [f.name for f in again] == ["a-b", "c-d"] and phrases["c-d"] == [("deploy", "now")]
+    store.pool(["deploy"], shadow={"a-b"})
+    offered, phrases = store.offer()
+    assert [f.name for f in offered] == ["c-d"] and phrases == {"c-d": [("deploy", "now")]}
+    assert offered[0] is not facts[1] and offered[0] == facts[1]
+    store.candidates(shadow={"c-d"})
+    assert [f.name for f in store.offer()[0]] == ["a-b"]
