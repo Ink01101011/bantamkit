@@ -4358,24 +4358,41 @@ Q1 is item 14 above. Ruling 25's second site, the host's gather with a cwd that 
 of the home, moved with `realpathSync.native` (J94-5; `--suite skill-host`
 `case/gather-cwd-a-case-variant-of-the-home`; entry 56).
 
-**OPEN: three differences the G6 review found, not ruled and not accepted (J94-R findings 4, 5
-and 12; written down by J94-RF, behaviour unchanged).** None is pinned; each waits for the owner.
+**Three differences the G6 review found (J94-R findings 4, 5 and 12; written down by J94-RF),
+ruled by the owner on 2026-12-04.** Findings 4 and 12 are fixed by J94-OF; finding 5 lands with G7.
 
-- `improve_step` on a proposals record whose `evidence` is a number or a bool (predates G6): Python
-  raises `TypeError` and `daily` swallows it, so the step's run ends there; Node skips the record.
-  Reproduce: an installed skill whose `cluster` names a record `{"id": "c1", "evidence": 5}` in
-  `skill-proposals.json`, then `improve_step`: `for ev in (rec.get("evidence") or [])` at
-  `skillinstall.py:554` iterates the `5`; `skillinstall.ts:122` takes `[]` unless it is an array.
-- `find_repo` on a cwd spelled in another case on a case-insensitive disk (predates G6): Python
-  keeps the spelling given (`os.path.realpath`), Node answers the on-disk spelling
-  (`realpathSync.native`), so the repo top and the repo id differ. Reproduce (macOS, APFS):
+- Finding 4, FIXED (J94-OF), Python as Node: `improve_step` on a proposals record whose `evidence`
+  is a number or a bool (predates G6). Python raised `TypeError`; Node skips the record. Reproduce
+  (before): an installed skill whose `cluster` names a record `{"id": "c1", "evidence": 5}`, then
+  `improve_step`: `for ev in (rec.get("evidence") or [])` (`skillinstall.py`) iterated the `5`;
+  `skillinstall.ts` takes `[]` unless it is an array. Now an `evidence` that is not a list is no
+  evidence on both sides, and the hand-written `improve_step` reads the generated
+  `skillinstallcore` helpers Node's reads (`rows`, `ts_of`, `units_of`, `session_turns`, `strs`,
+  `agent_of_use`, `slot_free`, `with_meta`, `with_step`, `proposal_of`, `steps_gate`) instead of
+  private copies. Not reachable through `daily`: the miner rebuilds every record from its pieces
+  and drops a previous record whose `evidence` is not a list, so `daily` never handed one to the
+  step on either side (measured, J94-OF). Pinned by `--suite skill-improve`: `improve_step: J94-OF
+  evidence <5, 1.5, true, false, "job1/U1", an object, null> is no evidence`, each with a literal
+  per side holding it to the `[]` control, and `daily: J94-OF a record with evidence 5 never stops
+  the improve step`; the number, float and `true` cases are red on the old Python. A seeded sweep
+  of 1,712 malformed records, state entries and sources through `improve_step` found no other
+  disagreement (J94-OF's report). Migration entry 64.
+- Finding 5, RULED, lands with G7 (#316 G7, job95): `find_repo` on a cwd spelled in another case on
+  a case-insensitive disk (predates G6). Python keeps the spelling given (`os.path.realpath`), Node
+  answers the on-disk spelling (`realpathSync.native`), so the repo top and the repo id differ.
+  Ruling: both runtimes record the on-disk spelling, NFC-normalised. Reproduce (macOS, APFS):
   `git init <d>/Repo`, then `find_repo("<d>/repo")` answers top `<d>/repo`, id `00cae02f0d350f79`
   in Python and `findRepo` top `<d>/Repo`, id `066cd0e371f1b98f` in Node (J94-RF, one run).
-- The Windows branch of the `fs.rmSync` adapter's `_remove_all` (`_ts2py_adapters.py`) decides
-  directory-or-not from `os.lstat`'s mode and recurses into what it calls a directory, so a
-  directory junction may have its TARGET's contents deleted where Node removes only the junction.
-  Read from code, unmeasured (no Windows run). Reproduce on Windows: `mklink /J <d>\j <t>`, a file
-  in `<t>`, then `rm_sync("<d>", {"recursive": True, "force": True})`, and look in `<t>`.
+- Finding 12, FIXED (J94-OF), unmeasured on Windows: the Windows branch of the `fs.rmSync` adapter's
+  `_remove_all` (`_ts2py_adapters.py`) decided directory-or-not from `os.lstat`'s mode, which is
+  `S_IFDIR` for a directory junction, and recursed into it, so the junction's TARGET's contents
+  were deleted where Node (MSVC's `remove_all`) removes only the junction. Now a name-surrogate
+  reparse point (a junction, a symlink) is removed as the link and never entered (`RULES.md`, the
+  `fs.rmSync` row). Reproduce on Windows: `mklink /J <d>\j <t>`, a file in `<t>`, then
+  `rm_sync("<d>", {"recursive": True, "force": True})`, and look in `<t>`. Measured here only with
+  faked `lstat` results (`runtime-py/tests/test_ts2py_rm_sync_windows.py`, red on the old walk);
+  the real junction is `test_remove_all_a_real_junction_keeps_its_target`, skipped unless
+  `os.name == "nt"`, so it is measured when the Windows CI job runs it.
 
 **Speed.** Each generating unit had a speed unit (J94-3P to J94-9P) that measured the generated
 module against the hand-written one, interleaved, best of 7, pure and compiled with mypyc, and
@@ -4385,8 +4402,8 @@ not re-run by this pass): `similarity` (40x40) 6.37x / 2.16x, `commit_subject` 3
 `render_report` (60 skills) 3.04x / 1.25x, `proposals_bytes` 1.58x / 1.46x, `append_to_section`
 1.74x / 1.31x, `mine` (150 pieces) 1.56x / 1.22x, `session_pieces` 1.37x / 1.09x,
 `evidence_markdown` 1.39x / 0.82x and `keywords_of` 1.35x / 1.20x (`RULES.md`, *J94-6P*, *J94-8P*,
-*J94-9P*), and `skillfile.validate` 1.64x / 1.31x (J94-4P's report). The owner has not ruled on
-them.
+*J94-9P*), and `skillfile.validate` 1.64x / 1.31x (J94-4P's report). The owner accepted them for
+1.0.0 on 2026-12-04; they are tracked after it in #TBD-perf.
 
 ## Concurrency
 
