@@ -4403,7 +4403,7 @@ not re-run by this pass): `similarity` (40x40) 6.37x / 2.16x, `commit_subject` 3
 1.74x / 1.31x, `mine` (150 pieces) 1.56x / 1.22x, `session_pieces` 1.37x / 1.09x,
 `evidence_markdown` 1.39x / 0.82x and `keywords_of` 1.35x / 1.20x (`RULES.md`, *J94-6P*, *J94-8P*,
 *J94-9P*), and `skillfile.validate` 1.64x / 1.31x (J94-4P's report). The owner accepted them for
-1.0.0 on 2026-12-04; they are tracked after it in #TBD-perf.
+1.0.0 on 2026-12-04; they are tracked after it in #357.
 
 ## Concurrency
 
