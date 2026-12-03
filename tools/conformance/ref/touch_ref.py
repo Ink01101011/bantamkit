@@ -651,6 +651,14 @@ def _j95b_call(fn: str, a: list[Any]) -> Any:
         return tg.sha16_text(a[0])
     if fn == "log.isAgentId":
         return tl.AGENT_ID.fullmatch(a[0]) is not None
+    if fn == "log.boundBody":
+        return base64.b64encode(tl.bound_body(base64.b64decode(a[0]))).decode("ascii")
+    if fn == "log.tail":
+        log = tl.TouchLog(a[0], a[1])
+        rows = log.tail(a[2], a[3])
+        return [rows, log.skipped]
+    if fn == "log.currentSeq":
+        return tl.current_seq(a[0], a[1])
     if fn == "sl.columns":
         return sl.columns(a[0])
     if fn == "sl.parse":

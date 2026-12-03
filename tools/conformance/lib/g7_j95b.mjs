@@ -50,6 +50,17 @@ const bigBlob = (dir) => {
   const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: Buffer.alloc(68_000_000, 'a'), env: { ...process.env, ...GIT_ENV } }).toString().trim();
   execFileSync('git', ['update-ref', 'refs/tags/big', sha], { cwd: dir, env: { ...process.env, ...GIT_ENV } });
 };
+/** J95-3: a touch log's bytes, base64, one JSON line per row. */
+const touchLog = (rows) => Buffer.from(rows.map((r) => `${JSON.stringify(r)}\n`).join(''), 'utf8').toString('base64');
+/** 20 read rows under each `ts` in order, paths `<k><nn>`. */
+const stamped = (stamps) => stamps.flatMap((ts, k) => Array.from({ length: 20 }, (_, i) => ({ ts, session: 's', seq: k * 100 + i, op: 'read', path: `${'ab'[k]}${String(i).padStart(2, '0')}` })));
+/** J95-3: `<home>/.bantamkit/touch/x.jsonl` holding these lines. */
+const touchFile = (lines) => (home) => {
+  mkdirSync(join(home, '.bantamkit', 'touch'), { recursive: true });
+  writeFileSync(join(home, '.bantamkit', 'touch', 'x.jsonl'), lines.map((l) => `${l}\n`).join(''));
+};
+/** J95-3: `<home>/ledger-s.seq.json` holding `text`. */
+const seqFile = (text) => (home) => writeFileSync(join(home, 'ledger-s.seq.json'), text);
 const GRAPH = {
   strong: { 'src/a.ts': [['f1', null], ['f2', 'sym'], ['f1', 'x']] },
   weak: { 'src/a.ts': { f3: ['2026-11-30T00:00:00Z', 'junk', 7], f4: ['2026-11-01T00:00:00Z'], f2: ['2026-11-30T00:00:00Z'] } },
@@ -127,6 +138,19 @@ const SPECS = {
     { name: 'isAgentId/empty', fn: 'log.isAgentId', args: [''] },
     { name: 'isAgentId/arabic-indic digit', fn: 'log.isAgentId', args: ['٣'] },
     { name: 'isAgentId/fullwidth letter', fn: 'log.isAgentId', args: ['ａ'] },
+    // J95-3 (#316 G7 prep for touch/log.ts generated): what the J95-3 three-way sweep found the
+    // hand-written Python answering apart from Node, each beside an agreeing neighbour.
+    { name: 'boundBody/ASCII stamps fold the older half (J95-3)', fn: 'log.boundBody', args: [touchLog(stamped(['2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z']))] },
+    { name: 'boundBody/a ts above U+FFFF against a cut in U+E000-U+FFFF (J95-3)', fn: 'log.boundBody', args: [touchLog(stamped(['A\u{1F600}', 'A\uFFFD']))],
+      why: "which rows a bounding fold reduces: `boundBody` (touch/log.ts) compares a row's `ts` with the cut `<ts>~` by code point (`cmpCodepoint`), the hand-written `bound_body` through `storage.logsegment._is_old`, generated since J88-2 and JS `<`, by UTF-16 unit (the J88-1F `G2 as Node` ruling covers `LogSegment.fold`, not the touch bound). They part only when one `ts` holds a character above U+FFFF and the other one in U+E000-U+FFFF: here Python folds 40 rows (the 20 under `A\u{1F600}` are older than `A\uFFFD~` by unit), Node 20. These are the BYTES a bound writes to the touch log. Every `ts` bantamkit writes is an ASCII stamp; the 39 real logs hold no other." },
+    { name: 'tail/integer seqs (J95-3)', fn: 'log.tail', args: ['<HOME>', 'x', 's1', 1], home: touchFile(['{"ts":"t","session":"s1","seq":2,"op":"read","path":"a"}', '{"ts":"t","session":"s1","seq":9007199254740991,"op":"read","path":"b"}']) },
+    { name: 'tail/a seq JSON.parse reads as a float: 1e20 and -0 (J95-3)', fn: 'log.tail', args: ['<HOME>', 'x', 's1', -1], home: touchFile(['{"ts":"t","session":"s1","seq":1e20,"op":"edit","path":"a"}', '{"ts":"t","session":"s1","seq":-0,"op":"edit","path":"b"}', '{"ts":"t","session":"s1","seq":3,"op":"edit","path":"c"}']),
+      why: "a touch row whose `seq` is an integral number the parser reads as a float (`1e20`, `-0`): Node's `Number.isInteger` takes it, so `tail` answers the row; the hand-written `tail`'s `_int` takes only a Python `int`, so it drops it. The Bash turn reads `tail` to leave out the paths the turn already edited, so the rows a Bash turn appends can differ. bantamkit writes `seq` from its counter as an integer; only a hand-edited or foreign row has such a `seq`." },
+    { name: 'currentSeq/an integer (J95-3)', fn: 'log.currentSeq', args: ['<HOME>', 's'], home: seqFile('{"seq":3}') },
+    { name: 'currentSeq/3.0 (J95-3)', fn: 'log.currentSeq', args: ['<HOME>', 's'], home: seqFile('{"seq":3.0}'),
+      why: "the seq counter file `<hooks>/ledger-<session>.seq.json` holding `{\"seq\":3.0}`: Node's `JSON.parse` reads 3 and `currentSeq` answers 3 (the next touch row is seq 4); the hand-written `current_seq` reads it with `json.loads` as the float 3.0, which `_int` refuses, and answers 0 (the next row is seq 1). bantamkit writes the counter as an integer; only a hand edit reaches this." },
+    { name: 'currentSeq/1e20 (J95-3)', fn: 'log.currentSeq', args: ['<HOME>', 's'], home: seqFile('{"seq":1e20}'),
+      why: 'as `3.0`: `{"seq":1e20}` is 1e20 on Node and 0 on the hand-written Python.' },
   ],
   'touch-refs': [
     // headPrint reads `.git/HEAD` as text: Python opens it with universal newlines.
@@ -174,6 +198,13 @@ async function nodeFns(ctx) {
     'sum.compactLine': (a) => sum.compactLine(a[0], a[1], (p) => p),
     'graph.sha16Text': (a) => graph.sha16Text(a[0]),
     'log.isAgentId': (a) => log.isAgentId(a[0]),
+    'log.boundBody': (a) => log.boundBody(Buffer.from(a[0], 'base64')).toString('base64'),
+    'log.tail': (a) => {
+      const l = new log.TouchLog(a[0], a[1]);
+      const rows = l.tail(a[2], a[3]);
+      return [rows, l.skipped];
+    },
+    'log.currentSeq': (a) => log.currentSeq(a[0], a[1]),
     'sl.columns': (a) => sl.columns(a[0]),
     'sl.parse': (a) => sl.parse(Buffer.from(a[0], 'base64')),
     'sl.render': (a) => sl.render(sl.summarise(sl.parse(Buffer.from(a[0], 'base64')))),
