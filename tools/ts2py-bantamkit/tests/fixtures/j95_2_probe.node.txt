@@ -1,0 +1,1 @@
+{"unsafeLength":7,"empty":"0:","small":"5:97,98,10,99,100","smallCut":"2:99,100","long":"4:108,97,115,116","longWhole":"19:120,121,122,10,48,49,50,51,52,53,54,55,56,57,10,108,97,115,116","nonl":"0:","sub":"throw EISDIR","missing":"throw ENOENT"}

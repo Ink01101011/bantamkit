@@ -2545,3 +2545,74 @@ reused or skipped. `docs/porting.md`, *G6 as it stands*, has the adapter rows in
 | G6-17 | a dispatched method's answer stays optimistic in a type-fact round | J94-7P rules |
 | G6-18 | a template literal of five safe parts or more is one `"".join` | J94-9P rules |
 
+
+## J95-2 (#316 G7: `statusline.ts`, the `--statusline` line, generated)
+
+`statusline.ts` is compiled in the G1-G7 call (the G1-G6 call with `statusline.ts` appended) to
+`_generated/statusline.py`; `bantamkit/statusline.py` is now the Python surface over it: the
+constants (`OUTCOMES` and `_WIDE` frozensets, `ADVERSE` a tuple, `_TOOL` the generated pattern),
+`Reading` the frozen dataclass it was (the generated plain object converted at the crossing),
+`parse` a list of tuples, `read_tail` the bytes of a `Path` or string, `status_line` the generated
+`statusLine` inside an `except Exception` (see below). The TypeScript was not changed.
+
+The first compile counted **2 refusals**, no rule; both closed by an adapter row:
+
+- `import { resolveEventLogPath } from './mcpreport.js'` (mcpreport is G9, hand-written): a row.
+- `Buffer.allocUnsafe(length)`: a row.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| (none) | no emitter or runtime rule: the module compiles with the G1-G6 rules as they stand | F4 and `test_ts2py_fresh.py` (the bytes); `tools/ts2py-bantamkit/tests/j95_2.rs` (the tail read against Node, each piece red under a mutation); `--suite statusline` |
+
+**The outer catch.** The generated `statusLine`'s `catch {}` catches what a compiled catch
+catches (a JS error, an `OSError`, `_js_catch`); a Python exception of another class (an adapter's
+`TypeError` refusal, a recursion limit) is a bug the generated code lets through. Node's bare
+`catch` takes ANY throw and the hand-written `status_line` caught `Exception`, so the shim keeps
+that `except Exception` around the generated call: `--statusline` still never prints a
+traceback. `tests/test_statusline.py` replaces the generated `probe` (a `[[rebound]]` row, so it is
+read at call time compiled too) with one raising a `RuntimeError` (the shim's catch) and with one
+throwing a JS `Error` (the generated catch).
+
+**`readTail`, measured (the prep's open question).** The generated tail read is Node's: it reads
+the size `fstat` reported at the open and no more, with `pread` (`readSync` at a position), where
+the hand-written one seeked to the end and read to EOF. Answers after generation (three-way
+probe, scratch `j95-2/edge`; Node v26.13.0, the hand-written module at af1efcb8, the generated):
+a regular file, a file of exactly 262,144 bytes, one longer with and without a newline in the
+cut, a directory (`EISDIR` on the read: `event log unreadable`), a file the caller cannot read,
+a dangling link (`no event log yet`), a link loop, a path under a file (`ENOTDIR`) and
+`/dev/null`: the three agree. **Moved toward Node:** a FIFO with a writer, `event log
+unreadable` (`seek` refused) → `event log empty` (the fstat size is 0); `/dev/zero`, which the
+hand-written module read without end (2.4 GB resident after 3 s, killed, no line) →
+`event log empty`; a log appended to while it is read: the appended bytes are no longer read
+(not deterministic, not pinned). Neither device is a supported `BANTAMKIT_EVENT_LOG`.
+
+**`columns()`** counts code points, as the TypeScript's `for...of`: an astral character and a
+lone surrogate are one column each, the three state emoji two (pinned in `--suite statusline`,
+`columns/astral and lone surrogates count one each (J95-2)`).
+
+**Moved toward Node (not ruled; never pinned before; the J95-2 report lists them).** Lines of the
+event log the hand-written `parse` read differently from Node, found by the three-way probe (the
+seeded J95-1B sweeps, 3 × 3,000 and 6,000 calls, found none):
+- a record line starting with a UTF-8 BOM: `TextDecoder` drops it and the record counts; the
+  hand-written `bytes.decode` kept U+FEFF and `json.loads` refused the line;
+- `NaN`, `Infinity`, `-Infinity` in a record: `JSON.parse` refuses the line; `json.loads` read it
+  and the record counted;
+- a line nested past CPython's recursion limit (100,000 `[`): dropped as unparseable; the
+  hand-written `json.loads` raised `RecursionError` out of `parse`, so the whole line was
+  `state unavailable`.
+Pinned equal in `--suite statusline` (three `(J95-2)` specs, each red with the hand-written module
+back: 6 cases). On the Python API only (a `Reading` built by hand; `parse` admits ASCII tools
+only, so no log reaches it): `render` shortens a non-ASCII tool by UTF-16 units, as Node, where the
+hand-written one counted code points.
+
+### Adapters (J95-2, #316 G7: `statusline`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `Buffer.allocUnsafe` (global, new) | `bytearray(size)` | Node's contents are unspecified (pool memory); zero bytes are one of them, and the one caller keeps only the bytes `readSync` filled (`subarray(0, filled)`) | `tests/j95_2.rs` (Node's answer over five files, a directory and a missing path; a one-short buffer and a position-blind read red); `--suite statusline` |
+| `resolveEventLogPath` (`mcpreport.ts`, G9, new) | `bantamkit.mcpreport.resolve_event_log_path(env, store=, start=)`, an undefined argument as None, its `Path` as `str(Path)`, None as null | Python is the reference: mcpreport.ts ports mcpreport.py, and `pyJoin` spells the path as `str(Path)`; the hand-written statusline called it the same way | `--suite statusline` (off, absent, default, literal, unreadable), `--suite mcp-report` |
+
+One `[[rebound]]` row: `statusline.ts` `probe` (the test above).
+
+Moved: `_generated/statusline.py` (new) and `_generated/_ts2py_adapters.py` (the two rows). Every
+other generated module recompiles byte for byte.

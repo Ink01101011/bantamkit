@@ -1096,6 +1096,12 @@ def buffer_alloc(size, *rest):
     return bytearray(size)
 
 
+def buffer_alloc_unsafe(size, *rest):
+    if rest or isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise TypeError("ts2py: Buffer.allocUnsafe of anything but a count is outside the subset")
+    return bytearray(size)
+
+
 def process_env_all():
     return dict(_os.environ)
 
@@ -3374,3 +3380,12 @@ def is_os_error(e, *_):
     if isinstance(e, _JsError):
         return isinstance(e.__dict__.get("code"), str)
     return False
+
+
+def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
+    from bantamkit.mcpreport import resolve_event_log_path as _resolve
+
+    store = None if store is _JS_UNDEFINED else store
+    start = None if start is _JS_UNDEFINED else start
+    got = _resolve(env, store=store, start=start)
+    return None if got is None else str(got)

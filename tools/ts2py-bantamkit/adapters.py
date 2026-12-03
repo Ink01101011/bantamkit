@@ -1295,6 +1295,15 @@ def buffer_alloc(size, *rest):
     return bytearray(size)
 
 
+def buffer_alloc_unsafe(size, *rest):
+    """`Buffer.allocUnsafe(size)` (J95-2): `size` writable bytes whose contents Node leaves
+    unspecified; zero bytes here (`bytearray`), one of the contents Node may hand out. The one
+    caller keeps only the bytes `readSync` filled."""
+    if rest or isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise TypeError("ts2py: Buffer.allocUnsafe of anything but a count is outside the subset")
+    return bytearray(size)
+
+
 def process_env_all():
     """`process.env` as a value (only read): this process's environment as a plain object."""
     return dict(_os.environ)
@@ -4176,3 +4185,16 @@ def is_os_error(e, *_):
     if isinstance(e, _JsError):
         return isinstance(e.__dict__.get("code"), str)
     return False
+
+
+def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
+    """`resolveEventLogPath(env, store, start)` (runtime-ts/src/mcpreport.ts, G9, not compiled):
+    Python is the reference, `bantamkit.mcpreport.resolve_event_log_path`, an undefined argument
+    handed over as None and its `Path` answered as the string `pyJoin` spells (`str(Path)`), None
+    as null (J95-2)."""
+    from bantamkit.mcpreport import resolve_event_log_path as _resolve
+
+    store = None if store is _JS_UNDEFINED else store
+    start = None if start is _JS_UNDEFINED else start
+    got = _resolve(env, store=store, start=start)
+    return None if got is None else str(got)

@@ -149,6 +149,16 @@ const SPECS = {
     { name: 'render/healthy', fn: 'sl.render', args: [b64('{"tool":"memory_recall","outcome":"ok"}\n'.repeat(3))] },
     { name: 'render/degraded', fn: 'sl.render', args: [b64('{"tool":"memory_recall","outcome":"ok"}\n{"tool":"memory_save","outcome":"refused-budget"}\n')] },
     { name: 'render/empty', fn: 'sl.render', args: [b64('')] },
+    // J95-2 (#316 G7): statusline generated. Lines the hand-written Python read differently from
+    // Node before generation (never pinned); the generated Python answers Node's, red with the
+    // hand-written module back. A BOM before a record (TextDecoder drops it; `bytes.decode` kept it,
+    // so `json.loads` refused the line), NaN / Infinity (JSON.parse refuses them; `json.loads` read
+    // them), and a line nested past CPython's recursion limit (`json.loads` raised RecursionError
+    // out of `parse`, so the hand-written line was `state unavailable`).
+    { name: 'parse/a UTF-8 BOM before a record (J95-2)', fn: 'sl.parse', args: [Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"tool":"memory_save","outcome":"saved"}\n{"tool":"b","outcome":"ok"}\n')]).toString('base64')] },
+    { name: 'parse/NaN and Infinity in a record (J95-2)', fn: 'sl.parse', args: [b64('{"tool":"a","outcome":"ok","n":NaN}\n{"tool":"b","outcome":"ok","n":-Infinity}\n{"tool":"c","outcome":"ok","n":1e400}\n')] },
+    { name: 'render/a line nested 100,000 deep (J95-2)', fn: 'sl.render', args: [b64(`${'['.repeat(100000)}\n{"tool":"memory_recall","outcome":"raised"}\n`)] },
+    { name: 'columns/astral and lone surrogates count one each (J95-2)', fn: 'sl.columns', args: ['😀\udc80a\ud800🟢⚪🟠\u{1F7E2}'] },
   ],
 };
 

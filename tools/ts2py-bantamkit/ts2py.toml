@@ -37,6 +37,11 @@ module = "skillpromote.ts"
 name = "rewrite_dir_atomic"
 why = "J94-8: bantamkit/skillpromote.py routes the copy refresh's rewrite through its own `rewrite_dir_atomic` (tests/test_skillpromote.py patches it to fail the swap)."
 
+[[rebound]]
+module = "statusline.ts"
+name = "probe"
+why = "J95-2: tests/test_statusline.py replaces the generated `probe` with one that raises, to show `statusLine`'s outer catch renders the UNKNOWN state."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
@@ -1478,3 +1483,17 @@ py_name = "is_os_error"
 kind = "function"
 contract = "bool"
 why = "Node builtin semantics: `e instanceof Error && typeof e.code === 'string'`, true for every fs failure (an errno `code`) and a Node argument error (`ERR_*`). In the generated Python an fs failure is CPython's OSError, which no compiled class test (`isinstance(e, _JsError)`) sees, so the test is an adapter: any OSError (a Node fs failure always carries a `code`; an OSError without a named errno only comes from a hand-written test seam, which the hand-written modules caught as they caught every OSError), or a JS Error with a string `code`. The hand-written skillpromote tested `isinstance(e, OSError)`. `--suite skill-promote` (the copy fallback on EPERM/EACCES, a refused link) and `--suite skill-improve` (a rollback whose history file is missing)."
+
+# J95-2 (#316 G7: statusline.ts generated).
+[[adapter]]
+name = "Buffer.allocUnsafe"
+py_name = "buffer_alloc_unsafe"
+kind = "function"
+why = "Node global, `(size)`: a writable buffer of `size` bytes whose contents are unspecified (Node hands out pool memory). The adapter answers `size` zero bytes (a `bytearray`, as `Buffer.alloc`), one of the contents Node may hand out; the one caller (statusline's `readTail`) reads into it with `readSync` and keeps only `subarray(0, filled)`, so no unwritten byte ever reaches an answer. `--suite statusline` (tail cut and kept, the 256 KiB bound)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreport.ts"
+name = "resolveEventLogPath"
+py_name = "resolve_event_log_path"
+kind = "function"
+why = "Python is the reference: mcpreport.ts ports mcpreport.py (G9, not compiled); `resolveEventLogPath(env, store, start)` is `bantamkit.mcpreport.resolve_event_log_path(env, store=, start=)` (an undefined argument is None), its `Path` answered as the string the TypeScript's `pyJoin` spells (`str(Path)`), None as null. The hand-written statusline called it the same way. `--suite statusline` (off, absent, default, literal and unreadable logs) and `--suite mcp-report`."

@@ -272,6 +272,40 @@
    "ok": "bantamkit Unknown ⚪ · event log empty"
   }
  },
+ "statusline parse/a UTF-8 BOM before a record (J95-2)": {
+  "pin": {
+   "ok": [
+    [
+     "memory_save",
+     "saved"
+    ],
+    [
+     "b",
+     "ok"
+    ]
+   ]
+  }
+ },
+ "statusline parse/NaN and Infinity in a record (J95-2)": {
+  "pin": {
+   "ok": [
+    [
+     "c",
+     "ok"
+    ]
+   ]
+  }
+ },
+ "statusline render/a line nested 100,000 deep (J95-2)": {
+  "pin": {
+   "ok": "bantamkit Degraded 🟠 · 1 event · 1 problem · memory_recall raised"
+  }
+ },
+ "statusline columns/astral and lone surrogates count one each (J95-2)": {
+  "pin": {
+   "ok": 12
+  }
+ },
  "reply-native statusLine/latest, invalid lang": {
   "pin": {
    "ok": "reply-native: latest; last UserPromptSubmit at 2026-11-01T00:00:00Z: nothing injected (invalid-lang); BANTAMKIT_REPLY_LANG=th-TH invalid, fell back to latest"

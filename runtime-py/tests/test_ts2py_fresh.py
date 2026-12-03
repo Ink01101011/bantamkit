@@ -102,6 +102,8 @@ MODULES = {
     # the synchronous half of `skill_propose` (`skillpropose.ts` keeps the awaited `render`).
     "skillreport.py": TS / "skillreport.ts",
     "skillproposecore.py": TS / "skillproposecore.ts",
+    # #316 G7 (J95-2), the same call: the `--statusline` line.
+    "statusline.py": TS / "statusline.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -131,7 +133,7 @@ REGENERATE = (
     "runtime-ts/src/memory/skills.ts runtime-ts/src/skilldraftcore.ts "
     "runtime-ts/src/skillinstallcore.ts runtime-ts/src/skillminecore.ts "
     "runtime-ts/src/skillpromote.ts runtime-ts/src/skillreport.ts "
-    "runtime-ts/src/skillproposecore.ts "
+    "runtime-ts/src/skillproposecore.ts runtime-ts/src/statusline.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -279,7 +281,7 @@ _G1_G4 = [
         "storage/retention", "storage/tiers", "storage/index", "shiftworkcore",
         "shiftwork", "skilllabel", "skillfile", "skillhost", "skillaudit", "memory/skills",
         "skilldraftcore", "skillinstallcore", "skillminecore", "skillpromote", "skillreport",
-        "skillproposecore",
+        "skillproposecore", "statusline",
     )
 ]
 
