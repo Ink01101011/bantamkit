@@ -130,11 +130,11 @@ def test_remove_all_a_real_junction_keeps_its_target(tmp_path: Path) -> None:
 
     target = tmp_path / "target"
     (target / "sub").mkdir(parents=True)
-    (target / "keep.txt").write_text("kept")
-    (target / "sub" / "deep.txt").write_text("kept")
+    (target / "keep.txt").write_text("kept", encoding="utf-8")
+    (target / "sub" / "deep.txt").write_text("kept", encoding="utf-8")
     skill = tmp_path / "skill"
     skill.mkdir()
-    (skill / "SKILL.md").write_text("x")
+    (skill / "SKILL.md").write_text("x", encoding="utf-8")
     _winapi.CreateJunction(str(target), str(skill / "j"))
     alone = tmp_path / "alone"
     _winapi.CreateJunction(str(target), str(alone))
@@ -144,5 +144,5 @@ def test_remove_all_a_real_junction_keeps_its_target(tmp_path: Path) -> None:
 
     assert not os.path.lexists(skill)
     assert not os.path.lexists(alone)
-    assert (target / "keep.txt").read_text() == "kept"
-    assert (target / "sub" / "deep.txt").read_text() == "kept"
+    assert (target / "keep.txt").read_text(encoding="utf-8") == "kept"
+    assert (target / "sub" / "deep.txt").read_text(encoding="utf-8") == "kept"
