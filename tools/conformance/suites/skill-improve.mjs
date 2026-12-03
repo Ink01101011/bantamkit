@@ -442,7 +442,44 @@ function part2(add) {
     add(`${h}: install sk-c`, { op: 'install', home: h, name: 'sk-c', text: draft('sk-c'), now: NOW });
     add(`improve_step: auto ${JSON.stringify(env)}: the pitfall applied as v2`, { op: 'improve_step', env, home: h, sources: corrected('sk-c'), now: LATER });
   }
+  // J94-OF (owner ruling 2026-12-04, G6 finding 4): the installed skill's record holds an
+  // `evidence` that is not a list. Node reads it as no evidence; Python iterated it, so a number
+  // or `true` raised TypeError (the run's improve step lost). Both now answer as `[]` does.
+  for (const [h, ev] of SCALAR_EVIDENCE) {
+    add(`${h}: install sk-c`, { op: 'install', home: h, name: 'sk-c', text: draft('sk-c'), now: NOW });
+    add(`improve_step: J94-OF evidence ${JSON.stringify(ev)} is no evidence`, {
+      op: 'improve_step',
+      env: 'on',
+      home: h,
+      sources: corrected('sk-c'),
+      doc: { clusters: [{ ...rec('sk-c'), evidence: ev }] },
+      now: LATER,
+    });
+  }
+  // through `daily`: the miner rebuilds every record from its pieces and drops a previous one
+  // whose `evidence` is not a list, so the scalar never reaches the improve step on either side
+  add('evd: ~/.claude exists', { op: 'mkdir', home: 'evd', rel: '.claude' });
+  add('evd: install sk-c', { op: 'install', home: 'evd', name: 'sk-c', text: draft('sk-c'), now: NOW });
+  add('evd: a proposals record whose evidence is 5', {
+    op: 'write',
+    home: 'evd',
+    rel: '.bantamkit/skill-proposals.json',
+    text: `${JSON.stringify({ clusters: [{ ...rec('sk-c'), evidence: 5 }], miner: { error: null, ms: 0, pieces: { session: 0, shiftwork: 0 } }, ts: NOW, version: 1 })}\n`,
+  });
+  add('daily: J94-OF a record with evidence 5 never stops the improve step', { op: 'daily', home: 'evd', now: LATER, env: 'on' });
 }
+
+/** J94-OF: `[home, evidence]`; `ev-list` (`[]`) is the control the per-side literal holds the rest to. */
+const SCALAR_EVIDENCE = [
+  ['ev-list', []],
+  ['ev-num', 5],
+  ['ev-float', 1.5],
+  ['ev-true', true],
+  ['ev-false', false],
+  ['ev-str', 'job1/U1'],
+  ['ev-obj', { id: 's1111aaaa#1', ts: '2026-10-27T13:00:00.000Z' }],
+  ['ev-null', null],
+];
 
 // ------------------------------------------------- part 3 (#247): one skill covers two clusters
 
@@ -768,6 +805,7 @@ async function runNode(ctx, bed, ops) {
     } catch (e) {
       if (e instanceof sf.SkillFileError) out = { error: e.message };
       else if (e instanceof Error && typeof e.code === 'string') out = { error: 'OSError' };
+      else if (e instanceof TypeError) out = { error: 'TypeError' }; // J94-OF: a red case, not a crash
       else throw e;
     } finally {
       sf.seams.rename = savedRename;
@@ -989,6 +1027,27 @@ export async function run(ctx) {
     const x = (i, n) => got[i]?.state?.skills?.[n] ?? {};
     const x1 = x(i2.x1, 'sk-c');
     const unchanged = (i, h, n) => skillOf(got[i], n) === skillOf(got[find(`${h}: install ${n}`)], n);
+    // J94-OF: an `evidence` that is not a list answers exactly as `[]` does (events, the file)
+    const evOf = (ev) => {
+      const r = got[find(`improve_step: J94-OF evidence ${JSON.stringify(ev)} is no evidence`)];
+      return [r?.error ?? null, r?.events ?? null, skillOf(r, 'sk-c')];
+    };
+    const evControl = evOf([]);
+    cases.push({
+      name: `LITERAL: J94-OF a scalar evidence is no evidence: the [] control applies the pitfall — ${side}`,
+      kind: 'json',
+      expected: [null, ['improved skill sk-c to v2', 'proposed a change to sk-c'], true],
+      actual: [evControl[0], evControl[1], (evControl[2] ?? '').includes('- [s1111aaaa#1] no, use the other parser')],
+    });
+    for (const [, ev] of SCALAR_EVIDENCE.slice(1)) {
+      cases.push({ name: `LITERAL: J94-OF evidence ${JSON.stringify(ev)} answers as [] does — ${side}`, kind: 'json', expected: evControl, actual: evOf(ev) });
+    }
+    cases.push({
+      name: `LITERAL: J94-OF daily with a record whose evidence is 5 still runs the improve step — ${side}`,
+      kind: 'json',
+      expected: LATER,
+      actual: got[find('daily: J94-OF a record with evidence 5 never stops the improve step')].state?.skills?.['sk-c']?.improved_to ?? null,
+    });
     cases.push({
       name: `LITERAL: auto unset: no version, ONE improve proposal holding the pitfall AND the step — ${side}`,
       kind: 'json',

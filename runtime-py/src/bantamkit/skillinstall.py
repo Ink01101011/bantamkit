@@ -7,9 +7,9 @@ TypeScript is the documentation. This module is the SHIM: it keeps the Python su
 hand-written module had, converted at every crossing (paths taken as `str` or `os.PathLike`,
 `install_root` a `(level, Path)` tuple, `Installed` a dataclass, `_live_text` a `(Path, bytes)`
 tuple, pairs as tuples, the generated refusals raised as this module's `InstallError` and
-`skillfile.SkillFileError`). `improve_step` stays here, hand-written, with the helpers only it
-reads: in Node it is `runtime-ts/src/skillinstall.ts`, NOT compiled, because it awaits the tune's
-drafter (`skilldraft.improve`), as `skilldraft.ts` keeps its awaited half (J94-7).
+`skillfile.SkillFileError`). `improve_step` stays here, hand-written, over the generated helpers
+Node's reads (J94-OF): in Node it is `runtime-ts/src/skillinstall.ts`, NOT compiled, because it
+awaits the tune's drafter (`skilldraft.improve`), as `skilldraft.ts` keeps its awaited half (J94-7).
 
 A draft that passed the gate (`skilldraft.gate`) becomes a skill directory here, in the
 Agent Skills shape `skillfile` writes:
@@ -58,7 +58,6 @@ compares the two.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 from collections.abc import Callable, Mapping
@@ -75,7 +74,6 @@ from bantamkit.skillfile import (
     read_state,
     update_state,
 )
-from bantamkit.storage.retention import parse_now
 
 AUTO_ENV = _g.AUTO_ENV
 #: #301: the switch for firing a skill in recall on a trigger phrase (`memory.skills`), and the
@@ -120,8 +118,7 @@ ITEM_KINDS = tuple(_g.ITEM_KINDS)
 PITFALLS = _g.PITFALLS
 STEPS = _g.STEPS
 
-# The hand-written `improve_step` below reads these two patterns.
-_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+# The hand-written `improve_step` below reads this pattern (Node's `TURN_ID` beside its own).
 _TURN_ID = re.compile(r"s([\s\S]{1,8})#([0-9]{1,15})")
 
 
@@ -350,131 +347,24 @@ def split_offers(
 
 # ------------------------------------------------------------ improve_step (hand-written)
 # Node keeps it in `runtime-ts/src/skillinstall.ts`, uncompiled (it awaits the tune's drafter);
-# here it is the walk it was, over the shim's names and the helpers below, which only it reads.
-
-
-def _clean(s: str) -> str:
-    return _LONE_SURROGATE.sub("�", s)
-
-
-def _strs(v: Any) -> list[str]:
-    return [_clean(x) for x in v if isinstance(x, str)] if isinstance(v, list) else []
-
-
-def _ts(v: Any) -> int | None:
-    try:
-        return parse_now(v)
-    except ValueError:
-        return None
-
-
-def _rows(sources: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
-    v = sources.get(key) if isinstance(sources, Mapping) else None
-    return [r for r in v if isinstance(r, dict)] if isinstance(v, list) else []
-
-
-def _units(sources: Mapping[str, Any]) -> dict[str, tuple[int, int, Any, str, Any, list[str]]]:
-    """#266: per `agent_id` claimed by exactly ONE unit, that unit as a turn:
-    `(ts ms, 0, ok, id, failure, [])`. An id two units claim is nobody's, never guessed."""
-    seen: dict[str, int] = {}
-    out: dict[str, tuple[int, int, Any, str, Any, list[str]]] = {}
-    for u in _rows(sources, "units"):
-        agent, uid, at = u.get("agent_id"), u.get("id"), _ts(u.get("ts"))
-        if not isinstance(agent, str) or not agent or not isinstance(uid, str) or at is None:
-            continue
-        seen[agent] = seen.get(agent, 0) + 1
-        out[agent] = (at, 0, u.get("ok"), uid, u.get("failure"), [])
-    return {a: t for a, t in out.items() if seen[a] == 1}
-
-
-def _agent(u: Mapping[str, Any]) -> str | None:
-    a = u.get("agent_id")
-    return a if isinstance(a, str) and a else None
+# here it is the same walk over the same generated helpers Node's reads (`skillinstallcore`:
+# `rows`, `ts_of`, `units_of`, `session_turns`, `strs`, `agent_of_use`, `slot_free`,
+# `with_meta`, `with_step`, `proposal_of`, `steps_gate`; J94-OF, owner ruling 2026-12-04), so
+# it keeps no private copy of any of them. The few below only convert at the crossing.
 
 
 def _with(text: str, body: str | None, metadata: Mapping[str, str]) -> str:
-    from bantamkit.skillfile import SkillDoc, render
-
-    doc = parse_skill(text)
-    return render(
-        SkillDoc(
-            doc.name,
-            doc.description,
-            {**doc.metadata, **metadata},
-            doc.body if body is None else body,
-        )
-    )
+    return _call(_g.with_meta, text, body, dict(metadata))
 
 
 def _with_step(text: str, tid: str, step: str) -> str:
     """`text` with `step` added as the next numbered line of `## Steps`, `tid` in its evidence."""
-    doc = parse_skill(text)
-    line = f"{next_step_number(doc.body)}. {step}"
-    ids = _csv(doc.metadata.get("bantamkit-evidence"))
-    if tid not in ids:
-        ids.append(tid)
-    body = append_to_section(doc.body, STEPS, [line])
-    return _with(text, body, {"bantamkit-evidence": ",".join(ids)})
+    return _call(_g.with_step, text, tid, step)
 
 
-def _proposal(kind: str, raw: bytes, old: str, text: str, now: str) -> dict[str, Any]:
-    return {
-        "at": now,
-        "base": hashlib.sha256(raw).hexdigest(),
-        "diff": skill_diff(old, text),
-        "kind": kind,
-        "status": "pending",
-        "text": text,
-    }
-
-
-def _steps_gate(
-    text: str,
-    target: str | Path,
-    rec: Mapping[str, Any] | None,
-    b: Mapping[str, Any],
-    home: str | Path,
-    cwd: str | None,
-    now: str,
-) -> bool:
-    """A `## Steps` proposal passes the drafter's `gate` (`own` = the skill) like every other
-    edit, against the bundle of the ids the proposed text cites; a failure is logged."""
-    from bantamkit.skilldraft import DraftOutcome, drafts_log, gate, improve_bundle
-    from bantamkit.storage.logsegment import LogSegment
-
-    try:
-        ids = _csv(parse_skill(text).metadata.get("bantamkit-evidence"))
-    except SkillFileError:
-        ids = []
-    g = gate(text, improve_bundle(rec, b["cluster"], ids), home, cwd, own=target)
-    if not g.ok:
-        LogSegment(drafts_log(home)).append(
-            DraftOutcome(None, False, None, g.reasons, []).log_line(now, b["cluster"])
-        )
-    return g.ok
-
-
-def _slot_free(e: Mapping[str, Any]) -> bool:
-    p = e.get("proposal")
-    return not (isinstance(p, dict) and p.get("status") == "pending")
-
-
-def _session_turns(
-    sources: Mapping[str, Any],
-) -> dict[str, list[tuple[int, int, Any, str, Any, list[str]]]]:
-    """Per session prefix: `(ts ms, ordinal, ok, id, failure, tools)` of each turn, sorted."""
-    out: dict[str, list[tuple[int, int, Any, str, Any, list[str]]]] = {}
-    for t in _rows(sources, "turns"):
-        m = _TURN_ID.fullmatch(t["id"]) if isinstance(t.get("id"), str) else None
-        at = _ts(t.get("ts"))
-        if m is None or at is None:
-            continue
-        out.setdefault(m.group(1), []).append(
-            (at, int(m.group(2)), t.get("ok"), t["id"], t.get("failure"), _strs(t.get("tools")))
-        )
-    for v in out.values():
-        v.sort(key=lambda r: (r[0], r[1]))
-    return out
+def _plain_map(m: Any) -> dict[str, Any]:
+    """A generated `Map` (`units_of`, `session_turns`) as the plain dict this walk reads."""
+    return {k: v for k, v in m}
 
 
 def improve_step(
@@ -495,6 +385,7 @@ def improve_step(
 
     now_ms = _ms(now)
     auto = auto_enabled()
+    src = _record(sources)
     skills = state.get("skills") if isinstance(state.get("skills"), dict) else {}
     records: dict[str, dict[str, Any]] = {}
     clusters = doc.get("clusters") if isinstance(doc, Mapping) else None
@@ -502,26 +393,26 @@ def improve_step(
         if isinstance(r, dict) and isinstance(r.get("id"), str):
             records.setdefault(r["id"], r)
     uses = [
-        (u["fact"], u["session"], at, _agent(u))
-        for u in _rows(sources, "uses")
+        (u["fact"], u["session"], at, _g.agent_of_use(u))
+        for u in _g.rows(src, "uses")
         if isinstance(u.get("fact"), str)
         and isinstance(u.get("session"), str)
         and u["session"]
-        and (at := _ts(u.get("ts"))) is not None
+        and (at := _g.ts_of(u.get("ts"))) is not None
         and at <= now_ms
     ]
-    units = _units(sources)
+    units = _plain_map(_g.units_of(src))
     unit_agents = {t[3]: a for a, t in units.items()}
     injects = [
         ({n for n in i["names"] if isinstance(n, str)}, i["session"], at)
-        for i in _rows(sources, "injects")
+        for i in _g.rows(src, "injects")
         if isinstance(i.get("names"), list)
         and isinstance(i.get("session"), str)
         and i["session"]
-        and (at := _ts(i.get("ts"))) is not None
+        and (at := _g.ts_of(i.get("ts"))) is not None
         and at <= now_ms
     ]
-    turns = _session_turns(sources)
+    turns = _plain_map(_g.session_turns(src))
     events: list[str] = []
     marks: dict[str, tuple[int, int, list[str], dict[str, Any] | None, dict[str, Any] | None]] = {}
     for name in sorted(skills):
@@ -538,8 +429,8 @@ def improve_step(
             continue
         versions = e.get("versions") if isinstance(e.get("versions"), dict) else {}
         v = versions.get(str(n)) if isinstance(versions.get(str(n)), dict) else {}
-        mark = _ts(e.get("improved_to"))
-        start = _ts(v.get("at")) if isinstance(v.get("at"), str) else _ts(e.get("at"))
+        mark = _g.ts_of(e.get("improved_to"))
+        start = _g.ts_of(v.get("at")) if isinstance(v.get("at"), str) else _g.ts_of(e.get("at"))
         if mark is None and start is None:
             continue
 
@@ -551,10 +442,12 @@ def improve_step(
         seen |= {s[:8] for names, s, _ in injects if name in names}
         seen_agents = {a for f, _, _, a in uses if f == name and a is not None}
         missed: list[dict[str, Any]] = []
-        for ev in (rec.get("evidence") or []) if rec is not None else []:
+        # J94-OF (owner ruling 2026-12-04): evidence that is not a list is no evidence, as in Node
+        evs = rec.get("evidence") if rec is not None else None
+        for ev in evs if isinstance(evs, list) else []:
             if not isinstance(ev, dict) or not isinstance(ev.get("id"), str):
                 continue
-            at = _ts(ev.get("ts"))
+            at = _g.ts_of(ev.get("ts"))
             if at is None or at > now_ms or not inside(at):
                 continue
             # #266: a unit that named its subagent was missed when no use came from it
@@ -567,7 +460,7 @@ def improve_step(
                 continue
             missed.append(ev)
         misses = _tally(v, "misses") + len(missed)
-        tried = set(_strs(v.get("tried")))
+        tried = set(_g.strs(v.get("tried")))
         inj, ff = _tally(v, "injects"), _tally(v, "false_fires")
         tunes = []
         if inj >= TUNE_MIN_INJECTS and ff * FALSE_FIRE_TUNE[1] > inj * FALSE_FIRE_TUNE[0]:
@@ -577,7 +470,7 @@ def improve_step(
         tunes = [t for t in tunes if t not in tried]
         pits: list[tuple[str, str]] = []
         steps_from: tuple[int, str, str] | None = None
-        recurring = set(_strs(rec.get("steps"))) if rec is not None else set()
+        recurring = set(_g.strs(rec.get("steps"))) if rec is not None else set()
         done: set[str] = set()
         for _f, s, at, a in sorted(
             (u for u in uses if u[0] == name and inside(u[2])), key=lambda u: (u[2], u[1])
@@ -615,7 +508,7 @@ def improve_step(
                 if isinstance(ev.get("prompt"), str)
                 for t in tokenize_v2(ev["prompt"])
             }
-            for k in _strs(rec.get("keywords")):
+            for k in _g.strs(rec.get("keywords")):
                 if len(new_kw) >= KEYWORDS_MAX:
                     break
                 if k in words and k not in new_kw and "," not in k:
@@ -679,8 +572,8 @@ def improve_step(
                     steps_from = None
         if wait:
             old = e.get("tune") if isinstance(e.get("tune"), dict) else {}
-            kinds = [k for k in TUNE_KINDS if k in wait or k in _strs(old.get("kinds"))]
-            if kinds != [k for k in TUNE_KINDS if k in _strs(old.get("kinds"))]:
+            kinds = [k for k in TUNE_KINDS if k in wait or k in _g.strs(old.get("kinds"))]
+            if kinds != [k for k in TUNE_KINDS if k in _g.strs(old.get("kinds"))]:
                 events.append(f"waiting on a drafter to tune {name}")
             tune = {"at": old["at"] if isinstance(old.get("at"), str) else now, "kinds": kinds}
         else:
@@ -689,14 +582,16 @@ def improve_step(
         if steps_from is not None:
             fresh = read_state(home)["skills"].get(name)
             now_live = _live_text(fresh) if isinstance(fresh, dict) else None
-            if now_live is not None and _slot_free(fresh):  # type: ignore[arg-type]
+            if now_live is not None and _g.slot_free(fresh):
                 try:
                     cur = now_live[1].decode("utf-8")
                     ptext = _with_step(cur, steps_from[1], steps_from[2])
                 except (UnicodeDecodeError, SkillFileError):
                     ptext = None
-                if ptext is not None and _steps_gate(ptext, now_live[0], rec, b, home, cwd, now):
-                    prop = _proposal("steps", now_live[1], cur, ptext, now)
+                if ptext is not None and _call(
+                    _g.steps_gate, ptext, _path(now_live[0]), rec, b, _path(home), _path(cwd), now
+                ):
+                    prop = _g.proposal_of("steps", now_live[1], cur, ptext, now)
                     events.append(f"proposed a change to {name}")
         marks[name] = (n, misses, sorted(tried | set(tunes)), tune, prop)
 
@@ -722,7 +617,7 @@ def improve_step(
             ea = skills.get(a)
             if (
                 not isinstance(ea, dict)
-                or not _slot_free(ea)
+                or not _g.slot_free(ea)
                 or (marks.get(a) and marks[a][4] is not None)
             ):
                 continue
@@ -754,16 +649,16 @@ def improve_step(
                 v["tried"] = tried
             if tune is not None:
                 e["tune"] = tune
-            if prop is not None and _slot_free(e):
+            if prop is not None and _g.slot_free(e):
                 e["proposal"] = prop
         for a, b2 in merges.items():
             e = fresh["skills"].get(a)
-            if isinstance(e, dict) and _slot_free(e):
+            if isinstance(e, dict) and _g.slot_free(e):
                 e["proposal"] = {"at": now, "kind": "merge", "status": "pending", "with": b2}
                 stored.add(("merge", a))
         for name, (into, total) in splits.items():
             e = fresh["skills"].get(name)
-            if isinstance(e, dict) and _slot_free(e):
+            if isinstance(e, dict) and _g.slot_free(e):
                 e["proposal"] = {
                     "at": now,
                     "into": into,

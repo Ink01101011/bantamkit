@@ -17,7 +17,7 @@ version number (`git diff v0.40.0 v0.40.1 -- runtime-py/src runtime-ts/src`), an
 gives the same "before" answers, so the rows were not re-measured on it. Earlier releases were
 not checked. Rows 1–14 ran on CPython 3.12.13. Rows 15–17 ran on
 3.11.15, 3.13.18 and 3.14.10, each interpreter for both sides, with the same probes. Rows 18–25
-(23 and 24: J93-4R; 25: J93-4S), rows 26–36 (J93-D), rows 37–40 (J93-RF), rows 41–63 (J94-D) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
+(23 and 24: J93-4R; 25: J93-4S), rows 26–36 (J93-D), rows 37–40 (J93-RF), rows 41–63 (J94-D), row 64 (J94-OF) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
 answer equals Node's, except row 13 (a ruled difference), row 16, where `--suite shiftwork`
 compares Node's sentence and this probe did not run Node, row 40, a Python-only input (Node
 takes JSON, which has no tuple), and row 63, where `evidence_ids({})` raises `TypeError` on both
@@ -89,6 +89,7 @@ well: both runtimes moved to one new sentence.
 | 61 | the drafts log, proposals file, audit record and hand-off file under a home with `..` or `//`: every function that builds a path under a home or top answers `path.join`'s spelling (J94-RF, run on v0.40.0's Python and this tree with homes `/a/x/../h` and `//x//`): `skilldraft.drafts_log`, `skilldraft.target_root`, `skillinstall.install_root`, `skillmine.proposals_path`, `skillpropose.handoff_path`, `skillreport.state_path`, `skillpromote.link_path` (also entry 52), `skillfile.skills_root`, `skillfile.project_skills_root`, `skillfile.backup_root`, `skillfile.state_path` and `memory.skills.skill_roots` (`skillreport.own_roots` lists only roots on disk: entry 51) | `--suite skill-draft`: `J94-7 edge: the drafts log of a home spelled …` (two) and `… a walk logs under the lexical home`; `--suite skill-miner`: `…/paths/*` (three); `--suite skill-host`: `…/paths/*` (five) | same (Q5) |
 | 62 | `promoted: 0` counted as promoted | `--suite skill-miner`: `…/paths/status-line-promoted-falsy-values` | same (Q6) |
 | 63 | library calls with values the npm types exclude (`evidence_ids`, `bundle_json`, `live_auto`, `draft_candidate`, `surface_key`) | J94-RF: `--suite skill-install`: `J94-RF live_auto of a non-mapping state …` (four: a list, a string, a number, a bool; `[]`); `--suite skill-miner`: `daily — draft_candidate of …` (the same four; `null`); `--suite skill-host`: `report-full — surface_key of whole floats` (`1.0`, `2.0`, `-0.0`, `nan` and a float in `skills`: `1`, `2`, `0`, `NaN`); each with a literal per side. **Not pinned**: `evidence_ids({})` and any bundle without `evidence` or `pitfalls` (both sides raise TypeError, with different sentences: `'_JsUndefined' object is not iterable` / `b.evidence is not iterable`), the `_JsUndefined` member of `evidence_ids`' set, and `bundle_json` of a tuple (a tuple cannot cross the harness); a probe only (J94-D) | same (Q4, Q6) |
+| 64 | `improve_step` over a proposals record whose `evidence` is a number or a boolean reads it as none, not `TypeError` | `--suite skill-improve`: `improve_step: J94-OF evidence 5 is no evidence`, `… 1.5 …`, `… true …` (and `false`, a string, an object, `null`, which 0.40.0 already answered as Node), each with a literal per side holding it to the `[]` control | *G6 as it stands*, the G6 review's finding 4 (ruled 2026-12-04, J94-OF) |
 
 **The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
 and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a
@@ -140,6 +141,8 @@ probe script calling the public functions on the 0.40.0 source, on this tree and
 items 1–9 moved the npm package, not the Python one (`CHANGELOG.md`, *Changed (npm)*, entries 9–12),
 and item 14 moved neither: both answer the user root alone, the answer the owner accepted on
 2026-12-02.
+
+**How row 64 was measured (J94-OF).** One script installed a skill, pointed its cluster at a record whose `evidence` was `5`, `1.5`, `true`, `false`, `"abc"`, `{}`, `null` or `[]`, and called `improve_step` (with `BANTAMKIT_SKILL_AUTO` `on` and unset) on the 0.40.0 source (`git archive v0.40.0 runtime-py/src`), on this tree and on Node: 0.40.0 raised `TypeError` for `5`, `1.5` and `true` (6 of 18 runs), this tree equals Node on all 18. Through `daily` the record never reaches the step on any of the three: the miner rebuilds the proposals from its pieces and drops a previous record whose `evidence` is not a list.
 
 **Every row has a case, but row 63.** Rows 2, 7 (the empty path) and 8 had none when this note was first
 written; J90-RF added a two-runtime case and a literal per side for each, each red under a

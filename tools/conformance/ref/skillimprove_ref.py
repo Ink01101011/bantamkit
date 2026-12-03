@@ -270,6 +270,8 @@ def run(bed: Path, op: dict):
         out = {"error": str(e)}
     except OSError:
         out = {"error": "OSError"}
+    except TypeError:  # J94-OF: a red case, not a crash
+        out = {"error": "TypeError"}
     finally:
         sf._rename = saved_rename
     out["state"] = sf.read_state(home)

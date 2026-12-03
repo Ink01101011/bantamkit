@@ -415,6 +415,11 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     of a list or a string raised `AttributeError` and now answer `[]` and `None`;
     `skillreport.surface_key` of a finding whose `kind` and `detail` are `1.0` and `2.0` answered
     `1.0\ta\t2.0` and now answers `1\ta\t2`.
+64. **The improve step reads a proposals record whose `evidence` is a number or a boolean as having
+    none.** `skillinstall.improve_step` over an installed skill whose cluster record held
+    `"evidence": 5` (or `1.5`, `true`) raised `TypeError`; it now reads it as no evidence, as the
+    npm package does, and goes on with the record's steps and keywords. The daily run was not
+    affected: its miner drops such a record before the step.
 
 ### Changed (npm)
 
