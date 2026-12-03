@@ -1,0 +1,148 @@
+"""J94-OF (owner ruling 2026-12-04, G6 finding 12): the Windows branch of the `fs.rmSync`
+adapter's `_remove_all` never enters a directory junction.
+
+`os.lstat` on Windows reports a junction (`IO_REPARSE_TAG_MOUNT_POINT`) as `S_IFDIR`: CPython sets
+`S_IFLNK` only for `IO_REPARSE_TAG_SYMLINK`. J94-4's walk took that for a directory, listed it
+(Windows lists the TARGET's entries) and removed them; MSVC's `std::filesystem::remove_all`, which
+Node's `rmSync` calls, removes a symlink or junction as the link. The first test drives the
+Windows branch on any OS with a faked `os` (junction-shaped `lstat` results); the second makes a
+real junction and runs only where `os.name == "nt"`, so the Windows CI job measures it.
+"""
+
+from __future__ import annotations
+
+import os
+import posixpath
+import stat
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from bantamkit._generated import _ts2py_adapters as adapters
+
+DIRECTORY = stat.FILE_ATTRIBUTE_DIRECTORY
+REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
+MOUNT_POINT = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT (winnt.h)
+SYMLINK = 0xA000000C  # IO_REPARSE_TAG_SYMLINK
+
+
+def _st(mode: int, attributes: int, tag: int = 0) -> SimpleNamespace:
+    return SimpleNamespace(st_mode=mode, st_file_attributes=attributes, st_reparse_tag=tag)
+
+
+PLAIN_DIR = _st(stat.S_IFDIR | 0o777, DIRECTORY)
+PLAIN_FILE = _st(stat.S_IFREG | 0o666, 0)
+# what CPython's `os.lstat` answers on Windows for each kind of link
+JUNCTION = _st(stat.S_IFDIR | 0o777, DIRECTORY | REPARSE, MOUNT_POINT)
+DIR_SYMLINK = _st(stat.S_IFLNK | 0o777, DIRECTORY | REPARSE, SYMLINK)
+FILE_SYMLINK = _st(stat.S_IFLNK | 0o666, REPARSE, SYMLINK)
+
+
+class _FakeNt:
+    """`os` as the Windows branch sees it: `lstat` from a table, `scandir` listing a directory
+    (a junction or directory link lists its target's entries, as Windows does), and every
+    `rmdir` / `unlink` recorded instead of done."""
+
+    name = "nt"
+    path = posixpath
+
+    def __init__(self, stats: dict[str, SimpleNamespace], listings: dict[str, list[str]]):
+        self.stats = stats
+        self.listings = listings
+        self.listed: list[str] = []
+        self.removed: list[tuple[str, str]] = []
+
+    def lstat(self, p: str) -> SimpleNamespace:
+        if p not in self.stats:
+            raise FileNotFoundError(2, "No such file or directory", p)
+        return self.stats[p]
+
+    @contextmanager
+    def scandir(self, p: str):
+        self.listed.append(p)
+        yield [SimpleNamespace(name=n) for n in self.listings.get(p, [])]
+
+    def rmdir(self, p: str) -> None:
+        self.removed.append(("rmdir", p))
+
+    def unlink(self, p: str) -> None:
+        self.removed.append(("unlink", p))
+
+
+def _skill_with_links() -> _FakeNt:
+    target = ["keep.txt", "sub"]
+    return _FakeNt(
+        {
+            "/w/skill": PLAIN_DIR,
+            "/w/skill/SKILL.md": PLAIN_FILE,
+            "/w/skill/j": JUNCTION,
+            "/w/skill/d": DIR_SYMLINK,
+            "/w/skill/f": FILE_SYMLINK,
+            "/w/skill/j/keep.txt": PLAIN_FILE,
+            "/w/skill/j/sub": PLAIN_DIR,
+            "/w/skill/d/keep.txt": PLAIN_FILE,
+            "/w/skill/d/sub": PLAIN_DIR,
+        },
+        {"/w/skill": ["SKILL.md", "j", "d", "f"], "/w/skill/j": target, "/w/skill/d": target},
+    )
+
+
+def test_remove_all_on_nt_removes_a_junction_as_the_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _skill_with_links()
+    monkeypatch.setattr(adapters, "_os", fake)
+    assert adapters._remove_all("/w/skill") is None
+    assert fake.listed == ["/w/skill"], "a link was entered: its target's entries were listed"
+    assert fake.removed == [
+        ("unlink", "/w/skill/SKILL.md"),
+        ("rmdir", "/w/skill/j"),
+        ("rmdir", "/w/skill/d"),
+        ("unlink", "/w/skill/f"),
+        ("rmdir", "/w/skill"),
+    ]
+
+
+def test_rm_sync_on_nt_of_a_junction_itself_removes_only_the_junction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _skill_with_links()
+    monkeypatch.setattr(adapters, "_os", fake)
+    adapters.rm_sync("/w/skill/j", {"recursive": True, "force": True})
+    assert fake.listed == []
+    assert fake.removed == [("rmdir", "/w/skill/j")]
+
+
+def test_remove_all_on_nt_still_walks_a_plain_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeNt(
+        {"/w/a": PLAIN_DIR, "/w/a/b": PLAIN_DIR, "/w/a/b/c.txt": PLAIN_FILE},
+        {"/w/a": ["b"], "/w/a/b": ["c.txt"]},
+    )
+    monkeypatch.setattr(adapters, "_os", fake)
+    assert adapters._remove_all("/w/a") is None
+    assert fake.listed == ["/w/a", "/w/a/b"]
+    assert fake.removed == [("unlink", "/w/a/b/c.txt"), ("rmdir", "/w/a/b"), ("rmdir", "/w/a")]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a real directory junction needs Windows")
+def test_remove_all_a_real_junction_keeps_its_target(tmp_path: Path) -> None:
+    import _winapi  # type: ignore[import-not-found]
+
+    target = tmp_path / "target"
+    (target / "sub").mkdir(parents=True)
+    (target / "keep.txt").write_text("kept")
+    (target / "sub" / "deep.txt").write_text("kept")
+    skill = tmp_path / "skill"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("x")
+    _winapi.CreateJunction(str(target), str(skill / "j"))
+    alone = tmp_path / "alone"
+    _winapi.CreateJunction(str(target), str(alone))
+
+    adapters.rm_sync(str(skill), {"recursive": True, "force": True})
+    adapters.rm_sync(str(alone), {"recursive": True, "force": True})
+
+    assert not os.path.lexists(skill)
+    assert not os.path.lexists(alone)
+    assert (target / "keep.txt").read_text() == "kept"
+    assert (target / "sub" / "deep.txt").read_text() == "kept"

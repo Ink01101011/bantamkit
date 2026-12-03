@@ -710,11 +710,29 @@ def rename_sync(old, new, *_):
     return _JS_UNDEFINED
 
 
+_IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000
+
+
+def _nt_link(st):
+    if _stat.S_ISLNK(st.st_mode):
+        return True
+    attributes = getattr(st, "st_file_attributes", 0)
+    tag = getattr(st, "st_reparse_tag", 0)
+    return bool(attributes & _stat.FILE_ATTRIBUTE_REPARSE_POINT) and bool(
+        tag & _IO_REPARSE_TAG_NAME_SURROGATE
+    )
+
+
 def _remove_all(path):
     if _os.name == "nt":
         try:
             st = _os.lstat(path)
-            if _stat.S_ISDIR(st.st_mode):
+            if _nt_link(st):
+                if getattr(st, "st_file_attributes", 0) & _stat.FILE_ATTRIBUTE_DIRECTORY:
+                    _os.rmdir(path)
+                else:
+                    _os.unlink(path)
+            elif _stat.S_ISDIR(st.st_mode):
                 with _os.scandir(path) as entries:
                     for entry in entries:
                         error = _remove_all(_os.path.join(path, entry.name))

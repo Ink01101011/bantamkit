@@ -829,6 +829,26 @@ def rename_sync(old, new, *_):
     return _JS_UNDEFINED
 
 
+# winnt.h's `IsReparseTagNameSurrogate` bit: the reparse point names another path (a symlink,
+# a directory junction). Spelled here: `stat.IO_REPARSE_TAG_*` exist on Windows builds only.
+_IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000
+
+
+def _nt_link(st):
+    """True when a Windows `os.lstat` result is a link `_remove_all` must never enter: `S_IFLNK`
+    (a symlink), or a reparse point whose tag is a name surrogate (a junction,
+    `IO_REPARSE_TAG_MOUNT_POINT`, which `lstat` reports as `S_IFDIR`). The test of CPython's
+    `shutil._rmtree_islink` on Windows, widened from the mount-point tag to every name
+    surrogate; `os.lstat` follows every other kind of reparse point, so none reaches here."""
+    if _stat.S_ISLNK(st.st_mode):
+        return True
+    attributes = getattr(st, "st_file_attributes", 0)
+    tag = getattr(st, "st_reparse_tag", 0)
+    return bool(attributes & _stat.FILE_ATTRIBUTE_REPARSE_POINT) and bool(
+        tag & _IO_REPARSE_TAG_NAME_SURROGATE
+    )
+
+
 def _remove_all(path):
     """`std::filesystem::remove_all(path)` as Node's `binding.rmSync` calls it, ported from
     libc++'s `remove_all_impl` (J94-8; J94-4 had the first failure stop the walk, which libc++
@@ -838,12 +858,26 @@ def _remove_all(path):
     directory's entries are each removed the same way, in the order the directory gives them,
     a failure among them NOT stopping the walk (libc++ clears the error at the next `readdir`),
     then the directory itself is removed; its failure (ENOTEMPTY when an entry stayed) is the
-    answer. Returns the OSError the walk ends with, or None. Windows keeps J94-4's walk
-    (unmeasured)."""
+    answer. Returns the OSError the walk ends with, or None.
+
+    Windows keeps J94-4's walk (the first failure ends it; unmeasured), with one correction
+    (J94-OF, owner ruling 2026-12-04): `os.lstat` reports a directory junction as a directory
+    (`S_IFDIR`; CPython sets `S_IFLNK` only for `IO_REPARSE_TAG_SYMLINK`), so the walk entered it
+    and removed its TARGET's entries, where MSVC's `remove_all` removes a symlink or junction as
+    the link. Now any name-surrogate reparse point (`_nt_link`: a symlink, a junction) is removed
+    as the link itself, never entered: `os.rmdir` when it is directory-flavoured
+    (`FILE_ATTRIBUTE_DIRECTORY`), else `os.unlink`. Every entry of a directory comes back through
+    this test (no `DirEntry.is_dir`, which calls a junction a directory). Unmeasured on Windows
+    until CI runs `test_remove_all_a_real_junction_keeps_its_target` (nt only)."""
     if _os.name == "nt":
         try:
             st = _os.lstat(path)
-            if _stat.S_ISDIR(st.st_mode):
+            if _nt_link(st):
+                if getattr(st, "st_file_attributes", 0) & _stat.FILE_ATTRIBUTE_DIRECTORY:
+                    _os.rmdir(path)
+                else:
+                    _os.unlink(path)
+            elif _stat.S_ISDIR(st.st_mode):
                 with _os.scandir(path) as entries:
                     for entry in entries:
                         error = _remove_all(_os.path.join(path, entry.name))
