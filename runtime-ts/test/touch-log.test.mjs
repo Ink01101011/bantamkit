@@ -14,7 +14,7 @@ import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { GIT_PROBE_FILE, GIT_PROBE_TTL_S, TOUCH_LOG_CAP_BYTES, TOUCH_LOG_FOLD_TARGET_BYTES, TOUCH_N_CAP, TOUCH_TAIL_BYTES, TouchLog, boundBody, currentSeq, findRepo, foldCutoff, gitOnPath, nextSeq, relPath, repoId, touchReducer, useNames } from '../dist/touch/index.js';
+import { GIT_PROBE_FILE, GIT_PROBE_TIMEOUT_TTL_S, GIT_PROBE_TTL_S, TOUCH_LOG_CAP_BYTES, TOUCH_LOG_FOLD_TARGET_BYTES, TOUCH_N_CAP, TOUCH_TAIL_BYTES, TouchLog, boundBody, currentSeq, findRepo, foldCutoff, gitOnPath, nextSeq, relPath, repoId, touchReducer, useNames } from '../dist/touch/index.js';
 import { sha16 } from '../dist/storage/hotindex.js';
 
 import { inflight } from './_inflight.mjs';
@@ -297,7 +297,10 @@ test('gitOnPath runs the git it finds (208 item 6)', { skip: process.platform ==
   assert.equal(probe.key.length, 16);
 });
 
-test('gitOnPath retries incomplete probes without caching them', (t) => {
+// #347, and owner ruling 2026-12-04 Q13 policy (a) (J95-4): a spawn error or a signal is never
+// kept; a timeout is kept GIT_PROBE_TIMEOUT_TTL_S, in memory (per PATH spelling) and on disk as
+// {"key", "timeout": true}, then retried.
+test('gitOnPath retries incomplete probes; a timeout is kept a minute', (t) => {
   const firstResults = [
     { error: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }), status: null, signal: 'SIGTERM' },
     { error: Object.assign(new Error('spawn failed'), { code: 'EAGAIN' }), status: null, signal: null },
@@ -312,14 +315,30 @@ test('gitOnPath retries incomplete probes without caching them', (t) => {
     let calls = 0;
     const probe = t.mock.method(childProcess, 'spawnSync', () => ++calls === 1 ? first : { status: 0, signal: null });
     syncBuiltinESMExports();
+    const sep = process.platform === 'win32' ? ';' : ':';
+    const f = join(state, GIT_PROBE_FILE);
+    let p = dir;
     try {
-      assert.equal(gitOnPath(dir, '.exe', null, state), false);
-      assert.equal(existsSync(join(state, GIT_PROBE_FILE)), false);
-      assert.equal(gitOnPath(dir, '.exe', null, state), true);
-      assert.equal(JSON.parse(readFileSync(join(state, GIT_PROBE_FILE), 'utf8')).ok, true);
-      assert.equal(gitOnPath(dir, '.exe', null, state), true);
+      assert.equal(gitOnPath(p, '.exe', null, state), false);
+      if (first.error && first.error.code === 'ETIMEDOUT') {
+        const kept = JSON.parse(readFileSync(f, 'utf8'));
+        assert.equal(kept.timeout, true);
+        assert.equal('ok' in kept, false);
+        assert.equal(gitOnPath(p, '.exe', null, state), false); // kept in memory
+        p += sep; // another PATH spelling: no memory entry, the record on disk
+        assert.equal(gitOnPath(p, '.exe', null, state), false);
+        assert.equal(calls, 1);
+        const old = statSync(f).mtimeMs / 1000 - GIT_PROBE_TIMEOUT_TTL_S - 5;
+        utimesSync(f, old, old);
+        p += sep; // a spelling whose memory is empty, the record past the minute: retried
+      } else {
+        assert.equal(existsSync(f), false);
+      }
+      assert.equal(gitOnPath(p, '.exe', null, state), true);
+      assert.equal(JSON.parse(readFileSync(f, 'utf8')).ok, true);
+      assert.equal(gitOnPath(p, '.exe', null, state), true);
       // Another PATH spelling misses the process cache, but reads the same disk key.
-      assert.equal(gitOnPath(dir + (process.platform === 'win32' ? ';' : ':'), '.exe', null, state), true);
+      assert.equal(gitOnPath(p + sep, '.exe', null, state), true);
       assert.equal(calls, 2);
     } finally {
       probe.mock.restore();
