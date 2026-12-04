@@ -47,7 +47,7 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
   (`node tools/conformance/run.mjs --all`). The core logic is written once, in TypeScript: the
   Python modules in `bantamkit/_generated/` (the memory store, recall, layers and dream, the
   storage layer's lock, indexes, retention and tiers, the fact-file codec, the event log, the
-  token ledger and the work planner among them) are compiled from it by `tools/ts2py`, a Rust
+  token ledger, the work planner and shift work among them) are compiled from it by `tools/ts2py`, a Rust
   compiler, and committed, so installing from PyPI or npm needs no Rust. The public Python API is
   unchanged, and where the two runtimes still deliberately differ is listed in
   [docs/porting.md](docs/porting.md). A few edge-case Python answers moved to Node's on the way:

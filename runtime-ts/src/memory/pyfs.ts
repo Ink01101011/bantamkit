@@ -803,6 +803,53 @@ export function pyAppendText(path: string, text: string): void {
   }
 }
 
+/**
+ * `Path(path).open("x", encoding="utf-8").write(text)` — O_EXCL, newline translation included:
+ * the checkpoint temp of `shiftwork.clock_out` (moved here from `shiftwork.ts` by J93-4, #316 G5,
+ * so the generated module reaches it through an adapter).
+ */
+export function pyWriteTextExclusive(path: string, text: string): void {
+  try {
+    writeFileSync(path, pyNewlineOut(text), { encoding: 'utf8', flag: 'wx' });
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+}
+
+/**
+ * `Path(path).open("xb").write(text.encode("utf-8"))` — O_EXCL, no newline translation: a drafted
+ * brief's or checkpoint's temp in `shiftwork.draft` (J93-4, moved from `shiftwork.ts`).
+ */
+export function pyWriteBytesExclusive(path: string, text: string): void {
+  try {
+    writeFileSync(path, Buffer.from(text, 'utf8'), { flag: 'wx' });
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+}
+
+/**
+ * `Path(path).read_bytes() == text.encode("utf-8")`: does the file hold exactly these bytes? A read
+ * the OS refuses is the `PyOSError` CPython's raises (J93-4, `shiftwork.draft`'s existing-brief test).
+ */
+export function pyReadBytesEqual(path: string, text: string): boolean {
+  let data: Buffer;
+  try {
+    data = readFileSync(path);
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+  return data.equals(Buffer.from(text, 'utf8'));
+}
+
+/**
+ * `str(OSError(e.errno, e.strerror, path))`: the error's sentence with `path` in the filename slot,
+ * as `shiftwork.py`'s `_at` builds it (J93-4: moved from `shiftwork.ts`'s `atCheckpoint`).
+ */
+export function pyOSErrorAt(e: PyOSError, path: string): string {
+  return new PyOSError(e.errno, e.code, e.strerror, path, null, e.winerror).message;
+}
+
 // ------------------------------------------------------------------------- path probes
 
 /**
@@ -1395,6 +1442,20 @@ export function pyResolve(path: string): string {
 }
 
 /**
+ * `shiftwork.py`'s `_real_target` (#137): `Path(path).resolve()`, or `path` as given when that
+ * raises (`except (OSError, RuntimeError)`: a symlink loop, or a path the OS will not resolve).
+ * Moved here from `shiftwork.ts` by J93-4 (#316 G5), so the generated module reaches it through an
+ * adapter: a compiled `catch` cannot hold CPython's `RuntimeError`.
+ */
+export function pyResolveTarget(path: string): string {
+  try {
+    return pyResolve(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
  * `os.path.realpath(path)` with `strict=False` (#316 G3, J89-1F): symlinks resolved as far as
  * the path exists, the rest kept, a DANGLING symlink followed to its target text, `..` applied
  * after the link before it, and no raise for a loop (that is `pyResolve`'s `Path.resolve`
@@ -1650,6 +1711,21 @@ export function pyIsDir(path: string): boolean {
 
 /** `Path.is_file()`, with the same swallow set as `pyIsDir`. */
 export function pyIsFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch (e) {
+    if (IGNORED.has((e as NodeFsError)?.code ?? '')) return false;
+    throw asPyOSError(e, path);
+  }
+}
+
+/**
+ * J93-4S: `stat.S_ISREG(os.stat(path).st_mode)` over the path AS GIVEN, with `Path.is_file()`'s
+ * swallow set (pathlib 3.12's ignored errnos answer `false`, the rest raise). Not `pyIsFile`: its
+ * reference parses the string into a `Path` first, which drops a trailing separator, so
+ * `F1.md/` would be the file `F1.md`; here the separator reaches the OS, which answers ENOTDIR.
+ */
+export function pyStatIsFile(path: string): boolean {
   try {
     return statSync(path).isFile();
   } catch (e) {

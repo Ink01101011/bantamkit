@@ -78,6 +78,10 @@ MODULES = {
     "retention.py": TS / "storage" / "retention.ts",
     "tiers.py": TS / "storage" / "tiers.ts",
     "index.py": TS / "storage" / "index.ts",
+    # #316 G5 (J93-3), the same call: the pure half of shiftwork.
+    "shiftworkcore.py": TS / "shiftworkcore.ts",
+    # #316 G5 (J93-4), the same call: the I/O half, so all of shiftwork.
+    "shiftwork.py": TS / "shiftwork.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -102,6 +106,7 @@ REGENERATE = (
     "runtime-ts/src/storage/lock.ts runtime-ts/src/storage/hotindex.ts "
     "runtime-ts/src/storage/coldindex.ts runtime-ts/src/storage/retention.ts "
     "runtime-ts/src/storage/tiers.ts runtime-ts/src/storage/index.ts "
+    "runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -246,7 +251,8 @@ _G1_G4 = [
         "pricing", "jobbudget", "storage/logsegment", "eventlog", "tokenledger", "memory/usage",
         "memory/retrieval", "memory/store", "memory/native", "memory/queries", "memory/layers",
         "memory/dream", "memory/component", "storage/lock", "storage/hotindex", "storage/coldindex",
-        "storage/retention", "storage/tiers", "storage/index",
+        "storage/retention", "storage/tiers", "storage/index", "shiftworkcore",
+        "shiftwork",
     )
 ]
 

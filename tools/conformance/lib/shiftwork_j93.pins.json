@@ -1,0 +1,2114 @@
+{
+ "agreements/retire-a-number": [
+  [
+   0,
+   "error: no agreement reads 5"
+  ]
+ ],
+ "budget/accounting-exactly-the-limit": [
+  [
+   3,
+   "error: budget tokens spent: 100000 of 100000; raise job.budget or stop the job"
+  ]
+ ],
+ "budget/accounting-negative-zero": [
+  [
+   1,
+   "error: accounting for N1 reports 0 tokens; record the host's figure, or mark it estimate"
+  ]
+ ],
+ "budget/accounting-over-the-limit": [
+  [
+   3,
+   "error: budget tokens spent: 100001 of 100000; raise job.budget or stop the job"
+  ]
+ ],
+ "budget/accounting-zero-estimate-false": [
+  [
+   1,
+   "error: accounting for N1 reports 0 tokens; record the host's figure, or mark it estimate"
+  ]
+ ],
+ "budget/accounting-zero-estimate-one": [
+  [
+   1,
+   "error: unit N1 in role implementer reported an accounting line the schema refuses: JSON does not match schema at 'accounting/estimate': 1 is not of type 'boolean'"
+  ]
+ ],
+ "budget/accounting-zero-estimate-string": [
+  [
+   1,
+   "error: unit N1 in role implementer reported an accounting line the schema refuses: JSON does not match schema at 'accounting/estimate': 'true' is not of type 'boolean'"
+  ]
+ ],
+ "budget/accounting-zero-float": [
+  [
+   1,
+   "error: accounting for N1 reports 0 tokens; record the host's figure, or mark it estimate"
+  ]
+ ],
+ "budget/accounting-zero-int": [
+  [
+   1,
+   "error: accounting for N1 reports 0 tokens; record the host's figure, or mark it estimate"
+  ]
+ ],
+ "budget/limit-tokens-float-spelled": [
+  [
+   1,
+   "error: budget tokens spent: 0 of 5; raise job.budget or stop the job"
+  ]
+ ],
+ "experiment/candidate-produced-commit-list": [
+  [
+   1,
+   "error: candidate K1 commit ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'] is not a full sha"
+  ]
+ ],
+ "experiment/candidate-produced-commit-no-ref": [
+  [
+   1,
+   "error: candidate K1 commit None is not a full sha"
+  ]
+ ],
+ "experiment/candidate-produced-commit-number": [
+  [
+   1,
+   "error: candidate K1 commit 5 is not a full sha"
+  ]
+ ],
+ "experiment/candidate-produced-commit-only": [
+  [
+   1,
+   "error: candidate K1 submitted no score; report {kind: score, ref: <number>}"
+  ]
+ ],
+ "experiment/candidate-produced-empty": [
+  [
+   1,
+   "error: candidate K1 submitted no commit; report {kind: commit, ref: <full sha>}"
+  ]
+ ],
+ "experiment/candidate-produced-non-dict-items": [
+  [
+   1,
+   "error: refused to write: JSON does not match schema at 'plan/units/0/attempts/0/produced/2': None is not of type 'object'"
+  ]
+ ],
+ "experiment/candidate-produced-none": [
+  [
+   1,
+   "error: candidate K1 submitted no commit; report {kind: commit, ref: <full sha>}"
+  ]
+ ],
+ "experiment/candidate-produced-not-a-list": [
+  [
+   1,
+   "error: candidate K1 submitted no commit; report {kind: commit, ref: <full sha>}"
+  ]
+ ],
+ "experiment/candidate-produced-score-hex": [
+  [
+   1,
+   "error: candidate K1 score 0x10 is not a number"
+  ]
+ ],
+ "experiment/candidate-produced-score-inf": [
+  [
+   1,
+   "error: candidate K1 score inf is not a number"
+  ]
+ ],
+ "experiment/candidate-produced-score-nan": [
+  [
+   1,
+   "error: candidate K1 score nan is not a number"
+  ]
+ ],
+ "experiment/candidate-produced-score-number": [
+  [
+   1,
+   "error: candidate K1 score 7 is not a number"
+  ]
+ ],
+ "experiment/candidate-produced-score-only": [
+  [
+   1,
+   "error: candidate K1 submitted no commit; report {kind: commit, ref: <full sha>}"
+  ]
+ ],
+ "experiment/candidate-produced-score-padded": [
+  [
+   1,
+   "error: candidate K1 score  2  is not a number"
+  ]
+ ],
+ "experiment/candidate-produced-score-thai-digit": [
+  [
+   1,
+   "error: candidate K1 score ๑ is not a number"
+  ]
+ ],
+ "experiment/candidate-produced-score-underscore": [
+  [
+   1,
+   "error: candidate K1 score 1_0 is not a number"
+  ]
+ ],
+ "experiment/candidate-produced-sha-upper": [
+  [
+   1,
+   "error: candidate K1 commit AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA is not a full sha"
+  ]
+ ],
+ "experiment/candidate-produced-short-sha": [
+  [
+   1,
+   "error: candidate K1 commit abc is not a full sha"
+  ]
+ ],
+ "experiment/candidate-spent-exact": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent: 100 of 100; drop it or raise job.experiment.candidate_budget"
+  ]
+ ],
+ "experiment/candidate-spent-float": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent: 100 of 100; drop it or raise job.experiment.candidate_budget"
+  ]
+ ],
+ "experiment/frozen-ledger-float-two": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at 2.5; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "experiment/frozen-ledger-missing": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at None; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "experiment/frozen-ledger-null": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at None; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "experiment/frozen-ledger-number": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at 5; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "experiment/validator-reports-list": [
+  [
+   3,
+   "error: unit V1 validated ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'], but K1 submitted aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "experiment/validator-reports-no-ref": [
+  [
+   3,
+   "error: unit V1 validated None, but K1 submitted aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "experiment/validator-reports-none": [
+  [
+   3,
+   "error: unit V1 validates K1 but reports no validated-sha"
+  ]
+ ],
+ "experiment/validator-reports-number": [
+  [
+   3,
+   "error: unit V1 validated 5, but K1 submitted aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "experiment/validator-reports-wrong": [
+  [
+   3,
+   "error: unit V1 validated cccccccccccccccccccccccccccccccccccccccc, but K1 submitted aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "follow-up/brief-above-root": [
+  [
+   0,
+   "error: follow-up F1 names brief ../briefs/F1.md, which is not a file"
+  ]
+ ],
+ "follow-up/brief-absent": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/nope.md, which is not a file"
+  ]
+ ],
+ "follow-up/brief-directory": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs, which is not a file"
+  ]
+ ],
+ "follow-up/brief-empty": [
+  [
+   0,
+   "error: follow-up F1 names brief , which is not a file"
+  ]
+ ],
+ "follow-up/brief-missing": [
+  [
+   0,
+   "error: follow-up F1 names brief None, which is not a file"
+  ]
+ ],
+ "follow-up/brief-number": [
+  [
+   0,
+   "error: follow-up F1 names brief 5, which is not a file"
+  ]
+ ],
+ "follow-up/depends-cycle": [
+  [
+   0,
+   "error: the graph has a cycle: F1 -> F2 -> F1"
+  ]
+ ],
+ "follow-up/depends-number-item": [
+  [
+   0,
+   "error: nodes[3].depends_on must be a list of strings"
+  ]
+ ],
+ "follow-up/depends-unknown": [
+  [
+   0,
+   "error: node F1 depends on nope, which no node declares"
+  ]
+ ],
+ "follow-up/empty-object-item": [
+  [
+   0,
+   "error: follow-up None names brief None, which is not a file"
+  ]
+ ],
+ "follow-up/id-empty": [
+  [
+   0,
+   "error: refused to write: JSON does not match schema at 'plan/units/3/id': '' should be non-empty"
+  ]
+ ],
+ "follow-up/id-existing-unit": [
+  [
+   0,
+   "error: follow-up N2 is already a unit"
+  ]
+ ],
+ "follow-up/id-missing": [
+  [
+   0,
+   "error: nodes[3].id must be a string"
+  ]
+ ],
+ "follow-up/id-null": [
+  [
+   0,
+   "error: nodes[3].id must be a string"
+  ]
+ ],
+ "follow-up/id-number": [
+  [
+   0,
+   "error: nodes[3].id must be a string"
+  ]
+ ],
+ "follow-up/id-twice": [
+  [
+   0,
+   "error: follow-up F1 is already a unit"
+  ]
+ ],
+ "follow-up/role-declared-second-undeclared": [
+  [
+   0,
+   "error: follow-up F2 has role planner, which job.roles does not declare"
+  ]
+ ],
+ "follow-up/role-missing": [
+  [
+   0,
+   "error: follow-up F1 has role None, which job.roles does not declare"
+  ]
+ ],
+ "follow-up/role-number": [
+  [
+   0,
+   "error: follow-up F1 has role 5, which job.roles does not declare"
+  ]
+ ],
+ "follow-up/role-undeclared": [
+  [
+   0,
+   "error: follow-up F1 has role planner, which job.roles does not declare"
+  ]
+ ],
+ "follow-up/title-missing": [
+  [
+   0,
+   "error: refused to write: JSON does not match schema at 'plan/units/3/title': None is not of type 'string'"
+  ]
+ ],
+ "follow-up/title-number": [
+  [
+   0,
+   "error: refused to write: JSON does not match schema at 'plan/units/3/title': 5 is not of type 'string'"
+  ]
+ ],
+ "follow-up/verify-number": [
+  [
+   0,
+   "error: refused to write: JSON does not match schema at 'plan/units/3/verify': 5 is not of type 'string'"
+  ]
+ ],
+ "investigation/conclusion-a-list": [
+  [
+   7,
+   "error: refused to write: JSON does not match schema at 'job/conclusion': [1] is not of type 'object'"
+  ]
+ ],
+ "investigation/conclusion-a-number": [
+  [
+   7,
+   "error: refused to write: JSON does not match schema at 'job/conclusion': 5 is not of type 'object'"
+  ]
+ ],
+ "investigation/conclusion-a-string": [
+  [
+   7,
+   "error: refused to write: JSON does not match schema at 'job/conclusion': 'x' is not of type 'object'"
+  ]
+ ],
+ "investigation/conclusion-by-a-unit-that-does-not-conclude": [
+  [
+   1,
+   "error: unit R1 does not conclude; job.conclusion is set only by a unit with concludes: true"
+  ]
+ ],
+ "investigation/conclusion-empty-object": [
+  [
+   7,
+   "error: refused to write: JSON does not match schema at 'job/conclusion': 'outcome' is a required property"
+  ]
+ ],
+ "investigation/conclusion-evidence-number": [
+  [
+   7,
+   "error: refused to write: JSON does not match schema at 'job/conclusion/evidence': 5 is not of type 'array'"
+  ]
+ ],
+ "investigation/conclusion-extra-key": [
+  [
+   7,
+   "error: refused to write: JSON does not match schema at 'job/conclusion': Additional properties are not allowed ('zzz' was unexpected)"
+  ]
+ ],
+ "investigation/conclusion-no-outcome": [
+  [
+   7,
+   "error: refused to write: JSON does not match schema at 'job/conclusion': 'outcome' is a required property"
+  ]
+ ],
+ "investigation/conclusion-outcome-number": [
+  [
+   7,
+   "error: refused to write: JSON does not match schema at 'job/conclusion/outcome': 5 is not of type 'string'"
+  ]
+ ],
+ "investigation/conclusion-resolved-no-supported": [
+  [
+   7,
+   "error: a resolved conclusion names no supported hypothesis"
+  ]
+ ],
+ "investigation/conclusion-supported-list": [
+  [
+   7,
+   "error: conclusion supports ['H1'], which no hypothesis declares"
+  ]
+ ],
+ "investigation/conclusion-supported-null": [
+  [
+   7,
+   "error: a resolved conclusion names no supported hypothesis"
+  ]
+ ],
+ "investigation/conclusion-supported-number": [
+  [
+   7,
+   "error: conclusion supports 5, which no hypothesis declares"
+  ]
+ ],
+ "investigation/conclusion-supported-unknown": [
+  [
+   7,
+   "error: conclusion supports H9, which no hypothesis declares"
+  ]
+ ],
+ "investigation/conclusion-supported-untested": [
+  [
+   7,
+   "error: conclusion supports H2, but no run testing it is done"
+  ]
+ ],
+ "investigation/produced-a-dict": [
+  [
+   1,
+   "error: run R1 produced no run-output; record what it observed"
+  ]
+ ],
+ "investigation/produced-after-a-non-dict": [
+  [
+   1,
+   "error: refused to write: JSON does not match schema at 'plan/units/0/attempts/0/produced/0': 'x' is not of type 'object'"
+  ]
+ ],
+ "investigation/produced-kind-number": [
+  [
+   1,
+   "error: run R1 produced no run-output; record what it observed"
+  ]
+ ],
+ "investigation/produced-none": [
+  [
+   1,
+   "error: run R1 produced no run-output; record what it observed"
+  ]
+ ],
+ "investigation/produced-not-a-list": [
+  [
+   1,
+   "error: run R1 produced no run-output; record what it observed"
+  ]
+ ],
+ "investigation/produced-null-item": [
+  [
+   1,
+   "error: run R1 produced no run-output; record what it observed"
+  ]
+ ],
+ "investigation/produced-number-item": [
+  [
+   1,
+   "error: run R1 produced no run-output; record what it observed"
+  ]
+ ],
+ "investigation/produced-string-item": [
+  [
+   1,
+   "error: run R1 produced no run-output; record what it observed"
+  ]
+ ],
+ "irreversible/authorized-empty-list": [
+  [
+   0,
+   "escalate unit N1 is irreversible (merge); job.authorized does not grant merge"
+  ]
+ ],
+ "irreversible/no-prove": [
+  [
+   0,
+   "error: unit N1 is irreversible (merge) and names no prove command"
+  ]
+ ],
+ "irreversible/not-authorized": [
+  [
+   0,
+   "escalate unit N1 is irreversible (merge); job.authorized does not grant merge"
+  ]
+ ],
+ "note/astral-2001": [
+  [
+   0,
+   "error: history_entry notes are 2001 code points; an attempt keeps at most 2000"
+  ]
+ ],
+ "note/lone-2001": [
+  [
+   0,
+   "error: history_entry notes are 2001 code points; an attempt keeps at most 2000"
+  ]
+ ],
+ "relay/answered-ones-leave-the-decision": [
+  [
+   0,
+   "escalate open question: a decision"
+  ]
+ ],
+ "relay/exit-3": [
+  [
+   0,
+   "escalate open question: is it so?"
+  ]
+ ],
+ "relay/false": [
+  [
+   0,
+   "escalate open question: is it so?"
+  ]
+ ],
+ "relay/kills-itself-15": [
+  [
+   0,
+   "escalate open question: is it so?"
+  ]
+ ],
+ "relay/kills-itself-9": [
+  [
+   0,
+   "escalate open question: is it so?"
+  ]
+ ],
+ "relay/no-such-command": [
+  [
+   0,
+   "escalate open question: is it so?"
+  ]
+ ],
+ "relay/one-megabyte": [
+  [
+   0,
+   "escalate open question: is it so?"
+  ]
+ ],
+ "request/artifacts-bad-item": [
+  [
+   0,
+   "error: JSON does not match schema at 'state/artifacts/1': 5 is not of type 'object'"
+  ]
+ ],
+ "request/artifacts-object": [
+  [
+   0,
+   "error: artifacts must be a list"
+  ]
+ ],
+ "request/artifacts-string": [
+  [
+   0,
+   "error: artifacts must be a list"
+  ]
+ ],
+ "request/briefs-dir-empty": [
+  [
+   0,
+   "error: briefs_dir must be a non-empty string"
+  ]
+ ],
+ "request/briefs-dir-number": [
+  [
+   0,
+   "error: briefs_dir must be a non-empty string"
+  ]
+ ],
+ "request/checkpoint-empty": [
+  [
+   0,
+   "error: checkpoint must be a non-empty string"
+  ]
+ ],
+ "request/checkpoint-number": [
+  [
+   0,
+   "error: checkpoint must be a non-empty string"
+  ]
+ ],
+ "request/handoff-extra-key": [
+  [
+   0,
+   "error: JSON does not match schema at 'handoff': Additional properties are not allowed ('zzz' was unexpected)"
+  ]
+ ],
+ "request/handoff-list": [
+  [
+   0,
+   "error: handoff must be an object"
+  ]
+ ],
+ "request/handoff-string": [
+  [
+   0,
+   "error: handoff must be an object"
+  ]
+ ],
+ "request/job-roles-bad": [
+  [
+   0,
+   "error: JSON does not match schema at 'job/roles/implementer': 'm' is not of type 'array'"
+  ]
+ ],
+ "request/job-roles-empty": [
+  [
+   0,
+   "error: ticket a names role implementer, which job.roles does not declare; declared is "
+  ]
+ ],
+ "request/job-roles-string": [
+  [
+   0,
+   "error: JSON does not match schema at 'job/roles': 'x' is not of type 'object'"
+  ]
+ ],
+ "request/write-number": [
+  [
+   0,
+   "error: write must be a boolean"
+  ]
+ ],
+ "request/write-string": [
+  [
+   0,
+   "error: write must be a boolean"
+  ]
+ ],
+ "reviews/clock-out-of-a-reviewer-whose-target-was-dropped": [
+  [
+   1,
+   "error: unit B reviews A, which was dropped; remove it from reviews or restore it"
+  ],
+  [
+   2,
+   "error: unit B reviews A, which was dropped; remove it from reviews or restore it"
+  ]
+ ],
+ "ruled/checkpoint-nested-20000-deep": [
+  [
+   0,
+   {
+    "<=3.13": "RAISE RecursionError",
+    ">=3.14": "error: checkpoint invalid: JSON does not match schema at 'root': [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[…(39800 more) is not of type 'object'"
+   },
+   "RAISE RangeError"
+  ]
+ ],
+ "settled/agreements-a-list-of-a-number": [
+  [
+   0,
+   "error: agreements must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-a-list-of-a-string": [
+  [
+   0,
+   "error: agreements must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-a-string": [
+  [
+   0,
+   "error: agreements must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-adopt-a-list-item": [
+  [
+   0,
+   "error: agreements.adopt must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-adopt-a-number": [
+  [
+   0,
+   "error: agreements.adopt must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-adopt-a-string": [
+  [
+   0,
+   "error: agreements.adopt must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-adopt-a-string-after-a-good-one": [
+  [
+   0,
+   "error: agreements.adopt must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-adopt-an-empty-string": [
+  [
+   0,
+   "error: agreements.adopt must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-adopt-an-object": [
+  [
+   0,
+   "error: agreements.adopt must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-an-empty-list": [
+  [
+   0,
+   "error: agreements must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-one": [
+  [
+   0,
+   "error: agreements must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-one-and-a-half": [
+  [
+   0,
+   "error: agreements must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-retire-a-string": [
+  [
+   0,
+   "error: agreements.retire must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-retire-an-empty-string": [
+  [
+   0,
+   "error: agreements.retire must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-retire-an-object": [
+  [
+   0,
+   "error: agreements.retire must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-true": [
+  [
+   0,
+   "error: agreements must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/agreements-zero": [
+  [
+   0,
+   "error: agreements must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/arguments-null": [
+  [
+   0,
+   "ok cursor=N2"
+  ],
+  [
+   1,
+   "status cursor=N2"
+  ]
+ ],
+ "settled/checkpoint-path-with-a-lone-low-surrogate": [
+  [
+   0,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   1,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/checkpoint-path-with-a-lone-surrogate": [
+  [
+   0,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   1,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   2,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   3,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/checkpoint-path-with-a-lone-surrogate-beside-its-substitute": [
+  [
+   0,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   1,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   2,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   3,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/checkpoint-path-with-a-nul": [
+  [
+   0,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   1,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   2,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ],
+  [
+   3,
+   "error: checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/follow-up-brief-path-with-a-lone-surrogate": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/F\ud800.md, which is not a file"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-brief-path-with-a-nul": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/F1.md\u0000, which is not a file"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-depends-on-is-a-string": [
+  [
+   0,
+   "error: refused to write: JSON does not match schema at 'plan/units/3/depends_on': 'N1' is not of type 'array'"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-depends-on-is-an-object": [
+  [
+   0,
+   "error: refused to write: JSON does not match schema at 'plan/units/3/depends_on': {'N1': 1} is not of type 'array'"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-id-a-number-twice": [
+  [
+   0,
+   "error: nodes[3].id must be a string"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-id-is-a-list": [
+  [
+   0,
+   "error: nodes[3].id must be a string"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-id-is-an-object": [
+  [
+   0,
+   "error: nodes[3].id must be a string"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-id-missing-twice": [
+  [
+   0,
+   "error: nodes[3].id must be a string"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-is-a-string": [
+  [
+   0,
+   "error: refused to write: JSON does not match schema at 'plan/units/3/touches': 'a' is not of type 'array'"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-is-an-object": [
+  [
+   0,
+   "error: refused to write: JSON does not match schema at 'plan/units/3/touches': {'a': 1} is not of type 'array'"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-a-list-item": [
+  [
+   0,
+   "error: follow_ups[0] must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-a-null-item": [
+  [
+   0,
+   "error: follow_ups[0] must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-a-number-item": [
+  [
+   0,
+   "error: follow_ups[0] must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-a-second-item-not-an-object": [
+  [
+   0,
+   "error: follow_ups[1] must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-a-string": [
+  [
+   0,
+   "error: follow_ups must be a list"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-a-string-item": [
+  [
+   0,
+   "error: follow_ups[0] must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-an-empty-object": [
+  [
+   0,
+   "error: follow_ups must be a list"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-an-empty-string": [
+  [
+   0,
+   "error: follow_ups must be a list"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-an-object": [
+  [
+   0,
+   "error: follow_ups must be a list"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-one": [
+  [
+   0,
+   "error: follow_ups must be a list"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-one-and-a-half": [
+  [
+   0,
+   "error: follow_ups must be a list"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-true": [
+  [
+   0,
+   "error: follow_ups must be a list"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-ups-zero": [
+  [
+   0,
+   "error: follow_ups must be a list"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-a-list-of-a-number": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-a-list-of-a-string": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-a-string": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-an-empty-list": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-an-empty-string": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-false": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-one": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-one-and-a-half": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-true": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/handoff-patch-zero": [
+  [
+   0,
+   "error: handoff_patch must be an object"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/ledger-candidate-spent-float-past-2-53": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent: 100000000000000000000 of 100; drop it or raise job.experiment.candidate_budget"
+  ]
+ ],
+ "settled/ledger-candidate-spent-is-past-2-53": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent: 99999999999999999999 of 100; drop it or raise job.experiment.candidate_budget"
+  ]
+ ],
+ "settled/ledger-candidate-spent-sums-past-2-53": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent: 9007199254740993 of 100; drop it or raise job.experiment.candidate_budget"
+  ],
+  [
+   1,
+   "plan cursor=K1"
+  ]
+ ],
+ "settled/ledger-frozen-base-sha-is-2-53-plus-one": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at 9007199254740993; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "settled/ledger-frozen-base-sha-is-a-float": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at 1.0; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "settled/ledger-frozen-base-sha-is-a-list-holding-a-float": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at [1, 2.0]; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "settled/ledger-frozen-base-sha-is-an-object-holding-a-float": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at {'a': 1.0, 'b': 'c'}; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "settled/ledger-frozen-base-sha-is-past-2-53": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at 123456789012345678901234567890; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "settled/ledger-frozen-base-sha-is-true": [
+  [
+   0,
+   "error: job.experiment.base_sha is frozen at True; the checkpoint says aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ ],
+ "settled/ledger-frozen-harness-is-a-float-exponent": [
+  [
+   0,
+   "error: job.experiment.harness is frozen at inf; the checkpoint says h"
+  ]
+ ],
+ "settled/ledger-job-budget-past-2-53": [
+  [
+   0,
+   "plan cursor=N1"
+  ],
+  [
+   1,
+   "error: budget tokens spent: 100009007199254740000 of 100000; raise job.budget or stop the job"
+  ]
+ ],
+ "settled/no-write-checkpoint-path-with-a-nul": [
+  [
+   0,
+   "draft cursor=a"
+  ]
+ ],
+ "settled/relay-probe-ignores-sigterm": [
+  [
+   0,
+   "escalate open question: past the timeout"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/relay-probe-unrunnable-after-a-runnable-one": [
+  [
+   0,
+   "error: relay probe of open question second holds a NUL or a lone surrogate, which no shell command can hold"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/relay-probe-with-a-lone-surrogate": [
+  [
+   0,
+   "error: relay probe of open question q holds a NUL or a lone surrogate, which no shell command can hold"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/relay-probe-with-a-nul": [
+  [
+   0,
+   "error: relay probe of open question q holds a NUL or a lone surrogate, which no shell command can hold"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/relay-probe-with-an-ignored-lone-surrogate": [
+  [
+   0,
+   "error: relay probe of open question q holds a NUL or a lone surrogate, which no shell command can hold"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/relay-question-text-with-a-lone-surrogate": [
+  [
+   0,
+   "brief"
+  ]
+ ],
+ "settled/write-brief-with-a-lone-surrogate": [
+  [
+   0,
+   "error: brief <dir>/b/a.md unwritable: its text holds a lone surrogate, which UTF-8 cannot encode"
+  ]
+ ],
+ "settled/write-briefs-dir-with-a-lone-surrogate": [
+  [
+   0,
+   "error: brief <dir>/b\ud800/a.md unwritable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/write-briefs-dir-with-a-nul": [
+  [
+   0,
+   "error: brief <dir>/b\u0000/a.md unwritable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/write-checkpoint-path-with-a-lone-surrogate": [
+  [
+   0,
+   "error: checkpoint <dir>/job\ud800.json unwritable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/write-checkpoint-path-with-a-lone-surrogate-beside-its-substitute": [
+  [
+   0,
+   "null"
+  ],
+  [
+   1,
+   "error: checkpoint <dir>/job\ud800.json unwritable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/write-checkpoint-path-with-a-nul": [
+  [
+   0,
+   "error: checkpoint <dir>/job\u0000.json unwritable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/write-data-shape-with-a-lone-low-surrogate": [
+  [
+   0,
+   "error: brief <dir>/b/a.md unwritable: its text holds a lone surrogate, which UTF-8 cannot encode"
+  ]
+ ],
+ "settled/write-second-brief-with-a-lone-surrogate": [
+  [
+   0,
+   "error: brief <dir>/b/b.md unwritable: its text holds a lone surrogate, which UTF-8 cannot encode"
+  ]
+ ],
+ "settled/write-ticket-id-with-a-lone-surrogate": [
+  [
+   0,
+   "error: brief <dir>/b/a\ud800.md unwritable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/write-ticket-id-with-a-nul": [
+  [
+   0,
+   "error: brief <dir>/b/a\u0000.md unwritable: its path holds a NUL or a lone surrogate, which no file name can hold"
+  ]
+ ],
+ "settled/write-title-with-a-lone-surrogate": [
+  [
+   0,
+   "error: brief <dir>/b/a.md unwritable: its text holds a lone surrogate, which UTF-8 cannot encode"
+  ]
+ ],
+ "settled/write-title-with-a-nul": [
+  [
+   0,
+   "draft cursor=a"
+  ]
+ ],
+ "ticket/depends-on-number": [
+  [
+   0,
+   "error: nodes[0].depends_on must be a list of strings"
+  ]
+ ],
+ "ticket/depends-on-number-item": [
+  [
+   0,
+   "error: nodes[0].depends_on must be a list of strings"
+  ]
+ ],
+ "ticket/depends-on-string": [
+  [
+   0,
+   "error: nodes[0].depends_on must be a list of strings"
+  ]
+ ],
+ "ticket/priority-bool": [
+  [
+   0,
+   "error: nodes[0].priority must be an integer"
+  ]
+ ],
+ "ticket/priority-float": [
+  [
+   0,
+   "error: nodes[0].priority must be an integer"
+  ]
+ ],
+ "ticket/priority-string": [
+  [
+   0,
+   "error: nodes[0].priority must be an integer"
+  ]
+ ],
+ "ticket/touches-number": [
+  [
+   0,
+   "error: node a touches 5, which is not a plain relative path"
+  ]
+ ],
+ "ticket/touches-string": [
+  [
+   0,
+   "error: node a touches \"a\", which is not a plain relative path"
+  ]
+ ],
+ "ticket/unit-key-unknown": [
+  [
+   0,
+   "error: JSON does not match schema at 'plan/units/0': Additional properties are not allowed ('zzz' was unexpected)"
+  ]
+ ],
+ "torn/big-exponent": [
+  [
+   0,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   1,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   2,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   3,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ]
+ ],
+ "torn/big-integer": [
+  [
+   0,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   1,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   2,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   3,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ]
+ ],
+ "torn/bom": [
+  [
+   0,
+   "error: checkpoint is not parseable as JSON: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
+  ],
+  [
+   1,
+   "error: checkpoint is not parseable as JSON: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
+  ],
+  [
+   2,
+   "error: checkpoint is not parseable as JSON: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
+  ],
+  [
+   3,
+   "error: checkpoint is not parseable as JSON: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
+  ]
+ ],
+ "torn/duplicate-key": [
+  [
+   0,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   1,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   2,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   3,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ]
+ ],
+ "torn/empty": [
+  [
+   0,
+   "error: checkpoint is not parseable as JSON: Expecting value: line 1 column 1 (char 0)"
+  ],
+  [
+   1,
+   "error: checkpoint is not parseable as JSON: Expecting value: line 1 column 1 (char 0)"
+  ],
+  [
+   2,
+   "error: checkpoint is not parseable as JSON: Expecting value: line 1 column 1 (char 0)"
+  ],
+  [
+   3,
+   "error: checkpoint is not parseable as JSON: Expecting value: line 1 column 1 (char 0)"
+  ]
+ ],
+ "torn/invalid-escape": [
+  [
+   0,
+   "error: checkpoint is not parseable as JSON: Invalid \\escape: line 5 column 15 (char 68)"
+  ],
+  [
+   1,
+   "error: checkpoint is not parseable as JSON: Invalid \\escape: line 5 column 15 (char 68)"
+  ],
+  [
+   2,
+   "error: checkpoint is not parseable as JSON: Invalid \\escape: line 5 column 15 (char 68)"
+  ],
+  [
+   3,
+   "error: checkpoint is not parseable as JSON: Invalid \\escape: line 5 column 15 (char 68)"
+  ]
+ ],
+ "torn/invalid-utf8": [
+  [
+   0,
+   "error: checkpoint unreadable: 'utf-8' codec can't decode byte 0xff in position 60: invalid start byte"
+  ],
+  [
+   1,
+   "error: checkpoint unreadable: 'utf-8' codec can't decode byte 0xff in position 60: invalid start byte"
+  ],
+  [
+   2,
+   "error: checkpoint unreadable: 'utf-8' codec can't decode byte 0xff in position 60: invalid start byte"
+  ],
+  [
+   3,
+   "error: checkpoint unreadable: 'utf-8' codec can't decode byte 0xff in position 60: invalid start byte"
+  ]
+ ],
+ "torn/nan-version": [
+  [
+   0,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   1,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   2,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   3,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ]
+ ],
+ "torn/nested-500-arrays": [
+  [
+   0,
+   "error: checkpoint invalid: JSON does not match schema at 'root': [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[…(800 more) is not of type 'object'"
+  ],
+  [
+   1,
+   "error: checkpoint invalid: JSON does not match schema at 'root': [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[…(800 more) is not of type 'object'"
+  ],
+  [
+   2,
+   "error: checkpoint invalid: JSON does not match schema at 'root': [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[…(800 more) is not of type 'object'"
+  ],
+  [
+   3,
+   "error: checkpoint invalid: JSON does not match schema at 'root': [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[…(800 more) is not of type 'object'"
+  ]
+ ],
+ "torn/nul-in-a-string": [
+  [
+   0,
+   "error: checkpoint is not parseable as JSON: Invalid control character at: line 50 column 19 (char 920)"
+  ],
+  [
+   1,
+   "error: checkpoint is not parseable as JSON: Invalid control character at: line 50 column 19 (char 920)"
+  ],
+  [
+   2,
+   "error: checkpoint is not parseable as JSON: Invalid control character at: line 50 column 19 (char 920)"
+  ],
+  [
+   3,
+   "error: checkpoint is not parseable as JSON: Invalid control character at: line 50 column 19 (char 920)"
+  ]
+ ],
+ "torn/raw-cesu-surrogate": [
+  [
+   0,
+   "error: checkpoint unreadable: 'utf-8' codec can't decode byte 0xed in position 60: invalid continuation byte"
+  ],
+  [
+   1,
+   "error: checkpoint unreadable: 'utf-8' codec can't decode byte 0xed in position 60: invalid continuation byte"
+  ],
+  [
+   2,
+   "error: checkpoint unreadable: 'utf-8' codec can't decode byte 0xed in position 60: invalid continuation byte"
+  ],
+  [
+   3,
+   "error: checkpoint unreadable: 'utf-8' codec can't decode byte 0xed in position 60: invalid continuation byte"
+  ]
+ ],
+ "torn/raw-nul-byte": [
+  [
+   0,
+   "error: checkpoint is not parseable as JSON: Invalid control character at: line 4 column 12 (char 40)"
+  ],
+  [
+   1,
+   "error: checkpoint is not parseable as JSON: Invalid control character at: line 4 column 12 (char 40)"
+  ],
+  [
+   2,
+   "error: checkpoint is not parseable as JSON: Invalid control character at: line 4 column 12 (char 40)"
+  ],
+  [
+   3,
+   "error: checkpoint is not parseable as JSON: Invalid control character at: line 4 column 12 (char 40)"
+  ]
+ ],
+ "torn/single-quotes": [
+  [
+   0,
+   "error: checkpoint is not parseable as JSON: Expecting property name enclosed in double quotes: line 2 column 3 (char 4)"
+  ],
+  [
+   1,
+   "error: checkpoint is not parseable as JSON: Expecting property name enclosed in double quotes: line 2 column 3 (char 4)"
+  ],
+  [
+   2,
+   "error: checkpoint is not parseable as JSON: Expecting property name enclosed in double quotes: line 2 column 3 (char 4)"
+  ],
+  [
+   3,
+   "error: checkpoint is not parseable as JSON: Expecting property name enclosed in double quotes: line 2 column 3 (char 4)"
+  ]
+ ],
+ "torn/top-level-array": [
+  [
+   0,
+   "error: checkpoint invalid: JSON does not match schema at 'root': [] is not of type 'object'"
+  ],
+  [
+   1,
+   "error: checkpoint invalid: JSON does not match schema at 'root': [] is not of type 'object'"
+  ],
+  [
+   2,
+   "error: checkpoint invalid: JSON does not match schema at 'root': [] is not of type 'object'"
+  ],
+  [
+   3,
+   "error: checkpoint invalid: JSON does not match schema at 'root': [] is not of type 'object'"
+  ]
+ ],
+ "torn/top-level-null": [
+  [
+   0,
+   "error: checkpoint invalid: JSON does not match schema at 'root': None is not of type 'object'"
+  ],
+  [
+   1,
+   "error: checkpoint invalid: JSON does not match schema at 'root': None is not of type 'object'"
+  ],
+  [
+   2,
+   "error: checkpoint invalid: JSON does not match schema at 'root': None is not of type 'object'"
+  ],
+  [
+   3,
+   "error: checkpoint invalid: JSON does not match schema at 'root': None is not of type 'object'"
+  ]
+ ],
+ "torn/trailing-object": [
+  [
+   0,
+   "error: checkpoint is not parseable as JSON: Extra data: line 65 column 1 (char 1146)"
+  ],
+  [
+   1,
+   "error: checkpoint is not parseable as JSON: Extra data: line 65 column 1 (char 1146)"
+  ],
+  [
+   2,
+   "error: checkpoint is not parseable as JSON: Extra data: line 65 column 1 (char 1146)"
+  ],
+  [
+   3,
+   "error: checkpoint is not parseable as JSON: Extra data: line 65 column 1 (char 1146)"
+  ]
+ ],
+ "torn/truncated-half": [
+  [
+   0,
+   "error: checkpoint is not parseable as JSON: Unterminated string starting at: line 31 column 17 (char 564)"
+  ],
+  [
+   1,
+   "error: checkpoint is not parseable as JSON: Unterminated string starting at: line 31 column 17 (char 564)"
+  ],
+  [
+   2,
+   "error: checkpoint is not parseable as JSON: Unterminated string starting at: line 31 column 17 (char 564)"
+  ],
+  [
+   3,
+   "error: checkpoint is not parseable as JSON: Unterminated string starting at: line 31 column 17 (char 564)"
+  ]
+ ],
+ "torn/version-true": [
+  [
+   0,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   1,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   2,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ],
+  [
+   3,
+   "error: checkpoint invalid: JSON does not match schema at 'version': 1 was expected"
+  ]
+ ],
+ "torn/whitespace": [
+  [
+   0,
+   "error: checkpoint is not parseable as JSON: Expecting value: line 2 column 1 (char 3)"
+  ],
+  [
+   1,
+   "error: checkpoint is not parseable as JSON: Expecting value: line 2 column 1 (char 3)"
+  ],
+  [
+   2,
+   "error: checkpoint is not parseable as JSON: Expecting value: line 2 column 1 (char 3)"
+  ],
+  [
+   3,
+   "error: checkpoint is not parseable as JSON: Expecting value: line 2 column 1 (char 3)"
+  ]
+ ],
+ "write/brief-exists-different": [
+  [
+   1,
+   "error: brief <dir>/b/a.md already exists with different content"
+  ]
+ ],
+ "write/brief-is-a-dangling-symlink": [
+  [
+   2,
+   "error: brief <dir>/b/a.md already exists with different content"
+  ]
+ ],
+ "write/brief-is-a-directory": [
+  [
+   1,
+   "error: brief <dir>/b/a.md already exists with different content"
+  ]
+ ],
+ "write/checkpoint-is-a-dangling-symlink": [
+  [
+   1,
+   "error: checkpoint <dir>/job.json already exists; shiftwork_draft never overwrites a job"
+  ]
+ ],
+ "write/twice": [
+  [
+   1,
+   "error: checkpoint <dir>/job.json already exists; shiftwork_draft never overwrites a job"
+  ]
+ ],
+ "settled/ledger-candidate-spent-is-infinity": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-is-1e400": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-is-nan": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-is-minus-infinity": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-nan-after-a-finite-line": [
+  [
+   0,
+   "error: candidate K1 budget tokens spent is not a finite number on the ledger; correct the ledger line or drop the candidate"
+  ]
+ ],
+ "settled/ledger-candidate-spent-infinity-uncommitted": [
+  [
+   0,
+   "brief"
+  ]
+ ],
+ "settled/ledger-candidate-wallclock-nan-uncapped": [
+  [
+   0,
+   "brief"
+  ]
+ ],
+ "settled/follow-up-depends-on-holds-a-list": [
+  [
+   0,
+   "error: nodes[3].depends_on must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-depends-on-holds-an-object": [
+  [
+   0,
+   "error: nodes[3].depends_on must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-depends-on-holds-a-number": [
+  [
+   0,
+   "error: nodes[3].depends_on must be a list of strings"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-holds-a-list": [
+  [
+   0,
+   "error: node F1 touches [\"x\"], which is not a plain relative path"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-holds-an-object": [
+  [
+   0,
+   "error: node F1 touches {\"a\":1}, which is not a plain relative path"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-holds-a-number": [
+  [
+   0,
+   "error: node F1 touches 5, which is not a plain relative path"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/follow-up-touches-holds-a-boolean": [
+  [
+   0,
+   "error: node F1 touches true, which is not a plain relative path"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/relay-probe-with-a-nul-at-clock-out": [
+  [
+   0,
+   "error: relay probe of open question q holds a NUL or a lone surrogate, which no shell command can hold"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ],
+  [
+   2,
+   "brief"
+  ]
+ ],
+ "settled/relay-probe-with-a-lone-surrogate-at-clock-out": [
+  [
+   0,
+   "error: relay probe of open question q holds a NUL or a lone surrogate, which no shell command can hold"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "settled/relay-probe-unrunnable-after-a-missing-one-at-clock-out": [
+  [
+   0,
+   "error: relay question has no probe: first"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "ruled-j93-4/follow-up-brief-through-a-missing-directory-and-dot-dot": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/nosuch/../F1.md, which is not a file"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "ruled-j93-4/follow-up-brief-through-an-existing-directory-and-dot-dot": [
+  [
+   0,
+   "ok cursor=N2"
+  ]
+ ],
+ "ruled-j93-4/repo-root-of-a-checkpoint-path-with-dot-dot": [
+  [
+   0,
+   "brief"
+  ]
+ ],
+ "ruled-j93-4/repo-root-of-a-checkpoint-path-with-dot-dot-for-a-follow-up": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/F1.md, which is not a file"
+  ]
+ ],
+ "ruled-j93-4/draft-error-path-checkpoint-under-a-file": [
+  [
+   1,
+   "error: checkpoint <dir>/file//job.json unwritable: [Errno 17] File exists: '<dir>/file//job.json'"
+  ]
+ ],
+ "ruled-j93-4/draft-error-path-brief-under-a-file": [
+  [
+   1,
+   "error: brief <dir>/file/./b/a.md unwritable: [Errno 20] Not a directory: '<dir>/file/./b/a.md'"
+  ]
+ ],
+ "ruled-j93-4/follow-up-brief-with-a-trailing-separator": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/F1.md/, which is not a file"
+  ],
+  [
+   1,
+   "status cursor=N1"
+  ]
+ ],
+ "ruled-j93-4/follow-up-brief-with-two-trailing-separators": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/F1.md//, which is not a file"
+  ]
+ ],
+ "ruled-j93-4/follow-up-brief-naming-a-directory-with-a-trailing-separator": [
+  [
+   0,
+   "error: follow-up F1 names brief briefs/there/, which is not a file"
+  ]
+ ]
+}

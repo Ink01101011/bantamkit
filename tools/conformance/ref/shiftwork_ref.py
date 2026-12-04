@@ -46,6 +46,18 @@ Since job65 (#116) `tmp_left` is a LISTING, not one `.exists()`: the temp name i
 (`<checkpoint>.<pid>.<random>.tmp`) and cannot be predicted, so the step reports whether ANY
 `*.tmp` or `*.lock` entry is in the directory after the call.
 
+    {"op": "j93", "cases": [{"name": str, "dir": str, "files": {relpath: b64}, "target": str|null,
+                             "calls": [...]}]}
+        -> {"results": [{"name": str, "steps": [{"r": {"value": str|null} | {"raised", "msg"},
+                                                  "files": {relpath: b64 | "->target"}}]}]}
+
+`j93` (#316 G5 prep, J93-1) is the session op that does NOT stop at a raise: every call answers its
+`json.dumps` text or the exception it raised (`{"raised": <class>, "msg": <str(e)>}`), and every step
+snapshots the whole directory. Its calls are the session ones plus `write` / `mkdir` / `symlink`
+/ `utime` (set a lock's age) and `draft` (`shiftwork.draft(**args)`), and `clock_in` / `clock_out`
+take their `now` from the call, so the pinned clock is the same for the staleness test as for the
+stamp. It is the only op that can see a divergence in WHAT IS RAISED, which `session` cannot.
+
 A session case may also carry `"assets": <dir>`, which sets `BANTAMKIT_ASSETS` for that
 case's calls and puts the environment back afterwards. Both runtimes honour that override
 (`bantamkit/assets.py` and `runtime-ts/src/assets.ts`, same precedence), and it is the ONLY
@@ -121,6 +133,87 @@ def read_bytes(path: Path) -> str | None:
         return b64b(path.read_bytes())
     except OSError:
         return None
+
+
+def _snapshot(root: Path) -> dict[str, str]:
+    """Every file and symlink under `root`, by relative path: bytes as base64, a link as `->target`."""
+    out: dict[str, str] = {}
+    if not os.access(root, os.R_OK | os.X_OK):
+        return out
+    for p in sorted(root.rglob("*")):
+        rel = str(p.relative_to(root))
+        if p.is_symlink():
+            out[rel] = "->" + os.readlink(p)
+        elif p.is_file():
+            try:
+                out[rel] = b64b(p.read_bytes())
+            except OSError:
+                out[rel] = b64("<unreadable>")
+    return out
+
+
+def _j93_arg(text: str | None):
+    return None if text is None else json.loads(unb64(text))
+
+
+def j93_case(case: dict) -> list[dict]:
+    """One `j93` case: set up, then run each call, catching whatever it raises (see the module docstring)."""
+    root = Path(case["dir"])
+    root.mkdir(parents=True, exist_ok=True)
+    for rel, content in (case.get("files") or {}).items():
+        try:
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(base64.b64decode(content))
+        except OSError:
+            pass
+    target = case.get("target") or str(root / "checkpoint.json")
+    steps = []
+    for call in case["calls"]:
+        fn = call["fn"]
+        try:
+            value = None
+            if fn == "clock_in":
+                CLOCK.now = call.get("now", 0)
+                value = shiftwork.clock_in(target, call.get("unit_id"))
+            elif fn == "status":
+                value = shiftwork.status(target)
+            elif fn == "plan":
+                value = shiftwork.plan_batches(target)
+            elif fn == "clock_out":
+                CLOCK.now = call.get("now", 0)
+                value = shiftwork.clock_out(
+                    target,
+                    call["unit"],
+                    call["status"],
+                    _j93_arg(call.get("handoff_patch")),
+                    _j93_arg(call.get("history_entry")),
+                    _j93_arg(call.get("accounting")),
+                    _j93_arg(call.get("follow_ups")),
+                    _j93_arg(call.get("agreements")),
+                    _j93_arg(call.get("conclusion")),
+                    _j93_arg(call.get("agent_id")),
+                )
+            elif fn == "draft":
+                CLOCK.now = call.get("now", 0)
+                value = shiftwork.draft(**_j93_arg(call["args"]))
+            elif fn == "write":
+                p = root / call["path"]
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(base64.b64decode(call["content"]))
+            elif fn == "mkdir":
+                (root / call["path"]).mkdir(parents=True, exist_ok=True)
+            elif fn == "symlink":
+                os.symlink(call["to"], root / call["link"])
+            elif fn == "utime":
+                os.utime(root / call["path"], (call["t"], call["t"]))
+            else:  # pragma: no cover - a typo in the suite, not a difference
+                raise SystemExit(f"unknown j93 fn {fn!r}")
+            answer = {"value": None if value is None else json.dumps(value)}
+        except BaseException as e:  # noqa: BLE001 - what is raised IS the measurement
+            answer = {"raised": type(e).__name__, "msg": str(e)}
+        steps.append({"r": answer, "files": _snapshot(root)})
+    return steps
 
 
 def main() -> None:
@@ -250,6 +343,14 @@ def main() -> None:
                     os.environ["BANTAMKIT_ASSETS"] = previous_assets
             results.append({"steps": steps})
         json.dump({"results": results}, sys.stdout)
+        return
+
+    if op == "j93":
+        results = []
+        for case in payload["cases"]:
+            results.append({"name": case["name"], "steps": j93_case(case)})
+        # J93-RF: the interpreter a per-interpreter pin is chosen by (`perInterpreter`).
+        json.dump({"results": results, "python": list(sys.version_info[:2])}, sys.stdout)
         return
 
     raise SystemExit(f"unknown op {op!r}")

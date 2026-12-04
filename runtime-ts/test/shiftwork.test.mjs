@@ -2039,6 +2039,12 @@ test('a graph that cannot batch: clock_in passes the core refusal through, clock
 
 /** `runtime-ts/src/shiftwork.ts` — the source, one directory up from this test. */
 const SHIFTWORK_SRC = fileURLToPath(new URL('../src/shiftwork.ts', import.meta.url));
+/**
+ * J93-3 (#316 G5): `runtime-ts/src/shiftworkcore.ts`, the pure half split out of it, where the
+ * graph walk now lives. The counts below are read there; `shiftwork.ts` must name the field and
+ * enter the planner nowhere at all.
+ */
+const SHIFTWORK_CORE_SRC = fileURLToPath(new URL('../src/shiftworkcore.ts', import.meta.url));
 
 /**
  * The index of the first `//` on `line` that is NOT inside a string literal, or `-1`.
@@ -2144,7 +2150,12 @@ function bodySpan(code, signature) {
 }
 
 test('the module walks depends_on in exactly ONE place, and enters Layer 1 exactly once', () => {
-  const code = codeOf(SHIFTWORK_SRC);
+  // J93-3: the I/O half names `depends_on` in no code and never enters the planner; every
+  // count below is over the pure half, which holds the one walk.
+  const io = codeOf(SHIFTWORK_SRC);
+  assert.equal([...io.matchAll(/\bdepends_on\b/g)].length, 0, 'shiftwork.ts names depends_on in code');
+  assert.equal([...io.matchAll(/(?<![A-Za-z0-9_$])plan\(/g)].length, 0, 'shiftwork.ts enters the planner');
+  const code = codeOf(SHIFTWORK_CORE_SRC);
   const [start, end] = bodySpan(code, 'function batchView(');
   const inside = (m) => m.index > start && m.index < end;
   const walks = [...code.matchAll(/\bdepends_on\b/g)];
@@ -2153,7 +2164,7 @@ test('the module walks depends_on in exactly ONE place, and enters Layer 1 exact
   const planner = [...code.matchAll(/(?<![A-Za-z0-9_$])plan\(/g)];
 
   // The strip did something: the file names the field far more often in prose than in code.
-  const raw = [...readFileSync(SHIFTWORK_SRC, 'utf8').matchAll(/\bdepends_on\b/g)].length;
+  const raw = [...readFileSync(SHIFTWORK_CORE_SRC, 'utf8').matchAll(/\bdepends_on\b/g)].length;
   assert.ok(raw > walks.length, `the comment strip removed nothing — ${raw} mentions, ${walks.length} in code`);
 
   // Twice, both inside `batchView`: once READ off the unit, once as the key of the
@@ -2167,7 +2178,7 @@ test('the module walks depends_on in exactly ONE place, and enters Layer 1 exact
   // #226: `draft` reads TICKETS, before any checkpoint exists, and hands them to the planner
   // with priorities a checkpoint cannot carry. Four: the node's key and the ticket read, the
   // ticket read for the unit and the unit's key. It never walks the edges itself.
-  const [drStart, drEnd] = bodySpan(code, 'export function draft(');
+  const [drStart, drEnd] = bodySpan(code, 'export function draftPlan(');
   const inDraft = (m) => m.index > drStart && m.index < drEnd;
   assert.equal(walks.length, 8, `depends_on is named ${walks.length} times in the code, not 8`);
   assert.equal(walks.filter(inside).length, 2, 'a mention of depends_on lives outside batchView');

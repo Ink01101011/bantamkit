@@ -156,7 +156,217 @@ Unless an entry names an interpreter, it was measured on CPython 3.12.13 and Nod
     docs `a` (absolute, outside), `b` (`real.json`), `c` (gone), `d` (`../root/real.json`), `f`
     (absolute, inside) and a later `e`, 0.40 kept `a b d e f` and now keeps `b d e`, as Node does.
 
+23. **A checkpoint path holding `..` is resolved before its repo root is looked for.** Shift work
+    runs a relay probe, and looks for a follow-up's `brief_path`, in the checkpoint's repo root:
+    the nearest ancestor holding `.git`. For the checkpoint path `<dir>/sub/../checkpoint.json`,
+    where `<dir>/sub` holds a `.git` and `<dir>` does not, 0.40 walked up from the path as given
+    and took `<dir>/sub`: the probe `test -d sub && touch probe-ran` ran there and failed
+    (`clock_in` answered `escalate`), and a follow-up `briefs/F1.md` present only under `<dir>/sub`
+    was accepted. The path is now resolved first (`<dir>/checkpoint.json`), so the root is `<dir>`:
+    the probe runs there and passes (`brief`, `probe-ran` left in `<dir>`), and the follow-up is
+    refused `follow-up F1 names brief briefs/F1.md, which is not a file`. Node gives each new answer
+    (owner ruling of 2026-11-28, J93-4R).
+24. **A draft's write error names the path as you gave it.** `shiftwork.draft(..., write=True)`
+    with checkpoint `<dir>/file//job.json`, where `<dir>/file` is a file, answered `checkpoint
+    <dir>/file//job.json unwritable: [Errno 17] File exists: '<dir>/file/job.json'` in 0.40; the
+    quoted path is now `'<dir>/file//job.json'`. With `briefs_dir` `<dir>/file/./b` the brief's
+    error quoted `'<dir>/file/b/a.md'` and now quotes `'<dir>/file/./b/a.md'`. Only the message
+    changed; Node gives the new one (owner ruling of 2026-11-28, J93-4R).
+25. **A follow-up `brief_path` ending in a separator is not a file.** `clock_out` with a follow-up
+    whose `brief_path` is `briefs/F1.md/` or `briefs/F1.md//`, where `briefs/F1.md` is a file,
+    accepted it in 0.40 (`pathlib` dropped the separator). It is now refused `follow-up F1 names
+    brief briefs/F1.md/, which is not a file`, because the OS does not open `F1.md/` as a file
+    (ENOTDIR). Node gives the same answer, as it did in 0.40 (owner ruling of 2026-11-28, J93-4S).
+
+26. **A library caller's argument of the wrong kind is refused, and nothing is written.**
+    `shiftwork.clock_out` takes `handoff_patch`, `follow_ups` and `agreements`. With
+    `handoff_patch=5` it raised `TypeError: 'int' object is not iterable`; with `"x"`,
+    `ValueError: dictionary update sequence element #0 has length 1; 2 is required`; with
+    `follow_ups=True`, a `TypeError`; with a follow-up item `None`, `AttributeError: 'NoneType'
+    object has no attribute 'get'`; with `agreements=5`, an `AttributeError`. A falsy value of the
+    wrong kind (`handoff_patch=0` or `""`, `follow_ups={}`, `agreements=0`) was read as empty: the
+    call answered `ok` and moved the cursor from `N1` to `N2`. Now each answers
+    `{"result": "error", "reason": "handoff_patch must be an object"}`, `follow_ups must be a list`,
+    `follow_ups[<i>] must be an object` or `agreements must be an object`, and the cursor stays at
+    `N1`. `None` is still the empty value. The MCP tools refuse these arguments before this code
+    runs, so only a Python caller of the library sees the change. Node's old answer is in *Changed
+    (npm)* below.
+27. **A follow-up whose `id` is not a string is refused by the work-plan check.** A follow-up with
+    `id: ["x"]` raised `TypeError: unhashable type: 'list'` (`{"a": 1}`: `'dict'`); two follow-ups
+    with `id: 5`, or with no `id`, answered `follow-up 5 is already a unit` and `follow-up None is
+    already a unit`. Now each answers `nodes[3].id must be a string` (the follow-up is the fourth
+    node of the graph), the sentence Node already gave and a number `id` always had.
+28. **A follow-up's `depends_on` or `touches` of the wrong kind is refused, not read as
+    characters.** `depends_on: "N1"` was iterated as `N`, `1` and answered `node F1 depends on N,
+    which no node declares`; `touches: "a"` answered `node F1 touches "a",
+    which is not a plain relative path` (`{"a":1}` for an object). Now the schema refuses them: `refused to write: JSON does
+    not match schema at 'plan/units/3/depends_on': 'N1' is not of type 'array'` (and `…/touches`).
+    A `depends_on` that is a list holding a list or an object (`[["x"]]`) raised `TypeError:
+    unhashable type`; it now answers `nodes[3].depends_on must be a list of strings`. Node gives
+    each new answer, and gave them in 0.40.
+29. **`agreements.adopt` and `agreements.retire` of the wrong kind are refused by name.** `adopt:
+    "abc"` was iterated and adopted three agreements, `a`, `b` and `c` (the call answered `ok`);
+    `retire: {"a1": 1}` was iterated by key and retired `a1`; `retire: "a1"` answered `no
+    agreement reads 'a'`; `adopt: [5]` was refused by the schema as `… 'job/agreements/1': 5 is not
+    of type 'string'`. Now each answers `agreements.adopt must be a list of strings` or
+    `agreements.retire must be a list of strings`, and the agreements are untouched. A retire item
+    that is not a string keeps `no agreement reads <repr>`.
+30. **A checkpoint path holding a NUL or a lone surrogate is refused as unreadable.** `status`,
+    `plan_batches`, `clock_in` and `clock_out` raised `ValueError: embedded null byte` for a NUL
+    (`ValueError: lstat: embedded null character in path` from `clock_out`) and `UnicodeEncodeError:
+    'utf-8' codec can't encode character '\ud800' in position 133: surrogates not allowed` for a
+    lone surrogate. Now each answers `checkpoint unreadable: its path holds a NUL or a lone
+    surrogate, which no file name can hold`.
+31. **A relay probe no shell can run is refused, at `clock_in` and at `clock_out`.** An open
+    question whose `probe` is `true\u0000false` made `clock_in` raise `ValueError: embedded null
+    byte` (a lone surrogate: `UnicodeEncodeError`). It now answers `relay probe of open question q
+    holds a NUL or a lone surrogate, which no shell command can hold`, checked over every question
+    before any probe runs. `clock_out` with such a probe in `handoff_patch.open_questions` accepted
+    it (`ok`, cursor moved to `N2`) and every later `clock_in` then raised; it now refuses with
+    `clock_in`'s sentence, before the lock, and the checkpoint stays at `N1`.
+32. **A draft write refuses a path or text it cannot write.** `shiftwork.draft(…, write=True)` over a
+    brief whose text holds a lone surrogate raised `UnicodeEncodeError: 'utf-8' codec can't encode
+    character '\ud800' in position 13: surrogates not allowed`; a NUL in the checkpoint path, the
+    briefs directory or a ticket id raised `ValueError` (`lstat: embedded null character in path`,
+    `mkdir: …`, `embedded null byte`). Now the answer is `brief <dir>/b/a.md unwritable: its text
+    holds a lone surrogate, which UTF-8 cannot encode` or `checkpoint <path> unwritable: its path
+    holds a NUL or a lone surrogate, which no file name can hold` (`brief <path> unwritable: …`
+    for a brief), before the first file call.
+33. **A non-finite figure on the ledger refuses a capped candidate, and an uncapped one is not
+    read.** Only a hand edit writes `{"unit":"K1","tokens":Infinity}` (`1e400` reads as infinity) into
+    `<checkpoint>.log.jsonl`. `clock_in` of a candidate whose `candidate_budget` caps `tokens`
+    raised `OverflowError: cannot convert float infinity to integer` (`NaN`: `ValueError: cannot
+    convert float NaN to integer`), and a `-Infinity` line was briefed as if nothing was spent.
+    Now each answers `candidate K1 budget tokens spent is not a finite number on the ledger; correct
+    the ledger line or drop the candidate`. A line `{"unit":"K1","tokens":1,"duration_ms":NaN}`,
+    where `duration_ms` is not capped, raised `ValueError` and now briefs. The spend of such a line
+    is unknown, so `experiment.spent` answers `None` for that dimension, never 0.
+34. **The job budget spells a sum past 2^53 as JavaScript does.** For a ledger of
+    `{"unit":"N1","tokens":99999999999999999999}` and `{"unit":"N2","tokens":9007199254740993}`
+    under `job.budget.tokens` 100000, 0.40 answered `budget tokens spent: 100009007199254740992 of
+    100000; raise job.budget or stop the job`; now `…100009007199254740000 of 100000…`, Node's
+    answer. This moved with the generated job budget (G1), not with shift work; no earlier entry
+    covered it, and the answer on the tree before G5 (`70ebd8fa`) is already the new one.
+35. **The review hint reads a hand-edited ledger as JavaScript does.** For a clock-out line
+    `{"unit":"B","status":"failed","agent_id":5.0}` the hint's `thread` was written `5.0`, and for
+    `agent_id` `1152921504606846976` it was `1152921504606846976`; now `5` and
+    `1.152921504606847e+18`. A later line `{"unit":5,"status":"done"}` (or `5.0`) was no writer of
+    unit `"5"`, so a reviewed member sharing a path with it read `changed: false`; it now reads
+    `changed: true`, because JavaScript's `String(5)` is `"5"`. A line with `unit` 6 still matches no
+    one. Node gives each new answer, and gave them in 0.40 (owner ruling of 2026-11-27, J93-3).
+36. **The roles a draft declares are sorted by UTF-16 code unit.** A ticket naming an undeclared
+    role over `job.roles` of `implementer`, `é`, U+FFFF and `😀` answered `declared is implementer,
+    é, <U+FFFF>, 😀` and now answers `declared is implementer, é, 😀, <U+FFFF>`: JavaScript's `sort`
+    puts the astral key before U+FFFF. Node gives the new order (owner ruling of 2026-11-27,
+    J93-3).
+37. **A `job.budget` limit written as a float answers integers.** A checkpoint with
+    `job.budget` `{"tokens": 100000.0, "units": 3.0}` and an empty ledger: 0.40's
+    `shiftwork_plan` answered `"limit": {"tokens": 100000.0, "units": 3.0}`, `"remaining":
+    {"tokens": 100000.0, "units": 3.0}` and `"affordable": 1.0`; now `100000`, `3`, `100000`,
+    `3` and `"affordable": 1`, the npm package's answer. The checkpoint schema types each
+    dimension `integer`, which admits an integral float, so the spelling reached the view.
+    This moved with the generated job budget (G1, J87-1G in `docs/porting.md`).
+38. **A `job.budget` limit past 2^53 is the nearest double.** `job.budget` `{"tokens":
+    9007199254740993}`: 0.40 answered `"limit": {"tokens": 9007199254740993}` and the same
+    `remaining`; now `9007199254740992.0` for both (`affordable` stays `150119987579`), the npm
+    package's answer. Also G1 (J87-1F).
+39. **A non-finite figure on the ledger counts 0 in the job budget, not a crash.** Under
+    `job.budget` `{"tokens": 100000}`, a ledger line `{"unit": "CF1", "tokens": Infinity, ...}`
+    made `shiftwork_plan` and `clock_in` raise `OverflowError: cannot convert float infinity to
+    integer` (`NaN`: `ValueError: cannot convert float NaN to integer`). Now the figure counts 0,
+    as a string or a boolean already did: `spent.tokens` `0`, `per_unit` `0`, `affordable`
+    `null`, and `clock_in` briefs. The npm package gives the same answer. A candidate's
+    `experiment.spent` is the other way round: it calls such a figure unknown and refuses
+    (entry 33). Also G1 (J87-1F).
+40. **The shift-work functions take what 0.40 took through `json.dumps`, with a few edge-case
+    differences.** A tuple is still a list, and a subclass of `str`, `int`, `float`, `dict` or
+    `list` (a str-`Enum` `model`, an `IntEnum` `tokens`) is still its value: accounting
+    `{"t": (1, 2)}` writes `"t": [1, 2]`, as 0.40's did. `draft` refuses a tuple or a set
+    where 0.40 tested `isinstance`, with the same sentences in the same order: `tickets must be
+    a non-empty list`, `tickets[0] must be an object`, `nodes[0].depends_on must be a list of
+    strings`, `repo must be an object`, `artifacts must be a list` (owner rulings of 2026-11-29,
+    J93-RF). Six inputs 0.40 answered by accident answer otherwise now:
+    - `clock_out(..., handoff_patch=(("next_action", "x"),), ...)` was applied as a patch; now
+      `handoff_patch must be an object`.
+    - `agreements=(("adopt", ["a"]),)` raised `AttributeError: 'tuple' object has no attribute
+      'get'`; now `agreements must be an object`.
+    - `follow_ups=[{...}, {1}]` raised `AttributeError: 'set' object has no attribute 'get'`; now
+      `TypeError: shiftwork takes JSON values; set is not one`.
+    - accounting `{"tokens": 1, "duration_ms": 1, "x": {5: "x"}}` wrote `"x": {"5": "x"}`; now
+      `TypeError: shiftwork takes JSON values; dict is not one` (a dict key must be a string).
+    - `draft` with a ticket `id` that is a str-`Enum` member `SE.A` (value `"a"`) wrote the brief
+      to `.shiftwork/briefs/SE.A.md`; now `.shiftwork/briefs/a.md`, the id's value.
+    - `draft(..., checkpoint=Path("x.json"))` answered `checkpoint must be a non-empty string`;
+      now `TypeError: shiftwork takes JSON values; PosixPath is not one`.
+
+    And a value `json.dumps` cannot write is still a `TypeError`, with new wording: a set,
+    frozenset, bytes, an object or a `Path` in accounting, a set in `handoff_patch` or in
+    `job.constraints` raised `TypeError: Object of type set is not JSON serializable` (the type's
+    name in each), and a tuple dict key `TypeError: keys must be str, int, float, bool or None,
+    not tuple`; each now raises `TypeError: shiftwork takes JSON values; <type> is not one`
+    (`dict` for the tuple key). The npm package takes JSON only, so none of these has an npm
+    counterpart.
+
+### Changed (npm)
+
+The shift-work answers of the npm package that change in 1.0.0 are below. Entry 1 moves to the
+Python package's answer (owner ruling of 2026-11-28, J93-4R); entries 2 to 8 move the npm package to
+the answer the Python package now gives, where 0.40's npm package read, threw or wrote. Each was
+measured on the 0.40.0 source and on this tree, Node v26.13.0, with the same input:
+
+1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
+   `clockOut` with a follow-up whose `brief_path` is `briefs/nosuch/../F1.md`, where `briefs/F1.md`
+   exists and `briefs/nosuch` does not, accepted it in 0.40 (`path.join` folded `nosuch/..`
+   away). It is now refused `follow-up F1 names brief briefs/nosuch/../F1.md, which is not a file`,
+   the Python package's answer, because the OS cannot open that path. Through a directory that
+   exists (`briefs/there/../F1.md`) the brief is still found. A `brief_path` ending in a separator
+   (`briefs/F1.md/`) is refused as in 0.40; the Python package now refuses it too (entry 25 above).
+
+2. **An argument of the wrong kind is refused, and nothing is written.** `clockOut` (the
+   package's public API; the MCP tools refuse these arguments first) read a `handoffPatch`,
+   `followUps` or `agreements` of the wrong kind as nothing and wrote: `handoffPatch` `true`, `5` or
+   `"x"` answered `ok` and moved the cursor from `N1` to `N2`, as did `followUps` `{}` or `agreements`
+   `5`; a follow-up item `null` answered `follow-up None names brief None, which is not a file`. Now
+   `handoff_patch must be an object`, `follow_ups must be a list`, `follow_ups[0] must be an object`
+   and `agreements must be an object`, with the cursor at `N1` (Python's entry 26).
+3. **`agreements.adopt` and `agreements.retire` of the wrong kind are refused by name.** `adopt:
+   [5]`, `adopt: "abc"` and `retire: "a1"` answered `ok` and wrote; they now answer `agreements.adopt
+   must be a list of strings` and `agreements.retire must be a list of strings` (Python's entry 29).
+4. **A follow-up `brief_path` holding a NUL or a lone surrogate is `not a file`.** `briefs/F1.md` followed
+   by a NUL raised `OSError: [Errno 0] ERR_INVALID_ARG_VALUE` out of the file test; `briefs/F<U+D800>.md` was tested as
+   `briefs/F<U+FFFD>.md`, and a follow-up naming it was accepted when that file existed. Both now
+   answer `follow-up F1 names brief <path>, which is not a file`.
+5. **A checkpoint path, a relay probe or a draft holding a NUL or a lone surrogate is refused by
+   sentence.** A NUL in a checkpoint path answered `checkpoint unreadable: [Errno 0]
+   ERR_INVALID_ARG_VALUE`; a lone surrogate read, briefed and wrote the `U+FFFD`-named file, or
+   answered `[Errno 2] No such file or directory: '<dir>/cp\ufffd.json'`. A NUL in a relay probe
+   threw `TypeError: The argument 'file' must be a string without null bytes`; a lone surrogate ran
+   the probe with the substituted text; one added at `clockOut` through `open_questions` was written
+   and made every later `clockIn` throw. A draft with `write` and a lone surrogate in a brief's text
+   or a path wrote a `U+FFFD`-named file (`draft cursor=a`); a NUL in its paths answered `… unwritable:
+   [Errno 0] ERR_INVALID_ARG_VALUE`. All now answer the sentences of Python's entries 30 to 32.
+6. **The ledger keeps what it was written as.** `clockIn` read `<checkpoint>.log.jsonl` through
+   `toJs`, so a `frozen` line's `base_sha` of `1.0` was spelled `1`, `[1, 2.0]` as `[1, 2]`,
+   `123456789012345678901234567890` as `1.2345678901234568e+29` and `9007199254740993` as
+   `9007199254740992.0`; a candidate's spent tokens were summed as doubles (`9007199254740993` and
+   `0` gave `9007199254740992 of 100`; `99999999999999999999` gave `100000000000000000000 of 100`).
+   Now the sentences spell them as Python does (`frozen at 1.0`, `[1, 2.0]`, `9007199254740993`) and
+   the sum is exact (`9007199254740993 of 100`). A non-finite figure under a capped candidate answered
+   `spent: Infinity of 100` for infinity and briefed for `NaN` (read as 0); both now answer Python's
+   entry 33 sentence. The job budget's arithmetic is unchanged.
+7. **A follow-up `touches` item that is not a string is spelled as JSON.** `touches: [["x"]]`
+   answered `node F1 touches [{"t":"str","v":"x"}], which is not a plain relative path` (the
+   package's internal tagged form), `[{"a": 1}]` answered `…touches {}…`, and `[5]` threw `Do not
+   know how to serialize a BigInt`. Now `["x"]`, `{"a":1}` and `5`, as Python writes them.
+8. **A relay probe that ignores SIGTERM is killed at the timeout.** For a probe of `trap '' TERM;
+   sleep 33; touch late; exit 0`, `clockIn` waited for the shell: it sent SIGTERM at 30 s, the shell
+   ignored it, ran to its end and left the file `late`, and `clockIn` returned (`escalate`, the
+   timeout counting as a failed probe) after 33,018 ms. The probe is now killed with SIGKILL, as the
+   Python package always did: `escalate` after 30,008 ms and no `late`. The case takes about 30 s a
+   side and runs only with `BANTAMKIT_CONFORMANCE_SLOW=1`.
+
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
-were fixed before any release, for example the hot index's held-head `ino` and three
-compiled-build faults. Also not listed are answers recorded in `docs/porting.md` that this note
+were fixed before any release, for example the hot index's held-head `ino`, three
+compiled-build faults and a fourth in the generated shift work (a lambda made in a generator
+expression read its variable unbound under mypyc, J93-PF). Also not listed are answers recorded in `docs/porting.md` that this note
 did not re-run. The migration note says which ones those are.

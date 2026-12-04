@@ -26,13 +26,17 @@ from ._ts2py_runtime import (
     _js_lifted,
     _js_m_toLowerCase,
     _js_num,
+    _js_object_entries,
     _js_py_round_float9,
+    _js_str,
     _js_truthy,
+    _js_typeof,
     _JsBigInt,
     _JsError,
     _JsMap,
     _JsObject,
     _JsRangeError,
+    _JsSyntaxError,
     _JsTypeError,
 )
 
@@ -718,10 +722,14 @@ _OPEN_FLAGS = {
 _BINARY = getattr(_os, "O_BINARY", 0)
 
 
-def open_sync(path, flags="r", *rest):
-    if rest or flags not in _OPEN_FLAGS:
-        raise TypeError(f"ts2py: fs.openSync with flags {flags!r} or a mode is outside the subset")
-    return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, 0o666)
+def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
+    if mode is _JS_UNDEFINED:
+        mode = 0o666
+    if rest or flags not in _OPEN_FLAGS or isinstance(mode, bool) or not isinstance(mode, int):
+        raise TypeError(
+            f"ts2py: fs.openSync with flags {flags!r} or that mode is outside the subset"
+        )
+    return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
 def close_sync(fd, *_):
@@ -732,6 +740,8 @@ def close_sync(fd, *_):
 
 
 def write_sync(fd, data, *rest):
+    if not rest and isinstance(data, str):
+        return _os.write(fd, _node_utf8(data))
     if rest or not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError("ts2py: fs.writeSync of anything but (fd, buffer) is outside the subset")
     return _os.write(fd, data)
@@ -1178,6 +1188,33 @@ def _lazy_bantam_error():
     )
 
 
+def _lazy_asset_not_found():
+    from ..assets import AssetNotFound as python_class
+
+    def __init__(self, message=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, message)
+        self.name = type(self)._js_name
+
+    return type(
+        "AssetNotFound",
+        (_JsError, python_class),
+        {
+            "__doc__": "`AssetNotFound` (runtime-ts/src/assets.ts): bantamkit.assets.AssetNotFound "
+            "with JS's Error face, raised by the asset adapters for the reference's own.",
+            "__module__": __name__,
+            "_js_name": "AssetNotFound",
+            "_js_own": frozenset(),
+            "_js_own_methods": frozenset(),
+            "__init__": __init__,
+        },
+    )
+
+
+def _asset_not_found(error):
+    cls = globals().get("AssetNotFound") or __getattr__("AssetNotFound")
+    return cls(str(error))
+
+
 def __getattr__(name):
     if name == "BantamError":
         cls = _lazy_bantam_error()
@@ -1193,6 +1230,12 @@ def __getattr__(name):
         from ..touch import recallfile as _recallfile
 
         value = getattr(_recallfile, name)
+    elif name == "AssetNotFound":
+        value = _lazy_asset_not_found()
+    elif name == "CANDIDATE_DIMENSIONS":
+        from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
+
+        value = list(_dimensions)
     else:
         value = None
     if value is not None:
@@ -1476,7 +1519,9 @@ def py_read_text(path, *_):
                 return handle.read()
         return _pathlib.Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
-        raise PyUnicodeDecodeError(str(error)) from None
+        wrapped = PyUnicodeDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
 
 
 def _pure_as_is(path):
@@ -1573,7 +1618,39 @@ def _tagged_close(into, at):
     into[at] = {"t": "dict", "v": held}
 
 
+class _NotFast(Exception):
+    pass
+
+
+def _tagged_fast(item):
+    kind = type(item)
+    if kind is str:
+        return {"t": "str", "v": item}
+    if kind is dict:
+        held = _JsMap()
+        held._entries = {k: _tagged_fast(v) for k, v in item.items()}
+        return {"t": "dict", "v": held}
+    if kind is list:
+        return {"t": "list", "v": [_tagged_fast(x) for x in item]}
+    if kind is int:
+        return {"t": "int", "v": _JsBigInt(item)}
+    if item is None:
+        return {"t": "null"}
+    if kind is bool:
+        return {"t": "bool", "v": item}
+    if kind is float:
+        return {"t": "float", "v": item}
+    raise _NotFast
+
+
 def _tagged(value):
+    try:
+        return _tagged_fast(value)
+    except (_NotFast, RecursionError):
+        return _tagged_general(value)
+
+
+def _tagged_general(value):
     out = [None]
     work = [(value, out, 0)]
     while work:
@@ -1651,7 +1728,42 @@ def parse_json(text, *_):
     return _tagged(value)
 
 
+def _untagged_fast(item):
+    if type(item) is not dict:
+        raise _NotFast
+    tag = item.get("t")
+    if type(tag) is not str:
+        raise _NotFast
+    if tag == "str" or tag == "bool" or tag == "float":
+        return item["v"]
+    if tag == "dict":
+        held = item["v"]
+        if type(held) is not _JsMap or held._keys is not None:
+            raise _NotFast
+        return {k: _untagged_fast(v) for k, v in held._entries.items()}
+    if tag == "list":
+        items = item["v"]
+        if type(items) is not list:
+            raise _NotFast
+        return [_untagged_fast(x) for x in items]
+    if tag == "int":
+        number = item["v"]
+        if type(number) is not _JsBigInt:
+            raise _NotFast
+        return number.value
+    if tag == "null":
+        return None
+    raise _NotFast
+
+
 def _untagged(value):
+    try:
+        return _untagged_fast(value)
+    except (_NotFast, RecursionError):
+        return _untagged_general(value)
+
+
+def _untagged_general(value):
     out = [None]
     work = [(value, out, 0)]
     while work:
@@ -1829,6 +1941,21 @@ def py_is_file(path, *_):
     return _stdlib312().path_is_file(_pathlib.Path(path))
 
 
+def py_stat_is_file(path, *_):
+    try:
+        mode = _os.stat(path).st_mode
+    except OSError as e:
+        if getattr(e, "errno", None) in (
+            _errno.ENOENT,
+            _errno.ENOTDIR,
+            _errno.EBADF,
+            _errno.ELOOP,
+        ) or getattr(e, "winerror", None) in (21, 123, 1921):
+            return False
+        raise
+    return _stat.S_ISREG(mode)
+
+
 def py_resolve(path, *_):
     return str(_stdlib312().path_resolve(path))
 
@@ -1961,19 +2088,123 @@ def _posix_resolve(paths):
     return resolved if resolved else "."
 
 
+def _win32_units(text, start, end):
+    units = text.encode("utf-16-le", "surrogatepass")[2 * start : 2 * end]
+    return units.decode("utf-16-le", "surrogatepass")
+
+
+def _win32_getenv(name):
+    try:
+        import ctypes
+
+        kernel32 = vars(ctypes)["windll"].kernel32
+    except (ImportError, KeyError, AttributeError):
+        return _os.environ.get(name)
+    size = 260
+    while True:
+        buffer = ctypes.create_unicode_buffer(size)
+        got = kernel32.GetEnvironmentVariableW(name, buffer, size)
+        if got == 0:
+            return None
+        if got < size:
+            return buffer.value
+        size = got
+
+
+def _win32_resolve(paths):
+    resolved_device = ""
+    resolved_tail = ""
+    resolved_absolute = False
+    i = len(paths) - 1
+    while i >= -1:
+        if i >= 0:
+            path = paths[i]
+            if not path:
+                i -= 1
+                continue
+        elif not resolved_device:
+            path = _os.getcwd()
+            if not paths or (
+                len(paths) == 1 and paths[0] in ("", ".") and _win32_separator(path[:1])
+            ):
+                return path
+        else:
+            path = _win32_getenv("=" + resolved_device) or _os.getcwd()
+            if (
+                _js_m_toLowerCase(_win32_units(path, 0, 2)) != _js_m_toLowerCase(resolved_device)
+                and _win32_units(path, 2, 3) == "\\"
+            ):
+                path = resolved_device + "\\"
+        i -= 1
+        length = len(path)
+        root_end = 0
+        device = ""
+        is_absolute = False
+        code = path[0]
+        if length == 1:
+            if _win32_separator(code):
+                root_end = 1
+                is_absolute = True
+        elif _win32_separator(code):
+            is_absolute = True
+            if _win32_separator(path[1]):
+                j = 2
+                last = j
+                while j < length and not _win32_separator(path[j]):
+                    j += 1
+                if j < length and j != last:
+                    first_part = path[last:j]
+                    last = j
+                    while j < length and _win32_separator(path[j]):
+                        j += 1
+                    if j < length and j != last:
+                        last = j
+                        while j < length and not _win32_separator(path[j]):
+                            j += 1
+                        if j == length or j != last:
+                            if first_part not in (".", "?"):
+                                device = "\\\\" + first_part + "\\" + path[last:j]
+                                root_end = j
+                            else:
+                                device = "\\\\" + first_part
+                                root_end = 4
+            else:
+                root_end = 1
+        elif ("a" <= code <= "z" or "A" <= code <= "Z") and path[1] == ":":
+            device = path[:2]
+            root_end = 2
+            if length > 2 and _win32_separator(path[2]):
+                is_absolute = True
+                root_end = 3
+        if device:
+            if resolved_device:
+                if _js_m_toLowerCase(device) != _js_m_toLowerCase(resolved_device):
+                    continue
+            else:
+                resolved_device = device
+        if resolved_absolute:
+            if resolved_device:
+                break
+        else:
+            resolved_tail = path[root_end:] + "\\" + resolved_tail
+            resolved_absolute = is_absolute
+            if is_absolute and resolved_device:
+                break
+    resolved_tail = _normalize_string(
+        resolved_tail, not resolved_absolute, "\\", _win32_separator
+    )
+    if resolved_absolute:
+        return resolved_device + "\\" + resolved_tail
+    return resolved_device + resolved_tail or "."
+
+
 def path_resolve(*paths):
     for path in paths:
         if not isinstance(path, str):
             raise TypeError("ts2py: path.resolve of anything but strings is outside the subset")
     if _os.name != "nt":
         return _posix_resolve(list(paths))
-    last = paths[-1] if paths else ""
-    if len(last) < 3 or last[1] != ":" or not _win32_separator(last[2]):
-        raise TypeError(
-            "ts2py: path.resolve on win32 of a path not drive-absolute is outside the subset"
-        )
-    out = _win32_normalize(last)
-    return out[:-1] if len(out) > 3 and _win32_separator(out[-1]) else out
+    return _win32_resolve(list(paths))
 
 
 def py_home(*_):
@@ -2455,3 +2686,282 @@ def has_bantamkit_hooks(path, *_):
 
 def process_cwd(*_):
     return _os.getcwd()
+
+
+
+_SAFE_INTEGER = 2**53 - 1
+
+
+def _from_js(value):
+    kind = type(value)
+    if value is None or value is _JS_UNDEFINED:
+        return {"t": "null"}
+    if kind is bool:
+        return {"t": "bool", "v": value}
+    if kind is _JsBigInt:
+        return {"t": "int", "v": value}
+    if kind is int or kind is float:
+        number = _js_num(value)
+        if type(number) is int:
+            if -_SAFE_INTEGER <= number <= _SAFE_INTEGER:
+                return {"t": "int", "v": _JsBigInt(number)}
+            return {"t": "float", "v": float(number)}
+        if (
+            number == number
+            and number not in (_math.inf, -_math.inf)
+            and number.is_integer()
+            and -_SAFE_INTEGER <= number <= _SAFE_INTEGER
+            and not (number == 0 and _math.copysign(1.0, number) < 0)
+        ):
+            return {"t": "int", "v": _JsBigInt(int(number))}
+        return {"t": "float", "v": number}
+    if kind is str:
+        return {"t": "str", "v": value}
+    if kind is list:
+        return {"t": "list", "v": [_from_js(item) for item in value]}
+    if isinstance(value, _JsMap):
+        held = _JsMap()
+        for key, item in value:
+            held.set(_js_str(key), _from_js(item))
+        return {"t": "dict", "v": held}
+    if kind is dict or isinstance(value, _JsObject):
+        held = _JsMap()
+        for key, item in _js_object_entries(value):
+            held.set(key, _from_js(item))
+        return {"t": "dict", "v": held}
+    raise _JsTypeError(f"cannot lift {_js_typeof(value)} into a PyValue")
+
+
+def from_js(value=_JS_UNDEFINED, *_):
+    return _from_js(value)
+
+
+def _to_js(value):
+    tag = value["t"]
+    if tag == "null":
+        return None
+    if tag in ("bool", "float", "str"):
+        return value["v"]
+    if tag == "int":
+        return _js_num(value["v"].value)
+    if tag == "list":
+        return [_to_js(item) for item in value["v"]]
+    if tag == "dict":
+        out = {}
+        for key, item in value["v"]:
+            out[key] = _to_js(item)
+        return out
+    raise TypeError("ts2py: toJs of anything but a PyValue is outside the subset")
+
+
+def to_js(value, *_):
+    if not (isinstance(value, dict) and "t" in value):
+        raise TypeError("ts2py: toJs of anything but a PyValue is outside the subset")
+    return _to_js(value)
+
+
+def repr_value(value, *_):
+    if not (isinstance(value, dict) and "t" in value):
+        raise TypeError("ts2py: reprValue of anything but a PyValue is outside the subset")
+    return repr(_untagged(value))
+
+
+def pysem_truthy(value=_JS_UNDEFINED, *_):
+    if value is _JS_UNDEFINED:
+        return False
+    if not (isinstance(value, dict) and "t" in value):
+        raise TypeError("ts2py: pyTruthy of anything but a PyValue is outside the subset")
+    tag = value["t"]
+    if tag == "null":
+        return False
+    if tag == "int":
+        return value["v"].value != 0
+    if tag == "dict":
+        return len(value["v"]) > 0
+    return bool(value["v"])
+
+
+def schema_error(output, schema, *_):
+    from ..contract import schema_error as _schema_error
+
+    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and schema.get("t") in (
+        "null", "bool", "int", "float", "str", "list", "dict",
+    ):
+        schema = _untagged(schema)
+    return _schema_error(output, schema)
+
+
+_WORKPLAN = []
+
+
+def workplan_plan(nodes, *_):
+    if not _WORKPLAN:
+        from . import workplan as _wp
+
+        _WORKPLAN.append(_wp)
+    return _WORKPLAN[0].plan(nodes)
+
+
+def full_sha(ref=_JS_UNDEFINED, *_):
+    from ..experiment import full_sha as _full_sha
+
+    return _full_sha(None if ref is _JS_UNDEFINED else ref)
+
+
+def score_value(ref=_JS_UNDEFINED, *_):
+    from ..experiment import score_value as _score_value
+
+    return _score_value(None if ref is _JS_UNDEFINED else ref)
+
+
+def experiment_rank(entries, direction, *_):
+    from ..experiment import rank as _rank
+
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise TypeError("ts2py: rank of anything but a list of entries is outside the subset")
+    return _rank(entries, direction)
+
+
+
+
+def parse_json_host_depth(text, *_):
+    if not isinstance(text, str):
+        raise TypeError("ts2py: parseJsonHostDepth of anything but a string is outside the subset")
+    try:
+        value = _stdlib312().json_loads(text)
+    except _json.JSONDecodeError as error:
+        raise PyJSONDecodeError(str(error)) from None
+    return _tagged(value)
+
+
+def py_append_text(path, text, *_):
+    with _pathlib.Path(path).open("a", encoding="utf-8") as handle:
+        handle.write(text)
+    return _JS_UNDEFINED
+
+
+def py_write_text_exclusive(path, text, *_):
+    with _pathlib.Path(path).open("x", encoding="utf-8") as handle:
+        handle.write(text)
+    return _JS_UNDEFINED
+
+
+def py_write_bytes_exclusive(path, text, *_):
+    with _pathlib.Path(path).open("xb") as handle:
+        handle.write(text.encode("utf-8"))
+    return _JS_UNDEFINED
+
+
+def py_read_bytes_equal(path, text, *_):
+    return _pathlib.Path(path).read_bytes() == text.encode("utf-8")
+
+
+def py_os_error_at(error, path, *_):
+    if not isinstance(error, OSError):
+        raise TypeError("ts2py: pyOSErrorAt of anything but an OSError is outside the subset")
+    if error.errno is None:
+        return str(error)
+    winerror = getattr(error, "winerror", None)
+    if winerror is not None:
+        return str(OSError(error.errno, error.strerror, str(path), winerror))
+    return str(OSError(error.errno, error.strerror, str(path)))
+
+
+def spawn_sync(command, options=_JS_UNDEFINED, *rest):
+    import subprocess as _subprocess
+
+    keys = {"shell", "cwd", "stdio", "timeout", "killSignal"}
+    if (
+        rest
+        or not isinstance(command, str)
+        or not isinstance(options, dict)
+        or set(options) != keys
+        or options["shell"] is not True
+        or options["stdio"] != "ignore"
+        or options["killSignal"] != "SIGKILL"
+    ):
+        raise TypeError(
+            "ts2py: spawnSync of anything but a relay probe's call is outside the subset"
+        )
+    try:
+        done = _subprocess.run(
+            command,
+            shell=True,
+            cwd=options["cwd"],
+            stdin=_subprocess.DEVNULL,
+            stdout=_subprocess.DEVNULL,
+            stderr=_subprocess.DEVNULL,
+            timeout=options["timeout"] / 1000,
+            check=False,
+        )
+    except (OSError, _subprocess.SubprocessError) as error:
+        return {"status": None, "error": error}
+    return {"status": done.returncode}
+
+
+def load_schema(name, *_):
+    from ..assets import AssetNotFound as _AssetNotFound
+    from ..assets import load_schema as _load_schema
+
+    try:
+        return _load_schema(name)
+    except _AssetNotFound as error:
+        if isinstance(error, _JsError):
+            raise
+        raise _asset_not_found(error) from None
+
+
+def load_tool_asset(name, *_):
+    from ..assets import AssetNotFound as _AssetNotFound
+    from ..assets import load_tool_asset as _load_tool_asset
+
+    try:
+        return _load_tool_asset(name)
+    except _AssetNotFound as error:
+        if isinstance(error, _JsError):
+            raise
+        raise _asset_not_found(error) from None
+    except UnicodeDecodeError as error:
+        wrapped = PyUnicodeDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
+    except ValueError as error:
+        raise _JsSyntaxError(str(error)) from None
+
+
+class PyJsonSchemaUnsupported(_JsError):
+
+    _js_name = "PyJsonSchemaUnsupported"
+    name = "PyJsonSchemaUnsupported"
+
+
+def check_schema(schema, *_):
+    import jsonschema as _jsonschema
+
+    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and "t" in schema:
+        schema = _untagged(schema)
+    try:
+        _jsonschema.validators.validator_for(schema).check_schema(schema)
+    except _jsonschema.SchemaError as error:
+        raise PyJsonSchemaUnsupported(str(error)) from None
+    return _JS_UNDEFINED
+
+
+def experiment_spent(lines, unit_id, *_):
+    from ..experiment import spent as _spent
+
+    native = []
+    for line in lines:
+        if isinstance(line, dict):
+            native.append({k: (v.value if type(v) is _JsBigInt else v) for k, v in line.items()})
+        else:
+            native.append(line)
+    used = _spent(native, unit_id)
+    return {k: (None if v is None else _JsBigInt(v)) for k, v in used.items()}
+
+
+def py_resolve_target(path, *_):
+    try:
+        return str(_stdlib312().path_resolve(path))
+    except (OSError, RuntimeError):
+        return path

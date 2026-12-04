@@ -11,6 +11,7 @@ two ways. Its grammar is JSON's number grammar, which both runtimes parse to the
 correctly rounded double.
 """
 
+import math
 import re
 from typing import Any
 
@@ -46,11 +47,16 @@ def rank(entries: list[dict[str, Any]], direction: str) -> list[dict[str, Any]]:
     return sorted(entries, key=lambda e: (sign * (score_value(e["score"]) or 0.0), e["id"]))
 
 
-def spent(lines: list[Any], unit_id: str) -> dict[str, int]:
+def spent(lines: list[Any], unit_id: str) -> dict[str, int | None]:
     """What one unit's accounting lines record, `{tokens, wallclock_ms}`.
 
     Accounting lines only (no `event` key); an `uncommitted` event annuls the unit's line
     just above it, as `jobbudget` counts. A figure that is not a non-negative number counts 0.
+
+    J93-2F (#316 G5): a figure that is not finite (`Infinity`, `-Infinity`, `NaN`, or `1e400`,
+    which parses to infinity) is a hand edit no runtime writes, and the spend it belongs to is
+    UNKNOWN: that dimension is None, never 0 and never a number, so a budget that caps it can
+    refuse by name instead of raising here (`int(inf)`) or reading as spent nothing.
     """
     counted: list[dict[str, Any]] = []
     for line in lines:
@@ -64,12 +70,16 @@ def spent(lines: list[Any], unit_id: str) -> dict[str, int]:
         if event is None:
             counted.append(line)
 
-    def number(value: Any) -> int:
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-            return 0
-        return int(value)
+    def total(key: str) -> int | None:
+        sum_ = 0
+        for line in counted:
+            value = line.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            if isinstance(value, float) and not math.isfinite(value):
+                return None
+            if value >= 0:
+                sum_ += int(value)
+        return sum_
 
-    return {
-        "tokens": sum(number(line.get("tokens")) for line in counted),
-        "wallclock_ms": sum(number(line.get("duration_ms")) for line in counted),
-    }
+    return {"tokens": total("tokens"), "wallclock_ms": total("duration_ms")}

@@ -16,10 +16,11 @@ Node build. An entry is listed only when 0.40.0 gave the "before" answer. The la
 version number (`git diff v0.40.0 v0.40.1 -- runtime-py/src runtime-ts/src`), and J90-RR found it
 gives the same "before" answers, so the rows were not re-measured on it. Earlier releases were
 not checked. Rows 1–14 ran on CPython 3.12.13. Rows 15–17 ran on
-3.11.15, 3.13.18 and 3.14.10, each interpreter for both sides, with the same probes. Rows 18–22
-and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
-answer equals Node's, except row 13 (a ruled difference) and row 16, where `--suite shiftwork`
-compares Node's sentence and this probe did not run Node. In row 10 Node's answer changed as
+3.11.15, 3.13.18 and 3.14.10, each interpreter for both sides, with the same probes. Rows 18–25
+(23 and 24: J93-4R; 25: J93-4S), rows 26–36 (J93-D), rows 37–40 (J93-RF) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
+answer equals Node's, except row 13 (a ruled difference), row 16, where `--suite shiftwork`
+compares Node's sentence and this probe did not run Node, and row 40, a Python-only input (Node
+takes JSON, which has no tuple). In row 10 Node's answer changed as
 well: both runtimes moved to one new sentence.
 
 | # | change | pinned by | recorded in `docs/porting.md` |
@@ -46,6 +47,62 @@ well: both runtimes moved to one new sentence.
 | 20 | a store through a dangling symlink: new index file name | `--suite storage-index`: `J90-3 a source through a dangling symlink keeps the link as spelled (realpath and sha16)` | *The lock and the hot index* and *The cold index, retention and the tiers* (Settled: a source through a dangling symlink) |
 | 21 | hand-edited hot-index heads and shards read as Node reads them | `--suite storage-index`: the `J90-1 a head whose lens_total holds 1.0 …`, `… full_at … lowercase …` and `a postings shard whose run length is 1.0 …` cases | *The lock and the hot index* (Settled before generation, J90-1F) |
 | 22 | retention drops a job doc whose `file` is absolute | `--suite storage-retention`: `J90-RF compaction drops a job doc whose file is absolute (joined under the root, as path.join joins)` and its literal per side | *The cold index, retention and the tiers* (Python answers that moved to Node's) |
+| 23 | a checkpoint path holding `..` is resolved before its repo root is found (relay probe cwd, follow-up brief root) | `--suite shiftwork`: `ruled-j93-4/repo-root-of-a-checkpoint-path-with-dot-dot` and `…-for-a-follow-up`, each with its literal per side | *The G5 divergences settled before generation* (J93-4R), and the divergence table row `shiftwork` — a path through `..` |
+| 24 | a draft's write error quotes the path as given | `--suite shiftwork-draft`: `ruled-j93-4/draft-error-path-checkpoint-under-a-file` and `…-brief-under-a-file`, each with its literal per side | same |
+| 25 | a follow-up `brief_path` ending in a separator is refused as not a file | `--suite shiftwork`: `ruled-j93-4/follow-up-brief-with-a-trailing-separator`, `…-with-two-trailing-separators` and `…-naming-a-directory-with-a-trailing-separator`, each with its literal per side | same (J93-4S) |
+| 26 | a library caller's argument of the wrong kind (`handoff_patch`, `follow_ups`, a follow-up item, `agreements`) is refused and nothing is written | `--suite shiftwork`: `settled/handoff-patch-*`, `settled/follow-ups-*`, `settled/agreements-*` (J93-1 groups 1–4), each with its literal per side | *The G5 divergences settled before generation* (J93-2) |
+| 27 | a follow-up `id` that is a list, an object, a repeated number or missing: `nodes[3].id must be a string` | `--suite shiftwork`: `settled/follow-up-id-*` (groups 5–6) | same |
+| 28 | a follow-up `depends_on` / `touches` of the wrong kind is refused by the schema, not read as characters; a non-string `depends_on` item is `nodes[3].depends_on must be a list of strings` | `--suite shiftwork`: `settled/follow-up-depends-on-*`, `settled/follow-up-touches-*` (groups 7–8; J93-2F) | same |
+| 29 | `agreements.adopt` / `retire` of the wrong kind: refused by name | `--suite shiftwork`: `settled/agreements-adopt-*`, `settled/agreements-retire-*` (group 9) | same |
+| 30 | a NUL or lone surrogate in a checkpoint path: `checkpoint unreadable: its path holds …` | `--suite shiftwork`: `settled/checkpoint-path-with-*` (group 11) | same |
+| 31 | a relay probe holding a NUL or lone surrogate: refused at `clock_in` and at `clock_out` | `--suite shiftwork`: `settled/relay-probe-with-*`, `…-at-clock-out` (group 13; J93-2F) | same |
+| 32 | a draft write refuses a path or text it cannot write | `--suite shiftwork-draft`: `settled/write-*` (groups 14, 16) | same |
+| 33 | a non-finite figure on the ledger refuses a capped candidate; an uncapped dimension is not read | `--suite shiftwork`: `settled/ledger-candidate-spent-is-*`, `…-wallclock-nan-uncapped` (group 15; J93-2F) | same |
+| 34 | the job budget spells a sum past 2^53 as JavaScript does (`…740000`, not `…740992`) | `--suite shiftwork`: `settled/ledger-job-budget-past-2-53` | same; the answer moved at G1 (*Pricing and the job budget*) |
+| 35 | the review hint reads a hand-edited ledger as JavaScript does (`thread` `5`, a writer of unit `"5"`) | `--suite shiftwork`: `ruled-j93-3/review-hint-*`, each with a literal per side | same (J93-3) |
+| 36 | the roles a draft declares are sorted by UTF-16 code unit | `--suite shiftwork-draft`: `ruled-j93-3/declared-roles-sort-by-utf16-code-unit` | same (J93-3) |
+| 37 | a `job.budget` limit written `100000.0` / `3.0` answers `100000` / `3`, `affordable 1` | `--suite jobbudget`: `double: a token limit written 5.0`, `checkpoint limit 5.0: job.budget.<dim> = 5.0` and the `checkpoint limit 5.0 spelled:` literals per side | the divergence table row `jobbudget` / `shiftwork_plan` — a limit spelled `5.0` (J87-1G); the answer moved at G1 (*Pricing and the job budget*) |
+| 38 | a `job.budget` limit `9007199254740993` answers `9007199254740992.0` | `--suite jobbudget`: `double: a token limit above 2**53` and `literal: double: a token limit above 2**53 (view)` | the divergence table row `jobbudget` — beyond 2^53 (J87-1F); G1 |
+| 39 | a ledger `tokens` of `Infinity` / `NaN` counts 0 (`spent.tokens 0`, `affordable null`, `clock_in` briefs), not `OverflowError` / `ValueError` | `--suite jobbudget`: `hand-edited: a bare Infinity token figure counts 0`, `… NaN …` and their literals per side | the divergence table row `jobbudget` — a hand-edited ledger (J87-1F); G1 |
+| 40 | six non-JSON Python inputs 0.40 answered by accident answer otherwise, and eight `TypeError`s are worded `shiftwork takes JSON values; <type> is not one`; a tuple or a set where 0.40's `draft` tested `isinstance` is still refused with its sentence | `runtime-py/tests/test_shiftwork.py`: `test_non_json_python_inputs_give_mains_answers`, `test_draft_refuses_a_tuple_or_a_set_where_main_checked_isinstance`, `test_a_value_json_dumps_writes_is_tagged_as_the_json_value_it_writes` | *Shiftwork's arguments: tuples are lists, subclasses are their values* (J93-RF) and its superseding note |
+
+**The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
+and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a
+missing directory and `..` (`briefs/nosuch/../F1.md`) is refused as not a file, where 0.40's npm
+package folded it and accepted it (CHANGELOG, *Changed (npm)*). The Python package's answer is
+unchanged; `--suite shiftwork` `ruled-j93-4/follow-up-brief-through-a-missing-directory-and-dot-dot`
+pins it with a literal per side. Rows 23 and 24 and this answer were measured by J93-4R (row 25 by J93-4S) on the
+0.40.0 source, on cf434525 and on this tree (CPython 3.12.13, Node v26.13.0).
+
+**The npm side of rows 26–36 (J93-D).** Where 0.40's npm package read, threw or wrote, it moved to
+the same answers: `CHANGELOG.md` → *Changed (npm)*, entries 2 to 8 (rows 26 and 29–33, and four
+npm-only answers: a follow-up `brief_path` holding a NUL or lone surrogate, the ledger's spelling,
+a non-string `touches` item and a probe that ignores SIGTERM). Rows 27, 28, 34, 35 and 36
+already had Node's answer in 0.40 (the Python package moved). The 20,000-deep checkpoint is not a
+row: by ruling each runtime answers in its own way (`docs/porting.md`, the divergence table): Node
+raises `RangeError`, CPython 3.13 and earlier raise `RecursionError`, and on 3.14 and later Python
+reads the file and the schema refuses it (J93-RF, owner ruling 2026-11-29).
+
+**How rows 26–36 were measured (J93-D).** The conformance specs above were run, input by input,
+three ways: on the 0.40.0 source (a copy of `runtime-py` and `runtime-ts` at tag `v0.40.0`, the
+TypeScript built there), on this tree, and on Node; the harness is the one `--suite shiftwork`
+uses (`tools/conformance/lib/shiftwork_j93.mjs`, `j93Run`). All 107 specs (101 `settled/` and 6
+`ruled-j93-3/`) gave the same answer on this tree's Python and on its Node; 78 gave a
+different Python answer than 0.40.0 and 78 a different npm answer. Row 34 was also run on the tree
+before G5 (`70ebd8fa`), where it already had the new answer. Rows 26 and 29 were run once more
+as a script over the library calls (`clock_out` with `agreements={"adopt": "abc"}` and the others)
+to read what the 0.40 call wrote.
+
+**How rows 37–40 were measured (J93-RF).** Rows 37–39 are the three G1 job-budget answers
+`docs/porting.md` rules (J87-1F, J87-1G) that this note did not list: one script called
+`plan_batches` and `clock_in` on the 0.40.0 source (`git archive v0.40.0`) and on this tree over a
+codefix checkpoint with each `job.budget` and ledger line of the rows. Row 40 is the J93-RF probe
+of 86 non-JSON Python inputs over `clock_out` and `draft`, run on the 0.40.0 source, on `main` and
+on this tree: 0.40.0 and `main` gave the same answer on all 86, and this tree gives it on 72. The
+14 that differ are the six shapes of CHANGELOG entry 40 (a tuple of pairs as `handoff_patch` or
+`agreements`, a set follow-up, an `int` dict key, a str-`Enum` ticket id, a `Path` checkpoint)
+and its eight `TypeError` wordings. Nineteen more `draft` calls (the tuple and set refusals, and
+an earlier fault winning over each) gave 0.40.0's answer on this tree, each pinned.
 
 **Every row has a case.** Rows 2, 7 (the empty path) and 8 had none when this note was first
 written; J90-RF added a two-runtime case and a literal per side for each, each red under a

@@ -108,7 +108,9 @@ function trapFiles() {
     [`${sw}/briefs-open/U1.md`, B('open brief release notes\n'), 30],
     // closed 8 days ago: archived, then deleted (a non-UTF-8 file is bundled as base64)
     [`${sw}/checkpoint-closed8.json`, cp('closed eight release', 'done', 'dropped'), 8],
-    [`${sw}/checkpoint-closed8.json.log.jsonl`, B('{"brief":"U1"}\n'), 8],
+    // J93-2 (#316 G5): the ledger also holds what `json.loads` keeps and `JSON.parse` would not
+    // (a float `1.0`, an integer past 2**53); the archive carries its bytes, never its numbers.
+    [`${sw}/checkpoint-closed8.json.log.jsonl`, B(CLOSED8_LEDGER), 8],
     [`${sw}/briefs-closed8/U1.md`, B('brief ไทย release notes\r\nsecond line\n'), 8],
     [`${sw}/notes-closed8/sub/U1.md`, B('note: release tag measured\nrelease notes again\n'), 9],
     [`${sw}/notes-closed8/bin.dat`, Buffer.from([0xff, 0xfe, 0x00, 0x72, 0x61, 0x77]), 8],
@@ -134,6 +136,10 @@ function trapFiles() {
     ['b/.shiftwork/archive', B('a file where the archive dir goes\n'), 8],
   ];
 }
+
+/** J93-2: the closed job's ledger, with numbers only `json.loads` reads exactly. */
+const CLOSED8_LEDGER =
+  '{"brief":"U1"}\n{"event":"frozen","ts":"x","base_sha":1.0,"harness":[1,2.0]}\n{"unit":"U1","tokens":99999999999999999999,"duration_ms":1.0}\n';
 
 const op = (o, extra = {}) => ({ op: o, ...extra });
 const FILES = [
@@ -501,6 +507,10 @@ export async function run(ctx) {
     ),
   );
   // A fold that ran is non-vacuous only if the boundary rows went the right way; spelled out.
+  // J93-2: the archived ledger is the ledger's text, byte for byte, on both sides.
+  const closed8 = at(0, (o) => o.op === 'file' && o.rel === 'a/.shiftwork/archive/closed8.json.gz');
+  const ledgerOf = (b64) => (b64 === null ? null : JSON.parse(Buffer.from(b64, 'base64').toString('utf8'))['.shiftwork/checkpoint-closed8.json.log.jsonl'] ?? null);
+  cases.push(...literal('LITERAL: J93-2 the archived ledger keeps 1.0, [1, 2.0] and 99999999999999999999 as written', CLOSED8_LEDGER, ledgerOf(P(0, closed8)), ledgerOf(N(0, closed8))));
   const hookLog = at(0, (o) => o.op === 'file', 0);
   const lines = (b64) => (b64 === null ? null : Buffer.from(b64, 'base64').toString('utf8').split('\n'));
   cases.push(

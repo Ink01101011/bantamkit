@@ -754,6 +754,13 @@ why = "Python is the reference: `pyIsFile` is `Path.is_file()` (its doc comment)
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyStatIsFile"
+py_name = "py_stat_is_file"
+kind = "function"
+why = "Python is the reference: `pyStatIsFile` is `stat.S_ISREG(os.stat(path).st_mode)` over the string as given (its doc comment), pathlib 3.12's ignored errnos (ENOENT, ENOTDIR, EBADF, ELOOP; on Windows winerror 21, 123, 1921) answering False and the rest raising, as `Path.is_file()` does. Unlike `py_is_file` no `Path` is built, so a trailing separator reaches the OS (J93-4S: shiftwork.ts's follow-up brief test)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyRepr"
 py_name = "py_repr"
 kind = "function"
@@ -846,7 +853,7 @@ module = "node:path"
 name = "resolve"
 py_name = "path_resolve"
 kind = "function"
-why = "Node builtin: `path.resolve(...paths)` (lib/path.js), ported statement for statement over `normalizeString`, the function `path_join` already ports: the paths right to left until one is absolute, then the working directory, normalised, no trailing separator. POSIX only; on win32 a path that is not drive-absolute is outside the subset. component.ts calls it in `sameDirectory`'s fallback alone (`pyRealpath` raised). J89-6 fuzzed it against Node (RULES.md, Adapters)."
+why = "Node builtin: `path.resolve(...paths)` (lib/path.js), ported statement for statement over `normalizeString`, the function `path_join` already ports: the paths right to left until one is absolute, then the working directory, normalised, no trailing separator. On win32 `path.win32.resolve`, ported statement for statement too (J93-RF): UNC, rooted, drive-relative (the `=D:` per-drive working directory, read with `GetEnvironmentVariableW`) and device paths; fuzzed against Node through the `_os` seam (`test_shiftwork.py::test_win32_resolve_answers_as_node_over_a_generated_corpus`). component.ts calls it in `sameDirectory`'s fallback alone (`pyRealpath` raised). J89-6 fuzzed it against Node (RULES.md, Adapters)."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -1075,3 +1082,188 @@ py_name = "process_cwd"
 kind = "function"
 why = "Node global: the working directory, `os.getcwd()` (the reference's `current_cwd`); a deleted one is CPython's FileNotFoundError where Node throws ENOENT, each an fs error a compiled `catch` sees. Python is the reference for the spelling of a name that is not UTF-8 (surrogateescape, the G2 path policy), as the rest of the path adapters."
 
+
+# J93-3 (#316 G5: shiftworkcore, the pure half of shiftwork). Every import of shiftworkcore.ts
+# that is not compiled. The tag boundary itself (`fromJs` / `toJs` / `reprValue`) is the
+# `parseJson` row's (J89-5a) model, lifted and lowered as the TypeScript does.
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "fromJs"
+py_name = "from_js"
+kind = "function"
+why = "Python is the reference: `fromJs` lifts a JS value into the tagged `PyValue` as `json.loads(JSON.stringify(v))` would type it in Python (pyjson.ts is the port of CPython's json module): null and undefined None, a number that is a safe integer and not -0 an int (a BigInt), any other number a float, a BigInt an int, an array a list, a Map or a plain object a dict keyed by `String(key)` (the object in `Object.entries` order). The adapter is that lift over the value as generated code holds it (an int past 2**53 is the double `_js_num` rounds it to, as a JS number is); anything else is the TypeError the TypeScript throws. `tests/j93_3.rs` holds it to Node over 50,000 random values."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "toJs"
+py_name = "to_js"
+kind = "function"
+why = "Python is the reference: `toJs` lowers a tagged `PyValue` to plain JS, an int as `Number()` of it (rounded past 2**53, an infinity past the double range), a dict as a plain object with an own data property per key in the dict's order (`__proto__` a data key, J87-1F). The adapter builds that value as generated code holds a JS one (`_js_num` of the int, a dict in the Map's order); `tests/j93_3.rs` holds it to Node over 50,000 random values."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "reprValue"
+py_name = "repr_value"
+kind = "function"
+why = "Python is the reference: `reprValue` is CPython's `repr()` of the value the tag holds (its doc comment: `None`, `True`, an int's digits, `pyFloatRepr`, `pyReprString`, `[a, b]`, `{'k': v}` in the dict's order). The adapter is `repr()` of the untagged value (`_untagged`, the `dumpJson` row's), which every refusal sentence of `shiftwork.py` interpolated before J93-3 and J93-4 generated it with `f\"{value}\"` / `!r`; `tests/j93_3.rs` holds it to Node over 50,000 random values."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyTruthy"
+py_name = "pysem_truthy"
+kind = "function"
+why = "Python is the reference: pysem.ts's `pyTruthy` is CPython's `bool()` of a decoded JSON value (its doc comment), `undefined` (a key `dict.get` answers None for) false. The adapter is `bool()` of the value the tag holds: None false, an int non-zero, a float non-zero or NaN, a string, list or dict non-empty. (factfile.ts's `pyTruthy`, over plain values, is a different function with its own row.)"
+
+[[adapter]]
+module = "runtime-ts/src/contract.ts"
+name = "schemaError"
+py_name = "schema_error"
+kind = "function"
+why = "Python is the reference: contract.ts's `schemaError` is the port of `bantamkit.contract.schema_error` (its doc comment: `extract_json`, `jsonschema.validate`, `best_match`, the pointed `where: detail` sentence), so the adapter is that function, the schema handed over untagged when it is a `PyValue`. `shiftwork.py` validated (before J93-4) the accounting line and the draft with exactly this call (`--suite shiftwork`, `--suite shiftwork-draft`)."
+
+[[adapter]]
+module = "runtime-ts/src/workplan.ts"
+name = "plan"
+py_name = "workplan_plan"
+kind = "function"
+why = "Generated: workplan.ts is compiled to `_generated/workplan.py` (#314), in a ts2py call of its own (its method `index` clashes with a member name in the G1-G4 call), so the adapter is that generated `plan`, and both runtimes run one TypeScript planner. `shiftwork.py` called it (before J93-4) through `bantamkit.workplan.plan`, the same function."
+
+[[adapter]]
+module = "runtime-ts/src/experiment.ts"
+name = "fullSha"
+py_name = "full_sha"
+kind = "function"
+why = "Python is the reference: experiment.ts is written independently of `bantamkit.experiment` and held to it by `--suite shiftwork` (experimentation, #265); the adapter is `experiment.full_sha`, which `shiftwork.py` called before J93-4 generated its I/O half (`undefined` read as None, not a string)."
+
+[[adapter]]
+module = "runtime-ts/src/experiment.ts"
+name = "scoreValue"
+py_name = "score_value"
+kind = "function"
+why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (above); the adapter is `experiment.score_value` (a float, None for a ref that is not a JSON number), which `shiftwork.py` called before J93-4 generated its I/O half."
+
+[[adapter]]
+module = "runtime-ts/src/experiment.ts"
+name = "rank"
+py_name = "experiment_rank"
+kind = "function"
+why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (above); the adapter is `experiment.rank` over the `{id, score, sha}` entries (a new list in pick order), which `shiftwork.py` called before J93-4 generated its I/O half."
+
+
+# J93-4 (#316 G5: shiftwork, the I/O half of shiftwork). Every import of shiftwork.ts that is
+# not compiled. The reads and writes are `shiftwork.py`'s own calls (Python is the reference: the
+# TypeScript is its port, statement for statement), so the module's answers on disk do not move.
+# J93-4R: the three path spellings J93-4 kept per side (D1-D3) are ruled and compiled; no host
+# seam is left (`repoRoot` and the follow-up brief's test are shiftwork.ts's own).
+[[adapter]]
+module = "runtime-ts/src/assets.ts"
+name = "loadSchema"
+py_name = "load_schema"
+kind = "function"
+why = "Python is the reference: assets.ts mirrors `bantamkit.assets.load_schema` arm for arm (its doc comment), each runtime reading its own pack (`BANTAMKIT_ASSETS` honoured by both); the adapter is that function, a missing schema the reference's `AssetNotFound`."
+
+[[adapter]]
+module = "runtime-ts/src/assets.ts"
+name = "loadToolAsset"
+py_name = "load_tool_asset"
+kind = "function"
+why = "Python is the reference: assets.ts mirrors `bantamkit.assets.load_tool_asset` (its doc comment); the adapter is that function. The two failures the port spells with its own classes are raised as those: bytes that are not UTF-8 as `PyUnicodeDecodeError` (the `pyReadText` row's), text that is not JSON as the `SyntaxError` `JSON.parse` throws, each with CPython's message; `shiftwork.py` caught both as `ValueError` and answered `ACCOUNTING_SHAPE_UNREADABLE`, which `--suite shiftwork`'s trimmed and broken packs pin on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/assets.ts"
+name = "AssetNotFound"
+py_name = "AssetNotFound"
+kind = "class"
+methods = []
+why = "Python is the reference: the port's `AssetNotFound` is `bantamkit.assets.AssetNotFound` (a `BantamError`). The adapter is a subclass of that class and of `_JsError`, built on first use as the `BantamError` row's is, which the `loadSchema` / `loadToolAsset` adapters raise for the reference's own (same message): a compiled `catch` holds it, and a Python caller it escapes to still catches `bantamkit.assets.AssetNotFound`. It is never constructed by compiled code."
+
+[[adapter]]
+module = "node:child_process"
+name = "spawnSync"
+py_name = "spawn_sync"
+kind = "function"
+why = "Python is the reference: `probePasses` is the port of `shiftwork.py`'s `_probe_passes`, and the only call is `spawnSync(probe, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`. The adapter is the reference's `subprocess.run(probe, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL, timeout=timeout / 1000)`, which kills the shell with SIGKILL at the timeout (J93-2 gave Node the same signal), answered as `{status}` or `{status: null, error}` for a shell that could not start or ran past the timeout; any other call is refused. `--suite shiftwork` (relay/*, `settled/relay-probe-ignores-sigterm` under BANTAMKIT_CONFORMANCE_SLOW=1) compares the answers."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyAppendText"
+py_name = "py_append_text"
+kind = "function"
+why = "Python is the reference: `pyAppendText` ports `Path.open('a', encoding='utf-8').write(text)` (its doc comment), the ledger append of `shiftwork.py`; the adapter is that call."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyWriteTextExclusive"
+py_name = "py_write_text_exclusive"
+kind = "function"
+why = "Python is the reference: `pyWriteTextExclusive` ports `Path.open('x', encoding='utf-8').write(text)` (its doc comment), the checkpoint temp of `shiftwork.py`'s clock_out; the adapter is that call, so a short write, ENOSPC or EEXIST is CPython's own OSError."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyWriteBytesExclusive"
+py_name = "py_write_bytes_exclusive"
+kind = "function"
+why = "Python is the reference: `pyWriteBytesExclusive` ports `Path.open('xb').write(text.encode('utf-8'))` (its doc comment), the draft temps of `shiftwork.py`; the adapter is that call."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyReadBytesEqual"
+py_name = "py_read_bytes_equal"
+kind = "function"
+why = "Python is the reference: `pyReadBytesEqual` ports `Path.read_bytes() == text.encode('utf-8')` (its doc comment), the draft's existing-brief test in `shiftwork.py`; the adapter is that expression."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyResolveTarget"
+py_name = "py_resolve_target"
+kind = "function"
+why = "Python is the reference: `pyResolveTarget` ports `shiftwork.py`'s `_real_target` (its doc comment): `Path.resolve()`, or the path as given on `OSError` or `RuntimeError`. The adapter is that function; it is a row of its own because a compiled `catch` cannot hold CPython's `RuntimeError` (a symlink loop), which `pyResolve`'s adapter raises as the reference does (`realpath/symlink-loop-checkpoint` in `--suite shiftwork`)."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyOSErrorAt"
+py_name = "py_os_error_at"
+kind = "function"
+why = "Python is the reference: `pyOSErrorAt` ports `shiftwork.py`'s `_at`, `str(OSError(e.errno, e.strerror, path))` (its doc comment; `PyOSError`'s message is `OSError.__str__`); the adapter is `_at`'s body."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "parseJsonHostDepth"
+py_name = "parse_json_host_depth"
+kind = "function"
+why = "Python is the reference: `parseJsonHostDepth` is `parseJson`, `json.loads`, read to the host's own depth (its doc comment): `shiftwork.py` read the checkpoint and every ledger line with `json.loads` itself, bounded only by CPython, and the J93-2 ruling for a checkpoint past both limits is that each side raises its own class (`ruled/checkpoint-nested-20000-deep`). The adapter is that `json.loads`, answered tagged as the `parseJson` row's, a malformed text `PyJSONDecodeError`; unlike that row it does not stop at 512 (J89-5e), so no answer of either side moves."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "PyJSONDecodeError"
+py_name = "PyJSONDecodeError"
+kind = "error-class"
+why = "Python is the reference: `PyJSONDecodeError` is the port of CPython's `json.JSONDecodeError` (its doc comment); the `parseJson` and `parseJsonHostDepth` adapters raise it with `str()` of the one CPython raised, so a compiled `catch` that tests for it sees exactly the texts `shiftwork.py`'s `except ValueError` caught from `json.loads`."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "checkSchema"
+py_name = "check_schema"
+kind = "function"
+why = "Python is the reference: pyjsonschema.ts is the port of the `jsonschema` engine `bantamkit.contract` uses; the one call is `accountingSchema`'s, the port of `shiftwork.py`'s `jsonschema.validators.validator_for(schema).check_schema(schema)`, which the adapter makes (the tagged schema untagged), a `SchemaError` raised as `PyJsonSchemaUnsupported`. `--suite shiftwork`'s unusable-arm packs answer `ACCOUNTING_SHAPE_UNREADABLE` on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "PyJsonSchemaUnsupported"
+py_name = "PyJsonSchemaUnsupported"
+kind = "error-class"
+why = "Python is the reference: what `checkSchema` throws for a schema it cannot use; the adapter raises it for `jsonschema.SchemaError`, the one class `shiftwork.py` caught there."
+
+[[adapter]]
+module = "runtime-ts/src/experiment.ts"
+name = "spent"
+py_name = "experiment_spent"
+kind = "function"
+why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (the J93-3 rows above); the adapter is `experiment.spent`, which `shiftwork.py`'s candidate gate called, over `exactLine`'s lines read back as `json.loads` gave them (a top-level BigInt its int), its ints answered as BigInts as the port's `bigint`s and an unknown spend null (J93-2F). `--suite shiftwork` (experimentation, the `settled/ledger-candidate-*` specs) compares the sentences."
+
+[[adapter]]
+module = "runtime-ts/src/experiment.ts"
+name = "CANDIDATE_DIMENSIONS"
+py_name = "CANDIDATE_DIMENSIONS"
+kind = "constant"
+why = "Python is the reference: `bantamkit.experiment.CANDIDATE_DIMENSIONS`, `('tokens', 'wallclock_ms')`, the two a candidate budget caps, in the port's order; imported lazily, as a list."

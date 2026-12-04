@@ -72,6 +72,10 @@ The compiled build is a gate too (#316 G4, J90-P7/P8): a change that reaches `_g
 pytest and `--all` green with the mypyc extensions beside the `.py` files as well as on the pure
 build (`docs/porting.md`, *The generated Python compiled with mypyc*; the wheels:
 `docs/install.md`, *Compiled wheels and the pure fallback*).
+`tools/release/compiled-gate.sh --python <py>` runs that gate in one command and checks `build_identity`
+(`mypyc (25 compiled, 1 interpreted)` since G5). A construct ts2py writes that mypyc miscompiles while pure
+Python runs it right is fixed in the emitter, never by hand in `_generated/` (`tools/ts2py/RULES.md`,
+*J93-PF*); only the compiled build shows it.
 
 ## Shift-work orchestration policy
 

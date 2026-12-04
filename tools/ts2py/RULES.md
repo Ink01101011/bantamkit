@@ -769,7 +769,7 @@ unchanged, and every module the call already compiled recompiles byte for byte.
 
 | TypeScript | Python | Why it is the same function |
 |---|---|---|
-| `path.resolve` (node:path) | `path.posix.resolve` ported over `_normalize_string` (path_join's port); win32 only a drive-absolute path | Node builtin, reproduced; `sameDirectory`'s fallback is its one caller |
+| `path.resolve` (node:path) | `path.posix.resolve` ported over `_normalize_string` (path_join's port); on win32 `path.win32.resolve` ported statement for statement (J93-RF, owner ruling 2026-11-29): UNC, rooted, drive-relative (the `=D:` per-drive working directory through `GetEnvironmentVariableW`, else the process's, else the drive root) and `\\?\` / `\\.\` device paths, 0 differences from Node v26.13.0 over a generated corpus run through the `_os` seam on macOS (`test_shiftwork.py::test_win32_resolve_answers_as_node_over_a_generated_corpus`; unmeasured on a Windows host; a device path then meets the `path.join` win32 subset in `repoRoot`, a known 1.0.0 limit in docs/porting.md) | Node builtin, reproduced; `sameDirectory`'s fallback and, since J93-4R, `shiftwork.ts`'s `repoRoot` (D2) are its callers |
 | `pyHome` (pyfs.ts) | `str(Path.home())` | its doc comment |
 | `pyLower` (pysem.ts) | `_js_m_toLowerCase` (J89-7b; `str.lower()` until then) | `normalize_name`'s call, as Node answers it on every CPython (`str.lower()` keeps U+1C89 on 3.11-3.13) |
 | `SKILL_LAYER`, `SkillStore`, `skillRoots`, `triggersEnabled` (skills.ts) | `bantamkit.memory.skills`' own, `SkillStore` with the TypeScript spelling of the seven methods called (`pool`, `candidates`, `lookup`, `count`, `archivedRecall`, `offer`, `resolve`) and `root`; facts and pools as the generated store's shapes | skills.ts is the port (`--suite skill-layer`) |
@@ -1094,6 +1094,26 @@ probe to Node's answer both ways); compiled, each one is what keeps the answer t
   written as `_js_method_<Class>_<name>(self, ...)` after the class, with the method's parameters
   and body, and the method forwards to it (`lower.rs`, `hoist_closure_methods`). ts2py emits no
   `super()`, and refuses source names starting with `_js_`.
+- **J93-PF (#316 G5): a lambda made in a generator expression binds the generator's variables it
+  reads, as defaults.** mypyc 2.4.1 compiles `any(_js_truthy(_js_and(done(u), lambda: reviewed(u)))
+  for u in units)` (an inline `some((u) => done(u) && reviewed(u))`) to raise `UnboundLocalError:
+  local variable "u"`; pure Python is correct. Measured in scratch: every builtin that takes a
+  generator miscompiles it the same way (`any`, `all`, `sum`, `min`, `max`, `next`, `tuple`, `set`,
+  `dict`, `sorted`, `"".join`, a generator nested in a list comprehension, a walrus element); a
+  list, set or dict comprehension, `list(<generator>)`, a generator bound to a name first and a `for`
+  statement compile correctly. ts2py writes a generator expression only for an inline `every` /
+  `some`, and the lambdas that can stand in its element are the `&&` / `||` / `??` thunks, so the
+  thunk is `lambda u=u: reviewed(u)` (`lower.rs`, `open_lambda`; a callback or sort-key lambda would
+  take the default after its `*_`, keyword-only). Equal to JS: every lambda ts2py writes is called
+  before its element is done (`lib.rs`, the `B023` note), so the value bound when it is made is the
+  value the closure reads, and its call is unchanged (a thunk takes no argument). Not taken: a
+  conditional in place of the helper (`(reviewed(u) if _js_truthy(_t := done(u)) else _t)`), which
+  needs a walrus temporary in a generator (it binds in the enclosing function, and a nested `def`
+  would need it `nonlocal`) and covers thunks alone. The list-comprehension thunks are left unbound
+  (`[u for u in units if _js_and(done(u), lambda: reviewed(u))]` compiled correctly), so the change
+  moved one generated line (`_generated/shiftworkcore.py`, `conclusion_refusal`). `tests/j93pf.rs`
+  holds each shape with a log of which right sides ran, to Node's answer pure and, with
+  `TS2PY_MYPYC`, compiled (unbound: `UnboundLocalError`).
 - **`instanceof` is `_js_instanceof(x, C)`.** Compiled, `isinstance(x, C)` of a non-native class C
   tests the exact type (mypyc takes C for a native class and counts no subclass), so an interpreted
   subclass (`_Core(MemoryStore)`, `_Opaque(PyScalar)`, every adapter class under `_JsObject`) was
@@ -1528,3 +1548,117 @@ with Node. It covers 35 static/computed reads (nullish receivers and ordinary co
 the `_` parameter, and extra arguments with side effects. Removing either fix independently
 makes its corresponding test fail. Regenerated modules differ only in these nested-arrow
 signatures and the runtime's nullish-read exception class; the TypeScript sources are unchanged.
+
+## J93-3 rules (#316 G5 a: `shiftworkcore.ts`, the pure half of shiftwork, generated)
+
+J93-3 split `runtime-ts/src/shiftwork.ts` statement for statement: every judgement over a document
+already read (the batch view and its #263/#264/#265 refusals, the run-output, conclusion and submit
+refusals, the hints, `modelRefusal`, `accountingRefusal`, `reservedRefusal`, the agreements, the
+follow-up unit and the follow-ups' graph and role checks, `planBatches`'s answer, the draft up to
+its write, `timestamp`) moved to `shiftworkcore.ts`, which ts2py compiles in the G1-G4 call; the
+I/O half stays in `shiftwork.ts` (Node's answers unchanged: npm test; J93-4 generated it too, below). Three seams are passed in as
+functions, called where the reference read them: the accounting line's shape, the checkpoint
+schema, the budget view. The first compile of the module counted **18 refusals**: 9 imports with no
+adapter (rows below), 3 callbacks that were not inline arrows (`.map(idOf)` twice, `.map(toJs)`:
+written as arrows), `resumes++` as a statement in a `for` body (`resumes += 1`), `.write` read off
+`DraftArgs` (a member name a class in the call declares: read by destructuring), and one `.flatMap`.
+Found by running the compiled module: `Array.prototype.indexOf` (`listed.indexOf(text)`) reached the
+string-only `_js_m_indexOf` and raised at run time; it is now a list rule (G5-3). **3 new rules, 9
+adapter rows.**
+
+| # | Rule | Status | Pinned by (`tools/ts2py-bantamkit/tests/`) |
+|---|---|---|---|
+| G5-1 | `a.flatMap(cb)` (an array) -> `_js_m_flatMap`: `cb(item, index, a)` for each index below the length read at the start that is still present; a result that is an array (a `list`) is spread one level deep, any other appended as it is | new | `g5.rs` probe (spread, `[]`, a non-array, `[[x]]` kept one level, index and array arguments, a callback that pushes and one that pops, `null`/`undefined` results) and 50,000 seeded calls folded into a digest equal to Node's; red when every level is flattened |
+| G5-2 | `new Date(ms).getUTC<Field>()` for `FullYear`, `Month`, `Date`, `Hours`, `Minutes`, `Seconds` -> `_js_date_utc(ms, "<Field>")`: TimeClip (not finite, or past 8.64e15 in magnitude, is an invalid Date whose every getter is NaN), the time truncated toward zero, then floor division into UTC days and `_js_civil`'s proleptic Gregorian date; a boolean, `null` and `undefined` through ToNumber, a string refused at run time. A `Date` held in a binding is not lowered (its getter is the adapter's, which provides none of these) | new | `g5.rs` probe (38 instants: both TimeClip ends and one past each, years 0, -1, 1, 9999, 10000, before 1970 by a millisecond, fractions, NaN, ±Infinity, -0, booleans, null, undefined, 2**60) and 50,000 seeded instants equal to Node's; red when the time is rounded instead of truncated. `shiftwork._timestamp` is the generated `timestamp` over the years 1 to 9999, where `test_timestamp_is_the_generated_one_where_gmtime_agrees` holds it to `time.gmtime` on 200,016 values; the conformance timestamp sweep holds it to Node |
+| G5-3 | `a.indexOf(x, from)` on an array -> `_js_m_indexOf`'s list arm: the first index at or after `from` (ToIntegerOrInfinity; negative from the end, clamped at 0; +Infinity none) whose element is `===` to `x` (NaN never found, `1` is not `true`, `-0` finds `0`), else -1 | extended (strings and Buffers only) | `g5.rs` probe (10 items x 18 `from` values: undefined, ±0..100, NaN, ±Infinity, ±1.7, `'2'`, `''`, null, true) and 50,000 seeded calls; red under SameValueZero |
+
+### Adapters (J93-3, #316 G5 a: `shiftworkcore`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `fromJs`, `toJs`, `reprValue` (`pyjson.ts`) | the lift into the tagged `PyValue` over the value as generated code holds it (`_js_num` of an int, a Map's keys `String(key)`, an object's in `Object.entries` order); the plain value back (`Number()` of an int as `_js_num`, an object in the Map's order); `repr()` of the untagged value | Python is the reference: pyjson.ts ports CPython's json and `repr`; the tag model is the `parseJson` row's (J89-5a) | `g5.rs`: 29 hand-picked values (±0, 2**53 - 1 and 2**53, 2**60, 1e21, NaN, ±Infinity, BigInts past 2**64, lone surrogates, integer-like keys, Maps keyed by `1`, `'1'` and `true`) and 50,000 seeded nested values, `reprValue` / `JSON.stringify(toJs(...))` / `pyTruthy` / the tag each, equal to Node's digest; red when 2**53 is taken for safe, the object is built in sorted order, or `repr` is `str` |
+| `pyTruthy` (`pysem.ts`) | `bool()` of the value the tag holds (`undefined` false) | Python is the reference (pysem.ts ports CPython's truthiness) | as above; red when NaN reads false |
+| `schemaError` (`contract.ts`) | `bantamkit.contract.schema_error(text, schema)`, a tagged schema untagged | Python is the reference: contract.ts ports it | `--suite shiftwork` (accounting lines), `--suite shiftwork-draft` (the draft's self-check) |
+| `plan` (`workplan.ts`) | the generated `_generated/workplan.py`'s `plan` | generated from the same TypeScript, in a ts2py call of its own (its method `index` clashes in the G1-G4 call) | `--suite workplan`, `--suite shiftwork` |
+| `fullSha`, `scoreValue`, `rank` (`experiment.ts`) | `bantamkit.experiment.full_sha` / `score_value` / `rank` | Python is the reference: experiment.ts is held to it by `--suite shiftwork` (#265) | `--suite shiftwork` (experimentation); the member audit's `experiment_rank` dict row (`id`, `score`, `sha`) |
+
+The member audit (`--suite ts2py`, `lib/adaptermembers.mjs`) reads `new Date(ms).getUTC*()` as the
+lowering above, not as reads off the `Date` adapter (as it reads `toISOString`), and the `rank`
+entries' `id` through a new dict-producer row. Runtime names added (2): `_js_m_flatMap`,
+`_js_date_utc`. Every other generated module recompiles byte for byte.
+
+## J93-4 (#316 G5 b: `shiftwork.ts`, the I/O half of shiftwork, generated)
+
+J93-4 compiles `runtime-ts/src/shiftwork.ts` itself in the G1-G4 call, beside J93-3's
+`shiftworkcore.ts`: the read and full-schema validation, the ledger (`briefed`, `ledger`,
+`recordEvent`, `frozen` / `freeze`, `clockOutLines`), the candidate, contention and budget gates,
+the relay probe, `<checkpoint>.lock`, `clockOutLocked`'s log-then-commit, `status` and its archive
+search, `planBatches` and the draft's write. `runtime-py/src/bantamkit/shiftwork.py` is now the
+Python surface over `_generated/shiftwork.py` (signatures, constants, the tag boundary, the module
+attribute `time` that stamps every line, and `_timestamp` / `_briefed` / `_ledger`). No new ts2py
+rule: the first compile counted **34 refusals**, all closed in the TypeScript (Node's answers
+unchanged, `npm test`) or by an adapter row:
+
+- 8 callbacks that were not inline arrows (`.map(text)`, `.map(toJs)`, `.map(str)`, `.map(exactLine)`);
+- 2 renamed imports (`budget as budgetOf`, `refusal as budgetRefusal`, `spent as spentOf`), and then
+  4 local `refusal` bindings that shadowed the job budget's (renamed by destructuring);
+- `Object.defineProperty` in `exactLine` (now `Object.fromEntries`, own data keys as before);
+- `.write` / `.doc` read off `DraftArgs` (destructured);
+- `instanceof SyntaxError` (read as `e instanceof Error && e.name === 'SyntaxError'`) and the
+  adapter classes below.
+
+Found by running the compiled module: `e.message` of an OS error (read through `pyOSErrorText`), a
+Python `AssetNotFound` and CPython's symlink-loop `RuntimeError` that a compiled `catch` cannot hold
+(`AssetNotFound` is built as a `_JsError` subclass of the reference's class; `realTarget` is the
+`pyResolveTarget` row). The lock's wait is on `performance.now()` (the reference's
+`time.monotonic()`, `storage/lock.ts`'s J90-1F reason), staleness on the wall clock as before.
+
+### Adapters (J93-4, #316 G5 b: `shiftwork`)
+
+| Import | Python | Faithful because |
+|---|---|---|
+| `loadSchema`, `loadToolAsset`, `AssetNotFound` (`assets.ts`) | `bantamkit.assets.load_schema` / `load_tool_asset`; a missing asset as a `_JsError` subclass of the reference's `AssetNotFound`; a pack that is not UTF-8 `PyUnicodeDecodeError`, not JSON `SyntaxError` | Python is the reference (assets.ts mirrors it) |
+| `spawnSync` (`node:child_process`) | `subprocess.run(probe, shell=True, cwd, DEVNULL x3, timeout)`, `{status}` or `{status: null, error}` | Python is the reference (`_probe_passes`); SIGKILL at the timeout on both sides since J93-2 |
+| `pyAppendText`, `pyWriteTextExclusive`, `pyWriteBytesExclusive`, `pyReadBytesEqual`, `pyOSErrorAt`, `pyResolveTarget` (`memory/pyfs.ts`) | `Path.open("a")`, `open("x")`, `open("xb")`, `read_bytes() ==`, `_at`, `_real_target` | Python is the reference: each ports the call `shiftwork.py` made |
+| `parseJsonHostDepth`, `PyJSONDecodeError` (`pyjson.ts`) | `json.loads` with no depth of its own (not the `parseJson` row's 512, J89-5e), tagged | the reference read the checkpoint and the ledger with plain `json.loads`; the 20,000-deep ruling (J93-2) keeps each side's raise |
+| `checkSchema`, `PyJsonSchemaUnsupported` (`pyjsonschema.ts`) | `validator_for(s).check_schema(s)`, `SchemaError` as the class | Python is the reference (`_accounting_schema`) |
+| `spent`, `CANDIDATE_DIMENSIONS` (`experiment.ts`) | `bantamkit.experiment.spent` over `exactLine`'s lines, its ints BigInts | experiment.ts is held to it (`--suite shiftwork`) |
+| (J93-4R) `repoRoot`, `followUpBriefIsFile`, the draft's error path (`shiftwork.ts`; `shiftworkhost.ts` and its three NOT-a-port rows deleted) | compiled, no row of their own: `path_resolve`, `path_dirname`, `path_join`, `py_exists`, `py_join`, `py_is_file`, `py_os_error_at` | **RULED (owner, 2026-11-28: resolve paths the way the OS does).** J93-4 kept D1-D3 per side behind `shiftworkhost.ts`; J93-4R generated one implementation over rows already in these tables. D1 Node as Python (`pyJoin`, `..` left to the OS), D2 Python as Node (`path.resolve` before the walk), D3 Python as Node (the path as given); J93-4S, a trailing separator refused on both sides (`pyStatIsFile`, row below). Pinned `ruled-j93-4/*` agreeing with a literal per side (`--suite shiftwork`, `--suite shiftwork-draft`); `docs/porting.md` *The G5 divergences settled before generation* |
+| `pyStatIsFile` (`memory/pyfs.ts`, J93-4S) | `stat.S_ISREG(os.stat(path).st_mode)` over the string as given, pathlib 3.12's ignored errnos (ENOENT, ENOTDIR, EBADF, ELOOP; winerror 21, 123, 1921) answering False, the rest raising | Python is the reference: `Path.is_file()` without the `Path` parse that drops a trailing separator, so `F1.md/` reaches the OS (ENOTDIR) on both sides; Node's body is `pyIsFile`'s `statSync`, which never dropped it |
+
+`fs.openSync` takes a mode (the lock's 0o644, as open(2) is handed it) and `fs.writeSync` a string
+(Node's `writeString`, one write(2) of its UTF-8). The member audit has one new dict producer,
+`spawn_sync`. Every other generated module recompiles byte for byte.
+
+## J93-P rules (#316 G5: the tag boundary's speed)
+
+**A recursive fast pass before the iterative tag conversions.** Each answers exactly what the
+J93-3 iterative function answers; the general function is unchanged and renamed.
+
+| Function | Fast pass, over exact types | Otherwise |
+|---|---|---|
+| `_tagged` (adapters.py: `parseJson`, `parseJsonHostDepth`) | `_tagged_fast`: `str`, `dict`, `list`, `int`, None, `bool`, `float`, each matched by `type(...) is`; a dict a `_JsMap` whose `_entries` is a dict comprehension over `items()` (the dict's order, as `_tagged_close` builds it) | `_tagged_general` over the whole value |
+| `_untagged` (adapters.py: `dumpJson`, `schemaError`, `checkSchema`, `reprValue`) | `_untagged_fast`: a plain dict whose `t` is a `str` naming one of the seven tags; a `dict` tag's `v` a plain `_JsMap` with `_keys` None (iterating it is then `_entries.items()`, each key as stored), a `list` tag's `v` a list, an `int` tag's `v` a `_JsBigInt` | `_untagged_general` over the whole value |
+| `_tag` (`bantamkit/shiftwork.py`, the shim) | `_tag_fast`: as `_tagged_fast`, and a dict only when every key is a `str` | `_tag_general` |
+| `_untag` (the shim) | the adapter's `_untagged_fast` | `_untag_general` |
+
+A fast pass raises `_NotFast` for anything else, and the caller starts over with the general
+function on the WHOLE value; a `RecursionError` (a value nested past the interpreter's stack, the
+general functions being iterative) is caught the same way. The fast passes only read their input,
+so starting over cannot change an answer or an exception. No emitter rule changes and no generated
+module but `_ts2py_adapters.py` moves.
+
+Pinned in `tools/ts2py-bantamkit/tests/j93p.rs`: 20,000 seeded values (keys `''`, `'01'`,
+`'__proto__'`, lone surrogates, astral; `-0.0`, NaN, infinities, `1e21`, `5.0`, `2**53` and past
+it, `2**64`, booleans) equal both ways as typed trees (`_keys`, each BigInt, a float's `repr` and
+sign, each wrapper's keys), the fast pass taken on every one; refused to the general path with its
+answer or exception: a tuple, a set, a dict and a list subclass, 50,000 deep, a call from a stack
+eight frames short of the limit; for `_untagged` a Map with a `true` key, a `_JsMap` subclass, a
+dict tag over pairs, a list tag over a tuple, an int tag over an int, a missing, unknown or
+non-string tag, a non-dict node. `tests/test_shiftwork.py::test_the_tag_boundary_fast_paths_answer_as_the_general_paths`
+holds the shim's pair the same way (5,000 values; a dict with an int or tuple key refused).
+Mutations, each red: `_keys` unchecked; the `_JsMap` type unchecked; bool tagged as int; a value of
+another type tagged; `RecursionError` not caught (either direction); the shim's str-key test
+dropped; the shim's `RecursionError` not caught; the list tag's type test dropped (red because the
+tuple is pinned as refused; the general path turns it into the same list). Equivalent on every input
+and green: the `t` type test (a non-`str` tag matches no tag and is refused anyway).

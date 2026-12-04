@@ -189,6 +189,11 @@ an older server.
 | `accounting` sets `unit`, `role`, `status`, `ts` or `event` (job65, #117) | Same refusal, same place, same three guarantees — the line would forge the runtime's own record |
 | Commit fails after the accounting line (read-only directory, locked target) (job65, #162) | `checkpoint unwritable, last log line uncommitted: …`; an `uncommitted` marker follows the orphan line, the brief is handed back, and the retry is accepted |
 | `plan.cursor` on a done/dropped unit or one whose dependencies have not run (job65, #164) | `clock_in()` refuses `unit <id> is not ready; ready is <…>` exactly as `clock_in(unit_id)` does; never briefed |
+| `handoff_patch` not an object, `follow_ups` not a list (or an item not an object), `agreements` not an object (J93-2, #316 G5) | Clock-out refuses before the lock, nothing written: `handoff_patch must be an object`, `follow_ups must be a list`, `follow_ups[<i>] must be an object`, `agreements must be an object`; `null` is the empty value |
+| A checkpoint path, a relay probe, or a drafted path holding a NUL or a lone surrogate; a drafted brief text holding a lone surrogate (J93-2) | A refusal sentence, never an exception and never a U+FFFD-substituted name: `checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold`, `relay probe of open question <q> holds …, which no shell command can hold`, and `shiftwork_draft`'s `… unwritable: its path holds …` / `… its text holds a lone surrogate, which UTF-8 cannot encode`, each before anything is run or written |
+| A relay probe still running at 30 s (J93-2) | Killed (SIGKILL) on both runtimes; the question stays pending |
+| A clock-out's `handoff_patch` adds a relay question whose probe holds a NUL or a lone surrogate (J93-2F) | Refused before the lock, nothing written, with `clock_in`'s sentence: `relay probe of open question <q> holds a NUL or a lone surrogate, which no shell command can hold` |
+| A ledger line's `tokens` or `duration_ms` is not finite (`Infinity`, `1e400`, `NaN`, `-Infinity`) for a candidate whose `candidate_budget` caps it (J93-2F) | `clock_in` refuses `candidate <id> budget <dim> spent is not a finite number on the ledger; correct the ledger line or drop the candidate`; the spend never reads as 0 |
 
 ## The driver
 
@@ -710,12 +715,14 @@ any inference overcount. Spec:
 `docs/superpowers/specs/2026-11-03-shiftwork-touches-design.md`.
 
 **Where the code lives.** The batcher itself is
-`runtime-py/src/bantamkit/workplan.py` and `runtime-ts/src/workplan.ts` — Layer
-1, hand-written on both sides against `ex-flow`'s semantics rather than taking
-`ex-flow` as a dependency, for the reason in
-[porting.md](porting.md#ex-flow-a-fifth-library-evaluated-and-rejected).
-The checkpoint reader is `shiftwork.plan_batches` / `planBatches`, and the two
-are compared by the `workplan` suite (`node tools/conformance/run.mjs --suite
+`runtime-ts/src/workplan.ts` — Layer 1, written once in TypeScript against `ex-flow`'s
+semantics rather than taking `ex-flow` as a dependency, for the reason in
+[porting.md](porting.md#ex-flow-a-fifth-library-evaluated-and-rejected). Python runs the
+module compiled from it (`_generated/workplan.py`, behind the shim
+`runtime-py/src/bantamkit/workplan.py`; #314). The checkpoint reader is `shiftwork.plan_batches` /
+`planBatches`, generated the same way since #316 G5 (`_generated/shiftwork.py` and
+`_generated/shiftworkcore.py` behind the shim `runtime-py/src/bantamkit/shiftwork.py`); the two runtimes'
+answers are compared by the `workplan` suite (`node tools/conformance/run.mjs --suite
 workplan`).
 
 #### `reviews`: a review needs another role (#263)
@@ -922,7 +929,11 @@ accounting back from `<checkpoint>.log.jsonl`:
 
 - **spent** — `tokens` summed over accounting lines, `units` = number of lines,
   `wallclock_ms` = summed `duration_ms`. A `brief` event is not a cost, and an
-  `uncommitted` event (job65) annuls its unit's line just above it.
+  `uncommitted` event (job65) annuls its unit's line just above it. A figure that is
+  not a non-negative finite number (a hand-edited `Infinity`, `NaN`, `1e400`, a string)
+  counts as 0 here, so the job budget still answers (`spent.tokens 0`, and `affordable`
+  `null` when no line prices a unit). A candidate's `experiment.spent` does the
+  opposite: it calls such a figure unknown and refuses (*In flight*, below).
 - **per_unit** — the job's own lower-median `tokens` line (one of the recorded
   integers, so neither runtime rounds it), `60000` before any is recorded. Priced
   per call, because Claude Code's Agent tool reports one all-inclusive total per
@@ -1074,6 +1085,8 @@ Refused, nothing written:
 
     no agreement reads <repr>
     agreements would number <n>; retire one first (at most 20)
+    agreements.adopt must be a list of strings     (J93-2, #316 G5)
+    agreements.retire must be a list of strings    (J93-2: a list; an item that is not a string reads as above)
 
 Every change that moved something appends one `retro[]` entry:
 `{trigger: <unit id>, patch_applied_to: "job.agreements", adopted, retired}`.
@@ -1193,6 +1206,10 @@ re-validating it is a follow-up job, not units here** (user ruling, job76). Temp
 
       experiment allows <cap> candidates in flight; <ids> hold them
       candidate <id> budget <dim> spent: <n> of <limit>; drop it or raise job.experiment.candidate_budget
+      candidate <id> budget <dim> spent is not a finite number on the ledger; correct the ledger line or drop the candidate
+
+  The last is J93-2F: a hand-edited `Infinity`, `1e400`, `NaN` or `-Infinity` leaves the spend
+  unknown, and an unknown spend under a cap is refused rather than read as 0.
 
 - **Submit.** A candidate clocked out `done` reports `{kind: "commit", ref: <full sha>}`
   (40 or 64 lowercase hex) and `{kind: "score", ref: <number>}` (JSON number grammar):

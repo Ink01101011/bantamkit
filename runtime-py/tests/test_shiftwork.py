@@ -374,10 +374,12 @@ def test_clock_out_commit_failure_keeps_prior_bytes_and_the_orphan_log_line(
     path = write_checkpoint(tmp_path, example)
     before = path.read_bytes()
 
-    def refuse(self, target):
+    # J93-4: the generated write renames through the `pyReplace` adapter, `os.replace` (which
+    # `Path.replace` called before), so the failure is planted there.
+    def refuse(source, target):
         raise OSError("simulated rename failure")
 
-    monkeypatch.setattr(Path, "replace", refuse)
+    monkeypatch.setattr(os, "replace", refuse)
     r = ops.clock_out(str(path), "U3", "done", {}, {"unit": "U3", "outcome": "done"}, ACCOUNTING)
     assert r["result"] == "error"
     assert "uncommitted" in r["reason"]
@@ -1819,57 +1821,52 @@ def depends_on_owners(source):
 
 
 def test_the_module_walks_depends_on_in_exactly_one_place():
-    """The claim in the name, measured where it lives: the SOURCE of `bantamkit.
-    shiftwork`. The answer-level test above cannot fail on a second loop that happens to
-    agree — and "two loops that agree today are the next divergence" is the whole reason
-    job60 merged them — so this one reads the module and counts.
+    """The claim in the name, measured where it lives. The answer-level test above cannot fail
+    on a second loop that happens to agree — and "two loops that agree today are the next
+    divergence" is the whole reason job60 merged them — so this one reads the modules and counts.
 
-    Two counts, because one walk over `depends_on` is only half of it: the graph logic
-    itself is Layer 1's, so the module must also enter the planner exactly once. The
-    import form is pinned too — `from bantamkit.workplan import plan` would put a second
-    door in the wall that `workplan.plan` is counted through.
+    J93-3 (#316 G5): the walk is the generated pure half's (`_generated/shiftworkcore.py`,
+    compiled from `runtime-ts/src/shiftworkcore.ts`, whose exact counts the Node twin of this test
+    pins in the TypeScript). So the hand-written module names `depends_on` in no executed code
+    and never enters the planner (no `workplan` import, no `workplan.plan` call), and in the
+    generated one the field is executed only by `batch_view` (the one read), `follow_up_unit`
+    (the WRITER, #260: the key on a new unit) and `draft_plan` (tickets, #226), and the planner
+    (`workplan_plan`, the adapter onto the generated planner) is entered from `batch_view` and
+    `draft_plan` only. J93-RF: the hand-written module names `depends_on` in one place,
+    `_draft_ticket`, which refuses a tuple or a set there as main's `draft` did and walks nothing.
     """
     source = Path(ops.__file__).read_text(encoding="utf-8")
-    # #260 (job76): `_follow_up_unit` is the one other owner, and it is a WRITER — it puts
-    # the key on a new unit (the parent's id by default) and never reads the graph. Its
-    # count is pinned too, so a second walk hidden there would still move this test.
-    owners = depends_on_owners(source)
-    assert set(owners) == {"_batch_view", "_follow_up_unit", "draft"}
-    # three: whether the ITEM gives one, the item's value, and the new unit's key — the
-    # follow-up's own input, never another unit's edges
-    assert owners["_follow_up_unit"] == 3
-    # #226: `draft` reads TICKETS, before any checkpoint exists, and hands them to the
-    # planner with priorities a checkpoint cannot carry. Four: the node's key and value, the
-    # new unit's key and value. It never walks the edges itself.
-    assert owners["draft"] == 4
-
+    # J93-RF (owner ruling 2026-11-29, "refuse like main"): `_draft_ticket` reads a ticket's
+    # `depends_on` only to refuse a tuple or a set as main's `isinstance` did; it walks nothing.
+    assert depends_on_owners(source) == {"_draft_ticket": 2}
     tree = ast.parse(source)
+    assert [
+        n
+        for n in ast.walk(tree)
+        if (isinstance(n, ast.ImportFrom) and n.module in ("bantamkit.workplan", "bantamkit"))
+        and any(alias.name == "workplan" or n.module == "bantamkit.workplan" for alias in n.names)
+    ] == []
+    assert [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "workplan"] == []
+
+    generated = Path(ops.__file__).parent / "_generated" / "shiftworkcore.py"
+    core = generated.read_text(encoding="utf-8")
+    assert set(depends_on_owners(core)) == {"batch_view", "follow_up_unit", "draft_plan"}
 
     def planner_calls(node):
         return [
             n
             for n in ast.walk(node)
             if isinstance(n, ast.Call)
-            and isinstance(n.func, ast.Attribute)
-            and n.func.attr == "plan"
-            and isinstance(n.func.value, ast.Name)
-            and n.func.value.id == "workplan"
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "workplan_plan"
         ]
 
-    # Two doors, each counted: `_batch_view` over a checkpoint, `draft` over tickets (#226).
-    assert len(planner_calls(tree)) == 2
-    assert {getattr(top, "name", "<module>") for top in tree.body if planner_calls(top)} == {
-        "_batch_view",
-        "draft",
+    core_tree = ast.parse(core)
+    assert len(planner_calls(core_tree)) == 2
+    assert {getattr(top, "name", "<module>") for top in core_tree.body if planner_calls(top)} == {
+        "batch_view",
+        "draft_plan",
     }
-    assert [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "bantamkit.workplan"
-    ] == []
-
-
-# --- MCP flavor: status -----------------------------------------------------
 
 
 def test_status_summarizes_without_mutating(tmp_path, example):
@@ -2851,10 +2848,11 @@ def test_j65_5_failed_commit_leaves_the_unit_briefed_so_the_retry_is_accepted(
     assert ops.clock_in(str(path), "B")["result"] == "brief"
     before = path.read_bytes()
 
-    def refuse(self, target):
+    # J93-4: `os.replace`, the `pyReplace` adapter's call (`Path.replace`'s before).
+    def refuse(source, target):
         raise OSError(13, "Permission denied")
 
-    monkeypatch.setattr(Path, "replace", refuse)
+    monkeypatch.setattr(os, "replace", refuse)
     r = _j65_out(path, "B")
     monkeypatch.undo()
     assert r["result"] == "error", r
@@ -3187,3 +3185,678 @@ def test_324_accounting_path_written_verbatim(tmp_path, example):
     r = _attempt(path, {"tokens": 1, "duration_ms": 1, "path": "patch"})
     assert r["result"] == "ok", r
     assert read_log(path)[-1]["path"] == "patch"
+
+
+def test_timestamp_is_the_generated_one_where_gmtime_agrees():
+    """J93-3 (#316 G5): `_timestamp` is the generated `timestamp` (runtime-ts/src/shiftworkcore.ts,
+    `new Date(ms).getUTC*` through `_js_date_utc`) over the years 1 to 9999, and there it is
+    `time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))`, the reference's call, on every value
+    asked: the range's two ends, each side of every edge (a day, a leap day, a century, 1970),
+    fractions floored, and 200,000 seeded instants. Outside the range the reference's call
+    answers, unchanged (Node's `timestamp` prints `0NaN-...` past 8.64e12 s; no clock gets there).
+    """
+    import random
+    import time as real_time
+
+    from bantamkit._generated import shiftworkcore
+
+    def reference(now):
+        return real_time.strftime("%Y-%m-%dT%H:%M:%SZ", real_time.gmtime(now))
+
+    rng = random.Random(20261127)
+    values = [ops._TIMESTAMP_MIN, ops._TIMESTAMP_END - 1, ops._TIMESTAMP_END - 0.5, 0, -1, -0.5,
+              0.999, 951782399, 951782400, 951868799.75, 946684799, 946684800, 4102444800,
+              -2208988800, -2208988801, 1755930000.999]
+    values += [rng.randint(ops._TIMESTAMP_MIN, ops._TIMESTAMP_END - 1) for _ in range(150_000)]
+    values += [rng.uniform(-3e9, 5e9) for _ in range(50_000)]
+    for value in values:
+        assert ops._timestamp(value) == reference(value) == shiftworkcore.timestamp(value), value
+    # Outside the range the reference's own call, as before.
+    assert ops._timestamp(ops._TIMESTAMP_END) == reference(ops._TIMESTAMP_END)
+    assert ops._timestamp(ops._TIMESTAMP_MIN - 1) == reference(ops._TIMESTAMP_MIN - 1)
+    assert ops._timestamp(8.64e12 + 1) == reference(8.64e12 + 1)
+    assert shiftworkcore.timestamp(8.64e12 + 1) == "0NaN-NaN-NaNTNaN:NaN:NaNZ"
+    with pytest.raises(ValueError):
+        ops._timestamp(float("nan"))
+
+
+def _typed(value):
+    """A tagged or plain tree as a typed list, iteratively (a 50,000-deep tree must not recurse)."""
+    import math
+
+    from bantamkit._generated._ts2py_runtime import _JsBigInt, _JsMap
+
+    out, work = [], [value]
+    while work:
+        item = work.pop()
+        kind = type(item)
+        if kind is dict:
+            out.append(("dict", tuple(item)))
+            work.extend(reversed(list(item.values())))
+        elif kind is list:
+            out.append(("list", len(item)))
+            work.extend(reversed(item))
+        elif isinstance(item, _JsMap):
+            out.append((kind.__name__, repr(item._keys), tuple(map(repr, item._entries))))
+            work.extend(reversed(list(item._entries.values())))
+        elif kind is _JsBigInt:
+            out.append(("big", item.value))
+        elif kind is float:
+            out.append(("float", repr(item), math.copysign(1.0, item)))
+        else:
+            out.append((kind.__name__, repr(item)))
+    return out
+
+
+def _outcome(fn, value):
+    try:
+        return ("ok", _typed(fn(value)))
+    except Exception as e:  # noqa: BLE001 - the exception IS the answer compared
+        return ("raise", type(e).__name__, str(e))
+
+
+def test_the_tag_boundary_fast_paths_answer_as_the_general_paths():
+    """J93-P (#316 G5): `_tag` / `_untag` first try one recursive pass over exact JSON types
+    (`_tag_fast`, the adapter's `_untagged_fast`) and otherwise convert the whole value with the
+    iterative J93-3 code (`_tag_general`, `_untag_general`). 5,000 seeded JSON values give the
+    same typed tree both ways (the fast pass taken on each); the values it refuses — a dict with a
+    key that is not a `str`, a tuple, a set, a dict or list subclass, a value 50,000 deep, a Map
+    with a `true` key, a node that is not a tagged dict, an unknown tag — answer, or raise, as the
+    general path does."""
+    import random
+
+    from bantamkit._generated._ts2py_adapters import _NotFast, _untagged_fast
+    from bantamkit._generated._ts2py_runtime import _JsMap
+
+    keys = ["", "a", "01", "1", "__proto__", "\ud800", "\U0001f600", "true"]
+    scalars = [0, 1, -1, 2**53, 2**64, -0.0, 5.0, 1e21, float("nan"), float("inf")]
+    scalars += [True, False, None]
+
+    def gen(rnd, depth):
+        r = rnd.random()
+        if depth > 4 or r < 0.45:
+            return rnd.choice(scalars) if rnd.random() < 0.6 else rnd.choice(keys) + "x"
+        if r < 0.7:
+            return [gen(rnd, depth + 1) for _ in range(rnd.randrange(5))]
+        return {rnd.choice(keys) + rnd.choice(["", "k"]): gen(rnd, depth + 1) for _ in range(4)}
+
+    rnd = random.Random(93016)
+    for _ in range(5000):
+        value = gen(rnd, 0)
+        ops._tag_fast(value)  # taken: raises _NotFast otherwise
+        tagged = ops._tag_general(value)
+        assert _typed(ops._tag(value)) == _typed(tagged)
+        _untagged_fast(tagged)
+        assert _outcome(ops._untag, tagged) == _outcome(ops._untag_general, tagged)
+
+    class D(dict):
+        pass
+
+    class L(list):
+        pass
+
+    deep: list = []
+    for _ in range(50000):
+        deep = [deep]
+    # J93-RF: the fast pass declines the converted values too; the general path converts them.
+    converted = _j93rf_converted_values()
+    refused = ({1: "int key"}, {"a": {(1, 2): 3}}, (1, 2), {1, 2}, D(a=1), L([1]), deep)
+    for value in (*refused, *converted):
+        with pytest.raises((_NotFast, RecursionError)):
+            ops._tag_fast(value)
+        assert _outcome(ops._tag, value) == _outcome(ops._tag_general, value)
+    truthy = _JsMap()
+    truthy.set(True, {"t": "null"})
+    for value in (
+        {"t": "dict", "v": truthy},
+        {"t": "list", "v": ["not tagged"]},
+        {"t": "set", "v": 1},
+        {"v": 1},
+        ops._tag_general(deep),
+    ):
+        with pytest.raises((_NotFast, RecursionError)):
+            _untagged_fast(value)
+        assert _outcome(ops._untag, value) == _outcome(ops._untag_general, value)
+
+
+# ---------------------------------------- J93-RF: non-JSON Python inputs, as main took them
+
+
+class _J93rfStr(str):
+    pass
+
+
+class _J93rfInt(int):
+    pass
+
+
+class _J93rfFloat(float):
+    pass
+
+
+class _J93rfDict(dict):
+    pass
+
+
+class _J93rfList(list):
+    pass
+
+
+def _j93rf_enums():
+    import enum
+
+    class SE(str, enum.Enum):  # noqa: UP042 - the mixin, not StrEnum, is what callers pass
+        A = "a"
+
+    class IE(enum.IntEnum):
+        ONE = 1
+
+    class FE(float, enum.Enum):
+        H = 0.5
+
+    return SE, IE, FE
+
+
+def _j93rf_converted_values():
+    """Values of a type that is not exactly JSON's that `json.dumps` writes as a JSON value."""
+    from collections import OrderedDict
+
+    SE, IE, FE = _j93rf_enums()
+    return [
+        (1, 2),
+        (),
+        SE.A,
+        IE.ONE,
+        FE.H,
+        _J93rfStr("x"),
+        _J93rfInt(2**64),
+        _J93rfFloat(-0.0),
+        _J93rfDict(a=(1,)),
+        OrderedDict([("b", 1), ("a", 2)]),
+        _J93rfList([SE.A]),
+        {SE.A: 1, "k": [(_J93rfInt(3), _J93rfDict(z=None))]},
+        [True, (False,)],
+    ]
+
+
+def test_a_value_json_dumps_writes_is_tagged_as_the_json_value_it_writes():
+    """J93-RF (owner ruling 2026-11-29 on J93-R F1): main's hand-written Python took any value
+    `json.dumps` writes, so the tag boundary converts one: a tuple is a list, a subclass of `str`,
+    `int`, `float` (an `Enum` on one of them), `dict` or `list` is its base value, `bool` stays
+    `bool`. Each tags exactly as its JSON round trip, type for type; the fast pass declines each
+    (J93-P stays exact-type) and the general path converts it. A value that is not JSON (a set,
+    bytes, a `Path`, an object, a key that is not a `str`) still raises the TypeError."""
+    for value in _j93rf_converted_values():
+        expected = _typed(ops._tag(json.loads(json.dumps(value))))
+        assert _typed(ops._tag(value)) == expected, value
+        assert _typed(ops._tag_general(value)) == expected, value
+    assert _typed(ops._tag(True)) == _typed({"t": "bool", "v": True})
+    for value, name in (
+        ({1}, "set"),
+        (frozenset(), "frozenset"),
+        (b"x", "bytes"),
+        (Path("x"), "PosixPath" if os.name != "nt" else "WindowsPath"),
+        (object(), "object"),
+        ({5: "x"}, "dict"),
+        ({"a": [{(1,): 2}]}, "dict"),
+        ([1, {2}], "set"),
+    ):
+        with pytest.raises(TypeError, match=f"^shiftwork takes JSON values; {name} is not one$"):
+            ops._tag(value)
+
+
+def _j93rf_clock_out(tmp_path, **kw):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path = tmp_path / "cp.json"
+    path.write_text(CODEFIX.read_text(encoding="utf-8"), encoding="utf-8")
+    args = {
+        "handoff_patch": {},
+        "history_entry": {"unit": "CF1", "outcome": "o"},
+        "accounting": None,
+    }
+    args.update(kw)
+    answer = ops.clock_out(
+        str(path),
+        "CF1",
+        "done",
+        args.pop("handoff_patch"),
+        args.pop("history_entry"),
+        args.pop("accounting"),
+        **args,
+    )
+    log = Path(str(path) + ".log.jsonl")
+    lines = (
+        [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        if log.exists()
+        else []
+    )
+    return answer, lines, json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_non_json_python_inputs_give_mains_answers(tmp_path):
+    """J93-RF: J93-R's inputs, each against the answer main's hand-written Python gave
+    (recorded 2026-11-29 by the J93-RF probe, main's `runtime-py/src` at v0.40.0's shape). At
+    eeca0f0b each raised `TypeError: shiftwork takes JSON values; ... is not one`."""
+    SE, IE, _ = _j93rf_enums()
+    ok = {"result": "ok", "unit": "CF1", "status": "done", "cursor": "CF2"}
+
+    answer, lines, _ = _j93rf_clock_out(
+        tmp_path / "t", accounting={"tokens": 1, "duration_ms": 1, "t": (1, 2)}
+    )
+    assert {k: answer[k] for k in ok} == ok
+    assert lines[-1]["t"] == [1, 2]
+
+    answer, lines, _ = _j93rf_clock_out(
+        tmp_path / "m", accounting={"tokens": IE.ONE, "duration_ms": 1, "model": SE.A}
+    )
+    assert {k: answer[k] for k in ok} == ok
+    assert (lines[-1]["model"], lines[-1]["tokens"], type(lines[-1]["tokens"])) == ("a", 1, int)
+
+    answer, _, doc = _j93rf_clock_out(tmp_path / "p", handoff_patch={"do_not": ("a",)})
+    assert {k: answer[k] for k in ok} == ok
+    assert doc["handoff"]["do_not"] == ["a"]
+
+    answer, lines, _ = _j93rf_clock_out(
+        tmp_path / "h", history_entry={"unit": "CF1", "outcome": "o", "notes": ("n",)}
+    )
+    assert answer == {
+        "result": "error",
+        "reason": "refused to write: JSON does not match schema at 'history/0/notes': "
+        "['n'] is not of type 'string'",
+    }
+    assert lines == []
+
+    answer, lines, doc = _j93rf_clock_out(
+        tmp_path / "s",
+        handoff_patch=_J93rfDict(next_action=_J93rfStr("x")),
+        history_entry=_J93rfDict(unit="CF1", outcome=_J93rfStr("o")),
+        accounting=_J93rfDict(tokens=_J93rfInt(2), duration_ms=1),
+        agreements={"adopt": ("a",)},
+        agent_id=SE.A,
+    )
+    assert {k: answer[k] for k in ok} == ok
+    assert (
+        doc["handoff"]["next_action"],
+        doc["history"][-1]["outcome"],
+        doc["job"]["agreements"],
+    ) == ("x", "o", ["a"])
+    assert (lines[-1]["tokens"], lines[-1]["agent_id"]) == (2, "a")
+
+    t = {
+        "id": "A",
+        "title": "t",
+        "role": "implementer",
+        "verify": "v",
+        "data_shape": "d",
+        "brief": "b",
+    }
+    job = {"id": "j", "goal": "g", "done_definition": "d", "constraints": ["c"]}
+    repo = {"branch": "b", "head_sha": "abc1234", "dirty": False}
+    plain = ops.draft(job, [t], repo)
+    assert plain["result"] == "draft"
+    assert ops.draft(dict(job, constraints=("c",)), [t], repo) == plain
+    assert (
+        ops.draft(_J93rfDict(job), [_J93rfDict(t)], _J93rfDict(repo, head_sha=_J93rfStr("abc1234")))
+        == plain
+    )
+
+    for value in ({1}, b"x", object()):
+        with pytest.raises(TypeError, match="^shiftwork takes JSON values; "):
+            _j93rf_clock_out(tmp_path / "x", accounting={"tokens": 1, "duration_ms": 1, "x": value})
+
+
+def test_draft_refuses_a_tuple_or_a_set_where_main_checked_isinstance():
+    """J93-RF (owner ruling 2026-11-29, "refuse like main"): main's `draft` tested `tickets`,
+    each ticket, `repo` and `artifacts` with `isinstance(..., list / dict)` and handed each
+    ticket's `depends_on` to the work planner as given, so there a tuple or a set was refused.
+    Each row is the answer the 0.40.0 source gave for the same call (recorded by the J93-RF
+    probes), refusal order included: an earlier fault still wins; elsewhere a tuple is a list."""
+    t = {
+        "id": "A",
+        "title": "t",
+        "role": "implementer",
+        "verify": "v",
+        "data_shape": "d",
+        "brief": "b",
+    }
+    job = {"id": "j", "goal": "g", "done_definition": "d", "constraints": ["c"]}
+    repo = {"branch": "b", "head_sha": "abc1234", "dirty": False}
+    art = {"path": "docs/spec.md", "role": "spec"}
+    rows = [
+        ((job, (t,), repo), {}, "tickets must be a non-empty list"),
+        ((job, (), repo), {}, "tickets must be a non-empty list"),
+        ((job, {1}, repo), {}, "tickets must be a non-empty list"),
+        ((job, frozenset(), repo), {}, "tickets must be a non-empty list"),
+        ((job, [{1}], repo), {}, "tickets[0] must be an object"),
+        ((job, [t, {1}], repo), {}, "tickets[1] must be an object"),
+        (
+            (job, [dict(t, depends_on=())], repo),
+            {},
+            "nodes[0].depends_on must be a list of strings",
+        ),
+        (
+            (job, [t, dict(t, id="B", depends_on=("A",))], repo),
+            {},
+            "nodes[1].depends_on must be a list of strings",
+        ),
+        (
+            (job, [dict(t, depends_on={"B"})], repo),
+            {},
+            "nodes[0].depends_on must be a list of strings",
+        ),
+        ((job, [t], {1}), {}, "repo must be an object"),
+        ((job, [t], tuple(repo.items())), {}, "repo must be an object"),
+        ((job, [t], repo), {"artifacts": (art,)}, "artifacts must be a list"),
+        ((job, [t], repo), {"artifacts": ()}, "artifacts must be a list"),
+        ((job, [t], repo), {"artifacts": {1}}, "artifacts must be a list"),
+        # the order main refused in: an earlier fault wins over the tuple
+        (([], (t,), repo), {}, "job must be an object"),
+        ((job, (t,), {1}), {}, "tickets must be a non-empty list"),
+        ((job, [t], repo), {"handoff": 5, "artifacts": (art,)}, "handoff must be an object"),
+        ((job, [t], repo), {"artifacts": (art,), "write": 5}, "artifacts must be a list"),
+        (
+            (job, [dict(t, depends_on=()), dict(t, id="B", verify="")], repo),
+            {},
+            "ticket B has no verify; done-ness is a command, not a claim",
+        ),
+    ]
+    for args, kwargs, reason in rows:
+        assert ops.draft(*args, **kwargs) == {"result": "error", "reason": reason}, (args, kwargs)
+    # elsewhere a tuple is a list, as main took it through `json.dumps`
+    drafted = ops.draft(job, [t], repo, artifacts=[art])
+    assert drafted["result"] == "draft"
+    assert ops.draft(dict(job, constraints=("c",)), [t], repo, artifacts=[art]) == drafted
+
+
+# ---------------------------------------- J93-RF: `path.win32.resolve`, every shape Node answers
+
+
+class _J93rfWindowsOs:
+    """The adapter module's `_os` as Windows answers it: `name` "nt", a working directory, and an
+    environment looked up without regard to case (Windows' and `process.env`'s)."""
+
+    name = "nt"
+
+    def __init__(self, cwd, env):
+        self._cwd = cwd
+        self.environ = env
+
+    def getcwd(self):
+        return self._cwd
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+
+def _j93rf_on_windows(monkeypatch, cwd, env):
+    from bantamkit._generated import _ts2py_adapters as adapters
+
+    def getenv(name):
+        return next((v for k, v in env.items() if k.upper() == name.upper()), None)
+
+    monkeypatch.setattr(adapters, "_os", _J93rfWindowsOs(cwd, env))
+    monkeypatch.setattr(adapters, "_win32_getenv", getenv)
+    return adapters
+
+
+def test_win32_resolve_answers_the_shapes_j93r_found_refused(monkeypatch):
+    """J93-RF (owner ruling 2026-11-29 on J93-R F2): at eeca0f0b `path_resolve` on Windows refused
+    each of these with `path.resolve on win32 of a path not drive-absolute is outside the subset`;
+    each is what Node v26.13.0's `path.win32.resolve` printed for the same working directory and
+    `=D:` variable (`process.cwd` and `process.env` replaced)."""
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
+    rows = [
+        (
+            "C:\\x",
+            {},
+            ["\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.shiftwork\\cp.json"],
+            "\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.shiftwork\\cp.json",
+        ),
+        (
+            "\\\\wsl.localhost\\Ubuntu\\home\\u\\repo",
+            {},
+            [".shiftwork\\cp.json"],
+            "\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.shiftwork\\cp.json",
+        ),
+        ("D:\\work", {}, ["\\repo\\cp.json"], "D:\\repo\\cp.json"),
+        ("C:\\x", {"=D:": "D:\\dcwd"}, ["D:rel\\cp.json"], "D:\\dcwd\\rel\\cp.json"),
+        ("C:\\x", {}, ["D:rel\\cp.json"], "D:\\rel\\cp.json"),
+        ("C:\\x", {"=D:": "E:\\other"}, ["D:rel\\cp.json"], "D:\\rel\\cp.json"),
+        ("C:\\x", {}, ["\\\\?\\C:\\a\\..\\b\\"], "\\\\?\\C:\\b"),
+        ("C:\\x", {}, ["\\\\.\\PHYSICALDRIVE0"], "\\\\.\\PHYSICALDRIVE0"),
+        ("C:\\x", {}, ["c:\\Repo\\", "..", "b\\"], "c:\\b"),
+    ]
+    for cwd, env, args, expected in rows:
+        adapters = _j93rf_on_windows(monkeypatch, cwd, env)
+        assert adapters.path_resolve(*args) == expected, (cwd, env, args)
+
+
+def _j93rf_win32_corpus(count, seed):
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
+    import random
+
+    cwds = [
+        "C:\\Users\\u\\repo",
+        "c:\\x",
+        "C:\\",
+        "D:\\",
+        "\\\\wsl.localhost\\Ubuntu\\home\\u\\repo",
+        "\\\\server\\share",
+        "\\\\server\\share\\",
+        "\\\\?\\C:\\long\\dir",
+        "\\\\.\\pipe",
+        "Z:\\deep\\a\\b",
+    ]
+    envs = [
+        {},
+        {"=D:": "D:\\dcwd\\x"},
+        {"=D:": "E:\\other"},
+        {"=d:": "d:\\lower"},
+        {"=D:": "D:/fwd/x"},
+        {"=D:": "\U0001f600\\x"},
+        {"=D:": "\U0001f600:\\x"},
+        {"=D:": ""},
+        {"=C:": "C:\\cdrive\\cwd", "=E:": "e:\\E"},
+        {"=D:": "\\\\srv\\shr\\x"},
+        {"=D:": "Dz\\x"},
+    ]
+    roots = [
+        "",
+        "",
+        "",
+        "\\",
+        "/",
+        "C:",
+        "c:",
+        "D:",
+        "d:",
+        "E:",
+        "Z:",
+        "C:\\",
+        "D:/",
+        "d:\\\\",
+        "\\\\srv\\shr",
+        "\\\\srv\\shr\\",
+        "//srv/shr/",
+        "\\\\srv",
+        "\\\\srv\\",
+        "\\\\?\\",
+        "\\\\.\\",
+        "\\\\?\\C:\\",
+        "\\\\.\\PHYSICALDRIVE0",
+        "\\\\wsl.localhost\\Ubuntu",
+        "///x",
+        "\\\\\\srv\\shr",
+        "\\/srv/shr",
+        "//?/",
+        "//./",
+        "\\\\?\\UNC\\srv\\shr\\",
+        "1:",
+        "\U0001f600:",
+        ":",
+        "\\\\srv\\\\shr",
+    ]
+    segments = [
+        "a",
+        ".",
+        "..",
+        "",
+        "b.c",
+        "\U0001f600",
+        "...",
+        "x y",
+        "A",
+        "rel",
+        ".shiftwork",
+        "cp.json",
+        "\u00e9",
+    ]
+    separators = ["\\", "/", "\\\\", "/\\", "\\/"]
+    rnd = random.Random(seed)
+
+    def one():
+        out = root = rnd.choice(roots)
+        for i, part in enumerate(rnd.choice(segments) for _ in range(rnd.randrange(5))):
+            out += (rnd.choice(separators) if i or (root and root[-1] not in "\\/:") else "") + part
+        return out + (rnd.choice(separators) if rnd.random() < 0.2 else "")
+
+    fixed = [
+        ["\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.shiftwork\\cp.json"],
+        [".shiftwork\\cp.json"],
+        ["\\repo\\cp.json"],
+        ["D:rel\\cp.json"],
+        ["C:\\repo\\"],
+        [""],
+        ["."],
+        [],
+        ["d:"],
+        ["c:..\\..\\a"],
+        ["\\\\?\\C:\\a\\..\\b"],
+        ["\\\\.\\PHYSICALDRIVE0"],
+    ]
+    cases = [{"cwd": c, "env": e, "args": a} for a in fixed for c in cwds for e in envs]
+    for _ in range(count):
+        n = rnd.choice([0, 1, 1, 1, 2, 2, 3])
+        cases.append(
+            {"cwd": rnd.choice(cwds), "env": rnd.choice(envs), "args": [one() for _ in range(n)]}
+        )
+    return cases
+
+
+def test_win32_resolve_answers_as_node_over_a_generated_corpus(tmp_path, monkeypatch):
+    """J93-RF: the adapter's `_win32_resolve` against Node's `path.win32.resolve`, run for real on
+    one seeded corpus: separators of both kinds and doubled, `.` / `..`, UNC roots with and without
+    a share, `\\\\?\\` and `\\\\.\\` device roots, drive-relative paths with and without a matching
+    `=X:` variable (and one whose value starts with an astral character, read in UTF-16 units),
+    trailing separators, drive letters of both cases, zero to three arguments. Node's
+    `process.cwd` and `process.env` (case-insensitive, as on Windows) are replaced per case; the
+    adapter sees the same through its `_os` seam. 0 differences. Skipped where there is no
+    `node`."""
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
+    node = shutil.which("node")
+    if node is None:  # pragma: no cover - environment-dependent
+        pytest.skip("node is not on PATH")
+    cases = _j93rf_win32_corpus(6000, 93016)
+    corpus = tmp_path / "cases.json"
+    corpus.write_text(json.dumps(cases), encoding="utf-8")
+    script = tmp_path / "resolve.cjs"
+    script.write_text(
+        "const path = require('path');\n"
+        "const cases = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));\n"
+        "const out = [];\n"
+        "for (const c of cases) {\n"
+        "  process.cwd = () => c.cwd;\n"
+        "  const env = c.env;\n"
+        "  process.env = new Proxy({}, { get: (_, k) => typeof k !== 'string' ? undefined :\n"
+        "    env[Object.keys(env).find((key) => key.toUpperCase() === k.toUpperCase())] });\n"
+        "  out.push(path.win32.resolve(...c.args));\n"
+        "}\n"
+        "process.stdout.write(JSON.stringify(out));\n",
+        encoding="utf-8",
+    )
+    expected = json.loads(
+        subprocess.run(  # noqa: S603
+            [node, str(script), str(corpus)], capture_output=True, encoding="utf-8", check=True
+        ).stdout
+    )
+    got = []
+    for case in cases:
+        adapters = _j93rf_on_windows(monkeypatch, case["cwd"], case["env"])
+        got.append(adapters.path_resolve(*case["args"]))
+    differences = [(c, e, g) for c, e, g in zip(cases, expected, got, strict=True) if e != g]
+    assert len(cases) > 7000
+    assert differences == []
+
+
+def test_a_unc_checkpoint_walks_to_its_repo_root_as_node_does(monkeypatch):
+    """J93-RF: `_repo_root` (clock_in with an open question, clock_out with follow-ups) on Windows
+    resolves the checkpoint path and walks `dirname` to the nearest `.git`. Each row is the root and
+    the `.git` paths asked, in order, that the same loop over Node's `path.win32` printed."""
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
+    from bantamkit._generated import shiftwork as generated
+
+    gits = {"\\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\.git", "C:\\work\\repo\\.git"}
+    asked = []
+    monkeypatch.setattr(generated, "py_exists", lambda p, *_: asked.append(p) or p in gits)
+    unc = "\\\\wsl.localhost\\Ubuntu"
+    rows = [
+        (
+            "C:\\x",
+            unc + "\\home\\u\\repo\\.shiftwork\\cp.json",
+            unc + "\\home\\u\\repo",
+            [unc + "\\home\\u\\repo\\.shiftwork\\.git", unc + "\\home\\u\\repo\\.git"],
+        ),
+        (
+            unc + "\\home\\u\\repo",
+            ".shiftwork\\cp.json",
+            unc + "\\home\\u\\repo",
+            [unc + "\\home\\u\\repo\\.shiftwork\\.git", unc + "\\home\\u\\repo\\.git"],
+        ),
+        (
+            "C:\\work\\repo\\sub",
+            "\\work\\repo\\.shiftwork\\cp.json",
+            "C:\\work\\repo",
+            ["C:\\work\\repo\\.shiftwork\\.git", "C:\\work\\repo\\.git"],
+        ),
+        (
+            "C:\\x",
+            unc + "\\nogit\\cp.json",
+            unc + "\\nogit",
+            [unc + "\\nogit\\.git", unc + "\\.git"],
+        ),
+    ]
+    for cwd, path, root, walked in rows:
+        _j93rf_on_windows(monkeypatch, cwd, {})
+        asked.clear()
+        assert (generated._repo_root(path), asked) == (root, walked)
+
+
+def test_a_windows_device_checkpoint_path_is_refused_by_the_join_subset(monkeypatch):
+    """J93-RF (owner ruling 2026-11-29): a known 1.0.0 limit, not implemented. `path_resolve`
+    answers a `\\\\?\\` or `\\\\.\\` device path as Node does, but `_repo_root` then joins
+    `.git` onto it, and the `path.join` win32 port's subset refuses a colon past a drive and a
+    device root (docs/porting.md, the known limit under *Shiftwork's arguments*). Node answers
+    both."""
+    # platform-checked: these backslashes are Windows path TEXT handed to the win32 port through
+    # the faked `_os` seam, never a file opened on this host, so every platform runs it alike.
+    from bantamkit._generated import shiftwork as generated
+
+    monkeypatch.setattr(generated, "py_exists", lambda p, *_: False)
+    _j93rf_on_windows(monkeypatch, "C:\\x", {})
+    for path, refusal in (
+        (
+            "\\\\?\\C:\\repo\\cp.json",
+            "ts2py: path.join on win32 of a path with a colon past a drive is outside the subset",
+        ),
+        (
+            "\\\\.\\pipe\\cp.json",
+            "ts2py: path.join on win32 of a device root is outside the subset",
+        ),
+    ):
+        with pytest.raises(TypeError) as raised:
+            generated._repo_root(path)
+        assert str(raised.value) == refusal, path

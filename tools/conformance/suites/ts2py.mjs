@@ -121,7 +121,8 @@ const CODEC_SOURCES = ['runtime-ts/src/memory/pyyaml.ts', 'runtime-ts/src/memory
  * (J89-5): the native layer; (J89-5a) the queries sidecar; (J89-5b) the layers; (J89-5c) the dream; G3 U4 (J89-6) the component;
  * G4 (J90-2) the lock and the hot index (which the store imports and which imports the store back:
  * an import cycle, written at the end of each module); G4 (J90-3) the cold index, retention, the
- * tiers and the storage package file (`storage/index.ts`, its re-exports). One ts2py call into the same package,
+ * tiers and the storage package file (`storage/index.ts`, its re-exports); G5 (J93-3) the pure half of
+ * shiftwork (`shiftworkcore.ts`) and (J93-4) its I/O half (`shiftwork.ts`). One ts2py call into the same package,
  * because the token ledger imports pricing and the event log and the usage ledger import the log
  * segment, and an import between compiled modules resolves only inside one call.
  */
@@ -145,6 +146,9 @@ const G1_SOURCES = [
   'runtime-ts/src/storage/retention.ts',
   'runtime-ts/src/storage/tiers.ts',
   'runtime-ts/src/storage/index.ts',
+  // #316 G5 (J93-3): the pure half of shiftwork; (J93-4) the I/O half.
+  'runtime-ts/src/shiftworkcore.ts',
+  'runtime-ts/src/shiftwork.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

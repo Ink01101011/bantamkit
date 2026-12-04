@@ -22,7 +22,7 @@ transferred fine. The layer split makes that seam physical
 | **2 — Contract** | everything the model reads or writes: instruction/feedback/evidence wording (data) + outbound parsing (code) | `contract.py` + `assets/contracts/`; rubrics, skills, tool schemas in `assets/` |
 | **3 — Transport** | wire protocol, retries, timeouts, (future) server capability detection | `client.py` |
 | **4 — Policy/Profile** | tunables as named data: turn budgets, retry caps, evidence budgets | `profile.py` + `assets/profiles/` |
-| **5 — Composition** | user-owned recipes: `Agent.use(...)`, eval configs (`lean`/`full` are named compositions), the MCP server | `mcpserver.py`, `eventlog.py` (the MCP event log — a deployment diagnostic, off unless an operator asks for it: [eventlog.md](eventlog.md)), `mcpreport.py` (the read-only analyst over that log and the host's: [mcpreport.md](mcpreport.md)), `shiftwork.py` (the shift-work adapter surface — its logic imports no `mcp`, only `mcpserver.py` does), `examples/`, eval config wiring |
+| **5 — Composition** | user-owned recipes: `Agent.use(...)`, eval configs (`lean`/`full` are named compositions), the MCP server | `mcpserver.py`, `eventlog.py` (the MCP event log — a deployment diagnostic, off unless an operator asks for it: [eventlog.md](eventlog.md)), `mcpreport.py` (the read-only analyst over that log and the host's: [mcpreport.md](mcpreport.md)), `shiftwork.py` (the shift-work surface: a shim over `_generated/shiftwork.py` and `_generated/shiftworkcore.py`; none of it imports `mcp`, only `mcpserver.py` does), `examples/`, eval config wiring |
 
 **Measurement** is not a product layer — it is the boundary keeper:
 `evalrun.py` produces the evidence, the claims-transfer table in the eval
@@ -49,6 +49,7 @@ for these modules, and `tools/ts2py` (a Rust compiler built on oxc; its subset i
 | `lock.py`, `hotindex.py`, `coldindex.py`, `retention.py`, `tiers.py` | `storage/*.ts`, same names | 1 — Core (the storage layer, #204) | `bantamkit/storage/<name>.py` |
 | `index.py` | `storage/index.ts` (the re-export table) | 1 — Core | none: `bantamkit/storage/__init__.py` stays the hand-written package file over the shims |
 | `eventlog.py` | `eventlog.ts` | 5 — Composition | `bantamkit/eventlog.py` |
+| `shiftworkcore.py`, `shiftwork.py` | `shiftworkcore.ts` (the judgements over a checkpoint already read), `shiftwork.ts` (the read, the ledger, the lock, the relay probe, `clock_in`, `clock_out`, `status`, `plan_batches`, the draft's write; #316 G5) | 5 — Composition | `bantamkit/shiftwork.py`: signatures, constants, the tag boundary between native values and the generated code's tagged ones, and the `time` attribute that stamps every ledger line |
 | `_ts2py_runtime.py`, `_ts2py_adapters.py` | `tools/ts2py/python/ts2py/runtime.py`, `tools/ts2py-bantamkit/adapters.py` | support, no layer | — |
 
 A generated module stays in the layer its TypeScript source is in; generation moves no
@@ -65,7 +66,7 @@ boundary. Two seams keep it there:
   error. JS semantics the subset needs (`===`, UTF-16 strings, `sort`) are in
   `_ts2py_runtime.py`.
 
-**The compiled build.** The same 22 modules and `_ts2py_runtime.py` are also compiled with mypyc
+**The compiled build.** The same 24 modules and `_ts2py_runtime.py` are also compiled with mypyc
 into the platform wheels on PyPI (`BANTAMKIT_MYPYC=1` in `runtime-py/hatch_build.py`,
 `tools/release/build-wheels.sh`); `_ts2py_adapters.py` stays interpreted. Compiling moves no
 layer and changes no answer: the conformance suites run against both builds
