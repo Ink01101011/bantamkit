@@ -2804,20 +2804,12 @@ def hook_compact_child(store_root, budget, reserve, *_):
     return {"status": status, "out": out}
 
 
-def _hook_dream_timeout_ms():
-    try:
-        value = float(_os.environ.get("BANTAMKIT_DREAM_TIMEOUT_MS", "") or 0)
-    except ValueError:
-        return 8000.0
-    return value if value else 8000.0
-
-
 def hook_dream_child(cwd, *_):
     import signal as _signal
     import subprocess as _subprocess
     import sys as _sys
 
-    from bantamkit.hookadapter import _DREAM_CHILD
+    from bantamkit.hookadapter import _DREAM_CHILD, _dream_timeout_ms
 
     status = None
     sig = None
@@ -2831,7 +2823,7 @@ def hook_dream_child(cwd, *_):
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=_hook_dream_timeout_ms() / 1000.0,
+            timeout=_dream_timeout_ms() / 1000.0,
             check=False,
         )
         status = done.returncode
