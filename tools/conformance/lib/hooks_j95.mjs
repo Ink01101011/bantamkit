@@ -198,13 +198,46 @@ const SPECS = [
     stdin: () => Buffer.from(`{"x":"${'ก'.repeat(70000)}`, 'utf8'),
     nodeAltered: true,
   },
+  // J95-6 (#316 G7): `realDir` generated (`hooknative.ts`). Owner ruling 2026-12-04, Q1, the
+  // realDir half: both runtimes compare directories as the DISK spells them, so HOME given in
+  // another case, or NFC where the disk holds NFD, names the same store as the project at that
+  // home. Was UNRULED (never pinned before J95-6): the hand-written Python kept the spelling given,
+  // so at a cwd = HOME it read the profile store and the project store as two: with the payload's
+  // cwd spelled as given it did not export the profile into the host's native memory (Node did);
+  // with the payload's cwd spelled as the disk spells it, SessionStart exported and Stop previewed
+  // a dream merging the store into itself (Node did neither). `homeAs` makes HOME the given
+  // spelling of a directory the disk spells `disk`; the process cwd is that home.
+  ...[
+    ['home-in-another-case', { disk: 'HomeDir', given: 'homedir' }],
+    ['home-nfc-given-nfd-on-disk', { disk: 'cafe\u0301home', given: 'caf\u00e9home' }],
+  ].flatMap(([n, homeAs]) => [['', 'given'], ['cwd-on-disk/', 'disk']].flatMap(([sub, cwdAs]) => ['SessionStart', 'Stop'].map((event) => ({
+    name: `realdir/${n}/${sub}${event}`,
+    agree: true,
+    caseInsensitive: n === 'home-in-another-case',
+    homeAs,
+    cwd: (r, h) => h,
+    home: (h) => {
+      mkdirSync(join(h, '.bantamkit', 'memory', 'facts'), { recursive: true });
+      writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
+      writeFileSync(join(h, '.bantamkit', 'memory', 'facts', 'a-fact.md'), '---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n');
+      mkdirSync(join(h, 'native'), { recursive: true });
+      writeFileSync(join(h, 'native', 'MEMORY.md'), '# idx\n');
+      mkdirSync(join(h, '.claude'), { recursive: true });
+      writeFileSync(join(h, '.claude', 'settings.json'), JSON.stringify({ autoMemoryDirectory: join(dirname(h), homeAs.given, 'native') }));
+    },
+    // The payload's cwd is HOME as given, or (`cwd-on-disk/`) as the disk spells it.
+    stdin: (r, h, given) => J({ hook_event_name: event, session_id: 's1', transcript_path: '', cwd: cwdAs === 'given' ? given : h, ...(event === 'SessionStart' ? { source: 'startup' } : {}) }),
+    // The seeded update-check stamp moves with the clock; `updateProbe` is ruled different
+    // (docs/porting.md: Python `node-only`, Node `fresh`) and masked here.
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+  })))),
 ];
 
 // ================================================================================== the runs
 
-function runSide(ctx, side, spec, bedRoot, home) {
-  const input = spec.stdin ? spec.stdin(bedRoot) : Buffer.alloc(0);
-  const cwd = spec.cwd ? spec.cwd(bedRoot) : bedRoot;
+function runSide(ctx, side, spec, bedRoot, home, homeDir) {
+  const input = spec.stdin ? spec.stdin(bedRoot, homeDir, home) : Buffer.alloc(0);
+  const cwd = spec.cwd ? spec.cwd(bedRoot, homeDir) : bedRoot;
   const extra = spec.env || {};
   if (side === 'py') {
     const env = { HOME: home, USERPROFILE: home, ...extra };
@@ -232,8 +265,9 @@ function tree(dir, base = dir, out = {}) {
   return out;
 }
 
-function observe(ctx, side, spec, bedRoot, home) {
-  const r = runSide(ctx, side, spec, bedRoot, home);
+function observe(ctx, side, spec, bedRoot, given, home = given) {
+  // `given` is HOME as the process receives it; `home` the directory as the disk spells it.
+  const r = runSide(ctx, side, spec, bedRoot, given, home);
   const logf = join(home, '.bantamkit', 'hooks', 'hook-log.jsonl');
   const log = existsSync(logf)
     ? readFileSync(logf, 'utf8').split('\n').filter((l) => l.trim()).map((l) => {
@@ -248,7 +282,7 @@ function observe(ctx, side, spec, bedRoot, home) {
         if (o.event === 'parse-error') {
           // The input carries the bed path, so its size and digest move with the scratch dir: kept
           // as how far each is from the bytes actually sent.
-          const sent = spec.stdin(bedRoot);
+          const sent = spec.stdin(bedRoot, home, given);
           o.bytesOver = o.bytes - sent.length;
           o.sha256IsOfTheInput = o.sha256 === createHash('sha256').update(sent).digest('hex');
           delete o.bytes;
@@ -265,11 +299,15 @@ function observe(ctx, side, spec, bedRoot, home) {
   }
   // The PostToolUse usage event (`~/.claude/tool-metrics/events.jsonl`; TOOL_METRICS_DIR is scrubbed).
   for (const [k, v] of Object.entries(tree(join(home, '.claude')))) files[`~claude/${k}`] = v.replace(/"ts":"[^"]*"/g, '"ts":"<TS>"');
+  // J95-6: what the run left in the host's native memory directory, when the spec seeds one.
+  if (spec.homeAs) for (const [k, v] of Object.entries(tree(join(home, 'native')))) files[`~native/${k}`] = v;
   let text = JSON.stringify({ exit: r.exit, stdout: r.stdout, log, files });
   if (spec.mask) text = spec.mask(text);
   // The usage event's `project` is the cwd with `/`, `\\` and `:` turned into `-`: mask that spelling too.
   const slug = bedRoot.replace(/[\\/:]/g, '-');
-  return JSON.parse(text.replaceAll(home, '<HOME>').replaceAll(bedRoot, '<BED>').replaceAll(slug, '<BED-SLUG>'));
+  // J95-6: both spellings of a `homeAs` home are masked (the given one first: it may be the longer).
+  for (const h of [given, given.normalize('NFC'), given.normalize('NFD'), home]) text = text.replaceAll(JSON.stringify(h).slice(1, -1), '<HOME>').replaceAll(h, '<HOME>');
+  return JSON.parse(text.replaceAll(bedRoot, '<BED>').replaceAll(slug, '<BED-SLUG>'));
 }
 
 function caseInsensitiveDisk(dir) {
@@ -312,8 +350,12 @@ export async function j95Suite(ctx) {
       const home = join(root, `home-${side}`);
       rmSync(home, { recursive: true, force: true });
       mkdirSync(home, { recursive: true });
-      if (spec.home) spec.home(home, bedRoot);
-      obs[side] = observe(ctx, side, spec, bedRoot, home);
+      // J95-6 `homeAs`: HOME is `given`, the disk holds `disk` (a case or normalisation variant).
+      const homeDir = spec.homeAs ? join(home, spec.homeAs.disk) : home;
+      const given = spec.homeAs ? join(home, spec.homeAs.given) : home;
+      mkdirSync(homeDir, { recursive: true });
+      if (spec.home) spec.home(homeDir, bedRoot);
+      obs[side] = observe(ctx, side, spec, bedRoot, given, homeDir);
     }
     rmSync(root, { recursive: true, force: true });
     rmSync(`${root}.pristine`, { recursive: true, force: true });

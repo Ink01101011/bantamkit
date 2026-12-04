@@ -1040,7 +1040,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts` and `touch/recallfile.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts` and `hooknative.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1065,7 +1065,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/touch/log.ts runtime-ts/src/touch/context.ts \
   runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts \
   runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts \
-  runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts \
+  runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts runtime-ts/src/hooknative.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -4549,6 +4549,44 @@ still match (`shaped` checks only that `strong` and `weak` are objects) with `"s
 `memory_recall({file: "a.ts"})` raise (TypeError, AttributeError) where Node answered `No memory
 is linked to a.ts.`; through the generated `file_links` Python now answers as Node (an UNRULED
 Python move; the owner decides whether it stands).
+
+### G7: the native resolver split (#316 G7, J95-6)
+
+`hooknative.ts` is split out of `hookadapter.ts` and generated (`tools/ts2py/RULES.md`, *J95-6*):
+`realDir`, the native resolver (`resolveNativeMemory`, `nativeMemoryDir`, `readableFile`) and A's
+export into the host's native memory. `storage/tiers.ts` imports `nativeMemoryDir` from it, so the
+capability tiers no longer import the hook dispatcher and no G7 module is in an import cycle (the
+14-module component `hookadapter` / `storage/tiers` / the skill modules is gone). The adapter row
+`nativeMemoryDir` is gone; `message` (`hookmessage.ts`, not compiled) is a row, so the ruled
+`nativeError` sentence stays per side. `bantamkit/hooknative.py` is the shim; every moved name stays
+importable from `bantamkit.hookadapter`. The mirror stays in `hookadapter` (J95-7).
+
+- Q1, the `realDir` half (owner ruling of 2026-12-04; J95-4 landed `findRepo` / `relPath`):
+  `realDir` answers the directory as the disk spells it (realpath(3)). Python moved (0.40.0's
+  `_real_dir` was `os.path.realpath`, the spelling given); Node did not. At a cwd = HOME spelled in
+  another case, or NFC where the disk holds NFD, the hook now reads the profile store and the
+  project store as one, as Node does (migration row 69). An absolute directory is not
+  NFC-normalised: Node's profile root comes from HOME as given, so normalising would split the
+  store from itself on Node.
+
+The J95-6 three-way sweep (0.40.0's hand-written Python at 015f1862, the generated Python through
+the shim, Node; seeds 101, 202, 303, 404; 1,200 calls of each of `realDir`, `readableFile`,
+`resolveNativeMemory`, `nativeMemoryDir`, `collapseWhitespace`, the fact text, the index line and
+`exportToNative` over a bed of case and NFD variants, links, a dangling link, an unreadable
+`MEMORY.md`, `settings.json` variants and the override) found the shim apart from the hand-written
+Python only in Q1 (263 `realDir` calls, each a case or normalisation variant of an existing
+directory). Where the generated code alone would have moved a Python answer to Node's without a
+ruling, the shim keeps the hand-written one, pinned UNRULED (`lib/g7_j95b.mjs`, the `(J95-6)` specs
+in `storage-tiers`; owner questions): S1 `realDir` of a path that does not resolve (a dangling link
+answers its target in Python, the link in Node; 180 calls with S2); S2 a NUL or an unencodable lone
+surrogate (Python ValueError / UnicodeEncodeError, Node the path); S3 the override or
+`autoMemoryDirectory` edged with U+0085 / U+001C-U+001F (Python strips) or U+FEFF (Node trims); S4
+a `settings.json` holding `NaN` / `Infinity` (Python reads it, `JSON.parse` refuses it; S3 and S4
+are 534 `resolveNativeMemory` and 409 `nativeMemoryDir` calls, and reach `bantamkit_status`'s host
+tier); S5 the fact text of a description holding a lone surrogate (written raw in Python, escaped by
+`JSON.stringify`; 383 direct calls, unreachable through the export). `exportToNative` answered as
+before on every call; it differs from Node only in the ruled `nativeError` sentence and the ruled
+YAML flow scalars.
 
 ## Concurrency
 

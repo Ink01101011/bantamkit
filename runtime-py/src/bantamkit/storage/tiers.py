@@ -4,7 +4,7 @@
 compiled from `runtime-ts/src/storage/tiers.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
 modules*); the TypeScript carries the contract: THREE TIERS (core always on; hook when a host
 settings file carries one of bantamkit's own hooks, `hostinstall.has_bantamkit_hooks`; host data
-when the native resolver answers a directory, `hookadapter.native_memory_dir`), each probe silent,
+when the native resolver answers a directory, `hooknative.native_memory_dir`), each probe silent,
 and the status lines:
 
     storage: core on; hooks on|off; host data on|off
@@ -25,7 +25,13 @@ import os
 from pathlib import Path
 from typing import Any
 
+from bantamkit import hooknative as _hooknative
 from bantamkit._generated import tiers as _g
+
+# J95-6: the host-data tier asks the resolver the hooknative shim keeps hand-written (the
+# generated one answers Node's on UNRULED inputs: g7_j95b, storage-tiers). A `[[rebound]]` row
+# makes the generated module read this name at call time, compiled too.
+_g.native_memory_dir = _hooknative.native_memory_dir
 
 
 def _cwd_text(p: Path | str | None) -> str | None:

@@ -79,6 +79,24 @@ import yaml
 from . import replynative
 from . import stdlib312 as _stdlib312
 from .client import BantamError
+from .hooknative import (  # noqa: F401 - every moved name stays importable from here
+    NATIVE_EXPORT_MAX,
+    NATIVE_INDEX,
+    NATIVE_INDEX_BYTES_MAX,
+    NATIVE_NAME_RE,
+    NATIVE_OVERRIDE_ENV,
+    NATIVE_SECTION,
+    NativeExport,
+    NativeMemory,
+    _collapse_whitespace,
+    _export_to_native,
+    _native_fact_text,
+    _native_index_line,
+    _readable_file,
+    _real_dir,
+    _resolve_native_memory,
+    native_memory_dir,
+)
 from .memory import retrieval
 from .memory.component import Memory
 from .memory.layers import discover_project_store, resolve_project_store
@@ -105,21 +123,6 @@ from .touch.summary import (
 # The process clock, for the `ms` on every log line. `time.time()` and not `monotonic`,
 # because the Node module reads `Date.now()` here and the two logs are read side by side.
 _T0 = time.time()
-
-
-def _real_dir(p: str | Path) -> str:
-    """The directory `p` names, as the KERNEL names it.
-
-    `os.path.realpath` is what `fs.realpathSync.native` was ported to agree with, byte for
-    byte: it pops `..` in the kernel's order rather than lexically, which is what keeps the
-    macOS `/var` vs `/private/var` resolution every comparison in this file was written for.
-    A path that cannot be resolved at all falls back to `abspath`, which can only
-    under-report a match, never invent one.
-    """
-    try:
-        return os.path.realpath(p)
-    except OSError:
-        return os.path.abspath(p)
 
 
 def _home_dir() -> str:
@@ -550,310 +553,9 @@ def _write_json_safe(file: str, value: Any) -> None:
 #
 # `native_store_root()` in `bantamkit/memory/divergence.py` is a DIFFERENT function, off the
 # MCP path, and RULING Q1.6 leaves it exactly where it is.
-
-#: The file whose presence makes a candidate directory an ANSWER rather than a guess.
-NATIVE_INDEX = "MEMORY.md"
-#: The host's top-precedence branch, and the one on the MCP passthrough allowlist.
-NATIVE_OVERRIDE_ENV = "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE"
-#: The one heading in the host's index that A writes under.
-#:
-#: A owns this line and nothing else in the file. It does NOT sort its entries into the host's
-#: own sections, because the host's taxonomy is the host's to change and a writer that guesses
-#: at it has to keep guessing right forever. One heading, appended once, at the end.
-NATIVE_SECTION = "## bantamkit"
-#: Names exported per hook run. The bound that binds in practice; see `_export_to_native`.
-NATIVE_EXPORT_MAX = 10
-#: Bytes A may append to `MEMORY.md` per hook run.
-#:
-#: This is the budget that means anything, because these are the only bytes the export puts in
-#: front of the model: the host injects its index, and reads a fact file only when something
-#: asks for it. 2000 B is two thirds of `SESSION_INJECT_MAX`, paid at most once per session
-#: and -- unlike an injection -- never paid again for a name already there.
-NATIVE_INDEX_BYTES_MAX = 2000
-#: A fact name A is willing to join into a path.
-#:
-#: `MemoryStore.save` enforces `^[a-z0-9][a-z0-9-]*$`, but `_facts()` does NOT revalidate on
-#: READ -- measured 2026-09-20: a hand-written `facts/*.md` whose frontmatter says
-#: `name: ../escape` parses and is handed out with that name. So this guard is reachable from
-#: disk, and `test_nativeexport.py` drives it with exactly that file.
-#:
-#: `\Z` AND NOT `$` IS A PARITY FLAG, NOT A TASTE ONE. JavaScript's `$` outside `m` anchors at
-#: the very end of the string; Python's also matches just BEFORE a final newline, so a name
-#: ending in a newline would pass this guard on one runtime and fail it on the other -- and
-#: that is exactly the kind of thing a hand-written frontmatter can carry.
-NATIVE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
-
-#: `String.prototype.trim`'s character set, spelled out.
-#:
-#: A PARITY TRAP, MEASURED RATHER THAN ASSUMED: `str.strip()` and `trim()` are NOT the same
-#: function. `trim()` strips ECMAScript WhiteSpace + LineTerminator, which includes U+FEFF;
-#: `str.strip()` strips whatever `str.isspace()` accepts, which includes U+001C..U+001F and
-#: U+0085 and does NOT include U+FEFF. Measured 2026-09-20 over 23 probe strings: plain
-#: `.strip()` disagreed with `trim()` on 4 of them, this set on 0. A description carrying a
-#: BOM would otherwise be exported differently by the two runtimes.
-_JS_TRIM = (
-    "\t\n\x0b\f\r            "
-    "      　﻿"
-)
-
-
-@dataclass
-class NativeMemory:
-    """The host's own auto-memory directory, and which branch named it."""
-
-    #: The directory, or `None` when no branch answered.
-    dir: str | None
-    branch: str
-    #: The branches tried and REJECTED, in order -- the one line RULING Q1.3 asks for.
-    tried: list[str] = field(default_factory=list)
-
-
-@dataclass
-class NativeExport:
-    """What one export run did, in numbers the operator can rerun the arm against."""
-
-    #: Names for which SOMETHING was written this run.
-    exported: int = 0
-    files: int = 0
-    index_lines: int = 0
-    bytes: int = 0
-    index_bytes: int = 0
-    skipped: list[str] = field(default_factory=list)
-    #: Fact files that could not be read as a fact, left out of the export (#119).
-    unparsed: list[dict[str, str]] = field(default_factory=list)
-    #: Whether the host's index was there to append to. A never creates it.
-    index: str = "absent"
-    error: str | None = None
-
-
-def _readable_file(p: str) -> bool:
-    """`p` is a regular file this process can read. Not "exists": a directory is not an index."""
-    try:
-        return os.path.isfile(p) and os.access(p, os.R_OK)
-    except OSError:
-        return False
-
-
-def _resolve_native_memory(run: HookRun, payload: dict[str, Any]) -> NativeMemory:
-    """RULING Q1.2 -- the four branches, first one that ANSWERS wins.
-
-      1. `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE`, non-empty -> that value IS the directory, with
-         no verification: it is the host's own top-precedence branch, so there is nothing
-         above it that could overrule what A sees.
-      2. `autoMemoryDirectory` from `<home>/.claude/settings.json` ONLY. A CANDIDATE, never an
-         answer: three higher-precedence sources exist in the host (`policySettings`,
-         `flagSettings`, and the env var) that A cannot read, so the candidate is accepted
-         only when it holds a readable `MEMORY.md`.
-      3. `dirname(transcript_path)/memory`, with the same `MEMORY.md` test. This is reading
-         back the slug the HOST computed, which is the whole distinction the rule against
-         recomputing it is about.
-      4. UNKNOWN. No fallback slug, no mkdir.
-
-    Branch 3 is why A is a rider on B and not a feature of its own (RULING Q1.4): only a hook
-    receives `transcript_path`. Any failure reading or parsing `settings.json` means "this
-    branch has no answer" -- never an error, never a raise.
-    """
-    tried: list[str] = []
-
-    override = str(os.environ.get(NATIVE_OVERRIDE_ENV) or "").strip()
-    if override:
-        return NativeMemory(dir=override, branch="env", tried=tried)
-    tried.append("env")
-
-    try:
-        with open(os.path.join(run.home, ".claude", "settings.json"), encoding="utf-8") as fh:
-            settings = json.load(fh)
-        configured = settings.get("autoMemoryDirectory") if isinstance(settings, dict) else None
-        if isinstance(configured, str) and configured.strip():
-            directory = configured.strip()
-            if _readable_file(os.path.join(directory, NATIVE_INDEX)):
-                return NativeMemory(dir=directory, branch="settings", tried=tried)
-    except (OSError, ValueError, UnicodeDecodeError):
-        pass  # absent, unreadable, not JSON, not an object -- all "no answer", never an error
-    tried.append("settings")
-
-    transcript = _js_str(_js_or(payload.get("transcript_path"), "")).strip()
-    if transcript:
-        directory = os.path.join(os.path.dirname(transcript), "memory")
-        if _readable_file(os.path.join(directory, NATIVE_INDEX)):
-            return NativeMemory(dir=directory, branch="transcript", tried=tried)
-    tried.append("transcript")
-
-    return NativeMemory(dir=None, branch="unknown", tried=tried)
-
-
-def native_memory_dir(home: str) -> str | None:
-    """RULING Q1.2 for a caller with no hook payload: branches 1 and 2 only (#204, J69-7).
-
-    The capability tiers ask this from the MCP server, which never receives `transcript_path`,
-    so branch 3 has nothing to read. Never raises; `None` is "no host data".
-    """
-    run = HookRun(home=home, state="", log="", profile="", dream_state="")
-    return _resolve_native_memory(run, {}).dir
-
-
-def _collapse_whitespace(text: Any) -> str:
-    r"""Whitespace collapsed to single spaces, then trimmed the way `trim()` trims.
-
-    THE CLASS IS SPELLED OUT rather than `\s`, and the Node half spells it the same way: `\s`
-    is not the same set in the two languages (JavaScript's includes NBSP, BOM and the Unicode
-    separators; Python's `str` pattern includes its own list), so a description carrying one
-    of those characters would be exported differently by the two runtimes -- a divergence
-    invented by a helper nobody would think to compare. `_JS_TRIM` is the second half of the
-    same problem; its comment carries the measurement.
-    """
-    return re.sub(r"[ \t\n\r\f\x0b]+", " ", str(text)).strip(_JS_TRIM)
-
-
-def _native_fact_text(name: str, type_: str, description: str) -> str:
-    """One exported file, in the host's own auto-memory shape.
-
-    THE BODY IS NOT THE FACT'S BODY, and A is named for it: A exports DESCRIPTIONS. The file
-    is an entry that names where the body lives, for two reasons. The description is what the
-    host injects; and copying a user's fact bodies into a store whose dream rewords and
-    deletes them would be duplicating the user's data into a place bantamkit does not own.
-
-    `metadata.source: bantamkit` is provenance, so an operator reading this directory can see
-    at a glance which entries are exports. Nothing reads it back -- RULING Q1.5 forbids A
-    treating its own writes as state.
-
-    The description is a JSON string, which is a valid YAML 1.2 double-quoted scalar, so the
-    escaping needs no YAML writer on either side. `json.dumps(desc, ensure_ascii=False)`
-    agrees with `JSON.stringify` byte for byte on this input -- measured over 23 probe strings
-    on 2026-09-20, 0 differences; `ensure_ascii=True` would escape every non-ASCII character
-    the other side leaves alone.
-    """
-    return "\n".join(
-        [
-            "---",
-            f"name: {name}",
-            f"description: {json.dumps(description, ensure_ascii=False)}",
-            "metadata:",
-            "  node_type: memory",
-            f"  type: {type_}",
-            "  source: bantamkit",
-            "---",
-            "",
-            "Exported from bantamkit's project memory store. The body of this fact is not "
-            "here: call",
-            f"`mcp__bantamkit__memory_recall` with the name `{name}` to read it.",
-            "",
-            "Written once, only because the name was absent from this directory. bantamkit "
-            "never",
-            "rewrites and never deletes an entry here, so whatever the host does to this file "
-            "stands.",
-            "",
-        ]
-    )
-
-
-def _native_index_line(name: str, description: str) -> str:
-    """One index line, in the host's own index shape. The em dash is a raw U+2014."""
-    return f"- [{name}]({name}.md) — {description}\n"
-
-
-def _export_to_native(directory: str, store: str) -> NativeExport:
-    r"""A -- the export, one way and non-destructive (RULING Q1.5).
-
-    WRITE A NAME ONLY WHEN IT IS ABSENT. The two halves are gated INDEPENDENTLY: the fact
-    file is written when nothing is at its path, the index line is appended when
-    `](<name>.md)` does not appear in the index. They are independent because job59 measured
-    Claude Code's own dream rewording or removing 8 of 8 foreign index lines and deleting one
-    file, so the two halves really do go missing separately, and A must do exactly the one
-    thing that is missing.
-
-    `os.path.lexists` AND NOT `os.path.exists`: `exists` follows links, so a dangling symlink
-    would read as absent and A would write THROUGH it into whatever it points at. A dangling
-    link is an entry A did not create, and "absent" is the only condition under which A
-    writes. The exclusive-create mode (`"xb"`) is a SECOND guard on the same rule, reachable
-    only on a race between the check and the write; both are here on purpose.
-
-    A NEVER READS BACK ITS OWN WRITES AS STATE. The presence check above is not "did we export
-    this" -- it is "is this name in the host's directory right now", which is the
-    write-when-absent predicate itself. When the dream removes an entry, A puts it back next
-    session; when the dream REWORDS one, A leaves it alone, because the name is still there.
-
-    A NEVER CREATES ANYTHING THE HOST WOULD NOT HAVE. No `mkdir`, and no `MEMORY.md`: when the
-    index is absent (reachable only through branch 1, which accepts its directory unverified)
-    the files are written and no index is conjured into existence.
-
-    ORDER IS `SESSION_DROP_RULE`, the same order the session block keeps facts in, so a store
-    larger than one run's budget exports its most durable and most recently used facts first
-    and the rest on later sessions. A failed write is caught, recorded and ENDS the run: an
-    arm whose whole posture is exit 0 does not get to raise, and retrying every remaining name
-    against a directory that just refused one is spending syscalls to learn the same thing
-    again.
-
-    EVERY FILE HERE IS OPENED IN BINARY, and that is a parity requirement rather than a style
-    note: Python's text mode translates `\n` to `os.linesep` on write and back on read, so on
-    Windows this directory would be CRLF where the Node runtime writes LF -- two runtimes
-    writing different bytes into one shared store.
-    """
-    result = NativeExport()
-    index_file = os.path.join(directory, NATIVE_INDEX)
-    seeded = ""
-    if _readable_file(index_file):
-        try:
-            with open(index_file, "rb") as fh:
-                # `errors="replace"` mirrors `readFileSync(p, 'utf8')`, which substitutes
-                # U+FFFD rather than raising: a mojibake index is still an index.
-                seeded = fh.read().decode("utf-8", errors="replace")
-            result.index = "present"
-        except OSError:
-            pass  # readable a moment ago, not now: treat it as absent rather than as empty
-    named = seeded
-    appended: list[str] = []
-    try:
-        memory = MemoryStore(store, create=False)
-        facts, result.unparsed = _tolerant_facts(memory)
-        ranked = _rank_by_session_drop_rule(
-            [(fact, position, memory._index_line(fact)) for position, fact in enumerate(facts)],
-            memory.usage().last_used_map(),
-        )
-        for fact, _position, _line in ranked:
-            if result.exported >= NATIVE_EXPORT_MAX:
-                break
-            name = str(fact.name)
-            if not NATIVE_NAME_RE.match(name) or name == "MEMORY":
-                result.skipped.append(name)
-                continue
-            file = os.path.join(directory, f"{name}.md")
-            need_file = not os.path.lexists(file)
-            need_line = result.index == "present" and f"]({name}.md)" not in named
-            if not need_file and not need_line:
-                continue
-            description = _collapse_whitespace(
-                "" if fact.description is None else fact.description
-            )
-            line = _native_index_line(name, description) if need_line else ""
-            if result.index_bytes + len(line.encode("utf-8")) > NATIVE_INDEX_BYTES_MAX:
-                break
-            if need_file:
-                text = _native_fact_text(name, str(fact.type), description)
-                with open(file, "xb") as fh:
-                    fh.write(text.encode("utf-8"))
-                result.files += 1
-                result.bytes += len(text.encode("utf-8"))
-            if need_line:
-                appended.append(line)
-                named += line
-                result.index_lines += 1
-                result.index_bytes += len(line.encode("utf-8"))
-                result.bytes += len(line.encode("utf-8"))
-            result.exported += 1
-        if appended:
-            # The heading is emitted only when the file does not already carry it as a whole
-            # LINE, so a second session appends under the first session's heading. If the host
-            # later moves that heading, A's later lines land at the end of the file rather
-            # than under it -- a cosmetic limit, accepted, because the alternative is A
-            # rewriting the host's index.
-            separator = "" if seeded.endswith("\n") else "\n"
-            heading = "" if NATIVE_SECTION in seeded.split("\n") else f"\n{NATIVE_SECTION}\n\n"
-            with open(index_file, "ab") as fh:
-                fh.write(f"{separator}{heading}{''.join(appended)}".encode())
-    except Exception as e:  # noqa: BLE001 - the arm's whole posture is exit 0
-        result.error = _message(e)
-    return result
+#
+# The resolver and the export live in `bantamkit.hooknative` since #316 G7 (J95-6), generated
+# from `runtime-ts/src/hooknative.ts`; the names are imported at the top and stay importable here.
 
 
 # The rule a capped session block keeps facts by, in the words the block, the log and

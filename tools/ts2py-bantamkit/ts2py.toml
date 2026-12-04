@@ -38,6 +38,11 @@ name = "rewrite_dir_atomic"
 why = "J94-8: bantamkit/skillpromote.py routes the copy refresh's rewrite through its own `rewrite_dir_atomic` (tests/test_skillpromote.py patches it to fail the swap)."
 
 [[rebound]]
+module = "storage/tiers.ts"
+name = "native_memory_dir"
+why = "J95-6: bantamkit/storage/tiers.py points the host-data tier at the hand-written resolver the hooknative shim keeps (`_g.native_memory_dir = hooknative.native_memory_dir`; the generated one moves UNRULED answers, see g7_j95b storage-tiers)."
+
+[[rebound]]
 module = "statusline.ts"
 name = "probe"
 why = "J95-2: tests/test_statusline.py replaces the generated `probe` with one that raises, to show `statusLine`'s outer catch renders the UNKNOWN state."
@@ -1041,11 +1046,11 @@ kind = "function"
 why = "Python is the reference: the reference's `maybe_spawn` started `python -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen` (stdio to the null device, a new session on POSIX, a detached process group on Windows) where Node spawns `retention-child.js` detached with `stdio: 'ignore'`; each starts its own runtime's child, which claims the day and runs the same sweep. True once started (Node: false when the child script is missing); a failure raises, which `maybeSpawn` answers `failed`. `test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin."
 
 [[adapter]]
-module = "runtime-ts/src/hookadapter.ts"
-name = "nativeMemoryDir"
-py_name = "native_memory_dir"
+module = "runtime-ts/src/hookmessage.ts"
+name = "message"
+py_name = "hook_message"
 kind = "function"
-why = "Python is the reference: hookadapter.ts ports `bantamkit.hookadapter` (RULING Q1.2, branches 1 and 2 only, J69-7), so the adapter is `hookadapter.native_memory_dir`, the resolver the reference's `host_data_tier` asked; `--suite storage-tiers` and `--suite hooks` compare the two."
+why = "J95-6: the text a hook arm logs for a caught error, `String(e.message || e)` on Node, `str(e) or e.__class__.__name__` on the reference (the hand-written hook's `_message`). A caught fs error is CPython's OSError in the compiled code and libuv's Error in Node, so each runtime keeps its own standard library's sentence: the ruled `nativeError` row of docs/porting.md (job62), `--suite hooks` `native-missing-dir: nativeError carries each runtime's own OS sentence` and its refusal-bit companions."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstall.ts"

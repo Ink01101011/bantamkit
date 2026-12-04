@@ -730,6 +730,35 @@ def _j95b_call(fn: str, a: list[Any]) -> Any:
         found = find_repo(a[0])
         out = None if found is None else git(found, a[1])
         return None if out is None else len(out)
+    if fn == "hn.realDir":
+        from bantamkit.hookadapter import _real_dir
+
+        got = _real_dir(a[0] + a[1])
+        home = os.path.realpath(a[0])
+        return "<HOME>" + got[len(home) :] if got.startswith(home) else got
+    if fn == "hn.dirEnv":
+        from bantamkit.hookadapter import native_memory_dir
+
+        key = "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE"
+        before = os.environ.get(key)
+        if a[1] is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = a[1]
+        try:
+            got = native_memory_dir(a[0])
+        finally:
+            if before is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = before
+        if got is None:
+            return None
+        return "<HOME>" + got[len(a[0]) :] if got.startswith(a[0]) else got
+    if fn == "hn.factText":
+        from bantamkit.hookadapter import _native_fact_text
+
+        return _native_fact_text(a[0], a[1], a[2])
     raise SystemExit(f"touch_ref: unknown j95b fn {fn!r}")
 
 

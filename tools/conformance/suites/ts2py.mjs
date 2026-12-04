@@ -133,7 +133,8 @@ const CODEC_SOURCES = ['runtime-ts/src/memory/pyyaml.ts', 'runtime-ts/src/memory
  * (J95-1C) touch refs, reply-native and the touch summaries (`touch/refs.ts`, `replynative.ts`,
  * `touch/summary.ts`) and (J95-4) the repository facts and the per-turn git status
  * (`touch/repo.ts`, `touch/bashturn.ts`) and (J95-5) the touch graph and `memory_recall file=`
- * (`touch/graph.ts`, `touch/recallfile.ts`).
+ * (`touch/graph.ts`, `touch/recallfile.ts`) and (J95-6) the native memory resolver and export
+ * (`hooknative.ts`).
  * One ts2py call into the same package,
  * because the token ledger imports pricing and the event log and the usage ledger import the log
  * segment, and an import between compiled modules resolves only inside one call.
@@ -194,6 +195,8 @@ const G1_SOURCES = [
   // #316 G7 (J95-5): the touch graph and `memory_recall file=`.
   'runtime-ts/src/touch/graph.ts',
   'runtime-ts/src/touch/recallfile.ts',
+  // #316 G7 (J95-6): the native memory resolver and export, split out of `hookadapter.ts`.
+  'runtime-ts/src/hooknative.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

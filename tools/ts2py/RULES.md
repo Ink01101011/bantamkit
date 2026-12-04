@@ -887,7 +887,7 @@ retired (above); no "#316 G4 not generated" row remains.
 | `retentionFs` (`storage/retentionfs.ts`, new: retention.ts's object and `fsyncDir` moved out unchanged) | one object: `writeArchive(target, data)` is the reference's `_write_archive` (`gzip_sync(data)` made before the temp is opened since J90-3F, as Node's; temp, write, `os.fsync`, `os.replace`, the directory fsynced on POSIX, the temp removed on a failure); `syncs` counts | Python is the reference; `os.*` looked up when called (`test_the_archive_reaches_the_disk_before_any_original_is_deleted` patches `os.fsync` / `os.unlink`, unchanged). Three Python tests that swapped `_write_archive` swap `retention_fs.writeArchive`, as Node's tests swap `retentionFs.writeArchive` |
 | `spawnRetentionChild` (`storage/retentionspawn.ts`, new: maybeSpawn's spawn, `import.meta` and `CHILD` moved out unchanged) | `subprocess.Popen([sys.executable, "-m", "bantamkit.storage.retention", cwd, home])`, stdio to the null device, a new session (POSIX) or a detached process group (Windows); False on any failure | Python is the reference: each runtime starts its own child, which claims the day and runs the same sweep (`test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin) |
 | `touchReducer` (`touch/log.ts`) | `touch.log.touch_reducer` | Python is the reference (#200; `--suite touch-log`) |
-| `nativeMemoryDir` (`hookadapter.ts`), `hasBantamkitHooks` (`hostinstall.ts`) | `hookadapter.native_memory_dir`, `hostinstall.has_bantamkit_hooks(Path(p))` | Python is the reference: the probes the reference's tiers called (`--suite storage-tiers`, `hooks`, `install`) |
+| `nativeMemoryDir` (`hookadapter.ts`; row gone in J95-6: `hooknative.ts` is compiled in the call), `hasBantamkitHooks` (`hostinstall.ts`) | `hookadapter.native_memory_dir`, `hostinstall.has_bantamkit_hooks(Path(p))` | Python is the reference: the probes the reference's tiers called (`--suite storage-tiers`, `hooks`, `install`) |
 | `process.cwd()` (Node global) | `os.getcwd()` (a deleted directory FileNotFoundError, which a compiled `catch` sees) | the reference's `current_cwd` |
 
 **The child's async half stays in Node.** `childMain` awaited the experience miner (`skillmine`'s
@@ -2928,3 +2928,73 @@ Moved: `_generated/graph.py`, `_generated/recallfile.py` (new), `_ts2py_adapters
 (`file_links` and the two sentences out), `component.py` (its import lines: `from .recallfile
 import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, file_links`). Every other generated module
 recompiles byte for byte.
+
+## J95-6 (#316 G7: `hooknative.ts` split out of `hookadapter.ts` and generated)
+
+`runtime-ts/src/hooknative.ts` is new: `hookadapter.ts`'s `realDir`, the native resolver
+(`resolveNativeMemory(home, transcriptPath)`, `nativeMemoryDir`, `readableFile`, the `NATIVE_*`
+constants) and A's export into the host's own auto-memory (`exportToNative`, `nativeFactText`,
+`collapseWhitespace`, the index line, `rankBySessionDropRule`, `tolerantFacts`), moved unchanged.
+The line is the import graph: `storage/tiers.ts` imports `nativeMemoryDir` from it, so the
+capability tiers no longer import the hook dispatcher, and the 14-module G7 component
+(`hookadapter`, `storage/tiers` and the twelve skill modules) is gone; no G7 module is in a cycle
+(scratch `scc-before.txt` / `scc-after.txt`). The mirror (`mirrorNativeWrite`, its YAML read and
+`pyRealpath`) stays in `hookadapter.ts`: it is dispatch (J95-7). `hookadapter.ts` re-exports
+`nativeMemoryDir`; `cli.ts` imports it from `hooknative.ts`. `hooknative.ts` is compiled in the
+G1-G7 call (after `touch/recallfile.ts`) to `_generated/hooknative.py`. No emitter rule is new.
+
+Respelled for the compiler, no Node answer moved: `fs.constants.R_OK` is the literal `4` (refused:
+a member of `fs.constants`); `collapseWhitespace`'s class `[ \t\n\r\f\v]` is
+`[ \t\n\r\u000c\u000b]` (refused: `\f` and `\v` inside a class). `message(e)` moved to
+`runtime-ts/src/hookmessage.ts`, which is NOT compiled: its Python half is an adapter row, so the
+ruled nativeError sentence (CPython's `str(OSError)` here, Node's `e.message` there) stays per side.
+`nativeFactText` is exported, for its direct-call pin only.
+
+`bantamkit/hooknative.py` is the shim; `hookadapter.py` imports every moved name from it (each
+stays importable from `bantamkit.hookadapter`). `NativeMemory` / `NativeExport` stay dataclasses,
+converted at the crossing. The generated `realDir`, `readableFile`, `collapseWhitespace`, index
+line and `exportToNative` answer; the shim keeps the hand-written answer where the generated one
+would move a Python answer to Node's without a ruling (the sweep below):
+
+- `_resolve_native_memory` and `native_memory_dir` stay the hand-written resolver (S3, S4).
+  `storage/tiers.py` rebinds the generated tiers' `native_memory_dir` to it (a `[[rebound]]` row,
+  so compiled code reads it at call time too), so `bantamkit_status`'s host-data tier keeps it.
+- `_real_dir` keeps `os.path.realpath` for a path the native realpath cannot resolve (it does not
+  exist; S1) and for a NUL or an unencodable lone surrogate (S2).
+- `_native_fact_text` keeps `json.dumps(ensure_ascii=False)` for a description holding a lone
+  surrogate (S5).
+
+**The owner ruling this unit lands** (2026-12-04): Q1, the `realDir` half. `realDir` answers the
+directory as the disk spells it (realpath(3), the `realpath_sync_native` adapter J95-4 added), so
+HOME given in another case, or NFC where the disk holds NFD, names the store the disk names.
+Python moved (the hand-written `_real_dir` was `os.path.realpath`, which keeps the spelling
+given); Node did not. An absolute directory is not NFC-normalised (only `relPath` is, J95-4):
+normalising one would make Node's own profile root (NFC, from HOME) differ from the store root it
+resolves on disk (NFD). `--suite hooks` `realdir/home-in-another-case/SessionStart` and
+`realdir/home-nfc-given-nfd-on-disk/SessionStart` (new; the `/Stop` pair agree before and after),
+`--suite storage-tiers` `realDir/a directory spelled in another case (Q1, J95-6)` and
+`realDir/NFC given, NFD on disk (Q1, J95-6)`: red with the hand-written `_real_dir`.
+
+**Findings, pinned UNRULED** (`lib/g7_j95b.mjs`, the `(J95-6)` specs in `storage-tiers`, each
+beside an agreeing neighbour; the shim keeps the hand-written answer): S1 `realDir` of a dangling
+link (Python follows it to the target, Node answers the link; a missing name below a link the
+same); S2 `realDir` of a path holding a NUL (Python ValueError, Node the path); S3 an override or
+`autoMemoryDirectory` edged with U+0085 / U+001C-U+001F (`str.strip` strips them, JS `trim` does
+not) or U+FEFF (the reverse); S4 a `settings.json` holding `NaN` / `Infinity` (CPython's `json`
+reads it and the directory answers; `JSON.parse` refuses: no settings answer, host data off on
+Node); S5 `nativeFactText` of a description holding a lone surrogate (written raw, against
+`JSON.stringify`'s `\udc80`; the export never hands one over).
+
+### Adapters (J95-6)
+
+Row gone: `nativeMemoryDir` (`hookadapter.ts`): `hooknative.ts` is compiled in the call, so the
+generated tiers import it from `.hooknative`; it existed only because the tiers imported the
+dispatcher. Row added: `message` (`hookmessage.ts`, `hook_message`: `str(error)`, or the class
+name when that is empty) and a `[[rebound]]` row (`storage/tiers.ts`, `native_memory_dir`).
+Widened: `appendFileSync(path, string)` (UTF-8, as `_node_utf8` encodes it), `writeFileSync(path,
+string, {flag: 'wx'})`, `accessSync(p, 4)` (R_OK beside X_OK). `lib/adaptermembers.mjs` is
+unchanged (no provider row named the removed function).
+
+Moved: `_generated/hooknative.py` (new), `_generated/tiers.py` (its import of
+`native_memory_dir` and the rebound binding), `_ts2py_adapters.py` (`native_memory_dir` out,
+`hook_message` in, the three widened rows). Every other generated module recompiles byte for byte.

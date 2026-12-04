@@ -185,7 +185,7 @@ __all__ = [
     "retentionFs",
     "skillreportDeps",
     "spawn_retention_child",
-    "native_memory_dir",
+    "hook_message",
     "has_bantamkit_hooks",
     "process_cwd",
     "unlink_sync",
@@ -887,9 +887,12 @@ def read_sync(fd, buffer, offset, length, position, *_):
 
 
 def append_file_sync(path, data, *rest):
+    if not rest and isinstance(data, str):
+        data = _node_utf8(data)
     if rest or not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError(
-            "ts2py: fs.appendFileSync of anything but (path, buffer) is outside the subset"
+            "ts2py: fs.appendFileSync of anything but (path, buffer) or (path, string) is outside"
+            " the subset"
         )
     fd = _os.open(_node_path(path, "fs.appendFileSync"), _OPEN_FLAGS["a"] | _BINARY, 0o666)
     try:
@@ -2051,16 +2054,20 @@ def _node_utf8(text):
 
 
 def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
+    flags = _OPEN_FLAGS["w"]
     if not rest and options is _JS_UNDEFINED and isinstance(data, (bytes, bytearray, memoryview)):
         payload = bytes(data)
+    elif not rest and isinstance(data, str) and options == {"flag": "wx"}:
+        payload = _node_utf8(data)
+        flags = _OPEN_FLAGS["wx"]
     elif rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
         raise TypeError(
-            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8') or (path, buffer)"
-            " is outside the subset"
+            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8'), (path, string,"
+            " {flag: 'wx'}) or (path, buffer) is outside the subset"
         )
     else:
         payload = _node_utf8(data)
-    fd = _os.open(_node_path(path, "fs.writeFileSync"), _OPEN_FLAGS["w"] | _BINARY, 0o666)
+    fd = _os.open(_node_path(path, "fs.writeFileSync"), flags | _BINARY, 0o666)
     try:
         view = memoryview(payload)
         while len(view):
@@ -2728,10 +2735,8 @@ def spawn_retention_child(cwd, home, *_):
     return True
 
 
-def native_memory_dir(home, *_):
-    from ..hookadapter import native_memory_dir as _resolve
-
-    return _resolve(home)
+def hook_message(error, *_):
+    return str(error) or error.__class__.__name__
 
 
 def has_bantamkit_hooks(path, *_):
@@ -3117,11 +3122,13 @@ def _spawn_capped(argv, cwd, env, timeout, cap):
 
 
 def access_sync(path, mode=_JS_UNDEFINED, *rest):
-    if rest or isinstance(mode, bool) or mode != 1:
-        raise TypeError("ts2py: fs.accessSync with a mode other than X_OK is outside the subset")
+    if rest or isinstance(mode, bool) or mode not in (1, 4):
+        raise TypeError(
+            "ts2py: fs.accessSync with a mode other than X_OK or R_OK is outside the subset"
+        )
     target = _node_path(path, "fs.accessSync")
     _os.stat(target)
-    if not _os.access(target, _os.X_OK):
+    if not _os.access(target, _os.X_OK if mode == 1 else _os.R_OK):
         raise OSError(_errno.EACCES, _os.strerror(_errno.EACCES), path)
     return _JS_UNDEFINED
 

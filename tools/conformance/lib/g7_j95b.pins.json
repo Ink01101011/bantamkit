@@ -591,5 +591,88 @@
   "nd": {
    "ok": "[1,[[\"2\",2],[\"10\",1],[\"a\",3]]]"
   }
+ },
+ "storage-tiers realDir/a directory spelled as the disk spells it (J95-6)": {
+  "pin": {
+   "ok": "<HOME>/Dir"
+  }
+ },
+ "storage-tiers realDir/a directory spelled in another case (Q1, J95-6)": {
+  "pin": {
+   "ok": "<HOME>/Dir"
+  }
+ },
+ "storage-tiers realDir/NFC given, NFD on disk (Q1, J95-6)": {
+  "pin": {
+   "ok": "<HOME>/café"
+  }
+ },
+ "storage-tiers realDir/a link to a directory (J95-6)": {
+  "pin": {
+   "ok": "<HOME>/Dir"
+  }
+ },
+ "storage-tiers realDir/a dangling link (J95-6)": {
+  "py": {
+   "ok": "<HOME>/nowhere"
+  },
+  "nd": {
+   "ok": "<HOME>/Dangling"
+  }
+ },
+ "storage-tiers realDir/a path holding a NUL (J95-6)": {
+  "py": {
+   "threw": "ValueError"
+  },
+  "nd": {
+   "ok": "<HOME>/Dir\u0000x"
+  }
+ },
+ "storage-tiers nativeMemoryDir/a plain override (J95-6)": {
+  "pin": {
+   "ok": "/x/native"
+  }
+ },
+ "storage-tiers nativeMemoryDir/an override edged with U+0085 (J95-6)": {
+  "py": {
+   "ok": "/x/native"
+  },
+  "nd": {
+   "ok": "/x/native"
+  }
+ },
+ "storage-tiers nativeMemoryDir/an override edged with U+FEFF (J95-6)": {
+  "py": {
+   "ok": "﻿/x/native"
+  },
+  "nd": {
+   "ok": "/x/native"
+  }
+ },
+ "storage-tiers nativeMemoryDir/settings naming a readable index (J95-6)": {
+  "pin": {
+   "ok": "<HOME>/nat"
+  }
+ },
+ "storage-tiers nativeMemoryDir/settings holding NaN (J95-6)": {
+  "py": {
+   "ok": "<HOME>/nat"
+  },
+  "nd": {
+   "ok": null
+  }
+ },
+ "storage-tiers nativeFactText/a plain description (J95-6)": {
+  "pin": {
+   "ok": "---\nname: alpha\ndescription: \"say \\\"hi\\\"\\tก\"\nmetadata:\n  node_type: memory\n  type: user\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `alpha` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
+  }
+ },
+ "storage-tiers nativeFactText/a description holding a lone surrogate (J95-6)": {
+  "py": {
+   "ok": "---\nname: alpha\ndescription: \"a\udc80b\"\nmetadata:\n  node_type: memory\n  type: user\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `alpha` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
+  },
+  "nd": {
+   "ok": "---\nname: alpha\ndescription: \"a\\udc80b\"\nmetadata:\n  node_type: memory\n  type: user\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `alpha` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
+  }
  }
 }

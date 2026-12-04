@@ -53,10 +53,22 @@ import { discoverProjectStore, resolveProjectStore } from './memory/layers.js';
 import { parseFrontmatter, pySplit, pyTruthy as pyTruthyValue } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
 import { pyStrip } from './pysem.js';
-import { DURABLE_TYPES, MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyEqualValue, pyText, tokens, utcNow } from './memory/store.js';
-import type { Fact } from './memory/store.js';
+import { MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyText, tokens, utcNow } from './memory/store.js';
 import { UsageLedger } from './memory/usage.js';
 import { keptCli, keptManifest, keptPrefix } from './npminstall.js';
+import {
+  collapseWhitespace,
+  exportToNative,
+  NATIVE_INDEX,
+  rankBySessionDropRule,
+  realDir,
+  resolveNativeMemory,
+  tolerantFacts,
+  type IndexedFact,
+  type NativeExport,
+  type SkippedFact,
+} from './hooknative.js';
+import { message } from './hookmessage.js';
 import { exclusive } from './storage/lock.js';
 import { parseJson, PyJSONDecodeError, PyValueError, type PyValue } from './pyjson.js';
 import { pyLstrip, pyStrip as pyStripSem, pyTruthy } from './pysem.js';
@@ -81,30 +93,8 @@ import {
   STATE_AVAILABLE,
   type State as UpdateState,
 } from './updatecheck.js';
-
-/**
- * The directory `p` names, as the KERNEL names it. `realpathSync.native`, not `realpathSync`.
- *
- * Added 2026-09-11 (J47-7); the mechanism is J47-3B's (`6766033`) and the reason is the same.
- * `fs.realpathSync` hands its argument to `path.resolve` before it resolves anything, and
- * `path.resolve` pops `..` LEXICALLY — before the symlink in front of it has been followed —
- * so it throws `ENOENT` on a directory that is there. `realpathSync.native` is libuv's
- * `uv_fs_realpath`, the platform's own `realpath(3)` / `GetFinalPathNameByHandle`: it pops
- * `..` in the kernel's order, agrees with `os.path.realpath` byte for byte, and keeps the
- * macOS `/var` vs `/private/var` resolution every comparison in this file was written for.
- * `statSync` identity (`dev` + `ino`) was the other candidate and was not taken, for J47-3B's
- * reason: `ino` is not dependable on every Windows filesystem, and this file runs there too.
- *
- * A path that is genuinely not on disk cannot be realpathed at all, and `path.resolve` is the
- * fallback — it can only under-report a match, never invent one.
- */
-function realDir(p: string): string {
-  try {
-    return fs.realpathSync.native(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
+/** `nativeMemoryDir` lives in `hooknative.ts` since J95-6; re-exported so this module's surface is unchanged. */
+export { nativeMemoryDir } from './hooknative.js';
 
 const T0 = Date.now();
 // HOME IS RESOLVED, NOT TAKEN AS SPELLED (2026-09-11, J47-7). `os.homedir()` hands back
@@ -440,346 +430,6 @@ function updateLedger(run: HookRun, sessionId: string | undefined, update: (ledg
   );
 }
 
-// ------------------------------------- the host's auto-memory directory, and A's export
-//
-// WHAT THIS REPLACED, AND WHY IT HAD TO GO (2026-09-20, job62 / J62-6). Until this change the
-// question "does the host have an auto-memory store here" was answered by
-//
-//     const slug = cwd.replace(/[\\/:]/g, '-');
-//     fs.existsSync(path.join(run.home, '.claude', 'projects', slug, 'memory', 'MEMORY.md'))
-//
-// — an incomplete reimplementation of Claude Code's own slug, on the hook path. S0
-// (`.shiftwork/notes-job62/S0-prep-probe.md`) dumped the real resolver out of `2.1.278`:
-//
-//     resolveEntry() = CLAUDE_COWORK_MEMORY_PATH_OVERRIDE
-//                   ?? autoMemoryDirectory from policySettings, flagSettings,
-//                      [localSettings, projectSettings], userSettings   (in that order)
-//                   ?? defaultPath()
-//     defaultPath()  = join(<root>, "projects", ok(gitRoot(projectRoot) ?? projectRoot), "memory")
-//     ok(e)          = k(e).length <= 200 ? k(e) : k(e).slice(0,200) + "-" + base36(hash(e))
-//
-// Three things the old rule is missing, and each one is a wrong answer on a real machine: the
-// 200-character cap with its base36 hash suffix; the four-branch precedence in front of
-// `defaultPath` at all; and — the one that matters most here — the KEY, which is the
-// canonicalized git WORKTREE ROOT and not the session cwd. Job62 itself runs inside a
-// worktree, which is precisely the case the old rule gets wrong.
-//
-// The fix is not a better slug. RULING Q1.2/Q1.6 of `.shiftwork/notes-job62/S1-delivery-path.md`
-// forbids reimplementing `oS`/`ok`/`Gr` at all, because re-deriving a four-branch resolver from
-// a minified binary is the exact instruction/surface drift job60 built its gate to stop. A
-// learns the directory by OBSERVATION WITH VERIFICATION instead, and when no branch answers it
-// exports nothing rather than guessing (RULING Q1.3): a directory at a slug the host does not
-// resolve to is a store nobody reads and nobody prunes.
-//
-// `native_store_root()` in `runtime-py/src/bantamkit/memory/divergence.py` is a DIFFERENT
-// function, off the MCP path, and RULING Q1.6 leaves it exactly where it is.
-
-/** The file whose presence makes a candidate directory an ANSWER rather than a guess. */
-const NATIVE_INDEX = 'MEMORY.md';
-/** The host's top-precedence branch, and the one on the MCP passthrough allowlist. */
-const NATIVE_OVERRIDE_ENV = 'CLAUDE_COWORK_MEMORY_PATH_OVERRIDE';
-/**
- * The one heading in the host's index that A writes under.
- *
- * A owns this line and nothing else in the file. It does NOT sort its entries into the host's
- * own sections, because the host's taxonomy is the host's to change and a writer that guesses
- * at it has to keep guessing right forever. One heading, appended once, at the end.
- */
-const NATIVE_SECTION = '## bantamkit';
-/** Names exported per hook run. The binding bound in practice; see `exportToNative`. */
-const NATIVE_EXPORT_MAX = 10;
-/**
- * Bytes A may append to `MEMORY.md` per hook run.
- *
- * This is the budget that means anything, because these are the only bytes the export puts in
- * front of the model: the host injects its index, and reads a fact file only when something
- * asks for it. 2000 B is two thirds of `SESSION_INJECT_MAX`, paid at most once per session and
- * — unlike an injection — never paid again for a name already there.
- */
-const NATIVE_INDEX_BYTES_MAX = 2000;
-/**
- * A fact name A is willing to join into a path.
- *
- * `MemoryStore.save` enforces `^[a-z0-9][a-z0-9-]*$`, but `facts()` does NOT revalidate on
- * READ — measured 2026-09-20: a hand-written `facts/*.md` whose frontmatter says
- * `name: ../escape` parses and is handed out with that name. So this guard is reachable from
- * disk, and `nativeexport.test.mjs` drives it with exactly that file.
- */
-const NATIVE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-
-/** The host's own auto-memory directory, and which branch named it. */
-interface NativeMemory {
-  /** The directory, or `null` when no branch answered. */
-  dir: string | null;
-  branch: 'env' | 'settings' | 'transcript' | 'unknown';
-  /** The branches tried and REJECTED, in order — the one line RULING Q1.3 asks for. */
-  tried: string[];
-}
-
-/** `p` is a regular file this process can read. Not "exists": a directory is not an index. */
-function readableFile(p: string): boolean {
-  try {
-    if (!fs.statSync(p).isFile()) return false;
-    fs.accessSync(p, fs.constants.R_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * `os.path.lexists`: something is AT this path, symlink or not.
- *
- * `existsSync` follows links, so a dangling symlink would read as absent and A would write
- * THROUGH it into whatever it points at. A dangling link is an entry A did not create, and
- * "absent" is the only condition under which A writes.
- */
-function lexists(p: string): boolean {
-  try {
-    fs.lstatSync(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * RULING Q1.2 — the four branches, first one that ANSWERS wins.
- *
- *   1. `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE`, non-empty → that value IS the directory, with no
- *      verification: it is the host's own top-precedence branch, so there is nothing above it
- *      that could overrule what A sees.
- *   2. `autoMemoryDirectory` from `<home>/.claude/settings.json` ONLY. A CANDIDATE, never an
- *      answer: three higher-precedence sources exist in the host (`policySettings`,
- *      `flagSettings`, and the env var) that A cannot read, so the candidate is accepted only
- *      when it holds a readable `MEMORY.md`.
- *   3. `dirname(transcript_path)/memory`, with the same `MEMORY.md` test. This is reading back
- *      the slug the HOST computed, which is the whole distinction invariant 5 is about.
- *   4. UNKNOWN. No fallback slug, no mkdir.
- *
- * Branch 3 is why A is a rider on B and not a feature of its own (RULING Q1.4): only a hook
- * receives `transcript_path`.
- */
-function resolveNativeMemory(run: HookRun, input: HookInput): NativeMemory {
-  const tried: string[] = [];
-
-  const override = String(process.env[NATIVE_OVERRIDE_ENV] ?? '').trim();
-  if (override) return { dir: override, branch: 'env', tried };
-  tried.push('env');
-
-  try {
-    const raw = fs.readFileSync(path.join(run.home, '.claude', 'settings.json'), 'utf8');
-    const settings = JSON.parse(raw) as Record<string, unknown>;
-    const configured = settings['autoMemoryDirectory'];
-    if (typeof configured === 'string' && configured.trim()) {
-      const dir = configured.trim();
-      if (readableFile(path.join(dir, NATIVE_INDEX))) return { dir, branch: 'settings', tried };
-    }
-  } catch {
-    /* no settings file, unreadable, or not JSON — all of them mean "this branch has no answer" */
-  }
-  tried.push('settings');
-
-  const transcript = String(input.transcript_path ?? '').trim();
-  if (transcript) {
-    const dir = path.join(path.dirname(transcript), 'memory');
-    if (readableFile(path.join(dir, NATIVE_INDEX))) return { dir, branch: 'transcript', tried };
-  }
-  tried.push('transcript');
-
-  return { dir: null, branch: 'unknown', tried };
-}
-
-/**
- * RULING Q1.2 for a caller with no hook payload: branches 1 and 2 only (#204, J69-7). The
- * capability tiers ask this from the MCP server, which never receives `transcript_path`, so
- * branch 3 has nothing to read. Never throws; `null` is "no host data". The reference's
- * `native_memory_dir`.
- */
-export function nativeMemoryDir(home: string): string | null {
-  const run: HookRun = { home, state: '', log: '', profile: '', dreamState: '', storeScope: null };
-  return resolveNativeMemory(run, {}).dir;
-}
-
-/** What one export run did, in numbers the operator can rerun the arm against. */
-interface NativeExport {
-  /** Names for which SOMETHING was written this run. */
-  exported: number;
-  files: number;
-  indexLines: number;
-  bytes: number;
-  indexBytes: number;
-  skipped: string[];
-  /** Fact files that could not be read as a fact, left out of the export (#119). */
-  unparsed: SkippedFact[];
-  /** Whether the host's index was there to append to. A never creates it. */
-  index: 'present' | 'absent';
-  error?: string;
-}
-
-/**
- * Whitespace collapsed to single spaces, then trimmed.
- *
- * THE CLASS IS SPELLED OUT rather than `\s`, and the Python half must spell it the same way:
- * `\s` is not the same set in the two languages (JavaScript's includes NBSP, BOM and the
- * Unicode separators; Python's `str` pattern includes its own list), so a description carrying
- * one of those characters would be exported differently by the two runtimes — a divergence
- * invented by a helper nobody would think to compare.
- */
-function collapseWhitespace(text: string): string {
-  return String(text)
-    .replace(/[ \t\n\r\f\u000b]+/g, ' ')
-    .trim();
-}
-
-/**
- * One exported file, in the host's own auto-memory shape: `name`, `description`,
- * `metadata.type`, and a body.
- *
- * THE BODY IS NOT THE FACT'S BODY, and the unit is titled for it: A exports DESCRIPTIONS. The
- * file is an entry that names where the body lives, for two reasons. The description is what
- * the host injects; and copying a user's fact bodies into a store whose dream rewords and
- * deletes them would be duplicating the user's data into a place bantamkit does not own.
- *
- * `metadata.source: bantamkit` is provenance, so an operator reading this directory can see at
- * a glance which entries are exports. Nothing reads it back — RULING Q1.5 forbids A treating
- * its own writes as state, and the test that deletes both halves and re-runs pins that.
- *
- * The description is a JSON string, which is a valid YAML 1.2 double-quoted scalar, so the
- * escaping needs no YAML writer on either side. `json.dumps(desc, ensure_ascii=False)` agrees
- * with `JSON.stringify` byte for byte on this input.
- */
-function nativeFactText(name: string, type: string, description: string): string {
-  return [
-    '---',
-    `name: ${name}`,
-    `description: ${JSON.stringify(description)}`,
-    'metadata:',
-    '  node_type: memory',
-    `  type: ${type}`,
-    '  source: bantamkit',
-    '---',
-    '',
-    "Exported from bantamkit's project memory store. The body of this fact is not here: call",
-    `\`mcp__bantamkit__memory_recall\` with the name \`${name}\` to read it.`,
-    '',
-    'Written once, only because the name was absent from this directory. bantamkit never',
-    'rewrites and never deletes an entry here, so whatever the host does to this file stands.',
-    '',
-  ].join('\n');
-}
-
-/** One index line, in the host's own index shape. The em dash is a raw U+2014. */
-function nativeIndexLine(name: string, description: string): string {
-  return `- [${name}](${name}.md) — ${description}\n`;
-}
-
-/**
- * A — the export, one way and non-destructive (RULING Q1.5).
- *
- * WRITE A NAME ONLY WHEN IT IS ABSENT. The two halves are gated INDEPENDENTLY: the fact file
- * is written when nothing is at its path, the index line is appended when `](<name>.md)` does
- * not appear in the index. They are independent because job59 measured Claude Code's own dream
- * rewording or removing 8 of 8 foreign index lines and deleting one file, so the two halves
- * really do go missing separately, and A must do exactly the one thing that is missing.
- *
- * A NEVER READS BACK ITS OWN WRITES AS STATE. The presence check above is not "did we export
- * this" — it is "is this name in the host's directory right now", which is the write-when-absent
- * predicate itself. When the dream removes an entry, A puts it back next session; when the
- * dream REWORDS one, A leaves it alone, because the name is still there. Any later unit that
- * wants "have we exported X" must answer it from bantamkit's own store.
- *
- * A NEVER CREATES ANYTHING THE HOST WOULD NOT HAVE. No `mkdir`, and no `MEMORY.md`: when the
- * index is absent (reachable only through branch 1, which accepts its directory unverified)
- * the files are written and no index is conjured into existence.
- *
- * ORDER IS `SESSION_DROP_RULE`, the same order the session block keeps facts in, so a store
- * larger than one run's budget exports its most durable and most recently used facts first and
- * the rest on later sessions. A failed write is caught, recorded and ends the run: an arm whose
- * whole posture is exit 0 does not get to throw, and retrying every remaining name against a
- * directory that just refused one is spending syscalls to learn the same thing again.
- */
-function exportToNative(dir: string, store: string): NativeExport {
-  const result: NativeExport = {
-    exported: 0,
-    files: 0,
-    indexLines: 0,
-    bytes: 0,
-    indexBytes: 0,
-    skipped: [],
-    unparsed: [],
-    index: 'absent',
-  };
-  const indexFile = path.join(dir, NATIVE_INDEX);
-  let seeded = '';
-  if (readableFile(indexFile)) {
-    try {
-      seeded = fs.readFileSync(indexFile, 'utf8');
-      result.index = 'present';
-    } catch {
-      /* readable a moment ago, not now: treat it as absent rather than as empty */
-    }
-  }
-  let named = seeded;
-  const appended: string[] = [];
-  try {
-    const source = new MemoryStore(store);
-    const { indexLine } = source.internals();
-    const { facts, skipped } = tolerantFacts(source);
-    result.unparsed = skipped;
-    const ranked = rankBySessionDropRule(
-      facts.map((fact, position) => ({
-        fact,
-        position,
-        line: indexLine(fact),
-        name: pyText(fact.name),
-      })),
-      new UsageLedger(os.homedir(), source.root).lastUsedMap(),
-    );
-    for (const f of ranked) {
-      if (result.exported >= NATIVE_EXPORT_MAX) break;
-      const name = f.name;
-      if (!NATIVE_NAME_RE.test(name) || name === 'MEMORY') {
-        result.skipped.push(name);
-        continue;
-      }
-      const file = path.join(dir, `${name}.md`);
-      const needFile = !lexists(file);
-      const needLine = result.index === 'present' && !named.includes(`](${name}.md)`);
-      if (!needFile && !needLine) continue;
-      const description = collapseWhitespace(f.fact.description == null ? '' : pyText(f.fact.description));
-      const line = needLine ? nativeIndexLine(name, description) : '';
-      if (result.indexBytes + Buffer.byteLength(line) > NATIVE_INDEX_BYTES_MAX) break;
-      if (needFile) {
-        const text = nativeFactText(name, pyText(f.fact.type), description);
-        fs.writeFileSync(file, text, { flag: 'wx' });
-        result.files += 1;
-        result.bytes += Buffer.byteLength(text);
-      }
-      if (needLine) {
-        appended.push(line);
-        named += line;
-        result.indexLines += 1;
-        result.indexBytes += Buffer.byteLength(line);
-        result.bytes += Buffer.byteLength(line);
-      }
-      result.exported += 1;
-    }
-    if (appended.length) {
-      // The heading is emitted only when the file does not already carry it as a whole LINE,
-      // so a second session appends under the first session's heading. If the host later moves
-      // that heading, A's later lines land at the end of the file rather than under it — a
-      // cosmetic limit, accepted, because the alternative is A rewriting the host's index.
-      const separator = seeded.endsWith('\n') ? '' : '\n';
-      const heading = seeded.split('\n').includes(NATIVE_SECTION) ? '' : `\n${NATIVE_SECTION}\n\n`;
-      fs.appendFileSync(indexFile, `${separator}${heading}${appended.join('')}`);
-    }
-  } catch (e) {
-    result.error = message(e);
-  }
-  return result;
-}
-
 // The rule a capped session block keeps facts by, in the words the block, the log and
 // `docs/hooks.md` all quote. Until J50-2E (2026-09-12) the block was `capLines` over the
 // store's index text, so what was dropped was whatever sorted LAST in the index — the
@@ -796,13 +446,6 @@ function exportToNative(dir: string, store: string): NativeExport {
 // before its own byte cap (J49-B3), so this is a stated rule, not a claim of importance.
 const SESSION_DROP_RULE =
   'durable types first, then most recently recalled (else created) first, then name';
-
-interface IndexedFact {
-  fact: Fact;
-  position: number;
-  line: string;
-  name: string;
-}
 
 interface CappedIndex {
   block: string;
@@ -829,33 +472,6 @@ interface CappedIndex {
  * `header(count)` is handed `"15 of 20"` when something was dropped and `"20"` when not, so
  * a reader who sees a bare number knows the block is whole.
  */
-/**
- * `SESSION_DROP_RULE` as a sort, extracted 2026-09-20 (J62-6) so that the session block and
- * A's export cannot come to disagree about which facts matter most.
- *
- * It was inline in `cappedIndex` and had exactly one caller; the export is the second, and a
- * second copy of a four-key comparator is how "the same rule" stops being the same rule.
- */
-function rankBySessionDropRule(
-  all: readonly IndexedFact[],
-  used: ReadonlyMap<string, string> = new Map(),
-): IndexedFact[] {
-  const text = (value: unknown): string => (value == null ? '' : pyText(value));
-  const decays = (f: IndexedFact): number =>
-    DURABLE_TYPES.some((durable) => pyEqualValue(f.fact.type, durable)) ? 0 : 1;
-  // SINCE #199 (D5): the store's usage ledger first (read-only here — the hook writes nothing),
-  // because recall no longer dates `last_recalled`. The reference's `evidence`.
-  const evidence = (f: IndexedFact): string =>
-    (typeof f.fact.name === 'string' ? used.get(f.fact.name) : undefined) ||
-    text(f.fact.last_recalled) ||
-    text(f.fact.created);
-  const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  return [...all].sort(
-    (a, b) =>
-      decays(a) - decays(b) || cmp(evidence(b), evidence(a)) || cmp(a.name, b.name) || a.position - b.position,
-  );
-}
-
 function cappedIndex(root: string, header: (count: string, total: number) => string, max: number): CappedIndex {
   const store = new MemoryStore(root);
   const { indexLine } = store.internals();
@@ -901,35 +517,6 @@ function countFacts(store: string): number {
   } catch {
     return 0;
   }
-}
-
-// ------------------------------------------- one unreadable fact costs one fact (#119)
-// `MemoryStore.facts()` parses EVERY file and throws on the first it cannot read as a fact,
-// so before job65 one empty, truncated or non-UTF-8 file in the profile store blanked
-// SessionStart outright (the profile block was outside any try) and one in the project store
-// silenced every UserPromptSubmit injection. The hook's contract is "never loud" and the
-// memory doc's is "one bad neighbour cannot take down recall"; neither was true of one file.
-//
-// The store DECLARES the tolerant read (job65/J65-9): `MemoryStore.readableFacts()` answers
-// every fact it can parse and `{file, reason}` for each file it cannot, and
-// `Memory.recallOutcome` reads every layer the same way and hands the left-out files back as
-// `RecallOutcome.skipped`. The hook used to get there by narrowing the store's private
-// `factPaths` on its own instance; it now asks the store, so a file the hook keeps is a file
-// the store read, through the one parser, with no seam the store does not declare.
-
-/** One fact file left out, and the store's own sentence for why. */
-interface SkippedFact {
-  file: string;
-  reason: string;
-}
-
-/**
- * Every fact `store` can read, and the files it could not: `MemoryStore.readableFacts`. A
- * store whose `facts/` cannot be LISTED still throws, exactly as before: that is a layer that
- * could not be read, not a fact.
- */
-function tolerantFacts(store: MemoryStore): { facts: Fact[]; skipped: SkippedFact[] } {
-  return store.readableFacts();
 }
 
 /** "1 fact" / "N facts" (#188). The noun follows the block's TOTAL, the last number shown. */
@@ -1139,12 +726,6 @@ function maybeProbe(run: HookRun, record: Record<string, unknown> | null): strin
   }
 }
 
-/** `String(e.message || e)`, which is what every `catch` in the original wrote by hand. */
-function message(e: unknown): string {
-  if (e instanceof Error) return e.message || String(e);
-  return String(e);
-}
-
 // ---------------------------------------------------------------- SessionStart
 function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string) => string | null): void {
   const cwd = input.cwd || process.cwd();
@@ -1172,7 +753,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   // SessionStart is the event because it is the one that already had to answer this question,
   // it is paid once per session, and `transcript_path` — branch 3, the only branch that works
   // on a machine the operator has not configured — arrives on it.
-  const native = resolveNativeMemory(run, input);
+  const native = resolveNativeMemory(run.home, input.transcript_path);
   //
   // A project store that is NOT the profile dir, and one of two things:
   //   - the host has no auto-memory store we can find → inject the index, as before;
@@ -1669,7 +1250,7 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
   // The host's auto-memory joins as the last, read-only `[native]` layer (#199 J68-11, user
   // ruling A+B), from the directory RULING Q1.2's resolver FOUND — all three branches, since this
   // payload carries `transcript_path` — and never from a slug computed here.
-  const native = resolveNativeMemory(run, input);
+  const native = resolveNativeMemory(run.home, input.transcript_path);
   const m = Memory.layered(input.cwd || process.cwd(), { native: native.dir });
   // `stamp = false` (job64, J64-1): an injection is the HOOK reading the store, not the model
   // asking for a fact, so it must not date `last_recalled`. Before this it did, on every
@@ -3090,7 +2671,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   const ti = input.tool_input;
   const fp = ti && typeof ti === 'object' ? ti['file_path'] : undefined;
   if (typeof fp !== 'string' || !fp) return;
-  const native = resolveNativeMemory(run, input);
+  const native = resolveNativeMemory(run.home, input.transcript_path);
   const base = { event: 'PostToolUse', file: fp, nativeBranch: native.branch };
   const skip = (reason: string, more: LogRecord = {}): void => {
     log(run, { action: 'mirror-skipped', ...base, ...more, reason });

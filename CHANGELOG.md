@@ -454,6 +454,15 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     AttributeError; it now reads no edge from that entry and answers, as the npm package did. This
     second change is not ruled (#316 G7, J95-5, finding F6): `touch.recallfile.linked_names` called
     directly still raises there. The graph file's bytes do not change.
+69. **The hook compares directories as the disk spells them.** With `HOME` spelled in another
+    case than the disk holds (`homedir` for `HomeDir`), or NFC where the disk holds NFD, a hook
+    run whose cwd is that home read the profile store and the project store as two stores. 0.40:
+    with the payload's cwd spelled as the disk spells it, SessionStart exported the profile into
+    the host's native memory directory (`nativeExported: 1`) and Stop previewed a dream merging
+    the store into itself (`dream-preview`, `wouldMerge: 1`); with it spelled as `HOME` is,
+    SessionStart exported nothing. Now `_real_dir` answers the on-disk spelling, as the npm
+    package does: no export and `dream-skip` (`single-layer`) in the first case, the export in
+    the second (owner ruling of 2026-12-04, Q1, the `realDir` half).
 
 ### Changed (npm)
 

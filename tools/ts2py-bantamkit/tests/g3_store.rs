@@ -836,7 +836,9 @@ fn j89_5c_split_with_a_limit_is_refused() {
 /// `.replynative`; those three rows are gone. J95-5 (#316 G7): the touch graph and
 /// `memory_recall file=` are compiled in the call (`touch/graph.ts`, `touch/recallfile.ts`, with
 /// the repository facts they read, `touch/repo.ts`), so the component imports `fileLinks` and the
-/// two sentences from `.recallfile`; those three rows are gone.
+/// two sentences from `.recallfile`; those three rows are gone. J95-6 (#316 G7): the tiers
+/// import `nativeMemoryDir` from `hooknative.ts`, split out of `hookadapter.ts` and compiled in
+/// the call, so the tiers import it from `.hooknative` and its row is gone.
 #[test]
 fn j89_6_component_compiles_with_the_g3_call() {
     let root = repo_root();
@@ -869,6 +871,7 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/touch/repo.ts",
         "runtime-ts/src/touch/graph.ts",
         "runtime-ts/src/touch/recallfile.ts",
+        "runtime-ts/src/hooknative.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

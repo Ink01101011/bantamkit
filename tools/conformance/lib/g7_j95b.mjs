@@ -17,7 +17,7 @@
  * `home` function filled.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -238,6 +238,32 @@ const SPECS = {
     { name: 'loadTurn/integer-like keys (J95-4)', fn: 'turn.loadTurn', args: ['<HOME>', '{"seq":1,"status":{"10":1,"2":2,"a":3}}'],
       why: 'J95-4 sweep F4: the snapshot\'s key order: Python keeps the file\'s (`10`, `2`, `a`); Node `JSON.parse` builds an object, integer-like keys first (`2`, `10`, `a`). `changed` sorts, so no hook answer moves.' },
   ],
+  'storage-tiers': [
+    // J95-6 (#316 G7): the native resolver and `realDir`, split out of the hook dispatcher into
+    // `hooknative.ts` and generated. `realDir` answers the on-disk spelling on both (owner ruling
+    // 2026-12-04, Q1, the realDir half: was the spelling given on Python). The sweep's UNRULED
+    // findings (J95-6 S1-S4; the shim keeps the hand-written answer), each beside an agreeing
+    // neighbour. `<HOME>` stands for the scratch directory on both sides.
+    { name: 'realDir/a directory spelled as the disk spells it (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Dir'], home: (h) => mkdirSync(join(h, 'Dir')) },
+    { name: 'realDir/a directory spelled in another case (Q1, J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/dir'], home: (h) => mkdirSync(join(h, 'Dir')) },
+    { name: 'realDir/NFC given, NFD on disk (Q1, J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/café'], home: (h) => mkdirSync(join(h, 'café')) },
+    { name: 'realDir/a link to a directory (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Link'], home: (h) => { mkdirSync(join(h, 'Dir')); symlinkSync(join(h, 'Dir'), join(h, 'Link')); } },
+    { name: 'realDir/a dangling link (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Dangling'], home: (h) => symlinkSync(join(h, 'nowhere'), join(h, 'Dangling')),
+      why: 'J95-6 sweep S1: a path the native realpath cannot resolve: the hand-written `_real_dir` (kept by the shim) is `os.path.realpath`, which follows the dangling link to `<HOME>/nowhere` (and a missing name below a link to the link\'s target); Node falls back to `path.resolve` and answers `<HOME>/Dangling`.' },
+    { name: 'realDir/a path holding a NUL (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Dir\u0000x'], home: (h) => mkdirSync(join(h, 'Dir')),
+      why: 'J95-6 sweep S2: a path holding a NUL: the hand-written `_real_dir` (kept by the shim) raises ValueError out of `os.path.realpath`; Node\'s native realpath fails and `path.resolve` answers the path as given.' },
+    { name: 'nativeMemoryDir/a plain override (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', '/x/native'], home: () => {} },
+    { name: 'nativeMemoryDir/an override edged with U+0085 (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', '/x/native\u0085'], home: () => {},
+      why: 'J95-6 sweep S3: the override is trimmed by `str.strip` on Python (kept by the shim), which strips U+0085 (and U+001C-U+001F), and by JS `trim` on Node, which does not: `/x/native` against `/x/native\\u0085`.' },
+    { name: 'nativeMemoryDir/an override edged with U+FEFF (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', '﻿/x/native'], home: () => {},
+      why: 'J95-6 sweep S3: JS `trim` strips U+FEFF and `str.strip` (kept by the shim) does not: Node answers `/x/native`, Python `\\ufeff/x/native`. The same pair of sets trims `autoMemoryDirectory`.' },
+    { name: 'nativeMemoryDir/settings naming a readable index (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', null], home: (h) => { mkdirSync(join(h, '.claude')); mkdirSync(join(h, 'nat')); writeFileSync(join(h, 'nat', 'MEMORY.md'), '# m\n'); writeFileSync(join(h, '.claude', 'settings.json'), JSON.stringify({ autoMemoryDirectory: join(h, 'nat') })); } },
+    { name: 'nativeMemoryDir/settings holding NaN (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', null], home: (h) => { mkdirSync(join(h, '.claude')); mkdirSync(join(h, 'nat')); writeFileSync(join(h, 'nat', 'MEMORY.md'), '# m\n'); writeFileSync(join(h, '.claude', 'settings.json'), `{"x": NaN, "autoMemoryDirectory": ${JSON.stringify(join(h, 'nat'))}}`); },
+      why: 'J95-6 sweep S4: CPython `json` (kept by the shim) reads `NaN` (and `Infinity`) and the configured directory answers; `JSON.parse` refuses the file, so Node has no settings answer (null). The host-data tier of `bantamkit_status` follows.' },
+    { name: 'nativeFactText/a plain description (J95-6)', fn: 'hn.factText', args: ['alpha', 'user', 'say "hi"\tก'] },
+    { name: 'nativeFactText/a description holding a lone surrogate (J95-6)', fn: 'hn.factText', args: ['alpha', 'user', 'a\udc80b'],
+      why: 'J95-6 sweep S5: `json.dumps(ensure_ascii=False)` (kept by the shim) writes the lone surrogate raw; `JSON.stringify` escapes it as `\\\\udc80`. The export never hands one over (the fact codec decodes with replacement): a direct call only.' },
+  ],
   statusline: [
     // The pure pieces, compared before only through the `--statusline` process.
     { name: 'columns/emoji states are two wide', fn: 'sl.columns', args: ['bantamkit Active 🟢'] },
@@ -266,6 +292,7 @@ async function nodeFns(ctx) {
   const D = (m) => import(pathToFileURL(join(ctx.runtimeTs, 'dist', `${m}.js`)).href);
   const [rn, sl, sum, graph, log, rf, repo] = await Promise.all([D('replynative'), D('statusline'), D('touch/summary'), D('touch/graph'), D('touch/log'), D('touch/recallfile'), D('touch/repo')]);
   const turn = await D('touch/bashturn');
+  const hn = await D('hooknative');
   const refsMod = await D('touch/refs');
   const fs = await import('node:fs');
   const under = (home, p) => {
@@ -319,6 +346,21 @@ async function nodeFns(ctx) {
       const got = turn.loadTurn(a[0], 's');
       return JSON.stringify(got === null ? null : [got[0], [...got[1]]]);
     },
+    'hn.realDir': (a) => under(a[0], hn.realDir(a[0] + a[1])),
+    'hn.dirEnv': (a) => {
+      const key = 'CLAUDE_COWORK_MEMORY_PATH_OVERRIDE';
+      const before = process.env[key];
+      if (a[1] === null) delete process.env[key];
+      else process.env[key] = a[1];
+      try {
+        const got = hn.nativeMemoryDir(a[0]);
+        return got === null ? null : got.startsWith(a[0]) ? `<HOME>${got.slice(a[0].length)}` : got;
+      } finally {
+        if (before === undefined) delete process.env[key];
+        else process.env[key] = before;
+      }
+    },
+    'hn.factText': (a) => hn.nativeFactText(a[0], a[1], a[2]),
     'repo.gitLen': (a) => {
       const found = repo.findRepo(a[0]);
       const out = found === null ? null : repo.git(found, a[1]);
