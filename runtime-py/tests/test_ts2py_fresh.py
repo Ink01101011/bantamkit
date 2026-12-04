@@ -295,7 +295,7 @@ _G1_G4 = [
         "shiftwork", "skilllabel", "skillfile", "skillhost", "skillaudit", "memory/skills",
         "skilldraftcore", "skillinstallcore", "skillminecore", "skillpromote", "skillreport",
         "skillproposecore", "statusline", "touch/log", "touch/context", "touch/refs",
-        "replynative", "touch/summary",
+        "replynative", "touch/summary", "touch/repo", "touch/bashturn",
     )
 ]
 
