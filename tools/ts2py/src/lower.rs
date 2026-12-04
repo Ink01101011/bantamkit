@@ -455,6 +455,9 @@ const METHODS: &[(&str, usize, usize, Option<usize>, Ret)] = &[
     ("equals", 1, 1, None, Ret::Bool),
     // J93-3 (#316 G5: shiftworkcore): `Array.prototype.flatMap`, depth 1.
     ("flatMap", 1, 1, Some(0), Ret::List),
+    // J95-4 (#316 G7: touch/repo, G7-4): `String.prototype.normalize`, NFC only (the runtime
+    // refuses any other form); Node's answer where CPython's Unicode tables are older.
+    ("normalize", 0, 1, None, Ret::Str),
 ];
 
 /// J86-R finding 3: every method a builtin prototype the subset can reach carries (String, Array,
