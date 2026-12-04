@@ -276,6 +276,8 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
         "runtime-ts/src/storage/coldindex.ts",
+        // J95-1C (#316 G7): the hot index imports the compiled touch refs (no adapter row since).
+        "runtime-ts/src/touch/refs.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
