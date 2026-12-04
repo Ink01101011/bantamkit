@@ -2729,6 +2729,10 @@ The first compile counted these refusals; each closed as said:
 - `replynative.ts` a local `mode` shadowing the module function `mode`: renamed `kind`.
 - `touch/summary.ts` `(b & 0xc0) === 0x80` (`&` is outside the subset): respelled as the range
   `b >= 0x80 && b < 0xc0` (`isContinuation`), the same set of bytes.
+- `touch/summary.ts` `edited`: not a refusal but a cost. `if (!out.includes(p)) out.push(p)` over
+  every edit row scanned `out` per row, quadratic once generated (`summary.last_session_line`
+  over a 4,297-row real log: 64.8 ms against the hand-written 16.1); respelled with a `Set` of the
+  paths kept, the same SameValueZero test, first appearance kept.
 
 | # | Rule | Pinned by |
 |---|---|---|

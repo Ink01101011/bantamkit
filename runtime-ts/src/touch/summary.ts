@@ -77,8 +77,15 @@ function edited(rows: readonly Touch[]): string[] {
     if (EDIT.has(r.op)) keyed.push([seqOf(r['seq']) ?? -1, i, r.path]);
   });
   keyed.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+  // J95-1C: first appearance kept through a Set (the same SameValueZero test `includes` makes),
+  // not a scan of `out` per row: generated, the scan was quadratic over a long log.
   const out: string[] = [];
-  for (const [, , p] of keyed) if (!out.includes(p)) out.push(p);
+  const seen = new Set<string>();
+  for (const [, , p] of keyed) {
+    if (seen.has(p)) continue;
+    seen.add(p);
+    out.push(p);
+  }
   return out;
 }
 
