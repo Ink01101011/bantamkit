@@ -108,6 +108,13 @@ why = "Python is the reference: errors.ts says its `BantamError` is the base the
 
 [[adapter]]
 module = "node:fs"
+name = "accessSync"
+py_name = "access_sync"
+kind = "function"
+why = "Node builtin, J95-4 (touch/repo `gitCandidate`, POSIX only): `fs.accessSync(path, fs.constants.X_OK)` is libuv's `uv_fs_access`, `access(2)` with the real uid, which `os.access(path, os.X_OK)` calls; a refusal is Node's EACCES (or ENOENT, ENOTDIR), raised here as the OSError of that errno so a compiled `catch` sees an fs error. Only the `X_OK` mode (1) is in the subset. `--suite touch-bound` (the stat walk over a non-executable `git` and an executable one) compares it."
+
+[[adapter]]
+module = "node:fs"
 name = "existsSync"
 py_name = "exists_sync"
 kind = "function"
@@ -1170,7 +1177,7 @@ module = "node:child_process"
 name = "spawnSync"
 py_name = "spawn_sync"
 kind = "function"
-why = "Python is the reference: `probePasses` is the port of `shiftwork.py`'s `_probe_passes`, and the only call is `spawnSync(probe, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`. The adapter is the reference's `subprocess.run(probe, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL, timeout=timeout / 1000)`, which kills the shell with SIGKILL at the timeout (J93-2 gave Node the same signal), answered as `{status}` or `{status: null, error}` for a shell that could not start or ran past the timeout; any other call is refused. `--suite shiftwork` (relay/*, `settled/relay-probe-ignores-sigterm` under BANTAMKIT_CONFORMANCE_SLOW=1) compares the answers."
+why = "Three calls, any other refused. (1) Python is the reference: `probePasses` is the port of `shiftwork.py`'s `_probe_passes`, `spawnSync(probe, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`; the adapter is the reference's `subprocess.run(probe, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL, timeout=timeout / 1000)`, which kills the shell with SIGKILL at the timeout (J93-2 gave Node the same signal), answered as `{status}` or `{status: null, error}` for a shell that could not start or ran past the timeout; `--suite shiftwork` (relay/*, `settled/relay-probe-ignores-sigterm` under BANTAMKIT_CONFORMANCE_SLOW=1) compares the answers. (2) J95-4, touch/repo `gitRuns`: `spawnSync(file, argv, {env, timeout, windowsHide: true, stdio: 'ignore'})` is the reference's `_git_runs` (`subprocess.run`, every stream DEVNULL, `CREATE_NO_WINDOW` on win32 for `windowsHide`), answered as Node's object: past the timeout `{status: null, signal, error}` with `error.code` `ETIMEDOUT`, a failed spawn `{status: null, error}` (the OSError: `code` its errno's name, `ENOENT`, `EACCES`, `ENOEXEC`), a signal `{status: null, signal}`, else `{status}`. (3) J95-4, touch/repo `git`: `spawnSync('git', argv, {cwd, env, timeout, windowsHide: true, encoding: 'buffer', maxBuffer})`: stdin empty (Node's closed pipe), stdout and stderr each read to at most `maxBuffer` bytes by a reader thread, one byte more kills and reaps the child and answers `error.code` `ENOBUFS` (Node's maxBuffer; owner ruling 2026-12-04 Q15: the hand-written `git` read without a bound), past the timeout `ETIMEDOUT`, else `{status, signal, error, stdout}` with `error` undefined and stdout a Buffer. Node signals SIGTERM at the timeout and this adapter SIGKILL (the reference's `subprocess.run`); `touch/repo.ts` reads only whether `signal` and `error` are set and `error.code`, so no answer differs. `--suite touch-probe-retry` (a git that hangs, a git that exits), `--suite touch-refs` (`git/output over 64 MiB`, `lsFiles`, `renames`) and `--suite touch-turn` (`git status`) compare the answers; Windows unmeasured."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -1373,20 +1380,6 @@ py_name = "py_lstrip"
 kind = "function"
 contract = "str"
 why = "Python is the reference: `pyLstrip` is CPython's `str.lstrip()` with no argument (pysem.ts measured its 29-character set against `str.isspace()`, as for `pyStrip`); the hand-written skillmine's `is_correction` called `.lstrip()`. An exact `str` for a `str`, anything else refused (TypeError)."
-
-[[adapter]]
-module = "runtime-ts/src/touch/repo.ts"
-name = "findRepo"
-py_name = "find_repo"
-kind = "function"
-why = "Python is the reference: touch/repo.ts ports touch/repo.py (G7, not compiled); `find_repo`'s frozen `Repo` is answered as the plain object `{top, gitdir, id}` the TypeScript returns, null for none. `--suite skill-miner` compares `repo_key` and the session pieces' repositories."
-
-[[adapter]]
-module = "runtime-ts/src/touch/repo.ts"
-name = "relPath"
-py_name = "rel_path"
-kind = "function"
-why = "Python is the reference: `relPath` ports touch/repo.py's `relpath(repo, path)`, called with the `Repo` the plain object names (the one `findRepo` answered). The hand-written skillmine called `relpath` on the same repository and path."
 
 [[adapter]]
 module = "node:path"

@@ -1040,7 +1040,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts` and `touch/context.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/repo.ts` and `touch/bashturn.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1064,6 +1064,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/skillreport.ts runtime-ts/src/skillproposecore.ts runtime-ts/src/statusline.ts \
   runtime-ts/src/touch/log.ts runtime-ts/src/touch/context.ts \
   runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts \
+  runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -4379,12 +4380,14 @@ ruled by the owner on 2026-12-04.** Findings 4 and 12 are fixed by J94-OF; findi
   the improve step`; the number, float and `true` cases are red on the old Python. A seeded sweep
   of 1,712 malformed records, state entries and sources through `improve_step` found no other
   disagreement (J94-OF's report). Migration entry 64.
-- Finding 5, RULED, lands with G7 (#316 G7, job95): `find_repo` on a cwd spelled in another case on
-  a case-insensitive disk (predates G6). Python keeps the spelling given (`os.path.realpath`), Node
-  answers the on-disk spelling (`realpathSync.native`), so the repo top and the repo id differ.
-  Ruling: both runtimes record the on-disk spelling, NFC-normalised. Reproduce (macOS, APFS):
-  `git init <d>/Repo`, then `find_repo("<d>/repo")` answers top `<d>/repo`, id `00cae02f0d350f79`
-  in Python and `findRepo` top `<d>/Repo`, id `066cd0e371f1b98f` in Node (J94-RF, one run).
+- Finding 5, RULED, landed in J95-4 (#316 G7, job95; *G7: the repository rulings*, below):
+  `find_repo` on a cwd spelled in another case on a case-insensitive disk (predates G6). Python
+  kept the spelling given (`os.path.realpath`), Node answers the on-disk spelling
+  (`realpathSync.native`), so the repo top and the repo id differed. Ruling: both runtimes record
+  the on-disk spelling, NFC-normalised. Reproduce (macOS, APFS): `git init <d>/Repo`, then
+  `find_repo("<d>/repo")` answered top `<d>/repo`, id `00cae02f0d350f79` in Python and `findRepo`
+  top `<d>/Repo`, id `066cd0e371f1b98f` in Node (J94-RF, one run); since J95-4 both answer
+  `<d>/Repo` and `066cd0e371f1b98f`.
 - Finding 12, FIXED (J94-OF), unmeasured on Windows: the Windows branch of the `fs.rmSync` adapter's
   `_remove_all` (`_ts2py_adapters.py`) decided directory-or-not from `os.lstat`'s mode, which is
   `S_IFDIR` for a directory junction, and recursed into it, so the junction's TARGET's contents
@@ -4455,6 +4458,53 @@ three seeds of 400 calls per function over `rn.*`, `refs.*`, `sum.*`) found no d
 the generated Python and Node but `rn.mode` given a lone surrogate directly (the shim's S7
 replacement; Node's env never holds one), and every generated-vs-hand-written difference in one
 of the rulings above.
+
+### G7: the repository rulings (#316 G7, J95-4)
+
+`touch/repo.ts` and `touch/bashturn.ts` are generated (`tools/ts2py/RULES.md`, *J95-4*);
+`touch/repo.py` and `touch/bashturn.py` are shims that keep the Python surface (`Repo` the frozen
+dataclass, a snapshot a `dict`). The owner's rulings of 2026-12-04 that landed with them, each a
+compared case with a literal per side, red with the old answer back on the side that moved:
+
+- Q1, the spelling: `findRepo` / `find_repo` and `relPath` / `relpath` answer the on-disk letter
+  case (Python's realpath is the `realpathSync.native` adapter, realpath(3)), `relPath`'s answer is
+  NFC-normalised, and a `.git` file's BOM is stripped (the generated `trim`). `--suite hooks`
+  `post-edit/file-path-in-another-case`, `cwd-in-another-case`, `gitfile-with-a-bom` (Python
+  moved) and `nfd-name-on-disk-given-nfc` (Node moved). Data: a canonical cwd's repo id is
+  unchanged (65 checkouts under `~/Documents`, the hand-written id against the generated one: 0
+  moved); of the 39 real touch logs (copies), 23 are the id of a canonical top and 0 the id of a
+  case variant of one (J95-4, re-measured). A user who opened a session from a case-variant cwd
+  before 1.0.0 has that history under the variant's id; it is not migrated. Linux (a
+  case-sensitive disk: the variant spelling does not exist, so nothing moves) and Windows (NTFS is
+  case-insensitive; `realpathSync.native` there is `GetFinalPathNameByHandleW`, which the adapter
+  does not call: `repo_id` upper-cases the drive letter, the rest of the path is unmeasured) are
+  unmeasured.
+- Q7, a lone surrogate: `relPath` answers null for a file name holding a lone surrogate, high or
+  low, so no touch row is written (`post-edit/name-lone-high-surrogate`: Node moved;
+  `post-edit/name-lone-low-surrogate`: both moved, the sides still agree). A row already in a log
+  is still read back: `session-start/after-a-lone-low-surrogate-row` stays UNRULED (J95-7).
+- Q13 policy (a), a probe that times out: `git --version` running past `GIT_TIMEOUT_MS` answers
+  false and is kept `GIT_PROBE_TIMEOUT_TTL_S` (60 s), in memory and in `git-probe.json` as
+  `{"key", "timeout": true}` (no `ok`: a reader from before the ruling ignores it). A spawn error
+  or a signal is still never kept (#347). `--suite touch-probe-retry` (both moved: each retried at
+  once before).
+- Q14, `headPrint` reads `.git/HEAD` raw: a CR inside it is a byte of the ref name (Python moved;
+  it read with universal newlines). `--suite touch-refs` `headPrint/HEAD with a CR inside`.
+- Q15, `git()` answers null above 64 MiB (`GIT_MAX_BUFFER`, Node's `maxBuffer`) on both; Python
+  reads at most the cap from each stream, then kills and reaps the child (Python moved: it read
+  any size). `--suite touch-refs` `git/output over 64 MiB`.
+
+The J95-4 three-way sweep (0.40.0's hand-written Python at 015f1862, the generated Python, Node;
+three seeds of 400 calls each of `find_repo`, `relpath`, `git`, `head_print`, `snapshot`,
+`changed`, `load_turn`, `save_turn` over case variants, NFD/NFC, a BOM'd worktree, a linked
+worktree, a symlinked top, a bare repo, lone surrogates and NULs) found every generated-vs-hand-
+written difference in Q1, Q7 or Q14 but four, which the shims keep as the hand-written module
+answered and which are pinned UNRULED (`lib/g7_j95b.mjs`, the `(J95-4)` specs; owner questions):
+F1 a cwd or path holding a NUL, or a cwd the OS cannot encode, is no repository in Python
+(`touch-refs`); F2 `changed` compares entries with Python `!=` (`true` equals `1`, a `null` entry
+an absent one), F3 `save_turn` writes integer-like keys in code-point order, F4 `load_turn` reads
+`NaN` and keeps the file's key order (`touch-turn`). No hook answer moves on F3 or F4 (`changed`
+sorts its paths).
 
 ## Concurrency
 

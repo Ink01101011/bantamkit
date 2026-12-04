@@ -3650,42 +3650,248 @@ def py_os_error_at(error, path, *_):
     return str(OSError(error.errno, error.strerror, str(path)))
 
 
-def spawn_sync(command, options=_JS_UNDEFINED, *rest):
-    """`spawnSync(command, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`,
-    where shiftwork.ts runs a relay probe: Python is the reference, `shiftwork.py`'s
-    `_probe_passes`, `subprocess.run(command, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL,
-    timeout=timeout / 1000)` (which kills the shell with SIGKILL at the timeout, as the port's
-    `killSignal` asks since J93-2). Answers `{status}` with the exit status, or `{status: null,
-    error}` when the shell could not start or ran past the timeout."""
+def spawn_sync(command, args=_JS_UNDEFINED, options=_JS_UNDEFINED, *rest):
+    """`spawnSync` in the three calls the subset makes, each answered as the object Node returns
+    (`status`, `signal`, `error`, `stdout` where the call reads it):
+
+    - `spawnSync(command, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`,
+      where shiftwork.ts runs a relay probe: Python is the reference, `shiftwork.py`'s
+      `_probe_passes`, `subprocess.run(command, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL,
+      timeout=timeout / 1000)` (which kills the shell with SIGKILL at the timeout, as the port's
+      `killSignal` asks since J93-2). Answers `{status}` with the exit status, or `{status: null,
+      error}` when the shell could not start or ran past the timeout.
+    - J95-4 (touch/repo `gitRuns`): `spawnSync(file, argv, {env, timeout, windowsHide: true,
+      stdio: 'ignore'})`: `_spawn_quiet`.
+    - J95-4 (touch/repo `git`): `spawnSync(file, argv, {cwd, env, timeout, windowsHide: true,
+      encoding: 'buffer', maxBuffer})`: `_spawn_capped`.
+    """
     import subprocess as _subprocess
 
-    keys = {"shell", "cwd", "stdio", "timeout", "killSignal"}
+    if options is _JS_UNDEFINED and isinstance(args, dict):
+        options = args
+        keys = {"shell", "cwd", "stdio", "timeout", "killSignal"}
+        if (
+            rest
+            or not isinstance(command, str)
+            or set(options) != keys
+            or options["shell"] is not True
+            or options["stdio"] != "ignore"
+            or options["killSignal"] != "SIGKILL"
+        ):
+            raise TypeError(
+                "ts2py: spawnSync of anything but a relay probe's call is outside the subset"
+            )
+        try:
+            done = _subprocess.run(
+                command,
+                shell=True,
+                cwd=options["cwd"],
+                stdin=_subprocess.DEVNULL,
+                stdout=_subprocess.DEVNULL,
+                stderr=_subprocess.DEVNULL,
+                timeout=options["timeout"] / 1000,
+                check=False,
+            )
+        except (OSError, _subprocess.SubprocessError) as error:
+            return {"status": None, "error": error}
+        return {"status": done.returncode}
     if (
         rest
         or not isinstance(command, str)
+        or not isinstance(args, list)
+        or not all(isinstance(a, str) for a in args)
         or not isinstance(options, dict)
-        or set(options) != keys
-        or options["shell"] is not True
-        or options["stdio"] != "ignore"
-        or options["killSignal"] != "SIGKILL"
+        or not isinstance(options.get("env"), dict)
+        or options.get("windowsHide") is not True
+        or type(options.get("timeout")) not in (int, float)
     ):
-        raise TypeError(
-            "ts2py: spawnSync of anything but a relay probe's call is outside the subset"
+        raise TypeError("ts2py: spawnSync of anything but git's calls is outside the subset")
+    env = {str(k): str(v) for k, v in options["env"].items()}
+    if set(options) == {"env", "timeout", "windowsHide", "stdio"} and options["stdio"] == "ignore":
+        return _spawn_quiet([command, *args], env, options["timeout"])
+    if (
+        set(options) == {"cwd", "env", "timeout", "windowsHide", "encoding", "maxBuffer"}
+        and options["encoding"] == "buffer"
+        and isinstance(options["cwd"], str)
+        and type(options["maxBuffer"]) in (int, float)
+    ):
+        return _spawn_capped(
+            [command, *args], options["cwd"], env, options["timeout"], options["maxBuffer"]
         )
+    raise TypeError("ts2py: spawnSync of anything but git's calls is outside the subset")
+
+
+# Win32 `CREATE_NO_WINDOW`: what Node's `windowsHide: true` sets for a console child (#208 N3).
+_CREATE_NO_WINDOW = 0x08000000
+
+
+def _no_window():
+    """The spawn kwargs for `windowsHide: true`: `creationflags=CREATE_NO_WINDOW` on win32 (so a
+    git child never flashes a console window, #208 N3), nothing elsewhere (platform-checked: the
+    argument is Windows-only)."""
+    import subprocess as _subprocess
+    import sys as _sys
+
+    if _sys.platform == "win32":
+        return {"creationflags": getattr(_subprocess, "CREATE_NO_WINDOW", _CREATE_NO_WINDOW)}
+    return {}
+
+
+def _spawn_error(code):
+    """An OSError of the errno named `code`, as Node's `spawnSync` sets `error` (its `code` is
+    what a compiled read of `r.error.code` answers)."""
+    number = getattr(_errno, code)
+    return OSError(number, f"spawnSync {code}")
+
+
+def _signal_name(returncode):
+    """Node's `signal` for a child a signal ended (a negative `returncode`), else None."""
+    import signal as _signal
+
+    if returncode >= 0:
+        return None
     try:
-        done = _subprocess.run(
-            command,
-            shell=True,
-            cwd=options["cwd"],
+        return _signal.Signals(-returncode).name
+    except ValueError:
+        return f"SIG{-returncode}"
+
+
+def _spawn_quiet(argv, env, timeout):
+    """`spawnSync(argv[0], argv[1:], {env, timeout, windowsHide: true, stdio: 'ignore'})`: the
+    reference's `_git_runs` (`subprocess.run`, every stream DEVNULL, `timeout / 1000`). Past the
+    timeout the child is killed and the answer is Node's `{status: null, signal, error: ETIMEDOUT}`;
+    a spawn that fails is `{status: null, error}` with the OSError (`code` its errno's name);
+    otherwise `{status, signal}` (a signal: `status` null and its name)."""
+    import subprocess as _subprocess
+
+    try:
+        done = _subprocess.run(  # argv list, no shell
+            argv,
             stdin=_subprocess.DEVNULL,
             stdout=_subprocess.DEVNULL,
             stderr=_subprocess.DEVNULL,
-            timeout=options["timeout"] / 1000,
+            timeout=timeout / 1000,
+            env=env,
             check=False,
+            **_no_window(),
         )
-    except (OSError, _subprocess.SubprocessError) as error:
-        return {"status": None, "error": error}
-    return {"status": done.returncode}
+    except _subprocess.TimeoutExpired:
+        return {"status": None, "signal": "SIGKILL", "error": _spawn_error("ETIMEDOUT")}
+    except OSError as error:
+        return {"status": None, "signal": None, "error": error}
+    signal = _signal_name(done.returncode)
+    return {"status": None if signal else done.returncode, "signal": signal}
+
+
+def _spawn_capped(argv, cwd, env, timeout, cap):
+    """`spawnSync(argv[0], argv[1:], {cwd, env, timeout, windowsHide: true, encoding: 'buffer',
+    maxBuffer: cap})`, as Node bounds it (J95-4, owner ruling 2026-12-04 Q15): stdin empty, stdout
+    and stderr each read to at most `cap` bytes; one byte more kills the child and answers
+    `{status: null, error: ENOBUFS}` (no unbounded read), running past `timeout` ms kills it and
+    answers `{status: null, signal, error: ETIMEDOUT}`, a spawn that fails `{status: null, error}`;
+    otherwise `{status, signal, stdout}` with stdout the bytes read (a Buffer). The child is always
+    reaped before the answer."""
+    import subprocess as _subprocess
+    import threading as _threading
+
+    try:
+        child = _subprocess.Popen(  # argv list, no shell
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=_subprocess.DEVNULL,
+            stdout=_subprocess.PIPE,
+            stderr=_subprocess.PIPE,
+            **_no_window(),
+        )
+    except OSError as error:
+        return {"status": None, "signal": None, "error": error, "stdout": None}
+    over = _threading.Event()
+    held = [bytearray(), bytearray()]
+
+    def drain(stream, buf):
+        try:
+            while True:
+                chunk = stream.read1(65536)
+                if not chunk:
+                    return
+                buf += chunk
+                if len(buf) > cap:
+                    over.set()
+                    return
+        except (OSError, ValueError):
+            return
+
+    readers = [
+        _threading.Thread(target=drain, args=(child.stdout, held[0]), daemon=True),
+        _threading.Thread(target=drain, args=(child.stderr, held[1]), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    deadline = _time.monotonic() + timeout / 1000
+    timed_out = False
+    for reader in readers:
+        while reader.is_alive() and not over.is_set():
+            left = deadline - _time.monotonic()
+            if left <= 0:
+                timed_out = True
+                break
+            reader.join(min(left, 0.05))
+        if timed_out or over.is_set():
+            break
+    if not timed_out and not over.is_set():
+        try:
+            child.wait(max(deadline - _time.monotonic(), 0))
+        except _subprocess.TimeoutExpired:
+            timed_out = True
+    killed = timed_out or over.is_set()
+    if killed:
+        child.kill()
+    child.wait()
+    for reader in readers:
+        # A killed child's grandchild can hold a pipe open: give the readers a moment, never wait
+        # on them (the reference's `subprocess.run` only waits for the killed child itself).
+        reader.join(0.2 if killed else None)
+    if not any(reader.is_alive() for reader in readers):
+        child.stdout.close()
+        child.stderr.close()
+    # Every answer holds the four members `git()` reads, `error` undefined when there is none (as
+    # Node leaves it); a killed child's partial `stdout` is the bytes read so far.
+    if over.is_set():
+        return {
+            "status": None,
+            "signal": None,
+            "error": _spawn_error("ENOBUFS"),
+            "stdout": bytes(held[0]),
+        }
+    if timed_out:
+        return {
+            "status": None,
+            "signal": "SIGKILL",
+            "error": _spawn_error("ETIMEDOUT"),
+            "stdout": bytes(held[0]),
+        }
+    signal = _signal_name(child.returncode)
+    return {
+        "status": None if signal else child.returncode,
+        "signal": signal,
+        "error": _JS_UNDEFINED,
+        "stdout": bytes(held[0]),
+    }
+
+
+def access_sync(path, mode=_JS_UNDEFINED, *rest):
+    """`fs.accessSync(path, X_OK)` (J95-4, touch/repo's stat walk, POSIX only): `access(2)` with
+    the real uid, which `os.access` calls. A path that cannot be stat'ed raises that OSError
+    (ENOENT, ENOTDIR, as Node's binding gets them); one this user may not execute is EACCES. Only
+    the `X_OK` mode (1) is in the subset."""
+    if rest or isinstance(mode, bool) or mode != 1:
+        raise TypeError("ts2py: fs.accessSync with a mode other than X_OK is outside the subset")
+    target = _node_path(path, "fs.accessSync")
+    _os.stat(target)
+    if not _os.access(target, _os.X_OK):
+        raise OSError(_errno.EACCES, _os.strerror(_errno.EACCES), path)
+    return _JS_UNDEFINED
 
 
 def load_schema(name, *_):
@@ -4016,34 +4222,6 @@ def py_lstrip(s, *_):
     if type(s) is not str:
         raise TypeError("ts2py: pyLstrip of anything but a string is outside the subset")
     return s.lstrip()
-
-
-def _repo_out(repo):
-    """A hand-written `bantamkit.touch.repo.Repo` as the plain object `findRepo` answers."""
-    if repo is None:
-        return None
-    return {"top": repo.top, "gitdir": repo.gitdir, "id": repo.id}
-
-
-def find_repo(cwd, *_):
-    """`findRepo(cwd)` (runtime-ts/src/touch/repo.ts, G7, not compiled): Python is the reference,
-    `bantamkit.touch.repo.find_repo`, its `Repo` answered as the plain object `{top, gitdir, id}`
-    the TypeScript returns (null for none)."""
-    from bantamkit.touch.repo import find_repo as _find
-
-    if type(cwd) is not str:
-        raise TypeError("ts2py: findRepo of anything but a string is outside the subset")
-    return _repo_out(_find(cwd))
-
-
-def rel_path(repo, p, *_):
-    """`relPath(repo, p)` (runtime-ts/src/touch/repo.ts): Python is the reference,
-    `bantamkit.touch.repo.relpath` of the `Repo` the plain object names."""
-    from bantamkit.touch.repo import Repo, relpath
-
-    if not isinstance(repo, dict) or type(p) is not str:
-        raise TypeError("ts2py: relPath of anything but a repo and a string is outside the subset")
-    return relpath(Repo(top=repo["top"], gitdir=repo["gitdir"], id=repo["id"]), p)
 
 
 def path_is_absolute(p, *_):

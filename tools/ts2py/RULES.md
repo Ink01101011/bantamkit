@@ -2776,3 +2776,77 @@ Moved: `_generated/refs.py`, `_generated/replynative.py`, `_generated/summary.py
 `skillminecore.py` (import lines; `context`'s `shortest_suffix` answer wrapped in `_js_str`),
 `dream.py` (the `scan[MATCHES]` read and its source hash). Every other generated module recompiles
 byte for byte.
+
+## J95-4 (#316 G7: `touch/repo.ts` and `touch/bashturn.ts` generated)
+
+`touch/repo.ts` and `touch/bashturn.ts` are compiled in the G1-G7 call (after `touch/summary.ts`)
+to `_generated/repo.py` and `_generated/bashturn.py`. `bantamkit/touch/repo.py` and
+`bantamkit/touch/bashturn.py` are now the Python surface over them:
+
+- `touch.repo`: the constants as ints and strings; `Repo` stays the frozen dataclass (the
+  generated functions take and answer the plain object `{top, gitdir, id}`, converted at the
+  crossing); `renames` answers a `dict`; `_forget_probes()` empties the two in-memory probe caches
+  (tests only). `find_repo` and `relpath` keep the hand-written answer for a NUL or a cwd the OS
+  cannot encode (finding F1 below).
+- `touch.bashturn`: `snapshot` answers a `dict` (the generated `Map` converted); `changed`,
+  `save_turn` and `load_turn` stay hand-written (findings F2-F4 below) until the owner rules.
+
+The first compile counted these refusals; each closed as said:
+
+- `import fs from 'node:fs'` / `import path from 'node:path'` (default imports): respelled
+  `import * as`.
+- `path.join(common, ...head.slice(5).split('/'))` (a spread argument): `joinParts(base, parts)`,
+  a loop of two-argument joins, the same path (`path.join` normalises once either way).
+- `process.platform === 'win32'`: respelled `path.sep === '\\'`, true exactly on win32.
+- `fs.constants.X_OK` ("unsupported global fs"): the constant `X_OK = 1`, its value on every OS.
+- `fs.accessSync`: a new adapter row (below).
+- `s.normalize('NFC')`: G7-4 below.
+- `bashturn.ts` `Object.create(null)` as the turn file's `status`: respelled
+  `Object.fromEntries(sorted entries)` (a plain object: the integer-like key order is the JS one,
+  see F3); `Math.random()` in the temp name: respelled `randomBytes(4).toString('hex')`.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G7-4 | `s.normalize('NFC')` and `s.normalize()` are `_js_m_normalize`: CPython's `unicodedata.normalize('NFC', s)`, with Node's answer where CPython's tables are older than Node v26.13.0's (ICU, Unicode 17.0). Measured over every code point: CPython 3.11, 3.12 and 3.13 compose 20 pairs Node composes (the Unicode 16.0 compositions of Todhri, Tulu-Tigalari, Gurung Khema and Kirat Rai; 3.14: 0), and give canonical combining class 0 to marks Node classes (56 code points on 3.11, 46 on 3.12 and 3.13, 34 on 3.14; their union, 56 in 23 ranges, is the table). A string holding none of those code points (an ASCII fast path first) is CPython's NFC; one holding any is decomposed, reordered and composed with the tables. Any other form is refused at run time (TypeError). `touch/repo.ts`'s `relPath` uses it (owner ruling Q1) | `tools/ts2py/tests/g7_4.rs` (`fixtures/g7_4_probe.ts` against what Node printed: eleven examples and a digest of 4,000 seeded strings over those code points, Hangul and a lone surrogate; green on 3.11, 3.12, 3.13 and 3.14; red with the tables switched off; `'NFD'` refused). A 100,000-string seeded corpus (J95-4 scratch `g74/`) answered as Node on all four interpreters, where plain CPython NFC was apart on 13,763 / 11,137 / 11,137 / 8,201 |
+
+**The owner rulings this unit lands** (2026-12-04; each a compared case both sides pass, red with
+the old answer back on the side that moved):
+
+- Q1, the spelling: both runtimes answer the on-disk letter case (Python's realpath is the
+  `realpathSync.native` adapter), `relPath` NFC-normalised (G7-4), a `.git` file's BOM stripped
+  (the generated `trim`). `--suite hooks` `post-edit/file-path-in-another-case`,
+  `cwd-in-another-case`, `gitfile-with-a-bom`, `nfd-name-on-disk-given-nfc`.
+- Q7: `relPath` answers null for a file name holding a lone surrogate, high or low
+  (`wellFormedText`: the text survives a UTF-8 round trip), so no touch row is written.
+  `post-edit/name-lone-high-surrogate`, `post-edit/name-lone-low-surrogate`.
+- Q13 policy (a): a probe whose `git --version` ran past `GIT_TIMEOUT_MS` (Node's `ETIMEDOUT`) is
+  kept `GIT_PROBE_TIMEOUT_TTL_S` (60 s) in memory and on disk (`{"key", "timeout": true}`); a
+  spawn error or a signal is still not kept (#347). `--suite touch-probe-retry`.
+- Q14: `headPrint` reads `.git/HEAD` raw (`readFileSync(...).toString('utf8')`, no newline
+  translation). `--suite touch-refs` `headPrint/HEAD with a CR inside`.
+- Q15: `git()` passes `maxBuffer: GIT_MAX_BUFFER` (64 MiB, Node's default made explicit) and
+  answers null past it. `--suite touch-refs` `git/output over 64 MiB`.
+
+**Findings, pinned UNRULED** (`lib/g7_j95b.mjs`, the `(J95-4)` specs, each beside an agreeing
+neighbour; the shims keep the hand-written answer, the generated module answers Node's): F1 a cwd
+or file path holding a NUL, or a cwd U+D800-U+DC7F / U+DD00-U+DFFF the OS cannot encode, is no
+repository / outside it in Python, Node answers the repository above it (`touch-refs`); F2
+`changed` compares entries with Python `!=` (`true` == `1`, `null` == absent), Node by
+`JSON.stringify`; F3 `save_turn` writes keys in code-point order (`sort_keys`), Node integer-like
+keys first; F4 `load_turn` reads `NaN` and keeps the file's key order, Node refuses `NaN` and puts
+integer-like keys first (`touch-turn`).
+
+### Adapters (J95-4)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `spawnSync` (`node:child_process`), the two `touch/repo.ts` calls | the probe `{env, timeout, windowsHide, stdio: 'ignore'}`: `subprocess.run` with every stream DEVNULL (`_spawn_quiet`); `git()` `{cwd, env, timeout, windowsHide, encoding: 'buffer', maxBuffer}`: `Popen`, stdout and stderr each drained by a thread to at most `maxBuffer` bytes (`_spawn_capped`), the child killed and reaped on the cap or the timeout. Answers: past the timeout `{status: null, signal, error: ETIMEDOUT}`, past the cap `{status: null, error: ENOBUFS}` (one byte over; exactly the cap is no error, as Node), a spawn that fails `{status: null, error}` (the OSError: `code` its errno's name, G2-4), else `{status, signal, error: undefined, stdout: bytes}`; `windowsHide` is `CREATE_NO_WINDOW` on win32 (#208 N3) | Node's `spawnSync` measured on v26.13.0: a timeout sets `error.code` ETIMEDOUT and `signal` SIGTERM (`git()` and the probe read only `error`); an overflow of stdout or stderr ENOBUFS; a signal no error | `--suite touch-probe-retry`, `--suite touch-refs` (`git/output over 64 MiB`), `--suite touch-turn`, `--suite hooks`; `test_touch_log.py` (`test_git_on_path_retries_incomplete_probes`, `test_git_spawns_hide_the_console_window_on_windows`) |
+| `accessSync` (`node:fs`, new) | `access_sync(path, mode)`: `X_OK` (1) only; `os.stat` (ENOENT and friends raise as Node), then EACCES when `os.access(path, X_OK)` is false | POSIX `access(2)` is what Node calls | `test_touch_log.py` (the PATH walk tests) |
+
+Rows gone: `findRepo` and `relPath` (`touch/repo.ts`): generated. `realpathSync.native` (G6-11)
+stays, now read by the generated `findRepo` / `relPath` / `headPrint`.
+
+Moved: `_generated/repo.py`, `_generated/bashturn.py` (new), `_ts2py_adapters.py` (`find_repo` /
+`rel_path` out; `spawn_sync`'s two new shapes and `access_sync` in), `_ts2py_runtime.py`
+(`_js_m_normalize` and its tables), `skillminecore.py` (its import line: `from .repo import
+find_repo, rel_path`). Every other generated module recompiles byte for byte.

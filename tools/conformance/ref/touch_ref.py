@@ -555,13 +555,19 @@ def run_summary(req: dict[str, Any]) -> dict[str, Any]:
 # #208 (job73 B2) adds `"probe": [[path, state_dir], ...]` -> `"probe": [[bool, text | null],
 # ...]` (`git_on_path(path, "", False, state_dir)`, then `<state_dir>/git-probe.json` as text)
 # and `"ids": [top, ...]` -> `"ids": [repo_id(top), ...]`. `bodies` answer "threw" when
-# `bound_body` raises.
+# `bound_body` raises. J95-4 (Q13): a probe step `["age", state_dir, seconds]` sets the probe
+# file's mtime that many seconds back and answers `[null, null]`.
 
 from bantamkit.touch.log import bound_body, fold_cutoff  # noqa: E402
 from bantamkit.touch.repo import GIT_PROBE_FILE, git_on_path, repo_id  # noqa: E402
 
 
-def _probe(p: str, state: str) -> list[Any]:
+def _probe(p: str, state: str, *age: float) -> list[Any]:
+    if p == "age":
+        f = Path(state) / GIT_PROBE_FILE
+        then = f.stat().st_mtime - age[0]
+        os.utime(f, (then, then))
+        return [None, None]
     ok = git_on_path(p, "", False, state)
     try:
         text = (Path(state) / GIT_PROBE_FILE).read_text(encoding="utf-8")
@@ -612,7 +618,7 @@ def run_bound(req: dict[str, Any]) -> dict[str, Any]:
         "beds": [_log_bed(bed) for bed in req.get("beds", [])],
         "bodies": [_body(b) for b in req.get("bodies", [])],
         "held": [_held_bed(bed) for bed in req.get("held", [])],
-        "probe": [_probe(p, st) for p, st in req.get("probe", [])],
+        "probe": [_probe(*step) for step in req.get("probe", [])],
         "ids": [repo_id(t) for t in req.get("ids", [])],
     }
 
@@ -677,6 +683,39 @@ def _j95b_call(fn: str, a: list[Any]) -> Any:
 
         found = find_repo(a[0])
         return None if found is None else head_print(found)
+    if fn == "repo.findAt":
+        from bantamkit.touch.repo import find_repo
+
+        found = find_repo(a[0] + a[1])
+        home = os.path.realpath(a[0])
+        if found is None:
+            return None
+        return "<HOME>" + found.top[len(home) :] if found.top.startswith(home) else found.top
+    if fn == "repo.relAt":
+        from bantamkit.touch.repo import find_repo, relpath
+
+        found = find_repo(a[0])
+        return "no repository" if found is None else relpath(found, a[0] + a[1])
+    if fn == "turn.changed":
+        from bantamkit.touch.bashturn import changed
+
+        return changed(a[0], a[1])
+    if fn == "turn.saveTurn":
+        from bantamkit.touch.bashturn import save_turn
+
+        save_turn(a[0], "s", a[1], a[2])
+        with open(os.path.join(a[0], "ledger-s.turn.json"), encoding="utf-8") as fh:
+            return fh.read()
+    if fn == "turn.loadTurn":
+        from bantamkit.touch.bashturn import load_turn
+
+        os.makedirs(a[0], exist_ok=True)
+        with open(os.path.join(a[0], "ledger-s.turn.json"), "w", encoding="utf-8") as fh:
+            fh.write(a[1])
+        got = load_turn(a[0], "s")
+        # As JSON text: a NaN the parser read is no JSON value to answer.
+        body = [got[0], [[k, v] for k, v in got[1].items()]] if got is not None else None
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     if fn == "repo.gitLen":
         from bantamkit.touch.repo import find_repo, git
 

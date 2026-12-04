@@ -434,6 +434,17 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     UnicodeEncodeError on a lone surrogate (it counts as U+FFFD's three bytes); the SessionStart
     hook still leaves such a line out. `last_session_line`'s ValueError for a `now` that is not a
     ledger stamp quotes the stamp in double quotes.
+67. **The touch log names a repository and a file by their on-disk spelling, and git is bounded.**
+    On a case-insensitive disk, `touch.repo.find_repo` from a cwd spelled in another case answered
+    that spelling as the top and hashed it into the repo id; it now answers the on-disk spelling
+    and its id (a canonical cwd's id is unchanged), and `relpath` of a file spelled in another case
+    answers its path instead of None, so the hook records the touch. A linked worktree whose `.git`
+    file starts with a BOM is found. A file name holding a lone surrogate (high or low) gets no
+    touch row (a lone low one was recorded). `head_print` reads `.git/HEAD` raw, so a CR inside it
+    no longer reads as a line end. `git` answers None when git writes more than 64 MiB, and reads
+    no more than that. A `git --version` probe that times out is kept for a minute
+    (`git-probe.json` holds `{"key", "timeout": true}`), where 0.40 kept it as `ok: false` for ten
+    minutes (owner rulings of 2026-12-04, Q1, Q7, Q13, Q14, Q15).
 
 ### Changed (npm)
 
@@ -442,8 +453,9 @@ moves to the Python package's answer (owner ruling of 2026-11-28, J93-4R); entri
 package to the answer the Python package now gives, where 0.40's npm package read, threw or wrote.
 Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatter the Python package
 refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply-native and the touch
-summary (owner rulings of 2026-12-04, #316 G7, J95-1C). Each was measured on the 0.40.0 source and on
-this tree, Node v26.13.0, with the same input:
+summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the touch repository facts
+(owner rulings of 2026-12-04, #316 G7, J95-4). Each was measured on the 0.40.0 source and on this tree,
+Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
    `clockOut` with a follow-up whose `brief_path` is `briefs/nosuch/../F1.md`, where `briefs/F1.md`
@@ -534,6 +546,15 @@ this tree, Node v26.13.0, with the same input:
 15. **`lastSessionLine` refuses a `now` that is not a ledger stamp.** It answered `NaN d ago`; it
     now throws `RangeError: not a ledger timestamp: "<now>"`, the Python package's refusal (Q10).
     The hook passes the current time, always a ledger stamp.
+16. **A touch row's path is NFC.** `relPath` of a file under a directory created NFD (`cafe` and
+    U+0301) and named NFC answered the on-disk NFD bytes; it now answers NFC (`café/x.txt`), the
+    spelling `git ls-files` lists on macOS (Q1).
+17. **A file name holding a lone surrogate gets no touch row.** `relPath` of `Src/\ud800.ts` or
+    `Src/\udc80.ts` answered that path; it now answers null, and the hook records nothing (Q7).
+18. **A git probe that times out is kept for a minute.** `gitOnPath` kept a `git --version` that
+    ran past `GIT_TIMEOUT_MS` as `{"key", "ok": false}` for ten minutes; it now keeps it as
+    `{"key", "timeout": true}` for `GIT_PROBE_TIMEOUT_TTL_S` (60 s), then probes again (Q13). A
+    probe that could not spawn, or that a signal ended, is still not kept.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

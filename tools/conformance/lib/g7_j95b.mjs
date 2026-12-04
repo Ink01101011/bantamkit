@@ -159,11 +159,41 @@ const SPECS = {
     // headPrint reads `.git/HEAD` as text: Python opens it with universal newlines.
     { name: 'headPrint/HEAD with CRLF', fn: 'repo.headPrint', args: ['<HOME>'], home: gitHead('ref: refs/heads/main\r\n', { 'refs/heads/main': `${'0123456789abcdef'.repeat(2)}01234567\n` }) },
     { name: 'headPrint/HEAD with an invalid byte', fn: 'repo.headPrint', args: ['<HOME>'], home: gitHead(Buffer.from([...Buffer.from('ref: refs/heads/m'), 0xff, ...Buffer.from('x\n')])) },
-    { name: 'headPrint/HEAD with a CR inside', fn: 'repo.headPrint', args: ['<HOME>'], home: gitHead('ref: refs/heads/a\rb\n'),
-      why: '`.git/HEAD` holding a CR inside the ref name (git itself refuses such a name; a hand-written HEAD): Python `open(..., encoding="utf-8")` reads with universal newlines, so `\\r` becomes `\\n` and both the ref path it reads and the sha16 differ; Node reads raw. A graph cache written by one side is then stale to the other.' },
-    // git(): Node's spawnSync `maxBuffer` (64 MiB) answers null; Python has no cap.
-    { name: 'git/output over 64 MiB', fn: 'repo.gitLen', args: ['<HOME>', ['cat-file', '-p', 'big']], home: bigBlob,
-      why: 'a git answer over 64 MiB (here `cat-file -p` of a 68,000,000-byte blob): Node `spawnSync` stops at `maxBuffer` (ENOBUFS) and `git()` answers null; Python `subprocess.run` has no cap and answers all 68,000,000 characters. Reaching it through `ls-files`/`log`/`status` needs a repository of about a million paths.' },
+    // RULED by the owner 2026-12-04 (Q14, landed in J95-4): `headPrint` reads `.git/HEAD` raw on
+    // both (the generated Python reads bytes as Node does); was UNRULED (J95-1B): Python's universal
+    // newlines turned the CR into a line end, so the ref path it read and the sha16 moved.
+    { name: 'headPrint/HEAD with a CR inside', fn: 'repo.headPrint', args: ['<HOME>'], home: gitHead('ref: refs/heads/a\rb\n') },
+    // RULED by the owner 2026-12-04 (Q15, landed in J95-4): `git()` answers null above 64 MiB
+    // (`GIT_MAX_BUFFER`) on both; Python reads at most the cap, then kills and reaps the child. Was
+    // UNRULED (J95-1B): Python had no cap and answered all 68,000,000 characters.
+    { name: 'git/output over 64 MiB', fn: 'repo.gitLen', args: ['<HOME>', ['cat-file', '-p', 'big']], home: bigBlob },
+    // J95-4 three-way sweep finding F1 (UNRULED; the shim keeps the hand-written answer): a cwd or
+    // path holding a NUL, or a cwd the OS cannot encode, beside agreeing neighbours.
+    { name: 'findRepo/a subdirectory (J95-4)', fn: 'repo.findAt', args: ['<HOME>', '/Src'], home: gitHead('ref: refs/heads/main\n') },
+    { name: 'findRepo/a cwd holding a NUL (J95-4)', fn: 'repo.findAt', args: ['<HOME>', '/a\u0000b'], home: gitHead('ref: refs/heads/main\n'),
+      why: 'J95-4 sweep F1: a cwd holding a NUL: the hand-written `find_repo` (kept by the shim) answers no repository (`os.path.realpath` raised ValueError); Node realpaths the part above the NUL and answers the repository there.' },
+    { name: 'findRepo/a cwd holding a lone high surrogate (J95-4)', fn: 'repo.findAt', args: ['<HOME>', '/x\ud800'], home: gitHead('ref: refs/heads/main\n'),
+      why: 'J95-4 sweep F1: a cwd holding U+D800 (not encodable by surrogateescape): the hand-written `find_repo` (kept by the shim) answers no repository (UnicodeEncodeError); Node answers the repository above it. A lone low surrogate in U+DC80-U+DCFF is encodable and agrees.' },
+    { name: 'relPath/a file in the repository (J95-4)', fn: 'repo.relAt', args: ['<HOME>', '/Src/a.ts'], home: gitHead('ref: refs/heads/main\n') },
+    { name: 'relPath/a path holding a NUL (J95-4)', fn: 'repo.relAt', args: ['<HOME>', '/Src/a\u0000b.ts'], home: gitHead('ref: refs/heads/main\n'),
+      why: 'J95-4 sweep F1: a file path holding a NUL: the hand-written `relpath` (kept by the shim) answers None (outside the repository); Node `relPath` answers `Src/a\u0000b.ts`, which a touch row would then carry.' },
+  ],
+  'touch-turn': [
+    // J95-4 three-way sweep findings F2-F4 (UNRULED; the shim keeps the hand-written `changed`,
+    // `save_turn` and `load_turn`; the generated ones answer Node's), each beside an agreeing neighbour.
+    { name: 'changed/a moved triple (J95-4)', fn: 'turn.changed', args: [{ a: ['M ', '1', 2], b: ['??', '1', 1] }, { a: ['M ', '2', 2], c: [' M', '-', -1] }] },
+    { name: 'changed/true against 1 (J95-4)', fn: 'turn.changed', args: [{ a: ['M ', '1', true] }, { a: ['M ', '1', 1] }],
+      why: 'J95-4 sweep F2: `changed` compares entries with Python `!=`, so `true` equals `1` (and `1.0`, and an object in another key order) and the path is unchanged; Node compares `JSON.stringify` text and reports it.' },
+    { name: 'changed/a null entry against none (J95-4)', fn: 'turn.changed', args: [{ a: null }, {}],
+      why: 'J95-4 sweep F2: a `null` entry: Python `before.get(p) != after.get(p)` is `None != None`, unchanged; Node `JSON.stringify(null)` is `null` against `undefined`, changed.' },
+    { name: 'saveTurn/word keys (J95-4)', fn: 'turn.saveTurn', args: ['<HOME>', { b: ['M ', '1', 2], a: ['??', '2', 1] }, 7] },
+    { name: 'saveTurn/integer-like keys (J95-4)', fn: 'turn.saveTurn', args: ['<HOME>', { 10: ['M ', '1', 2], 2: ['??', '2', 1], a: [' M', '3', 3] }, 7],
+      why: 'J95-4 sweep F3: the turn file\'s key order: Python `sort_keys` writes `{"10":…,"2":…,"a":…}` (code-point order); Node writes a JS object, integer-like keys first ascending: `{"2":…,"10":…,"a":…}`. Each reads the other\'s file back to the same snapshot.' },
+    { name: 'loadTurn/a plain turn (J95-4)', fn: 'turn.loadTurn', args: ['<HOME>', '{"seq":7,"status":{"a":["M ","1",2]}}'] },
+    { name: 'loadTurn/NaN in an entry (J95-4)', fn: 'turn.loadTurn', args: ['<HOME>', '{"seq":1,"status":{"a":NaN}}'],
+      why: 'J95-4 sweep F4: Python reads `NaN` (CPython json) and answers the turn; Node `JSON.parse` refuses it, so there is no turn (every path is then compared against an empty snapshot).' },
+    { name: 'loadTurn/integer-like keys (J95-4)', fn: 'turn.loadTurn', args: ['<HOME>', '{"seq":1,"status":{"10":1,"2":2,"a":3}}'],
+      why: 'J95-4 sweep F4: the snapshot\'s key order: Python keeps the file\'s (`10`, `2`, `a`); Node `JSON.parse` builds an object, integer-like keys first (`2`, `10`, `a`). `changed` sorts, so no hook answer moves.' },
   ],
   statusline: [
     // The pure pieces, compared before only through the `--statusline` process.
@@ -192,6 +222,12 @@ const SPECS = {
 async function nodeFns(ctx) {
   const D = (m) => import(pathToFileURL(join(ctx.runtimeTs, 'dist', `${m}.js`)).href);
   const [rn, sl, sum, graph, log, rf, repo] = await Promise.all([D('replynative'), D('statusline'), D('touch/summary'), D('touch/graph'), D('touch/log'), D('touch/recallfile'), D('touch/repo')]);
+  const turn = await D('touch/bashturn');
+  const fs = await import('node:fs');
+  const under = (home, p) => {
+    const h = fs.realpathSync.native(home);
+    return p.startsWith(h) ? `<HOME>${p.slice(h.length)}` : p;
+  };
   return {
     'rn.frame': (a) => rn.frame(a[0]),
     'rn.classify': (a) => rn.classify(a[0]),
@@ -217,6 +253,25 @@ async function nodeFns(ctx) {
     'repo.headPrint': (a) => {
       const found = repo.findRepo(a[0]);
       return found === null ? null : repo.headPrint(found);
+    },
+    'repo.findAt': (a) => {
+      const found = repo.findRepo(a[0] + a[1]);
+      return found === null ? null : under(a[0], found.top);
+    },
+    'repo.relAt': (a) => {
+      const found = repo.findRepo(a[0]);
+      return found === null ? 'no repository' : repo.relPath(found, a[0] + a[1]);
+    },
+    'turn.changed': (a) => turn.changed(new Map(Object.entries(a[0])), new Map(Object.entries(a[1]))),
+    'turn.saveTurn': (a) => {
+      turn.saveTurn(a[0], 's', new Map(Object.entries(a[1])), a[2]);
+      return fs.readFileSync(join(a[0], 'ledger-s.turn.json'), 'utf8');
+    },
+    'turn.loadTurn': (a) => {
+      fs.mkdirSync(a[0], { recursive: true });
+      fs.writeFileSync(join(a[0], 'ledger-s.turn.json'), a[1]);
+      const got = turn.loadTurn(a[0], 's');
+      return JSON.stringify(got === null ? null : [got[0], [...got[1]]]);
     },
     'repo.gitLen': (a) => {
       const found = repo.findRepo(a[0]);

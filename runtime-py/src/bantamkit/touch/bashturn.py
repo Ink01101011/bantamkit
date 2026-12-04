@@ -1,6 +1,14 @@
 """Writes made by Bash, once per turn (#200, E5): `git status` at UserPromptSubmit against `git
 status` at Stop. A path already dirty before the turn is caught by its stat moving.
 
+Generated since #316 G7 (J95-4): the body is `bantamkit._generated.bashturn`, compiled by
+`tools/ts2py` from `runtime-ts/src/touch/bashturn.ts`, whose header holds the rules. This module
+is the Python surface the hand-written hook arms (`hookadapter._turn_open` / `_turn_close`), the
+tests and `tools/conformance/ref/touch_ref.py` import: a snapshot is a `dict` of
+`path -> [xy, mtime_ns, size]` lists (the generated `Map` converted at the crossing),
+`load_turn` answers `(seq, dict)`. `changed`, `save_turn` and `load_turn` stay hand-written until
+the owner rules on the three findings below.
+
 `snapshot` reads `git status --porcelain=v1 -z -uall` into `path -> [xy, mtime_ns, size]`
 (`mtime_ns` a decimal string, past 2**53; `"-"` and `-1` when the path cannot be statted, a
 deletion). A rename or copy entry `R  new\\0old` keys on `new`; the source path is skipped.
@@ -8,8 +16,7 @@ deletion). A rename or copy entry `R  new\\0old` keys on `new`; the source path 
 is kept in `<hooks>/ledger-<session>.turn.json` (the ledger file-name rule), so Retention's
 7-day ledger rule prunes it and PostCompact's unlink of `ledger-<session>.json` leaves it.
 
-The hook arms are `hookadapter._turn_open` / `_turn_close`. `runtime-ts/src/touch/bashturn.ts`
-is the port; `touch-turn` compares the two.
+`touch-turn` compares the two runtimes.
 """
 
 from __future__ import annotations
@@ -19,33 +26,32 @@ import os
 import re
 from typing import Any
 
+from bantamkit._generated import bashturn as _generated
+from bantamkit._generated._ts2py_runtime import _JsMap
+
 from .. import stdlib312 as _stdlib312
-from .repo import Repo, git
+from .repo import Repo, _plain
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")  # the ledger file-name rule, `hookadapter._LEDGER_UNSAFE`
 
 
+def _dict(snap: _JsMap) -> dict[str, Any]:
+    return {k: v for k, v in snap}
+
+
 def snapshot(repo: Repo) -> dict[str, list[Any]] | None:
-    out = git(repo, ["status", "--porcelain=v1", "-z", "-uall"])
-    if out is None:
-        return None
-    fields = out.split("\0")
-    snap: dict[str, list[Any]] = {}
-    i = 0
-    while i < len(fields):
-        entry = fields[i]
-        i += 1
-        if len(entry) < 4:
-            continue
-        xy, path = entry[:2], entry[3:]
-        if xy[0] in "RC":
-            i += 1  # the source path follows; the entry keys on the destination
-        try:
-            st = os.stat(os.path.join(repo.top, *path.split("/")))
-            snap[path] = [xy, str(st.st_mtime_ns), st.st_size]
-        except (OSError, ValueError):
-            snap[path] = [xy, "-", -1]
-    return snap
+    snap = _generated.snapshot(_plain(repo))
+    return None if snap is None else _dict(snap)
+
+
+# J95-4 three-way sweep findings, each pinned UNRULED in `touch-turn` (`lib/g7_j95b.mjs`) and
+# kept as the hand-written module answered until the owner rules (the generated `changed`,
+# `save_turn` and `load_turn` answer as Node): F2 `changed` compares entries with Python's `!=`
+# (`true` equals `1`, a `null` entry equals an absent one, an object's key order is ignored), where
+# Node compares their `JSON.stringify` text; F3 `save_turn` writes the keys in code-point order
+# (`sort_keys`), where Node writes integer-like keys (`2`, `10`) first, as a JS object orders
+# them; F4 `load_turn` reads with CPython's parser (a `NaN` is a number) and keeps the file's key
+# order, where Node's `JSON.parse` refuses `NaN` (no turn) and puts integer-like keys first.
 
 
 def changed(before: dict[str, list[Any]], after: dict[str, list[Any]]) -> list[str]:

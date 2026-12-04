@@ -349,18 +349,12 @@
   }
  },
  "touch-refs headPrint/HEAD with a CR inside": {
-  "py": {
-   "ok": "974a25950d4a7d79"
-  },
-  "nd": {
+  "pin": {
    "ok": "a79a047a25032f79"
   }
  },
  "touch-refs git/output over 64 MiB": {
-  "py": {
-   "ok": 68000000
-  },
-  "nd": {
+  "pin": {
    "ok": null
   }
  },
@@ -440,6 +434,103 @@
  "touch-log currentSeq/1e20 (J95-3)": {
   "pin": {
    "ok": 100000000000000000000
+  }
+ },
+ "touch-refs findRepo/a subdirectory (J95-4)": {
+  "pin": {
+   "ok": "<HOME>"
+  }
+ },
+ "touch-refs findRepo/a cwd holding a NUL (J95-4)": {
+  "py": {
+   "ok": null
+  },
+  "nd": {
+   "ok": "<HOME>"
+  }
+ },
+ "touch-refs findRepo/a cwd holding a lone high surrogate (J95-4)": {
+  "py": {
+   "ok": null
+  },
+  "nd": {
+   "ok": "<HOME>"
+  }
+ },
+ "touch-refs relPath/a file in the repository (J95-4)": {
+  "pin": {
+   "ok": "Src/a.ts"
+  }
+ },
+ "touch-refs relPath/a path holding a NUL (J95-4)": {
+  "py": {
+   "ok": null
+  },
+  "nd": {
+   "ok": "Src/a\u0000b.ts"
+  }
+ },
+ "touch-turn changed/a moved triple (J95-4)": {
+  "pin": {
+   "ok": [
+    "a",
+    "b",
+    "c"
+   ]
+  }
+ },
+ "touch-turn changed/true against 1 (J95-4)": {
+  "py": {
+   "ok": []
+  },
+  "nd": {
+   "ok": [
+    "a"
+   ]
+  }
+ },
+ "touch-turn changed/a null entry against none (J95-4)": {
+  "py": {
+   "ok": []
+  },
+  "nd": {
+   "ok": [
+    "a"
+   ]
+  }
+ },
+ "touch-turn saveTurn/word keys (J95-4)": {
+  "pin": {
+   "ok": "{\"seq\":7,\"status\":{\"a\":[\"??\",\"2\",1],\"b\":[\"M \",\"1\",2]}}"
+  }
+ },
+ "touch-turn saveTurn/integer-like keys (J95-4)": {
+  "py": {
+   "ok": "{\"seq\":7,\"status\":{\"10\":[\"M \",\"1\",2],\"2\":[\"??\",\"2\",1],\"a\":[\" M\",\"3\",3]}}"
+  },
+  "nd": {
+   "ok": "{\"seq\":7,\"status\":{\"2\":[\"??\",\"2\",1],\"10\":[\"M \",\"1\",2],\"a\":[\" M\",\"3\",3]}}"
+  }
+ },
+ "touch-turn loadTurn/a plain turn (J95-4)": {
+  "pin": {
+   "ok": "[7,[[\"a\",[\"M \",\"1\",2]]]]"
+  }
+ },
+ "touch-turn loadTurn/NaN in an entry (J95-4)": {
+  "py": {
+   "ok": "[1,[[\"a\",NaN]]]"
+  },
+  "nd": {
+   "ok": "null"
+  }
+ },
+ "touch-turn loadTurn/integer-like keys (J95-4)": {
+  "py": {
+   "ok": "[1,[[\"10\",1],[\"2\",2],[\"a\",3]]]"
+  },
+  "nd": {
+   "ok": "[1,[[\"2\",2],[\"10\",1],[\"a\",3]]]"
   }
  }
 }

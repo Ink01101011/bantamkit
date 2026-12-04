@@ -222,7 +222,6 @@
    "files": {
     "hooks/git-probe.json": "<probe>",
     "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/\\udc80.ts\"}\n",
     "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
    }
   }
@@ -338,17 +337,7 @@
   }
  },
  "post-edit/file-path-in-another-case": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "hooks/git-probe.json": "<probe>",
-    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  },
-  "nd": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": null,
@@ -361,17 +350,7 @@
   }
  },
  "post-edit/cwd-in-another-case": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "hooks/git-probe.json": "<probe>",
-    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-proj-src\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  },
-  "nd": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": null,
@@ -384,15 +363,7 @@
   }
  },
  "post-edit/gitfile-with-a-bom": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-WT\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  },
-  "nd": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": null,
@@ -405,7 +376,7 @@
   }
  },
  "post-edit/nfd-name-on-disk-given-nfc": {
-  "py": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": null,
@@ -413,17 +384,6 @@
     "hooks/git-probe.json": "<probe>",
     "hooks/ledger-s1.seq.json": "{\"seq\":1}",
     "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"café/x.txt\"}\n",
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "hooks/git-probe.json": "<probe>",
-    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"café/x.txt\"}\n",
     "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
    }
   }
@@ -490,24 +450,13 @@
   }
  },
  "post-edit/name-lone-high-surrogate": {
-  "py": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": null,
    "files": {
     "hooks/git-probe.json": "<probe>",
     "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "hooks/git-probe.json": "<probe>",
-    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/\\ud800.ts\"}\n",
     "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
    }
   }

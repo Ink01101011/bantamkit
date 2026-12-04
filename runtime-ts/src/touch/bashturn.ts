@@ -10,10 +10,11 @@
  * its bytes are the reference's `sort_keys=True` output. Maps, so a path named `__proto__` is
  * a key like any other.
  */
-import fs from 'node:fs';
-import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
-import { git, type Repo } from './repo.js';
+import { git, joinParts, type Repo } from './repo.js';
 
 export type Entry = [string, string, number];
 export type Snapshot = Map<string, Entry>;
@@ -34,7 +35,7 @@ export function snapshot(repo: Repo): Snapshot | null {
     const p = entry.slice(3);
     if (xy[0] === 'R' || xy[0] === 'C') i += 1; // the source path follows; key on the destination
     try {
-      const st = fs.statSync(path.join(repo.top, ...p.split('/')), { bigint: true });
+      const st = fs.statSync(joinParts(repo.top, p.split('/')), { bigint: true });
       snap.set(p, [xy, st.mtimeNs.toString(), Number(st.size)]);
     } catch {
       snap.set(p, [xy, '-', -1]);
@@ -73,11 +74,11 @@ function turnPath(stateDir: string, session: string): string {
 export function saveTurn(stateDir: string, session: string, snap: Snapshot, seq: number): void {
   const p = turnPath(stateDir, session);
   fs.mkdirSync(stateDir, { recursive: true });
-  const status: Record<string, Entry> = Object.create(null) as Record<string, Entry>;
-  for (const k of [...snap.keys()].sort(codePointCmp)) status[k] = snap.get(k)!;
-  const tmp = `${p}.${process.pid}.${Math.random().toString(16).slice(2, 10)}.tmp`;
+  // Own data properties in code-point order (a key `__proto__` included), as `fromEntries` makes them.
+  const status = Object.fromEntries([...snap.keys()].sort(codePointCmp).map((k) => [k, snap.get(k)!]));
+  const tmp = `${p}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ seq, status }));
+    fs.writeFileSync(tmp, JSON.stringify({ seq, status }), 'utf8');
     fs.renameSync(tmp, p);
   } catch (e) {
     try {

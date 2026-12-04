@@ -131,7 +131,8 @@ const CODEC_SOURCES = ['runtime-ts/src/memory/pyyaml.ts', 'runtime-ts/src/memory
  * (`skillreport.ts`, `skillproposecore.ts`), and (J95-2, #316 G7) the `--statusline` line
  * (`statusline.ts`) and (J95-3) the touch log and context (`touch/log.ts`, `touch/context.ts`) and
  * (J95-1C) touch refs, reply-native and the touch summaries (`touch/refs.ts`, `replynative.ts`,
- * `touch/summary.ts`).
+ * `touch/summary.ts`) and (J95-4) the repository facts and the per-turn git status
+ * (`touch/repo.ts`, `touch/bashturn.ts`).
  * One ts2py call into the same package,
  * because the token ledger imports pricing and the event log and the usage ledger import the log
  * segment, and an import between compiled modules resolves only inside one call.
@@ -186,6 +187,9 @@ const G1_SOURCES = [
   'runtime-ts/src/touch/refs.ts',
   'runtime-ts/src/replynative.ts',
   'runtime-ts/src/touch/summary.ts',
+  // #316 G7 (J95-4): the repository facts and the per-turn git status.
+  'runtime-ts/src/touch/repo.ts',
+  'runtime-ts/src/touch/bashturn.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

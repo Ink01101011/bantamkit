@@ -88,6 +88,8 @@ const SPECS = [
   { name: 'post-edit/name-not-on-disk', agree: true, bed: repo, stdin: (r) => postRaw(r, 'Gone') },
   { name: 'post-edit/name-with-a-newline', agree: true, bed: repo, stdin: (r) => postRaw(r, 'a\\nb') },
   { name: 'post-edit/name-astral', agree: true, bed: repo, stdin: (r) => postRaw(r, '\\ud83d\\ude00') },
+  // Q7 (owner ruling 2026-12-04, landed in J95-4): no touch row for a lone low surrogate either
+  // (both runtimes recorded `Src/\\udc80.ts` before; the literal moved, the sides still agree).
   { name: 'post-edit/name-lone-low-surrogate', agree: true, bed: repo, stdin: (r) => postRaw(r, '\\udc80') },
   // The PostToolUse usage event for Skill / Agent / MCP tools and odd scalar shapes (no suite read
   // `tool-metrics/events.jsonl` before J95-1). The cwd is outside any repo, so only the usage event is written.
@@ -108,27 +110,31 @@ const SPECS = [
   {
     name: 'post-edit/file-path-in-another-case',
     caseInsensitive: true,
-    why: 'touch/repo `relpath` realpaths the file with os.path.realpath (keeps the spelling given), so a path spelled in another case than the on-disk toplevel is "outside the repo" and no touch is recorded; relPath uses fs.realpathSync.native (the on-disk spelling) and records `Src/Main.ts`.',
+    agree: true,
+    // Q1 (owner ruling 2026-12-04, landed in J95-4): both runtimes answer the on-disk spelling (Python's realpath is the `realpath_sync_native` adapter), so the touch is recorded as `Src/Main.ts` on both. Was UNRULED (J95-1): Python kept the spelling given and recorded nothing.
     bed: repo,
     stdin: (r) => post(join(r, 'Proj'), join(r, 'proj/src/main.ts')),
   },
   {
     name: 'post-edit/cwd-in-another-case',
     caseInsensitive: true,
-    why: 'touch/repo `find_repo` keeps the cwd spelling, so the repo top is `<bed>/proj` and its id the hash of that spelling, and the file under the on-disk spelling is then outside it (nothing recorded); findRepo answers the on-disk top `<bed>/Proj`, its canonical id, and records the touch there (the OQ2 seam of job94).',
+    agree: true,
+    // Q1 (owner ruling 2026-12-04, landed in J95-4): `find_repo` answers the on-disk top `<bed>/Proj` and its canonical id on both, and records the touch there (the job94 OQ2 seam closed). Was UNRULED (J95-1): Python kept the cwd spelling `<bed>/proj`.
     bed: repo,
     stdin: (r) => post(join(r, 'proj/src'), join(r, 'Proj/Src/Main.ts')),
   },
   {
     name: 'post-edit/gitfile-with-a-bom',
-    why: 'a linked worktree whose `.git` file starts with U+FEFF: JS `.trim()` strips the BOM and findRepo reads `gitdir:`; Python `.strip()` does not, so find_repo walks past the worktree to the bed (no repo) and the hook writes nothing, not even the git probe.',
+    agree: true,
+    // Q1 (owner ruling 2026-12-04, landed in J95-4): a `.git` file's BOM is stripped on both (the generated `findRepo` trims as JS does), so the worktree is found. Was UNRULED (J95-1): Python walked past it.
     bed: (r) => { repo(r); worktree(r); writeFileSync(join(r, 'WT/.git'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), readFileSync(join(r, 'WT/.git'))])); },
     stdin: (r) => post(join(r, 'WT'), join(r, 'WT/Src/Main.ts')),
   },
   {
     name: 'post-edit/nfd-name-on-disk-given-nfc',
     caseInsensitive: true,
-    why: 'a directory created NFD (`cafe` + U+0301) and edited under its NFC spelling (U+00E9): relPath realpaths with realpathSync.native, which answers the on-disk NFD bytes, so the touch row\'s path is NFD; Python keeps the NFC spelling given, which is also what `git ls-files` lists on macOS (core.precomposeunicode), so the Node row is the one no tracked path matches.',
+    agree: true,
+    // Q1 (owner ruling 2026-12-04, landed in J95-4): `relPath` answers NFC on both, so the row is `café/x.txt` (U+00E9), the spelling `git ls-files` lists on macOS. Was UNRULED (J95-1): Node recorded the on-disk NFD bytes.
     bed: (r) => repo(r, { 'cafe\u0301/x.txt': 'x\n' }),
     stdin: (r) => post(join(r, 'Proj'), join(r, 'Proj/caf\u00e9/x.txt')),
   },
@@ -155,7 +161,8 @@ const SPECS = [
   },
   {
     name: 'post-edit/name-lone-high-surrogate',
-    why: 'Edit of `<repo>/Src/\\ud800.ts` (a JSON escape; no such file can exist): Python `os.path.realpath` raises UnicodeEncodeError (a ValueError) and `relpath` answers None, so nothing is recorded; Node realpaths per component and records `Src/\\ud800.ts` in the touch log.',
+    agree: true,
+    // Q7 (owner ruling 2026-12-04, landed in J95-4): no touch row for a file name holding a lone surrogate, on both (`relPath` answers null). Was UNRULED (J95-1): Node recorded `Src/\\ud800.ts`.
     bed: repo,
     stdin: (r) => postRaw(r, '\\ud800'),
   },
