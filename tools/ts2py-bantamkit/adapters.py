@@ -3376,6 +3376,153 @@ def hook_message(error, *_):
     return str(error) or error.__class__.__name__
 
 
+
+# ---------------------------------------------------------- J95-7 (#316 G7): hookio.ts
+
+
+def hook_write_stdout(text, *_):
+    """`writeStdout` (runtime-ts/src/hookio.ts): the hand-written hook's `_emit`/`_emit_text`, the
+    text's strict UTF-8 bytes on `sys.stdout.buffer`, flushed."""
+    import sys as _sys
+
+    _sys.stdout.buffer.write(text.encode("utf-8"))
+    _sys.stdout.buffer.flush()
+    return _JS_UNDEFINED
+
+
+def hook_set_env(name, value, *_):
+    """`setEnv` (runtime-ts/src/hookio.ts): `os.environ[name] = value`."""
+    _os.environ[name] = value
+    return _JS_UNDEFINED
+
+
+def hook_update_signal(home, warn, *_):
+    """`updateSignal` (runtime-ts/src/hookio.ts): node-only by ruling Q2.4, no line."""
+    return {"line": None, "state": None, "probe": "node-only"}
+
+
+def _hook_decoded(raw):
+    if raw is None:
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", "replace")
+    return str(raw)
+
+
+def hook_compact_child(store_root, budget, reserve, *_):
+    """`compactChild` (runtime-ts/src/hookio.ts): `python -m bantamkit.memory compact`, the
+    hand-written `_compact_if_needed`'s child: utf-8 with replacement, bounded at 8 s."""
+    import subprocess as _subprocess
+    import sys as _sys
+
+    command = [
+        _sys.executable,
+        "-m",
+        "bantamkit.memory",
+        "compact",
+        "--store",
+        str(store_root),
+        "--budget",
+        _js_str(budget),
+        "--reserve",
+        _js_str(reserve),
+    ]
+    try:
+        done = _subprocess.run(  # argv list, no shell, all values ours
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8.0,
+            check=False,
+        )
+        status = done.returncode
+        out = f"{done.stdout or ''}{done.stderr or ''}".strip()
+    except _subprocess.TimeoutExpired as e:
+        status = None
+        out = f"{_hook_decoded(e.stdout)}{_hook_decoded(e.stderr)}".strip()
+    except OSError as e:
+        status = None
+        out = str(e) or e.__class__.__name__
+    return {"status": status, "out": out}
+
+
+def _hook_dream_timeout_ms():
+    try:
+        value = float(_os.environ.get("BANTAMKIT_DREAM_TIMEOUT_MS", "") or 0)
+    except ValueError:
+        return 8000.0
+    return value if value else 8000.0
+
+
+def hook_dream_child(cwd, *_):
+    """`dreamChild` (runtime-ts/src/hookio.ts): `python -c _DREAM_CHILD cwd`, the hand-written
+    `_maybe_dream`'s child and fields."""
+    import signal as _signal
+    import subprocess as _subprocess
+    import sys as _sys
+
+    from bantamkit.hookadapter import _DREAM_CHILD
+
+    status = None
+    sig = None
+    timed_out = False
+    stdout = ""
+    stderr = ""
+    try:
+        done = _subprocess.run(  # argv list, no shell, the script is ours
+            [_sys.executable, "-c", _DREAM_CHILD, cwd],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_hook_dream_timeout_ms() / 1000.0,
+            check=False,
+        )
+        status = done.returncode
+        stdout, stderr = done.stdout or "", done.stderr or ""
+        if status is not None and status < 0:
+            try:
+                sig = _signal.Signals(-status).name
+            except ValueError:
+                sig = None
+    except _subprocess.TimeoutExpired as e:
+        timed_out = True
+        stdout, stderr = _hook_decoded(e.stdout), _hook_decoded(e.stderr)
+    except OSError as e:
+        stderr = str(e) or e.__class__.__name__
+    return {
+        "stdout": stdout,
+        "status": status,
+        "signal": sig,
+        "timedOut": timed_out,
+        "error": stderr.strip()[:400],
+    }
+
+
+def hook_context_weight(*_):
+    """`contextWeight` (runtime-ts/src/hookio.ts): the shim's `retrieval.W_CONTEXT`, read now."""
+    from bantamkit.memory import retrieval as _retrieval
+
+    return _retrieval.W_CONTEXT
+
+
+def hook_native_realpath(filename, *_):
+    """`nativeRealpath` (runtime-ts/src/hookio.ts): `os.path.realpath`."""
+    return _os.path.realpath(filename)
+
+
+def hook_same_store(store, profile, *_):
+    """`sameStore` (runtime-ts/src/hookio.ts): `os.path.realpath` of both, compared."""
+    return _os.path.realpath(store) == _os.path.realpath(profile)
+
+
+def hook_cut_out(text, n, *_):
+    """`cutOut` (runtime-ts/src/hookio.ts): the first `n` code points (job62 row 7)."""
+    return text[: int(n)]
+
+
 def has_bantamkit_hooks(path, *_):
     """`hasBantamkitHooks` (runtime-ts/src/hostinstall.ts): `bantamkit.hostinstall.
     has_bantamkit_hooks` of the path, which it ports (#204, S2)."""

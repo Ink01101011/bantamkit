@@ -17,6 +17,15 @@
  *   `python -m bantamkit.memory compact` there), whose printed lines `--suite memory` compares.
  * - `dreamChild`: the dream preview child, `node -e` here and `python -c` there, each over its own
  *   `Memory.layered(cwd).dreamOutcome(true)`.
+ * - `contextWeight`: `retrieval.W_CONTEXT` read at call time (an `export let` the eval sets; the
+ *   Python half reads the shim's `bantamkit.memory.retrieval.W_CONTEXT`, which is what it sets).
+ * - `nativeRealpath`: `os.path.realpath` as each runtime has it for the native-mirror check: the
+ *   J74-4 port here (`realDir` on win32), `os.path.realpath` there (`ntpath`'s on win32).
+ * - `sameStore`: SessionStart's "the project store is not the profile store": `path.resolve` of
+ *   both here, `os.path.realpath` of both there (a link to the profile is the same store on the
+ *   reference and a second one here; not ruled, kept as each runtime had it).
+ * - `cutOut`: the auto-compact report's cut, in UTF-16 code units here and code points there
+ *   (job62 row 7, a ruled difference that stays until a ruling repairs it in both).
  *
  * `import.meta.url` / `fileURLToPath` (`HERE`, `DIST`, `UPDATE_PROBE`), `spawn`, `Date.parse` and
  * `process.execPath` live here and nowhere in the generated dispatch.
@@ -26,7 +35,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { realDir } from './hooknative.js';
 import { message } from './hookmessage.js';
+import { W_CONTEXT } from './memory/retrieval.js';
 import { keptCli, keptManifest, keptPrefix } from './npminstall.js';
 import { capBytes } from './touch/summary.js';
 import {
@@ -60,6 +71,7 @@ export interface CompactChild {
   out: string;
 }
 
+
 /**
  * `cli.js compact --store <root> --budget <budget> --reserve <reserve>`, bounded at 8 s. `out` is
  * stdout then stderr, trimmed (moved from `compactIfNeeded`, unchanged).
@@ -73,6 +85,19 @@ export function compactChild(storeRoot: string, budget: number, reserve: number)
   return { status: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
 }
 
+// The host kills the WHOLE hook at 10 s (`timeout: 10` in the registration), so the child's
+// bound has to sit under that. A measured consolidation of the 121 facts on this machine
+// took 72 ms, so the headroom is two orders of magnitude.
+//
+// THE ENV OVERRIDE IS A TEST SEAM AND NOTHING ELSE. Without it the timeout is a constant no
+// test can reach, and this repo has been bitten twice by arithmetic in this file that drifted
+// because nothing ran it. With it, `hooks.test.mjs` sets a 1 ms bound and exercises a REAL
+// SIGTERM kill of a real child, which is the only way to show that a slow pass degrades to a
+// log line instead of eating the session.
+function dreamTimeoutMs(): number {
+  return Number(process.env['BANTAMKIT_DREAM_TIMEOUT_MS']) || 8000;
+}
+
 /** What the dream preview child left: everything `maybeDream` logs, read off `spawnSync`. */
 export interface DreamChild {
   stdout: string;
@@ -84,10 +109,10 @@ export interface DreamChild {
 }
 
 /**
- * `node -e <script> <cwd>`, bounded at `timeoutMs` (moved from `maybeDream`, unchanged): a DRY RUN
+ * `node -e <script> <cwd>`, bounded at `dreamTimeoutMs()` (moved from `maybeDream`, unchanged): a DRY RUN
  * of `Memory.layered(cwd).dreamOutcome(true)`, by the ruling of 2026-09-12 (J50-2A).
  */
-export function dreamChild(cwd: string, timeoutMs: number): DreamChild {
+export function dreamChild(cwd: string): DreamChild {
   const script = `(async () => {
     const { Memory } = await import(${JSON.stringify(path.join(DIST, 'component.js'))});
     // DRY RUN, by the ruling of 2026-09-12 (J50-2A). Passing \`false\` here is what archived
@@ -97,7 +122,7 @@ export function dreamChild(cwd: string, timeoutMs: number): DreamChild {
       absolutised: o.absolutised, superseded: o.superseded, changes: o.result ? o.result.changes : 0,
       indexBefore: o.indexBefore, indexAfter: o.indexAfter, budget: o.budget }));
   })().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });`;
-  const r = spawnSync(process.execPath, ['-e', script, cwd], { encoding: 'utf8', timeout: timeoutMs });
+  const r = spawnSync(process.execPath, ['-e', script, cwd], { encoding: 'utf8', timeout: dreamTimeoutMs() });
   // `timedOut` AND NOT `signal`. `spawnSync` reports the timeout kill as an `ETIMEDOUT` error on
   // every platform, whereas `signal` is a POSIX notion: on Windows the kill is `TerminateProcess`
   // and there is no SIGTERM to report.
@@ -301,3 +326,85 @@ function maybeProbe(record: Record<string, unknown> | null, warn: (text: string)
   }
 }
 
+
+/** `retrieval.W_CONTEXT`, read at call time. */
+export function contextWeight(): number {
+  return W_CONTEXT;
+}
+
+/** Whether SessionStart's project store is the profile store, as this runtime has always judged it. */
+export function sameStore(store: string, profile: string): boolean {
+  return path.resolve(store) === path.resolve(profile);
+}
+
+/** `text.slice(0, n)`: UTF-16 code units (the reference cuts code points; job62 row 7). */
+export function cutOut(text: string, n: number): string {
+  return text.slice(0, n);
+}
+
+/**
+ * `os.path.realpath` (POSIX, `strict=False`), ported component for component (J74-4).
+ *
+ * NOT `realpathSync.native`, measured twice on one bed: (1) for a path whose tail does not
+ * exist it throws, and `realDir`'s `path.resolve` fallback then keeps every link in the
+ * prefix (`/tmp` stays `/tmp` on macOS), so an Edit of a missing file under a linked native
+ * directory was `not-native` here and `frontmatter` on the reference; (2) on a
+ * case-insensitive volume it answers the ON-DISK spelling, so `HOST/memory/x.md` was mirrored
+ * here and `not-native` on the reference. Python lstat's each component, follows only links,
+ * appends a component it cannot lstat as is, and never changes case. win32 keeps `realDir`:
+ * `ntpath.realpath` is a different algorithm.
+ */
+export function nativeRealpath(filename: string): string {
+  if (process.platform === 'win32') return realDir(filename);
+  const seen = new Map<string, string | null>();
+  const joinReal = (start: string, rest: string): [string, boolean] => {
+    let p = start;
+    if (rest.startsWith('/')) {
+      rest = rest.slice(1);
+      p = '/';
+    }
+    while (rest) {
+      const at = rest.indexOf('/');
+      const name = at === -1 ? rest : rest.slice(0, at);
+      rest = at === -1 ? '' : rest.slice(at + 1);
+      if (!name || name === '.') continue;
+      if (name === '..') {
+        if (p) {
+          // `posixpath.split`: head keeps its slashes only when it is nothing but slashes
+          const i = p.lastIndexOf('/') + 1;
+          let head = p.slice(0, i);
+          const tail = p.slice(i);
+          if (head && !/^\/+$/.test(head)) head = head.replace(/\/+$/, '');
+          p = tail === '..' ? path.posix.join(head, '..', '..') : head;
+        } else p = '..';
+        continue;
+      }
+      const next = p ? path.posix.join(p, name) : name;
+      let isLink = false;
+      try {
+        isLink = fs.lstatSync(next).isSymbolicLink();
+      } catch {
+        isLink = false;
+      }
+      if (!isLink) {
+        p = next;
+        continue;
+      }
+      if (seen.has(next)) {
+        const known = seen.get(next)!;
+        if (known !== null) {
+          p = known;
+          continue;
+        }
+        return [path.posix.join(next, rest), false];
+      }
+      seen.set(next, null);
+      const [resolved, ok] = joinReal(p, fs.readlinkSync(next));
+      if (!ok) return [path.posix.join(resolved, rest), false];
+      p = resolved;
+      seen.set(next, p);
+    }
+    return [p, true];
+  };
+  return path.resolve(joinReal('', filename)[0] || '.');
+}

@@ -1046,6 +1046,69 @@ kind = "function"
 why = "Python is the reference: the reference's `maybe_spawn` started `python -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen` (stdio to the null device, a new session on POSIX, a detached process group on Windows) where Node spawns `retention-child.js` detached with `stdio: 'ignore'`; each starts its own runtime's child, which claims the day and runs the same sweep. True once started (Node: false when the child script is missing); a failure raises, which `maybeSpawn` answers `failed`. `test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin."
 
 [[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "writeStdout"
+py_name = "hook_write_stdout"
+kind = "function"
+why = "J95-7: the one object (or the plain steering text) a hook writes on stdout. Node's `process.stdout.write`; the hand-written hook's `_emit`/`_emit_text`: `sys.stdout.buffer` written with the text's strict UTF-8 encoding and flushed (never `print`: CRLF on Windows, a console code page). A text that holds a lone surrogate raises there as it did (UnicodeEncodeError), where Node writes U+FFFD."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "setEnv"
+py_name = "hook_set_env"
+kind = "function"
+why = "J95-7: the winning registration's store pin applied to this process (J50-1), `process.env[name] = value` on Node and `os.environ[name] = value` on the reference, as the hand-written `_apply_registration_store_pin` wrote it."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "updateSignal"
+py_name = "hook_update_signal"
+kind = "function"
+why = "J95-7, RULING Q2.4: the stale-install line is node-only (the kept install is an npm install, the probe a Node script, `HERE`/`DIST`/`UPDATE_PROBE` are `import.meta.url` paths). The Python half is the hand-written hook's answer: no line, and the log fields `updateState: null`, `updateProbe: \"node-only\"`, `updateBytes: 0`."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "compactChild"
+py_name = "hook_compact_child"
+kind = "function"
+why = "J95-7: the auto-compact child is each runtime's own memory CLI, `cli.js compact` on Node and `python -m bantamkit.memory compact` on the reference (the hand-written `_compact_if_needed`'s subprocess, utf-8 with replacement, 8 s bound, a timeout's partial output kept), whose printed lines `--suite memory` compares."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "dreamChild"
+py_name = "hook_dream_child"
+kind = "function"
+why = "J95-7: the dream preview child, `node -e` on Node and `python -c _DREAM_CHILD` on the reference, each over its own `Memory.layered(cwd).dream_outcome(True)` (DRY RUN, J50-2A), bounded by its own reading of `BANTAMKIT_DREAM_TIMEOUT_MS` (the hand-written `_dream_timeout_ms`). The fields are the hand-written `_maybe_dream`'s: a negative return code is the status with the signal's name, a timeout is `timedOut` with no status."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "contextWeight"
+py_name = "hook_context_weight"
+kind = "function"
+why = "J95-7: `retrieval.W_CONTEXT` read at call time. An `export let` the eval sets through `setContextWeight` on Node; on the reference the eval and the tests assign the shim's `bantamkit.memory.retrieval.W_CONTEXT`, which is what this reads."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "nativeRealpath"
+py_name = "hook_native_realpath"
+kind = "function"
+why = "J95-7: the native-mirror check's realpath, `os.path.realpath` on the reference (the hand-written `_mirror_native_write`), the J74-4 component-for-component port of it on Node (`realDir` on win32, where the reference's is `ntpath.realpath`: a win32 difference kept as each runtime had it, unmeasured here)."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "sameStore"
+py_name = "hook_same_store"
+kind = "function"
+why = "J95-7: SessionStart's \"the project store is the profile store\", `os.path.realpath` of both on the reference, `path.resolve` of both on Node (a symlinked profile is one store there and two here). Not ruled; kept as each runtime had it and reported to the owner."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "cutOut"
+py_name = "hook_cut_out"
+kind = "function"
+why = "J95-7: the auto-compact report's cut, `text[:n]` (code points) on the reference and `text.slice(0, n)` (UTF-16 units) on Node: the ruled job62 row 7 (`--suite hooks` `row7`), kept until a ruling repairs it in both."
+
+[[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
 name = "message"
 py_name = "hook_message"

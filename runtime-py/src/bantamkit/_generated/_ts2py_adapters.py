@@ -2739,6 +2739,140 @@ def hook_message(error, *_):
     return str(error) or error.__class__.__name__
 
 
+
+
+
+def hook_write_stdout(text, *_):
+    import sys as _sys
+
+    _sys.stdout.buffer.write(text.encode("utf-8"))
+    _sys.stdout.buffer.flush()
+    return _JS_UNDEFINED
+
+
+def hook_set_env(name, value, *_):
+    _os.environ[name] = value
+    return _JS_UNDEFINED
+
+
+def hook_update_signal(home, warn, *_):
+    return {"line": None, "state": None, "probe": "node-only"}
+
+
+def _hook_decoded(raw):
+    if raw is None:
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", "replace")
+    return str(raw)
+
+
+def hook_compact_child(store_root, budget, reserve, *_):
+    import subprocess as _subprocess
+    import sys as _sys
+
+    command = [
+        _sys.executable,
+        "-m",
+        "bantamkit.memory",
+        "compact",
+        "--store",
+        str(store_root),
+        "--budget",
+        _js_str(budget),
+        "--reserve",
+        _js_str(reserve),
+    ]
+    try:
+        done = _subprocess.run(  # argv list, no shell, all values ours
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8.0,
+            check=False,
+        )
+        status = done.returncode
+        out = f"{done.stdout or ''}{done.stderr or ''}".strip()
+    except _subprocess.TimeoutExpired as e:
+        status = None
+        out = f"{_hook_decoded(e.stdout)}{_hook_decoded(e.stderr)}".strip()
+    except OSError as e:
+        status = None
+        out = str(e) or e.__class__.__name__
+    return {"status": status, "out": out}
+
+
+def _hook_dream_timeout_ms():
+    try:
+        value = float(_os.environ.get("BANTAMKIT_DREAM_TIMEOUT_MS", "") or 0)
+    except ValueError:
+        return 8000.0
+    return value if value else 8000.0
+
+
+def hook_dream_child(cwd, *_):
+    import signal as _signal
+    import subprocess as _subprocess
+    import sys as _sys
+
+    from bantamkit.hookadapter import _DREAM_CHILD
+
+    status = None
+    sig = None
+    timed_out = False
+    stdout = ""
+    stderr = ""
+    try:
+        done = _subprocess.run(  # argv list, no shell, the script is ours
+            [_sys.executable, "-c", _DREAM_CHILD, cwd],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_hook_dream_timeout_ms() / 1000.0,
+            check=False,
+        )
+        status = done.returncode
+        stdout, stderr = done.stdout or "", done.stderr or ""
+        if status is not None and status < 0:
+            try:
+                sig = _signal.Signals(-status).name
+            except ValueError:
+                sig = None
+    except _subprocess.TimeoutExpired as e:
+        timed_out = True
+        stdout, stderr = _hook_decoded(e.stdout), _hook_decoded(e.stderr)
+    except OSError as e:
+        stderr = str(e) or e.__class__.__name__
+    return {
+        "stdout": stdout,
+        "status": status,
+        "signal": sig,
+        "timedOut": timed_out,
+        "error": stderr.strip()[:400],
+    }
+
+
+def hook_context_weight(*_):
+    from bantamkit.memory import retrieval as _retrieval
+
+    return _retrieval.W_CONTEXT
+
+
+def hook_native_realpath(filename, *_):
+    return _os.path.realpath(filename)
+
+
+def hook_same_store(store, profile, *_):
+    return _os.path.realpath(store) == _os.path.realpath(profile)
+
+
+def hook_cut_out(text, n, *_):
+    return text[: int(n)]
+
+
 def has_bantamkit_hooks(path, *_):
     from ..hostinstall import has_bantamkit_hooks as _probe
 

@@ -23,8 +23,11 @@
  *
  * Registration and the event list: `docs/hooks.md`.
  */
+// #316 G7 (J95-7): the async shell is `hookshell.js`; the dispatch it runs is `hookadapter.js`.
 const adapter = new URL('../../runtime-ts/dist/hookadapter.js', import.meta.url);
-const { runHook, logHookFailure } = await import(adapter.href);
+const shell = new URL('../../runtime-ts/dist/hookshell.js', import.meta.url);
+const { logHookFailure } = await import(adapter.href);
+const { runHook } = await import(shell.href);
 
 // The same last line the adapter has always had: every failure is LOGGED and swallowed, and
 // the process exits 0 whatever happened, because a hook that throws is rendered by the host

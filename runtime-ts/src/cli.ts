@@ -75,7 +75,8 @@ import { fileURLToPath } from 'node:url';
 
 import { assetsRoot } from './assets.js';
 import { BantamError } from './errors.js';
-import { logHookFailure, runHook } from './hookadapter.js';
+import { logHookFailure } from './hookadapter.js';
+import { runHook } from './hookshell.js';
 import { nativeMemoryDir } from './hooknative.js';
 import { buildReport, resolveEventLogPath } from './mcpreport.js';
 import { Memory } from './memory/component.js';

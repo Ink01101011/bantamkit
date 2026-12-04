@@ -48,7 +48,7 @@ import * as path from 'node:path';
 import { Memory } from './memory/component.js';
 import type { RecallOutcome } from './memory/component.js';
 import { discoverProjectStore, resolveProjectStore } from './memory/layers.js';
-import { parseFrontmatter, pySplit, pyTruthy as pyTruthyValue } from './memory/factfile.js';
+import { parseFrontmatter, pySplit } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
 import { MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyText, tokens, utcNow } from './memory/store.js';
 import { UsageLedger } from './memory/usage.js';
@@ -66,7 +66,7 @@ import {
 } from './hooknative.js';
 import { message } from './hookmessage.js';
 import { exclusive } from './storage/lock.js';
-import { parseJson, PyJSONDecodeError, PyValueError, type PyValue } from './pyjson.js';
+import { assignOwn, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
 import { cmpCodepoint, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
@@ -74,13 +74,23 @@ import { maybeSpawn } from './storage/retention.js';
 import { sessionLine } from './skillreport.js';
 import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
 import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
-import { W_CONTEXT } from './memory/retrieval.js';
 import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
 import { findRepo, git, gitOnPath, lsFiles, relPath } from './touch/repo.js';
 import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
-import { compactChild, dreamChild, setEnv, updateSignal, writeStdout, type UpdateSignal } from './hookio.js';
+import {
+  compactChild,
+  contextWeight,
+  cutOut,
+  dreamChild,
+  nativeRealpath,
+  sameStore,
+  setEnv,
+  updateSignal,
+  writeStdout,
+  type UpdateSignal,
+} from './hookio.js';
 /** `nativeMemoryDir` lives in `hooknative.ts` since J95-6; re-exported so this module's surface is unchanged. */
 export { nativeMemoryDir } from './hooknative.js';
 
@@ -159,18 +169,8 @@ const PRECOMPACT_STDOUT_MAX = 4000;
 const PRECOMPACT_FILES_MAX = 40;
 const CHECKPOINT_LINE_MAX = 600; // one checkpoint line: an absolute path, a cursor, a title
 
-// The host kills the WHOLE hook at 10 s (`timeout: 10` in the registration), so the child's
-// bound has to sit under that. A measured consolidation of the 121 facts on this machine
-// took 72 ms, so the headroom is two orders of magnitude.
-//
-// THE ENV OVERRIDE IS A TEST SEAM AND NOTHING ELSE. Without it the timeout is a constant no
-// test can reach, and this repo has been bitten twice by arithmetic in this file that drifted
-// because nothing ran it. With it, `hooks.test.mjs` sets a 1 ms bound and exercises a REAL
-// SIGTERM kill of a real child, which is the only way to show that a slow pass degrades to a
-// log line instead of eating the session.
-function dreamTimeoutMs(): number {
-  return Number(process.env['BANTAMKIT_DREAM_TIMEOUT_MS']) || 8000;
-}
+// The dream child's bound (`BANTAMKIT_DREAM_TIMEOUT_MS`, a test seam) is read by `hookio.dreamChild`,
+// each runtime with its own number parse, as each always had (J95-7).
 
 // ---------------------------------------------------------------- the payload
 
@@ -179,6 +179,18 @@ function dreamTimeoutMs(): number {
  * per event and this module is handed whatever arrives — including, on a malformed line,
  * nothing at all. Narrowing happens in the arm that needs the field, never here.
  */
+/** J95-7: fields named like a compiled class's METHOD (`facts`, `index`, `weights`, `count`, `at`,
+ * `store`) are read through a binding: ts2py takes `x.count` for the method of that name (J86-R,
+ * J94-5's `labelOf`); the same own-property read. */
+/** `fs.constants.R_OK` (4 wherever Node runs, as `access(2)` defines it), spelled out as hooknative does. */
+const R_OK = 4;
+const FACTS = 'facts';
+const INDEX = 'index';
+const WEIGHTS = 'weights';
+const COUNT = 'count';
+const AT = 'at';
+const STORE = 'store';
+
 export interface HookInput {
   hook_event_name?: string;
   session_id?: string;
@@ -216,7 +228,7 @@ export interface HookRun {
   storeScope: string | null;
 }
 
-function newRun(): HookRun {
+export function newRun(): HookRun {
   const home = homeDir();
   const state = path.join(home, '.bantamkit', 'hooks');
   return {
@@ -559,7 +571,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   let exported: NativeExport | null = null;
   try {
     const store = discoverProjectStore(cwd);
-    if (path.resolve(store) !== path.resolve(run.profile) && countFacts(store) > 0) {
+    if (!sameStore(store, run.profile) && countFacts(store) > 0) {
       if (native.dir === null) {
         project = cappedIndex(
           store,
@@ -665,7 +677,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
     ...(profile.skipped.length ? { profileSkipped: profile.skipped } : {}),
     ...(project
       ? {
-          projectFacts: project.facts,
+          projectFacts: project[FACTS],
           projectInjected: project.injected,
           projectDropped: project.dropped,
           ...(project.skipped.length ? { projectSkipped: project.skipped } : {}),
@@ -688,7 +700,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
           nativeIndexBytes: exported.indexBytes,
           nativeSkipped: exported.skipped,
           ...(exported.unparsed.length ? { nativeUnparsed: exported.unparsed } : {}),
-          nativeIndex: exported.index,
+          nativeIndex: exported[INDEX],
           ...(exported.error ? { nativeError: exported.error } : {}),
         }
       : {}),
@@ -883,7 +895,7 @@ export function previousPrompt(transcript: string, current: string): string {
       try {
         r = parseJson(line);
       } catch (e) {
-        if (e instanceof PyJSONDecodeError || e instanceof PyValueError) continue;
+        if (e instanceof PyJSONDecodeError) continue; // parseJson raises nothing else it means
         throw e;
       }
       if (r.t !== 'dict' || pyTruthy(r.v.get('isSidechain')) || pyTruthy(r.v.get('isMeta'))) continue;
@@ -908,9 +920,9 @@ export function previousPrompt(transcript: string, current: string): string {
  * prompt, or no previous prompt to borrow). Lengths are CODE POINTS. The reference's `_head_query`.
  */
 export function headQuery(prompt: string, transcript: string): string | null {
-  if (Array.from(prompt).length >= HEAD_SHORT) return null;
+  if ([...prompt].length >= HEAD_SHORT) return null;
   const prev = previousPrompt(transcript, prompt);
-  return prev ? `${prompt}\n${Array.from(prev).slice(0, HEAD_CUT).join('')}` : null;
+  return prev ? `${prompt}\n${[...prev].slice(0, HEAD_CUT).join('')}` : null;
 }
 
 // ------------------------------------------------------------ reply-native (#292)
@@ -984,7 +996,7 @@ function replyInject(run: HookRun, input: HookInput, m: ReplyMode, lang: string,
       if (p.parts.length === 0) return false;
       const at = new Date().toISOString();
       for (const part of p.parts) seen[part] = at;
-      Object.defineProperty(everyone, transcript, { value: seen, enumerable: true, writable: true, configurable: true });
+      assignOwn(everyone, Object.fromEntries([[transcript, seen]])); // an own data property, `__proto__` a key like any other
       ledger.replyNative = everyone;
       return true;
     });
@@ -1063,7 +1075,7 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
   const o: RecallOutcome = ask();
   const skipped = o.skipped.map((s) => ({ ...s }));
   const degraded: Record<string, unknown> = skipped.length ? { skipped } : {};
-  if (touch !== null) degraded.context = [...touch.weights.values()].filter((w) => w > 0.0).length;
+  if (touch !== null) degraded.context = [...touch[WEIGHTS].values()].filter((w) => w > 0.0).length;
   if (o.status !== 'answered') {
     log(run, { event: 'UserPromptSubmit', action: 'none', status: o.status, candidates: o.candidates, ...degraded });
     return null;
@@ -1165,7 +1177,7 @@ function recallContext(run: HookRun, input: HookInput, prompt: string): string |
  * rebuild (T200-10). The reply bytes are the same; the hook log's `context` count is absent.
  */
 function touchContext(run: HookRun, input: HookInput, m: Memory): TouchContext | null {
-  if (W_CONTEXT === 0.0 && !viaEnabled()) return null;
+  if (contextWeight() === 0.0 && !viaEnabled()) return null;
   try {
     const repo = findRepo(String(input.cwd || process.cwd()));
     if (repo === null) return null;
@@ -1218,7 +1230,7 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
   // PostToolUse[Read] because it is one check in the arm that already decides, on both
   // runtimes, and needs no second event to agree with the first (docs/hooks.md, PreToolUse).
   try {
-    fs.accessSync(file, fs.constants.R_OK);
+    fs.accessSync(file, R_OK);
   } catch {
     return;
   }
@@ -1238,11 +1250,11 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
   updateLedger(run, input.session_id, (ledger) => {
     const prev = ledger.reads[key];
     if (prev && prev.sig === sig) {
-      prev.count += 1;
+      prev[COUNT] = prev[COUNT] + 1;
       if (!prev.refused) {
         prev.refused = true;
         decision.action = 'refuse';
-        decision.refusedAt = prev.at;
+        decision.refusedAt = prev[AT];
       } else {
         decision.action = 'allow-after-refuse-or-change'; // refused once already; every later repeat goes through
       }
@@ -1251,7 +1263,7 @@ function preToolUseRead(run: HookRun, input: HookInput): void {
     ledger.reads[key] = {
       sig,
       at: new Date().toISOString(),
-      count: (prev ? prev.count : 0) + 1,
+      count: (prev ? prev[COUNT] : 0) + 1,
       refused: false,
       transcript,
       file,
@@ -1703,7 +1715,7 @@ function applyRegistrationStorePin(run: HookRun, cwd: string): void {
   }
   const env = entry ? entry['env'] : null;
   if (!env || typeof env !== 'object' || Array.isArray(env)) return;
-  if (!Object.prototype.hasOwnProperty.call(env, 'BANTAMKIT_MEMORY_DIR')) return;
+  if (!Object.hasOwn(env, 'BANTAMKIT_MEMORY_DIR')) return;
   const value = (env as Record<string, unknown>)['BANTAMKIT_MEMORY_DIR'];
   if (typeof value !== 'string') return;
   setEnv('BANTAMKIT_MEMORY_DIR', value);
@@ -1748,7 +1760,7 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
   const target = Math.floor(COMPACT_TO * budget);
   const reserve = budget - target;
   // The child is each runtime's own memory CLI (`hookio.compactChild`, an adapter row).
-  const r = compactChild(m.store.root, budget, reserve);
+  const r = compactChild(m[STORE].root, budget, reserve);
   const out = r.out;
   log(run, {
     event: 'PostToolUse',
@@ -1760,12 +1772,12 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
     budgetSource,
     budgetScope,
     exit: r.status,
-    out: out.slice(0, 400),
+    out: cutOut(out, 400),
   });
   emit({
     hookSpecificOutput: {
       hookEventName: 'PostToolUse',
-      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; auto-compacted to ≤${target} B. ${out.slice(0, 600)}`,
+      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; auto-compacted to ≤${target} B. ${cutOut(out, 600)}`,
     },
   });
 }
@@ -1829,10 +1841,10 @@ interface CheckpointShape {
  */
 function checkpointShape(doc: unknown): CheckpointShape | null {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
-  const plan = (doc as Record<string, unknown>)['plan'];
-  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return null;
-  const cursor = (plan as Record<string, unknown>)['cursor'];
-  const units = (plan as Record<string, unknown>)['units'];
+  const planDoc = (doc as Record<string, unknown>)['plan'];
+  if (!planDoc || typeof planDoc !== 'object' || Array.isArray(planDoc)) return null;
+  const cursor = (planDoc as Record<string, unknown>)['cursor'];
+  const units = (planDoc as Record<string, unknown>)['units'];
   if (typeof cursor !== 'string' || cursor.length === 0) return null;
   if (!Array.isArray(units) || units.length === 0) return null;
   const ok = units.every(
@@ -1983,10 +1995,10 @@ function preCompact(run: HookRun, input: HookInput): void {
       )
     : '';
   // A header the budget left with no file under it steers nothing and costs bytes.
-  const listed = (block.match(/^- /gm) || []).length;
+  const listed = (block.match(/(?:^|[\n\r\u2028\u2029])- /g) || []).length; // `/^- /gm`, spelled with `g` alone
   if (listed === 0) block = '';
 
-  const ctx = [block, ...fixed].filter(Boolean).join('\n\n');
+  const ctx = [block, ...fixed].filter((part) => part !== '').join('\n\n');
   const bytes = emitText(ctx);
   log(run, {
     event: 'PreCompact',
@@ -2126,7 +2138,7 @@ function factContentDigest(data: Buffer): string {
   let fences = 0;
   for (const line of data.toString('latin1').split('\n')) {
     const bare = line.endsWith('\r') ? line.slice(0, -1) : line;
-    if (bare === '---' && fences < 2) fences++;
+    if (bare === '---' && fences < 2) fences += 1;
     else if (fences === 1 && bare.startsWith('last_recalled:')) continue;
     h.update(line, 'latin1');
     h.update('\n', 'latin1');
@@ -2262,7 +2274,7 @@ function maybeDream(run: HookRun, input: HookInput): void {
   const t = Date.now();
   // The child is each runtime's own `Memory.layered(cwd).dreamOutcome(true)` (`hookio.dreamChild`,
   // an adapter row): `node -e` here, `python -c` on the reference.
-  const r = dreamChild(cwd, dreamTimeoutMs());
+  const r = dreamChild(cwd);
   const ms = Date.now() - t;
   let outcome: DreamChildOutcome | null = null;
   try {
@@ -2333,7 +2345,14 @@ function maybeDream(run: HookRun, input: HookInput): void {
 
 const MIRROR_TOOLS = new Set(['Write', 'Edit', 'MultiEdit']);
 /** A `.md` path with a `memory` directory segment (the old Stop-nudge shape). */
-const MEMORY_SEGMENT = /[\\/]memory[\\/][\s\S]*\.md$/;
+const MEMORY_SEP = /[\\/]memory[\\/]/;
+/** `/[\\/]memory[\\/][\s\S]*\.md$/.test(p)`, spelled without `[\s\S]` (J95-7): a `memory` segment
+ * whose closing separator ends at or before the final `.md`. */
+function memorySegment(p: string): boolean {
+  if (!p.endsWith('.md')) return false;
+  const first = p.split(MEMORY_SEP)[0]!;
+  return first.length < p.length && first.length + 8 <= p.length - 3;
+}
 const WIKILINK = /\[\[([^\]]+)\]\]/g;
 const MIRROR_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const MIRROR_TYPES = ['user', 'feedback', 'project', 'reference'];
@@ -2348,7 +2367,7 @@ function mirrorLinks(meta: Record<string, unknown>, body: string): string[] {
   const raw: string[] = [];
   const listed = meta['links'];
   if (Array.isArray(listed)) raw.push(...listed.map((x) => pyText(x)));
-  for (const m of body.matchAll(WIKILINK)) raw.push(m[1]!);
+  for (const whole of body.match(WIKILINK) ?? []) raw.push(whole.slice(2, -2)); // group 1 of `[[…]]`
   const out: string[] = [];
   for (const item of raw) {
     const name = mirrorName(item);
@@ -2375,71 +2394,19 @@ function parseNativeFact(text: string): [Record<string, unknown>, string] | null
   }
 }
 
+// `pyRealpath` (`os.path.realpath`, POSIX, `strict=False`, ported component for component, J74-4)
+// moved to `hookio.ts` as `nativeRealpath` (J95-7): on win32 the port keeps `realDir` where the
+// reference calls `ntpath.realpath`, so each runtime keeps its own through an adapter row.
+
 /**
- * `os.path.realpath` (POSIX, `strict=False`), ported component for component (J74-4).
- *
- * NOT `realpathSync.native`, measured twice on one bed: (1) for a path whose tail does not
- * exist it throws, and `realDir`'s `path.resolve` fallback then keeps every link in the
- * prefix (`/tmp` stays `/tmp` on macOS), so an Edit of a missing file under a linked native
- * directory was `not-native` here and `frontmatter` on the reference; (2) on a
- * case-insensitive volume it answers the ON-DISK spelling, so `HOST/memory/x.md` was mirrored
- * here and `not-native` on the reference. Python lstat's each component, follows only links,
- * appends a component it cannot lstat as is, and never changes case. win32 keeps `realDir`:
- * `ntpath.realpath` is a different algorithm.
+ * factfile's `pyTruthy` for a description that is a scalar (`null`, a string or a `PyScalar`):
+ * the same three arms, written here because this module also imports pysem's `pyTruthy` and
+ * ts2py compiles no renamed import (J95-7).
  */
-function pyRealpath(filename: string): string {
-  if (process.platform === 'win32') return realDir(filename);
-  const seen = new Map<string, string | null>();
-  const joinReal = (start: string, rest: string): [string, boolean] => {
-    let p = start;
-    if (rest.startsWith('/')) {
-      rest = rest.slice(1);
-      p = '/';
-    }
-    while (rest) {
-      const at = rest.indexOf('/');
-      const name = at === -1 ? rest : rest.slice(0, at);
-      rest = at === -1 ? '' : rest.slice(at + 1);
-      if (!name || name === '.') continue;
-      if (name === '..') {
-        if (p) {
-          // `posixpath.split`: head keeps its slashes only when it is nothing but slashes
-          const i = p.lastIndexOf('/') + 1;
-          let head = p.slice(0, i);
-          const tail = p.slice(i);
-          if (head && !/^\/+$/.test(head)) head = head.replace(/\/+$/, '');
-          p = tail === '..' ? path.posix.join(head, '..', '..') : head;
-        } else p = '..';
-        continue;
-      }
-      const next = p ? path.posix.join(p, name) : name;
-      let isLink = false;
-      try {
-        isLink = fs.lstatSync(next).isSymbolicLink();
-      } catch {
-        isLink = false;
-      }
-      if (!isLink) {
-        p = next;
-        continue;
-      }
-      if (seen.has(next)) {
-        const known = seen.get(next)!;
-        if (known !== null) {
-          p = known;
-          continue;
-        }
-        return [path.posix.join(next, rest), false];
-      }
-      seen.set(next, null);
-      const [resolved, ok] = joinReal(p, fs.readlinkSync(next));
-      if (!ok) return [path.posix.join(resolved, rest), false];
-      p = resolved;
-      seen.set(next, p);
-    }
-    return [p, true];
-  };
-  return path.resolve(joinReal('', filename)[0] || '.');
+function descriptionTruthy(desc: unknown): boolean {
+  if (desc === undefined || desc === null) return false;
+  if (typeof desc === 'string') return desc !== '';
+  return (desc as PyScalar).truthy;
 }
 
 function mirrorNativeWrite(run: HookRun, input: HookInput): void {
@@ -2454,12 +2421,12 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
 
   let inside = false;
   if (native.dir !== null && fp.endsWith('.md') && path.basename(fp) !== NATIVE_INDEX) {
-    const root = pyRealpath(native.dir);
-    const parent = pyRealpath(path.dirname(fp));
+    const root = nativeRealpath(native.dir);
+    const parent = nativeRealpath(path.dirname(fp));
     inside = parent === root || (parent + path.sep).startsWith(root.replace(/[\\/]+$/, '') + path.sep);
   }
   if (!inside) {
-    if (fp.endsWith('.md') && MEMORY_SEGMENT.test(fp) && path.basename(fp) !== NATIVE_INDEX) skip('not-native');
+    if (fp.endsWith('.md') && memorySegment(fp) && path.basename(fp) !== NATIVE_INDEX) skip('not-native');
     return;
   }
   let text: string;
@@ -2498,7 +2465,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   // (`false`, `0`, `0.0` are `PyScalar`s that carry Python's own answer).
   const desc = meta['description'];
   const scalar = desc === null || desc === undefined || typeof desc === 'string' || desc instanceof PyScalar;
-  const description = collapseWhitespace(scalar && pyTruthyValue(desc as never) ? pyText(desc) : '');
+  const description = collapseWhitespace(scalar && descriptionTruthy(desc) ? pyText(desc) : '');
   if (!description) {
     skip('description', { name });
     return;
@@ -2514,7 +2481,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   const m = Memory.layered(cwd, configured.budget !== undefined ? { indexBudget: configured.budget } : {});
   let result;
   try {
-    result = m.store.save(factType as string, name, description, body, links);
+    result = m[STORE].save(factType as string, name, description, body, links);
   } catch (e) {
     log(run, { action: 'mirror-refused', ...base, name, reason: message(e) });
     return;
@@ -2624,6 +2591,7 @@ export function dispatchHook(run: HookRun, input: HookInput, proposeLine: (home:
       return stop(run, input);
     default:
       log(run, { event: ev, action: 'ignored' });
+      return;
   }
 }
 
@@ -2634,49 +2602,7 @@ export function runHookText(raw: string, proposeLine: (home: string) => string |
   if (input !== null) dispatchHook(run, input, proposeLine);
 }
 
-// ------------------------------------------------------------------ the async shell (Node)
-
-/**
- * Read the whole of stdin. One JSON object is the entire input contract.
- *
- * COLLECTED WHOLE AND DECODED ONCE (owner ruling 2026-12-04, Q2, D3). Until #316 G7 (J95-7) this
- * was `raw += chunk`, which decoded every pipe chunk (64 KiB on macOS) on its own, so a UTF-8
- * character the pipe cut in two became two or three U+FFFD: a >64 KiB non-ASCII prompt reached
- * the arms altered, and a parse-error record's `bytes`/`sha256` were of the altered text. The
- * reference decodes all the bytes at once; so does this, now.
- */
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-/**
- * `bantamkit-mcp --hook`: ONE JSON object in, AT MOST ONE JSON object out, and the caller
- * exits 0 whatever happens. The async shell over the sync core: stdin, decoded once, and the
- * skills line's module, imported on SessionStart only.
- *
- * NOTHING HERE THROWS PAST THE CALLER. `cli.ts` wraps this in the same `catch → log → 0` the
- * standalone script's last line was, because a hook that exits non-zero or writes a stack to
- * stderr is rendered by the host as an error on the user's screen.
- */
-export async function runHook(): Promise<void> {
-  const run = newRun();
-  const raw = await readStdin();
-  const input = hookInput(run, raw);
-  if (input === null) return;
-  const proposeLine = input.hook_event_name === 'SessionStart' ? await proposeLineFn() : () => null;
-  dispatchHook(run, input, proposeLine);
-}
-
-/** `skillpropose.sessionLine`, or a silent stand-in when the module cannot be loaded. */
-async function proposeLineFn(): Promise<(home: string) => string | null> {
-  try {
-    return (await import('./skillpropose.js')).sessionLine;
-  } catch {
-    return () => null;
-  }
-}
+// The async shell (Node) is `hookshell.ts`: `runHook`, which reads stdin and loads `proposeLine`.
 
 /** The `catch` half of the contract, so `cli.ts` states it in one line. */
 export function logHookFailure(e: unknown): void {
