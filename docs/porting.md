@@ -4398,6 +4398,17 @@ ruled by the owner on 2026-12-04.** Findings 4 and 12 are fixed by J94-OF; findi
   faked `lstat` results (`runtime-py/tests/test_ts2py_rm_sync_windows.py`, red on the old walk);
   the real junction is `test_remove_all_a_real_junction_keeps_its_target`, skipped unless
   `os.name == "nt"`, so it is measured when the Windows CI job runs it.
+- The same root cause in three more adapters, FIXED (J95-J, owner ruling 2026-12-04: fix before
+  1.0.0), unmeasured on Windows: `Stats` from `lstatSync` answered a junction `isDirectory()` true
+  (and `isSymbolicLink()` true), the `Dirent` of `readdirSync(p, {withFileTypes: true})` typed it a
+  directory, and `rmSync(junction, {force: true})` raised IsADirectoryError. Node (libuv) calls a
+  junction a symbolic link in all three. Now each tests `_nt_link` (`RULES.md`, the `Stats`,
+  `Dirent` and `rmSync` rows); POSIX code paths are unchanged. Measured only with faked Windows
+  results (`test_ts2py_rm_sync_windows.py`, red on the old code); the real junction is
+  `test_a_real_junction_is_a_link_to_lstat_and_readdir`, skipped unless `os.name == "nt"`. On
+  Windows this moves the generated `retention` walk and job scan, `skillfile`'s
+  `replaceDirAtomic` / `rewriteDirAtomic` guard, `skillhost`'s and `skillaudit`'s walks off a
+  junction, to Node's answer (none of them followed a junction on purpose in v0.40.0).
 
 **Speed.** Each generating unit had a speed unit (J94-3P to J94-9P) that measured the generated
 module against the hand-written one, interleaved, best of 7, pure and compiled with mypyc, and
