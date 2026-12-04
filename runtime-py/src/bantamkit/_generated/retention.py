@@ -79,10 +79,11 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsMap,
     _JsSet,
 )
-from ._ts2py_adapters import PATH_SEP, buffer_from, cmp_codepoint, create_hash, gunzip_sync, lstat_sync, path_dirname, path_join, path_relative, process_env, process_pid, py_read_text, read_file_sync, readdir_sync, rename_sync, retentionFs, rm_sync, rmdir_sync, spawn_retention_child, stat_sync, TextDecoder, touch_reducer, unlink_sync, write_file_sync
+from ._ts2py_adapters import PATH_SEP, buffer_from, cmp_codepoint, create_hash, gunzip_sync, lstat_sync, path_dirname, path_join, path_relative, process_env, process_pid, py_read_text, read_file_sync, readdir_sync, rename_sync, retentionFs, rm_sync, rmdir_sync, spawn_retention_child, stat_sync, TextDecoder, unlink_sync, write_file_sync
 from .coldindex import ColdIndex, ColdIndexError
 from .hotindex import INDEX_DIR_ENV, days_from_civil, dump_index
 from .lock import exclusive, remove_stale_temps
+from .log import touch_reducer
 from .logsegment import LogSegment
 from .retrieval import tokenize_v2
 from .usage import reduce_usage, store_id

@@ -942,27 +942,6 @@ kind = "function"
 why = "Python is the reference: `loadSkill` mirrors `bantamkit.assets.load_skill` (its doc comment); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function."
 
 [[adapter]]
-module = "runtime-ts/src/touch/context.ts"
-name = "viaEnabled"
-py_name = "via_enabled"
-kind = "function"
-why = "Python is the reference: `viaEnabled` ports `touch.context.via_enabled` (#200 E3), `BANTAMKIT_VIA` then the module's `VIA_ON`, read every call; the adapter is that function, so a test that patches `VIA_ON` is honoured."
-
-[[adapter]]
-module = "runtime-ts/src/touch/context.ts"
-name = "viaPick"
-py_name = "via_pick"
-kind = "function"
-why = "Python is the reference: `viaPick` ports `touch.context.via_pick` (#200 E3; `--suite hooks` compares the via admission). The adapter is that function over the graph the hook built, the window as a list, the excluded names as the Python set the `Set` stands for, and the compiled `weigh` closure called as is; its `(fact, path)` answers as a two-element array."
-
-[[adapter]]
-module = "runtime-ts/src/touch/context.ts"
-name = "viaLabel"
-py_name = "via_label"
-kind = "function"
-why = "Python is the reference: `viaLabel` ports `touch.context.via_label`; the adapter is that function."
-
-[[adapter]]
 module = "runtime-ts/src/touch/recallfile.ts"
 name = "fileLinks"
 py_name = "file_links"
@@ -1084,13 +1063,6 @@ name = "spawnRetentionChild"
 py_name = "spawn_retention_child"
 kind = "function"
 why = "Python is the reference: the reference's `maybe_spawn` started `python -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen` (stdio to the null device, a new session on POSIX, a detached process group on Windows) where Node spawns `retention-child.js` detached with `stdio: 'ignore'`; each starts its own runtime's child, which claims the day and runs the same sweep. True once started (Node: false when the child script is missing); a failure raises, which `maybeSpawn` answers `failed`. `test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin."
-
-[[adapter]]
-module = "runtime-ts/src/touch/log.ts"
-name = "touchReducer"
-py_name = "touch_reducer"
-kind = "function"
-why = "Python is the reference: touch/log.ts is the port of `bantamkit.touch.log` (#200), so the adapter is `touch.log.touch_reducer`, the reducer the reference's retention folded touch logs with; `--suite touch-log` compares the two."
 
 [[adapter]]
 module = "runtime-ts/src/hookadapter.ts"
@@ -1425,14 +1397,6 @@ contract = "str"
 why = "Python is the reference: `pyLstrip` is CPython's `str.lstrip()` with no argument (pysem.ts measured its 29-character set against `str.isspace()`, as for `pyStrip`); the hand-written skillmine's `is_correction` called `.lstrip()`. An exact `str` for a `str`, anything else refused (TypeError)."
 
 [[adapter]]
-module = "runtime-ts/src/touch/log.ts"
-name = "isAgentId"
-py_name = "is_agent_id"
-kind = "function"
-contract = "bool"
-why = "Python is the reference: `isAgentId` is `AGENT_ID.test(s)`, `/^[A-Za-z0-9_-]{1,64}$/`, the port of touch/log.py's `AGENT_ID.fullmatch(s)` (ASCII classes, `$` the end of the input without the m flag, as `fullmatch` is); touch/log.ts is G7 and not compiled. The #266 join reads it: `--suite skill-install` and `--suite skill-improve` compare the agent-attributed uses."
-
-[[adapter]]
 module = "runtime-ts/src/touch/repo.ts"
 name = "findRepo"
 py_name = "find_repo"
@@ -1445,14 +1409,6 @@ name = "relPath"
 py_name = "rel_path"
 kind = "function"
 why = "Python is the reference: `relPath` ports touch/repo.py's `relpath(repo, path)`, called with the `Repo` the plain object names (the one `findRepo` answered). The hand-written skillmine called `relpath` on the same repository and path."
-
-[[adapter]]
-module = "runtime-ts/src/touch/log.ts"
-name = "TouchLog"
-py_name = "TouchLog"
-kind = "class"
-methods = ["read"]
-why = "Python is the reference: touch/log.ts ports touch/log.py (G7, not compiled); `new TouchLog(home, repoId).read()` is `TouchLog(home, repo_id).read()`, the rows the dicts it decodes, as the hand-written skillmine read them. Only `read` is reached."
 
 [[adapter]]
 module = "node:path"
@@ -1497,3 +1453,21 @@ name = "resolveEventLogPath"
 py_name = "resolve_event_log_path"
 kind = "function"
 why = "Python is the reference: mcpreport.ts ports mcpreport.py (G9, not compiled); `resolveEventLogPath(env, store, start)` is `bantamkit.mcpreport.resolve_event_log_path(env, store=, start=)` (an undefined argument is None), its `Path` answered as the string the TypeScript's `pyJoin` spells (`str(Path)`), None as null. The hand-written statusline called it the same way. `--suite statusline` (off, absent, default, literal and unreadable logs) and `--suite mcp-report`."
+
+# J95-3 (#316 G7: touch/log.ts and touch/context.ts generated). touch/refs.ts is generated in a
+# later unit (J95-1C); until then the generated `viaLabel` reaches the hand-written refs here.
+[[adapter]]
+module = "runtime-ts/src/touch/refs.ts"
+name = "FileSet"
+py_name = "FileSet"
+kind = "class"
+methods = []
+why = "Python is the reference: touch/refs.ts ports touch/refs.py (G7, not yet compiled); `new FileSet(files)` is `touch.refs.FileSet(files)`, held opaque: the one caller (context.ts's `viaLabel`) hands it straight to `shortestSuffix`. The hand-written `via_label` built the same `FileSet(graph['files'])`. `--suite touch-context` (labels) and `--suite touch-refs`."
+
+[[adapter]]
+module = "runtime-ts/src/touch/refs.ts"
+name = "shortestSuffix"
+py_name = "shortest_suffix"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `shortestSuffix(p, fs)` ports touch/refs.py's `shortest_suffix(path, fs)`, called with the `FileSet` the adapter above holds. The hand-written `via_label` called it the same way. `--suite touch-context` (labels) and `--suite touch-refs` (`shortestSuffix`)."

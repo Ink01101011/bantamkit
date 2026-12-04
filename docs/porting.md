@@ -1040,7 +1040,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts` and `touch/context.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1062,6 +1062,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/memory/skills.ts runtime-ts/src/skilldraftcore.ts \
   runtime-ts/src/skillinstallcore.ts runtime-ts/src/skillminecore.ts runtime-ts/src/skillpromote.ts \
   runtime-ts/src/skillreport.ts runtime-ts/src/skillproposecore.ts runtime-ts/src/statusline.ts \
+  runtime-ts/src/touch/log.ts runtime-ts/src/touch/context.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -4404,6 +4405,25 @@ not re-run by this pass): `similarity` (40x40) 6.37x / 2.16x, `commit_subject` 3
 `evidence_markdown` 1.39x / 0.82x and `keywords_of` 1.35x / 1.20x (`RULES.md`, *J94-6P*, *J94-8P*,
 *J94-9P*), and `skillfile.validate` 1.64x / 1.31x (J94-4P's report). The owner accepted them for
 1.0.0 on 2026-12-04; they are tracked after it in #357.
+
+### G7: the touch log rulings (#316 G7, J95-3)
+
+`touch/log.ts` and `touch/context.ts` are generated (`tools/ts2py/RULES.md`, *J95-3*). J95-3's
+three-way sweep (the hand-written Python, the generated Python, Node) found three answers where the
+hand-written `touch/log.py` stood apart from Node; the owner ruled all three Python as Node on
+2026-12-04 (Q17-Q19), so none is a row in the divergence table. Each is a compared case in
+`--suite touch-log` (the `(J95-3)` specs of `lib/g7_j95b.mjs`), red with the hand-written module
+back:
+
+- Q17, the bound's cut: a bounding fold compares a row's `ts` with the cut by code point. The
+  hand-written `bound_body` had gone through `storage.logsegment._is_old`, generated since J88-2
+  and so by UTF-16 unit; the two part only when one `ts` holds a character above U+FFFF and the
+  other one in U+E000-U+FFFF. 0.40.0 compared by code point, so against the release no byte moves.
+- Q18, `tail`: a row whose `seq` the parser reads as an integral float (`1e20`, `-0`) is kept.
+- Q19, `current_seq`: a counter file `{"seq":3.0}` answers 3 and `{"seq":1e20}` answers 1e20, not 0.
+
+Q18 and Q19 moved Python answers against 0.40.0 (`python-1.0.0-migration.md`, row 65); no Node
+answer moved.
 
 ## Concurrency
 

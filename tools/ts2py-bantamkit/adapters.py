@@ -203,7 +203,6 @@ __all__ = [
     "retentionFs",
     "skillreportDeps",
     "spawn_retention_child",
-    "touch_reducer",
     "native_memory_dir",
     "has_bantamkit_hooks",
     "process_cwd",
@@ -235,9 +234,6 @@ __all__ = [
     "path_resolve",
     "py_home",
     "py_lower",
-    "via_enabled",
-    "via_label",
-    "via_pick",
     "py_has_alnum",
     "py_is_alpha",
     "py_starts_with_space",
@@ -3024,28 +3020,6 @@ def load_skill(name, *_):
     return _load(name)
 
 
-def via_enabled(*_):
-    """`viaEnabled` (touch/context.ts): `touch.context.via_enabled`, read every call."""
-    from ..touch import context as _context
-
-    return _context.via_enabled()
-
-
-def via_pick(graph, paths, exclude, weigh, *_):
-    """`viaPick` (touch/context.ts): `touch.context.via_pick`; `(fact, path)` as an array."""
-    from ..touch import context as _context
-
-    got = _context.via_pick(graph, list(paths), set(exclude), weigh)
-    return None if got is None else [got[0], got[1]]
-
-
-def via_label(path, graph, *_):
-    """`viaLabel` (touch/context.ts): `touch.context.via_label`."""
-    from ..touch import context as _context
-
-    return _context.via_label(path, graph)
-
-
 def file_links(file, layers, *_):
     """`fileLinks` (touch/recallfile.ts): the repository half of the reference's `recall_file`,
     its calls in its order, on the hand-written touch modules; the layers as the Python layers."""
@@ -3443,14 +3417,6 @@ def spawn_retention_child(cwd, home, *_):
     except Exception:  # noqa: BLE001 - a spawn this cannot make is never a failed session
         return False
     return True
-
-
-def touch_reducer(rows, *_):
-    """`touchReducer` (runtime-ts/src/touch/log.ts): `bantamkit.touch.log.touch_reducer`, which it
-    ports (#200; `--suite touch-log` compares the two); the reference's retention folded with it."""
-    from ..touch.log import touch_reducer as _reducer
-
-    return _reducer(rows)
 
 
 def native_memory_dir(home, *_):
@@ -4067,16 +4033,6 @@ def py_lstrip(s, *_):
     return s.lstrip()
 
 
-def is_agent_id(s, *_):
-    """`isAgentId(s)` (runtime-ts/src/touch/log.ts, `AGENT_ID.test(s)`): Python is the reference,
-    `bantamkit.touch.log.AGENT_ID.fullmatch(s)` (`[A-Za-z0-9_-]{1,64}`, the whole string)."""
-    from bantamkit.touch.log import AGENT_ID
-
-    if type(s) is not str:
-        raise TypeError("ts2py: isAgentId of anything but a string is outside the subset")
-    return AGENT_ID.fullmatch(s) is not None
-
-
 def _repo_out(repo):
     """A hand-written `bantamkit.touch.repo.Repo` as the plain object `findRepo` answers."""
     if repo is None:
@@ -4103,26 +4059,6 @@ def rel_path(repo, p, *_):
     if not isinstance(repo, dict) or type(p) is not str:
         raise TypeError("ts2py: relPath of anything but a repo and a string is outside the subset")
     return relpath(Repo(top=repo["top"], gitdir=repo["gitdir"], id=repo["id"]), p)
-
-
-class TouchLog(_JsObject):
-    """`new TouchLog(home, repoId).read()` (runtime-ts/src/touch/log.ts, G7, not compiled): Python
-    is the reference, `bantamkit.touch.log.TouchLog(home, repo_id).read()`, the rows as the dicts
-    it reads them as."""
-
-    _js_name = "TouchLog"
-    _js_own = frozenset({"read"})
-    _js_own_methods = frozenset({"read"})
-
-    def __init__(self, home=_JS_UNDEFINED, repo_id=_JS_UNDEFINED, *_):
-        from bantamkit.touch.log import TouchLog as _Log
-
-        if type(home) is not str or type(repo_id) is not str:
-            raise TypeError("ts2py: a TouchLog of anything but two strings is outside the subset")
-        object.__setattr__(self, "_js_log", _Log(home, repo_id))
-
-    def read(self, *_):
-        return self._js_log.read()
 
 
 def path_is_absolute(p, *_):
@@ -4198,3 +4134,34 @@ def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
     start = None if start is _JS_UNDEFINED else start
     got = _resolve(env, store=store, start=start)
     return None if got is None else str(got)
+
+
+class FileSet(_JsObject):
+    """`new FileSet(files)` (runtime-ts/src/touch/refs.ts, G7, not yet compiled): Python is the
+    reference, `bantamkit.touch.refs.FileSet(files)`, held opaque for `shortestSuffix` (J95-3)."""
+
+    _js_name = "FileSet"
+    _js_own = frozenset()
+    _js_own_methods = frozenset()
+
+    def __init__(self, files=_JS_UNDEFINED, *_):
+        from bantamkit.touch.refs import FileSet as _FileSet
+
+        if not isinstance(files, list) or any(type(f) is not str for f in files):
+            raise TypeError(
+                "ts2py: a FileSet of anything but an array of strings is outside the subset"
+            )
+        object.__setattr__(self, "_js_set", _FileSet(files))
+
+
+def shortest_suffix(p, fs, *_):
+    """`shortestSuffix(p, fs)` (runtime-ts/src/touch/refs.ts): Python is the reference,
+    `bantamkit.touch.refs.shortest_suffix(path, fs)` over the `FileSet` the adapter holds
+    (J95-3)."""
+    from bantamkit.touch.refs import shortest_suffix as _shortest
+
+    if type(p) is not str or not isinstance(fs, FileSet):
+        raise TypeError(
+            "ts2py: shortestSuffix of anything but a string and a FileSet is outside the subset"
+        )
+    return _shortest(p, fs._js_set)

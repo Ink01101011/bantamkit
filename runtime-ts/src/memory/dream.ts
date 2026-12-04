@@ -127,6 +127,9 @@ const BLOCK_SPLIT = /\n[ \t]*\n+/;
  * escape reads a surrogate).
  */
 const SUBJECT_OK = /^[A-Za-z][A-Za-z0-9 ._'()\[\]-]*$/;
+/** J95-3: `scan.tail` read through a binding: ts2py takes `x.tail` for the method of that name
+ * (touch/log.ts's `TouchLog.tail`; J86-R, J94-5's `labelOf`); the same own-property read. */
+const TAIL = 'tail';
 
 // ------------------------------------------------------------------------- the result shapes
 
@@ -524,7 +527,7 @@ export function absolutise(
     pending = '';
     hits.push({ name, layer, term: match.term, resolved, basis });
   }
-  pieces.push(pending + scan.tail);
+  pieces.push(pending + scan[TAIL]);
   const unresolved: DateHit[] = [...outOfRange];
   for (const term of pyUnresolvedTerms(body)) {
     unresolved.push({ name, layer, term, resolved: '', basis });

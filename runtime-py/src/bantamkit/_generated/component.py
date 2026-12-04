@@ -69,7 +69,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, BantamError, buffer_byte_length, cmp_codepoint, file_links, format_fixed3, homedir, load_skill, path_resolve, py_home, py_is_dir, py_join, py_lower, py_name, py_parent, py_realpath, py_resolve, py_strip, PyOSError, PyUnicodeDecodeError, via_enabled, via_label, via_pick
+from ._ts2py_adapters import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, BantamError, buffer_byte_length, cmp_codepoint, file_links, format_fixed3, homedir, load_skill, path_resolve, py_home, py_is_dir, py_join, py_lower, py_name, py_parent, py_realpath, py_resolve, py_strip, PyOSError, PyUnicodeDecodeError
+from .context import via_enabled, via_label, via_pick
 from .dream import SUPERSEDED_HEADING, dream
 from .layers import MEMORY_DIR_ENV, PROJECT_STORE, count_facts, load_grants, resolve_project_store
 from .native import NATIVE_LAYER, NativeStore
@@ -893,8 +894,8 @@ def _js_method_Memory_viaOf(self, picked, context):
     pick = via_pick(graph, _js_get(context, "strongWindow"), names, weigh)
     if pick is None:
         return None
-    label, fact = _js_destructure(_js_m_get(found, _js_get(pick, 0)), 2)
-    return [label, fact, via_label(_js_get(pick, 1), graph), _js_get(pick, 0)]
+    label, fact = _js_destructure(_js_m_get(found, pick[0]), 2)
+    return [label, fact, via_label(pick[1], graph), pick[0]]
 
 
 def _js_method_Memory_pooled(self, query, budget, min_ratio, context=_JS_UNDEFINED, head=_JS_UNDEFINED, outcome=_JS_UNDEFINED):

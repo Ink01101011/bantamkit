@@ -110,8 +110,9 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import PATH_SEP, buffer_alloc, buffer_concat, buffer_from, close_sync, cmp_codepoint, create_hash, dump_json_js, find_repo, frame, gunzip_sync, is_agent_id, mkdir_sync, open_sync, path_basename, path_dirname, path_is_absolute, path_join, path_relative, path_resolve, process_pid, py_cut, py_lstrip, py_nfkc_lower, py_strip, read_file_sync, read_sync, readdir_sync, realpath_sync_native, rel_path, rename_sync, stat_sync, TextDecoder, TouchLog, unlink_sync, well_formed, write_file_sync
+from ._ts2py_adapters import PATH_SEP, buffer_alloc, buffer_concat, buffer_from, close_sync, cmp_codepoint, create_hash, dump_json_js, find_repo, frame, gunzip_sync, mkdir_sync, open_sync, path_basename, path_dirname, path_is_absolute, path_join, path_relative, path_resolve, process_pid, py_cut, py_lstrip, py_nfkc_lower, py_strip, read_file_sync, read_sync, readdir_sync, realpath_sync_native, rel_path, rename_sync, stat_sync, TextDecoder, unlink_sync, well_formed, write_file_sync
 from .lock import exclusive
+from .log import is_agent_id, TouchLog
 from .logsegment import LogSegment
 from .retention import audit_enabled, parse_now
 from .skilldraftcore import active_drafter

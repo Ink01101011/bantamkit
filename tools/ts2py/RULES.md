@@ -2616,3 +2616,74 @@ One `[[rebound]]` row: `statusline.ts` `probe` (the test above).
 
 Moved: `_generated/statusline.py` (new) and `_generated/_ts2py_adapters.py` (the two rows). Every
 other generated module recompiles byte for byte.
+
+## J95-3 (#316 G7: `touch/log.ts` and `touch/context.ts`, the touch log and the touch context, generated)
+
+`touch/log.ts` and `touch/context.ts` are compiled in the G1-G7 call (after `statusline.ts`) to
+`_generated/log.py` and `_generated/context.py`. `bantamkit/touch/log.py` and
+`bantamkit/touch/context.py` are now the Python surface over them:
+
+- `touch.log`: the constants as Python values (`TOUCH_OPS` a dict), `USE_HEADER` and `AGENT_ID`
+  kept as compiled `re` patterns (`AGENT_ID.fullmatch(s)` answers as the generated `is_agent_id(s)`,
+  which the shim now also exports), `TouchLog` with `path` a `pathlib.Path`, `skipped` read through
+  and `_seg()` (touch/graph reads both) over the generated class, `use_names` pairs as tuples, and
+  `touch_reducer` answering `n` as an `int` (the generated reducer answers a JS number: an
+  integral `-0` read from a line is the float `-0.0` until the shim turns it back).
+- `touch.context`: `TouchContext` the frozen dataclass it was, `context_weights` a dict of floats
+  (the generated `Map` of JS numbers converted at the crossing; a `now` that is not a ledger stamp
+  raises `usage._parse`'s ValueError before the call, as before), `via_pick` taking a Python `set`
+  and answering a tuple. `VIA_ON` and `CONTEXT_WEAK_SHARE` stay module globals: the module's class
+  forwards an assignment of either to the generated module (as `memory/retrieval.py` does for
+  `W_CONTEXT`), whose functions read them at call time, so `monkeypatch.setattr(context,
+  "VIA_ON", True)`, `tools/eval/recall/score_touch.py`'s `overrides` and the generated
+  `component` (the recall's via path) all see the assignment.
+
+The six G6 adapter rows that reached the hand-written modules are gone (`touchReducer`,
+`isAgentId`, `TouchLog`, `viaEnabled`, `viaPick`, `viaLabel`): `retention`, `skillminecore` and
+`component` import the generated modules directly (their import lines moved; `component`'s
+`viaPick` answer is now a typed array, so `pick[0]` is indexed directly).
+
+The first compile counted these refusals; each closed as said:
+
+- `import fs from 'node:fs'` / `import path from 'node:path'` (default imports): respelled
+  `import * as`, as `storage/logsegment.ts`.
+- `rows.map(dumpsLine)`: respelled `rows.map((r) => dumpsLine(r))`.
+- `Object.prototype.hasOwnProperty.call(o, k)` (twice): respelled `Object.hasOwn(o, k)` (G1-18).
+- `Math.pow(0.5, age / USAGE_HALF_LIFE_DAYS)` (context): respelled `pyPow` (pysem.ts, the
+  existing adapter; `Math.pow(0.5, y)` and CPython agreed on 30,000 of 30,000 doubles, J89-2).
+- `FileSet`, `shortestSuffix` from `./refs.js` (touch/refs.ts is generated in J95-1C): two rows.
+- `memory/dream.ts` `scan.tail`: with `TouchLog.tail` in the call, ts2py takes `x.tail` for the
+  method (J86-R); respelled `scan[TAIL]`, a key held in a binding (J94-5's `labelOf`). `dream.py`
+  moves by that line and its source hash; the same own-property read.
+- `fs.writeFileSync(tmp, JSON.stringify(...))` (nextSeq) was not refused at compile time but at
+  run time by the adapter (a string with no encoding is outside its subset): respelled with
+  `'utf8'`, Node's default for a string.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G7-1 | an arrow callback with a parameter spelled `_` (`rows.map((_, i) => i)`) catches the extra arguments in `*_js_extra`, not `*_`: `lambda _, i, *_:` repeats a parameter name and Python refuses the whole module at import. A callback without such a parameter keeps `*_`, so no committed module moved | `tools/ts2py/tests/g7_1.rs` (`fixtures/g7_1_probe.ts` against what Node printed; the module written with `*_` back raises `SyntaxError: duplicate argument '_'`) |
+
+**What the generated Python answers apart from the hand-written one** (found by the J95-3
+three-way sweep; each pinned UNRULED in fcbe56e7, flipped to agreeing by this unit, red with the
+hand-written module back; ruled by the owner 2026-12-04, Q17-Q19, Python as Node):
+- (Q17) a bound's cut compares `ts` by code point (`cmpCodepoint`), where the hand-written
+  `bound_body` went through `storage.logsegment._is_old`, generated since J88-2 and so UTF-16
+  units; they part only when one `ts` holds a character above U+FFFF and the other one in
+  U+E000-U+FFFF. v0.40.0's Python compared by code point, so against the release nothing moves;
+- (Q18, Q19) `tail` keeps a row whose `seq` is an integral number the parser reads as a float
+  (`1e20`, `-0`) and `current_seq` reads `{"seq":3.0}` as 3 and `{"seq":1e20}` as 1e20, where the
+  hand-written `_int` refused a float. Against v0.40.0 (`json.loads`, so `-0` was the int 0):
+  `-0` was already kept; the `1e20` row and the two counters move (migration row 65).
+`tail` reads the size `fstat` reported (as J95-2's `readTail`), not to EOF.
+
+### Adapters (J95-3, #316 G7: `touch/log`, `touch/context`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `FileSet` (`touch/refs.ts`, G7, not yet compiled; new) | `bantamkit.touch.refs.FileSet(files)`, held opaque | Python is the reference: refs.ts ports refs.py; the one caller (`viaLabel`) hands it to `shortestSuffix`, as the hand-written `via_label` built it | `--suite touch-context` (labels), `--suite touch-refs` |
+| `shortestSuffix` (`touch/refs.ts`; new) | `bantamkit.touch.refs.shortest_suffix(path, fs)` over the held `FileSet` | as above | `--suite touch-context` (labels), `--suite touch-refs` |
+
+Moved: `_generated/log.py` and `_generated/context.py` (new), `_ts2py_adapters.py` (six bodies
+out, two in), `component.py`, `retention.py`, `skillminecore.py` (import lines; `component`'s
+`pick` reads), `dream.py` (the `scan[TAIL]` read and its source hash). Every other generated
+module recompiles byte for byte.

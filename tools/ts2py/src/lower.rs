@@ -5999,7 +5999,14 @@ impl<'s> Lowerer<'s> {
                 names.len()
             );
         }
-        params.push("*_".to_string());
+        // G7-1 (J95-3): a parameter spelled `_` (`rows.map((_, i) => i)`) takes the name the
+        // extra arguments are caught in, so they go to `*_js_extra`; Python refuses a repeated
+        // parameter name, so `lambda _, i, *_:` would not even import.
+        if params.iter().any(|p| p == "_") {
+            params.push("*_js_extra".to_string());
+        } else {
+            params.push("*_".to_string());
+        }
         // J93-PF: after `*_`, keyword-only, so no element, index or array reaches them.
         params.extend(binds);
         Py::new(format!("lambda {}: {code}", params.join(", ")), LAMBDA)

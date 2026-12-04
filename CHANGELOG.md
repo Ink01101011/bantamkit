@@ -420,6 +420,12 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `"evidence": 5` (or `1.5`, `true`) raised `TypeError`; it now reads it as no evidence, as the
     npm package does, and goes on with the record's steps and keywords. The daily run was not
     affected: its miner drops such a record before the step.
+65. **A touch log row or seq counter whose `seq` is a whole number written as a float counts.**
+    `TouchLog.tail` dropped a row whose `seq` was written `1e20`; it now answers it, as the npm
+    package does (a `-0` was already kept). `touch.log.current_seq` over a counter file holding
+    `{"seq":3.0}` answered `0` (so the next touch row was seq 1); it now answers `3`, and
+    `{"seq":1e20}` answers `1e20`. bantamkit writes both as integers; only a hand-edited or foreign
+    file has such a `seq`.
 
 ### Changed (npm)
 

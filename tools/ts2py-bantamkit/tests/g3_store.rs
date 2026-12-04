@@ -826,7 +826,9 @@ fn j89_5c_split_with_a_limit_is_refused() {
 /// modules it calls only through adapter rows. J94-6 (#316 G6): the skill layer is compiled in the
 /// call now (`memory/skills.ts`, with what it imports: `skilllabel`, `skillfile`, and the retention
 /// and tiers `skillfile` reaches), so the component imports it from `.skills` and its six G3 rows
-/// are gone; `replynative.frame` is the skill layer's one row.
+/// are gone; `replynative.frame` is the skill layer's one row. J95-3 (#316 G7): the touch log and
+/// touch context are compiled in the call too (`touch/log.ts`, `touch/context.ts`), so the
+/// component imports `viaEnabled`/`viaPick`/`viaLabel` from `.context` and their rows are gone.
 #[test]
 fn j89_6_component_compiles_with_the_g3_call() {
     let root = repo_root();
@@ -852,6 +854,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/skilllabel.ts",
         "runtime-ts/src/skillfile.ts",
         "runtime-ts/src/memory/skills.ts",
+        "runtime-ts/src/touch/log.ts",
+        "runtime-ts/src/touch/context.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -883,6 +887,10 @@ fn j89_6_component_compiles_with_the_g3_call() {
             "from .skills import SKILL_LAYER, fire_on, is_skill_store, skill_roots, SkillStore, triggers_enabled"
         ),
         "the skill layer is not imported from the compiled module:\n{component}"
+    );
+    assert!(
+        component.contains("from .context import via_enabled, via_label, via_pick"),
+        "the via functions are not imported from the compiled module:\n{component}"
     );
     let skills = &modules
         .iter()

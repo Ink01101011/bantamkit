@@ -1,5 +1,10 @@
 """What the session touched, as ranking context (#200, E1-A and E3).
 
+Generated since #316 G7 (J95-3): the body is `bantamkit._generated.context`, compiled by
+`tools/ts2py` from `runtime-ts/src/touch/context.ts`, whose header holds the rules. This module
+is the Python surface the hand-written callers (hookadapter, the tests, `tools/eval/recall`)
+import.
+
 `window` is the paths this session read, edited or wrote in its last `TOUCH_WINDOW` tool
 calls, most recent first. `context_weights` turns them into a per-fact `ctx` in `[0, 1]` for
 `retrieval.weight_of`'s `W_CONTEXT` slot: a fact with a STRONG edge (its text names the
@@ -10,28 +15,34 @@ admission path past the gate: at most `VIA_MAX` fact, strong edges only, off unl
 
 A use timestamp that is not a ledger stamp counts as no use (both runtimes skip it).
 
-`runtime-ts/src/touch/context.ts` is the port; `touch-context` compares the two.
+`VIA_ON` and `CONTEXT_WEAK_SHARE` stay module globals here (the TypeScript has `setViaOn`):
+assigning either on this module (`context.VIA_ON = True`, `monkeypatch.setattr`) assigns the
+generated module's too, which the generated functions read at call time, so the generated
+`component` (the recall's via path) sees it as well.
+
+`touch-context` compares the two runtimes.
 """
 
 from __future__ import annotations
 
-import os
+import sys
+import types
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from bantamkit.memory.usage import USAGE_HALF_LIFE_DAYS
+from bantamkit._generated import context as _generated
+from bantamkit._generated._ts2py_runtime import _JsSet
 from bantamkit.memory.usage import _parse as _parse_ts
 
-from .graph import _seq
-from .refs import FileSet, shortest_suffix
+TOUCH_WINDOW = int(_generated.TOUCH_WINDOW)
+CONTEXT_WEAK_SHARE = float(_generated.CONTEXT_WEAK_SHARE)
+VIA_MAX = int(_generated.VIA_MAX)
+VIA_ON = bool(_generated.VIA_ON)  # Task 8 sets this from gold pass 2 (bar: via precision >= 0.8)
+VIA_ENV = str(_generated.VIA_ENV)
 
-TOUCH_WINDOW = 20
-CONTEXT_WEAK_SHARE = 0.5
-VIA_MAX = 1
-VIA_ON = False  # Task 8 sets this from gold pass 2 (bar: via precision >= 0.8)
-VIA_ENV = "BANTAMKIT_VIA"
-_TOUCH = ("read", "edit", "write")
+# Read by the generated code at call time: assigning one here assigns it there too.
+_FORWARD: dict[str, Callable[[Any], Any]] = {"VIA_ON": lambda v: v, "CONTEXT_WEAK_SHARE": float}
 
 
 @dataclass(frozen=True)
@@ -43,39 +54,16 @@ class TouchContext:
 
 def window(rows: list[dict[str, Any]], seq_now: int) -> list[str]:
     """Paths of `read`/`edit`/`write` rows with `seq > seq_now - TOUCH_WINDOW`, newest first."""
-    live: list[tuple[int, str]] = []
-    for r in rows:
-        seq = _seq(r.get("seq"))
-        if r.get("op") in _TOUCH and isinstance(r.get("path"), str) and seq is not None:
-            live.append((seq, r["path"]))
-    out: list[str] = []
-    for seq, path in sorted(live, key=lambda x: -x[0]):  # stable: equal seqs keep log order
-        if seq > seq_now - TOUCH_WINDOW and path not in out:
-            out.append(path)
-    return out
+    return _generated.window(list(rows), seq_now)
 
 
 def context_weights(graph: dict[str, Any], paths: list[str], now: str) -> dict[str, float]:
-    """`fact -> ctx`: 1.0 on a strong edge to a window path, else the capped weak share."""
-    t_now = _parse_ts(now)
-    out: dict[str, float] = {}
-    for p in paths:
-        for fact, _sym in graph["strong"].get(p, []):
-            out[fact] = 1.0
-    weak: dict[str, float] = {}
-    for p in paths:
-        for fact, stamps in graph["weak"].get(p, {}).items():
-            for ts in stamps:
-                try:
-                    t = _parse_ts(ts)
-                except (TypeError, ValueError):
-                    continue  # not a ledger stamp: no use
-                age = max(0.0, (t_now - t) / 86400.0)
-                weak[fact] = weak.get(fact, 0.0) + 0.5 ** (age / USAGE_HALF_LIFE_DAYS)
-    for fact, w in weak.items():
-        if fact not in out:
-            out[fact] = round(min(1.0, CONTEXT_WEAK_SHARE * w), 9)
-    return out
+    """`fact -> ctx`: 1.0 on a strong edge to a window path, else the capped weak share.
+
+    A `now` that is not a ledger stamp raises ValueError (`usage._parse`'s sentence)."""
+    _parse_ts(now)
+    got = _generated.context_weights(graph, list(paths), now)
+    return {fact: float(w) for fact, w in got}
 
 
 def via_pick(
@@ -86,27 +74,25 @@ def via_pick(
 ) -> tuple[str, str] | None:
     """`(fact, path)`: the first window path holding a strong-edge fact not in `exclude` that
     `weigh` can weigh, its heaviest such fact (ties by name). Weak edges never admit."""
-    for p in paths:
-        best: tuple[float, str] | None = None
-        for fact, _sym in graph["strong"].get(p, []):
-            if fact in exclude:
-                continue
-            w = weigh(fact)
-            if w is None:
-                continue
-            if best is None or w > best[0] or (w == best[0] and fact < best[1]):
-                best = (w, fact)
-        if best is not None:
-            return best[1], p
-    return None
+    got = _generated.via_pick(graph, list(paths), _JsSet(list(exclude)), weigh)
+    return None if got is None else (got[0], got[1])
 
 
 def via_label(path: str, graph: dict[str, Any]) -> str:
     """` [via <shortest unique suffix>]`, the suffix the via header carries."""
-    return f" [via {shortest_suffix(path, FileSet(graph['files']))}]"
+    return _generated.via_label(path, graph)
 
 
 def via_enabled() -> bool:
     """`BANTAMKIT_VIA=on` → True, `off` → False, anything else → `VIA_ON`. Read every call."""
-    v = os.environ.get(VIA_ENV)
-    return True if v == "on" else False if v == "off" else VIA_ON
+    return _generated.via_enabled()
+
+
+class _Module(types.ModuleType):
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in _FORWARD:
+            setattr(_generated, name, _FORWARD[name](value))
+        super().__setattr__(name, value)
+
+
+sys.modules[__name__].__class__ = _Module

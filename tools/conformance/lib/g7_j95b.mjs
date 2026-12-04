@@ -138,19 +138,20 @@ const SPECS = {
     { name: 'isAgentId/empty', fn: 'log.isAgentId', args: [''] },
     { name: 'isAgentId/arabic-indic digit', fn: 'log.isAgentId', args: ['٣'] },
     { name: 'isAgentId/fullwidth letter', fn: 'log.isAgentId', args: ['ａ'] },
-    // J95-3 (#316 G7 prep for touch/log.ts generated): what the J95-3 three-way sweep found the
-    // hand-written Python answering apart from Node, each beside an agreeing neighbour.
+    // J95-3 (#316 G7: touch/log.ts generated): what the J95-3 three-way sweep found the
+    // hand-written Python answering apart from Node (pinned UNRULED in fcbe56e7), each beside an
+    // agreeing neighbour. The generated Python answers Node's; red with the hand-written module
+    // back. RULED by the owner 2026-12-04 (Q17-Q19, Python as Node): a bound folds by code-point
+    // `ts` order (Q17; v0.40.0's Python answer, which J88-2's generated `_is_old` had moved to
+    // UTF-16 units); `tail` keeps (Q18) and `currentSeq` reads (Q19) an integral `seq` the parser
+    // reads as a float (`1e20`, `-0`, `3.0`).
     { name: 'boundBody/ASCII stamps fold the older half (J95-3)', fn: 'log.boundBody', args: [touchLog(stamped(['2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z']))] },
-    { name: 'boundBody/a ts above U+FFFF against a cut in U+E000-U+FFFF (J95-3)', fn: 'log.boundBody', args: [touchLog(stamped(['A\u{1F600}', 'A\uFFFD']))],
-      why: "which rows a bounding fold reduces: `boundBody` (touch/log.ts) compares a row's `ts` with the cut `<ts>~` by code point (`cmpCodepoint`), the hand-written `bound_body` through `storage.logsegment._is_old`, generated since J88-2 and JS `<`, by UTF-16 unit (the J88-1F `G2 as Node` ruling covers `LogSegment.fold`, not the touch bound). They part only when one `ts` holds a character above U+FFFF and the other one in U+E000-U+FFFF: here Python folds 40 rows (the 20 under `A\u{1F600}` are older than `A\uFFFD~` by unit), Node 20. These are the BYTES a bound writes to the touch log. Every `ts` bantamkit writes is an ASCII stamp; the 39 real logs hold no other." },
+    { name: 'boundBody/a ts above U+FFFF against a cut in U+E000-U+FFFF (J95-3)', fn: 'log.boundBody', args: [touchLog(stamped(['A\u{1F600}', 'A\uFFFD']))] },
     { name: 'tail/integer seqs (J95-3)', fn: 'log.tail', args: ['<HOME>', 'x', 's1', 1], home: touchFile(['{"ts":"t","session":"s1","seq":2,"op":"read","path":"a"}', '{"ts":"t","session":"s1","seq":9007199254740991,"op":"read","path":"b"}']) },
-    { name: 'tail/a seq JSON.parse reads as a float: 1e20 and -0 (J95-3)', fn: 'log.tail', args: ['<HOME>', 'x', 's1', -1], home: touchFile(['{"ts":"t","session":"s1","seq":1e20,"op":"edit","path":"a"}', '{"ts":"t","session":"s1","seq":-0,"op":"edit","path":"b"}', '{"ts":"t","session":"s1","seq":3,"op":"edit","path":"c"}']),
-      why: "a touch row whose `seq` is an integral number the parser reads as a float (`1e20`, `-0`): Node's `Number.isInteger` takes it, so `tail` answers the row; the hand-written `tail`'s `_int` takes only a Python `int`, so it drops it. The Bash turn reads `tail` to leave out the paths the turn already edited, so the rows a Bash turn appends can differ. bantamkit writes `seq` from its counter as an integer; only a hand-edited or foreign row has such a `seq`." },
+    { name: 'tail/a seq JSON.parse reads as a float: 1e20 and -0 (J95-3)', fn: 'log.tail', args: ['<HOME>', 'x', 's1', -1], home: touchFile(['{"ts":"t","session":"s1","seq":1e20,"op":"edit","path":"a"}', '{"ts":"t","session":"s1","seq":-0,"op":"edit","path":"b"}', '{"ts":"t","session":"s1","seq":3,"op":"edit","path":"c"}']) },
     { name: 'currentSeq/an integer (J95-3)', fn: 'log.currentSeq', args: ['<HOME>', 's'], home: seqFile('{"seq":3}') },
-    { name: 'currentSeq/3.0 (J95-3)', fn: 'log.currentSeq', args: ['<HOME>', 's'], home: seqFile('{"seq":3.0}'),
-      why: "the seq counter file `<hooks>/ledger-<session>.seq.json` holding `{\"seq\":3.0}`: Node's `JSON.parse` reads 3 and `currentSeq` answers 3 (the next touch row is seq 4); the hand-written `current_seq` reads it with `json.loads` as the float 3.0, which `_int` refuses, and answers 0 (the next row is seq 1). bantamkit writes the counter as an integer; only a hand edit reaches this." },
-    { name: 'currentSeq/1e20 (J95-3)', fn: 'log.currentSeq', args: ['<HOME>', 's'], home: seqFile('{"seq":1e20}'),
-      why: 'as `3.0`: `{"seq":1e20}` is 1e20 on Node and 0 on the hand-written Python.' },
+    { name: 'currentSeq/3.0 (J95-3)', fn: 'log.currentSeq', args: ['<HOME>', 's'], home: seqFile('{"seq":3.0}') },
+    { name: 'currentSeq/1e20 (J95-3)', fn: 'log.currentSeq', args: ['<HOME>', 's'], home: seqFile('{"seq":1e20}') },
   ],
   'touch-refs': [
     // headPrint reads `.git/HEAD` as text: Python opens it with universal newlines.
