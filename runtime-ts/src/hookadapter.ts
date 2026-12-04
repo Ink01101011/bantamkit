@@ -41,16 +41,15 @@
  * Pure Node, POSIX + Windows; nothing here shells Python.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { Memory } from './memory/component.js';
 import type { RecallOutcome } from './memory/component.js';
 import { discoverProjectStore, resolveProjectStore } from './memory/layers.js';
 import { parseFrontmatter, pySplit, pyTruthy as pyTruthyValue } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
-import { pyStrip } from './pysem.js';
 import { MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyText, tokens, utcNow } from './memory/store.js';
 import { UsageLedger } from './memory/usage.js';
 import {
@@ -68,13 +67,13 @@ import {
 import { message } from './hookmessage.js';
 import { exclusive } from './storage/lock.js';
 import { parseJson, PyJSONDecodeError, PyValueError, type PyValue } from './pyjson.js';
-import { cmpCodepoint, pyLstrip, pyStrip as pyStripSem, pyTruthy } from './pysem.js';
-import { classify, mode as replyMode, plan as replyPlan, STATE_FILE as REPLY_STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
+import { cmpCodepoint, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
+import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
-import { maybeSpawn as maybeSpawnRetention } from './storage/retention.js';
+import { maybeSpawn } from './storage/retention.js';
 import { sessionLine } from './skillreport.js';
 import { changed, loadTurn, saveTurn, snapshot } from './touch/bashturn.js';
-import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window as touchWindow } from './touch/context.js';
+import { TOUCH_WINDOW, type TouchContext, contextWeights, viaEnabled, window } from './touch/context.js';
 import { W_CONTEXT } from './memory/retrieval.js';
 import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
@@ -707,7 +706,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   // RETENTION (#204, J69-6): at most once a day, a detached silent child prunes, folds,
   // rotates and archives closed `.shiftwork` jobs under this session's cwd. Never inline,
   // never waited for; only a spawn this hook could not make is a log line.
-  if (maybeSpawnRetention(run.home, cwd) === 'failed') {
+  if (maybeSpawn(run.home, cwd) === 'failed') {
     log(run, { event: 'SessionStart', warn: 'retention: the child could not be started' });
   }
   emit({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx } });
@@ -893,10 +892,10 @@ export function previousPrompt(transcript: string, current: string): string {
       const msg = r.v.get('message');
       if (msg === undefined || msg.t !== 'dict') continue;
       const x = userText(msg.v);
-      if (x === null || !pyStripSem(x) || NOT_A_PROMPT.some((p) => pyLstrip(x).startsWith(p))) continue;
-      prompts.push(pyStripSem(x));
+      if (x === null || !pyStrip(x) || NOT_A_PROMPT.some((p) => pyLstrip(x).startsWith(p))) continue;
+      prompts.push(pyStrip(x));
     }
-    const here = pyStripSem(current);
+    const here = pyStrip(current);
     while (prompts.length > 0 && prompts[prompts.length - 1] === here) prompts.pop();
     return prompts.length > 0 ? prompts[prompts.length - 1]! : '';
   } catch {
@@ -916,7 +915,7 @@ export function headQuery(prompt: string, transcript: string): string | null {
 
 // ------------------------------------------------------------ reply-native (#292)
 
-const replyStatePath = (run: HookRun): string => path.join(run.state, REPLY_STATE_FILE);
+const replyStatePath = (run: HookRun): string => path.join(run.state, STATE_FILE);
 
 /** The last decision, for `bantamkit_status`. Best-effort; an EXCLUSIVE temp (#250). */
 function writeReplyState(run: HookRun, event: string, record: Record<string, unknown>): void {
@@ -980,7 +979,7 @@ function replyInject(run: HookRun, input: HookInput, m: ReplyMode, lang: string,
       // write a ledger entry like any other, not Object.prototype (g1 F2, as job64 J64-8).
       const own = fresh || !Object.hasOwn(everyone, transcript) ? null : everyone[transcript];
       const seen: Record<string, string> = own && typeof own === 'object' && !Array.isArray(own) ? own : {};
-      const p = replyPlan(m, lang, Object.keys(seen));
+      const p = plan(m, lang, Object.keys(seen));
       planned = p;
       if (p.parts.length === 0) return false;
       const at = new Date().toISOString();
@@ -992,11 +991,11 @@ function replyInject(run: HookRun, input: HookInput, m: ReplyMode, lang: string,
   } catch {
     /* fall through */
   }
-  return planned ?? replyPlan(m, lang, []);
+  return planned ?? plan(m, lang, []);
 }
 
 function replyNativePrompt(run: HookRun, input: HookInput, prompt: string): string | null {
-  const m = replyMode(process.env);
+  const m = mode(process.env);
   if (m.kind === 'off') {
     clearReplyState(run);
     return null;
@@ -1013,7 +1012,7 @@ function replyNativePrompt(run: HookRun, input: HookInput, prompt: string): stri
 }
 
 function replyNativeSession(run: HookRun, input: HookInput): [string | null, Record<string, unknown> | null] {
-  const m = replyMode(process.env);
+  const m = mode(process.env);
   if (m.kind === 'off') {
     clearReplyState(run);
     return [null, null];
@@ -1172,7 +1171,7 @@ function touchContext(run: HookRun, input: HookInput, m: Memory): TouchContext |
     if (repo === null) return null;
     const session = String(input.session_id || '');
     const seq = currentSeq(run.state, session);
-    const paths = touchWindow(new TouchLog(run.home, repo.id).tail(session, seq - TOUCH_WINDOW), seq);
+    const paths = window(new TouchLog(run.home, repo.id).tail(session, seq - TOUCH_WINDOW), seq);
     if (paths.length === 0) return null;
     const graph = new TouchGraph(run.home, repo).load(m.layerStores());
     if (graph === null) return null;
