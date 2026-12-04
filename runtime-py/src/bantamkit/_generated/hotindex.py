@@ -99,8 +99,9 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import BantamError, cmp_codepoint, create_hash, dump_js_value, extract_refs, fact_refs, hash_hex, hash_hex_int, lstat_sync, mkdir_sync, node_realpath, parse_frontmatter, parse_native, path_basename, path_dirname, path_join, process_pid, py_decode_utf8, py_join, py_os_error_text, py_read_text, py_split, py_strip, PyOSError, read_file_sync, readdir_sync, rename_sync, rm_sync, stat_file, stat_mtime_ns, stat_stamp, stat_sync, write_file_sync
+from ._ts2py_adapters import BantamError, cmp_codepoint, create_hash, dump_js_value, hash_hex, hash_hex_int, lstat_sync, mkdir_sync, node_realpath, parse_frontmatter, parse_native, path_basename, path_dirname, path_join, process_pid, py_decode_utf8, py_join, py_os_error_text, py_read_text, py_split, py_strip, PyOSError, read_file_sync, readdir_sync, rename_sync, rm_sync, stat_file, stat_mtime_ns, stat_stamp, stat_sync, write_file_sync
 from .lock import exclusive, remove_stale_temps
+from .refs import extract_refs, fact_refs
 from .retrieval import FIELD_BOOST, py_round9, stale, tokenize_v2
 
 __all__ = ["DUPLICATE", "FAMILIES", "FULL_REFRESH_EVERY_S", "HEAD_KEYS", "HotIndex", "INDEX_DIR_ENV", "INDEX_VERSION", "SEG", "SHARDS", "TAIL_KEYS", "days_from_civil", "decode_segments", "dump_index", "encode_segments", "head_text", "sha16", "shard_of"]

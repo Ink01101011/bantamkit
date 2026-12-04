@@ -2687,3 +2687,87 @@ Moved: `_generated/log.py` and `_generated/context.py` (new), `_ts2py_adapters.p
 out, two in), `component.py`, `retention.py`, `skillminecore.py` (import lines; `component`'s
 `pick` reads), `dream.py` (the `scan[TAIL]` read and its source hash). Every other generated
 module recompiles byte for byte.
+
+## J95-1C (#316 G7: `touch/refs.ts`, `replynative.ts` and `touch/summary.ts` generated)
+
+`touch/refs.ts`, `replynative.ts` and `touch/summary.ts` are compiled in the G1-G7 call (after
+`touch/context.ts`) to `_generated/refs.py`, `_generated/replynative.py` and
+`_generated/summary.py`. `bantamkit/touch/refs.py`, `bantamkit/replynative.py` and
+`bantamkit/touch/summary.py` are now the Python surface over them:
+
+- `touch.refs`: `REF_RE` and `URL_RE` the generated compiled patterns, `FileSet` the generated
+  class built from any iterable (its `files` the generated Set: `in`, `len` and `.has` work),
+  `resolve_ref` answering a tuple, `fact_refs` taking any
+  iterable of keywords.
+- `replynative`: `Mode` and `Plan` the frozen dataclasses they were (converted at the crossing);
+  `mode` replaces a lone surrogate in either variable by U+FFFD before the generated call, as
+  Node's decoding of the same env bytes does (the `mode/non-UTF-8 REPLY_LANG` golden, S7);
+  `status_line` keeps an `except Exception` around the generated call, as `statusline.py` does
+  (J95-2): the generated `catch {}` lets a Python exception of another class through.
+- `touch.summary`: the constants as ints, `previous_session` a tuple; `shift_ts` checks its `ts` with `usage._parse` first, so
+  a bad stamp still raises that ValueError sentence.
+
+The first compile counted these refusals; each closed as said:
+
+- `touch/refs.ts` `text.replace(URL_RE, (m) => ...)` and `blanked.matchAll(REF_RE)`: a `replace`
+  callback and `matchAll` are outside the subset. Respelled with `split` by the same source text
+  with groups (`URL_SPLIT`, `REF_SPLIT`; a split by a regex with groups answers the text between
+  the matches and each match's groups, scanning as `matchAll` does, and neither pattern matches
+  the empty string). `REF_SPLIT`'s lookbehind sees the text before the scan position on both
+  engines (`_js_split_regex` searches the whole subject from that position).
+- `Object.prototype.hasOwnProperty.call(renames, k)`: respelled `Object.hasOwn` (G1-18, G6-12).
+- `renames instanceof Map`: G7-2 below.
+- `memory/dream.ts` `scan.matches`: with `FileSet.matches` in the call, ts2py takes `x.matches`
+  for the method (J86-R); respelled `scan[MATCHES]`, a key held in a binding, as J95-3's
+  `scan[TAIL]`. `dream.py` moves by that line and its source hash.
+- `replynative.ts` `new RegExp(src, 'g')` (flags), the tag rule's backreference
+  (`<(tag)...>[\s\S]*?</\1>`), `[\s\S]` inside a class, `.search` and `m.index`: the STRIP rules
+  are regex literals now; the tag rule is a scan (`stripTags`: the next opening tag by
+  `TAG_OPEN.exec`, its closing tag by `indexOf`, an unclosed tag blanking to the end, as `$`
+  did); the code fence's `[\s\S]*?` is `[\u0000-\uffff]*?` (every UTF-16 unit, which is what
+  `[\s\S]` matches without `u`); `m.index` is read as `m[INDEX]`.
+- `replynative.ts` a local `mode` shadowing the module function `mode`: renamed `kind`.
+- `touch/summary.ts` `(b & 0xc0) === 0x80` (`&` is outside the subset): respelled as the range
+  `b >= 0x80 && b < 0xc0` (`isContinuation`), the same set of bytes.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G7-2 | `x instanceof Map`, the builtin (not a compiled class, a local or a scoped name), is `_js_instanceof(x, _JsMap)`: every Map the subset makes is a `_JsMap` and nothing else is one | `tools/ts2py/tests/g7_2.rs` (`fixtures/g7_2_probe.ts` against what Node printed: a Map, a plain object, a Set, an array, a string, `null`, and `resolveRef`'s Map-or-object read; the test written against `_JsSet` goes red) |
+| G7-3 | (a check, no emitter change) a quantifier over a class in a regex without the `u` flag counts UTF-16 units, as JS: ts2py matches every regex over `_js_code_units`, so `'[^'\n]{2,}'` takes one astral character (two units). A `u` regex stays refused ("regex flags other than g") | `tools/ts2py/tests/g7_2.rs` (the same probe: eight subjects through `'[^'\n]{2,}'`, the code-point respelling and `^[^x]$`; the runtime's `_js_code_units` made the identity goes red; a `u` literal is refused) |
+
+**The owner rulings this unit lands** (2026-12-04; J95-1B's sweep pinned each UNRULED, now each a
+compared case of `lib/g7_j95b.mjs` both sides pass):
+
+- Q9 (S1), Python's answer: `frame`'s single-quote rule counts code points. Without `u` the TS
+  spells it `'(?![\ud800-\udbff][\udc00-\udfff]')[^'\n]{2,}'`: a span that is exactly one
+  surrogate pair is not taken. Node moved (it blanked `'😀'`).
+- Q11 (S6): a `reply-native.json` record not of the written shape (`mode`, `event`, `ts` strings,
+  `parts` an array of strings, `bytes` a number, `lang`/`rawLang`/`reason` a string or null,
+  `lang` a string when `mode` is `fixed`) or not strict UTF-8 is unreadable on both runtimes
+  (`stateRecord`, `TextDecoder` `fatal`).
+- Q8 (S5), the `capBytes` half: `capBytes` never refuses a lone surrogate; it counts as U+FFFD's
+  three bytes (Buffer.from's encoding). Python moved; the summary lines naming such a path now
+  answer as Node at the function level. The hook-process pin
+  (`session-start/after-a-lone-low-surrogate-row`, J95-4/J95-7) keeps its answer: hookadapter's
+  `_touch_summary` drops a line that cannot be encoded, as the summary's refusal dropped it.
+- Q10 (S4): `lastSessionLine` with a `now` that is not a ledger stamp throws
+  `RangeError: not a ledger timestamp: "<now>"` on both (Python raised ValueError with the stamp
+  in single quotes; Node answered `NaN d ago`). The generated `_JsRangeError` is a ValueError.
+  `touch_ref.run_j95b` names a generated error by its JS class (`_js_name`), as
+  `ts2py_codec_ref._err` does.
+
+### Adapters (J95-1C)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `loadLang` (`assets.ts`, new) | `bantamkit.assets.load_lang(name)`, `AssetNotFound` as the JS `AssetNotFound` (`_asset_not_found`, as `loadSchema`) | Python is the reference: assets.ts ports assets.py, which the hand-written `plan` called the same way | `--suite reply-native` (plan), `test_replynative.py` |
+
+Rows gone: `extractRefs`, `factRefs`, `FileSet`, `shortestSuffix` (`touch/refs.ts`) and `frame`
+(`replynative.ts`): `context`, `hotindex`, `skills` and `skillminecore` import the generated
+modules directly.
+
+Moved: `_generated/refs.py`, `_generated/replynative.py`, `_generated/summary.py` (new),
+`_ts2py_adapters.py` (five bodies out, one in), `context.py`, `hotindex.py`, `skills.py`,
+`skillminecore.py` (import lines; `context`'s `shortest_suffix` answer wrapped in `_js_str`),
+`dream.py` (the `scan[MATCHES]` read and its source hash). Every other generated module recompiles
+byte for byte.

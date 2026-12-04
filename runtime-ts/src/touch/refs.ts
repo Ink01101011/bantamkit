@@ -14,17 +14,33 @@ export const REF_RE =
 export const URL_RE = /[a-z][a-z0-9+.-]*:\/\/[^ \t\n<>"')]*/g;
 const EXT = /\.[A-Za-z][A-Za-z0-9]{0,7}$/;
 export const RENAME_HOPS = 32;
+// J95-1C (#316 G7, generated): `URL_RE` and `REF_RE` as split separators, the same source text
+// with the URL wrapped in a group. A split by a regex with groups answers the text between the
+// matches and each match's groups in order, scanning as `matchAll` does (leftmost match, the next
+// scan from its end; neither pattern matches the empty string), so the pieces at 1, 4, 7, ... of
+// `REF_SPLIT` are each match's group 1 and those at 2, 5, 8, ... its group 2 (`undefined` when
+// it took no part). ts2py lowers `split` and not `matchAll` or a `replace` callback.
+const URL_SPLIT = /([a-z][a-z0-9+.-]*:\/\/[^ \t\n<>"')]*)/;
+const REF_SPLIT =
+  /(?<![A-Za-z0-9_./~-])(\/?(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*)(?::[0-9]+(?:-[0-9]+)?|#([A-Za-z_][A-Za-z0-9_.]*))?/;
 
 /** Python's `len`: code points, not UTF-16 units. */
 const cpLen = (s: string): number => [...s].length;
 
+/** `text` with every `URL_RE` span blanked (as many spaces as it has UTF-16 units). */
+function blankUrls(text: string): string {
+  const pieces = text.split(URL_SPLIT);
+  for (let i = 1; i < pieces.length; i += 2) pieces[i] = ' '.repeat(pieces[i]!.length);
+  return pieces.join('');
+}
+
 /** Raw references in first-appearance order, deduped. */
 export function extractRefs(text: string): string[] {
   const out: string[] = [];
-  const blanked = text.replace(URL_RE, (m) => ' '.repeat(m.length));
-  for (const m of blanked.matchAll(REF_RE)) {
-    const p = m[1]!.replace(/\.+$/, ''); // a sentence's full stop is not the path's
-    const sym = m[2];
+  const pieces = blankUrls(text).split(REF_SPLIT);
+  for (let i = 1; i + 1 < pieces.length; i += 3) {
+    const p = pieces[i]!.replace(/\.+$/, ''); // a sentence's full stop is not the path's
+    const sym = pieces[i + 1];
     if (!p || (!p.includes('/') && !EXT.test(p))) continue;
     const raw = sym ? `${p}#${sym}` : p;
     if (!out.includes(raw)) out.push(raw);
@@ -77,7 +93,7 @@ export function resolveRef(
   p = p.replace(/\/+$/, '');
   if (p.startsWith('./')) p = p.slice(2);
   const next = (k: string): string | undefined =>
-    renames instanceof Map ? renames.get(k) : Object.prototype.hasOwnProperty.call(renames, k) ? renames[k] : undefined;
+    renames instanceof Map ? renames.get(k) : Object.hasOwn(renames, k) ? renames[k] : undefined;
   for (let i = 0; i < RENAME_HOPS; i += 1) {
     const found = fs.matches(p);
     if (found.length === 1) return [found[0]!, sym || null];

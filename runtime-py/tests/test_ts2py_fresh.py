@@ -107,6 +107,10 @@ MODULES = {
     # #316 G7 (J95-3), the same call: the touch log and the touch context.
     "log.py": TS / "touch/log.ts",
     "context.py": TS / "touch/context.ts",
+    # #316 G7 (J95-1C), the same call: touch refs, reply-native and the touch summaries.
+    "refs.py": TS / "touch/refs.ts",
+    "replynative.py": TS / "replynative.ts",
+    "summary.py": TS / "touch/summary.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -138,6 +142,7 @@ REGENERATE = (
     "runtime-ts/src/skillpromote.ts runtime-ts/src/skillreport.ts "
     "runtime-ts/src/skillproposecore.ts runtime-ts/src/statusline.ts "
     "runtime-ts/src/touch/log.ts runtime-ts/src/touch/context.ts "
+    "runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -285,7 +290,8 @@ _G1_G4 = [
         "storage/retention", "storage/tiers", "storage/index", "shiftworkcore",
         "shiftwork", "skilllabel", "skillfile", "skillhost", "skillaudit", "memory/skills",
         "skilldraftcore", "skillinstallcore", "skillminecore", "skillpromote", "skillreport",
-        "skillproposecore", "statusline", "touch/log", "touch/context",
+        "skillproposecore", "statusline", "touch/log", "touch/context", "touch/refs",
+        "replynative", "touch/summary",
     )
 ]
 

@@ -75,13 +75,17 @@ const SPECS = {
     { name: 'statusLine/latest, invalid lang', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState(rec({ rawLang: 'th-TH', parts: [], bytes: 0, reason: 'invalid-lang' })) },
     { name: 'statusLine/nothing injected, no reason', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState(rec({ parts: [], bytes: 0, reason: null })) },
     { name: 'statusLine/a record missing parts', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState(rec({ parts: undefined })) },
-    { name: 'statusLine/fixed with no lang', fn: 'rn.statusLine', args: ['<HOME>'], why: 'a `fixed` record with no `lang` key: Python `rec[\'lang\']` raises KeyError (`the last record is unreadable`); Node prints `fixed undefined`. Node checks only mode/event/ts/parts/bytes for presence.', home: writeState(rec({ mode: 'fixed', lang: undefined })) },
-    { name: 'statusLine/fixed with lang null', fn: 'rn.statusLine', args: ['<HOME>'], why: '`mode: fixed, lang: null`: Python prints `fixed None`, Node `fixed null` (the same spelling difference as `mode: null`).', home: writeState(rec({ mode: 'fixed' })) },
-    { name: 'statusLine/parts a string', fn: 'rn.statusLine', args: ['<HOME>'], why: '`parts: "ab"`: Python `"+".join("ab")` prints `injected a+b`; Node `"ab".join` is not a function, so `the last record is unreadable`.', home: writeState(rec({ parts: 'ab' })) },
-    { name: 'statusLine/mode null', fn: 'rn.statusLine', args: ['<HOME>'], why: '`mode: null`: Python prints `reply-native: None`; Node `String(null)` prints `reply-native: null`.', home: writeState(rec({ mode: null })) },
+    // J95-1C: RULED by the owner 2026-12-04 Q11 (J95-1B's S6): a record not of the written shape
+    // is unreadable on both runtimes (every key statusLine reads is type-checked, the file decoded
+    // as strict UTF-8). The six below were UNRULED; Python moved on `lang: null` with `fixed`,
+    // `parts` a string, `mode: null` and `rawLang: false`, Node on all but `parts` a string.
+    { name: 'statusLine/fixed with no lang', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState(rec({ mode: 'fixed', lang: undefined })) },
+    { name: 'statusLine/fixed with lang null', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState(rec({ mode: 'fixed' })) },
+    { name: 'statusLine/parts a string', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState(rec({ parts: 'ab' })) },
+    { name: 'statusLine/mode null', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState(rec({ mode: null })) },
     { name: 'statusLine/bytes a float', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState(rec({ bytes: 1.5 })) },
-    { name: 'statusLine/rawLang false', fn: 'rn.statusLine', args: ['<HOME>'], why: '`rawLang: false`: both print the tail (neither is null), Python spelling it `False`, Node `false`.', home: writeState(rec({ rawLang: false })) },
-    { name: 'statusLine/invalid UTF-8 inside a value', fn: 'rn.statusLine', args: ['<HOME>'], why: 'an invalid byte inside a string value: Python `read_text(encoding="utf-8")` raises (`the last record is unreadable`); Node decodes it as U+FFFD and prints the line with `l\ufffd` as the mode.', home: (h) => { writeState('')(h); const [a, b] = rec({ mode: 'MARK' }).split('MARK'); writeFileSync(join(h, '.bantamkit', 'hooks', 'reply-native.json'), Buffer.concat([Buffer.from(a), Buffer.from([0x6c, 0xff]), Buffer.from(b)])); } },
+    { name: 'statusLine/rawLang false', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState(rec({ rawLang: false })) },
+    { name: 'statusLine/invalid UTF-8 inside a value', fn: 'rn.statusLine', args: ['<HOME>'], home: (h) => { writeState('')(h); const [a, b] = rec({ mode: 'MARK' }).split('MARK'); writeFileSync(join(h, '.bantamkit', 'hooks', 'reply-native.json'), Buffer.concat([Buffer.from(a), Buffer.from([0x6c, 0xff]), Buffer.from(b)])); } },
     { name: 'statusLine/state not JSON', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState('{"mode":') },
     { name: 'statusLine/state an array', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState('[1]') },
     { name: 'statusLine/state with a BOM', fn: 'rn.statusLine', args: ['<HOME>'], home: writeState('﻿{"mode":"off"}') },
@@ -92,12 +96,10 @@ const SPECS = {
     { name: 'frame/quoted one BMP char kept', fn: 'rn.frame', args: ["x'é'y"] },
     { name: 'frame/quoted astral plus one', fn: 'rn.frame', args: ["x'😀a'y"] },
     { name: 'classify/thai beside a quoted emoji', fn: 'rn.classify', args: ["'😀' ทำต่อ"] },
-    {
-      name: 'frame/a single astral character in single quotes',
-      fn: 'rn.frame',
-      args: ["x'😀'y"],
-      why: "`'[^'\\n]{2,}'` counts UTF-16 code units in JS (no `u` flag) and code points in Python: `'😀'` is two units, so Node blanks the span and Python keeps it. `classify` cannot differ (one astral character holds no Thai or kana), but `frame` is the contract string generated `skills`/`skillminecore` consume.",
-    },
+    // J95-1C (#316 G7: replynative.ts generated). RULED by the owner 2026-12-04 Q9 (J95-1B's
+    // S1, Python's answer): the quote rule counts code points, so `'😀'` (one character, two
+    // units) stays on both runtimes; Node's answer moved (it blanked the span).
+    { name: 'frame/a single astral character in single quotes', fn: 'rn.frame', args: ["x'😀'y"] },
   ],
   'touch-summary': [
     // capBytes: compared only through lastSessionLine/compactLine before.
@@ -105,16 +107,16 @@ const SPECS = {
     { name: 'capBytes/thai cut inside a character', fn: 'sum.capBytes', args: ['กขค', 4] },
     { name: 'capBytes/astral cut', fn: 'sum.capBytes', args: ['a😀b', 3] },
     { name: 'capBytes/zero', fn: 'sum.capBytes', args: ['abc', 0] },
-    { name: 'capBytes/a lone surrogate under the cap', fn: 'sum.capBytes', args: ['a\udc80b', 100],
-      why: 'Python `str.encode("utf-8")` raises UnicodeEncodeError on a lone surrogate; Node `Buffer.from(s, "utf8")` writes EF BF BD and answers the text unchanged when it fits.' },
-    { name: 'capBytes/a lone surrogate cut', fn: 'sum.capBytes', args: ['a\ud800bcdef', 4],
-      why: 'as above, cut: Node counts U+FFFD (3 bytes) and returns a cut decoded with U+FFFD; Python raises.' },
-    { name: 'lastSessionLine/an edited path with a lone surrogate', fn: 'sum.lastSessionLine', args: [[row(1, 'edit', 'Src/\udc80.ts')], '2026-11-01T00:00:00Z', [], 0],
-      why: 'the touch row both runtimes record for an Edit of `Src/\\udc80.ts` (hooks J95-1 `post-edit/name-lone-low-surrogate`, agreeing) makes Python `cap_bytes` raise, so the next SessionStart has no touch line (logged `touchBytes: 0`, no error); Node injects `edited 1 file — Src/\\udc80.ts`.' },
-    { name: 'compactLine/an edited path with a lone surrogate', fn: 'sum.compactLine', args: [[row(1, 'edit', 'a\ud800.ts')], 's1'],
-      why: 'as lastSessionLine: Python raises out of `cap_bytes`, Node answers the line.' },
-    { name: 'lastSessionLine/now not a ledger stamp', fn: 'sum.lastSessionLine', args: [[row(1, 'edit', 'a.ts')], '2026-11-01T00:00:00.5Z', [], 0],
-      why: 'Python `parse_ts(now)` raises ValueError; Node `parseTs` gives NaN and renders `NaN d ago`. `now` is the hook clock, so no user data reaches it.' },
+    // J95-1C (#316 G7: touch/summary.ts generated). RULED by the owner 2026-12-04: Q8 (J95-1B's
+    // S5): `capBytes` never refuses a lone surrogate, which counts as U+FFFD's three bytes (Node's
+    // answer; Python raised UnicodeEncodeError), so the two summary lines naming such a path
+    // (S2, S3) answer as Node at this level; Q10 (S4): a `now` that is not a ledger stamp is
+    // refused, as RangeError on both (Python's refusal; Node rendered `NaN d ago`).
+    { name: 'capBytes/a lone surrogate under the cap', fn: 'sum.capBytes', args: ['a\udc80b', 100] },
+    { name: 'capBytes/a lone surrogate cut', fn: 'sum.capBytes', args: ['a\ud800bcdef', 4] },
+    { name: 'lastSessionLine/an edited path with a lone surrogate', fn: 'sum.lastSessionLine', args: [[row(1, 'edit', 'Src/\udc80.ts')], '2026-11-01T00:00:00Z', [], 0] },
+    { name: 'compactLine/an edited path with a lone surrogate', fn: 'sum.compactLine', args: [[row(1, 'edit', 'a\ud800.ts')], 's1'] },
+    { name: 'lastSessionLine/now not a ledger stamp', fn: 'sum.lastSessionLine', args: [[row(1, 'edit', 'a.ts')], '2026-11-01T00:00:00.5Z', [], 0] },
   ],
   'touch-graph': [
     { name: 'sha16Text/ascii', fn: 'graph.sha16Text', args: ['abc'] },

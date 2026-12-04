@@ -95,6 +95,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/skillinstallcore.ts runtime-ts/src/skillminecore.ts runtime-ts/src/skillpromote.ts \
   runtime-ts/src/skillreport.ts runtime-ts/src/skillproposecore.ts runtime-ts/src/statusline.ts \
   runtime-ts/src/touch/log.ts runtime-ts/src/touch/context.ts \
+  runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py

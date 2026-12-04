@@ -1063,6 +1063,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/skillinstallcore.ts runtime-ts/src/skillminecore.ts runtime-ts/src/skillpromote.ts \
   runtime-ts/src/skillreport.ts runtime-ts/src/skillproposecore.ts runtime-ts/src/statusline.ts \
   runtime-ts/src/touch/log.ts runtime-ts/src/touch/context.ts \
+  runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -4424,6 +4425,36 @@ back:
 
 Q18 and Q19 moved Python answers against 0.40.0 (`python-1.0.0-migration.md`, row 65); no Node
 answer moved.
+
+### G7: the reply-native and touch-summary rulings (#316 G7, J95-1C)
+
+`touch/refs.ts`, `replynative.ts` and `touch/summary.ts` are generated (`tools/ts2py/RULES.md`,
+*J95-1C*). J95-1B's sweep pinned four of their differences UNRULED; the owner ruled all four on
+2026-12-04, so none is a row in the divergence table. Each is a compared case in
+`--suite reply-native` / `--suite touch-summary` (the specs of `lib/g7_j95b.mjs` under the J95-1C
+comments), red with the hand-written module back on the side that moved:
+
+- Q9, `frame`'s single-quote rule: a quoted span of two or more CODE POINTS is blanked, so `'😀'`
+  (one character) stays. Python's answer; Node moved (it counted UTF-16 units and blanked it).
+- Q11, `statusLine`: a `reply-native.json` record not of the written shape, or not strict UTF-8,
+  reads `reply-native: the last record is unreadable` on both. Python moved on `lang: null` with
+  `mode: fixed`, `parts` a string, `mode: null` and `rawLang: false` (it rendered `None` /
+  `False`); Node moved on those but `parts` a string, and on a missing `lang` with `fixed` and on
+  an invalid UTF-8 byte inside a value (it rendered `undefined` / U+FFFD).
+- Q8, the `capBytes` half: `capBytes` never refuses a lone surrogate; it counts as U+FFFD's three
+  bytes, so `lastSessionLine` / `compactLine` naming such a path answer a line on both. Python
+  moved (it raised UnicodeEncodeError). The SessionStart hook process still drops that line on
+  Python (`hookadapter._touch_summary`), as before: its pin
+  (`session-start/after-a-lone-low-surrogate-row`) is J95-4's and J95-7's.
+- Q10, `lastSessionLine` with a `now` that is not a ledger stamp: both throw
+  `RangeError: not a ledger timestamp: "<now>"` (in Python a ValueError subclass). Node moved (it
+  answered `NaN d ago`); Python's sentence moved from single to double quotes around the stamp.
+
+The J95-1C three-way sweep (0.40.0's hand-written Python at 015f1862, the generated Python, Node;
+three seeds of 400 calls per function over `rn.*`, `refs.*`, `sum.*`) found no difference between
+the generated Python and Node but `rn.mode` given a lone surrogate directly (the shim's S7
+replacement; Node's env never holds one), and every generated-vs-hand-written difference in one
+of the rulings above.
 
 ## Concurrency
 

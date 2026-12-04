@@ -692,7 +692,11 @@ def run_j95b(req: dict[str, Any]) -> dict[str, Any]:
         try:
             out.append({"ok": _j95b_call(fn, args)})
         except Exception as e:  # noqa: BLE001 - the refusal's class is the compared answer
-            out.append({"threw": type(e).__name__})
+            # J95-1C: a generated module's JS error answers its JS class name (`RangeError`, as
+            # Node's `e.name`), the way `ts2py_codec_ref._err` spells it; a Python exception its
+            # own class name.
+            name = getattr(type(e), "_js_name", None)
+            out.append({"threw": name if isinstance(name, str) else type(e).__name__})
     return {"results": out}
 
 

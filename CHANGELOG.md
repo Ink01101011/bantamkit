@@ -426,6 +426,14 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `{"seq":3.0}` answered `0` (so the next touch row was seq 1); it now answers `3`, and
     `{"seq":1e20}` answers `1e20`. bantamkit writes both as integers; only a hand-edited or foreign
     file has such a `seq`.
+66. **Reply-native's status line and the touch summaries answer as the npm package.**
+    `bantamkit_status`'s reply-native line over a hand-edited `reply-native.json` record of another
+    shape (`lang: null` with `mode: fixed`, `parts` a string, `mode: null`, `rawLang: false`) now
+    reads `the last record is unreadable` instead of rendering `None` or `False`.
+    `touch.summary.cap_bytes`, `last_session_line` and `compact_line` no longer raise
+    UnicodeEncodeError on a lone surrogate (it counts as U+FFFD's three bytes); the SessionStart
+    hook still leaves such a line out. `last_session_line`'s ValueError for a `now` that is not a
+    ledger stamp quotes the stamp in double quotes.
 
 ### Changed (npm)
 
@@ -433,7 +441,8 @@ The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 ar
 moves to the Python package's answer (owner ruling of 2026-11-28, J93-4R); entries 2 to 8 move the npm
 package to the answer the Python package now gives, where 0.40's npm package read, threw or wrote.
 Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatter the Python package
-refused (owner ruling of 2026-11-29, #316 G6, J94-2). Each was measured on the 0.40.0 source and on
+refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply-native and the touch
+summary (owner rulings of 2026-12-04, #316 G7, J95-1C). Each was measured on the 0.40.0 source and on
 this tree, Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -514,6 +523,17 @@ this tree, Node v26.13.0, with the same input:
     `yes: x` parsed in 0.40 (the key was ignored); it now raises `SKILL.md frontmatter is not a
     readable mapping`, as in Python, which reads the key as `True` and the frontmatter as no mapping
     of strings.
+13. **Reply-native keeps a quoted single character outside the BMP.** The prompt frame blanked a
+    single-quoted span of two or more UTF-16 units, so `x'😀'y` framed as `x y`; it now counts
+    characters, as the Python package does, and keeps `'😀'` (owner ruling of 2026-12-04, Q9).
+14. **Reply-native's status line reads a record of another shape as unreadable.** Over a
+    hand-edited `reply-native.json` with `mode: fixed` and `lang` missing or `null`, `mode: null`,
+    `rawLang: false`, or an invalid UTF-8 byte inside a value, the line rendered `undefined`,
+    `null`, `false` or U+FFFD; it now reads `the last record is unreadable`, as the Python package
+    does (Q11).
+15. **`lastSessionLine` refuses a `now` that is not a ledger stamp.** It answered `NaN d ago`; it
+    now throws `RangeError: not a ledger timestamp: "<now>"`, the Python package's refusal (Q10).
+    The hook passes the current time, always a ledger stamp.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

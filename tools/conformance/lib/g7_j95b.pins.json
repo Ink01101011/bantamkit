@@ -55,11 +55,8 @@
   }
  },
  "reply-native frame/a single astral character in single quotes": {
-  "py": {
+  "pin": {
    "ok": "x'😀'y"
-  },
-  "nd": {
-   "ok": "x y"
   }
  },
  "touch-summary capBytes/ascii under": {
@@ -83,43 +80,28 @@
   }
  },
  "touch-summary capBytes/a lone surrogate under the cap": {
-  "py": {
-   "threw": "UnicodeEncodeError"
-  },
-  "nd": {
+  "pin": {
    "ok": "a\udc80b"
   }
  },
  "touch-summary capBytes/a lone surrogate cut": {
-  "py": {
-   "threw": "UnicodeEncodeError"
-  },
-  "nd": {
+  "pin": {
    "ok": "a�"
   }
  },
  "touch-summary lastSessionLine/an edited path with a lone surrogate": {
-  "py": {
-   "threw": "UnicodeEncodeError"
-  },
-  "nd": {
+  "pin": {
    "ok": "[bantamkit touch] last session here (2026-11-01, just now): edited 1 file — Src/\udc80.ts"
   }
  },
  "touch-summary compactLine/an edited path with a lone surrogate": {
-  "py": {
-   "threw": "UnicodeEncodeError"
-  },
-  "nd": {
+  "pin": {
    "ok": "[bantamkit touch] edited in this session before compaction: a\ud800.ts"
   }
  },
  "touch-summary lastSessionLine/now not a ledger stamp": {
-  "py": {
-   "threw": "ValueError"
-  },
-  "nd": {
-   "ok": "[bantamkit touch] last session here (2026-11-01, NaN d ago): edited 1 file — a.ts"
+  "pin": {
+   "threw": "RangeError"
   }
  },
  "touch-graph sha16Text/ascii": {
@@ -322,27 +304,18 @@
   }
  },
  "reply-native statusLine/fixed with no lang": {
-  "py": {
+  "pin": {
    "ok": "reply-native: the last record is unreadable"
-  },
-  "nd": {
-   "ok": "reply-native: fixed undefined; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes)"
   }
  },
  "reply-native statusLine/parts a string": {
-  "py": {
-   "ok": "reply-native: latest; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected a+b (885 bytes)"
-  },
-  "nd": {
+  "pin": {
    "ok": "reply-native: the last record is unreadable"
   }
  },
  "reply-native statusLine/mode null": {
-  "py": {
-   "ok": "reply-native: None; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes)"
-  },
-  "nd": {
-   "ok": "reply-native: null; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes)"
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
   }
  },
  "reply-native statusLine/bytes a float": {
@@ -351,27 +324,18 @@
   }
  },
  "reply-native statusLine/rawLang false": {
-  "py": {
-   "ok": "reply-native: latest; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes); BANTAMKIT_REPLY_LANG=False invalid, fell back to latest"
-  },
-  "nd": {
-   "ok": "reply-native: latest; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes); BANTAMKIT_REPLY_LANG=false invalid, fell back to latest"
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
   }
  },
  "reply-native statusLine/invalid UTF-8 inside a value": {
-  "py": {
+  "pin": {
    "ok": "reply-native: the last record is unreadable"
-  },
-  "nd": {
-   "ok": "reply-native: l�; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes)"
   }
  },
  "reply-native statusLine/fixed with lang null": {
-  "py": {
-   "ok": "reply-native: fixed None; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes)"
-  },
-  "nd": {
-   "ok": "reply-native: fixed null; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes)"
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
   }
  },
  "touch-refs headPrint/HEAD with CRLF": {

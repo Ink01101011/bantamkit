@@ -130,6 +130,9 @@ const SUBJECT_OK = /^[A-Za-z][A-Za-z0-9 ._'()\[\]-]*$/;
 /** J95-3: `scan.tail` read through a binding: ts2py takes `x.tail` for the method of that name
  * (touch/log.ts's `TouchLog.tail`; J86-R, J94-5's `labelOf`); the same own-property read. */
 const TAIL = 'tail';
+/** J95-1C: `scan.matches` read the same way: touch/refs.ts's `FileSet.matches` is a method now
+ * compiled in the same call. */
+const MATCHES = 'matches';
 
 // ------------------------------------------------------------------------- the result shapes
 
@@ -504,7 +507,7 @@ export function absolutise(
   let pending = '';
   const ordinal = ordinalFromIso(basis);
   const scan = pyRelativeScan(body);
-  for (const match of scan.matches) {
+  for (const match of scan[MATCHES]) {
     pending += match.lead;
     if (match.stamped) continue;
     if (ordinal === null) continue; // `_resolve` answers None and the reference skips it

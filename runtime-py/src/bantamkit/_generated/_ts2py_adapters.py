@@ -110,13 +110,11 @@ __all__ = [
     "dump_js_value",
     "dump_json",
     "encode_basestring_ascii",
-    "extract_refs",
     "cmp_codepoint",
     "create_hash",
     "ensure_bantamkit_gitignore",
     "exists_sync",
     "extra_of",
-    "fact_refs",
     "format_fact",
     "fstat_sync",
     "gunzip_sync",
@@ -213,8 +211,8 @@ __all__ = [
     "py_sub_spaces",
     "py_unresolved_terms",
     "file_links",
-    "frame",
     "load_skill",
+    "load_lang",
     "path_resolve",
     "py_home",
     "py_lower",
@@ -2434,18 +2432,22 @@ def py_lower(text, *_):
     return _js_m_toLowerCase(text)
 
 
-def frame(prompt, *_):
-    if not isinstance(prompt, str):
-        raise TypeError("ts2py: frame of anything but a string is outside the subset")
-    from ..replynative import frame as _frame
-
-    return str(_frame(prompt))
-
-
 def load_skill(name, *_):
     from ..assets import load_skill as _load
 
     return _load(name)
+
+
+def load_lang(name, *_):
+    from ..assets import AssetNotFound as _AssetNotFound
+    from ..assets import load_lang as _load
+
+    try:
+        return _load(name)
+    except _AssetNotFound as error:
+        if isinstance(error, _JsError):
+            raise
+        raise _asset_not_found(error) from None
 
 
 def file_links(file, layers, *_):
@@ -2586,18 +2588,6 @@ def dump_js_value(value, options=_JS_UNDEFINED, float_key=_JS_UNDEFINED, *_):
         ensure_ascii=opt("ensureAscii", True) is not False,
         separators=None if separators is None else (separators[0], separators[1]),
     )
-
-
-def extract_refs(text, *_):
-    from ..touch.refs import extract_refs as reference
-
-    return reference(text)
-
-
-def fact_refs(description, keywords, body, *_):
-    from ..touch.refs import fact_refs as reference
-
-    return reference(description, list(keywords), body)
 
 
 
@@ -3335,29 +3325,3 @@ def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
     start = None if start is _JS_UNDEFINED else start
     got = _resolve(env, store=store, start=start)
     return None if got is None else str(got)
-
-
-class FileSet(_JsObject):
-
-    _js_name = "FileSet"
-    _js_own = frozenset()
-    _js_own_methods = frozenset()
-
-    def __init__(self, files=_JS_UNDEFINED, *_):
-        from bantamkit.touch.refs import FileSet as _FileSet
-
-        if not isinstance(files, list) or any(type(f) is not str for f in files):
-            raise TypeError(
-                "ts2py: a FileSet of anything but an array of strings is outside the subset"
-            )
-        object.__setattr__(self, "_js_set", _FileSet(files))
-
-
-def shortest_suffix(p, fs, *_):
-    from bantamkit.touch.refs import shortest_suffix as _shortest
-
-    if type(p) is not str or not isinstance(fs, FileSet):
-        raise TypeError(
-            "ts2py: shortestSuffix of anything but a string and a FileSet is outside the subset"
-        )
-    return _shortest(p, fs._js_set)

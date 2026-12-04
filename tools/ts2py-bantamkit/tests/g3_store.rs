@@ -829,6 +829,9 @@ fn j89_5c_split_with_a_limit_is_refused() {
 /// are gone; `replynative.frame` is the skill layer's one row. J95-3 (#316 G7): the touch log and
 /// touch context are compiled in the call too (`touch/log.ts`, `touch/context.ts`), so the
 /// component imports `viaEnabled`/`viaPick`/`viaLabel` from `.context` and their rows are gone.
+/// J95-1C (#316 G7): `touch/refs.ts` and `replynative.ts` are compiled in the call, so `context`
+/// imports `FileSet`/`shortestSuffix` from `.refs` and the skill layer `frame` from
+/// `.replynative`; those three rows are gone.
 #[test]
 fn j89_6_component_compiles_with_the_g3_call() {
     let root = repo_root();
@@ -856,6 +859,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/memory/skills.ts",
         "runtime-ts/src/touch/log.ts",
         "runtime-ts/src/touch/context.ts",
+        "runtime-ts/src/touch/refs.ts",
+        "runtime-ts/src/replynative.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -899,8 +904,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         .code;
     assert!(skills.contains("class SkillStore(_JsObject):"), "{skills}");
     assert!(
-        skills.contains(" frame,"),
-        "the frame row is not imported:\n{skills}"
+        skills.contains("from .replynative import frame"),
+        "frame is not imported from the compiled module:\n{skills}"
     );
 }
 

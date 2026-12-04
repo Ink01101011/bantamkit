@@ -1268,18 +1268,27 @@ def _touch_summary(run: HookRun, payload: dict[str, Any]) -> str:
         fs = FileSet(ls_files(repo) or [])
 
         def display(p: str) -> str:
-            return shortest_suffix(p, fs) if p in fs.files else p
+            # `files` is the generated module's Set since J95-1C: `has`, not a scan.
+            return shortest_suffix(p, fs) if fs.files.has(p) else p
 
         if compact:
-            return compact_line(rows, session, display)
-        _, mine = prev  # type: ignore[misc]
-        stamps = [r["ts"] for r in mine]
-        until = shift_ts(max(stamps), SUMMARY_COMMIT_GRACE_S)
-        since = f"--since={min(stamps)}"
-        out = git(repo, ["log", "--format=%s", since, f"--until={until}", "HEAD"])
-        status = git(repo, ["status", "--porcelain=v1", "-z", "-uall"]) or ""
-        commits = [s for s in (out or "").split("\n") if s]
-        return last_session_line(mine, utc_now(), display, commits, uncommitted_count(status))
+            line = compact_line(rows, session, display)
+        else:
+            _, mine = prev  # type: ignore[misc]
+            stamps = [r["ts"] for r in mine]
+            until = shift_ts(max(stamps), SUMMARY_COMMIT_GRACE_S)
+            since = f"--since={min(stamps)}"
+            out = git(repo, ["log", "--format=%s", since, f"--until={until}", "HEAD"])
+            status = git(repo, ["status", "--porcelain=v1", "-z", "-uall"]) or ""
+            commits = [s for s in (out or "").split("\n") if s]
+            line = last_session_line(mine, utc_now(), display, commits, uncommitted_count(status))
+        # J95-1C: `cap_bytes` no longer refuses a lone surrogate (owner ruling 2026-12-04 Q8), so
+        # a line naming such a path now reaches here; this hook's byte count and output would
+        # refuse it further on and lose the whole SessionStart. Dropped here instead, as the
+        # summary dropped it before: the process answer stays as pinned UNRULED (J95-1B's S2)
+        # until J95-4 (Q7: no such row) and J95-7 (the generated hook) land.
+        line.encode("utf-8")
+        return line
     except Exception:  # noqa: BLE001 - the summary is an enhancement; no line is its failure
         return ""
 

@@ -36,7 +36,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsMap,
     _JsSet,
 )
-from ._ts2py_adapters import cmp_codepoint, FileSet, process_env, py_pow, shortest_suffix
+from ._ts2py_adapters import cmp_codepoint, process_env, py_pow
+from .refs import FileSet, shortest_suffix
 from .retrieval import py_round9
 from .usage import USAGE_HALF_LIFE_DAYS, parse_ts
 
@@ -185,7 +186,7 @@ _via_pick__typed = via_pick
 
 
 def via_label(p, graph):
-    return " [via " + shortest_suffix(p, FileSet(_js_get(graph, "files"))) + "]"
+    return " [via " + _js_str(shortest_suffix(p, FileSet(_js_get(graph, "files")))) + "]"
 
 
 _via_label__typed = via_label

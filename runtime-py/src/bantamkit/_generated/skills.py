@@ -55,8 +55,9 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import as_py_os_error, BantamError, cmp_codepoint, frame, process_env, py_decode_utf8, py_home, py_is_file, py_join, py_name, py_parent, py_realpath, py_strip, read_file_sync, readdir_sync, stat_sync
+from ._ts2py_adapters import as_py_os_error, BantamError, cmp_codepoint, process_env, py_decode_utf8, py_home, py_is_file, py_join, py_name, py_parent, py_realpath, py_strip, read_file_sync, readdir_sync, stat_sync
 from .hotindex import DUPLICATE
+from .replynative import frame
 from .skillfile import SKILL_FILE, parse_skill, read_state, SkillFileError, skills_root, validate
 from .skilllabel import tokenize_label
 from .store import one_line, pool_of

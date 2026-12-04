@@ -983,20 +983,6 @@ py_name = "dump_js_value"
 kind = "function"
 why = "Python is the reference: `dumpJsValue(v, options, floatKey)` is `dumpJson(fromJs(v), options)` with `floatKey` of a top-level plain object written as a float, and `dumpJson` is `json.dumps` (the `dumpJson` row). The adapter is `json.dumps` of the value as `fromJs` reads it: a number that is a safe integer and not -0 an int, any other a float; a Map or a plain object a dict keyed by `String(key)`; an array a list; null and undefined None; a BigInt an int (`dump_js_value`). The reference's `hotindex.dumps` is that call over the same data (`--suite storage-index` compares every index file byte for byte; `g4.rs` holds the conversion to Node's output)."
 
-[[adapter]]
-module = "runtime-ts/src/touch/refs.ts"
-name = "extractRefs"
-py_name = "extract_refs"
-kind = "function"
-why = "Python is the reference: touch/refs.ts is the port of `bantamkit.touch.refs` (#200; `REF_RE` is the same source text), so the adapter is `touch.refs.extract_refs`, the function the reference's hot index called; `--suite touch-refs` compares the two."
-
-[[adapter]]
-module = "runtime-ts/src/touch/refs.ts"
-name = "factRefs"
-py_name = "fact_refs"
-kind = "function"
-why = "Python is the reference: `touch.refs.fact_refs`, the function the reference's hot index called (`--suite touch-refs`); the keywords arrive as a list of strings."
-
 # J90-3 (#316 G4: storage/coldindex, storage/retention, storage/tiers generated).
 [[adapter]]
 module = "node:fs"
@@ -1349,14 +1335,6 @@ contract = "bool"
 why = "Python is the reference: `pyHasAlnum` is `any(c.isalnum() for c in s)` (skillaudit.py's `_has_content`), with `pyNfkcLower`'s Unicode-version drift (RULES.md, J94-5: the code points Node's `[\\p{L}\\p{N}]` and CPython's `isalnum` class differently). An exact `bool` for a `str`, anything else refused (TypeError)."
 
 # J94-6 (#316 G6: memory/skills generated).
-[[adapter]]
-module = "runtime-ts/src/replynative.ts"
-name = "frame"
-py_name = "frame"
-kind = "function"
-contract = "str"
-why = "Python is the reference: replynative.ts is the port of `bantamkit.replynative` (its header: every regex written to mean the same thing in Python `re`), and `frame(prompt)` is that module's `frame`, the call the G3 `fireOn` row made on it before memory/skills.ts was compiled (J89-6). The adapter is that function; a prompt that is not a `str` is refused (TypeError), as a `str` contract asks. `--suite reply-native` and `--suite hooks` compare the frame; `--suite skill-layer` and the `#301` trigger tests the fire it feeds."
-
 # J94-7 (#316 G6: skilldraftcore generated, the synchronous half of skilldraft).
 [[adapter]]
 module = "node:os"
@@ -1454,20 +1432,13 @@ py_name = "resolve_event_log_path"
 kind = "function"
 why = "Python is the reference: mcpreport.ts ports mcpreport.py (G9, not compiled); `resolveEventLogPath(env, store, start)` is `bantamkit.mcpreport.resolve_event_log_path(env, store=, start=)` (an undefined argument is None), its `Path` answered as the string the TypeScript's `pyJoin` spells (`str(Path)`), None as null. The hand-written statusline called it the same way. `--suite statusline` (off, absent, default, literal and unreadable logs) and `--suite mcp-report`."
 
-# J95-3 (#316 G7: touch/log.ts and touch/context.ts generated). touch/refs.ts is generated in a
-# later unit (J95-1C); until then the generated `viaLabel` reaches the hand-written refs here.
+# J95-1C (#316 G7: replynative.ts, touch/refs.ts and touch/summary.ts generated). The rows that
+# reached them from G3-G6 and J95-3 are gone (`frame`, `extractRefs`, `factRefs`, `FileSet`,
+# `shortestSuffix`): the modules are compiled in the same call.
 [[adapter]]
-module = "runtime-ts/src/touch/refs.ts"
-name = "FileSet"
-py_name = "FileSet"
-kind = "class"
-methods = []
-why = "Python is the reference: touch/refs.ts ports touch/refs.py (G7, not yet compiled); `new FileSet(files)` is `touch.refs.FileSet(files)`, held opaque: the one caller (context.ts's `viaLabel`) hands it straight to `shortestSuffix`. The hand-written `via_label` built the same `FileSet(graph['files'])`. `--suite touch-context` (labels) and `--suite touch-refs`."
-
-[[adapter]]
-module = "runtime-ts/src/touch/refs.ts"
-name = "shortestSuffix"
-py_name = "shortest_suffix"
+module = "runtime-ts/src/assets.ts"
+name = "loadLang"
+py_name = "load_lang"
 kind = "function"
 contract = "str"
-why = "Python is the reference: `shortestSuffix(p, fs)` ports touch/refs.py's `shortest_suffix(path, fs)`, called with the `FileSet` the adapter above holds. The hand-written `via_label` called it the same way. `--suite touch-context` (labels) and `--suite touch-refs` (`shortestSuffix`)."
+why = "Python is the reference: `loadLang` mirrors `bantamkit.assets.load_lang` (its doc comment: `assets/langs/<name>.md`, the trailing CR/LF run stripped); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function; a missing asset is the `AssetNotFound` row's class (a subclass of the reference's), same message, so replynative.ts's `e instanceof AssetNotFound` holds it. The hand-written replynative called `load_lang` the same way. `--suite reply-native` (`plan` over the real pack, a missing pack, over budget)."
