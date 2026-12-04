@@ -146,3 +146,134 @@ def test_remove_all_a_real_junction_keeps_its_target(tmp_path: Path) -> None:
     assert not os.path.lexists(alone)
     assert (target / "keep.txt").read_text(encoding="utf-8") == "kept"
     assert (target / "sub" / "deep.txt").read_text(encoding="utf-8") == "kept"
+
+
+# ---------------------------------------------------------------- J95-J (owner ruling 2026-12-04:
+# fix before 1.0.0): the `Stats` (from `lstatSync`) and `Dirent` adapters call a junction a link.
+#
+# libuv 1.52.1 (Node v26.13.0), src/win/fs.c: `lstat` of a reparse point it can read as a link (a
+# symlink, a `\??\X:\` junction) is `S_IFLNK` ("The only reparse points we care about are symlinks
+# and mount points, both of which are treated as POSIX symlinks"), and `scandir` types an entry
+# with FILE_ATTRIBUTE_REPARSE_POINT `UV__DT_LINK`. So Node answers `isSymbolicLink() === true`,
+# `isDirectory() === false` for a junction, where CPython's `os.lstat` / `DirEntry` answer
+# `S_IFDIR` (S_IFLNK only for IO_REPARSE_TAG_SYMLINK, on 3.11 through 3.14).
+
+
+def _with_times(st: SimpleNamespace) -> SimpleNamespace:
+    return SimpleNamespace(**vars(st), st_mtime_ns=1_500_000_000, st_size=0, st_ino=7)
+
+
+class _FakeNtStat:
+    """`os` as the Windows branch of `lstatSync` sees it: `name` "nt", `lstat` from a table, the
+    rest the real module's."""
+
+    def __init__(self, stats: dict[str, SimpleNamespace]):
+        self.name = "nt"
+        self.stats = stats
+
+    def lstat(self, p: str) -> SimpleNamespace:
+        return _with_times(self.stats[p])
+
+    def __getattr__(self, attr: str):
+        return getattr(os, attr)
+
+
+def _types(value) -> tuple[bool, bool, bool]:
+    return (value.isDirectory(), value.isFile(), value.isSymbolicLink())
+
+
+NT_TABLE = {
+    "/w/dir": PLAIN_DIR,
+    "/w/file": PLAIN_FILE,
+    "/w/junction": JUNCTION,
+    "/w/dirlink": DIR_SYMLINK,
+    "/w/filelink": FILE_SYMLINK,
+}
+# (isDirectory, isFile, isSymbolicLink) as Node answers each on Windows
+NODE_LSTAT = {
+    "/w/dir": (True, False, False),
+    "/w/file": (False, True, False),
+    "/w/junction": (False, False, True),
+    "/w/dirlink": (False, False, True),
+    "/w/filelink": (False, False, True),
+}
+
+
+@pytest.mark.parametrize("bigint", [False, True])
+@pytest.mark.parametrize("path", sorted(NT_TABLE))
+def test_lstat_sync_on_nt_answers_a_link_as_node(
+    monkeypatch: pytest.MonkeyPatch, path: str, bigint: bool
+) -> None:
+    monkeypatch.setattr(adapters, "_os", _FakeNtStat(NT_TABLE))
+    value = adapters.lstat_sync(path, {"bigint": True}) if bigint else adapters.lstat_sync(path)
+    assert _types(value) == NODE_LSTAT[path]
+    assert type(value)._js_name == ("BigIntStats" if bigint else "Stats")
+
+
+class _FakeEntry:
+    """A `DirEntry` as CPython builds it on Windows from the find data: `is_symlink()` only for
+    IO_REPARSE_TAG_SYMLINK, `is_dir(follow_symlinks=False)` from FILE_ATTRIBUTE_DIRECTORY, and
+    `stat(follow_symlinks=False)` the cached `win32_lstat` (no system call)."""
+
+    def __init__(self, name: str, st: SimpleNamespace):
+        self.name = name
+        self._st = st
+
+    def is_symlink(self) -> bool:
+        return stat.S_ISLNK(self._st.st_mode)
+
+    def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+        assert follow_symlinks is False
+        return stat.S_ISDIR(self._st.st_mode)
+
+    def is_file(self, *, follow_symlinks: bool = True) -> bool:
+        assert follow_symlinks is False
+        return stat.S_ISREG(self._st.st_mode)
+
+    def stat(self, *, follow_symlinks: bool = True) -> SimpleNamespace:
+        assert follow_symlinks is False
+        return self._st
+
+
+class _FakeNtScandir:
+    name = "nt"
+
+    @contextmanager
+    def scandir(self, p: str):
+        yield [_FakeEntry(posixpath.basename(k), v) for k, v in NT_TABLE.items()]
+
+    def __getattr__(self, attr: str):
+        return getattr(os, attr)
+
+
+def test_readdir_sync_with_file_types_on_nt_answers_a_link_as_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(adapters, "_os", _FakeNtScandir())
+    got = {d.name: _types(d) for d in adapters.readdir_sync("/w", {"withFileTypes": True})}
+    assert got == {posixpath.basename(k): v for k, v in NODE_LSTAT.items()}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a real directory junction needs Windows")
+def test_a_real_junction_is_a_link_to_lstat_and_readdir(tmp_path: Path) -> None:
+    import _winapi  # type: ignore[import-not-found]
+
+    target = tmp_path / "target"
+    target.mkdir()
+    (tmp_path / "file.txt").write_text("x", encoding="utf-8")
+    _winapi.CreateJunction(str(target), str(tmp_path / "j"))
+
+    assert _types(adapters.lstat_sync(str(tmp_path / "j"))) == (False, False, True)
+    assert _types(adapters.lstat_sync(str(tmp_path / "j"), {"bigint": True})) == (
+        False,
+        False,
+        True,
+    )
+    # `statSync` follows the junction: its target, a directory, on both sides
+    assert _types(adapters.stat_sync(str(tmp_path / "j"))) == (True, False, False)
+    got = {d.name: _types(d) for d in adapters.readdir_sync(str(tmp_path), {"withFileTypes": True})}
+    assert got == {
+        "target": (True, False, False),
+        "file.txt": (False, True, False),
+        "j": (False, False, True),
+    }

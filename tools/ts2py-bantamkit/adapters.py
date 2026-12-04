@@ -646,7 +646,8 @@ class Stats(_JsObject):
     """`fs.Stats` from `statSync`/`lstatSync`/`fstatSync`: `size`, `mtimeMs` (libuv's seconds and
     nanoseconds as Node combines them, `sec * 1e3 + nsec / 1e6`), `ino` (J90-P4: libuv's `st_ino`
     as a double, which the hot index's held-head check reads), and the type tests. On Windows a
-    junction is a symbolic link to `lstat`, as libuv reports one."""
+    junction is a symbolic link to `lstat`, as libuv reports one: `lstat_sync` builds `_NtStats`
+    there (J95-J), whose `isDirectory()` is then false too."""
 
     _js_name = "Stats"
     _js_own = frozenset({"size", "mtimeMs", "ino", "isDirectory", "isFile", "isSymbolicLink"})
@@ -702,6 +703,37 @@ class BigIntStats(Stats):
         fields["ino"] = _JsBigInt(st.st_ino)
 
 
+class _NtStats(Stats):
+    """`Stats` of a Windows `lstatSync` (J95-J, owner ruling 2026-12-04: fix before 1.0.0). libuv
+    reports a symlink or a directory junction to `lstat` as `S_IFLNK` (src/win/fs.c,
+    `fs__stat_assign_statbuf`), so Node's `isDirectory()` / `isFile()` are false and
+    `isSymbolicLink()` true; CPython's `os.lstat` sets `S_IFLNK` only for
+    `IO_REPARSE_TAG_SYMLINK` and reports a junction as `S_IFDIR`. Here every name-surrogate
+    reparse point (`_nt_link`, J94-OF's test: a symlink, a junction) is a link and neither a
+    directory nor a file. Only `lstat_sync` builds it, and only on Windows, so the POSIX `Stats`
+    is unchanged and `statSync` (which follows the link to its target) keeps `Stats`. Unmeasured
+    on Windows until CI runs the nt-only test."""
+
+    def isDirectory(self, *_):
+        st = self._js_st
+        return _stat.S_ISDIR(st.st_mode) and not _nt_link(st)
+
+    def isFile(self, *_):
+        st = self._js_st
+        return _stat.S_ISREG(st.st_mode) and not _nt_link(st)
+
+    def isSymbolicLink(self, *_):
+        return _nt_link(self._js_st)
+
+
+class _NtBigIntStats(BigIntStats):
+    """`BigIntStats` of a Windows `lstatSync(path, {bigint: true})`: `_NtStats`' type tests."""
+
+    isDirectory = _NtStats.isDirectory
+    isFile = _NtStats.isFile
+    isSymbolicLink = _NtStats.isSymbolicLink
+
+
 def stat_sync(path, *rest):
     """`fs.statSync(path)`: `os.stat` (symlinks followed); a failure is CPython's OSError. J89-4a:
     `{bigint: true}` (or `false`) as the one option, the BigInt fields (`BigIntStats`)."""
@@ -719,7 +751,8 @@ def stat_sync(path, *rest):
 
 def lstat_sync(path, *rest):
     """`fs.lstatSync(path)`: `os.lstat`; a failure is CPython's OSError. J90-3: `{bigint: true}`
-    (or `false`) as the one option, the BigInt fields (`BigIntStats`), as `statSync` takes it."""
+    (or `false`) as the one option, the BigInt fields (`BigIntStats`), as `statSync` takes it.
+    J95-J: on Windows the type tests answer a junction as a link (`_NtStats`)."""
     bigint = False
     if rest:
         options = rest[0]
@@ -729,6 +762,9 @@ def lstat_sync(path, *rest):
             raise TypeError("ts2py: fs.lstatSync options other than bigint are outside the subset")
         bigint = _js_truthy(options["bigint"])
     st = _os.lstat(_node_path(path, "fs.lstatSync"))
+    if _os.name == "nt":
+        # J95-J: a junction is a link, as libuv reports it (`_NtStats`)
+        return _NtBigIntStats(st) if bigint else _NtStats(st)
     return BigIntStats(st) if bigint else Stats(st)
 
 
@@ -4186,6 +4222,19 @@ class Dirent(_JsObject):
         return self._js_kind == "link"
 
 
+def _dirent_kind_nt(entry):
+    """`_dirent_kind` on Windows (J95-J, owner ruling 2026-12-04: fix before 1.0.0). libuv's
+    `scandir` types an entry with FILE_ATTRIBUTE_REPARSE_POINT `UV__DT_LINK` (src/win/fs.c), so
+    Node's `Dirent` answers a junction `isSymbolicLink()`; CPython's `DirEntry.is_symlink()` is
+    true only for IO_REPARSE_TAG_SYMLINK and `is_dir(follow_symlinks=False)` true for a junction.
+    A name-surrogate reparse point (`_nt_link`, J94-OF's test) is a link here, read from
+    `entry.stat(follow_symlinks=False)`, which on Windows is the entry's cached find data (no
+    system call). Unmeasured on Windows until CI runs the nt-only test."""
+    if _nt_link(entry.stat(follow_symlinks=False)):
+        return "link"
+    return _dirent_kind(entry)
+
+
 def _dirent_kind(entry):
     if entry.is_symlink():
         return "link"
@@ -4200,8 +4249,9 @@ def _readdir_dirents(path):
     """`fs.readdirSync(path, {withFileTypes: true})`: a `Dirent` per entry in the directory's own
     order, each name decoded as `readdir_sync` decodes it (UTF-8 with U+FFFD; on Windows each lone
     surrogate U+FFFD)."""
+    kind = _dirent_kind_nt if _os.name == "nt" else _dirent_kind
     with _os.scandir(path) as it:
-        entries = [(entry.name, _dirent_kind(entry)) for entry in it]
+        entries = [(entry.name, kind(entry)) for entry in it]
     if "".join(name for name, _ in entries).isascii():
         return [Dirent(name, kind) for name, kind in entries]
     if _os.name == "nt":

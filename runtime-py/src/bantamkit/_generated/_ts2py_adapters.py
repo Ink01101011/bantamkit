@@ -616,6 +616,27 @@ class BigIntStats(Stats):
         fields["ino"] = _JsBigInt(st.st_ino)
 
 
+class _NtStats(Stats):
+
+    def isDirectory(self, *_):
+        st = self._js_st
+        return _stat.S_ISDIR(st.st_mode) and not _nt_link(st)
+
+    def isFile(self, *_):
+        st = self._js_st
+        return _stat.S_ISREG(st.st_mode) and not _nt_link(st)
+
+    def isSymbolicLink(self, *_):
+        return _nt_link(self._js_st)
+
+
+class _NtBigIntStats(BigIntStats):
+
+    isDirectory = _NtStats.isDirectory
+    isFile = _NtStats.isFile
+    isSymbolicLink = _NtStats.isSymbolicLink
+
+
 def stat_sync(path, *rest):
     bigint = False
     if rest:
@@ -637,6 +658,8 @@ def lstat_sync(path, *rest):
             raise TypeError("ts2py: fs.lstatSync options other than bigint are outside the subset")
         bigint = _js_truthy(options["bigint"])
     st = _os.lstat(_node_path(path, "fs.lstatSync"))
+    if _os.name == "nt":
+        return _NtBigIntStats(st) if bigint else _NtStats(st)
     return BigIntStats(st) if bigint else Stats(st)
 
 
@@ -3401,6 +3424,12 @@ class Dirent(_JsObject):
         return self._js_kind == "link"
 
 
+def _dirent_kind_nt(entry):
+    if _nt_link(entry.stat(follow_symlinks=False)):
+        return "link"
+    return _dirent_kind(entry)
+
+
 def _dirent_kind(entry):
     if entry.is_symlink():
         return "link"
@@ -3412,8 +3441,9 @@ def _dirent_kind(entry):
 
 
 def _readdir_dirents(path):
+    kind = _dirent_kind_nt if _os.name == "nt" else _dirent_kind
     with _os.scandir(path) as it:
-        entries = [(entry.name, _dirent_kind(entry)) for entry in it]
+        entries = [(entry.name, kind(entry)) for entry in it]
     if "".join(name for name, _ in entries).isascii():
         return [Dirent(name, kind) for name, kind in entries]
     if _os.name == "nt":
