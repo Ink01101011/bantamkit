@@ -36,14 +36,18 @@ function blankUrls(text: string): string {
 
 /** Raw references in first-appearance order, deduped. */
 export function extractRefs(text: string): string[] {
+  // J95-1C: first appearance kept through a Set (the test `includes` makes), not a scan of `out`.
   const out: string[] = [];
+  const seen = new Set<string>();
   const pieces = blankUrls(text).split(REF_SPLIT);
   for (let i = 1; i + 1 < pieces.length; i += 3) {
     const p = pieces[i]!.replace(/\.+$/, ''); // a sentence's full stop is not the path's
     const sym = pieces[i + 1];
     if (!p || (!p.includes('/') && !EXT.test(p))) continue;
     const raw = sym ? `${p}#${sym}` : p;
-    if (!out.includes(raw)) out.push(raw);
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    out.push(raw);
   }
   return out;
 }
@@ -51,8 +55,13 @@ export function extractRefs(text: string): string[] {
 /** `extractRefs` over the description, each keyword, then the body, deduped in that order. */
 export function factRefs(description: string, keywords: readonly string[], body: string): string[] {
   const out: string[] = [];
+  const seen = new Set<string>();
   for (const text of [description, ...keywords, body]) {
-    for (const r of extractRefs(String(text))) if (!out.includes(r)) out.push(r);
+    for (const r of extractRefs(String(text))) {
+      if (seen.has(r)) continue;
+      seen.add(r);
+      out.push(r);
+    }
   }
   return out;
 }

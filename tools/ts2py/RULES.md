@@ -2733,6 +2733,7 @@ The first compile counted these refusals; each closed as said:
   every edit row scanned `out` per row, quadratic once generated (`summary.last_session_line`
   over a 4,297-row real log: 64.8 ms against the hand-written 16.1); respelled with a `Set` of the
   paths kept, the same SameValueZero test, first appearance kept.
+  `touch/refs.ts` `extractRefs` and `factRefs` deduped the same way; respelled the same.
 
 | # | Rule | Pinned by |
 |---|---|---|
