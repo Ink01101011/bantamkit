@@ -45,7 +45,6 @@ const DICTS = [
   // shapes, which `parse_json` builds.
   { file: 'src/pyjson.ts', type: 'PyJsDocument', provider: 'parse_json_js' },
   { file: 'src/pyjson.ts', provider: 'parse_json' },
-  { file: 'src/touch/recallfile.ts', provider: 'file_links' },
   { file: 'src/touch/context.ts', provider: 'component._context_in' },
   // J93-3 (#316 G5): the `{id, score, sha}` entries `rank` answers (`experiment_rank`).
   { file: 'src/experiment.ts', provider: 'experiment_rank' },

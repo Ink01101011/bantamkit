@@ -11,7 +11,7 @@
 import { pyHome } from '../memory/pyfs.js';
 import { utcNow } from '../memory/store.js';
 import { USAGE_HALF_LIFE_DAYS, parseTs } from '../memory/usage.js';
-import { cmpCodepoint, pyStrip } from '../pysem.js';
+import { cmpCodepoint, pyPow, pyStrip } from '../pysem.js';
 import { type GraphLayer, TouchGraph } from './graph.js';
 import { TouchLog } from './log.js';
 import { FileSet, shortestSuffix } from './refs.js';
@@ -27,16 +27,26 @@ export const QUERY_IGNORED = '(query ignored: file was given)';
 export const AMBIGUOUS_SHOWN = 5;
 const TOUCH = new Set(['read', 'edit', 'write', 'folded']);
 
-/** `str.format` for these sentences: each `{key}` once, replaced literally (no `$` patterns). */
+/**
+ * `str.format` for these sentences: each `{key}` once, replaced literally (no `$` patterns). A
+ * split by the grouped placeholder puts each key at an odd index (ts2py lowers no replace
+ * callback; the same matches, left to right).
+ */
 export function fill(template: string, values: Record<string, string | number>): string {
-  return template.replace(/\{([a-z]+)\}/g, (whole, key: string) => (Object.hasOwn(values, key) ? String(values[key]) : whole));
+  const parts = template.split(/\{([a-z]+)\}/);
+  let out = parts[0]!;
+  for (let i = 1; i < parts.length; i += 2) {
+    const key = parts[i]!;
+    out += (Object.hasOwn(values, key) ? String(values[key]) : `{${key}}`) + parts[i + 1]!;
+  }
+  return out;
 }
 
 const cpSlice = (s: string, n: number): string => [...s].slice(0, n).join('');
 
 /** The argument as `FileSet.matches` takes it: stripped, `\` read as `/` (a Windows path). */
 export function normalizeFile(file: string): string {
-  return pyStrip(file).replaceAll('\\', '/');
+  return pyStrip(file).split('\\').join('/');
 }
 
 /** `FILE_AMBIGUOUS`: the matches' shortest suffixes by code point, the first five, `(+k)`. */
@@ -96,7 +106,7 @@ export function linkedNames(graph: LinkGraph, p: string, now: string): string[] 
       for (const ts of stamps) {
         const t = typeof ts === 'string' ? parseTs(ts) : NaN;
         if (Number.isNaN(t)) continue; // not a ledger stamp: no use
-        w += Math.pow(0.5, Math.max(0.0, (tNow - t) / 1000 / 86400.0) / USAGE_HALF_LIFE_DAYS);
+        w += pyPow(0.5, Math.max(0.0, (tNow - t) / 1000 / 86400.0) / USAGE_HALF_LIFE_DAYS);
       }
       weak.push([w, fact]);
     }

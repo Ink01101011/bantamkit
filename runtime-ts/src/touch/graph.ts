@@ -16,8 +16,8 @@
  * shape. Timestamps are ordered by code point, as Python's `sorted` orders them.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 import { cmpCodepoint } from '../pysem.js';
 import { dumpIndex } from '../storage/hotindex.js';
@@ -43,9 +43,13 @@ export interface GraphData {
   weak: Record<string, Record<string, string[]>>;
 }
 
-/** sha16 of a STRING (`hotindex.sha16` hashes a realpath). */
+/**
+ * sha16 of a STRING (`hotindex.sha16` hashes a realpath). Owner ruling 2026-12-04 Q8 (J95-1B's
+ * S5): never throws on a lone surrogate, which hashes as U+FFFD (EF BF BD), as `Buffer.from`
+ * writes it; the text is not a path, so no surrogateescape byte stands for one.
+ */
 export function sha16Text(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
+  return createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex').slice(0, 16);
 }
 
 type RefMap = Map<string, readonly string[]> | Readonly<Record<string, readonly string[]>>;
@@ -67,7 +71,10 @@ export function buildStrong(
         const hit = resolveRef(raw, files, ren, top);
         if (hit === null) continue;
         let bucket = out.get(hit[0]);
-        if (bucket === undefined) out.set(hit[0], (bucket = []));
+        if (bucket === undefined) {
+          bucket = [];
+          out.set(hit[0], bucket);
+        }
         if (!bucket.some(([n, s]) => n === name && s === hit[1])) bucket.push([name, hit[1]]);
       }
     }
@@ -86,7 +93,10 @@ export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[
     const seq = seqOf(r['seq']);
     if (typeof s !== 'string' || seq === null || typeof r['ts'] !== 'string') continue;
     let pair = bySession.get(s);
-    if (pair === undefined) bySession.set(s, (pair = [[], []]));
+    if (pair === undefined) {
+      pair = [[], []];
+      bySession.set(s, pair);
+    }
     if (r['op'] === 'use' && typeof r['fact'] === 'string') pair[1].push([seq, r]);
     else if (TOUCH.has(r['op'] as string) && typeof r['path'] === 'string') pair[0].push([seq, r]);
   }
@@ -99,9 +109,15 @@ export function buildWeak(rows: readonly Row[]): Map<string, Map<string, string[
         const hit = turn ? frm! < useq && useq <= tseq : Math.abs(useq - tseq) <= WEAK_SPAN;
         if (!hit) continue;
         let facts = out.get(t['path'] as string);
-        if (facts === undefined) out.set(t['path'] as string, (facts = new Map()));
+        if (facts === undefined) {
+          facts = new Map();
+          out.set(t['path'] as string, facts);
+        }
         let list = facts.get(u['fact'] as string);
-        if (list === undefined) facts.set(u['fact'] as string, (list = []));
+        if (list === undefined) {
+          list = [];
+          facts.set(u['fact'] as string, list);
+        }
         list.push(u['ts'] as string);
       }
     }
@@ -124,7 +140,7 @@ interface IndexedStore {
 /** `[label, store]`, or a `Memory` layer `[label, store, writable]`. */
 export type GraphLayer = readonly [string, IndexedStore] | readonly [string, IndexedStore, boolean];
 
-const writableOf = (layer: GraphLayer, i: number): boolean => (layer.length > 2 ? Boolean(layer[2]) : i === 0);
+const writableOf = (layer: GraphLayer, i: number): boolean => (layer.length > 2 ? (layer[2] ? true : false) : i === 0);
 
 function present(dir: string): boolean {
   try {
@@ -191,7 +207,7 @@ export class TouchGraph {
     return sha16Text(dumpIndex([GRAPH_VERSION, headPrint(this.repo), prints]));
   }
 
-  private refs(layers: readonly GraphLayer[]): Array<Map<string, readonly string[]>> {
+  private layerRefs(layers: readonly GraphLayer[]): Array<Map<string, readonly string[]>> {
     return layers.map((layer, i) => {
       try {
         const idx = layer[1].index();
@@ -221,7 +237,7 @@ export class TouchGraph {
         const ren = renames(this.repo);
         if (files === null || ren === null) return null;
         data['files'] = files;
-        data['strong'] = buildStrong(this.refs(layers), new FileSet(files), ren, this.repo.top);
+        data['strong'] = buildStrong(this.layerRefs(layers), new FileSet(files), ren, this.repo.top);
         data['strong_print'] = sp;
       }
       if (data['weak_print'] !== wp) {

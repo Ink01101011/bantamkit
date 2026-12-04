@@ -445,6 +445,15 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     no more than that. A `git --version` probe that times out is kept for a minute
     (`git-probe.json` holds `{"key", "timeout": true}`), where 0.40 kept it as `ok: false` for ten
     minutes (owner rulings of 2026-12-04, Q1, Q7, Q13, Q14, Q15).
+68. **The touch graph's hash takes a lone surrogate, and `memory_recall({file})` reads a hand-edited
+    graph as the npm package does.** `touch.graph.sha16_text("a\ud800b")` raised
+    UnicodeEncodeError; it now answers `05087813392efc16`, a lone surrogate (high or low) hashed as
+    U+FFFD, the npm package's answer (owner ruling of 2026-12-04, Q8). `memory_recall({file})` over a
+    graph cache file edited by hand so that a file's strong entry is not a list (`"a.ts": 5`) or its
+    weak entry not an object (`"a.ts": ["f1"]`), its prints left matching, raised TypeError or
+    AttributeError; it now reads no edge from that entry and answers, as the npm package did. This
+    second change is not ruled (#316 G7, J95-5, finding F6): `touch.recallfile.linked_names` called
+    directly still raises there. The graph file's bytes do not change.
 
 ### Changed (npm)
 

@@ -2850,3 +2850,81 @@ Moved: `_generated/repo.py`, `_generated/bashturn.py` (new), `_ts2py_adapters.py
 `rel_path` out; `spawn_sync`'s two new shapes and `access_sync` in), `_ts2py_runtime.py`
 (`_js_m_normalize` and its tables), `skillminecore.py` (its import line: `from .repo import
 find_repo, rel_path`). Every other generated module recompiles byte for byte.
+
+## J95-5 (#316 G7: `touch/graph.ts` and `touch/recallfile.ts` generated)
+
+`touch/graph.ts` and `touch/recallfile.ts` are compiled in the G1-G7 call (after
+`touch/bashturn.ts`) to `_generated/graph.py` and `_generated/recallfile.py`. No emitter rule is
+new. `bantamkit/touch/graph.py` and `bantamkit/touch/recallfile.py` are now the Python surface over
+them:
+
+- `touch.graph`: the constants as ints; `build_strong` and `build_weak` answer `dict`s (the
+  generated `Map`s converted, in their order); `TouchGraph(home, repo)` keeps `home` (a `Path`),
+  `repo` (the `Repo` dataclass), `path` (a `Path`) and `log` (the `TouchLog` shim) over the
+  generated class (`_js`), and its `load` / `strong_print` take the reference's `(label, store)` /
+  `(label, store, writable)` layers: each store is handed over as an object whose `index()` is the
+  Python store's, answered as the hot index shim's generated core (`HotIndex._js`), a generated
+  object as it is, or any other index (a test's stand-in with `dir`, `refresh`, `head_print`,
+  `docs`) wrapped so the generated graph reads `dir` as a string, `headPrint()` and `docs()` as a
+  `Map`; `writable` is `bool(...)`, as the hand-written `_layer` read it.
+- `touch.recallfile`: the sentences as strings, `AMBIGUOUS_SHOWN` an int, `last_touch` a tuple,
+  `history_line` over a `Repo`; `linked_names` keeps the hand-written refusals (F5, F6 below).
+- `touch/index.ts` (the barrel) is NOT compiled: its stem `index` is `storage/index.ts`'s in the
+  same call, and ts2py names a module after its stem (refused: "not a distinct Python
+  identifier"). Its Python counterpart stays the hand-written `touch/__init__.py`, which
+  re-exports the shims' names (`relpath`, the `Repo` dataclass), not the generated ones; a barrel
+  holds no behaviour.
+
+The first compile counted these refusals; each closed as said, no Node answer moved:
+
+- `import fs from 'node:fs'` / `import path from 'node:path'`: respelled `import * as`.
+- An assignment inside an expression (`out.set(k, (bucket = []))`, four times): respelled as an
+  `if` block that assigns, then sets.
+- `Boolean(layer[2])`: respelled `layer[2] ? true : false` (`_js_truthy`, JS's ToBoolean).
+- The private method `TouchGraph.refs`: renamed `layerRefs`. A class method's name is a method
+  name to the whole call, so `refs` made `hotindex.ts`'s `parsed.refs` (a property read) a refusal
+  ("method read as a value").
+- `normalizeFile`'s `.replaceAll('\\', '/')`: `split('\\').join('/')` (the J94-3 respelling).
+- `linkedNames`' `Math.pow`: `pyPow` (the J95-3 respelling; `0.5 ** x` for `x >= 0`).
+- `fill`'s `template.replace(/\{([a-z]+)\}/g, callback)` compiled but is refused at run time (a
+  replace callback is outside the subset): respelled as `split` by the grouped placeholder, each
+  key at an odd index, the same matches left to right (probed on both runtimes: `$&`, a `{key}`
+  value, nested braces, an unknown key, the empty template).
+- `sha16Text`'s `createHash('sha256').update(text, 'utf8')`: `update(Buffer.from(text, 'utf8'))`,
+  the same bytes on Node. The `hash_hex` lowering of the first spelling hashes a string under the
+  G2 path policy (a U+DC80..U+DCFF code point is the byte it stands for in a POSIX file name);
+  `sha16Text` hashes text, not a path, so owner ruling Q8 wants U+FFFD for every lone surrogate,
+  which `buffer_from` writes.
+
+**The owner ruling this unit lands** (2026-12-04): Q8, the `sha16Text` half (J95-1C landed
+`capBytes`): `sha16Text` never refuses a lone surrogate, which hashes as U+FFFD (EF BF BD), Node's
+answer (Python moved: the hand-written `sha16_text` raised UnicodeEncodeError). `--suite
+touch-graph` `sha16Text/a lone surrogate` (the J95-1B pin, now a compared case with a literal per
+side) and `sha16Text/a lone low surrogate U+DC80 (J95-5)` (new: red under the `hash_hex` path
+policy).
+
+**Findings, pinned UNRULED** (`lib/g7_j95b.mjs`, the `(J95-5)` specs in `touch-graph`, beside the
+agreeing `linkedNames` specs; the shim keeps the hand-written answer, the generated module, which
+the generated component's `memory_recall file=` calls, answers Node's): F5 `linked_names` with a
+`now` that is not a ledger stamp raises ValueError in Python, Node answers (every weak weight
+NaN); F6 `linked_names` over a graph whose `strong` / `weak` is not a mapping, whose strong entry
+for the path is not iterable, or whose weak entry is a non-empty non-mapping raises in Python
+(AttributeError, TypeError), Node answers no edge from it.
+
+`touch-graph` also gains three agreeing direct specs (`historyLine/a touched file with a commit
+(J95-5)`, `historyLine/never touched, never committed (J95-5)`, `ambiguous/seven matches, five
+shown (J95-5)`): `wire` reached `historyLine` and `ambiguous` only through `memory_recall
+file=`, and a mutation of the generated subject cut or of `AMBIGUOUS_SHOWN` stayed green there.
+
+### Adapters (J95-5)
+
+No row added. Rows gone: `fileLinks`, `QUERY_IGNORED`, `RECALL_NEEDS_QUERY_OR_FILE`
+(`touch/recallfile.ts`, since J89-6): the module is compiled in the call, so the generated
+component imports them from `.recallfile`, and the ~30-line hand-written `file_links` body (the
+reference's `recall_file` calls on the hand-written touch modules) and the two sentences' lazy
+lookup are gone from `adapters.py`. `lib/adaptermembers.mjs` loses its `file_links` provider row.
+
+Moved: `_generated/graph.py`, `_generated/recallfile.py` (new), `_ts2py_adapters.py`
+(`file_links` and the two sentences out), `component.py` (its import lines: `from .recallfile
+import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, file_links`). Every other generated module
+recompiles byte for byte.

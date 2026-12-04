@@ -678,6 +678,14 @@ def _j95b_call(fn: str, a: list[Any]) -> Any:
         return None if got is None else list(got)
     if fn == "rf.linkedNames":
         return rf.linked_names(a[0], a[1], a[2])
+    if fn == "rf.historyLine":
+        from bantamkit.touch.repo import find_repo
+
+        return rf.history_line(find_repo(a[0]), a[1], a[2], a[3])
+    if fn == "rf.ambiguous":
+        from bantamkit.touch.refs import FileSet
+
+        return rf.ambiguous(a[0], a[1], FileSet(a[2]))
     if fn == "repo.headPrint":
         from bantamkit.touch.repo import find_repo, head_print
 

@@ -50,6 +50,22 @@ const bigBlob = (dir) => {
   const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: Buffer.alloc(68_000_000, 'a'), env: { ...process.env, ...GIT_ENV } }).toString().trim();
   execFileSync('git', ['update-ref', 'refs/tags/big', sha], { cwd: dir, env: { ...process.env, ...GIT_ENV } });
 };
+/**
+ * J95-5: a repository with two commits at fixed dates (so the shas are the same on every run):
+ * `README.md` and `src/a.ts` (`init ก`), then `src/a.ts` again (a subject holding a tab and `é`).
+ */
+const historyRepo = (dir) => {
+  const env = { ...process.env, ...GIT_ENV, GIT_AUTHOR_DATE: '2026-11-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-11-01T00:00:00Z' };
+  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd: dir, env });
+  git('init', '-q');
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  writeFileSync(join(dir, 'README.md'), 'r\n');
+  writeFileSync(join(dir, 'src', 'a.ts'), 'x\n');
+  git('add', '-A');
+  git('commit', '-qm', 'init ก');
+  writeFileSync(join(dir, 'src', 'a.ts'), 'y\n');
+  git('commit', '-qam', 'two\twith tab é');
+};
 /** J95-3: a touch log's bytes, base64, one JSON line per row. */
 const touchLog = (rows) => Buffer.from(rows.map((r) => `${JSON.stringify(r)}\n`).join(''), 'utf8').toString('base64');
 /** 20 read rows under each `ts` in order, paths `<k><nn>`. */
@@ -121,8 +137,13 @@ const SPECS = {
   'touch-graph': [
     { name: 'sha16Text/ascii', fn: 'graph.sha16Text', args: ['abc'] },
     { name: 'sha16Text/thai and astral', fn: 'graph.sha16Text', args: ['ก😀'] },
-    { name: 'sha16Text/a lone surrogate', fn: 'graph.sha16Text', args: ['[1,"\ud800"]'],
-      why: 'Python `text.encode("utf-8")` raises UnicodeEncodeError; Node hashes EF BF BD. Its one caller hashes `dumps([...])` of head prints, ASCII-escaped, so no surrogate reaches it today.' },
+    // J95-5 (#316 G7: touch/graph.ts generated). RULED by the owner 2026-12-04: Q8 (J95-1B's S5):
+    // `sha16Text` never refuses a lone surrogate, which hashes as U+FFFD's three bytes (EF BF BD),
+    // Node's answer (the hand-written Python raised UnicodeEncodeError). A low surrogate in
+    // U+DC80..U+DCFF too: the text is not a path, so it is not the surrogateescape byte the G2
+    // path policy hashes for a file name (`hash_hex`).
+    { name: 'sha16Text/a lone surrogate', fn: 'graph.sha16Text', args: ['[1,"\ud800"]'] },
+    { name: 'sha16Text/a lone low surrogate U+DC80 (J95-5)', fn: 'graph.sha16Text', args: ['a\udc80b'] },
     // recallfile's pure helpers: compared before only through `memory_recall file=` (recall-queries, wire).
     { name: 'normalizeFile/windows separators and spaces', fn: 'rf.normalizeFile', args: ['  src\\a.ts \n'] },
     { name: 'normalizeFile/U+FEFF and U+0085 around', fn: 'rf.normalizeFile', args: ['﻿src/a.ts\u0085'] },
@@ -130,6 +151,28 @@ const SPECS = {
     { name: 'lastTouch/none', fn: 'rf.lastTouch', args: [[row(1, 'use', 'a.ts')], 'a.ts'] },
     { name: 'linkedNames/strong then weak by weight', fn: 'rf.linkedNames', args: [GRAPH, 'src/a.ts', '2026-12-01T00:00:00Z'] },
     { name: 'linkedNames/path not in the graph', fn: 'rf.linkedNames', args: [GRAPH, 'nope', '2026-12-01T00:00:00Z'] },
+    // J95-5 (#316 G7: touch/recallfile.ts generated). The three-way sweep (hand-written Python,
+    // generated Python, Node) found the hand-written `linked_names` refusing what Node answers;
+    // the shim keeps the refusal, the generated module (which `memory_recall file=` calls) answers
+    // as Node. F5: a `now` that is not a ledger stamp. F6: `strong`/`weak` not a mapping, a strong
+    // entry not iterable, a weak entry a non-empty non-mapping. Agreeing neighbours: the two above,
+    // and a strong entry that is a string (iterated, no edge) on both.
+    // J95-5: `historyLine` and `ambiguous` were compared only through `memory_recall file=`
+    // (`wire`), which never reached the commit half (a sha cut at 8 stayed green there).
+    { name: 'historyLine/a touched file with a commit (J95-5)', fn: 'rf.historyLine', home: historyRepo,
+      args: ['<HOME>', 'src/a.ts', [row(1, 'read', 'src/a.ts', 's1', '2026-11-02T00:00:00Z'), row(2, 'edit', 'src/a.ts', 's1', '2026-11-03T04:05:06Z')], 'a.ts'] },
+    { name: 'historyLine/never touched, never committed (J95-5)', fn: 'rf.historyLine', home: historyRepo, args: ['<HOME>', 'nope.md', [], 'nope.md'] },
+    { name: 'ambiguous/seven matches, five shown (J95-5)', fn: 'rf.ambiguous',
+      args: ['a.ts', ['x/a.ts', 'y/a.ts', 'z/q/a.ts', 'é/a.ts', 'B/a.ts', 'b/a.ts', 'ก/a.ts'], ['x/a.ts', 'y/a.ts', 'z/q/a.ts', 'é/a.ts', 'B/a.ts', 'b/a.ts', 'ก/a.ts', 'z/r/a.ts']] },
+    { name: 'linkedNames/a strong entry that is a string (J95-5)', fn: 'rf.linkedNames', args: [{ strong: { 'src/a.ts': 'ab' }, weak: {} }, 'src/a.ts', '2026-12-01T00:00:00Z'] },
+    { name: 'linkedNames/now not a ledger stamp (J95-5)', fn: 'rf.linkedNames', args: [GRAPH, 'src/a.ts', '2026-12-01T00:00:00.5Z'],
+      why: 'F5: Python `usage._parse(now)` raises ValueError; Node `parseTs` answers NaN, every weak weight is NaN and the edges are listed. `now` is `utcNow()` in the one caller.' },
+    { name: 'linkedNames/strong and weak as arrays (J95-5)', fn: 'rf.linkedNames', args: [{ strong: [], weak: [] }, 'src/a.ts', '2026-12-01T00:00:00Z'],
+      why: 'F6: Python `graph.get("strong", {}).get(path)` raises AttributeError on a list; Node answers no edge.' },
+    { name: 'linkedNames/a strong entry that is a number (J95-5)', fn: 'rf.linkedNames', args: [{ strong: { 'src/a.ts': 5 }, weak: {} }, 'src/a.ts', '2026-12-01T00:00:00Z'],
+      why: 'F6: Python iterates the entry and raises TypeError; Node answers no edge (`Array.isArray`). A graph cache whose prints match is returned as read, so a hand-edited one reaches `memory_recall file=`.' },
+    { name: 'linkedNames/a weak entry that is a list (J95-5)', fn: 'rf.linkedNames', args: [{ strong: {}, weak: { 'src/a.ts': ['f1'] } }, 'src/a.ts', '2026-12-01T00:00:00Z'],
+      why: 'F6: Python calls `.items()` on the entry and raises AttributeError; Node answers no edge.' },
   ],
   'touch-log': [
     // isAgentId / AGENT_ID: no case asked it directly.
@@ -223,6 +266,7 @@ async function nodeFns(ctx) {
   const D = (m) => import(pathToFileURL(join(ctx.runtimeTs, 'dist', `${m}.js`)).href);
   const [rn, sl, sum, graph, log, rf, repo] = await Promise.all([D('replynative'), D('statusline'), D('touch/summary'), D('touch/graph'), D('touch/log'), D('touch/recallfile'), D('touch/repo')]);
   const turn = await D('touch/bashturn');
+  const refsMod = await D('touch/refs');
   const fs = await import('node:fs');
   const under = (home, p) => {
     const h = fs.realpathSync.native(home);
@@ -250,6 +294,8 @@ async function nodeFns(ctx) {
     'rf.normalizeFile': (a) => rf.normalizeFile(a[0]),
     'rf.lastTouch': (a) => rf.lastTouch(a[0], a[1]),
     'rf.linkedNames': (a) => rf.linkedNames(a[0], a[1], a[2]),
+    'rf.historyLine': (a) => rf.historyLine(repo.findRepo(a[0]), a[1], a[2], a[3]),
+    'rf.ambiguous': (a) => rf.ambiguous(a[0], a[1], new refsMod.FileSet(a[2])),
     'repo.headPrint': (a) => {
       const found = repo.findRepo(a[0]);
       return found === null ? null : repo.headPrint(found);

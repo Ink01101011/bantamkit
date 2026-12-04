@@ -1040,7 +1040,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/repo.ts` and `touch/bashturn.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts` and `touch/recallfile.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1065,6 +1065,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/touch/log.ts runtime-ts/src/touch/context.ts \
   runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts \
   runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts \
+  runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -4505,6 +4506,49 @@ F1 a cwd or path holding a NUL, or a cwd the OS cannot encode, is no repository 
 an absent one), F3 `save_turn` writes integer-like keys in code-point order, F4 `load_turn` reads
 `NaN` and keeps the file's key order (`touch-turn`). No hook answer moves on F3 or F4 (`changed`
 sorts its paths).
+
+### G7: the touch graph rulings (#316 G7, J95-5)
+
+`touch/graph.ts` and `touch/recallfile.ts` are generated (`tools/ts2py/RULES.md`, *J95-5*);
+`touch/graph.py` and `touch/recallfile.py` are shims that keep the Python surface (`TouchGraph`
+over a `Repo`, `build_strong` / `build_weak` answering `dict`s, `last_touch` a tuple). The adapter
+rows `fileLinks`, `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` are gone: the generated memory
+component calls the generated `file_links`. `touch/index.ts` stays the hand-written
+`touch/__init__.py` (its stem clashes with `storage/index.ts` in the one ts2py call; a barrel
+holds no behaviour).
+
+- Q8, the `sha16Text` half (owner ruling of 2026-12-04; J95-1C landed `capBytes`): `sha16Text`
+  never refuses a lone surrogate, high or low; it hashes as U+FFFD (EF BF BD). Python moved (the
+  hand-written `sha16_text` raised UnicodeEncodeError, as 0.40.0's does); Node did not (0.40.0's
+  `update(text, 'utf8')` and this tree's `update(Buffer.from(text, 'utf8'))` write the same
+  bytes). `--suite touch-graph` `sha16Text/a lone surrogate` and `sha16Text/a lone low surrogate
+  U+DC80 (J95-5)`. Its one caller is `strongPrint` (`dumpIndex` of the graph version,
+  `headPrint`, read as UTF-8 since Q14, and each layer's index print); whether an index print can
+  hold a lone surrogate was not measured. On the real graph files below no print moved.
+
+The graph cache is unchanged: on copies of the 34 real `~/.bantamkit/graph/<id>.json` files and
+their 78 touch logs (J95-5 scratch `real/`), 0.40.0's hand-written Python (at 015f1862 and at
+494d1221), the generated Python and Node read every file as shaped, re-dump it to its own bytes,
+build the same weak half and weak print; for the one whose repository is on this machine (2,315
+files, 134 strong edges, 1,851 touch rows), `load` cached, again, from nothing and again gives
+the same data, file bytes (the strong print masked: it hashes the hot index's directory, which is
+per side), rewrite decisions and prints on all four. 4,190 direct calls over the same logs
+(`buildWeak`, `lastTouch`, `linkedNames`) answered alike on all four.
+
+The J95-5 three-way sweep (seeds 101, 202, 303; 1,000 calls of each of `sha16Text`, `buildWeak`,
+`buildStrong`, `normalizeFile`, `lastTouch`, `linkedNames`, `ambiguous`, `historyLine`) found the
+generated Python equal to Node on every call, and the hand-written Python apart in Q8 and in two
+`linkedNames` findings, which the shim keeps and `lib/g7_j95b.mjs` pins UNRULED (the `(J95-5)`
+specs in `touch-graph`; owner questions): F5 a `now` that is not a ledger stamp raises ValueError
+in Python, Node answers with every weak weight NaN; F6 a graph whose `strong` / `weak` is not a
+mapping, whose strong entry for the path is not iterable, or whose weak entry is a non-empty
+non-mapping raises in Python (AttributeError, TypeError), Node reads no edge from it. F5 cannot
+reach a tool (`fileLinks` passes the current time). F6 can: a hand-edited cache file whose prints
+still match (`shaped` checks only that `strong` and `weak` are objects) with `"strong":
+{"a.ts": 5}` or `"weak": {"a.ts": ["f1"]}` made 0.40.0's and the pre-J95-5 Python
+`memory_recall({file: "a.ts"})` raise (TypeError, AttributeError) where Node answered `No memory
+is linked to a.ts.`; through the generated `file_links` Python now answers as Node (an UNRULED
+Python move; the owner decides whether it stands).
 
 ## Concurrency
 

@@ -948,26 +948,9 @@ py_name = "load_skill"
 kind = "function"
 why = "Python is the reference: `loadSkill` mirrors `bantamkit.assets.load_skill` (its doc comment); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function."
 
-[[adapter]]
-module = "runtime-ts/src/touch/recallfile.ts"
-name = "fileLinks"
-py_name = "file_links"
-kind = "function"
-why = "Python is the reference: `fileLinks` is the repository half of component.py's `recall_file`, moved out of component.ts statement for statement (its doc comment): `current_cwd`, `find_repo`, `TouchGraph.load` over the layers, `ls_files`, `FileSet.matches`, `recallfile`'s sentences, `shortest_suffix`, `history_line` over the touch log and `linked_names`. The adapter makes those calls on the hand-written touch modules in that order; the layers cross as the Python layers they stand for (`wire.mjs`'s `memory-recall-file` session compares the two servers)."
-
-[[adapter]]
-module = "runtime-ts/src/touch/recallfile.ts"
-name = "QUERY_IGNORED"
-py_name = "QUERY_IGNORED"
-kind = "constant"
-why = "Python is the reference: `touch.recallfile.QUERY_IGNORED`, the same sentence the port declares."
-
-[[adapter]]
-module = "runtime-ts/src/touch/recallfile.ts"
-name = "RECALL_NEEDS_QUERY_OR_FILE"
-py_name = "RECALL_NEEDS_QUERY_OR_FILE"
-kind = "constant"
-why = "Python is the reference: `touch.recallfile.RECALL_NEEDS_QUERY_OR_FILE`, the same sentence the port declares."
+# J95-5 (#316 G7): touch/recallfile.ts is compiled in the G1-G7 call, so its rows `fileLinks`,
+# `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone: component.py imports them
+# from the generated `.recallfile` (tools/ts2py/RULES.md, *J95-5*).
 
 # J90-2 (#316 G4: storage/lock, storage/hotindex generated).
 [[adapter]]

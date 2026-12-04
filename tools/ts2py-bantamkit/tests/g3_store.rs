@@ -833,7 +833,10 @@ fn j89_5c_split_with_a_limit_is_refused() {
 /// component imports `viaEnabled`/`viaPick`/`viaLabel` from `.context` and their rows are gone.
 /// J95-1C (#316 G7): `touch/refs.ts` and `replynative.ts` are compiled in the call, so `context`
 /// imports `FileSet`/`shortestSuffix` from `.refs` and the skill layer `frame` from
-/// `.replynative`; those three rows are gone.
+/// `.replynative`; those three rows are gone. J95-5 (#316 G7): the touch graph and
+/// `memory_recall file=` are compiled in the call (`touch/graph.ts`, `touch/recallfile.ts`, with
+/// the repository facts they read, `touch/repo.ts`), so the component imports `fileLinks` and the
+/// two sentences from `.recallfile`; those three rows are gone.
 #[test]
 fn j89_6_component_compiles_with_the_g3_call() {
     let root = repo_root();
@@ -863,6 +866,9 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/touch/context.ts",
         "runtime-ts/src/touch/refs.ts",
         "runtime-ts/src/replynative.ts",
+        "runtime-ts/src/touch/repo.ts",
+        "runtime-ts/src/touch/graph.ts",
+        "runtime-ts/src/touch/recallfile.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -883,7 +889,7 @@ fn j89_6_component_compiles_with_the_g3_call() {
         component.contains("class Memory(_JsObject):"),
         "{component}"
     );
-    for adapter in ["file_links", "py_lower", "path_resolve"] {
+    for adapter in ["py_lower", "path_resolve"] {
         assert!(
             component.contains(adapter),
             "{adapter} missing in:\n{component}"
@@ -898,6 +904,12 @@ fn j89_6_component_compiles_with_the_g3_call() {
     assert!(
         component.contains("from .context import via_enabled, via_label, via_pick"),
         "the via functions are not imported from the compiled module:\n{component}"
+    );
+    assert!(
+        component.contains(
+            "from .recallfile import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, file_links"
+        ),
+        "the recall-file half is not imported from the compiled module:\n{component}"
     );
     let skills = &modules
         .iter()

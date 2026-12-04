@@ -115,11 +115,13 @@
   }
  },
  "touch-graph sha16Text/a lone surrogate": {
-  "py": {
-   "threw": "UnicodeEncodeError"
-  },
-  "nd": {
+  "pin": {
    "ok": "726cb45cf5207825"
+  }
+ },
+ "touch-graph sha16Text/a lone low surrogate U+DC80 (J95-5)": {
+  "pin": {
+   "ok": "05087813392efc16"
   }
  },
  "touch-graph normalizeFile/windows separators and spaces": {
@@ -157,6 +159,63 @@
  },
  "touch-graph linkedNames/path not in the graph": {
   "pin": {
+   "ok": []
+  }
+ },
+ "touch-graph historyLine/a touched file with a commit (J95-5)": {
+  "pin": {
+   "ok": "[file] a.ts — last touched 2026-11-03 (edit); last commit 60cf29d two\twith tab é"
+  }
+ },
+ "touch-graph historyLine/never touched, never committed (J95-5)": {
+  "pin": {
+   "ok": "[file] nope.md — last touched never"
+  }
+ },
+ "touch-graph ambiguous/seven matches, five shown (J95-5)": {
+  "pin": {
+   "ok": "\"a.ts\" matches 7 tracked files: B/a.ts, b/a.ts, q/a.ts, x/a.ts, y/a.ts (+2). Pass a longer suffix."
+  }
+ },
+ "touch-graph linkedNames/a strong entry that is a string (J95-5)": {
+  "pin": {
+   "ok": []
+  }
+ },
+ "touch-graph linkedNames/now not a ledger stamp (J95-5)": {
+  "py": {
+   "threw": "ValueError"
+  },
+  "nd": {
+   "ok": [
+    "f1",
+    "f2",
+    "f3",
+    "f4"
+   ]
+  }
+ },
+ "touch-graph linkedNames/strong and weak as arrays (J95-5)": {
+  "py": {
+   "threw": "AttributeError"
+  },
+  "nd": {
+   "ok": []
+  }
+ },
+ "touch-graph linkedNames/a strong entry that is a number (J95-5)": {
+  "py": {
+   "threw": "TypeError"
+  },
+  "nd": {
+   "ok": []
+  }
+ },
+ "touch-graph linkedNames/a weak entry that is a list (J95-5)": {
+  "py": {
+   "threw": "AttributeError"
+  },
+  "nd": {
    "ok": []
   }
  },

@@ -210,7 +210,6 @@ __all__ = [
     "py_slot_groups",
     "py_sub_spaces",
     "py_unresolved_terms",
-    "file_links",
     "load_skill",
     "load_lang",
     "path_resolve",
@@ -1352,10 +1351,6 @@ def __getattr__(name):
         from .factfile import VALID_OUTCOMES as value
     elif name == "FactParseError":
         from .factfile import FactParseError as value
-    elif name in ("QUERY_IGNORED", "RECALL_NEEDS_QUERY_OR_FILE"):
-        from ..touch import recallfile as _recallfile
-
-        value = getattr(_recallfile, name)
     elif name == "AssetNotFound":
         value = _lazy_asset_not_found()
     elif name == "CANDIDATE_DIMENSIONS":
@@ -2448,42 +2443,6 @@ def load_lang(name, *_):
         if isinstance(error, _JsError):
             raise
         raise _asset_not_found(error) from None
-
-
-def file_links(file, layers, *_):
-    from ..memory.component import _python_layers
-    from ..memory.store import utc_now
-    from ..storage.tiers import current_cwd
-    from ..touch import recallfile as rf
-    from ..touch.graph import TouchGraph
-    from ..touch.log import TouchLog
-    from ..touch.refs import FileSet, shortest_suffix
-    from ..touch.repo import find_repo, ls_files
-
-    def ended(said):
-        return {"said": said, "history": "", "names": [], "none": ""}
-
-    cwd = current_cwd()
-    repo = None if cwd is None else find_repo(cwd)
-    if repo is None:
-        return ended(rf.FILE_NOT_IN_REPO)
-    home = _pathlib.Path.home()
-    graph = TouchGraph(home, repo).load(_python_layers(layers))
-    if graph is None:
-        graph = {"files": ls_files(repo) or [], "strong": {}, "weak": {}}
-    fs = FileSet([f for f in graph["files"] if isinstance(f, str)])
-    want = rf.normalize_file(file)
-    found = fs.matches(want)
-    if not found:
-        return ended(rf.FILE_UNKNOWN.format(file=want))
-    if len(found) > 1:
-        return ended(rf.ambiguous(want, found, fs))
-    path = found[0]
-    suffix = shortest_suffix(path, fs)
-    history = rf.history_line(repo, path, TouchLog(home, repo.id).read(), suffix)
-    names = rf.linked_names(graph, path, utc_now())
-    none = f"{history}\n\n{rf.FILE_NO_FACTS.format(suffix=suffix)}"
-    return {"said": None, "history": history, "names": list(names), "none": none}
 
 
 

@@ -114,6 +114,9 @@ MODULES = {
     # #316 G7 (J95-4), the same call: the repository facts and the per-turn git status.
     "repo.py": TS / "touch/repo.ts",
     "bashturn.py": TS / "touch/bashturn.ts",
+    # #316 G7 (J95-5), the same call: the touch graph and `memory_recall file=`.
+    "graph.py": TS / "touch/graph.ts",
+    "recallfile.py": TS / "touch/recallfile.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -147,6 +150,7 @@ REGENERATE = (
     "runtime-ts/src/touch/log.ts runtime-ts/src/touch/context.ts "
     "runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts "
     "runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts "
+    "runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -295,7 +299,8 @@ _G1_G4 = [
         "shiftwork", "skilllabel", "skillfile", "skillhost", "skillaudit", "memory/skills",
         "skilldraftcore", "skillinstallcore", "skillminecore", "skillpromote", "skillreport",
         "skillproposecore", "statusline", "touch/log", "touch/context", "touch/refs",
-        "replynative", "touch/summary", "touch/repo", "touch/bashturn",
+        "replynative", "touch/summary", "touch/repo", "touch/bashturn", "touch/graph",
+        "touch/recallfile",
     )
 ]
 
