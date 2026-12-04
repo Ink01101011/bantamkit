@@ -5579,6 +5579,18 @@ impl<'s> Lowerer<'s> {
                         // J90-P7: through `_js_instanceof`, which mypyc compiles as the builtin.
                         Py::boolean(format!("_js_instanceof({}, {class})", value.code), ATOM)
                     }
+                    // G7-2 (J95-1C): `x instanceof Map`, the builtin (not a compiled class or a
+                    // local of that name): every Map the subset makes is a `_JsMap` (`new Map`,
+                    // J91-1) and nothing else is one, so the test is `isinstance(x, _JsMap)`. A
+                    // plain object (a `dict`), a Set and an adapter's Python value answer false.
+                    None if matches!(strip(&b.right), Expression::Identifier(id)
+                        if id.name == "Map"
+                            && !self.is_local("Map")
+                            && !self.scopes.iter().any(|s| s.contains("Map"))
+                            && !self.classes.contains_key("Map")) =>
+                    {
+                        Py::boolean(format!("_js_instanceof({}, _JsMap)", value.code), ATOM)
+                    }
                     None => {
                         self.refuse(b.span, "instanceof anything but a compiled or Error class")
                     }
