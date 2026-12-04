@@ -277,3 +277,32 @@ def test_a_real_junction_is_a_link_to_lstat_and_readdir(tmp_path: Path) -> None:
         "file.txt": (False, True, False),
         "j": (False, False, True),
     }
+    # `rmSync(junction, {force: true})` removes the link, never its target
+    adapters.rm_sync(str(tmp_path / "j"), {"force": True})
+    assert not os.path.lexists(tmp_path / "j")
+    assert target.is_dir()
+
+
+def test_rm_sync_force_on_nt_removes_a_junction_as_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    """J95-J: `fs.rmSync(junction, {force: true})` (no `recursive`). Node's
+    `validateRmOptionsSync` asks `lstatSync(path).isDirectory()`, false for a junction (libuv's
+    `S_IFLNK`), and `binding.rmSync`'s `symlink_status` is MSVC's `file_type::junction`, not
+    `directory`, so no EISDIR: `std::filesystem::remove` removes the junction. The adapter took
+    `os.lstat`'s `S_IFDIR` for a directory and raised IsADirectoryError."""
+    fake = _skill_with_links()
+    fake.strerror = os.strerror  # type: ignore[attr-defined]
+    monkeypatch.setattr(adapters, "_os", fake)
+    adapters.rm_sync("/w/skill/j", {"force": True})
+    assert fake.listed == []
+    assert fake.removed == [("rmdir", "/w/skill/j")]
+
+
+def test_rm_sync_force_on_nt_still_refuses_a_plain_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _skill_with_links()
+    fake.strerror = os.strerror  # type: ignore[attr-defined]
+    monkeypatch.setattr(adapters, "_os", fake)
+    with pytest.raises(IsADirectoryError):
+        adapters.rm_sync("/w/skill", {"force": True})
+    assert fake.removed == []

@@ -809,7 +809,13 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
     except FileNotFoundError:
         return _JS_UNDEFINED
     if _stat.S_ISDIR(st.st_mode):
-        raise IsADirectoryError(_errno.EISDIR, _os.strerror(_errno.EISDIR), path)
+        if not (_os.name == "nt" and _nt_link(st)):
+            raise IsADirectoryError(_errno.EISDIR, _os.strerror(_errno.EISDIR), path)
+        try:
+            _os.rmdir(path)
+        except FileNotFoundError:
+            pass
+        return _JS_UNDEFINED
     try:
         _os.unlink(path)
     except FileNotFoundError:

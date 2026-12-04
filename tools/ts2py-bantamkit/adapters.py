@@ -951,7 +951,9 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
     `recursive` (Node v26, src/node_file.cc): a missing path is nothing to do; else
     `std::filesystem::remove_all` once (`maxRetries` 0), which `_remove_all` ports, a missing
     path (ENOENT) answering as done and the failure the walk ends with raised as CPython's
-    OSError. Any other options are outside the subset."""
+    OSError. Any other options are outside the subset. J95-J: on Windows `{force: true}` removes a
+    directory junction as the link (Node: `lstatSync` calls it a link, so no ERR_FS_EISDIR), where
+    `os.lstat`'s `S_IFDIR` raised IsADirectoryError."""
     if (
         isinstance(options, dict)
         and len(options) == 2
@@ -974,7 +976,16 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
     except FileNotFoundError:
         return _JS_UNDEFINED
     if _stat.S_ISDIR(st.st_mode):
-        raise IsADirectoryError(_errno.EISDIR, _os.strerror(_errno.EISDIR), path)
+        if not (_os.name == "nt" and _nt_link(st)):
+            raise IsADirectoryError(_errno.EISDIR, _os.strerror(_errno.EISDIR), path)
+        # J95-J: a junction (`S_IFDIR` to CPython) is a link to Node's `lstatSync` and
+        # `file_type::junction` to MSVC's `symlink_status`, so Node removes it as the link,
+        # `_remove_all`'s way (unmeasured on Windows)
+        try:
+            _os.rmdir(path)
+        except FileNotFoundError:
+            pass
+        return _JS_UNDEFINED
     try:
         _os.unlink(path)
     except FileNotFoundError:
