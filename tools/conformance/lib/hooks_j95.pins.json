@@ -389,18 +389,7 @@
   }
  },
  "pre-read/nul-in-file-path": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "error",
-     "error": "ValueError: <NUL in a path: the wording is the interpreter's>"
-    }
-   ],
-   "files": {}
-  },
-  "nd": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": null,
@@ -408,45 +397,23 @@
   }
  },
  "post-edit/cwd-is-an-array": {
-  "py": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": null,
    "files": {
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
    }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "error",
-     "error": "TypeError [ERR_INVALID_ARG_TYPE]: The \"paths[0]\" argument must be of type string. Received an instance of Array"
-    }
-   ],
-   "files": {}
   }
  },
  "usage-event/tool-name-a-number": {
-  "py": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": null,
    "files": {
     "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
    }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "error",
-     "error": "TypeError: tool.startsWith is not a function"
-    }
-   ],
-   "files": {}
   }
  },
  "post-edit/name-lone-high-surrogate": {
@@ -459,78 +426,6 @@
     "hooks/ledger-s1.seq.json": "{\"seq\":1}",
     "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
    }
-  }
- },
- "stdin/empty": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": null,
-     "action": "ignored"
-    }
-   ],
-   "files": {}
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "action": "ignored"
-    }
-   ],
-   "files": {}
-  }
- },
- "stdin/top-level-array": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": null,
-     "action": "ignored"
-    }
-   ],
-   "files": {}
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "action": "ignored"
-    }
-   ],
-   "files": {}
-  }
- },
- "stdin/multibyte-split-across-64k-pipe-chunks": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "parse-error",
-     "bytesOver": 0,
-     "sha256IsOfTheInput": true
-    }
-   ],
-   "files": {}
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "parse-error",
-     "bytesOver": 9,
-     "sha256IsOfTheInput": false
-    }
-   ],
-   "files": {}
   }
  },
  "session-start/after-a-lone-low-surrogate-row": {
@@ -603,6 +498,93 @@
    }
   }
  },
+ "stdin/empty": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/top-level-array": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/event-null": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": null,
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/multibyte-split-across-64k-pipe-chunks": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/big-non-ascii-prompt-split-across-64k-pipe-chunks": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"[bantamkit recall — memories that match this prompt; call mcp__bantamkit__memory_recall with {\\\"query\\\":\\\"<name>\\\"} for the body]\\n[profile] [saving-memory] (feedback) how the hook keeps saving memory\"}}",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "inject",
+     "hits": 1,
+     "bytes": 197,
+     "source": "profile",
+     "session": "s1",
+     "prompt": {
+      "sha256": "6e9f19616823f969372c9359cafcbca27aeb2d9482c5674532109c191f5d7cc2",
+      "chars": 108000,
+      "bytes": 323926
+     },
+     "injected": [
+      {
+       "name": "saving-memory",
+       "layer": "profile",
+       "type": "feedback",
+       "score": 5
+      }
+     ],
+     "dropped": 0,
+     "suppressed": []
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.json": "{\"reads\":{},\"injected\":{\"s1\":{\"saving-memory\":\"<ISO>\"}}}",
+    "memory/facts/saving-memory.md": "---\nname: saving-memory\ndescription: how the hook keeps saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{\"checked_at\":\"<ISO>\",\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
  "realdir/home-in-another-case/SessionStart": {
   "pin": {
    "exit": 0,
@@ -667,6 +649,62 @@
    }
   }
  },
+ "realdir/home-in-another-case/cwd-on-disk/SessionStart": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<HOME>",
+     "bytes": 614,
+     "touchBytes": 0,
+     "profileFacts": 1,
+     "profileInjected": 1,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "settings",
+     "nativeTried": [
+      "env"
+     ],
+     "nativeDir": "<HOME>/native",
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n"
+   }
+  }
+ },
+ "realdir/home-in-another-case/cwd-on-disk/Stop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "single-layer",
+     "root": "<HOME>/.bantamkit/memory"
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n"
+   }
+  }
+ },
  "realdir/home-nfc-given-nfd-on-disk/SessionStart": {
   "pin": {
    "exit": 0,
@@ -712,62 +750,6 @@
   }
  },
  "realdir/home-nfc-given-nfd-on-disk/Stop": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "Stop",
-     "action": "dream-skip",
-     "reason": "single-layer",
-     "root": "<HOME>/.bantamkit/memory"
-    }
-   ],
-   "files": {
-    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
-    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
-    "~native/MEMORY.md": "# idx\n"
-   }
-  }
- },
- "realdir/home-in-another-case/cwd-on-disk/SessionStart": {
-  "pin": {
-   "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
-   "log": [
-    {
-     "event": "SessionStart",
-     "source": "startup",
-     "cwd": "<HOME>",
-     "bytes": 614,
-     "touchBytes": 0,
-     "profileFacts": 1,
-     "profileInjected": 1,
-     "profileDropped": [],
-     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
-     "nativeBranch": "settings",
-     "nativeTried": [
-      "env"
-     ],
-     "nativeDir": "<HOME>/native",
-     "storeScope": null,
-     "skillAuditBytes": 0,
-     "skillProposeBytes": 0,
-     "updateState": null,
-     "updateProbe": "<RULED>",
-     "updateBytes": 0
-    }
-   ],
-   "files": {
-    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
-    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
-    "~native/MEMORY.md": "# idx\n"
-   }
-  }
- },
- "realdir/home-in-another-case/cwd-on-disk/Stop": {
   "pin": {
    "exit": 0,
    "stdout": "",

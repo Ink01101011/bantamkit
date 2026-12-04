@@ -71,7 +71,7 @@ import {
 import { message } from './hookmessage.js';
 import { exclusive } from './storage/lock.js';
 import { parseJson, PyJSONDecodeError, PyValueError, type PyValue } from './pyjson.js';
-import { pyLstrip, pyStrip as pyStripSem, pyTruthy } from './pysem.js';
+import { cmpCodepoint, pyLstrip, pyStrip as pyStripSem, pyTruthy } from './pysem.js';
 import { classify, mode as replyMode, plan as replyPlan, STATE_FILE as REPLY_STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { maybeSpawn as maybeSpawnRetention } from './storage/retention.js';
@@ -1407,7 +1407,9 @@ function touchContext(run: HookRun, input: HookInput, m: Memory): TouchContext |
 function preToolUseRead(run: HookRun, input: HookInput): void {
   const ti = input.tool_input ?? {};
   const file = typeof ti['file_path'] === 'string' ? ti['file_path'] : '';
-  if (!file) return;
+  // A NUL in the path is a missing file, nothing logged (owner ruling 2026-12-04, Q4, D5):
+  // `statSync` throws on it below, and this says so before the platform is asked.
+  if (!file || file.includes('\u0000')) return;
   let st: fs.Stats;
   try {
     st = fs.statSync(file);
@@ -1587,7 +1589,9 @@ function recordTouch(run: HookRun, input: HookInput): void {
 }
 
 function appendUsageEvent(run: HookRun, input: HookInput): void {
-  const tool = input.tool_name || '?';
+  // A non-string `tool_name` is `?` (owner ruling 2026-12-04, Q6, D10), and the arms after this
+  // one still run: `5 || '?'` kept the number and `tool.startsWith` threw past the arm.
+  const tool = typeof input.tool_name === 'string' && input.tool_name ? input.tool_name : '?';
   const ti = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {};
   const record = {
     ts: new Date().toISOString(),
@@ -2103,7 +2107,9 @@ function openCheckpoint(cwd: string): CheckpointScan | null {
       /* unreadable: skip */
     }
   }
-  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || a.file.localeCompare(b.file));
+  // The tie-break is code-point order (owner ruling 2026-12-04, Q12; was `localeCompare`, ICU
+  // collation, the ruled row 8 of `hooks`): Python's `sorted()` order, on both sides.
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || cmpCodepoint(a.file, b.file));
 
   let bytes = 0;
   let read = 0;
@@ -2782,11 +2788,19 @@ function stop(run: HookRun, input: HookInput): void {
 
 // ---------------------------------------------------------------------- dispatch
 
-/** Read the whole of stdin. One JSON object is the entire input contract. */
+/**
+ * Read the whole of stdin. One JSON object is the entire input contract.
+ *
+ * COLLECTED WHOLE AND DECODED ONCE (owner ruling 2026-12-04, Q2, D3). Until #316 G7 (J95-7) this
+ * was `raw += chunk`, which decoded every pipe chunk (64 KiB on macOS) on its own, so a UTF-8
+ * character the pipe cut in two became two or three U+FFFD: a >64 KiB non-ASCII prompt reached
+ * the arms altered, and a parse-error record's `bytes`/`sha256` were of the altered text. The
+ * reference decodes all the bytes at once; so does this, now.
+ */
 async function readStdin(): Promise<string> {
-  let raw = '';
-  for await (const chunk of process.stdin) raw += chunk;
-  return raw;
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 /**
@@ -2816,6 +2830,10 @@ export async function runHook(): Promise<void> {
     });
     return;
   }
+  // A NON-STRING `cwd` IS ABSENT (owner ruling 2026-12-04, Q5, D6): every arm then reads the
+  // process cwd, and the usage event's `project` is ''. Was `String(input.cwd || ...)` here and
+  // `str(...)` there: `['/x']` was `/x` on this side and `"['/x']"` on the reference.
+  if (input.cwd !== undefined && typeof input.cwd !== 'string') delete input.cwd;
   const ev = input.hook_event_name;
   // Before ANY arm binds a store: the winning registration's `BANTAMKIT_MEMORY_DIR`, applied
   // to this process so `pinnedStore()` sees what the server sees (J50-1). Two small file

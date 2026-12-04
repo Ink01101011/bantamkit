@@ -1632,7 +1632,9 @@ def _pre_tool_use_read(run: HookRun, payload: dict[str, Any]) -> None:
     ti = payload.get("tool_input")
     ti = ti if isinstance(ti, dict) else {}
     file = ti.get("file_path")
-    if not isinstance(file, str) or not file:
+    # A NUL in the path is a missing file, nothing logged (owner ruling 2026-12-04, Q4, D5):
+    # `os.stat` raises ValueError on it, which used to escape the arm as a logged `error`.
+    if not isinstance(file, str) or not file or "\x00" in file:
         return
     try:
         st = os.stat(file)
@@ -2745,6 +2747,11 @@ def run_hook(stdin: Any = None) -> None:
             },
         )
         return
+    # A NON-STRING `cwd` IS ABSENT (owner ruling 2026-12-04, Q5, D6): every arm then reads the
+    # process cwd, and the usage event's `project` is "". Was `str(...)`: `['/x']` was
+    # `"['/x']"`, a relative path, here and `/x` on the other side.
+    if "cwd" in payload and not isinstance(payload["cwd"], str):
+        del payload["cwd"]
     event = payload.get("hook_event_name")
     # Before ANY arm binds a store: the winning registration's `BANTAMKIT_MEMORY_DIR`,
     # applied to this process so `_pinned_store()` sees what the server sees (J50-1). Two
@@ -2780,7 +2787,12 @@ def run_hook(stdin: Any = None) -> None:
         _maybe_dream(run, payload)  # gated on the store changing; logs only, never emits
         _stop(run, payload)
         return
-    _log(run, {"event": event, "action": "ignored"})
+    # No `hook_event_name` at all: the record OMITS `event` (owner ruling 2026-12-04, Q3, D4/D9),
+    # as `JSON.stringify` drops an `undefined` member; an explicit `null` is still logged.
+    if "hook_event_name" in payload:
+        _log(run, {"event": event, "action": "ignored"})
+    else:
+        _log(run, {"action": "ignored"})
 
 
 def log_hook_failure(e: BaseException) -> None:

@@ -1231,10 +1231,10 @@ refused is nudged, which is the point of the change. A `memory_save` call still 
 sees no change: nothing is written to its directory, nothing is injected, and its store is not
 touched by this arm. The mirror is only a hook feature.
 
-## Two defects this hook carries on stdout, measured rather than suspected (job62, J62-8)
+## Two defects this hook carried on stdout, measured rather than suspected (job62, J62-8)
 
-Both are in `docs/porting.md`'s divergence table, written there **as defects rather than as
-designs**: each is one line per runtime to repair, the repair lands in both runtimes or in
+The first is still in `docs/porting.md`'s divergence table (the second was repaired in J95-7,
+below); both were written there **as defects rather than as designs**: each is one line per runtime to repair, the repair lands in both runtimes or in
 neither, and when it lands the conformance rulings that record them go STALE and redden. That
 is the design — a case beats a sentence precisely because it expires.
 
@@ -1245,11 +1245,13 @@ is the design — a case beats a sentence precisely because it expires.
    a project directory holding eight emoji with `--index-budget 300`: `additionalContext` is
    **667 code points on the reference and 659 on the port** — the port's text is a strict
    prefix of the reference's, and eight code points of the model's context are dropped.
-2. **Two open checkpoints written in the same millisecond break their tie differently.** The
-   port sorts filenames with `localeCompare` (ICU collation), the reference by code point.
-   MEASURED: the reference steers the summariser at `checkpoint-Banana.json` and the port at
+2. **Two open checkpoints written in the same millisecond broke their tie differently.** The
+   port sorted filenames with `localeCompare` (ICU collation), the reference by code point.
+   MEASURED: the reference steered the summariser at `checkpoint-Banana.json` and the port at
    `checkpoint-apple.json` — on stdout, in `PreCompact`'s `Open shiftwork checkpoint:` line,
-   and in the log's `checkpoint`. Two runtimes, one summariser, two different jobs.
+   and in the log's `checkpoint`. REPAIRED in both runtimes by the owner's ruling of 2026-12-04
+   (Q12, #316 G7 J95-7): the tie is broken by code point (`cmpCodepoint`) on both, so both
+   steer at `checkpoint-Banana.json`, and the row has left the divergence table.
 
 ## Seeding the profile layer
 

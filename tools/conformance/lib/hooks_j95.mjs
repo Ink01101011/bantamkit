@@ -140,23 +140,23 @@ const SPECS = [
   },
   {
     name: 'pre-read/nul-in-file-path',
-    why: 'PreToolUse[Read] with a NUL in `file_path`: Python `os.stat` raises ValueError, which the arm does not catch, so the whole hook logs an `error` record (exit 0, nothing on stdout); Node `statSync` throws inside the arm\'s try and the hook returns silently, logging nothing.',
+    agree: true,
+    // Q4 (owner ruling 2026-12-04, landed in J95-7): a NUL in a Read `file_path` is a missing file, nothing logged (Node's answer). Was UNRULED (J95-1, D5): Python's `os.stat` raised ValueError past the arm and the hook logged an `error` record.
     bed: repo,
     stdin: (r) => J({ hook_event_name: 'PreToolUse', session_id: 's1', transcript_path: 't', cwd: join(r, 'Proj'), tool_name: 'Read', tool_input: { file_path: `${join(r, 'Proj/README.md')}\u0000x` } }),
-    // J95-1B: the ValueError's wording is the interpreter's (3.12+: `stat: embedded null character in
-    // path`; 3.11: `embedded null byte`), so the pin keeps the class and masks the sentence.
-    mask: (text) => text.replace(/ValueError: [^"\\]*null[^"\\]*/g, 'ValueError: <NUL in a path: the wording is the interpreter\'s>'),
   },
   {
     name: 'post-edit/cwd-is-an-array',
-    why: 'a non-string truthy `cwd`: Python `str(payload.get("cwd") or os.getcwd())` is "[\'<bed>/Proj\']", a relative path under the process cwd, outside any repo, and the hook logs nothing at all; Node `String([...])` is `<bed>/Proj`, and `applyRegistrationStorePin` then throws ERR_INVALID_ARG_TYPE on the array, logged as an `error` record.',
+    agree: true,
+    // Q5 (owner ruling 2026-12-04, landed in J95-7): a non-string `cwd` is absent on both, so every arm reads the process cwd (`<bed>/Other`, no repo: nothing recorded) and the usage event's `project` is ''. Was UNRULED (J95-1, D6): Python `str([...])` was a relative path and the usage event named `<bed>/Proj`; Node `String([...])` was `<bed>/Proj` and `applyRegistrationStorePin` threw ERR_INVALID_ARG_TYPE.
     bed: (r) => { repo(r); mkdirSync(join(r, 'Other')); },
     stdin: (r) => post([join(r, 'Proj')], join(r, 'Proj/Src/Main.ts')),
     cwd: (r) => join(r, 'Other'),
   },
   {
     name: 'usage-event/tool-name-a-number',
-    why: 'PostToolUse with `tool_name: 5`: Python reads a non-string tool as `?` and appends the usage event; Node keeps `5` (`input.tool_name || \'?\'`), `tool.startsWith` throws TypeError, the hook logs an `error` record and writes no usage event.',
+    agree: true,
+    // Q6 (owner ruling 2026-12-04, landed in J95-7): a non-string `tool_name` logs the usage event with tool `?` and the remaining arms run (Python's answer). Was UNRULED (J95-1, D10): Node's `tool.startsWith` threw TypeError, logged as an `error`, no usage event.
     stdin: () => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: '', cwd: '/nonexistent-j95/x', tool_name: 5, tool_input: {}, tool_response: {} }),
   },
   {
@@ -182,21 +182,34 @@ const SPECS = [
     // The seeded update-check stamp and the age of the 2026-01-01 row move with the clock.
     mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/\(2026-01-01, [^)]*\)/g, '(2026-01-01, <AGE>)'),
   },
-  {
-    name: 'stdin/empty',
-    why: 'no `hook_event_name` (empty stdin, `null`, an array): the `ignored` record is `{"event": null, "action": "ignored"}` on Python and `{"action": "ignored"}` on Node (JSON.stringify drops `undefined`).',
-    stdin: () => Buffer.alloc(0),
-  },
-  {
-    name: 'stdin/top-level-array',
-    why: 'as stdin/empty: Python logs `"event": null`, Node omits the key.',
-    stdin: () => Buffer.from('[1]'),
-  },
+  // Q3 (owner ruling 2026-12-04, landed in J95-7): no `hook_event_name` (empty stdin, `null`, an array): the `ignored` record omits `event` on both (Node's answer). Was UNRULED (J95-1, D4/D9): Python logged `"event": null`.
+  { name: 'stdin/empty', agree: true, stdin: () => Buffer.alloc(0) },
+  { name: 'stdin/top-level-array', agree: true, stdin: () => Buffer.from('[1]') },
+  // The control: an explicit `null` event is still logged as `null`, on both.
+  { name: 'stdin/event-null', agree: true, stdin: () => Buffer.from('{"hook_event_name":null}') },
+  // Q2 (owner ruling 2026-12-04, landed in J95-7): stdin is collected whole and decoded ONCE on both (Python's answer, D3). Was UNRULED (J95-1): Node decoded each 64 KiB pipe chunk on its own, so a character the pipe cut became U+FFFD pieces: here the parse-error record's `bytes` was 9 over the input and its `sha256` not the input's.
   {
     name: 'stdin/multibyte-split-across-64k-pipe-chunks',
-    why: 'Node reads stdin with `for await (chunk of process.stdin) raw += chunk`, decoding each 64 KiB pipe chunk on its own, so a UTF-8 character cut by a chunk boundary becomes U+FFFD pieces; Python decodes all the bytes at once. On this unparseable input the parse-error record\'s `bytes`/`sha256` differ; on a valid >64 KiB non-ASCII prompt the prompt itself reaches the arms altered on Node (measured: 107,999 vs 108,002 code points).',
+    agree: true,
     stdin: () => Buffer.from(`{"x":"${'ก'.repeat(70000)}`, 'utf8'),
-    nodeAltered: true,
+  },
+  // Q2, the valid half (J95-7): a 108,000-code-point Thai prompt that recalls a fact, so the
+  // injection record carries the prompt's fingerprint (`chars`, `bytes`, `sha256`). J95-1 measured
+  // 107,999 code points logged on Python and 108,002 on Node (the cut characters as U+FFFD pairs).
+  {
+    name: 'stdin/big-non-ascii-prompt-split-across-64k-pipe-chunks',
+    agree: true,
+    home: (h) => {
+      mkdirSync(join(h, '.bantamkit', 'memory', 'facts'), { recursive: true });
+      writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
+      writeFileSync(join(h, '.bantamkit', 'memory', 'facts', 'saving-memory.md'), '---\nname: saving-memory\ndescription: how the hook keeps saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n');
+    },
+    stdin: (r) => {
+      const head = 'how does the hook keep saving memory ';
+      return ups(r, head + 'ก'.repeat(108000 - head.length));
+    },
+    // The seeded update-check stamp and the ledger's injection stamp move with the clock.
+    mask: (text) => text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, '<ISO>'),
   },
   // J95-6 (#316 G7): `realDir` generated (`hooknative.ts`). Owner ruling 2026-12-04, Q1, the
   // realDir half: both runtimes compare directories as the DISK spells them, so HOME given in
@@ -370,12 +383,6 @@ export async function j95Suite(ctx) {
       cases.push({ name: `${label}: the two runtimes agree`, kind: 'json', expected: obs.py, actual: obs.node });
       cases.push({ name: `${label}: the reference`, kind: 'json', expected: pin.pin, actual: obs.py });
       cases.push({ name: `${label}: the port`, kind: 'json', expected: pin.pin, actual: obs.node });
-    } else if (spec.nodeAltered) {
-      // The port's answer depends on where the pipe cut the input, so its literal is the BIT.
-      const bit = (o) => ({ exit: o.exit, stdout: o.stdout, event: o.log && o.log[0] && o.log[0].event, altered: !!(o.log && o.log[0] && o.log[0].bytesOver !== 0) });
-      cases.push({ name: `${label}: ruling`, kind: 'json', expected: bit(obs.py), actual: bit(obs.node), ruling: UNRULED + spec.why });
-      cases.push({ name: `${label}: the reference`, kind: 'json', expected: pin.py, actual: obs.py });
-      cases.push({ name: `${label}: the port (the bit)`, kind: 'json', expected: bit(pin.nd), actual: bit(obs.node) });
     } else {
       cases.push({ name: `${label}: ruling`, kind: 'json', expected: obs.py, actual: obs.node, ruling: UNRULED + spec.why });
       cases.push({ name: `${label}: the reference`, kind: 'json', expected: pin.py, actual: obs.py });
