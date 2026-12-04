@@ -40,12 +40,10 @@
  * Registration (user scope, `~/.claude/settings.json`): see `docs/hooks.md`.
  * Pure Node, POSIX + Windows; nothing here shells Python.
  */
-import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { Memory } from './memory/component.js';
 import type { RecallOutcome } from './memory/component.js';
@@ -55,7 +53,6 @@ import { PyScalar } from './memory/pyyaml.js';
 import { pyStrip } from './pysem.js';
 import { MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyText, tokens, utcNow } from './memory/store.js';
 import { UsageLedger } from './memory/usage.js';
-import { keptCli, keptManifest, keptPrefix } from './npminstall.js';
 import {
   collapseWhitespace,
   exportToNative,
@@ -83,16 +80,8 @@ import { TouchGraph } from './touch/graph.js';
 import { TOUCH_OPS, TouchLog, agentOf, currentSeq, nextSeq, useNames } from './touch/log.js';
 import { FileSet, shortestSuffix } from './touch/refs.js';
 import { findRepo, git, gitOnPath, lsFiles, relPath } from './touch/repo.js';
-import { SUMMARY_COMMIT_GRACE_S, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
-import {
-  decide as decideUpdate,
-  KEY as UPDATE_KEY,
-  loadRecord,
-  PROGRAM as UPDATE_PROGRAM,
-  recordPath,
-  STATE_AVAILABLE,
-  type State as UpdateState,
-} from './updatecheck.js';
+import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previousSession, shiftTs, uncommittedCount } from './touch/summary.js';
+import { compactChild, dreamChild, setEnv, updateSignal, writeStdout, type UpdateSignal } from './hookio.js';
 /** `nativeMemoryDir` lives in `hooknative.ts` since J95-6; re-exported so this module's surface is unchanged. */
 export { nativeMemoryDir } from './hooknative.js';
 
@@ -113,11 +102,6 @@ const T0 = Date.now();
 function homeDir(): string {
   return realDir(os.homedir());
 }
-
-/** This module's own directory: `<package>/dist` in an install, `runtime-ts/dist` in a checkout. */
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-/** The built memory layer, beside this module. Was `<repo>/runtime-ts/dist/memory`. */
-const DIST = path.join(HERE, 'memory');
 
 // Budgets, in BYTES of injected context. SessionStart is paid once; UserPromptSubmit is
 // paid on every later call of the session, which is why it is the small one.
@@ -223,7 +207,7 @@ type LogRecord = Record<string, unknown>;
  * imported by the server too, and a module-level `HOME` would be whatever the FIRST import
  * saw. One object, threaded, is also what makes `STORE_SCOPE` (below) not a global.
  */
-interface HookRun {
+export interface HookRun {
   readonly home: string;
   readonly state: string;
   readonly log: string;
@@ -261,7 +245,7 @@ function log(run: HookRun, record: LogRecord): void {
 }
 
 function emit(obj: unknown): void {
-  process.stdout.write(JSON.stringify(obj));
+  writeStdout(JSON.stringify(obj));
 }
 
 /**
@@ -282,18 +266,12 @@ function emit(obj: unknown): void {
 function emitText(text: string): number {
   const out = String(text).trim();
   if (!out) return 0;
-  process.stdout.write(out);
+  writeStdout(out);
   return Buffer.byteLength(out);
 }
 
-/** Truncate to at most `max` BYTES without splitting a UTF-8 character. */
-function capBytes(text: string, max: number): string {
-  const buf = Buffer.from(String(text), 'utf8');
-  if (buf.length <= max) return String(text);
-  let end = max;
-  while (end > 0 && ((buf[end] ?? 0) & 0xc0) === 0x80) end -= 1; // back off a continuation byte
-  return buf.subarray(0, end).toString('utf8');
-}
+// `capBytes` (at most `max` BYTES, no UTF-8 character split) is `touch/summary.ts`'s, the same
+// statements spelled without `&` (J95-7).
 
 function capLines(text: string, max: number): string {
   if (Buffer.byteLength(text) <= max) return text;
@@ -537,194 +515,9 @@ function skippedLine(skipped: readonly SkippedFact[]): string {
 const SKIPPED_LINE_MAX = 500;
 
 // ------------------------------------------------------- the stale-install signal
-// Reader 2 and Writer 1 of `docs/superpowers/specs/2026-09-19-stale-version-signal-design.md`.
-// One line at SessionStart when the install this hook can SEE is older than what the package
-// index serves, and a detached probe that keeps the record it reads from fresh.
-//
-// NOTHING ON THIS PATH REACHES THE NETWORK. The line is decided from one file on disk; the
-// only thing here that asks a registry anything is `update-probe.mjs`, which is spawned
-// `detached` with `stdio: 'ignore'` and never waited for. That is the whole design: measured
-// 2026-09-19, one registry GET is 0.14-0.46 s on a good network and 10.0 s on a captive one,
-// against a 0.09 s cold server boot, so a fetch anywhere on this function's path would be a
-// visible pause at the top of every session for a fact that is not urgent.
-
-/**
- * The detached writer, which lives in the CHECKOUT and not in the package.
- *
- * `tools/hooks/update-probe.mjs` is 239 lines that no operator running `npx bantamkit-mcp`
- * has on disk, for the same measured reason this module moved: `files: ["dist","assets"]`.
- * Resolved relative to THIS module, `../../tools/hooks/update-probe.mjs` is the repo path in
- * a checkout (`<repo>/runtime-ts/dist` → `<repo>/tools/hooks`) and is simply absent in an
- * install — where `maybeProbe` already answers `'missing'` and the SessionStart arm is
- * otherwise unchanged. That degradation is DELIBERATE and named rather than hidden: porting
- * the probe into the package is a separate surface with its own network reach, and a unit
- * that quietly gave an npx install a background registry fetch would be the opposite of the
- * "defaults off" rule `--update` is registered under.
- */
-const UPDATE_PROBE = path.resolve(HERE, '..', '..', 'tools', 'hooks', 'update-probe.mjs');
-
-/**
- * At most one probe per 24 h, decided from the `checked_at` of the record already in hand.
- *
- * THE TTL LIVES HERE AND NOWHERE ELSE. Neither runtime's reader has one, deliberately: the
- * comparison is between the version that is RUNNING and the version the record last saw, so an
- * old record cannot manufacture a false "you are stale" — if the operator updated since,
- * running >= recorded and the line goes quiet by itself. Freshness is the writer's problem, and
- * this is the writer's side of the fence.
- */
-const UPDATE_TTL_MS = 24 * 60 * 60 * 1000;
-
-/**
- * The line's byte budget, the same mechanism `SESSION_INJECT_MAX` and `PROMPT_INJECT_MAX` are:
- * nothing this file injects is unbounded. The sentence itself is 137 bytes plus two version
- * numbers; the one component that is not fixed is the operator's home path inside `{path}`, so
- * the cap is generous and exists to bound that, not to trim the sentence.
- *
- * AMENDED 2026-10-15 (job66/#171): 500 → 1024. The line now carries THREE absolute paths (the
- * manifest, `process.execPath`, the kept `cli.js`), and a cap that cuts the line cuts the
- * command the operator is told to run — a truncated command is worse than none. Measured: the
- * conformance bed's home (a long `$TMPDIR` scratch path) put the line past 500 and the printed
- * command was cut before its closing backtick. 1024 still bounds it.
- */
-const UPDATE_LINE_MAX = 1024;
-
-/**
- * THE SENTENCE. Only in the stale state, silent in the other four.
- *
- * It is NOT `updatecheck.UPDATE_AVAILABLE` and must not be made into it: that one is the status
- * tool's, prefixed `update:` and naming no path, because a caller of `bantamkit_status` already
- * knows which endpoint answered it. This hook does not — the host may talk to any registered
- * endpoint, and this line names the install it ACTUALLY compared so the claim can be checked.
- * Same reason `_install_source_condition` is the one condition allowed to name a path.
- *
- * `{program}` is `updatecheck.PROGRAM` — the COMMAND, `bantamkit-mcp`, never a package name:
- * the PyPI distribution is `bantamkit` and the npm package is `bantamkit-mcp`, and the command
- * is the one word that is true on both sides.
- *
- * "then reconnect the host" is measured reason 1 in `selfupdate.py:13-20`: a running server
- * keeps serving the code it loaded at startup, so an updated install does nothing for THIS
- * session.
- *
- * THE COMMAND IS THE KEPT INSTALL'S OWN `cli.js`, RUN WITH NODE — not the bare `{program}`
- * (2026-09-26). `--install` puts `bantamkit-mcp` in `<prefix>/node_modules/.bin`, which is on
- * nobody's PATH, so the bare word this line used to print answered `command not found` on the
- * machine it was measured on. `node "<cli>"` is what a host is already told to run
- * (`npminstall.keptCli`), needs no PATH and no `.cmd` shim on Windows, and the double quotes
- * hold a home directory with a space in it in zsh, bash, cmd and PowerShell alike.
- *
- * AMENDED 2026-10-15 (job66/#171): "needs no PATH" was true of `{cli}` and false of `node`.
- * Run through `/bin/sh` with `PATH=/usr/bin:/bin` — a GUI-launched host's PATH — the bare
- * `node` answered `exit 127, node: command not found`. `{node}` is `process.execPath`, the
- * absolute interpreter running THIS hook (the one the hook registration launched), quoted
- * like `{cli}`. A quoted first word is a string in PowerShell, which runs it with `& `
- * in front; zsh, bash, sh and cmd run it as printed.
- */
-const UPDATE_LINE =
-  '[bantamkit] {program} {installed} at {path} is running; the package index has {latest} — run `"{node}" "{cli}" --update`, then reconnect the host.';
-
-/** `{name}` substitution. A missing key is left alone rather than rendered `undefined`. */
-function fillLine(template: string, values: Readonly<Record<string, string>>): string {
-  return template.replace(/\{([a-z]+)\}/g, (whole, name: string) => values[name] ?? whole);
-}
-
-/**
- * The kept install's `{path, version}`, or `null`.
- *
- * `<homedir>/.bantamkit/mcp/node_modules/bantamkit-mcp/package.json` — the install `--install`
- * makes and a host launches. It is the only install this hook can see; the endpoint the host
- * actually talks to may be another one entirely, which is exactly why the line names this path
- * instead of claiming to speak for all of them. No manifest means no line: a machine with no
- * kept install has nothing here to be stale.
- *
- * `keptPrefix`/`keptManifest` are IMPORTED rather than respelled, and that is the point:
- * `npminstall` owns the kept install's paths and `updatecheck` owns the record path, the
- * record key and the five-state decision. Writing any of those a second time here would be a
- * second thing to keep in step with two runtimes. There is no comparator in this file.
- */
-function keptInstall(home: string): { path: string; cli: string; version: string } | null {
-  const prefix = keptPrefix(home);
-  const manifest = keptManifest(prefix);
-  try {
-    const parsed = JSON.parse(fs.readFileSync(manifest, 'utf8')) as { version?: unknown };
-    const version = parsed && typeof parsed.version === 'string' ? parsed.version.trim() : '';
-    return version === '' ? null : { path: manifest, cli: keptCli(prefix), version };
-  } catch {
-    return null;
-  }
-}
-
-interface UpdateSignal {
-  line: string | null;
-  state: UpdateState | null;
-  probe: string;
-}
-
-/**
- * The line to inject (or `null`), and what was done about the record. Never throws.
- *
- * ORDER IS DELIBERATE: the record is read ONCE, the line is decided from it, and the probe
- * decision is made from the SAME load. A second read would be a second answer.
- */
-function updateSignal(run: HookRun): UpdateSignal {
-  const file = recordPath(run.home);
-  const { source, record } = loadRecord(file);
-
-  let line: string | null = null;
-  let state: UpdateState | null = null;
-  const kept = keptInstall(run.home);
-  if (kept) {
-    // `updatecheck.KEY` is `npm` in this runtime, which is the registry the kept install came
-    // from — so the key the reader picks is right by construction, not by a choice made here.
-    const status = decideUpdate(kept.version, source, record, UPDATE_KEY);
-    state = status.state;
-    if (state === STATE_AVAILABLE) {
-      const entry = record ? (record[UPDATE_KEY] as { latest?: unknown } | undefined) : undefined;
-      const latest = entry ? String(entry.latest) : '';
-      line = capBytes(
-        fillLine(UPDATE_LINE, {
-          program: UPDATE_PROGRAM,
-          installed: kept.version,
-          path: kept.path,
-          cli: kept.cli,
-          node: process.execPath,
-          latest,
-        }),
-        UPDATE_LINE_MAX,
-      );
-    }
-  }
-
-  return { line, state, probe: maybeProbe(run, record) };
-}
-
-/**
- * Fork the probe and forget it, at most once per 24 h. Returns the word the log records.
- *
- * `detached: true` + `stdio: 'ignore'` + `.unref()` is the whole mechanism, and each third of
- * it is load-bearing: `detached` puts the child in its own process group so the host reaping
- * this hook does not reap it, `stdio: 'ignore'` means nothing it might ever print can reach the
- * host's screen or hold a pipe open, and `unref()` releases the event loop so THIS process can
- * exit while the child keeps running. Take any one away and SessionStart waits on a registry.
- *
- * A record that cannot say when it was written is treated as due, not as fresh — the same
- * direction `updatecheck` takes it (an unparseable `checked_at` is not a record), and the safe
- * one: the cost of an extra probe is a detached GET nobody waits for.
- */
-function maybeProbe(run: HookRun, record: Record<string, unknown> | null): string {
-  const stamp = record && typeof record['checked_at'] === 'string' ? record['checked_at'] : null;
-  const checkedAt = stamp === null ? NaN : Date.parse(stamp);
-  if (Number.isFinite(checkedAt) && Date.now() - checkedAt < UPDATE_TTL_MS) return 'fresh';
-  if (!fs.existsSync(UPDATE_PROBE)) return 'missing';
-  try {
-    const child = spawn(process.execPath, [UPDATE_PROBE], { detached: true, stdio: 'ignore' });
-    child.unref();
-    return 'spawned';
-  } catch (e) {
-    // A spawn this hook cannot make is a log line, never a session that fails to start.
-    log(run, { event: 'SessionStart', warn: `update-probe: ${message(e)}` });
-    return 'failed';
-  }
-}
+// Moved to `hookio.ts` for #316 G7 (J95-7) with everything else that reaches the process rather
+// than the files (`HERE`, `DIST`, `UPDATE_PROBE`, the detached probe, `Date.parse`): that module
+// is not compiled, and its Python half answers `{line: null, state: null, probe: 'node-only'}`.
 
 // ---------------------------------------------------------------- SessionStart
 function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string) => string | null): void {
@@ -819,7 +612,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   // absent, which is the other four states and most sessions.
   let update: UpdateSignal = { line: null, state: null, probe: 'error' };
   try {
-    update = updateSignal(run);
+    update = updateSignal(run.home, (text) => log(run, { event: 'SessionStart', warn: text }));
   } catch (e) {
     log(run, { event: 'SessionStart', warn: `update-signal: ${message(e)}` });
   }
@@ -1905,7 +1698,7 @@ function applyRegistrationStorePin(run: HookRun, cwd: string): void {
   const { entry, scope } = winningRegistration(run, cwd);
   const pinned = entry ? storeFromArgs(entry['args']) : null;
   if (pinned !== null) {
-    process.env['BANTAMKIT_MEMORY_DIR'] = path.resolve(cwd, pinned);
+    setEnv('BANTAMKIT_MEMORY_DIR', path.resolve(cwd, pinned));
     run.storeScope = scope;
     return;
   }
@@ -1914,7 +1707,7 @@ function applyRegistrationStorePin(run: HookRun, cwd: string): void {
   if (!Object.prototype.hasOwnProperty.call(env, 'BANTAMKIT_MEMORY_DIR')) return;
   const value = (env as Record<string, unknown>)['BANTAMKIT_MEMORY_DIR'];
   if (typeof value !== 'string') return;
-  process.env['BANTAMKIT_MEMORY_DIR'] = value;
+  setEnv('BANTAMKIT_MEMORY_DIR', value);
   run.storeScope = value.trim() === '' ? null : scope;
 }
 
@@ -1955,21 +1748,9 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
   // 0.2 * budget is always under the `budget // 2` cap, so neither edge is reachable here.
   const target = Math.floor(COMPACT_TO * budget);
   const reserve = budget - target;
-  const r = spawnSync(
-    process.execPath,
-    [
-      path.join(DIST, 'cli.js'),
-      'compact',
-      '--store',
-      m.store.root,
-      '--budget',
-      String(budget),
-      '--reserve',
-      String(reserve),
-    ],
-    { encoding: 'utf8', timeout: 8000 },
-  );
-  const out = `${r.stdout || ''}${r.stderr || ''}`.trim();
+  // The child is each runtime's own memory CLI (`hookio.compactChild`, an adapter row).
+  const r = compactChild(m.store.root, budget, reserve);
+  const out = r.out;
   log(run, {
     event: 'PostToolUse',
     action: 'auto-compact',
@@ -2479,20 +2260,10 @@ function maybeDream(run: HookRun, input: HookInput): void {
     log(run, { event: 'Stop', action: 'dream-skip', reason: 'unchanged', fingerprint: fingerprint.slice(0, 12) });
     return;
   }
-  const script = `(async () => {
-    const { Memory } = await import(${JSON.stringify(path.join(DIST, 'component.js'))});
-    // DRY RUN, by the ruling of 2026-09-12 (J50-2A). Passing \`false\` here is what archived
-    // the user's profile facts; \`true\` is the J45 default and the only value this arm may pass.
-    const o = Memory.layered(process.argv[1]).dreamOutcome(true);
-    process.stdout.write(JSON.stringify({ status: o.status, dryRun: o.dryRun, merged: o.merged, consumed: o.consumed,
-      absolutised: o.absolutised, superseded: o.superseded, changes: o.result ? o.result.changes : 0,
-      indexBefore: o.indexBefore, indexAfter: o.indexAfter, budget: o.budget }));
-  })().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });`;
   const t = Date.now();
-  const r = spawnSync(process.execPath, ['-e', script, cwd], {
-    encoding: 'utf8',
-    timeout: dreamTimeoutMs(),
-  });
+  // The child is each runtime's own `Memory.layered(cwd).dreamOutcome(true)` (`hookio.dreamChild`,
+  // an adapter row): `node -e` here, `python -c` on the reference.
+  const r = dreamChild(cwd, dreamTimeoutMs());
   const ms = Date.now() - t;
   let outcome: DreamChildOutcome | null = null;
   try {
@@ -2508,15 +2279,14 @@ function maybeDream(run: HookRun, input: HookInput): void {
     // `TerminateProcess` and there is no SIGTERM to report. `signal` is kept because it is
     // informative where it exists, but the field that MEANS "the bound stopped this" is the
     // portable one, and it is the one anything asserting on this arm should read.
-    const err = r.error as (Error & { code?: string }) | undefined;
     log(run, {
       event: 'Stop',
       action: 'dream-failed',
       ms,
       exit: r.status,
-      signal: r.signal ?? null,
-      timedOut: err !== undefined && err.code === 'ETIMEDOUT',
-      error: `${r.stderr || ''}`.trim().slice(0, 400) || String(err?.message || ''),
+      signal: r.signal,
+      timedOut: r.timedOut,
+      error: r.error,
     });
     return;
   }
@@ -2788,32 +2558,18 @@ function stop(run: HookRun, input: HookInput): void {
 
 // ---------------------------------------------------------------------- dispatch
 
-/**
- * Read the whole of stdin. One JSON object is the entire input contract.
- *
- * COLLECTED WHOLE AND DECODED ONCE (owner ruling 2026-12-04, Q2, D3). Until #316 G7 (J95-7) this
- * was `raw += chunk`, which decoded every pipe chunk (64 KiB on macOS) on its own, so a UTF-8
- * character the pipe cut in two became two or three U+FFFD: a >64 KiB non-ASCII prompt reached
- * the arms altered, and a parse-error record's `bytes`/`sha256` were of the altered text. The
- * reference decodes all the bytes at once; so does this, now.
- */
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString('utf8');
-}
+// ------------------------------------------------------------------- the dispatch (sync core)
+// #316 G7 (J95-7): the dispatch is SYNCHRONOUS and generated into the Python
+// (`bantamkit/_generated/hookadapter.py`); the async halves (reading stdin, loading the skills
+// line's module) are each runtime's own shell: `runHook` below, and the hand-written `run_hook`
+// in `bantamkit/hookadapter.py`.
 
 /**
- * `bantamkit-mcp --hook`: ONE JSON object in, AT MOST ONE JSON object out, and the caller
- * exits 0 whatever happens.
- *
- * NOTHING HERE THROWS PAST THE CALLER. `cli.ts` wraps this in the same `catch → log → 0` the
- * standalone script's last line was, because a hook that exits non-zero or writes a stack to
- * stderr is rendered by the host as an error on the user's screen.
+ * The payload of one hook process, or `null` when there is nothing to dispatch. A text that is not
+ * JSON is logged as its size and digest (`parse-error`) and answers `null`; any JSON that is not an
+ * object dispatches as `{}` (ignored, no event). A non-string `cwd` is dropped here (Q5, D6).
  */
-export async function runHook(): Promise<void> {
-  const run = newRun();
-  const raw = await readStdin();
+export function hookInput(run: HookRun, raw: string): HookInput | null {
   let input: HookInput = {};
   try {
     const parsed: unknown = JSON.parse(raw || '{}');
@@ -2828,12 +2584,17 @@ export async function runHook(): Promise<void> {
       bytes: Buffer.byteLength(raw),
       sha256: createHash('sha256').update(raw, 'utf8').digest('hex'),
     });
-    return;
+    return null;
   }
   // A NON-STRING `cwd` IS ABSENT (owner ruling 2026-12-04, Q5, D6): every arm then reads the
   // process cwd, and the usage event's `project` is ''. Was `String(input.cwd || ...)` here and
   // `str(...)` there: `['/x']` was `/x` on this side and `"['/x']"` on the reference.
   if (input.cwd !== undefined && typeof input.cwd !== 'string') delete input.cwd;
+  return input;
+}
+
+/** Dispatch one parsed payload to its arm. `proposeLine` is SessionStart's skills line. */
+export function dispatchHook(run: HookRun, input: HookInput, proposeLine: (home: string) => string | null): void {
   const ev = input.hook_event_name;
   // Before ANY arm binds a store: the winning registration's `BANTAMKIT_MEMORY_DIR`, applied
   // to this process so `pinnedStore()` sees what the server sees (J50-1). Two small file
@@ -2841,9 +2602,9 @@ export async function runHook(): Promise<void> {
   applyRegistrationStorePin(run, input.cwd || process.cwd());
   switch (ev) {
     case 'SessionStart':
-      // #206 Task 11: the skills line's module is loaded here, on SessionStart only, so no other
-      // hook event pays for the modules the `skill_propose` command needs.
-      return sessionStart(run, input, await proposeLineFn());
+      // #206 Task 11: the skills line's module is loaded by the shell, on SessionStart only, so
+      // no other hook event pays for the modules the `skill_propose` command needs.
+      return sessionStart(run, input, proposeLine);
     case 'UserPromptSubmit':
       return userPromptSubmit(run, input);
     case 'PreToolUse':
@@ -2865,6 +2626,48 @@ export async function runHook(): Promise<void> {
     default:
       log(run, { event: ev, action: 'ignored' });
   }
+}
+
+/** The sync core whole: `hookInput` then `dispatchHook`, for a shell that loads `proposeLine` itself. */
+export function runHookText(raw: string, proposeLine: (home: string) => string | null): void {
+  const run = newRun();
+  const input = hookInput(run, raw);
+  if (input !== null) dispatchHook(run, input, proposeLine);
+}
+
+// ------------------------------------------------------------------ the async shell (Node)
+
+/**
+ * Read the whole of stdin. One JSON object is the entire input contract.
+ *
+ * COLLECTED WHOLE AND DECODED ONCE (owner ruling 2026-12-04, Q2, D3). Until #316 G7 (J95-7) this
+ * was `raw += chunk`, which decoded every pipe chunk (64 KiB on macOS) on its own, so a UTF-8
+ * character the pipe cut in two became two or three U+FFFD: a >64 KiB non-ASCII prompt reached
+ * the arms altered, and a parse-error record's `bytes`/`sha256` were of the altered text. The
+ * reference decodes all the bytes at once; so does this, now.
+ */
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * `bantamkit-mcp --hook`: ONE JSON object in, AT MOST ONE JSON object out, and the caller
+ * exits 0 whatever happens. The async shell over the sync core: stdin, decoded once, and the
+ * skills line's module, imported on SessionStart only.
+ *
+ * NOTHING HERE THROWS PAST THE CALLER. `cli.ts` wraps this in the same `catch → log → 0` the
+ * standalone script's last line was, because a hook that exits non-zero or writes a stack to
+ * stderr is rendered by the host as an error on the user's screen.
+ */
+export async function runHook(): Promise<void> {
+  const run = newRun();
+  const raw = await readStdin();
+  const input = hookInput(run, raw);
+  if (input === null) return;
+  const proposeLine = input.hook_event_name === 'SessionStart' ? await proposeLineFn() : () => null;
+  dispatchHook(run, input, proposeLine);
 }
 
 /** `skillpropose.sessionLine`, or a silent stand-in when the module cannot be loaded. */
