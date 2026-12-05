@@ -67,6 +67,11 @@ module = "hookadapter.ts"
 name = "parse_frontmatter"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: the mirror reads frontmatter with PyYAML, the hand-written answer (#228)."
 
+[[rebound]]
+module = "repomap.ts"
+name = "path_join"
+why = "J96-3: bantamkit/repomap.py rebinds `_generated.path_join` to `Path(a) / b`: the walk and the scan join as the hand-written Python did (a `..` is left to the file system, an absolute `files` entry replaces the root), where Node's `path.join` normalises; UNRULED, `--suite repomap`."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a

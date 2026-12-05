@@ -40,6 +40,8 @@ import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { j96RepomapCases } from '../lib/repomap_j96.mjs';
+
 export const name = 'repomap';
 export const summary = 'the ranked definition map: the walk, the scan, the graph, the score bits, the listing and the tool reply';
 
@@ -730,6 +732,12 @@ export async function run(ctx) {
       },
     ),
   );
+
+  // --- J96-3 (#316 G8): the calls where the walk's join and the options' None differ between
+  // the runtimes, kept as Python answered them by the generated module's shim (lib/repomap_j96.mjs).
+  const j96 = j96RepomapCases(ctx, rm);
+  cases.push(...j96.cases);
+  notes.push(j96.note);
 
   // Give the unreadable TREE6 entries their mode back, so the runner can remove its scratch.
   if (process.platform !== 'win32') {

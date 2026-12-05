@@ -325,7 +325,10 @@ export function languageOf(path: string): string | null {
  * machine. Both runtimes get that wrong identically, which is the requirement.
  */
 export function stripNoncode(text: string, language: string): string[] {
-  const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  // `String(...)` changes nothing on Node (a string is itself); it proves a `str` to ts2py, whose
+  // `.replace` here is the general dispatch (a compiled class declares `replace`), so the split
+  // and every line after it lower to `str` operations (#316 G8, J96-3).
+  const lines = String(text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')).split('\n');
   const out: string[] = [];
   let delim = '';
   for (const raw of lines) {
@@ -392,6 +395,17 @@ function isNameStart(ch: string): boolean {
   return ch === '_' || ch === '$' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 }
 
+/**
+ * Every maximal run `isNameStart` then `isNameChar*`, left to right: `referenceNames`' scan.
+ * A search for this pattern fails at a character that cannot start a name and moves on one
+ * unit, and at one that can it takes the longest run, which is the written-out loop it
+ * replaced (`nameAt` from each start, then on past the name), over the same ASCII class.
+ * Spelled as a regex for the generated Python (#316 G8, J96-3): the loop compiled to a helper
+ * call per character and made `repo_map` six times slower than the hand-written Python;
+ * `String.match` with a `g` regex runs in `re`. `nameAt` below stays a loop.
+ */
+const NAME_RUN = /[A-Za-z_$][A-Za-z0-9_$]*/g;
+
 function isNameChar(ch: string): boolean {
   return isNameStart(ch) || (ch >= '0' && ch <= '9');
 }
@@ -401,7 +415,9 @@ function isNameChar(ch: string): boolean {
  *
  * Hand-rolled rather than a regex on purpose. `re` and `RegExp` agree on this character
  * class, but a scan written out cannot pick up a dialect difference later, and the same
- * twenty lines are the same twenty lines on both sides. ASCII only, exactly as `tokens()`
+ * twenty lines are the same twenty lines on both sides. (`referenceNames` no longer calls it
+ * since #316 G8: it reads the same class with `NAME_RUN`, because compiled to Python this
+ * loop was six times slower than the hand-written module; see `NAME_RUN`.) ASCII only, exactly as `tokens()`
  * is: a Python identifier may hold non-ASCII and this scanner will not see it. That is a
  * declared limit and not a defect for one runtime to fix.
  *
@@ -411,15 +427,15 @@ function isNameChar(ch: string): boolean {
  * sorts are a different question and go through `cmpCodepoint` — trap (10).
  */
 function nameAt(line: string, at: number): string {
-  if (at >= line.length || !isNameStart(line.charAt(at))) return '';
+  if (at >= line.length || !isNameStart(line[at]!)) return '';
   let end = at + 1;
-  while (end < line.length && isNameChar(line.charAt(end))) end += 1;
+  while (end < line.length && isNameChar(line[end]!)) end += 1;
   return line.slice(at, end);
 }
 
 function skipBlank(line: string, at: number): number {
   let i = at;
-  while (i < line.length && (line.charAt(i) === ' ' || line.charAt(i) === '\t')) i += 1;
+  while (i < line.length && (line[i]! === ' ' || line[i]! === '\t')) i += 1;
   return i;
 }
 
@@ -450,13 +466,28 @@ function wordThenBlank(line: string, at: number, word: string): number {
  * would invent definitions. Python's `def` keyword makes the same question free.
  */
 export function scanDefinitions(text: string, language: string, path = ''): Definition[] {
+  return definitionsIn(stripNoncode(text, language), language, path);
+}
+
+/**
+ * A line that can hold a definition starts like this; one that does not is skipped before the
+ * written-out scan below, which would find nothing on it (#316 G8, J96-3: a faster spelling for
+ * the generated Python, the same definitions). `python`: the scan's `def` / `class` after
+ * blanks and an optional `async`, or a name at column 0 (the constant form). `ecma`: the scan
+ * reads a prefix or a keyword at column 0 first, each followed by a blank.
+ */
+const PYTHON_HEAD = /^(?:[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]|[A-Za-z_$])/;
+const ECMA_HEAD = /^(?:export|default|async|function|class|interface|type|const|let|var|enum)[ \t]/;
+
+/** `scanDefinitions` over lines `stripNoncode` already answered. */
+function definitionsIn(lines: readonly string[], language: string, path: string): Definition[] {
   const definitions: Definition[] = [];
   const seen = new Set<string>();
-  const lines = stripNoncode(text, language);
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
-    const number = index + 1;
+  let number = 0;
+  for (const line of lines) {
+    number += 1;
     if (language === 'python') {
+      if (!PYTHON_HEAD.test(line)) continue;
       let at = skipBlank(line, 0);
       const head = at;
       let after = wordThenBlank(line, at, 'async');
@@ -476,21 +507,20 @@ export function scanDefinitions(text: string, language: string, path = ''): Defi
       const name = nameAt(line, 0);
       if (!name) continue;
       at = skipBlank(line, name.length);
-      if (at < line.length && line.charAt(at) === ':') {
+      if (at < line.length && line[at]! === ':') {
         // `NAME: T = ...` — the annotation may hold anything but `=`.
         at += 1;
-        while (at < line.length && line.charAt(at) !== '=') at += 1;
+        while (at < line.length && line[at]! !== '=') at += 1;
       }
-      if (at >= line.length || line.charAt(at) !== '=') continue;
-      if (at + 1 < line.length && line.charAt(at + 1) === '=') continue;
+      if (at >= line.length || line[at]! !== '=') continue;
+      if (at + 1 < line.length && line[at + 1]! === '=') continue;
       const key = `${number}:${name}`;
       if (!seen.has(key)) {
         seen.add(key);
         definitions.push({ path, line: number, kind: 'const', name });
       }
     } else {
-      const first = line.slice(0, 1);
-      if (first === ' ' || first === '\t') continue;
+      if (!ECMA_HEAD.test(line)) continue;
       let at = 0;
       for (const prefix of ['export', 'default', 'async']) {
         const after = wordThenBlank(line, at, prefix);
@@ -521,17 +551,14 @@ export function scanDefinitions(text: string, language: string, path = ''): Defi
  * tuned against and it keeps every weight an exact integer.
  */
 export function referenceNames(text: string, language: string): Set<string> {
+  return namesIn(stripNoncode(text, language));
+}
+
+/** `referenceNames` over lines `stripNoncode` already answered. */
+function namesIn(lines: readonly string[]): Set<string> {
   const names = new Set<string>();
-  for (const line of stripNoncode(text, language)) {
-    let at = 0;
-    const width = line.length;
-    while (at < width) {
-      if (!isNameStart(line.charAt(at))) {
-        at += 1;
-        continue;
-      }
-      const name = nameAt(line, at);
-      at += name.length;
+  for (const line of lines) {
+    for (const name of line.match(NAME_RUN) ?? []) {
       if (name.length >= MIN_REFERENCE_LENGTH) names.add(name);
     }
   }
@@ -658,10 +685,12 @@ function scanTree(root: string, candidates: readonly string[]): Scanned {
       unreadableBytes += size;
       continue;
     }
-    const found = scanDefinitions(text, language, rel);
+    // One `stripNoncode` serves both scans (they each stripped the same text).
+    const lines = stripNoncode(text, language);
+    const found = definitionsIn(lines, language, rel);
     out.paths.push(rel);
     out.definitions.set(rel, found);
-    out.references.set(rel, referenceNames(text, language));
+    out.references.set(rel, namesIn(lines));
     if (found.length === 0) empty += 1;
   }
   if (unknown) out.omissions.push(omission(OMIT_UNKNOWN_LANGUAGE, unknown, unknownBytes));
@@ -825,6 +854,17 @@ export function selectDefinitions(
 }
 
 /**
+ * `count` zeros, written as a loop rather than `new Array(count).fill(0)`: ts2py lowers a
+ * growing list and refuses `new Array(n)` (a sparse array has no Python value), and the value
+ * is the same array (#316 G8, J96-3).
+ */
+function zeros(count: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < count; i += 1) out.push(0);
+  return out;
+}
+
+/**
  * Personalised PageRank, bit-identical to `repomap.py` by construction.
  *
  * The port contract, in the order the loop performs it:
@@ -860,7 +900,7 @@ export function pagerank(
   if (count === 0) return [];
   const index = new Map<string, number>();
   for (let i = 0; i < count; i += 1) index.set(nodes[i]!, i);
-  const out = new Array<number>(count).fill(0);
+  const out = zeros(count);
   const adjacency: [number, number][][] = [];
   for (let i = 0; i < count; i += 1) adjacency.push([]);
   for (const path of nodes) {
@@ -877,7 +917,7 @@ export function pagerank(
   }
   const focus: string[] = [];
   for (const p of personal) if (index.has(p)) focus.push(p);
-  const vector = new Array<number>(count).fill(0);
+  const vector = zeros(count);
   if (focus.length) {
     const share = 1.0 / focus.length;
     for (const path of focus) vector[index.get(path)!] = share;
@@ -887,7 +927,7 @@ export function pagerank(
   }
   let score = [...vector];
   for (let round = 0; round < iterations; round += 1) {
-    const nxt = new Array<number>(count).fill(0);
+    const nxt = zeros(count);
     let dangling = 0.0;
     for (let i = 0; i < count; i += 1) {
       if (out[i] === 0) {
@@ -995,6 +1035,14 @@ function render(ranked: readonly RankedFile[], budget: number): Rendered {
  * a subject this module does not know cannot occur here, but a RENDERER that meets one must
  * still print its count.
  */
+/**
+ * `o.count`. Read through a parameter whose declared type names the field as data: ts2py reads
+ * `x.count` as `NativeStore.count()` unless the receiver is declared (#316 G8, J96-3).
+ */
+function countOf(o: Omission): number {
+  return o.count;
+}
+
 function footer(omissions: readonly Omission[]): string {
   const bySubject = new Map<string, Omission>();
   for (const o of omissions) bySubject.set(o.subject, o);
@@ -1002,12 +1050,12 @@ function footer(omissions: readonly Omission[]): string {
   const fields: string[] = [];
   for (const subject of OMISSION_ORDER) {
     const held = bySubject.get(subject);
-    if (held !== undefined && held.count) fields.push(`${subject}=${held.count}`);
+    if (held !== undefined && countOf(held)) fields.push(`${subject}=${countOf(held)}`);
   }
   const extra = omissions
-    .filter((o) => !known.has(o.subject) && o.count)
+    .filter((o) => !known.has(o.subject) && countOf(o))
     .sort((a, b) => cmpCodepoint(a.subject, b.subject));
-  for (const o of extra) fields.push(`${o.subject}=${o.count}`);
+  for (const o of extra) fields.push(`${o.subject}=${countOf(o)}`);
   return fields.length ? '# omitted: ' + fields.join(' ') : '';
 }
 
@@ -1071,7 +1119,7 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
     a.rankUnits !== b.rankUnits ? b.rankUnits - a.rankUnits : cmpCodepoint(a.path, b.path),
   );
 
-  const out = render(ranked, budget);
+  const out: Rendered = render(ranked, budget);
 
   const omissions = [...scanned.omissions];
   if (unreachable) omissions.push(omission(OMIT_UNREACHABLE, unreachable));

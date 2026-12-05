@@ -202,6 +202,8 @@ const G1_SOURCES = [
   // #316 G8 (J96-2): the HTML5 entity table and the codec registry's tables (`docread.ts` imports both).
   'runtime-ts/src/htmlentities.ts',
   'runtime-ts/src/charsets.ts',
+  // #316 G8 (J96-3): the repo map (`bantamkit/repomap.py` is its shim).
+  'runtime-ts/src/repomap.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =
