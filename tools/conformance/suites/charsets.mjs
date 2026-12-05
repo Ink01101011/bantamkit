@@ -41,6 +41,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { j96CharsetCases } from '../lib/charsets_j96.mjs';
+
 export const name = 'charsets';
 export const summary =
   'src/charsets.ts against the live CPython codec registry: the generator\'s output, every single-byte table, and the ten CJK codecs ICU decodes instead';
@@ -544,6 +546,11 @@ export async function run(ctx) {
     expected: ISO.textPort,
     actual: digest(isoTextPort),
   });
+
+  // J96-1: every module the port lists, through the reader's charset decode on both sides.
+  const sweep = j96CharsetCases(ctx, docread, [...charsets.CODEC_MODULES].sort());
+  cases.push(...sweep.cases);
+  notes.push(sweep.note);
 
   notes.push(
     `cjk: ${CJK.length} codecs x 300 seeded byte strings and ${ISO.census} iso2022_jp characters + ${ISO.textInputs} strings, ` +
