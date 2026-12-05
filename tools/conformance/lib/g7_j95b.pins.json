@@ -183,10 +183,7 @@
   }
  },
  "touch-graph linkedNames/now not a ledger stamp (J95-5)": {
-  "py": {
-   "threw": "ValueError"
-  },
-  "nd": {
+  "pin": {
    "ok": [
     "f1",
     "f2",
@@ -196,26 +193,17 @@
   }
  },
  "touch-graph linkedNames/strong and weak as arrays (J95-5)": {
-  "py": {
-   "threw": "AttributeError"
-  },
-  "nd": {
+  "pin": {
    "ok": []
   }
  },
  "touch-graph linkedNames/a strong entry that is a number (J95-5)": {
-  "py": {
-   "threw": "TypeError"
-  },
-  "nd": {
+  "pin": {
    "ok": []
   }
  },
  "touch-graph linkedNames/a weak entry that is a list (J95-5)": {
-  "py": {
-   "threw": "AttributeError"
-  },
-  "nd": {
+  "pin": {
    "ok": []
   }
  },
@@ -530,20 +518,14 @@
   }
  },
  "touch-turn changed/true against 1 (J95-4)": {
-  "py": {
-   "ok": []
-  },
-  "nd": {
+  "pin": {
    "ok": [
     "a"
    ]
   }
  },
  "touch-turn changed/a null entry against none (J95-4)": {
-  "py": {
-   "ok": []
-  },
-  "nd": {
+  "pin": {
    "ok": [
     "a"
    ]
@@ -555,10 +537,7 @@
   }
  },
  "touch-turn saveTurn/integer-like keys (J95-4)": {
-  "py": {
-   "ok": "{\"seq\":7,\"status\":{\"10\":[\"M \",\"1\",2],\"2\":[\"??\",\"2\",1],\"a\":[\" M\",\"3\",3]}}"
-  },
-  "nd": {
+  "pin": {
    "ok": "{\"seq\":7,\"status\":{\"2\":[\"??\",\"2\",1],\"10\":[\"M \",\"1\",2],\"a\":[\" M\",\"3\",3]}}"
   }
  },
@@ -568,18 +547,12 @@
   }
  },
  "touch-turn loadTurn/NaN in an entry (J95-4)": {
-  "py": {
-   "ok": "[1,[[\"a\",NaN]]]"
-  },
-  "nd": {
+  "pin": {
    "ok": "null"
   }
  },
  "touch-turn loadTurn/integer-like keys (J95-4)": {
-  "py": {
-   "ok": "[1,[[\"10\",1],[\"2\",2],[\"a\",3]]]"
-  },
-  "nd": {
+  "pin": {
    "ok": "[1,[[\"2\",2],[\"10\",1],[\"a\",3]]]"
   }
  },

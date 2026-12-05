@@ -23,8 +23,8 @@ The hook-dispatch holds J95-7B kept (H1-H4: stdlib-json-first parse, the post-di
 `in MIRROR_TOOLS` check, the `mirrorRefusal` adapter row, the `hook_write_stdout` rebind) and the
 touch summary's lone-surrogate wrappers are gone: the owner ruled them "as Node" on 2026-12-05
 (`.shiftwork/briefs-job95/RULINGS.md`) and J95-F deleted them, so the generated dispatch answers.
-The names other generated modules answer and a Python shim holds (`touch.bashturn` F2-F4,
-`hooknative` S1-S4 and `_real_dir`) are rebound on the generated module to those shims' answers,
+The names other generated modules answer and a Python shim holds (`hooknative` S1-S4 and
+`_real_dir`) are rebound on the generated module to those shims' answers,
 so the dispatch reads what the hand-written arms read.
 
 `hooks` and `storage-tiers` compare the two runtimes.
@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ._generated import hookadapter as _generated
-from ._generated._ts2py_runtime import _JS_UNDEFINED, _JsMap
+from ._generated._ts2py_runtime import _JS_UNDEFINED
 from .hooknative import (  # noqa: F401 - every moved name stays importable from here
     NATIVE_EXPORT_MAX,
     NATIVE_INDEX,
@@ -223,32 +223,6 @@ def _js_str(value: Any) -> str:
 # ------------------------------------------------- the generated dispatch reads these answers
 
 
-def _snap_dict(snap: Any) -> dict[str, Any]:
-    return snap if isinstance(snap, dict) else {k: v for k, v in snap}
-
-
-def _changed(before: Any, after: Any) -> list[str]:
-    from .touch import bashturn as _bashturn
-
-    return _bashturn.changed(_snap_dict(before), _snap_dict(after))
-
-
-def _save_turn(state_dir: Any, session: Any, snap: Any, seq: Any) -> Any:
-    from .touch import bashturn as _bashturn
-
-    _bashturn.save_turn(state_dir, session, _snap_dict(snap), seq)
-    return _JS_UNDEFINED
-
-
-def _load_turn(state_dir: Any, session: Any) -> Any:
-    from .touch import bashturn as _bashturn
-
-    turn = _bashturn.load_turn(state_dir, session)
-    if turn is None:
-        return None
-    return [turn[0], _JsMap([[k, v] for k, v in turn[1].items()])]
-
-
 @dataclass
 class _Home:
     home: str
@@ -328,9 +302,6 @@ def _via_enabled() -> bool:
     return bool(globals()["via_enabled"]())
 
 
-_generated.changed = _changed
-_generated.save_turn = _save_turn
-_generated.load_turn = _load_turn
 _generated.resolve_native_memory = _resolve_native
 _generated.real_dir = _real_dir
 _generated.native_memory_dir = native_memory_dir

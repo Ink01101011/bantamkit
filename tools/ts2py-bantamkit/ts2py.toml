@@ -49,21 +49,6 @@ why = "J95-2: tests/test_statusline.py replaces the generated `probe` with one t
 
 [[rebound]]
 module = "hookadapter.ts"
-name = "changed"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.changed`: the `touch.bashturn` shim answer (F2-F4)."
-
-[[rebound]]
-module = "hookadapter.ts"
-name = "save_turn"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.save_turn`: the `touch.bashturn` shim answer (F2-F4)."
-
-[[rebound]]
-module = "hookadapter.ts"
-name = "load_turn"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.load_turn`: the `touch.bashturn` shim answer (F2-F4)."
-
-[[rebound]]
-module = "hookadapter.ts"
 name = "resolve_native_memory"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.resolve_native_memory`: the `hooknative` shim resolver (S1-S4)."
 

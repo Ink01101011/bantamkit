@@ -6,8 +6,7 @@ Generated since #316 G7 (J95-4): the body is `bantamkit._generated.bashturn`, co
 is the Python surface the hand-written hook arms (`hookadapter._turn_open` / `_turn_close`), the
 tests and `tools/conformance/ref/touch_ref.py` import: a snapshot is a `dict` of
 `path -> [xy, mtime_ns, size]` lists (the generated `Map` converted at the crossing),
-`load_turn` answers `(seq, dict)`. `changed`, `save_turn` and `load_turn` stay hand-written until
-the owner rules on the three findings below.
+`load_turn` answers `(seq, dict)`.
 
 `snapshot` reads `git status --porcelain=v1 -z -uall` into `path -> [xy, mtime_ns, size]`
 (`mtime_ns` a decimal string, past 2**53; `"-"` and `-1` when the path cannot be statted, a
@@ -21,15 +20,12 @@ is kept in `<hooks>/ledger-<session>.turn.json` (the ledger file-name rule), so 
 
 from __future__ import annotations
 
-import json
-import os
 import re
 from typing import Any
 
 from bantamkit._generated import bashturn as _generated
 from bantamkit._generated._ts2py_runtime import _JsMap
 
-from .. import stdlib312 as _stdlib312
 from .repo import Repo, _plain
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")  # the ledger file-name rule, `hookadapter._LEDGER_UNSAFE`
@@ -44,55 +40,33 @@ def snapshot(repo: Repo) -> dict[str, list[Any]] | None:
     return None if snap is None else _dict(snap)
 
 
-# J95-4 three-way sweep findings, each pinned UNRULED in `touch-turn` (`lib/g7_j95b.mjs`) and
-# kept as the hand-written module answered until the owner rules (the generated `changed`,
-# `save_turn` and `load_turn` answer as Node): F2 `changed` compares entries with Python's `!=`
-# (`true` equals `1`, a `null` entry equals an absent one, an object's key order is ignored), where
-# Node compares their `JSON.stringify` text; F3 `save_turn` writes the keys in code-point order
-# (`sort_keys`), where Node writes integer-like keys (`2`, `10`) first, as a JS object orders
-# them; F4 `load_turn` reads with CPython's parser (a `NaN` is a number) and keeps the file's key
-# order, where Node's `JSON.parse` refuses `NaN` (no turn) and puts integer-like keys first.
+# J95-4 three-way sweep findings F2-F4, ruled by the owner 2026-12-05 "as Node" (landed in J95-F):
+# `changed`, `save_turn` and `load_turn` are the generated module's. F2 `changed` compares entries
+# by their `JSON.stringify` text (`true` is not `1`, a `null` entry is not an absent one); F3
+# `save_turn` writes integer-like keys first in numeric order (`2`, `10`, `a`), as a JS object
+# orders them; F4 `load_turn` refuses `NaN` (`JSON.parse`: no turn) and orders integer-like keys
+# first. The hand-written answers (Python `!=`, `sort_keys`, CPython's parser) were held here until
+# J95-F.
+
+
+def _map(snap: dict[str, list[Any]]) -> _JsMap:
+    return _JsMap([[k, v] for k, v in snap.items()])
 
 
 def changed(before: dict[str, list[Any]], after: dict[str, list[Any]]) -> list[str]:
-    return sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
-
-
-def _turn_path(state_dir: str, session: str) -> str:
-    return os.path.join(state_dir, f"ledger-{_UNSAFE.sub('_', session or 'nosession')}.turn.json")
+    return list(_generated.changed(_map(before), _map(after)))
 
 
 def save_turn(state_dir: str, session: str, snap: dict[str, list[Any]], seq: int) -> None:
-    """`{"seq", "status"}`, keys sorted, temp then rename. Raises `OSError` when unwritable."""
-    p = _turn_path(state_dir, session)
-    os.makedirs(state_dir, exist_ok=True)
-    tmp = f"{p}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
-    body = json.dumps(
-        {"seq": seq, "status": snap}, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-    )
-    try:
-        with open(tmp, "wb") as f:
-            f.write(body.encode("utf-8"))
-        os.replace(tmp, p)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    """`{"seq", "status"}`, temp then rename. Raises `OSError` when unwritable."""
+    _generated.save_turn(state_dir, session, _map(snap), seq)
 
 
 def load_turn(state_dir: str, session: str) -> tuple[int, dict[str, list[Any]]] | None:
-    try:
-        with open(_turn_path(state_dir, session), "rb") as f:
-            d = _stdlib312.json_loads(f.read().decode("utf-8", errors="replace"))
-    except (OSError, ValueError):
+    got = _generated.load_turn(state_dir, session)
+    if got is None:
         return None
-    if not isinstance(d, dict):
-        return None
-    seq, status = d.get("seq"), d.get("status")
-    if isinstance(seq, float) and seq.is_integer():
-        seq = int(seq)  # `JSON.parse` cannot tell `7.0` from `7`
-    if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(status, dict):
-        return None
-    return seq, status
+    seq = got[0]
+    if isinstance(seq, float):
+        seq = int(seq)  # `JSON.parse` cannot tell `7.0` from `7`; only an integral one is answered
+    return seq, _dict(got[1])

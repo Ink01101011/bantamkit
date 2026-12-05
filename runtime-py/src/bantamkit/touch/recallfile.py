@@ -27,7 +27,6 @@ from __future__ import annotations
 from typing import Any
 
 from bantamkit._generated import recallfile as _generated
-from bantamkit.memory.usage import _parse as _parse_ts
 
 from .refs import FileSet
 from .repo import Repo, _plain
@@ -61,23 +60,13 @@ def history_line(repo: Repo, path: str, rows: list[dict[str, Any]], display: str
     return _generated.history_line(_plain(repo), path, list(rows), display)
 
 
-# J95-5 three-way sweep findings F5 and F6, each pinned UNRULED in `touch-graph`
-# (`lib/g7_j95b.mjs`) and kept here as the hand-written module answered until the owner rules (the
-# generated `linkedNames`, which `memory_recall file=` calls, answers as Node): F5 a `now` that is
-# not a ledger stamp raised ValueError (`usage._parse`), where Node weighs the weak edges NaN and
-# answers; F6 a `strong` or `weak` that is not a mapping (`null`, a list), a path's strong entry
-# that is not iterable or its weak entry a non-empty non-mapping raised (AttributeError,
-# TypeError), where Node answers no edges from it. The checks run in the hand-written order.
-
-
-def _hand_written_refusals(graph: dict[str, Any], path: str, now: str) -> None:
-    for _edge in graph.get("strong", {}).get(path, []) or []:
-        pass
-    _parse_ts(now)
-    (graph.get("weak", {}).get(path, {}) or {}).items()
+# J95-5 three-way sweep findings F5 and F6, ruled by the owner 2026-12-05 "as Node" (landed in
+# J95-F): `linked_names` is the generated module's. F5 a `now` that is not a ledger stamp weighs
+# the weak edges NaN and answers (the hand-written `usage._parse` raised ValueError); F6 a `strong`
+# or `weak` that is not a mapping, a strong entry that is not a list or a weak entry that is not a
+# mapping is no edges from it (the hand-written module raised AttributeError / TypeError).
 
 
 def linked_names(graph: dict[str, Any], path: str, now: str) -> list[str]:
     """Strong-edge facts in graph order, then weak-only ones by decayed weight desc, then name."""
-    _hand_written_refusals(graph, path, now)
     return _generated.linked_names(graph, path, now)

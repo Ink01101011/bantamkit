@@ -97,7 +97,7 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsTypeError,
 )
 from ._ts2py_adapters import PATH_SEP, access_sync, append_file_sync, assign_own, buffer_alloc, buffer_byte_length, close_sync, cmp_codepoint, create_hash, fstat_sync, hash_hex, homedir, hook_compact_child, hook_context_weight, hook_cut_out, hook_dream_child, hook_message, hook_native_realpath, hook_prompt_chars, hook_same_store, hook_set_env, hook_update_signal, hook_write_stdout, lstat_sync, mkdir_sync, open_sync, parse_frontmatter as _js_bound_parse_frontmatter, parse_json, path_basename, path_dirname, path_join, path_resolve, process_cwd, process_env, process_env_all, process_pid, py_lstrip, py_split, py_strip, PyJSONDecodeError, PyScalar, pysem_truthy, random_bytes as _js_bound_random_bytes, read_file_sync, read_sync, readdir_sync, rename_sync, stat_sync, TextDecoder, unlink_sync, write_file_sync
-from .bashturn import changed as _js_bound_changed, load_turn as _js_bound_load_turn, save_turn as _js_bound_save_turn, snapshot
+from .bashturn import changed, load_turn, save_turn, snapshot
 from .component import Memory
 from .context import TOUCH_WINDOW, context_weights, via_enabled as _js_bound_via_enabled, window
 from .graph import TouchGraph
@@ -116,9 +116,6 @@ from .summary import SUMMARY_COMMIT_GRACE_S, cap_bytes, compact_line, last_sessi
 from .usage import UsageLedger
 parse_frontmatter: _JsAny = _js_bound_parse_frontmatter
 random_bytes: _JsAny = _js_bound_random_bytes
-changed: _JsAny = _js_bound_changed
-load_turn: _JsAny = _js_bound_load_turn
-save_turn: _JsAny = _js_bound_save_turn
 via_enabled: _JsAny = _js_bound_via_enabled
 native_memory_dir: _JsAny = _js_bound_native_memory_dir
 real_dir: _JsAny = _js_bound_real_dir

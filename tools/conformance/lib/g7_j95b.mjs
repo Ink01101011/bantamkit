@@ -152,9 +152,9 @@ const SPECS = {
     { name: 'linkedNames/strong then weak by weight', fn: 'rf.linkedNames', args: [GRAPH, 'src/a.ts', '2026-12-01T00:00:00Z'] },
     { name: 'linkedNames/path not in the graph', fn: 'rf.linkedNames', args: [GRAPH, 'nope', '2026-12-01T00:00:00Z'] },
     // J95-5 (#316 G7: touch/recallfile.ts generated). The three-way sweep (hand-written Python,
-    // generated Python, Node) found the hand-written `linked_names` refusing what Node answers;
-    // the shim keeps the refusal, the generated module (which `memory_recall file=` calls) answers
-    // as Node. F5: a `now` that is not a ledger stamp. F6: `strong`/`weak` not a mapping, a strong
+    // generated Python, Node) found the hand-written `linked_names` refusing what Node answers.
+    // RULED by the owner 2026-12-05 as Node (landed in J95-F: the shim's refusal goes, both answer
+    // as the generated module). F5: a `now` that is not a ledger stamp (NaN weights, no raise). F6: `strong`/`weak` not a mapping, a strong
     // entry not iterable, a weak entry a non-empty non-mapping. Agreeing neighbours: the two above,
     // and a strong entry that is a string (iterated, no edge) on both.
     // J95-5: `historyLine` and `ambiguous` were compared only through `memory_recall file=`
@@ -165,14 +165,10 @@ const SPECS = {
     { name: 'ambiguous/seven matches, five shown (J95-5)', fn: 'rf.ambiguous',
       args: ['a.ts', ['x/a.ts', 'y/a.ts', 'z/q/a.ts', 'é/a.ts', 'B/a.ts', 'b/a.ts', 'ก/a.ts'], ['x/a.ts', 'y/a.ts', 'z/q/a.ts', 'é/a.ts', 'B/a.ts', 'b/a.ts', 'ก/a.ts', 'z/r/a.ts']] },
     { name: 'linkedNames/a strong entry that is a string (J95-5)', fn: 'rf.linkedNames', args: [{ strong: { 'src/a.ts': 'ab' }, weak: {} }, 'src/a.ts', '2026-12-01T00:00:00Z'] },
-    { name: 'linkedNames/now not a ledger stamp (J95-5)', fn: 'rf.linkedNames', args: [GRAPH, 'src/a.ts', '2026-12-01T00:00:00.5Z'],
-      why: 'F5: Python `usage._parse(now)` raises ValueError; Node `parseTs` answers NaN, every weak weight is NaN and the edges are listed. `now` is `utcNow()` in the one caller.' },
-    { name: 'linkedNames/strong and weak as arrays (J95-5)', fn: 'rf.linkedNames', args: [{ strong: [], weak: [] }, 'src/a.ts', '2026-12-01T00:00:00Z'],
-      why: 'F6: Python `graph.get("strong", {}).get(path)` raises AttributeError on a list; Node answers no edge.' },
-    { name: 'linkedNames/a strong entry that is a number (J95-5)', fn: 'rf.linkedNames', args: [{ strong: { 'src/a.ts': 5 }, weak: {} }, 'src/a.ts', '2026-12-01T00:00:00Z'],
-      why: 'F6: Python iterates the entry and raises TypeError; Node answers no edge (`Array.isArray`). A graph cache whose prints match is returned as read, so a hand-edited one reaches `memory_recall file=`.' },
-    { name: 'linkedNames/a weak entry that is a list (J95-5)', fn: 'rf.linkedNames', args: [{ strong: {}, weak: { 'src/a.ts': ['f1'] } }, 'src/a.ts', '2026-12-01T00:00:00Z'],
-      why: 'F6: Python calls `.items()` on the entry and raises AttributeError; Node answers no edge.' },
+    { name: 'linkedNames/now not a ledger stamp (J95-5)', fn: 'rf.linkedNames', args: [GRAPH, 'src/a.ts', '2026-12-01T00:00:00.5Z'] },
+    { name: 'linkedNames/strong and weak as arrays (J95-5)', fn: 'rf.linkedNames', args: [{ strong: [], weak: [] }, 'src/a.ts', '2026-12-01T00:00:00Z'] },
+    { name: 'linkedNames/a strong entry that is a number (J95-5)', fn: 'rf.linkedNames', args: [{ strong: { 'src/a.ts': 5 }, weak: {} }, 'src/a.ts', '2026-12-01T00:00:00Z'] },
+    { name: 'linkedNames/a weak entry that is a list (J95-5)', fn: 'rf.linkedNames', args: [{ strong: {}, weak: { 'src/a.ts': ['f1'] } }, 'src/a.ts', '2026-12-01T00:00:00Z'] },
   ],
   'touch-log': [
     // isAgentId / AGENT_ID: no case asked it directly.
@@ -222,21 +218,20 @@ const SPECS = {
     { name: 'relPath/a path holding a NUL (J95-4)', fn: 'repo.relAt', args: ['<HOME>', '/Src/a\u0000b.ts'], home: gitHead('ref: refs/heads/main\n') },
   ],
   'touch-turn': [
-    // J95-4 three-way sweep findings F2-F4 (UNRULED; the shim keeps the hand-written `changed`,
-    // `save_turn` and `load_turn`; the generated ones answer Node's), each beside an agreeing neighbour.
+    // J95-4 three-way sweep findings F2-F4, RULED by the owner 2026-12-05 as Node (landed in J95-F),
+    // each beside an agreeing neighbour: `changed` compares `JSON.stringify` text (`true` is not `1`,
+    // a `null` entry is not an absent one); `saveTurn` writes integer-like keys first (`2`, `10`,
+    // `a`); `loadTurn` refuses `NaN` (no turn) and orders integer-like keys first. Was UNRULED: the
+    // hand-written Python (kept by the shim until J95-F) compared with `!=` (unchanged), wrote
+    // `sort_keys` order (`10`, `2`, `a`), read `NaN` and kept the file's key order.
     { name: 'changed/a moved triple (J95-4)', fn: 'turn.changed', args: [{ a: ['M ', '1', 2], b: ['??', '1', 1] }, { a: ['M ', '2', 2], c: [' M', '-', -1] }] },
-    { name: 'changed/true against 1 (J95-4)', fn: 'turn.changed', args: [{ a: ['M ', '1', true] }, { a: ['M ', '1', 1] }],
-      why: 'J95-4 sweep F2: `changed` compares entries with Python `!=`, so `true` equals `1` (and `1.0`, and an object in another key order) and the path is unchanged; Node compares `JSON.stringify` text and reports it.' },
-    { name: 'changed/a null entry against none (J95-4)', fn: 'turn.changed', args: [{ a: null }, {}],
-      why: 'J95-4 sweep F2: a `null` entry: Python `before.get(p) != after.get(p)` is `None != None`, unchanged; Node `JSON.stringify(null)` is `null` against `undefined`, changed.' },
+    { name: 'changed/true against 1 (J95-4)', fn: 'turn.changed', args: [{ a: ['M ', '1', true] }, { a: ['M ', '1', 1] }] },
+    { name: 'changed/a null entry against none (J95-4)', fn: 'turn.changed', args: [{ a: null }, {}] },
     { name: 'saveTurn/word keys (J95-4)', fn: 'turn.saveTurn', args: ['<HOME>', { b: ['M ', '1', 2], a: ['??', '2', 1] }, 7] },
-    { name: 'saveTurn/integer-like keys (J95-4)', fn: 'turn.saveTurn', args: ['<HOME>', { 10: ['M ', '1', 2], 2: ['??', '2', 1], a: [' M', '3', 3] }, 7],
-      why: 'J95-4 sweep F3: the turn file\'s key order: Python `sort_keys` writes `{"10":…,"2":…,"a":…}` (code-point order); Node writes a JS object, integer-like keys first ascending: `{"2":…,"10":…,"a":…}`. Each reads the other\'s file back to the same snapshot.' },
+    { name: 'saveTurn/integer-like keys (J95-4)', fn: 'turn.saveTurn', args: ['<HOME>', { 10: ['M ', '1', 2], 2: ['??', '2', 1], a: [' M', '3', 3] }, 7] },
     { name: 'loadTurn/a plain turn (J95-4)', fn: 'turn.loadTurn', args: ['<HOME>', '{"seq":7,"status":{"a":["M ","1",2]}}'] },
-    { name: 'loadTurn/NaN in an entry (J95-4)', fn: 'turn.loadTurn', args: ['<HOME>', '{"seq":1,"status":{"a":NaN}}'],
-      why: 'J95-4 sweep F4: Python reads `NaN` (CPython json) and answers the turn; Node `JSON.parse` refuses it, so there is no turn (every path is then compared against an empty snapshot).' },
-    { name: 'loadTurn/integer-like keys (J95-4)', fn: 'turn.loadTurn', args: ['<HOME>', '{"seq":1,"status":{"10":1,"2":2,"a":3}}'],
-      why: 'J95-4 sweep F4: the snapshot\'s key order: Python keeps the file\'s (`10`, `2`, `a`); Node `JSON.parse` builds an object, integer-like keys first (`2`, `10`, `a`). `changed` sorts, so no hook answer moves.' },
+    { name: 'loadTurn/NaN in an entry (J95-4)', fn: 'turn.loadTurn', args: ['<HOME>', '{"seq":1,"status":{"a":NaN}}'] },
+    { name: 'loadTurn/integer-like keys (J95-4)', fn: 'turn.loadTurn', args: ['<HOME>', '{"seq":1,"status":{"10":1,"2":2,"a":3}}'] },
   ],
   'storage-tiers': [
     // J95-6 (#316 G7): the native resolver and `realDir`, split out of the hook dispatcher into
