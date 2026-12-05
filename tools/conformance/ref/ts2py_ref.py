@@ -111,6 +111,18 @@ def _dicts_in(value, out):
     return out
 
 
+def _zip_infolist(adapters) -> list:
+    """J96-4: `DocZipReader.infolist()` over a zip holding a file and a directory."""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("d/", b"")
+        zf.writestr("d/a.xml", b"<a/>")
+    return getattr(adapters.DocZipReader, "from")(buf.getvalue()).infolist()
+
+
 def _probe_options(cwd: str) -> dict:
     """The options `probePasses` hands `spawnSync` (shiftwork.ts), at a short timeout."""
     return {"shell": True, "cwd": cwd, "stdio": "ignore", "timeout": 5000, "killSignal": "SIGKILL"}
@@ -185,6 +197,20 @@ def _adapters(request) -> dict:
         ],
         "hook_dream_child": [adapters.hook_dream_child(str(fact.parent))],
         "hook_update_signal": [adapters.hook_update_signal(str(fact.parent), [])],
+        # J96-4: docread's seams, each shape: a clean scan, an invalid sequence, an incomplete
+        # tail; a two-part MIME message; a zip's entries, a file and a directory.
+        "doc_utf8_scan": [
+            adapters.doc_utf8_scan(b"ab", True),
+            adapters.doc_utf8_scan(b"a\xff", True),
+            adapters.doc_utf8_scan(b"a\xe2\x82", False),
+        ],
+        "doc_mime_leaves": [
+            adapters.doc_mime_leaves(
+                b"MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=b\r\n\r\n"
+                b"--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>x</p>\r\n--b--\r\n"
+            )
+        ],
+        "DocZipReader.infolist": [_zip_infolist(adapters)],
         "component._context_in": [
             component._context_in(
                 types.SimpleNamespace(weights={}, strong_window=["p"], graph=None)

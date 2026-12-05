@@ -3118,3 +3118,58 @@ raises where the hand-written module raised and the generated one does not (a NU
 Those 13 calls are `UNRULED DIVERGENCE (J96-3)` cases in `--suite repomap`
 (`tools/conformance/lib/repomap_j96.mjs`, one literal per side); `docs/porting.md`, *G8 as it
 stands*, has the sweep and the timings.
+
+## J96-4 (#316 G8: `docread.ts` generated over seams that keep Python's parsers)
+
+`runtime-ts/src/docread.ts` and `runtime-ts/src/docerror.ts` are compiled in the G1-G8 call
+(`_generated/docread.py`, `_generated/docerror.py`). No emitter rule is new and no emitter rule
+changed; no runtime helper was added. The constructs J96-1 counted (`abstract`, `super`, `^`, `>>>`,
+`&`, `|`, `&=`, `fromCharCode`, `replaceAll`, `Uint8Array`, `Array.from`, `readUInt*LE`,
+`readBigUInt64LE`) all sat in the primitives, and the primitives moved out of the compiled source:
+`runtime-ts/src/docseams.ts` (not compiled) holds the zip reader and inflate, crc32, the XML
+parser, the HTML parser and `unescape`, the MIME walk, the quoted-printable / uuencode decoders,
+the charset decode stack, the UTF-8 scan and the path / stat seams, moved verbatim. `docread.ts`
+re-exports every name it exported before, so Node's surface is unchanged. Every other generated
+module recompiles byte for byte; the runtime is unchanged; the adapters gain the rows below.
+
+`docerror.ts` holds `DocumentReadError` alone so `docseams.ts` can raise it without an import
+cycle through `docread.ts`.
+
+### Adapters (J96-4)
+
+39 rows, `module = "runtime-ts/src/docseams.ts"`, each with its `why`: 32 functions
+(`doc_*`), two imported classes (`DocZipReader` over `zipfile.ZipFile`, `DocXmlElement` over
+`ET.Element`) and five error classes. Each Python half is the hand-written reader's own primitive
+(`bantamkit/docread.py`, imported on first use, or the CPython call it made), so the generated
+reader answers as the hand-written one did. A library error a compiled `catch` must see
+(`zipfile.BadZipFile`, `ET.ParseError`, `zlib.error`, `KeyError`, `RuntimeError` /
+`NotImplementedError` from `ZipFile.read`) is restated as a class that subclasses BOTH `_JsError`
+and the library's class: `_js_catch` re-raises anything that is neither a `_JsError` nor an
+`OSError`, and a restated error that escapes is still the class the hand-written reader let
+through. `Buffer.from(string, 'latin1')` is added to the existing `Buffer.from` row (one byte per
+UTF-16 unit, its low 8 bits, as Node's `latin1` writer): the magic numbers are spelled that way.
+
+Pinned by `runtime-py/tests/test_docread_seams.py` (each seam's two halves asked the same 632
+questions, answers equal; red under a one-bit change to a half) and `--suite ts2py`'s adapter
+members (the `ZipReader`, `XmlElement` and `ZipMemberUnreadable` classes, the `Utf8Scan`,
+`MimeLeaf` and `infolist` dict shapes, `ref/ts2py_ref.py` samples).
+
+### Refusals, each closed by respelling the TypeScript (Node's answer unchanged)
+
+- `.exists`, `.named`, `.count`, `.index` read off a value whose declared type is not an interface
+  or a type literal (J87-12; other compiled modules declare methods of those names):
+  `const st: StatSeen = statPath(path)`, and `namedOf`, `countOf`, `indexOf` over a type-literal
+  parameter.
+- `.find(tag)` on an `XmlElement`, read as `Array.prototype.find`: an alias method `first(tag)`.
+- `extractText` / `extractMhtml` / `extractHtml` called through `EXTRACTORS` with two arguments:
+  a compiled function refuses an argument it does not declare where JS drops it, so each declares
+  an unread `_opened: ZipReader | null = null`. (An arrow wrapper is refused outside a callback.)
+- Parameter properties in `Omission` / `Part` / `Document` / `Page` / `Container`: declared
+  `readonly` fields assigned in the constructor, same order. `BUILTIN_DATE_FORMATS` an object keyed
+  by integers: a `ReadonlyMap<number, string>`. `columnLetter`'s `fromCharCode`: a
+  `COLUMN_ALPHABET` index. The mhtml `forEach((x, i) => ...)`: an indexed loop.
+- `BINARY_CONTROL`, built from `TEXT_CONTROLS` with `fromCharCode`, is the literal class
+  `/[\x00-\x08\x0e-\x1a\x1c-\x1f]/`: the same 26 hits over all 65,536 UTF-16 units.
+
+Proven Node-neutral by `node --test test/docread.test.mjs test/document-cache-and-bounds.test.mjs`,
+`npm test` and `--suite docread` (2,509 cases, 0 failures, as at J96-1).

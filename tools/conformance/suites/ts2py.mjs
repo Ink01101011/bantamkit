@@ -204,6 +204,10 @@ const G1_SOURCES = [
   'runtime-ts/src/charsets.ts',
   // #316 G8 (J96-3): the repo map (`bantamkit/repomap.py` is its shim).
   'runtime-ts/src/repomap.ts',
+  // #316 G8 (J96-4): the document reader and its refusal class (`docseams.ts` is not compiled;
+  // `bantamkit/docread.py` is its shim).
+  'runtime-ts/src/docerror.ts',
+  'runtime-ts/src/docread.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

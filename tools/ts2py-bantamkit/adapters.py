@@ -22,6 +22,7 @@ import zlib as _zlib
 
 from __RUNTIME__ import (
     _JS_UNDEFINED,
+    _js_code_units,
     _js_lifted,
     _js_m_toLowerCase,
     _js_num,
@@ -103,6 +104,45 @@ if _typing.TYPE_CHECKING:
 # are provided lazily by `__getattr__` below and are not listed, so a star import does not build
 # them (and import `bantamkit.client` / `storage.lock` / the codec / the hot index).
 __all__ = [
+    "DocBadZipFile",
+    "DocXmlElement",
+    "DocXmlEncodingError",
+    "DocXmlParseError",
+    "DocZipMemberUnreadable",
+    "DocZipMethodUnsupported",
+    "DocZipReader",
+    "doc_a2b_uu",
+    "doc_bytes_repr",
+    "doc_crc32",
+    "doc_decode_body",
+    "doc_decode_charset",
+    "doc_decode_quoted_printable",
+    "doc_decode_utf8",
+    "doc_decode_uu",
+    "doc_error_message",
+    "doc_file_size",
+    "doc_html_head",
+    "doc_html_rows",
+    "doc_is_damaged_member",
+    "doc_is_os_error",
+    "doc_is_unreadable_optional",
+    "doc_mime_leaves",
+    "doc_norm_join",
+    "doc_parse_xml",
+    "doc_posix_dirname",
+    "doc_py_codec_module",
+    "doc_py_int",
+    "doc_py_normalize_encoding",
+    "doc_py_split",
+    "doc_py_splitlines",
+    "doc_read_prefix",
+    "doc_read_python_only",
+    "doc_rels_member_of",
+    "doc_stat_path",
+    "doc_unescape",
+    "doc_utf8_cut",
+    "doc_utf8_length",
+    "doc_utf8_scan",
     "BigIntStats",
     "CountsView",
     "Date",
@@ -1466,6 +1506,12 @@ def buffer_from(value, encoding=_JS_UNDEFINED, *_):
     `Uint8Array`, no second argument): a copy of its bytes."""
     if encoding is _JS_UNDEFINED and isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value)
+    if encoding == "latin1" and isinstance(value, str):
+        # J96-4: `(string, 'latin1')`: one byte per UTF-16 code unit, its low 8 bits (Node's
+        # `latin1` writer). docread's magic numbers are spelled this way.
+        if value.isascii() or max(value) <= "\xff":
+            return value.encode("latin-1")
+        return bytes(ord(unit) & 0xFF for unit in _js_code_units(value))
     if not isinstance(value, str) or encoding not in (_JS_UNDEFINED, "utf8", "utf-8"):
         raise TypeError("ts2py: Buffer.from of anything but a string as utf8 is outside the subset")
     # J94-4P: the strict encode first, which refuses exactly a code point in U+D800..U+DFFF
@@ -1848,6 +1894,401 @@ def _asset_not_found(error):
     # The reference's `AssetNotFound` as the adapter class, same message.
     cls = globals().get("AssetNotFound") or __getattr__("AssetNotFound")
     return cls(str(error))
+
+
+
+# --------------------------------------------------------------------------------------------
+# J96-4 (#316 G8): docread's seams (runtime-ts/src/docseams.ts, not compiled). Every function
+# here is the hand-written reader's own code (`bantamkit/docread.py`, imported on first use) or
+# the CPython call it made, so the generated reader answers as the hand-written one did. The
+# library errors a compiled `catch` must see are restated as classes that subclass BOTH the
+# library's class and `_JsError`: the compiled code catches them, and one that escapes is still
+# the class the hand-written reader let through.
+
+
+def _docread_module():
+    from .. import docread as module
+
+    return module
+
+
+def _doc_error_class(name, bases, js_name, own=frozenset()):
+    def __init__(self, message=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, message)
+
+    return type(
+        name,
+        (_JsError, *bases),
+        {
+            "__doc__": f"docread's `{js_name}` (docseams.ts) as the library's class.",
+            "__module__": __name__,
+            "__init__": __init__,
+            "_js_name": js_name,
+            "_js_own": frozenset(own),
+            "_js_own_methods": frozenset(),
+            "name": js_name,
+        },
+    )
+
+
+import xml.etree.ElementTree as _ET  # noqa: E402
+import zipfile as _zipfile  # noqa: E402
+
+DocBadZipFile = _doc_error_class("BadZipFile", (_zipfile.BadZipFile,), "BadZipFile")
+DocXmlParseError = _doc_error_class("ParseError", (_ET.ParseError,), "XmlParseError")
+DocXmlEncodingError = _doc_error_class("LookupError", (LookupError,), "LookupError")
+# `zlib.error`, whose class name is `error` (the name the reference records for it).
+DocZlibError = _doc_error_class("error", (_zlib.error,), "error")
+# `ZipFile.read`'s KeyError for a member it does not hold (a `RangeError` on Node).
+DocZipKeyError = _doc_error_class("KeyError", (KeyError,), "RangeError")
+DocZipMethodUnsupported = _doc_error_class(
+    "ZipMethodUnsupported", (RuntimeError,), "DocumentReadError"
+)
+
+
+class DocZipMemberUnreadable(_JsError, RuntimeError):
+    """`ZipMemberUnreadable`: `ZipFile.read`'s `RuntimeError` (encrypted, `method` undefined) or
+    `NotImplementedError` (`method` the member's `compress_type`)."""
+
+    _js_name = "ZipMemberUnreadable"
+    _js_own = frozenset({"member", "method", "message", "name"})
+    _js_own_methods = frozenset()
+    name = "ZipMemberUnreadable"
+    method = _JS_UNDEFINED
+
+    def __init__(self, member=_JS_UNDEFINED, method=_JS_UNDEFINED, *_):
+        _JsError.__init__(
+            self,
+            f"File {member!r} is encrypted, password required for extraction"
+            if method is _JS_UNDEFINED
+            else "That compression method is not supported",
+        )
+        self.member = member
+        if method is not _JS_UNDEFINED:
+            self.method = method
+
+
+DocZipMemberUnreadable.__name__ = "ZipMemberUnreadable"
+
+
+class DocXmlElement(_JsObject):
+    """`XmlElement` over an `ET.Element`: `tag`, `attrs`, `text` (the text before the first child,
+    `''` for None), `children`, `get`, `find` / `first` (the first direct child with that tag) and
+    `iter` (this element and its descendants in document order, `ET.Element.iter`)."""
+
+    _js_name = "XmlElement"
+    _js_own = frozenset({"tag", "attrs", "text", "children", "get", "find", "first", "iter"})
+    _js_own_methods = frozenset({"get", "find", "first", "iter"})
+
+    def __init__(self, element=None, *_):
+        # `tag` and `text` are instance fields, the first thing `_js_object_get` looks at: the
+        # reader reads one or both off nearly every element it is handed.
+        object.__setattr__(self, "_element", element)
+        object.__setattr__(self, "tag", element.tag if element is not None else None)
+        object.__setattr__(self, "text", (element.text or "") if element is not None else "")
+
+    @property
+    def attrs(self):
+        attrs = _JsMap()
+        for key, value in self._element.attrib.items():
+            attrs.set(key, value)
+        return attrs
+
+    @property
+    def children(self):
+        return [DocXmlElement(child) for child in self._element]
+
+    def get(self, name, *_):
+        return self._element.attrib.get(name, _JS_UNDEFINED)
+
+    def find(self, tag, *_):
+        for child in self._element:
+            if child.tag == tag:
+                return DocXmlElement(child)
+        return _JS_UNDEFINED
+
+    first = find
+
+    def iter(self, tag=_JS_UNDEFINED, *_):
+        found = self._element.iter() if tag is _JS_UNDEFINED else self._element.iter(tag)
+        return (DocXmlElement(node) for node in found)
+
+
+DocXmlElement.__name__ = "XmlElement"
+
+
+def _doc_zip_read(zf, name):
+    """`ZipFile.read(name)`, its library errors restated as the classes above (the four arms of
+    the hand-written `_read` and `_UNREADABLE_OPTIONAL`). Anything else escapes as it did."""
+    try:
+        return zf.read(name)
+    except KeyError as error:
+        raise DocZipKeyError(str(error)) from None
+    except NotImplementedError:
+        raise DocZipMemberUnreadable(name, zf.getinfo(name).compress_type) from None
+    except RuntimeError:
+        raise DocZipMemberUnreadable(name) from None
+    except _zipfile.BadZipFile as error:
+        raise DocBadZipFile(str(error)) from None
+    except _zlib.error as error:
+        raise DocZlibError(str(error)) from None
+
+
+class DocZipReader(_JsObject):
+    """`ZipReader` (`zipfile.ZipFile` read-only) as a `ZipFile` over the path, which is how the
+    hand-written `_zip_kind` / `_open` opened it."""
+
+    _js_name = "ZipReader"
+    _js_own = frozenset({"namelist", "infolist", "has", "declaredSize", "read"})
+    _js_own_methods = frozenset({"namelist", "infolist", "has", "declaredSize", "read"})
+
+    def __init__(self, zf=None, *_):
+        object.__setattr__(self, "_zf", zf)
+        object.__setattr__(self, "_names", None)
+
+    @staticmethod
+    def open(path, *_):
+        try:
+            return DocZipReader(_zipfile.ZipFile(py_join(path)))
+        except _zipfile.BadZipFile as error:
+            raise DocBadZipFile(str(error)) from None
+
+    @staticmethod
+    def _from(data, path_name=_JS_UNDEFINED, *_):
+        try:
+            return DocZipReader(_zipfile.ZipFile(_io.BytesIO(bytes(data))))
+        except _zipfile.BadZipFile as error:
+            raise DocBadZipFile(str(error)) from None
+
+    def namelist(self, *_):
+        return list(self._zf.namelist())
+
+    def infolist(self, *_):
+        is_dir = _stdlib312().path_is_dir
+        return [
+            {"filename": info.filename, "fileSize": info.file_size, "isDir": is_dir(info)}
+            for info in self._zf.infolist()
+        ]
+
+    def has(self, name, *_):
+        names = self._names
+        if names is None:
+            names = frozenset(self._zf.namelist())
+            object.__setattr__(self, "_names", names)
+        return name in names
+
+    def declaredSize(self, name, *_):
+        try:
+            return self._zf.getinfo(name).file_size
+        except KeyError as error:
+            raise DocZipKeyError(str(error)) from None
+
+    def read(self, name, *_):
+        return _doc_zip_read(self._zf, name)
+
+
+setattr(DocZipReader, "from", DocZipReader._from)
+DocZipReader.__name__ = "ZipReader"
+
+
+def doc_bytes_repr(buf, *_):
+    return repr(bytes(buf))
+
+
+def doc_utf8_scan(buf, final, *_):
+    import codecs
+
+    data = bytes(buf)
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        decoder.decode(data, final=bool(final))
+    except UnicodeDecodeError as error:
+        at = error.start
+        return {"end": at, "invalidAt": at, "reason": error.reason, "incomplete": False}
+    pending = len(decoder.getstate()[0])
+    return {"end": len(data) - pending, "invalidAt": -1, "reason": "", "incomplete": pending > 0}
+
+
+def doc_decode_utf8(buf, *_):
+    return bytes(buf).decode("utf-8", "replace")
+
+
+def doc_utf8_length(text, *_):
+    return len(text) if text.isascii() else len(text.encode())
+
+
+def doc_utf8_cut(row, max_bytes, *_):
+    return row.encode()[:max_bytes].decode(errors="ignore")
+
+
+def doc_py_split(text, *_):
+    return text.split()
+
+
+def doc_py_splitlines(text, *_):
+    return text.splitlines()
+
+
+def doc_py_int(text, *_):
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def doc_html_head(stripped, *_):
+    return _docread_module()._HTML_HEAD.search(stripped[:2048]) is not None
+
+
+def doc_py_normalize_encoding(encoding, *_):
+    # The TypeScript's rule (re-exported only, never called by compiled code): runs of anything
+    # that is not an ASCII letter, digit or `.` collapse to one `_`, none leading or trailing.
+    out, punct = [], False
+    for ch in encoding.lower():
+        if ch in "abcdefghijklmnopqrstuvwxyz0123456789.":
+            if punct and out:
+                out.append("_")
+            out.append(ch)
+            punct = False
+        else:
+            punct = True
+    return "".join(out)
+
+
+def doc_py_codec_module(name, *_):
+    return _stdlib312().codec_module(name)
+
+
+def doc_decode_charset(buf, charset, *_):
+    return _docread_module()._decoded_payload(bytes(buf), charset)
+
+
+def doc_decode_body(payload, charset, *_):
+    if payload is None:
+        return ""
+    return _docread_module()._decoded_payload(bytes(payload), charset or "utf-8")
+
+
+def doc_mime_leaves(raw, *_):
+    import email
+    import email.policy
+
+    message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
+    out = []
+    for part in message.walk():
+        if part.get_content_maintype() == "multipart":
+            continue
+        out.append(
+            {
+                "maintype": part.get_content_maintype(),
+                "subtype": part.get_content_subtype(),
+                "type": part.get_content_type(),
+                "payload": part.get_payload(decode=True),
+                "charset": part.get_content_charset(),
+            }
+        )
+    return out
+
+
+def doc_html_rows(markup, *_):
+    return list(_docread_module().html_rows(markup))
+
+
+def doc_unescape(text, *_):
+    # `html.unescape` over the reader's 4300-digit cap (`_cap_charrefs`), as `unescape` caps it.
+    import html
+
+    return html.unescape(_docread_module()._cap_charrefs(text))
+
+
+def doc_crc32(buf, *_):
+    return _zlib.crc32(bytes(buf))
+
+
+def doc_decode_quoted_printable(data, *_):
+    import binascii
+
+    return binascii.a2b_qp(bytes(data))
+
+
+def doc_a2b_uu(line, *_):
+    import binascii
+
+    return binascii.a2b_uu(bytes(line))
+
+
+def doc_decode_uu(encoded, *_):
+    import email.message
+
+    return email.message._decode_uu(bytes(encoded))
+
+
+def doc_parse_xml(data, *_):
+    try:
+        return DocXmlElement(_ET.fromstring(bytes(data)))
+    except _ET.ParseError as error:
+        raise DocXmlParseError(str(error)) from None
+
+
+def doc_norm_join(base, target, *_):
+    import posixpath
+
+    return posixpath.normpath(posixpath.join(base, target))
+
+
+def doc_rels_member_of(member, *_):
+    import posixpath
+
+    return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
+
+
+def doc_posix_dirname(member, *_):
+    import posixpath
+
+    return posixpath.dirname(member)
+
+
+def doc_file_size(path, *_):
+    return _os.stat(py_join(path)).st_size
+
+
+def doc_stat_path(path, *_):
+    library = _stdlib312()
+    target = _pathlib.Path(path)
+    is_dir = library.path_is_dir(target)
+    return {"exists": library.path_exists(target), "isDir": is_dir, "size": 0}
+
+
+def doc_read_prefix(path, n, *_):
+    with open(py_join(path), "rb") as handle:
+        return handle.read(n)
+
+
+def doc_is_os_error(error, *_):
+    return isinstance(error, OSError)
+
+
+def doc_is_damaged_member(error, *_):
+    return isinstance(error, (_zipfile.BadZipFile, _zlib.error))
+
+
+def doc_is_unreadable_optional(error, *_):
+    return isinstance(
+        error, (_ET.ParseError, KeyError, OSError, RuntimeError, _zipfile.BadZipFile, _zlib.error)
+    )
+
+
+def doc_error_message(error, *_):
+    return str(error)
+
+
+def doc_read_python_only(path, kind, *_):
+    docread = _docread_module()
+    if kind == "pdf":
+        return docread.extract_pdf(path)
+    if kind in ("doc", "rtf"):
+        return docread.extract_textutil(path, kind)
+    return None
 
 
 def __getattr__(name):
