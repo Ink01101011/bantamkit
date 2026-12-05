@@ -3075,7 +3075,8 @@ either (`docread.py`'s `html.unescape` reads `html.entities.html5`, equal to it 
 ## J96-3 (#316 G8: `repomap.ts` generated)
 
 `runtime-ts/src/repomap.ts` is compiled in the G1-G8 call (`_generated/repomap.py`) and
-`bantamkit/repomap.py` is a shim over it that keeps its 32 public names. No emitter rule is new and
+`bantamkit/repomap.py` is a shim over it that keeps its public names (36 at f32caa4a, counted
+with `vars()`; `field` restored by J96-X). No emitter rule is new and
 no emitter rule changed; no runtime helper and no adapter row was added (the module reaches `join`,
 `readdirSync`, `statSync`, `pyReadText`, `cmpCodepoint` and `Buffer.byteLength` through rows that
 were already there). One `[[rebound]]` row is new: `repomap.ts` `path_join` (below). Every other
@@ -3197,8 +3198,10 @@ module recompiles byte for byte.
 
 ### Adapters (J96-P)
 
-Six rows, `module = "runtime-ts/src/docseams.ts"`, each with its `why`, each Python half the
-hand-written reader's own loop:
+Five new rows, `module = "runtime-ts/src/docseams.ts"`, and the method `close` added to the
+existing `ZipReader` row (235 `[[adapter]]` rows before J96-P, 240 after; the `docseams.ts` rows
+39 -> 44, counted by J96-X), each with its `why`, each Python half the hand-written reader's own
+loop:
 
 - `utf8Prefix(buf, final)` -> `doc_utf8_prefix`: `{text, invalidAt, reason}`, one incremental
   decode (`utf8Scan` then `decodeUtf8` of the valid prefix on Node).
@@ -3216,3 +3219,52 @@ Pinned by `runtime-py/tests/test_docread_seams.py` (785 questions to both halves
 red under a one-off column in the Python half; every `ZipReader` the reader opens is closed on a
 read, a refusal and a raise, red with `close` a no-op; no `ResourceWarning` under `-W error`) and
 `--suite ts2py`'s adapter members (`Utf8Prefix`, `SheetTally` shapes, `ZipReader.close`).
+
+## J96-X (#316 G8: the G8 review's findings fixed)
+
+One emitter rule is new (G8-2). Regenerating the G1-G8 call with it changed `_generated/docread.py`
+and `_generated/repomap.py` only (the two modules with `[[rebound]]` rows whose names are called
+from their own module); every other generated module recompiles byte for byte.
+
+| id | rule | status | pinned by |
+|---|---|---|---|
+| G8-2 | A call, from its own module, of a function a `[[rebound]]` row names emits the guarded entry by name (`f(...)`, read from the module's globals at call time, `@_js_late` under mypyc), never the typed body (`_f__typed(...)`) a proven call took before, and the call's value carries NO fact: what a caller rebinds `f` to may answer anything. `ModuleCtx.rebound` holds the row names of the module being compiled (`lib.rs`, from `host.rebound` by display path); a typed callee still counts as wrapped. Before G8-2 a shim that rebound `repomap.scan_definitions` (or, through a `[[rebound]]` row, any name read by its own module) was reached from outside the module only | emitter (new) | `tools/ts2py/tests/g8_2.rs` (the plain compile calls `_scale__typed(2)`; with rows for `scale` and `_shout` the calls are `scale(2)` / `_shout("a")`, each `@_js_late`; under Python, rebinding both on the module changes `both()` from `6 A` to `S X`); red at 72839ee7 (both tests fail: `_scale__typed(2)` emitted, the rebinding not reached); `runtime-py/tests/test_shim_rebinds.py` end to end |
+
+### `[[rebound]]` rows (J96-X)
+
+15 new rows (12 -> 27), each a name the hand-written module read at call time and a shim rebinds
+on the generated module when a caller rebinds it on `bantamkit.docread` / `bantamkit.repomap`:
+`repomap.ts` `language_of`, `strip_noncode`, `scan_definitions`, `reference_names`,
+`walk_sources`, `build_graph`, `pagerank`, `select_definitions`, `cmp_codepoint`; `docread.ts`
+`sniff`, `_refuse`, `_nonempty`, `_plain_rows`, `column_letter`, `DocumentReadError`.
+
+### Adapters (J96-X)
+
+Five new rows, `module = "runtime-ts/src/docseams.ts"` (240 `[[adapter]]` rows -> 245; the
+`docseams.ts` rows 44 -> 49), each with its `why`:
+
+- `decodeLeaf(leaf)` -> `doc_decode_leaf`: a MIME leaf's text, through `docread._decoded_body(part)`
+  where a caller rebound it (`decodeBody` of the leaf's payload and charset otherwise).
+- `hasBinaryControl(text)` -> `doc_has_binary_control`, `binaryControl(text)` ->
+  `doc_binary_control` (`[text before, code]` or `null`): `textKind`'s and `extractText`'s
+  binary-framing test, through `docread._BINARY_CONTROL`, `_is_binary_control` and
+  `_TEXT_CONTROLS` where a caller rebound them.
+- `refusalFrom(err, refusal)` -> `doc_refusal_from`, `missingMember(zf, name, refusal)` ->
+  `doc_missing_member`: the refusal to throw. On Node the refusal itself; in Python the refusal
+  raised `from None` inside a handler of the library's own error (the `BadZipFile`, `ParseError`,
+  `KeyError` ... the hand-written reader caught), so `__context__` and `__suppress_context__` are
+  what they were.
+
+### Respellings (Node's answer unchanged)
+
+- `zipKind` closes the reader in a `finally` (it closed only in its `catch`, which a library error
+  the `catch` did not name, a `UnicodeDecodeError` of a member name, never entered).
+- `textKind` / `extractText` call `hasBinaryControl` / `binaryControl`; `extractMhtml` calls
+  `decodeLeaf`; `openZip`, `parsePart`, `readMember` throw `refusalFrom(...)` / `missingMember(...)`.
+- `repomap.ts`: `scanTree` calls `scanDefinitions` and `referenceNames` (as `_scan_tree` did), and
+  `stripNoncode` memoises its last text during a scan so the two calls strip once.
+
+Pinned by `runtime-py/tests/test_shim_rebinds.py` (52 docread and 29 repomap rebindings against
+f32caa4a's answers), `test_docread_seams.py` (the refusal context for six library errors, the
+class's module, hand-built parts, the fd count, the HTML head window, the optional members' error
+set) and `--suite ts2py`'s adapter members.

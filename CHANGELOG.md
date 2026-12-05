@@ -566,6 +566,22 @@ longer, `docs/porting.md`, *G8 as it stands*): one worksheet's cells, a document
 are each walked by the Python reader's own loop behind a seam, and the zip a read opens is closed
 when the read ends, on a refusal or an error too, as 0.40 closed it. No answer changes.
 
+The G8 review's findings are fixed (#316 G8, J96-X), and with them the answers J96-4 had moved
+without a ruling are 0.40's again: `sniff` / `extract` close the zip they opened whatever the read
+raises (a member name that is not UTF-8 raised past the close before); a value rebound on
+`bantamkit.docread` or `bantamkit.repomap` (`XLSX_MAX_COLUMNS`, `MAX_FILE_BYTES`, `SKIP_DIRS`,
+`MIN_REFERENCE_LENGTH`, `LANGUAGES`, the `OMIT_*` sentences, `sniff`, `scan_definitions` and the
+other module-level names those modules read at call time: 48 in `docread`, 28 in `repomap`) reaches
+the read again, as it did in 0.40; a refusal is raised `from None` over the library error again,
+and `DocumentReadError` is `bantamkit.docread.DocumentReadError` again (its `repr`, pickle and the
+last traceback line); a hand-built `Document` whose part names are not strings answers `part` and
+`page` as 0.40 did; `bantamkit.repomap.field` imports again. A conformance run with
+`BANTAMKIT_J96_RECORD` set now says last that it recorded pins and is not a gate, and exits 3.
+What remains moved: rebinding one of the 42 PRIVATE helpers the hand-written modules had
+(`docread._cell_text`, `repomap._scan_tree` ...) no longer reaches the read, because those
+functions are now generated code and not module attributes; waiting for the owner
+(`docs/porting.md`, *G8 as it stands*, J96-X).
+
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1
