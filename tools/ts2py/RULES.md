@@ -3022,3 +3022,11 @@ each UTF-16 unit's low byte.
 
 `ref/ts2py_ref.py` and `lib/adaptermembers.mjs` gained the dict producers `hook_compact_child`
 (`CompactChild`), `hook_dream_child` (`DreamChild`) and `hook_update_signal` (`UpdateSignal`).
+
+Sixteen `[[rebound]]` rows (`hookadapter.ts`): every name `bantamkit/hookadapter.py` rebinds on the
+generated module (`find_repo`, `rel_path`, `changed`, `save_turn`, `load_turn`,
+`resolve_native_memory`, `real_dir`, `native_memory_dir`, `session_line`, `random_bytes`,
+`hook_write_stdout`, `via_enabled`, `mode`, `parse_frontmatter`, `compact_line`,
+`last_session_line`). Without them the pure build read the rebinds and the compiled build did not
+(mypyc binds imports early): the compiled gate failed the reply-native non-UTF-8 test, the
+`via_enabled` seam test and the `after-a-lone-low-surrogate-row` pin, and passes with them.

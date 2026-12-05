@@ -96,24 +96,40 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _JsTypeError,
 )
-from ._ts2py_adapters import PATH_SEP, access_sync, append_file_sync, assign_own, buffer_alloc, buffer_byte_length, close_sync, cmp_codepoint, create_hash, fstat_sync, hash_hex, homedir, hook_compact_child, hook_context_weight, hook_cut_out, hook_dream_child, hook_message, hook_mirror_refusal, hook_native_realpath, hook_prompt_chars, hook_same_store, hook_set_env, hook_update_signal, hook_write_stdout, lstat_sync, mkdir_sync, open_sync, parse_frontmatter, parse_json, path_basename, path_dirname, path_join, path_resolve, process_cwd, process_env, process_env_all, process_pid, py_lstrip, py_split, py_strip, PyJSONDecodeError, PyScalar, pysem_truthy, random_bytes, read_file_sync, read_sync, readdir_sync, rename_sync, stat_sync, TextDecoder, unlink_sync, write_file_sync
-from .bashturn import changed, load_turn, save_turn, snapshot
+from ._ts2py_adapters import PATH_SEP, access_sync, append_file_sync, assign_own, buffer_alloc, buffer_byte_length, close_sync, cmp_codepoint, create_hash, fstat_sync, hash_hex, homedir, hook_compact_child, hook_context_weight, hook_cut_out, hook_dream_child, hook_message, hook_mirror_refusal, hook_native_realpath, hook_prompt_chars, hook_same_store, hook_set_env, hook_update_signal, hook_write_stdout as _js_bound_hook_write_stdout, lstat_sync, mkdir_sync, open_sync, parse_frontmatter as _js_bound_parse_frontmatter, parse_json, path_basename, path_dirname, path_join, path_resolve, process_cwd, process_env, process_env_all, process_pid, py_lstrip, py_split, py_strip, PyJSONDecodeError, PyScalar, pysem_truthy, random_bytes as _js_bound_random_bytes, read_file_sync, read_sync, readdir_sync, rename_sync, stat_sync, TextDecoder, unlink_sync, write_file_sync
+from .bashturn import changed as _js_bound_changed, load_turn as _js_bound_load_turn, save_turn as _js_bound_save_turn, snapshot
 from .component import Memory
-from .context import TOUCH_WINDOW, context_weights, via_enabled, window
+from .context import TOUCH_WINDOW, context_weights, via_enabled as _js_bound_via_enabled, window
 from .graph import TouchGraph
-from .hooknative import NATIVE_INDEX, collapse_whitespace, export_to_native, native_memory_dir, rank_by_session_drop_rule, real_dir, resolve_native_memory, tolerant_facts
+from .hooknative import NATIVE_INDEX, collapse_whitespace, export_to_native, native_memory_dir as _js_bound_native_memory_dir, rank_by_session_drop_rule, real_dir as _js_bound_real_dir, resolve_native_memory as _js_bound_resolve_native_memory, tolerant_facts
 from .layers import discover_project_store, resolve_project_store
 from .lock import exclusive
 from .log import TOUCH_OPS, agent_of, current_seq, next_seq, TouchLog, use_names
 from .logsegment import ROTATE_BYTES, LogSegment
 from .refs import FileSet, shortest_suffix
-from .replynative import STATE_FILE, classify, mode, plan
-from .repo import find_repo, git, git_on_path, ls_files, rel_path
+from .replynative import STATE_FILE, classify, mode as _js_bound_mode, plan
+from .repo import find_repo as _js_bound_find_repo, git, git_on_path, ls_files, rel_path as _js_bound_rel_path
 from .retention import maybe_spawn
-from .skillreport import session_line
+from .skillreport import session_line as _js_bound_session_line
 from .store import NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, MemoryStore, py_text, tokens, utc_now
-from .summary import SUMMARY_COMMIT_GRACE_S, cap_bytes, compact_line, last_session_line, previous_session, shift_ts, uncommitted_count
+from .summary import SUMMARY_COMMIT_GRACE_S, cap_bytes, compact_line as _js_bound_compact_line, last_session_line as _js_bound_last_session_line, previous_session, shift_ts, uncommitted_count
 from .usage import UsageLedger
+hook_write_stdout: _JsAny = _js_bound_hook_write_stdout
+parse_frontmatter: _JsAny = _js_bound_parse_frontmatter
+random_bytes: _JsAny = _js_bound_random_bytes
+changed: _JsAny = _js_bound_changed
+load_turn: _JsAny = _js_bound_load_turn
+save_turn: _JsAny = _js_bound_save_turn
+via_enabled: _JsAny = _js_bound_via_enabled
+native_memory_dir: _JsAny = _js_bound_native_memory_dir
+real_dir: _JsAny = _js_bound_real_dir
+resolve_native_memory: _JsAny = _js_bound_resolve_native_memory
+mode: _JsAny = _js_bound_mode
+find_repo: _JsAny = _js_bound_find_repo
+rel_path: _JsAny = _js_bound_rel_path
+session_line: _JsAny = _js_bound_session_line
+compact_line: _JsAny = _js_bound_compact_line
+last_session_line: _JsAny = _js_bound_last_session_line
 
 __all__ = ["HEAD_CUT", "HEAD_SHORT", "TAIL_BYTES", "dispatch_hook", "head_query", "hook_input", "log_hook_failure", "native_memory_dir", "new_run", "previous_prompt", "run_hook_text"]
 

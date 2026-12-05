@@ -47,6 +47,86 @@ module = "statusline.ts"
 name = "probe"
 why = "J95-2: tests/test_statusline.py replaces the generated `probe` with one that raises, to show `statusLine`'s outer catch renders the UNKNOWN state."
 
+[[rebound]]
+module = "hookadapter.ts"
+name = "find_repo"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.find_repo`: the `touch.repo` shim answer (F1, held for J95-F)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "rel_path"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.rel_path`: the `touch.repo` shim answer (F1, held for J95-F)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "changed"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.changed`: the `touch.bashturn` shim answer (F2-F4)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "save_turn"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.save_turn`: the `touch.bashturn` shim answer (F2-F4)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "load_turn"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.load_turn`: the `touch.bashturn` shim answer (F2-F4)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "resolve_native_memory"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.resolve_native_memory`: the `hooknative` shim resolver (S1-S4)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "real_dir"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.real_dir`: the `hooknative` shim `_real_dir` (S1-S2)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "native_memory_dir"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.native_memory_dir`: the `hooknative` shim (S1-S4)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "session_line"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.session_line`: the skills line, its module imported on SessionStart only (#206 Task 11)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "random_bytes"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.random_bytes`: the ledger temp name through the `secrets.token_hex` seam tests patch."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "hook_write_stdout"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.hook_write_stdout`: H4, held for J95-F: an emitted lone surrogate raises UnicodeEncodeError as the hand-written emit did."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "via_enabled"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.via_enabled`: the `via_enabled` seam tests patch on `bantamkit.hookadapter`."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "mode"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.mode`: reply-native: a non-UTF-8 env value reads as U+FFFD, the hand-written answer."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "parse_frontmatter"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: the mirror reads frontmatter with PyYAML, the hand-written answer (#228)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "compact_line"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.compact_line`: S2: a touch summary line holding a lone surrogate is dropped, the hand-written answer."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "last_session_line"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.last_session_line`: S2: a touch summary line holding a lone surrogate is dropped, the hand-written answer."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
