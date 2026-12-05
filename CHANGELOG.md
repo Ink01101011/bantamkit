@@ -451,9 +451,9 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     U+FFFD, the npm package's answer (owner ruling of 2026-12-04, Q8). `memory_recall({file})` over a
     graph cache file edited by hand so that a file's strong entry is not a list (`"a.ts": 5`) or its
     weak entry not an object (`"a.ts": ["f1"]`), its prints left matching, raised TypeError or
-    AttributeError; it now reads no edge from that entry and answers, as the npm package did. This
-    second change is not ruled (#316 G7, J95-5, finding F6): `touch.recallfile.linked_names` called
-    directly still raises there. The graph file's bytes do not change.
+    AttributeError; it now reads no edge from that entry and answers, as the npm package did (ruled
+    2026-12-05, finding F6; since J95-F `touch.recallfile.linked_names` called directly answers too,
+    entry 73). The graph file's bytes do not change.
 69. **The hook compares directories as the disk spells them.** With `HOME` spelled in another
     case than the disk holds (`homedir` for `HomeDir`), or NFC where the disk holds NFD, a hook
     run whose cwd is that home read the profile store and the project store as two stores. 0.40:
@@ -470,6 +470,43 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     logged an `error` record, `ValueError: stat: embedded null character in path` (Q4). A
     `cwd` that is not a string is treated as absent: the hook reads the process cwd, and the usage
     event's `project` is `""`; 0.40 named a project from the value (`"x"` for `["x"]`) (Q5).
+71. **The hook answers four more odd inputs as the npm package does** (owner rulings of 2026-12-05,
+    H1-H4 and the lone-low-surrogate row). A payload holding `NaN` or `Infinity` is a parse error
+    (`{"event": "parse-error", ...}`, nothing dispatched); 0.40 dispatched it (the usage event was
+    written). A PostToolUse `tool_name` that is a list or an object logs the usage event (tool `?`)
+    and nothing else; 0.40 also logged `TypeError: unhashable type` as an `error` record. An
+    `OSError` out of the native mirror's save (a store whose `index.md` is a directory) is logged
+    `mirror-refused` with its reason; 0.40 logged an `error` record (`IsADirectoryError`). A
+    SessionStart after a touch row whose path holds a lone low surrogate (`Src/\udc80.ts`) injects
+    `[bantamkit touch] last session here (...): edited 1 file — Src/\udc80.ts` (450 bytes); 0.40
+    dropped the line (344 bytes), and an emitted lone surrogate is now escaped as `\udc80` where
+    0.40 raised UnicodeEncodeError.
+72. **A path or cwd holding a NUL is read as the npm package reads it** (F1). `touch.repo.find_repo`
+    of a cwd holding a NUL, or a lone surrogate the OS cannot encode (`/repo/a\0b`, `/repo/x\ud800`),
+    answers the repository above it; 0.40 answered None. `relpath(repo, "/repo/Src/a\0b.ts")` answers
+    `Src/a\u0000b.ts`; 0.40 answered None, so an Edit of such a path now writes that touch row.
+73. **The turn snapshot and `linked_names` answer as the npm package does** (F2-F6).
+    `touch.bashturn.changed` compares entries as JSON text (`[..., true]` against `[..., 1]` is a
+    change; a `null` entry against none is a change); 0.40 compared with `!=`. `save_turn` writes
+    integer-like keys first (`{"2":…,"10":…,"a":…}`); 0.40 wrote `sort_keys` order (`"10"`
+    first). `load_turn` refuses a turn file holding `NaN` (None) and answers integer-like keys
+    first; 0.40 read the `NaN` and kept the file's order. `touch.recallfile.linked_names` with a
+    `now` that is not a ledger stamp answers (NaN weights) and over a mis-shaped graph entry answers
+    no edges; 0.40 raised ValueError, AttributeError or TypeError.
+74. **The host's auto-memory directory is read as the npm package reads it** (S1-S5).
+    `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE` and `autoMemoryDirectory` are trimmed as JavaScript trims:
+    a U+FEFF edge is trimmed, a U+0085 or U+001C-U+001F edge is kept (0.40: the reverse), and a
+    `~/.claude/settings.json` holding `NaN` or `Infinity` is not read. `bantamkit_status` follows:
+    with such a settings file `host data off` (0.40: `on`); with an override that is only U+FEFF
+    `off` (0.40: `on`), only U+0085 `on` (0.40: `off`). `hooknative._real_dir` of a dangling link
+    answers the link (0.40: its target) and of a path holding a NUL the path (0.40: ValueError);
+    `_native_fact_text` escapes a lone surrogate (`\udc80`; 0.40 wrote it raw).
+75. **On Windows, links are typed as Node types them** (W1-W3, win32 realpath; unmeasured on
+    Windows). A directory entry that is any reparse point (a cloud placeholder, a dedup file, an app
+    execution alias) is a link; `lstatSync` reports a reparse point as a link only where libuv reads
+    one (a symlink, a junction to a drive, an app execution alias) and follows a volume mount point;
+    `readlinkSync` of a junction answers `C:\t`, not `\\?\C:\t`; the hook's mirror check
+    resolves a path as Node's `realDir` does.
 
 ### Changed (npm)
 
