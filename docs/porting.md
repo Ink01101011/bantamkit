@@ -4743,6 +4743,89 @@ as each runtime had it until the owner rules again.
 `fs__readlink_handle` reads `IO_REPARSE_TAG_LX_SYMLINK` ("Real (Linux) symlink") and returns 0, so
 Node's `lstat` reports it a link. The adapter follows libuv (as J95-J already answered); reported.
 
+### G7: what the generated modules cost, measured (#316 G7, J95-P)
+
+macOS arm64 (Darwin 27.2), CPython 3.12.13, Node v26.13.0. Four sides, interleaved, one process
+per side per round: v0.40.0 (865538b9, the hand-written Python; 0.40.0 shipped no compiled
+build, mypyc arrived with G4), G7 pure (fc6d335e), G7 compiled (the compiled gate's build of
+fc6d335e, 48 of 48 modules from extensions) and Node (the same tree's `dist`). In process: 7
+rounds, each the best of 5 inside one process, the best round kept. A process: best of 9, the
+four sides interleaved. The harness and both rounds (before and after the fix below) are J95-P's
+scratch notes; each row there was measured again here, not copied from the unit that reported it.
+
+| a `--hook` / `--statusline` process, ms | v0.40.0 | G7 pure | G7 compiled | Node |
+|---|---|---|---|---|
+| floor (`{}`) | 359.2 | 375.9 | 380.7 | 46.3 |
+| SessionStart | 411.8 | 429.3 | 439.9 | 98.8 |
+| UserPromptSubmit | 379.3 | 393.7 | 400.8 | 65.7 |
+| PreToolUse[Read] | 358.4 | 375.9 | 380.7 | 47.4 |
+| PostToolUse[Edit] | 360.0 | 378.5 | 381.8 | 48.9 |
+| Stop | 377.4 | 395.9 | 402.9 | 63.4 |
+| `--statusline` | 357.2 | 375.8 | 381.7 | 46.0 |
+
+Of the ~17 ms a process gained since v0.40.0, G7's share is small: against the pre-G7 base
+(4d7aad6f, pure, same harness) the G7 pure process is +2.5 ms at the floor, +9.3 SessionStart,
++4.5 UserPromptSubmit, +4.9 PreToolUse[Read], +2.2 PostToolUse[Edit], +1.7 Stop, +7.7
+`--statusline` (one run of 9; the spread between runs is about 5 ms). A `--hook` process imports
+117 bantamkit modules on every event measured (v0.40.0: 66; pre-G7 base: 104). `-X importtime`
+puts the 16 modules G7 added at 5.2 ms of import time, 1.0 ms of it `ctypes` (the libc
+`realpath` adapter `realpathSync.native` needs, reached on every event); the rest of the gap
+since v0.40.0 is G4-G6's generated modules and the server module every `--hook` process imports
+whole. The generated dispatch imports `bashturn`, `graph`, `refs`, `replynative`, `summary`,
+`log`, `repo`, `context` and `hooknative` at its top, so only an emitter change (lazy imports in
+generated code) could keep them out of a hook process; the one hand-written import a hook does
+not need is `mcpserver`'s `statusline` (0.1 ms of import), left as it is, inside the noise.
+
+| in process, ms | v0.40.0 | G7 pure | G7 compiled | Node |
+|---|---|---|---|---|
+| hook PreToolUse[Read] (was 0.452 / 0.423 before J95-P) | 0.349 | 0.399 | 0.354 | 0.330 |
+| hook PostToolUse[Edit] (was 0.472 / 0.427) | 0.403 | 0.461 | 0.405 | 0.420 |
+| hook SessionStart | 46.25 | 46.16 | 44.36 | 29.40 |
+| hook UserPromptSubmit | 12.57 | 13.22 | 12.86 | 11.03 |
+| hook Stop | 13.15 | 14.07 | 13.63 | 12.00 |
+| statusline parse+summarise+render, 400 records | 0.351 | 1.019 | 0.642 | 0.161 |
+| `replynative.status_line` | 0.0215 | 0.0203 | 0.0178 | 0.0128 |
+| `TouchLog.tail` | 0.414 | 0.378 | 0.295 | 0.121 |
+| `summary.compact_line`, real rows | 3.729 | 2.200 | 0.491 | 0.090 |
+| `refs.extract_refs`, 2 KB | 0.091 | 0.340 | 0.235 | 0.028 |
+| `refs.fact_refs` | 0.104 | 0.356 | 0.243 | 0.030 |
+| `refs.resolve_ref`, 800 files | 0.061 | 0.147 | 0.069 | 0.011 |
+| `git_on_path`, in-memory hit | 0.0009 | 0.0039 | 0.0035 | 0.0007 |
+| `head_print` | 0.031 | 0.041 | 0.037 | 0.032 |
+| `bashturn.changed`, 200 paths (was 0.560 / 0.499) | 0.010 | 0.431 | 0.369 | 0.021 |
+| `build_weak`, 4,299 rows | 1.230 | 4.402 | 1.357 | 0.071 |
+| `TouchGraph.load` from nothing | 25.16 | 26.82 | 22.93 | 15.92 |
+| `Memory.recall` (a query) | 0.567 | 0.651 | 0.499 | 0.333 |
+| `Memory.recall_file` (`f7.ts`) | 16.41 | 15.16 | 13.86 | 8.62 |
+
+What a user gets: the compiled column on macOS arm64 and manylinux x86_64 / aarch64 for the
+CPython versions the wheels are built for; the pure column everywhere else (Windows, Intel macOS,
+musl, any other interpreter). `_ts2py_adapters.py` is interpreted in both builds. Measured on
+this Mac only: Linux and Windows are unmeasured.
+
+**Taken back (fc6d335e).** cProfile put PreToolUse[Read]'s +0.115 ms in two helpers: the JSON
+quoting of every string the dispatch logs (`_js_json_quote`, a Python loop per character, 22
+strings a call) and the adapters' path check (`_checked_path`, a per-character test for a lone
+surrogate on every fs call). The quote now goes through `json`'s `encode_basestring` for a text
+with no surrogate (the same escapes; fuzzed against the loop over every code point and 300,000
+random strings), `_js_json_stringify` holds its `JSONEncoder` (`json.dumps` with arguments built
+one per call), and the path check is a strict UTF-8 encode. PreToolUse[Read] compiled went from
+1.26x to 1.01x of v0.40.0, pure from 1.34x to 1.14x; `bashturn.changed` lost a quarter.
+
+**Left, for #357** (each diffuse or an emitter change, none small):
+- the statusline parse (2.9x pure, 1.8x compiled, +0.4 to +0.7 ms a redraw): per line
+  `_js_m_subarray`, `_js_invoke(utf8, "decode")`, `_js_json_parse` and `_js_m_test`; a lowering
+  of `TextDecoder.decode` on a known adapter class and of `Buffer.subarray` on a known buffer
+  would remove most of it (emitter work with its own pins, about a unit);
+- `extract_refs` / `fact_refs` (3.4-3.8x pure, 2.3-2.6x compiled, +0.15 to +0.25 ms a prompt):
+  `_js_split_regex`, `_js_m_replace` through `_js_dispatch`, `_js_from_units`; a typed `str`
+  lowering of `split` / `replace` (the same family as #355's `_js_get` items);
+- `bashturn.changed` (41x pure, 0.43 ms for 200 dirty paths, once a Bash turn): `same` is
+  `JSON.stringify` of both entries, as the TS writes it; an emitter rule for a `JSON.stringify`
+  equality of plain arrays, or a TS respelling, would close it;
+- `build_weak` pure 3.6x (compiled 1.1x; +3 ms once per HEAD, inside a 27 ms load);
+  `git_on_path` and `cap_bytes` are microseconds; the hook process floor is the server import, not G7.
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**
