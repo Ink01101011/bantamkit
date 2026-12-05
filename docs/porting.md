@@ -1039,7 +1039,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts` and `charsets.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1066,6 +1066,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts \
   runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts runtime-ts/src/hooknative.ts \
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
+  runtime-ts/src/repomap.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -4986,6 +4987,52 @@ Python, to the module on Node; the reader's answers for them agree in the J96-1 
 `_ts2py_runtime`); `build_identity` answers `none (0 compiled, 51 interpreted)` on a checkout and
 `mypyc (50 compiled, 1 interpreted)` on the platform wheel (the compiled gate at 5347c655: `50 of 50
 compile-set modules from extensions`), which holds 51 extension files (50 and the group library).
+
+**J96-3: `repomap` generated.** `runtime-ts/src/repomap.ts` is compiled in the G1-G8 call to
+`_generated/repomap.py`, and `bantamkit/repomap.py` is a shim that keeps its 32 public names (the
+frozen dataclasses, the converters, `_by_code_point`). The TypeScript was respelled where ts2py
+refused (`charAt`, `new Array(n).fill(0)`, three data fields named like methods) and where the
+compiled code ran slower than the hand-written module (`NAME_RUN` for the reference scan, one strip
+per file, two line prefilters, `String()` around the replaced text); `tools/ts2py/RULES.md`,
+*J96-3*. One `[[rebound]]` row is new; no emitter rule, helper or adapter row.
+
+The sweep: 17,700 seeded calls (seed 960305: `language_of`, `strip_noncode`, `scan_definitions`,
+`reference_names`, `walk_sources`, `build_graph`, `select_definitions`, `pagerank`, `repo_map` over
+generated trees) answered identically by the v0.40.0 module, the generated module and Node; between
+the two Pythons also with ints and floats kept apart (the shim answers `float` where a JS number is
+held as a Python int). 127 edge calls on the two Pythons alone (wrong types, `None`, NUL, links,
+`..`, astral text) answer the same values (one set's repr order differs).
+
+Where the hand-written Python and Node already answered differently at v0.40.0, the shim keeps
+Python's answer and nobody has ruled: 13 `UNRULED DIVERGENCE (J96-3)` cases in `--suite repomap`
+(`tools/conformance/lib/repomap_j96.mjs`, one literal per side in `repomap_j96.pins.json`, the Python
+pins equal to the v0.40.0 module's answers), beside 10 agreeing calls:
+- the join: a root or a `files` entry holding `link/..`, and an absolute `files` entry. Node's
+  `path.join` normalises lexically; Python joins with `Path` (`_generated.path_join` rebound, a
+  `[[rebound]]` row so the compiled module reads it).
+- a NUL in the root or a `files` entry: CPython raises `ValueError`; Node catches the throw (an empty
+  walk, an unreadable file).
+- `None` for `budget`, `damping`, `iterations` or `per_file`, `iterations=2.5`, `per_file=1.5`:
+  Python raises the TypeError it computed into (or echoes `None` on an empty tree); `??` and JS
+  arithmetic take them on Node.
+
+Timings, interleaved, best of 7, ms, a copy of this repository (2,327 files, 870 ranked) and
+`runtime-py/src/bantamkit` (CPython 3.12.13, Node v26.13.0; the compiled build of 96890fca):
+
+| input | v0.40.0 Python | generated, pure | generated, compiled | Node | Node before (c917cbf9) |
+|---|---|---|---|---|---|
+| repository copy | 1904.8 | 1851.6 | 1038.8 | 387.3 | 420.1 |
+| `bantamkit` package | 367.4 | 340.5 | 188.0 | 65.2 | 70.0 |
+
+One stage is slower and the whole is not: the rank (`pagerank`) takes 372 ms pure against 27 ms
+hand-written on the repository copy, because every edge of every round goes through `_js_mul`,
+`_js_div`, `_js_add` and `_js_rows` (the vector is indexed through a `Map` lookup, so the counted-loop
+proof does not apply), while the scan takes 1,219 ms against 1,666 ms (single pass, `NAME_RUN`).
+
+**The compiled build counts.** The compile set is 51 modules (50 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 52 interpreted)` on a checkout and `mypyc (51 compiled, 1
+interpreted)` on the platform wheel (the compiled gate at 96890fca: `51 of 51 compile-set modules from
+extensions`).
 
 ## Concurrency
 

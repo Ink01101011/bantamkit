@@ -3071,3 +3071,50 @@ what the literal does not (first `codec_module` call, best of 7: 0.114 -> 0.292 
 the registry alone still imported in 0.19-0.21 ms. Decoding stays on CPython's C codecs (`stdlib312.codec_decode`): a Python loop over the generated
 `SINGLE_BYTE_TABLES` is 57-92x slower on 1 MiB (J96-2 report). The entity map has no Python caller
 either (`docread.py`'s `html.unescape` reads `html.entities.html5`, equal to it on 3.11-3.14).
+
+## J96-3 (#316 G8: `repomap.ts` generated)
+
+`runtime-ts/src/repomap.ts` is compiled in the G1-G8 call (`_generated/repomap.py`) and
+`bantamkit/repomap.py` is a shim over it that keeps its 32 public names. No emitter rule is new and
+no emitter rule changed; no runtime helper and no adapter row was added (the module reaches `join`,
+`readdirSync`, `statSync`, `pyReadText`, `cmpCodepoint` and `Buffer.byteLength` through rows that
+were already there). One `[[rebound]]` row is new: `repomap.ts` `path_join` (below). Every other
+generated module recompiles byte for byte, the runtime and the adapters included.
+
+Refusals, each closed by respelling the TypeScript with Node's answer unchanged (the 17,700-call
+sweep below agrees with the v0.40.0 Python on every call after the respelling, and `--suite repomap`
+compares every stage):
+- `.charAt(i)` (9 uses): unsupported method. Each site is bounds-guarded, so `line[i]!` is the same
+  one-unit string.
+- `new Array<number>(n).fill(0)` (3 uses): `new Array(n)` and `.fill` are refused. A local
+  `zeros(n)` pushes `n` zeros.
+- `.count`, `.used`, `.listing` read off a value whose type is not a declared annotation (J87-12:
+  a data field named like a method is refused unless the receiver's declared type is a plain type
+  reference): `const out: Rendered = render(...)`, and `countOf(o: Omission)` for the footer's
+  `Map.get` result (`Omission | undefined` and an `as` cast are not plain references).
+
+Respelled for speed, Node's answer unchanged (the generated module first ran 6.2x slower than the
+hand-written Python on a copy of this repository, 11.8 s against 1.9 s):
+- `referenceNames`' character loop (`isNameStart` / `nameAt`, one `_js_less` / `_js_ge` per
+  character, which compare strings by UTF-16 unit) is the regex `NAME_RUN` with `String.match`,
+  which runs in `re`. The class is ASCII, so the two scans stop at the same place on both sides;
+  pinned by `test_reference_names_read_the_ascii_identifier_class_with_dollar` (red under a
+  `NAME_RUN` without `$`, which `--suite repomap` does not see).
+- `scanTree` strips a file once (`definitionsIn` / `namesIn` over the stripped lines) where it
+  stripped twice, and the definition scan skips a line that cannot open a definition
+  (`PYTHON_HEAD`, `ECMA_HEAD`) before the per-character work.
+- `stripNoncode` wraps the replaced text in `String(...)`: `.replace` is also a method of a class the
+  multi-module call compiles, so it lowers to `_js_dispatch` and the result loses its `str` fact
+  (every later string call on `lines` went generic). `String()` proves it again.
+
+The `[[rebound]]` row: `bantamkit/repomap.py` rebinds `_generated.path_join` to
+`os.fspath(Path(a) / b)`, the join the hand-written walk and scan used. Node's `path.join`
+normalises `..` lexically and the `Path` join leaves it to the file system, so the two runtimes
+already differed at v0.40.0 on a root or a `files` entry holding `link/..`, and on an absolute
+`files` entry (which `Path` lets replace the root). The rebinding keeps Python's answer; mypyc binds
+imports early, so the row is what lets the compiled module read the rebound name. The shim also
+raises where the hand-written module raised and the generated one does not (a NUL in a path;
+`None` or a float where an `int` option was computed with, which `??` and JS arithmetic accept).
+Those 13 calls are `UNRULED DIVERGENCE (J96-3)` cases in `--suite repomap`
+(`tools/conformance/lib/repomap_j96.mjs`, one literal per side); `docs/porting.md`, *G8 as it
+stands*, has the sweep and the timings.

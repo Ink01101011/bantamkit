@@ -61,6 +61,7 @@ for these modules, and `tools/ts2py` (a Rust compiler built on oxc; its subset i
 | `hooknative.py` | `hooknative.ts`: `realDir`, the host's native memory directory (`resolveNativeMemory`, `nativeMemoryDir`) and A's export into it, split out of `hookadapter.ts` so the capability tiers do not import the hook dispatcher (#316 G7, J95-6) | 1 — Core, as `storage/tiers`, which imports it (the hook adapter `hookadapter.py` imports it too) | `bantamkit/hooknative.py` (`NativeMemory`, `NativeExport`; the hand-written resolver, `_real_dir` fallback and fact text it kept until J95-F are gone, owner rulings S1-S5 of 2026-12-05: `docs/porting.md`, *G7: the owner rulings of 2026-12-05 landed*); `hookmessage.ts` is an adapter row |
 | `hookadapter.py` | `hookadapter.ts`: the hook dispatch's synchronous core, every arm (#316 G7, J95-7B); its process steps (`hookio.ts`: stdout, the compaction and dream children, the update probe) are adapter rows, and its stdin shell is hand-written on each side (`hookshell.ts` on Node) | the layer of the hand-written module it replaced (`mcpserver.py`'s `--hook` runs it) | `bantamkit/hookadapter.py`: the hand-written stdin shell (`run_hook`: stdin read whole and decoded once, the SessionStart skills-line loader; owner ruling Q2) over the generated dispatch |
 | `charsets.py`, `htmlentities.py` | `charsets.ts` (CPython 3.12.13's codec registry and single-byte tables, written by `runtime-ts/scripts/charsets-table.py`), `htmlentities.ts` (the HTML5 entity table; #316 G8, J96-2) | 1 — Core (data only) | none yet: `bantamkit/_codecs312.py` keeps its literal of the same registry (held equal by `--suite charsets`; cheaper to import), and the tables and the entity map have no Python caller until `docread` is generated (the reader decodes with CPython's codecs and `html.unescape`) |
+| `repomap.py` | `repomap.ts`: the ranked definition map behind `repo_map` (the walk, the scan, the graph, the rank, the listing; #316 G8, J96-3) | 1 — Core (deterministic mechanics over files on disk; `mcpserver.py` and `evalrun.py` call it) | `bantamkit/repomap.py` (the dataclasses, the converters, and the Python answers the TypeScript does not give: the `Path` join rebound over the generated `path_join`, the NUL and option checks; `docs/porting.md`, *G8 as it stands*) |
 | none: reached through an adapter row | `oserror.ts` (`isOsError`), `skillreportdeps.ts` (the `skillreportDeps` test seam), both Node-only modules (#316 G6) | as the row above | — |
 | `_ts2py_runtime.py`, `_ts2py_adapters.py` | `tools/ts2py/python/ts2py/runtime.py`, `tools/ts2py-bantamkit/adapters.py` | support, no layer | — |
 
@@ -78,7 +79,7 @@ boundary. Two seams keep it there:
   error. JS semantics the subset needs (`===`, UTF-16 strings, `sort`) are in
   `_ts2py_runtime.py`.
 
-**The compiled build.** The same 49 modules and `_ts2py_runtime.py` are also compiled with mypyc
+**The compiled build.** The same 50 modules and `_ts2py_runtime.py` are also compiled with mypyc
 into the platform wheels on PyPI (`BANTAMKIT_MYPYC=1` in `runtime-py/hatch_build.py`,
 `tools/release/build-wheels.sh`); `_ts2py_adapters.py` stays interpreted. Compiling moves no
 layer and changes no answer: the conformance suites run against both builds

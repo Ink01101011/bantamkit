@@ -538,6 +538,14 @@ The codec registry and the HTML5 entity table the document reader's port uses
 (#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
 through; no answer changes, and decoding still runs on CPython's codecs.
 
+The repo map (`bantamkit.repomap`, the `repo_map` tool's engine) is compiled from
+`runtime-ts/src/repomap.ts` as well (#316 G8, J96-3); `bantamkit/repomap.py` keeps its public names
+over it. No answer changes: over 17,700 seeded calls and 127 edge calls the module answers what 0.40
+answered. Where 0.40's Python and npm packages already answered differently (a root or a `files`
+entry holding `link/..` or an absolute path, a NUL in a path, `None` or a float for an option), the
+Python package keeps its 0.40 answer; those 13 calls are pinned and wait for a ruling
+(`docs/porting.md`, *G8 as it stands*).
+
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1
