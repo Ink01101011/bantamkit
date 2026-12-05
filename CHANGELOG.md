@@ -485,6 +485,12 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     of a cwd holding a NUL, or a lone surrogate the OS cannot encode (`/repo/a\0b`, `/repo/x\ud800`),
     answers the repository above it; 0.40 answered None. `relpath(repo, "/repo/Src/a\0b.ts")` answers
     `Src/a\u0000b.ts`; 0.40 answered None, so an Edit of such a path now writes that touch row.
+    The hook process answers a cwd holding a lone surrogate (high, `x\ud800y`, or low, `x\udc80y`)
+    as the npm package does on every event: PostToolUse writes its touch row and usage event,
+    UserPromptSubmit and Stop answer normally (a dream preview), and SessionStart injects with no
+    warning. 0.40 logged `UnicodeEncodeError` as `error` on PostToolUse and UserPromptSubmit (and on
+    Stop for the low one), dream-skipped Stop as `unresolved-store` for the high one, and warned on
+    SessionStart (`'utf-8' codec can't encode character '\ud800' …`) before injecting.
 73. **The turn snapshot and `linked_names` answer as the npm package does** (F2-F6).
     `touch.bashturn.changed` compares entries as JSON text (`[..., true]` against `[..., 1]` is a
     change; a `null` entry against none is a change); 0.40 compared with `!=`. `save_turn` writes

@@ -338,6 +338,7 @@ W2_LSTAT = {
     "/w/junction-drive": _st(stat.S_IFDIR | 0o777, DIRECTORY | REPARSE, MOUNT_POINT),
     "/w/junction-volume": _st(stat.S_IFDIR | 0o777, DIRECTORY | REPARSE, MOUNT_POINT),
     "/w/lx": _st(stat.S_IFLNK | 0o666, REPARSE, LX_SYMLINK),
+    "/w/lx-invalid": _st(stat.S_IFLNK | 0o666, REPARSE, LX_SYMLINK),
     "/w/alias": _st(stat.S_IFREG | 0o666, REPARSE, APPEXECLINK),
     "/w/alias-relative": _st(stat.S_IFREG | 0o666, REPARSE, APPEXECLINK),
     "/w/surrogate": _st(stat.S_IFDIR | 0o777, DIRECTORY | REPARSE, OTHER_SURROGATE),
@@ -348,6 +349,8 @@ W2_POINTS = {
     "/w/junction-drive": (MOUNT_POINT, "\\??\\D:\\t"),
     "/w/junction-volume": (MOUNT_POINT, "\\??\\Volume{0b1e2c3d-0000-0000-0000-000000000000}\\"),
     "/w/lx": (LX_SYMLINK, b"/mnt/c/t"),
+    # J95-X: a WSL target holding an invalid UTF-8 byte; libuv's length is the 8 bytes.
+    "/w/lx-invalid": (LX_SYMLINK, b"/mnt/c/\xff"),
     "/w/alias": (APPEXECLINK, ["Pkg", "App", "C:\\Program Files\\WindowsApps\\a.exe", "0"]),
     "/w/alias-relative": (APPEXECLINK, ["Pkg", "App", "a.exe", "0"]),
     "/w/surrogate": (OTHER_SURROGATE, None),
@@ -366,6 +369,7 @@ W2_NODE = {
     "/w/junction-drive": (False, False, True, 4),
     "/w/junction-volume": (True, False, False, 0),
     "/w/lx": (False, False, True, 8),
+    "/w/lx-invalid": (False, False, True, 8),
     "/w/alias": (False, False, True, 34),
     "/w/alias-relative": (False, True, False, 0),
     "/w/surrogate": (True, False, False, 0),
@@ -416,6 +420,65 @@ def test_w3_readlink_sync_on_nt_strips_the_nt_prefix_as_libuv(
     with pytest.raises(OSError) as e:
         adapters.readlink_sync("/w/vol")
     assert e.value.errno == errno.EINVAL
+
+
+def test_w2_readlink_of_a_wsl_symlink_decodes_its_bytes_as_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # J95-X: libuv answers the target bytes, Node makes a string of them as UTF-8 (U+FFFD for an
+    # invalid byte); J95-F's code answered the surrogateescape code point U+DCFF.
+    monkeypatch.setattr(adapters, "_os", _FakeNtStat({"/w/lx-invalid": W2_LSTAT["/w/lx-invalid"]}))
+    monkeypatch.setattr(adapters, "_nt_reparse_point", lambda p: W2_POINTS.get(p), raising=False)
+    assert adapters.readlink_sync("/w/lx-invalid") == "/mnt/c/\ufffd"
+
+
+def test_nt_reparse_point_hands_the_handle_over_as_a_handle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # J95-X: `CreateFileW`, `DeviceIoControl` and `CloseHandle` declared, so a HANDLE above 2**31
+    # travels as a pointer-sized HANDLE, not ctypes' default C int. A fake kernel32 records what
+    # each declared function receives (ctypes' own conversion of the declared argtypes).
+    import ctypes
+    import struct
+    from ctypes import wintypes
+
+    big = 2**40 + 4
+    seen: dict[str, object] = {}
+
+    class _Fn:
+        def __init__(self, name: str, answer):
+            self.name, self.answer = name, answer
+            self.argtypes = None
+            self.restype = None
+
+        def __call__(self, *args):
+            assert self.argtypes is not None and len(args) == len(self.argtypes), self.name
+            for t, a in zip(self.argtypes, args, strict=True):
+                if a is not None:
+                    t.from_param(a)  # raises where the declared type cannot carry the value
+            seen[self.name] = args
+            return self.answer(*args)
+
+    def ioctl(handle, code, _i, _n, buf, size, got, _o):
+        head = struct.pack("<IHH", SYMLINK, 12, 0) + struct.pack("<HHHHI", 0, 4, 4, 4, 0)
+        body = head + "C:\\t".encode("utf-16-le")[:8]
+        ctypes.memmove(buf, body, len(body))
+        got._obj.value = len(body)
+        return 1
+
+    kernel32 = SimpleNamespace(
+        CreateFileW=_Fn("CreateFileW", lambda *a: big),
+        DeviceIoControl=_Fn("DeviceIoControl", ioctl),
+        CloseHandle=_Fn("CloseHandle", lambda h: 1),
+    )
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: kernel32, raising=False)
+    monkeypatch.setattr(adapters, "_NT_KERNEL32", [])
+    point = adapters._nt_reparse_point("C:\\w\\l")
+    assert point is not None and point[0] == SYMLINK
+    assert kernel32.DeviceIoControl.argtypes[0] is wintypes.HANDLE
+    assert kernel32.CloseHandle.argtypes == (wintypes.HANDLE,)
+    assert kernel32.CreateFileW.restype is wintypes.HANDLE
+    assert seen["DeviceIoControl"][0] == big and seen["CloseHandle"] == (big,)
 
 
 class _FakeNtScandirW1:

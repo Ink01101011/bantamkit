@@ -323,26 +323,6 @@ def assets_root():
     return str(_assets_root())
 
 
-def _holds_surrogate(text):
-    if text.isascii():
-        return False
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return True
-    return False
-
-
-def _checked_path(path, what):
-    if not isinstance(path, str):
-        raise TypeError(f"ts2py: {what} of anything but a string path is outside the subset")
-    if "\0" in path or _holds_surrogate(path):
-        raise TypeError(
-            f"ts2py: {what} of a path holding NUL or a lone surrogate is outside the subset"
-        )
-    return path
-
-
 def exists_sync(path, *_):
     if path is None or path is _JS_UNDEFINED or isinstance(path, (bool, int, float)):
         return False
@@ -356,9 +336,7 @@ def read_file_sync(path, encoding=_JS_UNDEFINED, *_):
         return read_file_bytes(path)
     if encoding not in ("utf8", "utf-8"):
         raise TypeError("ts2py: fs.readFileSync with an encoding but 'utf8' is outside the subset")
-    if isinstance(path, str) and "\0" in path:
-        _node_path(path, "fs.readFileSync")
-    with open(_checked_path(path, "fs.readFileSync"), "rb") as handle:
+    with open(_node_path(path, "fs.readFileSync"), "rb") as handle:
         data = handle.read()
     return data.decode("utf-8", "replace")
 
@@ -670,12 +648,16 @@ def lstat_sync(path, *rest):
     p = _node_path(path, "fs.lstatSync")
     st = _os.lstat(p)
     if _os.name == "nt" and getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT:
-        target = _nt_readlink(p)
+        point = _nt_reparse_point(p)
+        target = None if point is None else _nt_readlink_data(*point)
         if target is None:
             st = _os.stat(p)
             return BigIntStats(st) if bigint else Stats(st)
         link = _NtBigIntStats(st) if bigint else _NtStats(st)
-        size = len(target.encode("utf-8", "surrogatepass"))
+        if point[0] == _IO_REPARSE_TAG_LX_SYMLINK:
+            size = len(bytes(point[1]))
+        else:
+            size = len(target.encode("utf-8", "surrogatepass"))
         link.__dict__["size"] = _JsBigInt(size) if bigint else size
         return link
     return BigIntStats(st) if bigint else Stats(st)
@@ -786,7 +768,7 @@ def _nt_readlink_data(tag, data):
                 w = "\\" + w[7:]
         return w
     if tag == _IO_REPARSE_TAG_LX_SYMLINK:
-        return bytes(data).decode("utf-8", "surrogateescape")
+        return bytes(data).decode("utf-8", "replace")
     if tag == _IO_REPARSE_TAG_MOUNT_POINT:
         return data[4:] if _nt_drive_form(data) else None
     if tag == _IO_REPARSE_TAG_APPEXECLINK:
@@ -799,13 +781,48 @@ def _nt_readlink_data(tag, data):
     return None
 
 
+_NT_KERNEL32 = []
+
+
+def _nt_kernel32():
+    if not _NT_KERNEL32:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.DeviceIoControl.argtypes = (
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        )
+        kernel32.DeviceIoControl.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        _NT_KERNEL32.append(kernel32)
+    return _NT_KERNEL32[0]
+
+
 def _nt_reparse_point(path):
     import ctypes
     import struct
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32 = _nt_kernel32()
     handle = kernel32.CreateFileW(path, 0, 0x7, None, 3, 0x00200000 | 0x02000000, None)
     if handle in (None, wintypes.HANDLE(-1).value):
         return None
@@ -2340,8 +2357,82 @@ def py_stat_is_file(path, *_):
     return _stat.S_ISREG(mode)
 
 
+class _PyResolveRuntimeError(_JsError, RuntimeError):
+
+    _js_name = "RuntimeError"
+    name = "RuntimeError"
+
+
+_PyResolveRuntimeError.__module__ = "builtins"
+_PyResolveRuntimeError.__qualname__ = "RuntimeError"
+
+
+class _PyResolveValueError(_JsError, ValueError):
+
+    _js_name = "ValueError"
+    name = "ValueError"
+
+
+_PyResolveValueError.__module__ = "builtins"
+_PyResolveValueError.__qualname__ = "ValueError"
+
+
+def _posix_joinrealpath_node(path, rest, seen):
+    if rest.startswith("/"):
+        rest = rest[1:]
+        path = "/"
+    while rest:
+        name, _sep, rest = rest.partition("/")
+        if not name or name == ".":
+            continue
+        if name == "..":
+            if path:
+                path, name = _os.path.split(path)
+                if name == "..":
+                    path = _os.path.join(path, "..", "..")
+            else:
+                path = ".."
+            continue
+        newpath = _os.path.join(path, name)
+        try:
+            is_link = _stat.S_ISLNK(_os.lstat(_os_text(newpath)).st_mode)
+        except OSError:
+            is_link = False
+        if not is_link:
+            path = newpath
+            continue
+        if newpath in seen:
+            path = seen[newpath]
+            if path is not None:
+                continue
+            return _os.path.join(newpath, rest), False
+        seen[newpath] = None
+        path, ok = _posix_joinrealpath_node(path, _os.readlink(_os_text(newpath)), seen)
+        if not ok:
+            return _os.path.join(path, rest), False
+        seen[newpath] = path
+    return path, True
+
+
+def _posix_resolve_node(path):
+    resolved = _os.path.abspath(_posix_joinrealpath_node("", path, {})[0])
+    try:
+        _os.stat(_os_text(resolved))
+    except OSError as e:
+        if e.errno == _errno.ELOOP:
+            raise RuntimeError(f"Symlink loop from {resolved!r}") from None
+    return resolved
+
+
 def py_resolve(path, *_):
-    return str(_stdlib312().path_resolve(path))
+    try:
+        if _os.name != "nt" and isinstance(path, str) and _os_text(path) != path:
+            return _posix_resolve_node(path)
+        return str(_stdlib312().path_resolve(path))
+    except RuntimeError as error:
+        raise _PyResolveRuntimeError(str(error)) from None
+    except ValueError as error:
+        raise _PyResolveValueError(str(error)) from None
 
 
 def py_stat_is_dir(path, *_):
@@ -2895,7 +2986,8 @@ def spawn_retention_child(cwd, home, *_):
         kwargs["start_new_session"] = True
     try:
         subprocess.Popen(
-            [sys.executable, "-m", "bantamkit.storage.retention", cwd, home], **kwargs
+            [sys.executable, "-m", "bantamkit.storage.retention", _os_text(cwd), _os_text(home)],
+            **kwargs,
         )
     except Exception:  # noqa: BLE001 - a spawn this cannot make is never a failed session
         return False
@@ -2985,7 +3077,7 @@ def hook_dream_child(cwd, *_):
     stderr = ""
     try:
         done = _subprocess.run(  # argv list, no shell, the script is ours
-            [_sys.executable, "-c", _DREAM_CHILD, cwd],
+            [_sys.executable, "-c", _DREAM_CHILD, _os_text(cwd)],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -3030,7 +3122,7 @@ def hook_native_realpath(filename, *_):
 
 
 def hook_same_store(store, profile, *_):
-    return _os.path.realpath(store) == _os.path.realpath(profile)
+    return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
 
 
 def hook_cut_out(text, n, *_):

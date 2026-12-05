@@ -213,16 +213,16 @@ const SPECS = [
   // `realpath` raises ValueError (`lstat: embedded null character in path`) out of it; Node's port
   // treats the failed `lstat` as "not a link" and answers the path, and the store's next fs call
   // throws the `OSError` (errno 0, `ERR_INVALID_ARG_VALUE`) `asPyOSError` makes, which the arms
-  // catch. v0.40.0's Python warned (SessionStart) and dream-skipped (Stop) with the ValueError's
-  // text; the generated dispatch (J95-7B) lets the ValueError out (`_js_catch` does not take it),
-  // logged as `error`.
+  // catch. J95-X restored v0.40.0's Python answers (the `py_resolve` adapter raises the ValueError
+  // with JS's Error face, so the generated catch holds it as v0.40.0's `except Exception` did): what
+  // still differs is the message each side logs, and on UserPromptSubmit the error class.
   ...[
-    ['session-start', (c) => ({ hook_event_name: 'SessionStart', source: 'startup', cwd: c }), 'SessionStart: Python logs `error` (`ValueError: lstat: embedded null character in path`); Node warns twice with the `ERR_INVALID_ARG_VALUE` OSError text and injects its context (344 bytes). v0.40.0 Python warned with the ValueError text and injected.'],
+    ['session-start', (c) => ({ hook_event_name: 'SessionStart', source: 'startup', cwd: c }), 'SessionStart: both warn twice and inject their context (344 bytes); Python (as v0.40.0) warns `lstat: embedded null character in path`, Node `[Errno 0] ERR_INVALID_ARG_VALUE: The argument \'path\' must be …`.'],
     ['user-prompt', (c) => ({ hook_event_name: 'UserPromptSubmit', prompt: 'how do I fix the touch hook', cwd: c }), 'UserPromptSubmit: both log `error`, Python `ValueError: lstat: embedded null character in path` (as v0.40.0), Node `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: …`.'],
-    ['stop', (c) => ({ hook_event_name: 'Stop', cwd: c }), 'Stop: Python logs `error` (`ValueError: lstat: …`); Node logs `dream-skip` / `unresolved-store` with the `ERR_INVALID_ARG_VALUE` OSError text. v0.40.0 Python logged `dream-skip` with the ValueError text.'],
+    ['stop', (c) => ({ hook_event_name: 'Stop', cwd: c }), 'Stop: both log `dream-skip` / `unresolved-store`; Python (as v0.40.0) with `lstat: embedded null character in path`, Node with the `ERR_INVALID_ARG_VALUE` OSError text.'],
   ].map(([n, body, why]) => ({
     name: `f1/${n}/cwd-holding-a-nul`,
-    why: `J95-F (new): a cwd holding a NUL reaches the store's \`pyResolve\`. ${why}`,
+    why: `J95-F (new; J95-X restored v0.40.0's Python): a cwd holding a NUL reaches the store's \`pyResolve\`. ${why}`,
     bed: repo,
     home: (h) => {
       mkdirSync(join(h, '.bantamkit'), { recursive: true });
@@ -230,6 +230,65 @@ const SPECS = [
     },
     stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(join(r, 'Proj', 'a\u0000b')) }),
     mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+  })),
+  // J95-X (F1 as ruled, review finding A): a cwd holding a lone surrogate, high (U+D800, no
+  // encoding takes it) or low (U+DC80, a POSIX surrogateescape byte), on every event that reads
+  // the cwd. Node writes an unencodable one as U+FFFD to the OS. Python answered `error` (a ts2py
+  // refusal) on every event until J95-X: the generated dispatch's `.mcp.json` read went through a
+  // path check that refused a lone surrogate; then, for U+D800, CPython's own encode raised
+  // `UnicodeEncodeError` out of `pyResolve`, `sameStore`'s realpath and the dream and retention
+  // child argv. Each now hands the OS what Node's fs and spawn hand it (`_node_path` / `_os_text`).
+  // The dream state's `fingerprint` hashes the store roots, which hold each side's HOME (two
+  // directories here), so it is masked. Measured with one HOME (J95-X scratch probe): at the U+D800
+  // cwd the two fingerprints are equal; at the U+DC80 cwd Python hashes the real byte (0x80) and
+  // Node U+FFFD, the ruled G2 target-specific row (docs/porting.md).
+  ...[
+    ['lone-high-surrogate', (r) => join(r, 'Proj', 'Src', `x${String.fromCharCode(0xd800)}y`)],
+    ['lone-low-surrogate', (r) => join(r, 'Proj', 'Src', `x${String.fromCharCode(0xdc80)}y`)],
+  ].flatMap(([kind, cwdOf]) => [
+    ['session-start', (c) => ({ hook_event_name: 'SessionStart', source: 'startup', cwd: c })],
+    ['user-prompt', (c) => ({ hook_event_name: 'UserPromptSubmit', prompt: 'see Src/Main.ts', cwd: c })],
+    ['pre-read', (c, r) => ({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: join(r, 'Proj', 'README.md') }, cwd: c })],
+    ['post-edit', (c, r) => ({ hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: join(r, 'Proj', 'Src', 'Main.ts') }, tool_response: {}, cwd: c })],
+    ['stop', (c) => ({ hook_event_name: 'Stop', cwd: c })],
+    ['pre-compact', (c) => ({ hook_event_name: 'PreCompact', trigger: 'auto', cwd: c })],
+  ].map(([n, body]) => ({
+    name: `f1/${n}/cwd-holding-a-${kind}`,
+    agree: true,
+    bed: repo,
+    home: (h) => {
+      mkdirSync(join(h, '.bantamkit'), { recursive: true });
+      writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
+    },
+    stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(cwdOf(r), r) }),
+    mask: (text) => {
+      const t = text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"')
+        .replace(/\\"sig\\":\\"[0-9.]+\|/g, '\\"sig\\":\\"<MTIME>|').replace(/\\"at\\":\\"[^\\"]*\\"/g, '<AT>')
+        .replace(/"ms\\": \d+/g, '"ms\\": <MS>').replace(/\\"ts\\":\\"[^\\"]*\\"/g, '<TS>');
+      return t.replace(/\\"fingerprint\\":\\"[0-9a-f]{64}\\"/g, '<FINGERPRINT>');
+    },
+  }))),
+  // J95-X (review finding B, v0.40.0 restored): a cwd inside a symlink loop (`<bed>/loop` a link to
+  // itself). 3.12's `Path.resolve` raises `RuntimeError` (`Symlink loop from …`), Node's port
+  // throws its `PyRuntimeError` with the same text. v0.40.0's Python and Node both warn twice and
+  // inject on SessionStart and log `dream-skip` / `unresolved-store` on Stop, and both log
+  // `error` on UserPromptSubmit; J95-7B's generated catch took JS errors only, so Python logged
+  // `error` on all three until the `py_resolve` adapter raised it with JS's Error face (J95-X).
+  ...[
+    ['session-start', (c) => ({ hook_event_name: 'SessionStart', source: 'startup', cwd: c })],
+    ['user-prompt', (c) => ({ hook_event_name: 'UserPromptSubmit', prompt: 'see Src/Main.ts', cwd: c })],
+    ['stop', (c) => ({ hook_event_name: 'Stop', cwd: c })],
+  ].map(([n, body]) => ({
+    name: `b/${n}/cwd-in-a-symlink-loop`,
+    agree: true,
+    bed: (r) => { repo(r); symlinkSync(join(r, 'loop'), join(r, 'loop')); },
+    home: (h) => {
+      mkdirSync(join(h, '.bantamkit'), { recursive: true });
+      writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
+    },
+    stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(join(r, 'loop', 'x')) }),
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"')
+      .replace(/"ms\\": \d+/g, '"ms\\": <MS>').replace(/\\"ts\\":\\"[^\\"]*\\"/g, '<TS>'),
   })),
   // H1 (owner ruling 2026-12-05, landed in J95-F): a payload holding `NaN` / `Infinity` is a
   // parse error on both, as `JSON.parse` reads it. Was held by J95-7B's shell (CPython's `json`

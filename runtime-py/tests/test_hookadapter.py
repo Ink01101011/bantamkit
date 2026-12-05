@@ -3105,3 +3105,57 @@ def test_ledger_path_names_the_file_as_node_does(tmp_path):
     assert name(True) == "ledger-true.json"
     assert name(5.0) == "ledger-5.json"
     assert name(None) == "ledger-nosession.json"
+
+
+# J95-X (#316 G7, review findings A and B): the adapters a hook reaches with a cwd holding a lone
+# surrogate or inside a symlink loop. The hook-process specs (`--suite hooks`, `f1/*/cwd-holding-a-
+# lone-*-surrogate`, `b/*/cwd-in-a-symlink-loop`) run with retention off, so the retention spawn's
+# argv is pinned here.
+_LONE_HIGH = chr(0xD800)
+
+
+def test_retention_child_spawns_at_a_cwd_holding_a_lone_high_surrogate(tmp_path, monkeypatch):
+    import subprocess
+
+    from bantamkit._generated import _ts2py_adapters as adapters
+
+    seen = []
+
+    class _Popen:
+        def __init__(self, argv, **_kwargs):
+            # What CPython's own spawn does first: encode every argv string for the OS.
+            seen.append([__import__("os").fsencode(a) for a in argv])
+
+    monkeypatch.setattr(subprocess, "Popen", _Popen)
+    cwd = str(tmp_path / f"x{_LONE_HIGH}y")
+    assert adapters.spawn_retention_child(cwd, str(tmp_path)) is True
+    # Node's spawn writes the string as UTF-8, the lone surrogate as U+FFFD.
+    assert seen[0][-2] == str(tmp_path / "x\ufffdy").encode("utf-8")
+
+
+def test_py_resolve_keeps_a_lone_high_surrogate_as_node_does(tmp_path):
+    from bantamkit._generated import _ts2py_adapters as adapters
+
+    real = os.path.realpath(tmp_path)
+    got = adapters.py_resolve(str(tmp_path / f"x{_LONE_HIGH}y" / "z"))
+    assert got == f"{real}/x{_LONE_HIGH}y/z"
+
+
+def test_py_resolve_errors_keep_their_class_and_take_the_generated_catch(tmp_path):
+    import traceback
+
+    from bantamkit._generated import _ts2py_adapters as adapters
+    from bantamkit._generated._ts2py_runtime import _js_catch
+
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    for path, cls, text in (
+        (str(tmp_path / "loop" / "x"), RuntimeError, "Symlink loop from "),
+        (str(tmp_path / "a\0b"), ValueError, "embedded null"),
+    ):
+        with pytest.raises(cls) as caught:
+            adapters.py_resolve(path)
+        assert text in str(caught.value)
+        assert _js_catch(caught.value) is caught.value
+        line = "".join(traceback.format_exception_only(caught.value))
+        assert line.startswith(f"{cls.__name__}: ")
+

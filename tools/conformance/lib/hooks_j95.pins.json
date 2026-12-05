@@ -464,6 +464,651 @@
    }
   }
  },
+ "f1/post-edit/file-path-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/a\\u0000b.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/post-edit/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-a\\u0000b\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/pre-read/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "PreToolUse",
+     "action": "record",
+     "file": "<BED>/Proj/Src/Main.ts",
+     "size": 2
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.json": "{\"reads\":{\"s1|<BED>/Proj/Src/Main.ts||\":{\"sig\":\"<MTIME>|2\",<AT>,\"count\":1,\"refused\":false,\"transcript\":\"s1\",\"file\":\"<BED>/Proj/Src/Main.ts\"}}}"
+   }
+  }
+ },
+ "f1/post-bash/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-a\\u0000b\",\"tool\":\"Bash\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/pre-bash/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {}
+  }
+ },
+ "f1/pre-compact/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "Preserve verbatim: every number the user was shown, every decision the user made, and any pending operator step.",
+   "log": [
+    {
+     "event": "PreCompact",
+     "trigger": "auto",
+     "ledgerFiles": 0,
+     "capped": 0,
+     "listed": 0,
+     "checkpoint": null,
+     "cursor": null,
+     "cpScanned": 0,
+     "cpSkipped": 0,
+     "cpBytes": 0,
+     "bytes": 112
+    }
+   ],
+   "files": {}
+  }
+ },
+ "f1/session-start/cwd-holding-a-nul": {
+  "py": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "warn": "lstat: embedded null character in path"
+    },
+    {
+     "event": "SessionStart",
+     "warn": "queries: lstat: embedded null character in path"
+    },
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj/a\u0000b",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "warn": "[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
+    },
+    {
+     "event": "SessionStart",
+     "warn": "queries: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
+    },
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj/a\u0000b",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/user-prompt/cwd-holding-a-nul": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "error",
+     "error": "ValueError: lstat: embedded null character in path"
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "error",
+     "error": "OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>/P...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/stop/cwd-holding-a-nul": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "unresolved-store",
+     "error": "lstat: embedded null character in path"
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "unresolved-store",
+     "error": "[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>/Proj/a\\x...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/session-start/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj/Src/x\ud800y",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/user-prompt/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/pre-read/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "PreToolUse",
+     "action": "record",
+     "file": "<BED>/Proj/README.md",
+     "size": 2
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.json": "{\"reads\":{\"s1|<BED>/Proj/README.md||\":{\"sig\":\"<MTIME>|2\",<AT>,\"count\":1,\"refused\":false,\"transcript\":\"s1\",\"file\":\"<BED>/Proj/README.md\"}}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/post-edit/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{<TS>,\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/tool-metrics/events.jsonl": "{<TS>,\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-Src-x\\ud800y\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/stop/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-preview",
+     "dryRun": true,
+     "status": "nothing-to-consolidate",
+     "wouldMerge": 0,
+     "wouldConsume": 0,
+     "wouldAbsolutise": 0,
+     "wouldSupersede": 0,
+     "changes": 0,
+     "indexBefore": 0,
+     "indexProjected": 0,
+     "budget": 24000,
+     "storeMoved": false
+    }
+   ],
+   "files": {
+    "hooks/dream-state.json": "{<FINGERPRINT>,<AT>,\"status\":\"nothing-to-consolidate\",\"dryRun\":true}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/pre-compact/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "Preserve verbatim: every number the user was shown, every decision the user made, and any pending operator step.",
+   "log": [
+    {
+     "event": "PreCompact",
+     "trigger": "auto",
+     "ledgerFiles": 0,
+     "capped": 0,
+     "listed": 0,
+     "checkpoint": null,
+     "cursor": null,
+     "cpScanned": 0,
+     "cpSkipped": 0,
+     "cpBytes": 0,
+     "bytes": 112
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/session-start/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj/Src/x\udc80y",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/user-prompt/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/pre-read/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "PreToolUse",
+     "action": "record",
+     "file": "<BED>/Proj/README.md",
+     "size": 2
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.json": "{\"reads\":{\"s1|<BED>/Proj/README.md||\":{\"sig\":\"<MTIME>|2\",<AT>,\"count\":1,\"refused\":false,\"transcript\":\"s1\",\"file\":\"<BED>/Proj/README.md\"}}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/post-edit/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{<TS>,\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/tool-metrics/events.jsonl": "{<TS>,\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-Src-x\\udc80y\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/stop/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-preview",
+     "dryRun": true,
+     "status": "nothing-to-consolidate",
+     "wouldMerge": 0,
+     "wouldConsume": 0,
+     "wouldAbsolutise": 0,
+     "wouldSupersede": 0,
+     "changes": 0,
+     "indexBefore": 0,
+     "indexProjected": 0,
+     "budget": 24000,
+     "storeMoved": false
+    }
+   ],
+   "files": {
+    "hooks/dream-state.json": "{<FINGERPRINT>,<AT>,\"status\":\"nothing-to-consolidate\",\"dryRun\":true}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/pre-compact/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "Preserve verbatim: every number the user was shown, every decision the user made, and any pending operator step.",
+   "log": [
+    {
+     "event": "PreCompact",
+     "trigger": "auto",
+     "ledgerFiles": 0,
+     "capped": 0,
+     "listed": 0,
+     "checkpoint": null,
+     "cursor": null,
+     "cpScanned": 0,
+     "cpSkipped": 0,
+     "cpBytes": 0,
+     "bytes": 112
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "b/session-start/cwd-in-a-symlink-loop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "warn": "Symlink loop from '<BED>/loop/x'"
+    },
+    {
+     "event": "SessionStart",
+     "warn": "queries: Symlink loop from '<BED>/loop/x'"
+    },
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/loop/x",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "b/user-prompt/cwd-in-a-symlink-loop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "error",
+     "error": "RuntimeError: Symlink loop from '<BED>/loop/x'"
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "b/stop/cwd-in-a-symlink-loop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "unresolved-store",
+     "error": "Symlink loop from '<BED>/loop/x'"
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "stdin/nan-in-the-payload": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/infinity-in-the-payload": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "usage-event/tool-name-a-list": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "usage-event/tool-name-an-object": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "mirror/an-oserror-out-of-the-save": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "action": "mirror-refused",
+     "event": "PostToolUse",
+     "file": "<BED>/host/memory/lesson-one.md",
+     "nativeBranch": "transcript",
+     "name": "lesson-one",
+     "reason": "[Errno 21] Is a directory: '<BED>/Proj/.bantamkit/memory/index.md.<PID>.<RAND>.tmp' -> '<BED>/Proj/.bantamkit/memory/index.md'"
+    }
+   ],
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Write\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
  "stdin/empty": {
   "pin": {
    "exit": 0,
@@ -788,274 +1433,6 @@
     "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
     "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
     "~native/MEMORY.md": "# idx\n"
-   }
-  }
- },
- "stdin/nan-in-the-payload": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "parse-error",
-     "bytesOver": 0,
-     "sha256IsOfTheInput": true
-    }
-   ],
-   "files": {}
-  }
- },
- "stdin/infinity-in-the-payload": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "parse-error",
-     "bytesOver": 0,
-     "sha256IsOfTheInput": true
-    }
-   ],
-   "files": {}
-  }
- },
- "usage-event/tool-name-a-list": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  }
- },
- "usage-event/tool-name-an-object": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  }
- },
- "mirror/an-oserror-out-of-the-save": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "action": "mirror-refused",
-     "event": "PostToolUse",
-     "file": "<BED>/host/memory/lesson-one.md",
-     "nativeBranch": "transcript",
-     "name": "lesson-one",
-     "reason": "[Errno 21] Is a directory: '<BED>/Proj/.bantamkit/memory/index.md.<PID>.<RAND>.tmp' -> '<BED>/Proj/.bantamkit/memory/index.md'"
-    }
-   ],
-   "files": {
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Write\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  }
- },
- "f1/post-edit/file-path-holding-a-nul": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "hooks/git-probe.json": "<probe>",
-    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/a\\u0000b.ts\"}\n",
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  }
- },
- "f1/post-edit/cwd-holding-a-nul": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "hooks/git-probe.json": "<probe>",
-    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-a\\u0000b\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  }
- },
- "f1/pre-read/cwd-holding-a-nul": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "PreToolUse",
-     "action": "record",
-     "file": "<BED>/Proj/Src/Main.ts",
-     "size": 2
-    }
-   ],
-   "files": {
-    "hooks/ledger-s1.json": "{\"reads\":{\"s1|<BED>/Proj/Src/Main.ts||\":{\"sig\":\"<MTIME>|2\",<AT>,\"count\":1,\"refused\":false,\"transcript\":\"s1\",\"file\":\"<BED>/Proj/Src/Main.ts\"}}}"
-   }
-  }
- },
- "f1/post-bash/cwd-holding-a-nul": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {
-    "hooks/git-probe.json": "<probe>",
-    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-a\\u0000b\",\"tool\":\"Bash\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
-   }
-  }
- },
- "f1/pre-bash/cwd-holding-a-nul": {
-  "pin": {
-   "exit": 0,
-   "stdout": "",
-   "log": null,
-   "files": {}
-  }
- },
- "f1/pre-compact/cwd-holding-a-nul": {
-  "pin": {
-   "exit": 0,
-   "stdout": "Preserve verbatim: every number the user was shown, every decision the user made, and any pending operator step.",
-   "log": [
-    {
-     "event": "PreCompact",
-     "trigger": "auto",
-     "ledgerFiles": 0,
-     "capped": 0,
-     "listed": 0,
-     "checkpoint": null,
-     "cursor": null,
-     "cpScanned": 0,
-     "cpSkipped": 0,
-     "cpBytes": 0,
-     "bytes": 112
-    }
-   ],
-   "files": {}
-  }
- },
- "f1/session-start/cwd-holding-a-nul": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "error",
-     "error": "ValueError: lstat: embedded null character in path"
-    }
-   ],
-   "files": {
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
-   }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
-   "log": [
-    {
-     "event": "SessionStart",
-     "warn": "[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
-    },
-    {
-     "event": "SessionStart",
-     "warn": "queries: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
-    },
-    {
-     "event": "SessionStart",
-     "source": "startup",
-     "cwd": "<BED>/Proj/a\u0000b",
-     "bytes": 344,
-     "touchBytes": 0,
-     "profileFacts": 0,
-     "profileInjected": 0,
-     "profileDropped": [],
-     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
-     "nativeBranch": "unknown",
-     "nativeTried": [
-      "env",
-      "settings",
-      "transcript"
-     ],
-     "nativeDir": null,
-     "storeScope": null,
-     "skillAuditBytes": 0,
-     "skillProposeBytes": 0,
-     "updateState": null,
-     "updateProbe": "<RULED>",
-     "updateBytes": 0
-    }
-   ],
-   "files": {
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
-   }
-  }
- },
- "f1/user-prompt/cwd-holding-a-nul": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "error",
-     "error": "ValueError: lstat: embedded null character in path"
-    }
-   ],
-   "files": {
-    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
-   }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "error",
-     "error": "OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>/P...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
-    }
-   ],
-   "files": {
-    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
-   }
-  }
- },
- "f1/stop/cwd-holding-a-nul": {
-  "py": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "error",
-     "error": "ValueError: lstat: embedded null character in path"
-    }
-   ],
-   "files": {
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
-   }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "Stop",
-     "action": "dream-skip",
-     "reason": "unresolved-store",
-     "error": "[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>/Proj/a\\x...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
-    }
-   ],
-   "files": {
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
    }
   }
  },

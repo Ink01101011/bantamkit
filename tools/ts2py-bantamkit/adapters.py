@@ -360,31 +360,6 @@ def assets_root():
     return str(_assets_root())
 
 
-def _holds_surrogate(text):
-    # J95-P: strict UTF-8 refuses exactly the code points U+D800..U+DFFF, so an encode that
-    # succeeds proves none is there, at C speed (the per-character test cost every fs call a
-    # Python loop over its path).
-    if text.isascii():
-        return False
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return True
-    return False
-
-
-def _checked_path(path, what):
-    if not isinstance(path, str):
-        raise TypeError(f"ts2py: {what} of anything but a string path is outside the subset")
-    if "\0" in path or _holds_surrogate(path):
-        # Node refuses a NUL with its own TypeError and encodes a lone surrogate as U+FFFD; CPython
-        # refuses the one and maps some of the other to bytes. Neither is modelled.
-        raise TypeError(
-            f"ts2py: {what} of a path holding NUL or a lone surrogate is outside the subset"
-        )
-    return path
-
-
 def exists_sync(path, *_):
     """`fs.existsSync(path)`: true when the path can be stat'ed (symlinks followed), false on any
     error, never a raise; a non-string argument (null, a number) is false, as Node answers it."""
@@ -407,11 +382,11 @@ def read_file_sync(path, encoding=_JS_UNDEFINED, *_):
         return read_file_bytes(path)
     if encoding not in ("utf8", "utf-8"):
         raise TypeError("ts2py: fs.readFileSync with an encoding but 'utf8' is outside the subset")
-    if isinstance(path, str) and "\0" in path:
-        # J95-F (F1, S2 ruled as Node): a NUL is the TypeError Node throws (`ERR_INVALID_ARG_VALUE`,
-        # before any system call), which a generated `catch` takes as Node's; no `os` call is made.
-        _node_path(path, "fs.readFileSync")
-    with open(_checked_path(path, "fs.readFileSync"), "rb") as handle:
+    # J95-F (F1, S2 ruled as Node): a NUL is the TypeError Node throws (`ERR_INVALID_ARG_VALUE`,
+    # before any system call), which a generated `catch` takes as Node's; no `os` call is made.
+    # J95-X (F1): a lone surrogate is the name the OS receives from Node (`_node_path`: U+FFFD where
+    # Python cannot encode it), as every other fs adapter answers, not a ts2py refusal.
+    with open(_node_path(path, "fs.readFileSync"), "rb") as handle:
         data = handle.read()
     return data.decode("utf-8", "replace")
 
@@ -786,12 +761,18 @@ def lstat_sync(path, *rest):
         # needs to be treated as a regular file" (`if (fs__readlink_handle(handle, NULL,
         # &target_length) != 0) return -1;`), and `fs__stat_impl` then "opened a reparse point but
         # it was not a symlink. Try again." (`fs__stat_impl(req, 0)`: a stat that follows it).
-        target = _nt_readlink(p)
+        point = _nt_reparse_point(p)
+        target = None if point is None else _nt_readlink_data(*point)
         if target is None:
             st = _os.stat(p)
             return BigIntStats(st) if bigint else Stats(st)
         link = _NtBigIntStats(st) if bigint else _NtStats(st)
-        size = len(target.encode("utf-8", "surrogatepass"))
+        # libuv's `target_length`: the WTF-8 bytes of a wide target, and for a WSL symlink the
+        # target bytes themselves (J95-X: an invalid byte is one byte there, not U+FFFD's three).
+        if point[0] == _IO_REPARSE_TAG_LX_SYMLINK:
+            size = len(bytes(point[1]))
+        else:
+            size = len(target.encode("utf-8", "surrogatepass"))
         link.__dict__["size"] = _JsBigInt(size) if bigint else size
         return link
     return BigIntStats(st) if bigint else Stats(st)
@@ -951,7 +932,9 @@ def _nt_readlink_data(tag, data):
                 w = "\\" + w[7:]
         return w
     if tag == _IO_REPARSE_TAG_LX_SYMLINK:
-        return bytes(data).decode("utf-8", "surrogateescape")
+        # libuv hands the target bytes over as they are and Node makes a string of them as UTF-8
+        # (J95-X: one U+FFFD per maximal invalid subpart, not a surrogateescape code point).
+        return bytes(data).decode("utf-8", "replace")
     if tag == _IO_REPARSE_TAG_MOUNT_POINT:
         return data[4:] if _nt_drive_form(data) else None
     if tag == _IO_REPARSE_TAG_APPEXECLINK:
@@ -964,6 +947,45 @@ def _nt_readlink_data(tag, data):
     return None
 
 
+_NT_KERNEL32 = []
+
+
+def _nt_kernel32():
+    """kernel32 with `CreateFileW`, `DeviceIoControl` and `CloseHandle` declared (J95-X): a HANDLE
+    travels as a pointer-sized `HANDLE`, not ctypes' default C `int`, and each answer is read as
+    the type Windows returns. Built once, on first use; Windows only."""
+    if not _NT_KERNEL32:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.DeviceIoControl.argtypes = (
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        )
+        kernel32.DeviceIoControl.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        _NT_KERNEL32.append(kernel32)
+    return _NT_KERNEL32[0]
+
+
 def _nt_reparse_point(path):
     """(tag, data) of the reparse point at `path`, read as libuv reads it (`CreateFileW` with
     FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, then `DeviceIoControl
@@ -973,8 +995,7 @@ def _nt_reparse_point(path):
     import struct
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32 = _nt_kernel32()
     handle = kernel32.CreateFileW(path, 0, 0x7, None, 3, 0x00200000 | 0x02000000, None)
     if handle in (None, wintypes.HANDLE(-1).value):
         return None
@@ -2921,10 +2942,104 @@ def py_stat_is_file(path, *_):
     return _stat.S_ISREG(mode)
 
 
+class _PyResolveRuntimeError(_JsError, RuntimeError):
+    """J95-X: a `RuntimeError` out of `Path.resolve()` (3.12's symlink loop) with JS's Error face,
+    as `pyResolve`'s `PyRuntimeError` (name `RuntimeError`) is on Node: a compiled `catch` holds it
+    and a Python caller it escapes to still sees a `RuntimeError` with the same text."""
+
+    _js_name = "RuntimeError"
+    name = "RuntimeError"
+
+
+# A traceback names these as CPython's own classes (`RuntimeError: ...`, `ValueError: ...`), the
+# line v0.40.0's hook log carried for an uncaught one.
+_PyResolveRuntimeError.__module__ = "builtins"
+_PyResolveRuntimeError.__qualname__ = "RuntimeError"
+
+
+class _PyResolveValueError(_JsError, ValueError):
+    """J95-X: a `ValueError` out of `Path.resolve()` (an embedded NUL) with JS's Error face, so a
+    compiled `catch` holds it as v0.40.0's `except Exception` did; still a `ValueError` outside."""
+
+    _js_name = "ValueError"
+    name = "ValueError"
+
+
+_PyResolveValueError.__module__ = "builtins"
+_PyResolveValueError.__qualname__ = "ValueError"
+
+
+def _posix_joinrealpath_node(path, rest, seen):
+    """CPython 3.12 `posixpath._joinrealpath` (strict=False), statement for statement as
+    `joinRealpath` (pyfs.ts) ports it, with each `lstat`/`readlink` handed the name as Node's fs
+    writes it (`_os_text`: an unencodable lone surrogate is U+FFFD), the string itself kept."""
+    if rest.startswith("/"):
+        rest = rest[1:]
+        path = "/"
+    while rest:
+        name, _sep, rest = rest.partition("/")
+        if not name or name == ".":
+            continue
+        if name == "..":
+            if path:
+                path, name = _os.path.split(path)
+                if name == "..":
+                    path = _os.path.join(path, "..", "..")
+            else:
+                path = ".."
+            continue
+        newpath = _os.path.join(path, name)
+        try:
+            is_link = _stat.S_ISLNK(_os.lstat(_os_text(newpath)).st_mode)
+        except OSError:
+            is_link = False
+        if not is_link:
+            path = newpath
+            continue
+        if newpath in seen:
+            path = seen[newpath]
+            if path is not None:
+                continue
+            return _os.path.join(newpath, rest), False
+        seen[newpath] = None
+        path, ok = _posix_joinrealpath_node(path, _os.readlink(_os_text(newpath)), seen)
+        if not ok:
+            return _os.path.join(path, rest), False
+        seen[newpath] = path
+    return path, True
+
+
+def _posix_resolve_node(path):
+    """`Path(path).resolve()` (3.12, strict=False) of a POSIX path holding a lone surrogate CPython
+    cannot encode: the walk and the loop check on the names Node's fs receives (`pyResolve`'s, the
+    G2 path policy), the caller's characters kept in the answer as Node keeps them."""
+    resolved = _os.path.abspath(_posix_joinrealpath_node("", path, {})[0])
+    try:
+        _os.stat(_os_text(resolved))
+    except OSError as e:
+        if e.errno == _errno.ELOOP:
+            raise RuntimeError(f"Symlink loop from {resolved!r}") from None
+    return resolved
+
+
 def py_resolve(path, *_):
     """`pyResolve` (pyfs.ts): `str(Path(path).resolve())`, which it ports (`strict=False`) — 3.12's,
-    whose symlink loop raises `RuntimeError` (`stdlib312.path_resolve`)."""
-    return str(_stdlib312().path_resolve(path))
+    whose symlink loop raises `RuntimeError` (`stdlib312.path_resolve`).
+
+    J95-X (F1, and v0.40.0's answers restored): a POSIX path holding a lone surrogate CPython cannot
+    encode reaches the OS as Node's fs hands it over (`_posix_resolve_node`), as every fs adapter's
+    path does, where CPython raised `UnicodeEncodeError`. A `RuntimeError` (a symlink loop) or a
+    `ValueError` (an embedded NUL) leaves as the same class with JS's Error face, so a generated
+    `catch` holds it where v0.40.0's `except Exception` held it (J95-7B's catch takes JS errors
+    and `OSError` only)."""
+    try:
+        if _os.name != "nt" and isinstance(path, str) and _os_text(path) != path:
+            return _posix_resolve_node(path)
+        return str(_stdlib312().path_resolve(path))
+    except RuntimeError as error:
+        raise _PyResolveRuntimeError(str(error)) from None
+    except ValueError as error:
+        raise _PyResolveValueError(str(error)) from None
 
 
 def py_stat_is_dir(path, *_):
@@ -3585,8 +3700,11 @@ def spawn_retention_child(cwd, home, *_):
     else:
         kwargs["start_new_session"] = True
     try:
+        # J95-X (F1): each argv string as Node's spawn writes it (`_os_text`: an unencodable lone
+        # surrogate is U+FFFD), where CPython's own encode raised and the spawn answered False.
         subprocess.Popen(
-            [sys.executable, "-m", "bantamkit.storage.retention", cwd, home], **kwargs
+            [sys.executable, "-m", "bantamkit.storage.retention", _os_text(cwd), _os_text(home)],
+            **kwargs,
         )
     except Exception:  # noqa: BLE001 - a spawn this cannot make is never a failed session
         return False
@@ -3690,7 +3808,9 @@ def hook_dream_child(cwd, *_):
     stderr = ""
     try:
         done = _subprocess.run(  # argv list, no shell, the script is ours
-            [_sys.executable, "-c", _DREAM_CHILD, cwd],
+            # J95-X (F1): the cwd as Node's spawn writes an argv string (`_os_text`: an unencodable
+            # lone surrogate is U+FFFD), where CPython's own encode raised `UnicodeEncodeError`.
+            [_sys.executable, "-c", _DREAM_CHILD, _os_text(cwd)],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -3739,8 +3859,10 @@ def hook_native_realpath(filename, *_):
 
 
 def hook_same_store(store, profile, *_):
-    """`sameStore` (runtime-ts/src/hookio.ts): `os.path.realpath` of both, compared."""
-    return _os.path.realpath(store) == _os.path.realpath(profile)
+    """`sameStore` (runtime-ts/src/hookio.ts): `os.path.realpath` of both, compared. J95-X (F1): of
+    each path as the OS receives it (`_os_text`, the G2 path policy `py_realpath` follows), so a cwd
+    holding a lone surrogate CPython cannot encode no longer raises `UnicodeEncodeError` here."""
+    return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
 
 
 def hook_cut_out(text, n, *_):
