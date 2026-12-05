@@ -649,6 +649,18 @@ def _j95b_call(fn: str, a: list[Any]) -> Any:
         return rn.status_line(a[0])
     if fn == "sum.capBytes":
         return tsum.cap_bytes(a[0], a[1])
+    if fn == "sum.capBytesNum":
+        return tsum.cap_bytes(a[0], float(a[1]))
+    if fn == "sum.ageTextNum":
+        return tsum.age_text(float(a[0]))
+    if fn == "ctx.windowPow":
+        from bantamkit.touch import context as tctx
+
+        rows = [
+            {"ts": "2026-11-01T00:00:00Z", "session": "s0", "seq": 2 ** a[0], "op": "edit", "path": "Src/a.ts"},
+            {"ts": "2026-11-01T00:00:00Z", "session": "s0", "seq": 2 ** a[0] - 1, "op": "edit", "path": "b"},
+        ]
+        return tctx.window(rows, 2 ** a[0])
     if fn == "sum.lastSessionLine":
         return tsum.last_session_line(a[0], a[1], lambda p: p, a[2], a[3])
     if fn == "sum.compactLine":
