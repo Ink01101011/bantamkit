@@ -1105,15 +1105,18 @@ def _js_code_units(text):
         return held[1]
     if text.isascii():
         return text
+    if len(text) > _JS_UNITS_LONGEST:
+        # J96-P: a long text is never a key of `_JS_UNITS`, so it is not looked up there: the
+        # lookup hashed the whole text (4 ms for a 10.8 M-character one) to miss.
+        units = _js_code_units_of(text)
+        _JS_UNITS_LAST[0] = (text, units)
+        return units
     units = _JS_UNITS.get(text)
     if units is None:
         units = _js_code_units_of(text)
-        if len(text) <= _JS_UNITS_LONGEST:
-            if len(_JS_UNITS) >= _JS_UNITS_ENTRIES:
-                _JS_UNITS.clear()
-            _JS_UNITS[text] = units
-        else:
-            _JS_UNITS_LAST[0] = (text, units)
+        if len(_JS_UNITS) >= _JS_UNITS_ENTRIES:
+            _JS_UNITS.clear()
+        _JS_UNITS[text] = units
     return units
 
 
