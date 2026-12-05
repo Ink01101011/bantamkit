@@ -169,9 +169,13 @@ const SPECS = [
   {
     // J95-1B: the row `post-edit/name-lone-low-surrogate` records on both sides, read back by the
     // next SessionStart. The home is seeded with that row and a fresh update-check record (so
-    // Node spawns no update probe).
+    // Node spawns no update probe). Owner ruling 2026-12-05 (landed in J95-F): Python injects the
+    // touch line `[bantamkit touch] last session here (...): edited 1 file — Src/\\udc80.ts` as Node
+    // does (`touchBytes: 104`, 450 bytes). Was UNRULED (J95-1B): the hand-written touch summary's
+    // strict encode raised and the line was dropped (`touchBytes: 0`, 344 bytes), held by a shim
+    // wrapper on `compact_line` / `last_session_line` until J95-F.
     name: 'session-start/after-a-lone-low-surrogate-row',
-    why: 'J95-1B. The touch row both runtimes record for an Edit of `Src/\\udc80.ts` makes the next SessionStart differ: Python `touch.summary.cap_bytes` raises UnicodeEncodeError inside the touch summary, which is dropped silently (no touch line, `touchBytes: 0`, nothing logged); Node injects `[bantamkit touch] last session here (...): edited 1 file — Src/\\udc80.ts` and its commit (`touchBytes: 104`).',
+    agree: true,
     bed: repo,
     home: (h, r) => {
       mkdirSync(join(h, '.bantamkit', 'touch'), { recursive: true });
@@ -179,8 +183,43 @@ const SPECS = [
       writeFileSync(join(h, '.bantamkit', 'touch', `${sha16(join(r, 'Proj'))}.jsonl`), '{"ts":"2026-01-01T00:00:00Z","session":"s1","seq":1,"op":"edit","path":"Src/\\udc80.ts"}\n');
     },
     stdin: (r) => J({ hook_event_name: 'SessionStart', session_id: 's2', transcript_path: '', cwd: join(r, 'Proj'), source: 'startup' }),
-    // The seeded update-check stamp and the age of the 2026-01-01 row move with the clock.
-    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/\(2026-01-01, [^)]*\)/g, '(2026-01-01, <AGE>)'),
+    // The seeded update-check stamp and the age of the 2026-01-01 row move with the clock;
+    // `updateProbe` is ruled different (docs/porting.md: Python `node-only`, Node `fresh`).
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/\(2026-01-01, [^)]*\)/g, '(2026-01-01, <AGE>)').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+  },
+  // H1 (owner ruling 2026-12-05, landed in J95-F): a payload holding `NaN` / `Infinity` is a
+  // parse error on both, as `JSON.parse` reads it. Was held by J95-7B's shell (CPython's `json`
+  // read it first and the payload was dispatched: the usage event was logged).
+  ...[['nan', '{"hook_event_name":"PostToolUse","session_id":"s1","transcript_path":"","cwd":"/nonexistent-j95/x","tool_name":"Bash","tool_input":{"n":NaN},"tool_response":{}}'],
+    ['infinity', '{"hook_event_name":"PostToolUse","session_id":"s1","transcript_path":"","cwd":"/nonexistent-j95/x","tool_name":"Bash","tool_input":{"n":-Infinity},"tool_response":{}}'],
+  ].map(([n, text]) => ({ name: `stdin/${n}-in-the-payload`, agree: true, stdin: () => Buffer.from(text) })),
+  // H2 (owner ruling 2026-12-05, landed in J95-F): a PostToolUse `tool_name` that is a list or an
+  // object is not a mirror tool: the usage event is logged (tool `?`) and nothing else. Was held by
+  // J95-7B's shell (the hand-written `in MIRROR_TOOLS` raised TypeError, logged as `error`).
+  ...[['a-list', ['Write']], ['an-object', { a: 'Write' }]].map(([n, tool]) => ({
+    name: `usage-event/tool-name-${n}`,
+    agree: true,
+    stdin: () => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: '', cwd: '/nonexistent-j95/x', tool_name: tool, tool_input: {}, tool_response: {} }),
+  })),
+  {
+    // H3 (owner ruling 2026-12-05, landed in J95-F): an `OSError` out of the native mirror's save
+    // (here `index.md` is a directory, so the index rename fails EISDIR) is `mirror-refused` on
+    // both, as Node's bare `catch`. Was held by J95-7B's `mirrorRefusal` adapter row (the
+    // hand-written arm caught `BantamError` only: the error propagated and was logged as `error`).
+    name: 'mirror/an-oserror-out-of-the-save',
+    agree: true,
+    bed: (r) => {
+      mkdirSync(join(r, 'Proj', '.bantamkit', 'memory', 'facts'), { recursive: true });
+      mkdirSync(join(r, 'Proj', '.bantamkit', 'memory', 'index.md'));
+      mkdirSync(join(r, 'host', 'memory'), { recursive: true });
+      writeFileSync(join(r, 'host', 'memory', 'MEMORY.md'), '# Memory index\n');
+      writeFileSync(join(r, 'host', 'session.jsonl'), '');
+      writeFileSync(join(r, 'host', 'memory', 'lesson-one.md'), '---\nname: lesson-one\ndescription: a lesson\nmetadata:\n  type: feedback\n---\n\nThe lesson.\n');
+    },
+    stdin: (r) => J({ hook_event_name: 'PostToolUse', session_id: 's1', transcript_path: join(r, 'host', 'session.jsonl'), cwd: join(r, 'Proj'), tool_name: 'Write', tool_input: { file_path: join(r, 'host', 'memory', 'lesson-one.md'), content: 'x' }, tool_response: {} }),
+    cwd: (r) => join(r, 'Proj'),
+    // The index temp's name carries the pid and random bytes.
+    mask: (text) => text.replace(/index\.md\.\d+\.[0-9a-f]+\.tmp/g, 'index.md.<PID>.<RAND>.tmp'),
   },
   // Q3 (owner ruling 2026-12-04, landed in J95-7): no `hook_event_name` (empty stdin, `null`, an array): the `ignored` record omits `event` on both (Node's answer). Was UNRULED (J95-1, D4/D9): Python logged `"event": null`.
   { name: 'stdin/empty', agree: true, stdin: () => Buffer.alloc(0) },

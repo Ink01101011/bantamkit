@@ -19,20 +19,10 @@ constants, `_js_or` / `_js_str` (`hooknative` reads the payload with them), `_DR
 seams tests patch (`secrets.token_hex` names the ledger temp; `via_enabled` here gates the
 context build).
 
-WHERE THE GENERATED DISPATCH WOULD MOVE A PYTHON ANSWER, the hand-written answer is HELD here (and
-in `hookio.ts`'s `mirrorRefusal` row, H3). The owner ruled H1-H5 "as Node" on 2026-12-05
-(`.shiftwork/briefs-job95/RULINGS.md`); unit J95-F lands them by deleting these holds:
-  H1  a payload CPython's `json` reads and `JSON.parse` refuses (`NaN`, `Infinity`) is
-      dispatched, not logged as `parse-error`: `run_hook` parses with `stdlib312.json_loads`, as
-      the hand-written shell did, and only then with the JS reader;
-  H2  a PostToolUse `tool_name` that is a list or an object raises `TypeError` (unhashable, the
-      hand-written `in MIRROR_TOOLS`) after the touch and usage arms, logged as `error`;
-  H3  an `OSError` out of the mirror's save propagates (the hand-written arm caught only
-      `BantamError`), logged as `error`, where Node logs `mirror-refused`;
-  H4  an emitted object holding a lone surrogate raises `UnicodeEncodeError` (`json.dumps` keeps
-      it, the strict encode refuses it) where `JSON.stringify` escapes it and writes;
-  H5  nothing to hold: the generated `log` writes each record's keys in Node's order, and the
-      J95-7B sweep found the hand-written order equal to it on every record it compared.
+The hook-dispatch holds J95-7B kept (H1-H4: stdlib-json-first parse, the post-dispatch
+`in MIRROR_TOOLS` check, the `mirrorRefusal` adapter row, the `hook_write_stdout` rebind) and the
+touch summary's lone-surrogate wrappers are gone: the owner ruled them "as Node" on 2026-12-05
+(`.shiftwork/briefs-job95/RULINGS.md`) and J95-F deleted them, so the generated dispatch answers.
 The names other generated modules answer and a Python shim holds (`touch.repo` F1,
 `touch.bashturn` F2-F4, `hooknative` S1-S4 and `_real_dir`) are rebound on the generated module to
 those shims' answers, so the dispatch reads what the hand-written arms read.
@@ -49,9 +39,8 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-from . import stdlib312 as _stdlib312
 from ._generated import hookadapter as _generated
-from ._generated._ts2py_runtime import _JS_UNDEFINED, _js_json_parse, _JsMap
+from ._generated._ts2py_runtime import _JS_UNDEFINED, _JsMap
 from .hooknative import (  # noqa: F401 - every moved name stays importable from here
     NATIVE_EXPORT_MAX,
     NATIVE_INDEX,
@@ -296,22 +285,6 @@ def _random_bytes(size: Any, *rest: Any) -> bytes:
     return bytes.fromhex(secrets.token_hex(int(size)))
 
 
-_LONE_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\ud[89a-f][0-9a-f]{2}")
-_WRITE_STDOUT = _generated.hook_write_stdout
-
-
-def _write_stdout(text: Any, *rest: Any) -> Any:
-    # H4 (UNRULED, kept): an emitted object holding a lone surrogate. `JSON.stringify` escapes it
-    # (`\udXXX`, lower-case hex, after an even run of backslashes); the hand-written `_emit` kept it
-    # raw and its strict encode raised. The object is read back and spelled as `json.dumps` did, so
-    # the encode raises the hand-written exception, with nothing written.
-    if isinstance(text, str) and text.startswith("{") and _LONE_ESCAPE.search(text):
-        import json
-
-        json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return _WRITE_STDOUT(text)
-
-
 def _mode(env: Any) -> Any:
     # `replynative.mode`'s crossing: an env value that is not valid UTF-8 (lone surrogates under
     # surrogateescape) reads as U+FFFD, one per byte, as Node decodes it (the shim's rule).
@@ -363,25 +336,6 @@ def _mirror_frontmatter(front: Any, *rest: Any) -> Any:
     return {k: _mirror_value(v) for k, v in meta.items()}
 
 
-_SURROGATE = re.compile("[\ud800-\udfff]")
-
-
-def _summary_line(fn: Any) -> Any:
-    # S2 (the J95-1B pin `session-start/after-a-lone-low-surrogate-row`, UNRULED, kept): a touch
-    # summary line holding a lone surrogate is dropped, as the hand-written `_touch_summary`
-    # dropped it (its strict encode raised inside the summary's `try`), where Node injects it. A
-    # JS error, so the generated arm's `catch` answers its `''`.
-    def held(*args: Any) -> Any:
-        line = fn(*args)
-        if isinstance(line, str) and _SURROGATE.search(line):
-            from ._generated._ts2py_runtime import _JsError
-
-            raise _JsError("a touch summary line holding a lone surrogate")
-        return line
-
-    return held
-
-
 def _via_enabled() -> bool:
     # The seam: `via_enabled` assigned on this module (a test's `monkeypatch`) gates the build.
     return bool(globals()["via_enabled"]())
@@ -397,12 +351,9 @@ _generated.real_dir = _real_dir
 _generated.native_memory_dir = native_memory_dir
 _generated.session_line = _session_line
 _generated.random_bytes = _random_bytes
-_generated.hook_write_stdout = _write_stdout
 _generated.via_enabled = _via_enabled
 _generated.mode = _mode
 _generated.parse_frontmatter = _mirror_frontmatter
-_generated.compact_line = _summary_line(_generated.compact_line)
-_generated.last_session_line = _summary_line(_generated.last_session_line)
 
 
 # ---------------------------------------------------------------------- the shell
@@ -430,40 +381,11 @@ def run_hook(stdin: Any = None) -> None:
     raw = stream.read()
     if isinstance(raw, bytes):
         raw = raw.decode("utf-8", "replace")
-    try:
-        parsed = _stdlib312.json_loads(raw or "{}")
-    except ValueError:
-        # Not JSON to CPython: the size and digest are logged (`parse-error`), never the text.
-        import hashlib
-
-        data = raw.encode("utf-8", "surrogatepass")
-        _generated._log(
-            run,
-            {
-                "event": "parse-error",
-                "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            },
-        )
+    payload = _generated.hook_input(run, raw)
+    if payload is None:
         return
-    try:
-        _js_json_parse(raw or "{}")
-    except ValueError:
-        # H1 (UNRULED, kept): `NaN` / `Infinity`, read by CPython, refused by `JSON.parse`. The
-        # hand-written shell dispatched CPython's reading; so does this.
-        payload = parsed if isinstance(parsed, dict) else {}
-        if "cwd" in payload and not isinstance(payload["cwd"], str):
-            del payload["cwd"]
-    else:
-        payload = _generated.hook_input(run, raw)
-        if payload is None:
-            return
     event = payload.get("hook_event_name")
     _generated.dispatch_hook(run, payload, _propose_line if event == "SessionStart" else _no_line)
-    if event == "PostToolUse" and payload.get("tool_name") != "mcp__bantamkit__memory_save":
-        # H2 (UNRULED, kept): a list or an object here raised `TypeError` (unhashable) in the
-        # hand-written dispatch, after the touch and usage arms.
-        payload.get("tool_name") in MIRROR_TOOLS  # noqa: B015
 
 
 def log_hook_failure(e: BaseException) -> None:

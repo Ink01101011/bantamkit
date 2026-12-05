@@ -3610,13 +3610,6 @@ def hook_prompt_chars(prompt, *_):
     return len(prompt)
 
 
-def hook_mirror_refusal(error, *_):
-    """`mirrorRefusal` (runtime-ts/src/hookio.ts): every throw the compiled `catch` takes but an
-    `OSError`, which the hand-written mirror let propagate (it caught `BantamError` only; J95-7B,
-    pinned UNRULED as H3)."""
-    return not isinstance(error, OSError)
-
-
 def has_bantamkit_hooks(path, *_):
     """`hasBantamkitHooks` (runtime-ts/src/hostinstall.ts): `bantamkit.hostinstall.
     has_bantamkit_hooks` of the path, which it ports (#204, S2)."""

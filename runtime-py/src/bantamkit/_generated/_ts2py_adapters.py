@@ -2931,10 +2931,6 @@ def hook_prompt_chars(prompt, *_):
     return len(prompt)
 
 
-def hook_mirror_refusal(error, *_):
-    return not isinstance(error, OSError)
-
-
 def has_bantamkit_hooks(path, *_):
     from ..hostinstall import has_bantamkit_hooks as _probe
 

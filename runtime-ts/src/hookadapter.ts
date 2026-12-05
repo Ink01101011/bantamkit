@@ -84,7 +84,6 @@ import {
   contextWeight,
   cutOut,
   dreamChild,
-  mirrorRefusal,
   nativeRealpath,
   promptChars,
   sameStore,
@@ -2485,7 +2484,6 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   try {
     result = m[STORE].save(factType as string, name, description, body, links);
   } catch (e) {
-    if (!mirrorRefusal(e)) throw e;
     log(run, { action: 'mirror-refused', ...base, name, reason: message(e) });
     return;
   }

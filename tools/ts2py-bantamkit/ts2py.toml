@@ -99,11 +99,6 @@ why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.random_bytes`: the l
 
 [[rebound]]
 module = "hookadapter.ts"
-name = "hook_write_stdout"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.hook_write_stdout`: H4, held for J95-F: an emitted lone surrogate raises UnicodeEncodeError as the hand-written emit did."
-
-[[rebound]]
-module = "hookadapter.ts"
 name = "via_enabled"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.via_enabled`: the `via_enabled` seam tests patch on `bantamkit.hookadapter`."
 
@@ -116,16 +111,6 @@ why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.mode`: reply-native:
 module = "hookadapter.ts"
 name = "parse_frontmatter"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: the mirror reads frontmatter with PyYAML, the hand-written answer (#228)."
-
-[[rebound]]
-module = "hookadapter.ts"
-name = "compact_line"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.compact_line`: S2: a touch summary line holding a lone surrogate is dropped, the hand-written answer."
-
-[[rebound]]
-module = "hookadapter.ts"
-name = "last_session_line"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.last_session_line`: S2: a touch summary line holding a lone surrogate is dropped, the hand-written answer."
 
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
@@ -1194,13 +1179,6 @@ name = "promptChars"
 py_name = "hook_prompt_chars"
 kind = "function"
 why = "J95-7B: the prompt fingerprint's `chars`, `len(prompt)` (code points) on the reference and `prompt.length` (UTF-16 units) on Node: the ruled `promptFingerprint.chars` row (`--suite hooks` `prompt-fingerprint`), row 7's class, kept until a ruling repairs it in both."
-
-[[adapter]]
-module = "runtime-ts/src/hookio.ts"
-name = "mirrorRefusal"
-py_name = "hook_mirror_refusal"
-kind = "function"
-why = "J95-7B: which throw out of the native mirror's save is a `mirror-refused` line: every one on Node (a bare `catch`), every one but an `OSError` on the reference (the hand-written `_mirror_native_write` caught `BantamError` only, so a disk error propagated and was logged as `error`). Not ruled; pinned UNRULED (H3) and kept as each runtime had it."
 
 [[adapter]]
 module = "runtime-ts/src/hookmessage.ts"

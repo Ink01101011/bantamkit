@@ -209,7 +209,7 @@
    "files": {
     "hooks/git-probe.json": "<probe>",
     "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/😀.ts\"}\n",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/\ud83d\ude00.ts\"}\n",
     "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
    }
   }
@@ -383,7 +383,7 @@
    "files": {
     "hooks/git-probe.json": "<probe>",
     "hooks/ledger-s1.seq.json": "{\"seq\":1}",
-    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"café/x.txt\"}\n",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"caf\u00e9/x.txt\"}\n",
     "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
    }
   }
@@ -429,43 +429,9 @@
   }
  },
  "session-start/after-a-lone-low-surrogate-row": {
-  "py": {
+  "pin": {
    "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
-   "log": [
-    {
-     "event": "SessionStart",
-     "source": "startup",
-     "cwd": "<BED>/Proj",
-     "bytes": 344,
-     "touchBytes": 0,
-     "profileFacts": 0,
-     "profileInjected": 0,
-     "profileDropped": [],
-     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
-     "nativeBranch": "unknown",
-     "nativeTried": [
-      "env",
-      "settings",
-      "transcript"
-     ],
-     "nativeDir": null,
-     "storeScope": null,
-     "skillAuditBytes": 0,
-     "skillProposeBytes": 0,
-     "updateState": null,
-     "updateProbe": "node-only",
-     "updateBytes": 0
-    }
-   ],
-   "files": {
-    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/\\udc80.ts\"}\n",
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
-   }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit touch] last session here (2026-01-01, <AGE>): edited 1 file — Src/\\udc80.ts; commits: init\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit touch] last session here (2026-01-01, <AGE>): edited 1 file \u2014 Src/\\udc80.ts; commits: init\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference \u2014 never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
    "log": [
     {
      "event": "SessionStart",
@@ -488,7 +454,7 @@
      "skillAuditBytes": 0,
      "skillProposeBytes": 0,
      "updateState": null,
-     "updateProbe": "fresh",
+     "updateProbe": "<RULED>",
      "updateBytes": 0
     }
    ],
@@ -552,7 +518,7 @@
  "stdin/big-non-ascii-prompt-split-across-64k-pipe-chunks": {
   "pin": {
    "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"[bantamkit recall — memories that match this prompt; call mcp__bantamkit__memory_recall with {\\\"query\\\":\\\"<name>\\\"} for the body]\\n[profile] [saving-memory] (feedback) how the hook keeps saving memory\"}}",
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"[bantamkit recall \u2014 memories that match this prompt; call mcp__bantamkit__memory_recall with {\\\"query\\\":\\\"<name>\\\"} for the body]\\n[profile] [saving-memory] (feedback) how the hook keeps saving memory\"}}",
    "log": [
     {
      "event": "UserPromptSubmit",
@@ -588,7 +554,7 @@
  "realdir/home-in-another-case/SessionStart": {
   "pin": {
    "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory \u2014 1 fact learned across projects]\\n- [[a-fact]] (feedback) \u2014 hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference \u2014 never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
    "log": [
     {
      "event": "SessionStart",
@@ -624,7 +590,7 @@
     "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
     "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
     "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
-    "~native/MEMORY.md": "# idx\n\n## bantamkit\n\n- [a-fact](a-fact.md) — hook probe fact about saving memory\n",
+    "~native/MEMORY.md": "# idx\n\n## bantamkit\n\n- [a-fact](a-fact.md) \u2014 hook probe fact about saving memory\n",
     "~native/a-fact.md": "---\nname: a-fact\ndescription: \"hook probe fact about saving memory\"\nmetadata:\n  node_type: memory\n  type: feedback\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `a-fact` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
    }
   }
@@ -652,7 +618,7 @@
  "realdir/home-in-another-case/cwd-on-disk/SessionStart": {
   "pin": {
    "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory \u2014 1 fact learned across projects]\\n- [[a-fact]] (feedback) \u2014 hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference \u2014 never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
    "log": [
     {
      "event": "SessionStart",
@@ -708,7 +674,7 @@
  "realdir/home-nfc-given-nfd-on-disk/SessionStart": {
   "pin": {
    "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory \u2014 1 fact learned across projects]\\n- [[a-fact]] (feedback) \u2014 hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference \u2014 never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
    "log": [
     {
      "event": "SessionStart",
@@ -744,7 +710,7 @@
     "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
     "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
     "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
-    "~native/MEMORY.md": "# idx\n\n## bantamkit\n\n- [a-fact](a-fact.md) — hook probe fact about saving memory\n",
+    "~native/MEMORY.md": "# idx\n\n## bantamkit\n\n- [a-fact](a-fact.md) \u2014 hook probe fact about saving memory\n",
     "~native/a-fact.md": "---\nname: a-fact\ndescription: \"hook probe fact about saving memory\"\nmetadata:\n  node_type: memory\n  type: feedback\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `a-fact` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
    }
   }
@@ -772,7 +738,7 @@
  "realdir/home-nfc-given-nfd-on-disk/cwd-on-disk/SessionStart": {
   "pin": {
    "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory \u2014 1 fact learned across projects]\\n- [[a-fact]] (feedback) \u2014 hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference \u2014 never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
    "log": [
     {
      "event": "SessionStart",
@@ -822,6 +788,73 @@
     "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
     "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
     "~native/MEMORY.md": "# idx\n"
+   }
+  }
+ },
+ "stdin/nan-in-the-payload": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/infinity-in-the-payload": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "usage-event/tool-name-a-list": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "usage-event/tool-name-an-object": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "mirror/an-oserror-out-of-the-save": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "action": "mirror-refused",
+     "event": "PostToolUse",
+     "file": "<BED>/host/memory/lesson-one.md",
+     "nativeBranch": "transcript",
+     "name": "lesson-one",
+     "reason": "[Errno 21] Is a directory: '<BED>/Proj/.bantamkit/memory/index.md.<PID>.<RAND>.tmp' -> '<BED>/Proj/.bantamkit/memory/index.md'"
+    }
+   ],
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Write\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
    }
   }
  }
