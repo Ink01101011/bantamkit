@@ -652,7 +652,14 @@ The adapter has both halves: `runtime-ts/src/hookadapter.ts` (`bantamkit-mcp --h
 `tools/hooks/bantamkit-hook.mjs` is a four-line shim onto it, kept because existing
 registrations name it) and `runtime-py/src/bantamkit/hookadapter.py` (`python -m
 bantamkit.mcpserver --hook`, since job62). `node tools/conformance/run.mjs --suite hooks`
-compares them as real processes.
+compares them as real processes. **AMENDED 2026-12-05 (#316 G7, J95-7B):** the Python dispatch is
+no longer written by hand: `bantamkit/_generated/hookadapter.py` is compiled from
+`runtime-ts/src/hookadapter.ts` (the sync core, every arm), and `bantamkit/hookadapter.py` is the
+hand-written shell over it (stdin read whole and decoded once, the SessionStart skills-line
+loader; owner ruling Q2), the twin of `runtime-ts/src/hookshell.ts`. The process steps the core
+cannot hold (stdout, the compaction and dream children, the update probe) are
+`runtime-ts/src/hookio.ts` on Node and adapter rows on Python (`docs/porting.md`, *G7: the hook
+dispatch generated*). Where the two still answer apart is `docs/porting.md`, *G7 as it stands*.
 
 Every decision appends one line to `~/.bantamkit/hooks/hook-log.jsonl` — `event`, `action`,
 `bytes`, `ms` — so "it fires and it is cheap" is a number you can rerun:

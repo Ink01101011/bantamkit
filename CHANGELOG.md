@@ -507,6 +507,25 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     one (a symlink, a junction to a drive, an app execution alias) and follows a volume mount point;
     `readlinkSync` of a junction answers `C:\t`, not `\\?\C:\t`; the hook's mirror check
     resolves a path as Node's `realDir` does.
+76. **The `--statusline` line reads the event log as the npm package does** (accepted by the owner
+    on 2026-12-04). A log line that starts with a UTF-8 BOM is a record: a log of one such
+    `refused-budget` line reads `bantamkit Degraded 🟠 · 1 event · 1 problem · memory_save
+    refused-budget`; 0.40 read `event log empty`. A line holding `NaN` or `Infinity` is not a
+    record (that log reads `event log empty`; 0.40 counted it). A line nested deeper than Python's
+    recursion limit is skipped; 0.40 answered `bantamkit Unknown ⚪ · state unavailable` for the
+    whole line. A FIFO as the event log reads `event log empty`; 0.40 read `event log unreadable`.
+77. **On Windows, a directory junction is not walked through** (unmeasured on Windows). Retention
+    no longer enters a junction inside `.shiftwork/briefs-<job>` or `notes-<job>` when it archives
+    a closed job, so the files of the junction's target are neither bundled nor deleted; 0.40
+    walked into it. Replacing or rewriting a skill directory that is a junction is refused (`no
+    skill at …`); 0.40 swapped it as a skill directory. The skill catalogue's walks no longer enter
+    a junction, and on Python 3.11 the catalogue audit counts a junctioned skill as reached
+    through a link, as 0.40 already did on 3.12 and later.
+78. **On Windows, the hook's usage-event prune does not walk through a reparse point**
+    (unmeasured on Windows). Past the 4,000,000-byte cap, the prune's walk of
+    `~/.claude/projects` no longer enters a junction or another reparse-point directory, so a
+    transcript under one does not count as present and its session's lines are kept; 0.40 walked
+    into it.
 
 ### Changed (npm)
 

@@ -2590,7 +2590,9 @@ hand-written module read without end (2.4 GB resident after 3 s, killed, no line
 lone surrogate are one column each, the three state emoji two (pinned in `--suite statusline`,
 `columns/astral and lone surrogates count one each (J95-2)`).
 
-**Moved toward Node (not ruled; never pinned before; the J95-2 report lists them).** Lines of the
+**Moved toward Node (never pinned before; the J95-2 report lists them; accepted by the owner as
+Node on 2026-12-04, recorded by J95-D in `docs/porting.md`, *G7: the status line answers
+accepted*, and migration row 76).** Lines of the
 event log the hand-written `parse` read differently from Node, found by the three-way probe (the
 seeded J95-1B sweeps, 3 × 3,000 and 6,000 calls, found none):
 - a record line starting with a UTF-8 BOM: `TextDecoder` drops it and the record counts; the
@@ -2786,10 +2788,11 @@ to `_generated/repo.py` and `_generated/bashturn.py`. `bantamkit/touch/repo.py` 
 - `touch.repo`: the constants as ints and strings; `Repo` stays the frozen dataclass (the
   generated functions take and answer the plain object `{top, gitdir, id}`, converted at the
   crossing); `renames` answers a `dict`; `_forget_probes()` empties the two in-memory probe caches
-  (tests only). `find_repo` and `relpath` keep the hand-written answer for a NUL or a cwd the OS
-  cannot encode (finding F1 below).
+  (tests only). `find_repo` and `relpath` kept the hand-written answer for a NUL or a cwd the OS
+  cannot encode (finding F1 below) until F1 was landed as Node in J95-F (owner rulings of 2026-12-05).
 - `touch.bashturn`: `snapshot` answers a `dict` (the generated `Map` converted); `changed`,
-  `save_turn` and `load_turn` stay hand-written (findings F2-F4 below) until the owner rules.
+  `save_turn` and `load_turn` stayed hand-written (findings F2-F4 below) until F2-F4 were
+  landed as Node in J95-F (owner rulings of 2026-12-05).
 
 The first compile counted these refusals; each closed as said:
 
@@ -2827,7 +2830,7 @@ the old answer back on the side that moved):
 - Q15: `git()` passes `maxBuffer: GIT_MAX_BUFFER` (64 MiB, Node's default made explicit) and
   answers null past it. `--suite touch-refs` `git/output over 64 MiB`.
 
-**Findings, pinned UNRULED** (`lib/g7_j95b.mjs`, the `(J95-4)` specs, each beside an agreeing
+**Findings, pinned UNRULED until J95-F** (each landed as Node in J95-F (owner rulings of 2026-12-05), now a compared case; `lib/g7_j95b.mjs`, the `(J95-4)` specs, each beside an agreeing
 neighbour; the shims keep the hand-written answer, the generated module answers Node's): F1 a cwd
 or file path holding a NUL, or a cwd U+D800-U+DC7F / U+DD00-U+DFFF the OS cannot encode, is no
 repository / outside it in Python, Node answers the repository above it (`touch-refs`); F2
@@ -2868,7 +2871,7 @@ them:
   `docs`) wrapped so the generated graph reads `dir` as a string, `headPrint()` and `docs()` as a
   `Map`; `writable` is `bool(...)`, as the hand-written `_layer` read it.
 - `touch.recallfile`: the sentences as strings, `AMBIGUOUS_SHOWN` an int, `last_touch` a tuple,
-  `history_line` over a `Repo`; `linked_names` keeps the hand-written refusals (F5, F6 below).
+  `history_line` over a `Repo`; `linked_names` kept the hand-written refusals (F5, F6 below) until J95-F.
 - `touch/index.ts` (the barrel) is NOT compiled: its stem `index` is `storage/index.ts`'s in the
   same call, and ts2py names a module after its stem (refused: "not a distinct Python
   identifier"). Its Python counterpart stays the hand-written `touch/__init__.py`, which
@@ -2903,7 +2906,7 @@ touch-graph` `sha16Text/a lone surrogate` (the J95-1B pin, now a compared case w
 side) and `sha16Text/a lone low surrogate U+DC80 (J95-5)` (new: red under the `hash_hex` path
 policy).
 
-**Findings, pinned UNRULED** (`lib/g7_j95b.mjs`, the `(J95-5)` specs in `touch-graph`, beside the
+**Findings, pinned UNRULED until J95-F** (each landed as Node in J95-F (owner rulings of 2026-12-05), now a compared case; `lib/g7_j95b.mjs`, the `(J95-5)` specs in `touch-graph`, beside the
 agreeing `linkedNames` specs; the shim keeps the hand-written answer, the generated module, which
 the generated component's `memory_recall file=` calls, answers Node's): F5 `linked_names` with a
 `now` that is not a ledger stamp raises ValueError in Python, Node answers (every weak weight
@@ -2953,8 +2956,9 @@ ruled nativeError sentence (CPython's `str(OSError)` here, Node's `e.message` th
 `bantamkit/hooknative.py` is the shim; `hookadapter.py` imports every moved name from it (each
 stays importable from `bantamkit.hookadapter`). `NativeMemory` / `NativeExport` stay dataclasses,
 converted at the crossing. The generated `realDir`, `readableFile`, `collapseWhitespace`, index
-line and `exportToNative` answer; the shim keeps the hand-written answer where the generated one
-would move a Python answer to Node's without a ruling (the sweep below):
+line and `exportToNative` answer; the shim kept the hand-written answer where the generated one
+would move a Python answer to Node's without a ruling (the sweep below), until J95-F removed
+every such hold (S1-S5 landed as Node in J95-F (owner rulings of 2026-12-05)):
 
 - `_resolve_native_memory` and `native_memory_dir` stay the hand-written resolver (S3, S4).
   `storage/tiers.py` rebinds the generated tiers' `native_memory_dir` to it (a `[[rebound]]` row,
@@ -2975,7 +2979,7 @@ resolves on disk (NFD). `--suite hooks` `realdir/home-in-another-case/SessionSta
 `--suite storage-tiers` `realDir/a directory spelled in another case (Q1, J95-6)` and
 `realDir/NFC given, NFD on disk (Q1, J95-6)`: red with the hand-written `_real_dir`.
 
-**Findings, pinned UNRULED** (`lib/g7_j95b.mjs`, the `(J95-6)` specs in `storage-tiers`, each
+**Findings, pinned UNRULED until J95-F** (each landed as Node in J95-F (owner rulings of 2026-12-05), now a compared case; `lib/g7_j95b.mjs`, the `(J95-6)` specs in `storage-tiers`, each
 beside an agreeing neighbour; the shim keeps the hand-written answer): S1 `realDir` of a dangling
 link (Python follows it to the target, Node answers the link; a missing name below a link the
 same); S2 `realDir` of a path holding a NUL (Python ValueError, Node the path); S3 an override or
@@ -3012,7 +3016,7 @@ New rows (`hookio.ts`, kind `function`), each so a runtime keeps its own answer:
 `promptChars` → `hook_prompt_chars` (the ruled `promptFingerprint.chars`: UTF-16 units on Node,
 code points on Python) and `mirrorRefusal` → `hook_mirror_refusal` (Node catches every error the
 mirror's save throws; Python re-raises an `OSError`, the hand-written answer, held for J95-F: owner
-ruling H3 of 2026-12-05 is "as Node").
+ruling H3 of 2026-12-05 is "as Node"; J95-F removed the row).
 
 Widened (`tools/ts2py-bantamkit/adapters.py`, probe `tests/j95_7b.rs` against Node v26.13.0, each
 piece red under a mutation): `write_file_sync(fd, string)` writes the string's UTF-8 (a lone

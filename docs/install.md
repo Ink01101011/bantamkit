@@ -62,14 +62,17 @@ a Rust compiler: everything in `runtime-py/src/bantamkit/_generated/` (the memor
 layers, dream and component, the fact-file codec, the event log, the token ledger, pricing, the
 job budget, the log segment, the storage lock, the hot and cold indexes, retention, the capability
 tiers, the work planner, shift work: the checkpoint reader, the ledger, `clock_in`,
-`clock_out`, `status`, `plan_batches` and `draft`, and, since #316 G6, the skill catalogue: the
+`clock_out`, `status`, `plan_batches` and `draft`, since #316 G6, the skill catalogue: the
 `SKILL.md` file, the `[skill]` recall layer, the catalogue audit and its host facts, the audit
 report, the miner's label tokenizer, and the synchronous halves of the drafter, the installer, the
-miner, promotion and `skill_propose`). The halves that await a drafter (`skilldraft`'s drafters,
-`draft` and `improve`, `skillinstall.improve_step`, `skillmine.daily` and `error_name`, and
-`skillpropose.render` with its three approvals) stay hand-written in both
-runtimes for 1.0.0, because ts2py does not lower `async`/`await` (`docs/porting.md`, *G6 as it
-stands*). The generated files are committed, so
+miner, promotion and `skill_propose`, and, since #316 G7, the `--statusline` line, the touch log,
+context, references, summaries, repository facts, turn snapshot and graph, `memory_recall({file})`,
+reply-native, the host's native memory resolver and the hook's dispatch). The halves that await
+(`skilldraft`'s drafters, `draft` and `improve`, `skillinstall.improve_step`, `skillmine.daily`
+and `error_name`, `skillpropose.render` with its three approvals, and the hook's stdin shell and
+process steps: `hookshell`, `hookio`, the shim `bantamkit/hookadapter.py`) stay hand-written in
+both runtimes for 1.0.0, because ts2py does not lower `async`/`await` (`docs/porting.md`, *G6 as
+it stands*, *G7 as it stands*). The generated files are committed, so
 installing, testing and building the wheel need no Rust. You need `cargo` only to regenerate.
 
 To change one of these modules, edit the TypeScript, never `_generated/`, and regenerate from the
@@ -142,11 +145,12 @@ extensions built.
 | Linux, glibc 2.17+, x86_64 and aarch64 | 3.11, 3.12, 3.13, 3.14 | `cp3XX-cp3XX-manylinux2014_<arch>.manylinux_2_17_<arch>.manylinux_2_28_<arch>`, mypyc-compiled (built in the `manylinux_2_28` image; auditwheel measured it needs nothing past glibc 2.17) |
 | everything else: **Windows** (#336), musl Linux, macOS on Intel, any other interpreter | any >= 3.11 | `py3-none-any`, pure Python |
 
-The compiled wheel carries the same `.py` files as the pure one and, beside 36 of them
-(`bantamkit/_generated/_ts2py_runtime` and the 35 modules compiled from the TypeScript; #316 G5
-added `shiftworkcore` and `shiftwork`, #316 G6 the eleven skill modules), an extension module
-built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`); with the group library below that is 37
-extension files (26 at G5). `_ts2py_adapters` stays
+The compiled wheel carries the same `.py` files as the pure one and, beside 48 of them
+(`bantamkit/_generated/_ts2py_runtime` and the 47 modules compiled from the TypeScript; #316 G5
+added `shiftworkcore` and `shiftwork`, #316 G6 the eleven skill modules, #316 G7 the twelve
+status line, touch, reply-native and hook modules), an extension module
+built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`); with the group library below that is 49
+extension files (26 at G5, 37 at G6). `_ts2py_adapters` stays
 interpreted. Python imports the extension when one matches the interpreter and the `.py` file
 otherwise, so there is no switch to set. Both builds answer every call identically — that is
 gated by the conformance suites run against each — and only speed differs: measured on macOS
@@ -167,8 +171,8 @@ the kept install under `~/.bantamkit/mcp` is the npm package), but a hand-made c
 library too.
 
 **Which one am I running?** `build_identity` (an MCP tool) answers `compiled`:
-`mypyc (36 compiled, 1 interpreted)` for a platform wheel, `none (0 compiled, 37 interpreted)`
-for the pure wheel or a checkout (25 and 26 at #316 G5, 23 and 24 at G4). The Node server answers the same field
+`mypyc (48 compiled, 1 interpreted)` for a platform wheel, `none (0 compiled, 49 interpreted)`
+for the pure wheel or a checkout (36 and 37 at #316 G6, 25 and 26 at G5, 23 and 24 at G4). The Node server answers the same field
 `not applicable (the Node runtime runs JavaScript; it has no compiled build)`. `build_id` is the
 same for both Python builds of one release, because they are the same source; this field is
 what tells them apart. From a shell:
