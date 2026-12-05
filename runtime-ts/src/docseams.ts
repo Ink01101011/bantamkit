@@ -1,0 +1,2367 @@
+/**
+ * The seams of `docread.ts` (#316 G8, J96-4): every primitive where each runtime answers from its
+ * own library, cut out so that `docread.ts` can be compiled to Python (`_generated/docread.py`)
+ * while the Python reader keeps the parsers it has always used. This file is NOT compiled: each
+ * export is an `[[adapter]]` row in `tools/ts2py-bantamkit/ts2py.toml` whose Python half is the
+ * hand-written `bantamkit/docread.py` code the TypeScript was ported from.
+ *
+ * What is here, and what the Python half is:
+ *
+ * - the zip container (`ZipReader`, its errors, `crc32`, the deflate clamp) -> `zipfile`/`zlib`
+ *   (divergences DZ1-DZ3, J96-1, unruled);
+ * - the XML parse (`parseXml`, `XmlElement`) -> expat through `ElementTree` (DX1-DX7, unruled;
+ *   Python keeps its entity-amplification and depth protections);
+ * - the HTML parse (`htmlRows`, `unescape`) -> `html.parser.HTMLParser` (DH1, unruled);
+ * - the MIME walk (`mimeLeaves`) and a body's decode (`decodeBody`, `decodeCharset`) -> `email`
+ *   and CPython's codecs through `stdlib312` (DC1-DC6, unruled);
+ * - the OS reads (`statPath`, `readPrefix`, `fileSize`) and the posix joins (DZ4, unruled);
+ * - the Python string semantics this module ported by hand (`pySplit`, `pySplitlines`, `pyInt`,
+ *   `bytesRepr`, `utf8Scan`, `utf8Length`, `htmlHead`): Python IS the reference for those;
+ * - `readPythonOnly`: the pdf/doc/rtf arms only the Python server has (`pdfread`, `textutil`);
+ *   `null` here, so `extract` refuses them by name as it always has.
+ *
+ * Every function below was moved out of `docread.ts` unchanged, or is a new name around code
+ * that was there (`mimeLeaves`, `decodeBody`, `fileSize`, `htmlHead`, `relsMemberOf`,
+ * `normJoin`, `utf8Cut`, `errorMessage`): Node's answers are the same bytes (`npm test`,
+ * `--suite docread`). Where an owner ruling later says "as Node" for a divergence, the row for
+ * that seam is the one to swap to the generated port.
+ */
+
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { posix } from 'node:path';
+import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
+
+import { CODEC_ALIASES, CODEC_MODULES, MULTI_BYTE_SINGLES, SINGLE_BYTE_TABLES } from './charsets.js';
+import { DocumentReadError } from './docerror.js';
+import type { Document } from './docread.js';
+import { HTML5_ENTITIES } from './htmlentities.js';
+import { PyOSError, pyJoin, pyName } from './memory/pyfs.js';
+import { PY_WS_CLASS, pyRepr, pyStrip } from './pysem.js';
+
+/** `str(Path(p))` (`docread.ts`'s `pyPathStr`). */
+function pyPathStr(path: string): string {
+  return pyJoin(path);
+}
+
+/** `Path(p).name` (`docread.ts`'s `pyPathName`). */
+function pyPathName(path: string): string {
+  return pyName(path);
+}
+
+/** `dict.get(key)`: own keys only (a copy of `docread.ts`'s, which is compiled). */
+function lookup<T>(rec: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(rec, key) ? rec[key] : undefined;
+}
+
+/** One rendered row is one line (a copy of `docread.ts`'s `clean`, for `HtmlText`). */
+function clean(text: string): string {
+  return text.replace(/\t/g, ' ').replace(/\r/g, ' ').replace(/\n/g, ' ');
+}
+
+// ------------------------------------------------------------------ Python string semantics
+
+// The whitespace class, `str.strip()`, `sorted()`'s order and `repr(str)` are `pysem.ts`'s
+// (entry (n)): they were ported here AND under `memory/`, and the pairs were diffed before
+// they were merged. The names stay exported from here, so nothing that imports them moves.
+const PY_WS_RUN = new RegExp(`${PY_WS_CLASS}+`, 'g');
+const PY_LSTRIP = new RegExp(`^${PY_WS_CLASS}+`);
+const PY_RSTRIP = new RegExp(`${PY_WS_CLASS}+$`);
+
+
+function pyRstrip(s: string): string {
+  return s.replace(PY_RSTRIP, '');
+}
+
+/** `str.strip(chars)`. */
+function pyStripChars(s: string, chars: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && chars.includes(s[start] as string)) start += 1;
+  while (end > start && chars.includes(s[end - 1] as string)) end -= 1;
+  return s.slice(start, end);
+}
+
+
+/** `str.split()` with no argument: runs of whitespace, no empty fields. */
+export function pySplit(s: string): string[] {
+  const trimmed = s.replace(PY_LSTRIP, '');
+  if (!trimmed) return [];
+  return pyRstrip(trimmed).split(PY_WS_RUN);
+}
+
+/** `str.splitlines()`: Python's line boundaries, terminators dropped. */
+export function pySplitlines(s: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i] as string;
+    let eol = 0;
+    if (ch === '\r') eol = s[i + 1] === '\n' ? 2 : 1;
+    else if ('\n\x0b\x0c\x1c\x1d\x1e\x85  '.includes(ch)) eol = 1;
+    if (eol) {
+      out.push(s.slice(start, i));
+      i += eol;
+      start = i;
+    } else {
+      i += 1;
+    }
+  }
+  if (start < s.length) out.push(s.slice(start));
+  return out;
+}
+
+/** `int(text)` for a base-10 literal; `null` where Python raises `ValueError`. */
+// `int()` strips `Py_UNICODE_ISSPACE` characters, which is neither JavaScript's `\s` (that
+// has U+FEFF, this does not) nor `str.isspace()` (U+001C–U+001F are ASCII-whitespace to
+// `isspace` and refused by `int()`). Measured on CPython 3.12 (job43 G2), one character at a
+// time: accepted U+0085, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F,
+// U+3000; refused U+001C–U+001F, U+180E, U+200B, U+FEFF.
+const PY_INT_SPACE = '[\\t\\n\\x0b\\x0c\\r \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*';
+const PY_INT = new RegExp(`^${PY_INT_SPACE}([+-]?)(\\p{Nd}+(?:_\\p{Nd}+)*)${PY_INT_SPACE}$`, 'u');
+const IS_ND = /\p{Nd}/u;
+
+/**
+ * The value of one `Nd` character. Unicode encodes every decimal-digit set as a contiguous
+ * run 0..9, so the value is the distance to the run's start — walked, because the runs abut
+ * (the five mathematical sets U+1D7CE.. are fifty consecutive code points) and the walk is
+ * taken modulo ten.
+ */
+function digitValue(ch: string): number {
+  let cp = ch.codePointAt(0) as number;
+  let steps = 0;
+  while (IS_ND.test(String.fromCodePoint(cp - 1))) {
+    cp -= 1;
+    steps += 1;
+  }
+  return steps % 10;
+}
+
+/**
+ * `int(text)`, or `null` where it raises `ValueError`.
+ *
+ * `int()` accepts ANY Unicode decimal digit — `<v>١٢</v>` (Arabic-Indic) indexes shared
+ * string 12 on the reference (measured, job43 G1: `tests/data/docread/unicode-digit-shared-
+ * string.xlsx` reads `str12`), and until G2 this port refused the cell as "indexes shared
+ * string '١٢'". `_` between digit groups, a sign, and Unicode whitespace around are `int()`'s
+ * too. A decimal string past 4300 digits is `ValueError` since CPython 3.11 (the cap
+ * `mcpserver._ArgMetadata` documents), and is `null` here rather than `Infinity`.
+ */
+export function pyInt(text: string): number | null {
+  const m = PY_INT.exec(text);
+  if (!m) return null;
+  const digits = (m[2] as string).replace(/_/g, '');
+  if (digits.length > 4300) return null;
+  let ascii = '';
+  for (const ch of digits) ascii += digitValue(ch);
+  const n = Number(ascii);
+  return m[1] === '-' ? -n : n;
+}
+
+
+function quoteFor(s: string): string {
+  return s.includes("'") && !s.includes('"') ? '"' : "'";
+}
+
+/** `repr(bytes)`. */
+export function bytesRepr(buf: Uint8Array): string {
+  const text = Buffer.from(buf).toString('latin1');
+  const quote = quoteFor(text);
+  let out = 'b' + quote;
+  for (const b of buf) {
+    const ch = String.fromCharCode(b);
+    if (ch === quote || ch === '\\') out += '\\' + ch;
+    else if (b === 0x09) out += '\\t';
+    else if (b === 0x0a) out += '\\n';
+    else if (b === 0x0d) out += '\\r';
+    else if (b >= 0x20 && b < 0x7f) out += ch;
+    else out += '\\x' + b.toString(16).padStart(2, '0');
+  }
+  return out + quote;
+}
+
+
+export function utf8Length(s: string): number {
+  return Buffer.byteLength(s, 'utf8');
+}
+
+// ------------------------------------------------------------------------ strict UTF-8
+
+export interface Utf8Scan {
+  /** Bytes `[0, end)` decode cleanly. */
+  end: number;
+  /** Where the first sequence no continuation could complete begins, or -1. */
+  invalidAt: number;
+  /** CPython's `UnicodeDecodeError.reason` for that sequence. */
+  reason: string;
+  /** With `final` false: the bytes past `end` are an incomplete trailing character. */
+  incomplete: boolean;
+}
+
+/**
+ * CPython's UTF-8 decoder, as a validator: the same `start` and `reason` its
+ * `UnicodeDecodeError` carries, and the same tolerance an incremental decoder has for a
+ * final character the read cut in half when `final` is false.
+ */
+export function utf8Scan(buf: Uint8Array, final: boolean): Utf8Scan {
+  const n = buf.length;
+  let i = 0;
+  while (i < n) {
+    const b = buf[i] as number;
+    if (b < 0x80) {
+      i += 1;
+      continue;
+    }
+    let need: number;
+    let lo = 0x80;
+    let hi = 0xbf;
+    if (b >= 0xc2 && b <= 0xdf) need = 1;
+    else if (b >= 0xe0 && b <= 0xef) {
+      need = 2;
+      if (b === 0xe0) lo = 0xa0;
+      if (b === 0xed) hi = 0x9f;
+    } else if (b >= 0xf0 && b <= 0xf4) {
+      need = 3;
+      if (b === 0xf0) lo = 0x90;
+      if (b === 0xf4) hi = 0x8f;
+    } else {
+      return { end: i, invalidAt: i, reason: 'invalid start byte', incomplete: false };
+    }
+    for (let k = 1; k <= need; k += 1) {
+      if (i + k >= n) {
+        if (final) {
+          return { end: i, invalidAt: i, reason: 'unexpected end of data', incomplete: false };
+        }
+        return { end: i, invalidAt: -1, reason: '', incomplete: true };
+      }
+      const c = buf[i + k] as number;
+      const min = k === 1 ? lo : 0x80;
+      const max = k === 1 ? hi : 0xbf;
+      if (c < min || c > max) {
+        return { end: i, invalidAt: i, reason: 'invalid continuation byte', incomplete: false };
+      }
+    }
+    i += need + 1;
+  }
+  return { end: n, invalidAt: -1, reason: '', incomplete: false };
+}
+
+export function decodeUtf8(buf: Uint8Array): string {
+  return Buffer.from(buf.buffer, buf.byteOffset, buf.length).toString('utf8');
+}
+
+/**
+ * `encodings.normalize_encoding` after `codecs.lookup`'s own lower-casing: runs of anything
+ * that is not an ASCII letter, digit or `.` collapse to one `_`, and none leads or trails.
+ * `ISO 8859-1`, `ISO--8859--1` and `iso-8859-1;` are all `iso_8859_1`.
+ */
+export function pyNormalizeEncoding(encoding: string): string {
+  let out = '';
+  let punct = false;
+  for (const c of encoding.toLowerCase()) {
+    if (/[a-z0-9.]/.test(c)) {
+      if (punct && out) out += '_';
+      out += c;
+      punct = false;
+    } else punct = true;
+  }
+  return out;
+}
+
+/**
+ * `encodings.search_function`: the module `codecs.lookup(name)` would import, or `null`
+ * where it raises `LookupError`. The alias table is consulted on the normalized name and on
+ * the name with `.` as `_`; the module name itself is the fallback, and a name that is not
+ * a module — `cp-437` (`cp_437`), `x-mac-roman`, `latin.1` — is the `LookupError`.
+ */
+export function pyCodecModule(name: string): string | null {
+  const norm = pyNormalizeEncoding(name);
+  const aliased = lookup(CODEC_ALIASES, norm) ?? lookup(CODEC_ALIASES, norm.replaceAll('.', '_'));
+  for (const modname of [aliased, norm]) {
+    if (modname !== undefined && CODEC_MODULES.has(modname)) return modname;
+  }
+  return null;
+}
+
+/**
+ * The multi-byte codecs this port decodes through `TextDecoder`, module -> WHATWG label.
+ * The label's table is not the codec's in every cell (WHATWG `shift_jis` is cp932,
+ * `gb2312` and `gbk` are gb18030 (#270), `big5` carries HKSCS, `euc-kr` is cp949), so a byte pair only one of the
+ * two knows differs; the ERROR policy is CPython's, see `decodeMultiByte`.
+ */
+/**
+ * The STATEFUL codecs — the ones whose decoder carries state set by earlier bytes, so that no
+ * byte-to-character map can describe them at all — module -> WHATWG label. Review round 4
+ * (H1).
+ *
+ * `charsets-table.py` judged a module a stateless single-byte codec with a 2-byte probe from
+ * six hand-picked lead bytes, and neither ESC nor `~` was among them, so seven of this family
+ * were written into `SINGLE_BYTE_TABLES` with a 256-character table they cannot have and
+ * `decodeSingleByte` then decoded them ONE BYTE AT A TIME. Measured: `iso2022_jp` bytes for
+ * こんにちは came back as "\ufffd$B$3$s$K$A$O\ufffd(B", the ESCs eaten by the table, where the
+ * reference answers こんにちは. That was a regression — before round 3 the port called
+ * `TextDecoder(charset)`, and ICU does have an `iso-2022-jp` decoder. The generator refuses
+ * them now (it sweeps all 65,536 pairs), and this map is where the six that HAVE a decoder go.
+ *
+ * SIX MODULES AND NOT NINE, by measurement. Over the shared JIS X 0208 range every
+ * `iso2022_jp*` variant scores 99.5–99.7 % against CPython through ICU's `iso-2022-jp`,
+ * against 1.4 % through the UTF-8 fallback. `hz`, `iso2022_kr` and `utf_7` score 0 % — WHATWG
+ * maps all three to the "replacement" encoding, which answers one U+FFFD for any non-empty
+ * input — so they keep the no-decoder path this module already documents. The residual for
+ * the six is ICU's table against CPython's, the divergence roadmap row 8 (o) registers: over
+ * 8,829 inputs ICU agrees on 5,664 to the byte table's 5,021 and the UTF-8 fallback's 4,339,
+ * and 888 of 900 valid-text inputs to their 73 and 45. The 12 are the wave dash, U+301C
+ * against U+FF5E.
+ *
+ * A PLAIN `TextDecoder` and never `decodeMultiByte`: that walk assumes a byte under 0x80 is
+ * its own ASCII character, which is exactly what an escape sequence is not.
+ */
+const ESCAPE_LABELS: Readonly<Record<string, string>> = {
+  iso2022_jp: 'iso-2022-jp',
+  iso2022_jp_1: 'iso-2022-jp',
+  iso2022_jp_2: 'iso-2022-jp',
+  iso2022_jp_2004: 'iso-2022-jp',
+  iso2022_jp_3: 'iso-2022-jp',
+  iso2022_jp_ext: 'iso-2022-jp',
+};
+
+const MULTI_BYTE_LABELS: Readonly<Record<string, string>> = {
+  shift_jis: 'shift_jis',
+  cp932: 'shift_jis',
+  euc_jp: 'euc-jp',
+  // `gbk` and `gb2312` are labels OF the gb18030 decoder in WHATWG Encoding. Node >= 22 follows
+  // that; Node 20's own `gbk`/`gb2312` decoders do not (`80 ff` -> U+20AC with the FF dropped,
+  // `81 30` -> U+FFFD '0'), so the label is pinned here and the answer no longer depends on the
+  // Node major (#270).
+  gb2312: 'gb18030',
+  gbk: 'gb18030',
+  gb18030: 'gb18030',
+  big5: 'big5',
+  big5hkscs: 'big5',
+  euc_kr: 'euc-kr',
+  cp949: 'euc-kr',
+};
+
+/**
+ * `bytes.decode(charset, errors="replace")`, falling back to UTF-8 on `LookupError`
+ * (`docread.py`, `_decoded_body`).
+ *
+ * Until H2 this was `TextDecoder(charset)` with the WHATWG label table, and review round 3
+ * measured that table against the codec registry on bytes `80 D0 E9 A4 FF`
+ * (`runtime-py/tests/data/docread/charset-table.json`): cp437, mac_roman and iso-8859-16
+ * are labels WHATWG does not have; iso-8859-9's 0x80–0x9F are C1 controls to Python and
+ * windows-1254's punctuation to WHATWG; Node 25.2.1's ICU decoder maps windows-1252's
+ * 0x80 to U+0080 and prints nothing for a trailing 0xFF under latin-1; us-ascii is
+ * windows-1252 there. The single-byte codecs are now `charsets.ts`, 256 characters per
+ * module written by the registry itself (79 codecs, 20 of them measured over all 256 bytes
+ * against the old path: 13 differed); the CJK codecs go through `TextDecoder` with
+ * CPython's replacement policy (`decodeMultiByte`, where the residual is quantified); a
+ * module this port has no decoder for (`utf_7`, `hz`, `iso2022_kr`, `johab`, the JIS X
+ * 0213 variants) decodes as UTF-8, which is the other remaining divergence.
+ *
+ * AMENDED at review round 4 (H1). This paragraph used to name `iso2022_*` among the modules
+ * with no decoder, and for seven of that family the code did something else and worse: the
+ * generator had written them a single-byte table, so they were decoded one byte at a time and
+ * their escape sequences became U+FFFD. The six `iso2022_jp*` modules now go through ICU's
+ * real decoder (`ESCAPE_LABELS`, where the three arms are scored); `hz`, `iso2022_kr` and
+ * `utf_7` are what is left of the no-decoder set, and for them this paragraph is now true.
+ */
+export function decodeCharset(buf: Uint8Array, charset: string): string {
+  const module = pyCodecModule(charset);
+  if (module === null) return decodeUtf8(buf);
+  // BEFORE the table lookup, deliberately. A stateful codec must never be read as a byte
+  // map, and putting this first means a table that reappears cannot silently win again.
+  const escape = lookup(ESCAPE_LABELS, module);
+  if (escape !== undefined) return new TextDecoder(escape).decode(buf);
+  const table = lookup(SINGLE_BYTE_TABLES, module);
+  if (table !== undefined) return decodeSingleByte(buf, table);
+  if (module === 'utf_8') return decodeUtf8(buf);
+  if (module === 'utf_8_sig') {
+    const bom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+    return decodeUtf8(bom ? buf.subarray(3) : buf);
+  }
+  if (module === 'utf_16' || module === 'utf_16_le' || module === 'utf_16_be') return decodeUtf16(buf, module);
+  if (module === 'utf_32' || module === 'utf_32_le' || module === 'utf_32_be') return decodeUtf32(buf, module);
+  if (lookup(MULTI_BYTE_LABELS, module) !== undefined) return decodeMultiByte(buf, module);
+  return decodeUtf8(buf);
+}
+
+const ICU_ALONE = new Map<string, Uint8Array>();
+
+/** Which of bytes 0x80..0xFF ICU's decoder for `label` accepts on their own, computed once. */
+function acceptedAlone(label: string, fatal: { decode(input: Uint8Array): string }): Uint8Array {
+  let mask = ICU_ALONE.get(label);
+  if (mask === undefined) {
+    mask = new Uint8Array(128);
+    for (let b = 0x80; b <= 0xff; b += 1) {
+      try {
+        fatal.decode(new Uint8Array([b]));
+        mask[b - 0x80] = 1;
+      } catch {
+        // a lead byte, or a byte the codec has no character for
+      }
+    }
+    ICU_ALONE.set(label, mask);
+  }
+  return mask;
+}
+
+function decodeSingleByte(buf: Uint8Array, table: { high: string; low?: string }): string {
+  const low = table.low;
+  let out = '';
+  for (const b of buf) {
+    if (b < 0x80) out += low === undefined ? String.fromCharCode(b) : (low[b] as string);
+    else out += table.high[b - 0x80] as string;
+  }
+  return out;
+}
+
+/**
+ * `utf_16` consumes a BOM of either order and defaults to little-endian without one;
+ * `utf_16_le`/`utf_16_be` keep a BOM as U+FEFF. A lone surrogate is one U+FFFD per unit and
+ * an odd trailing byte one U+FFFD, which is the WHATWG policy too (measured on the table).
+ */
+function decodeUtf16(buf: Uint8Array, module: string): string {
+  let label = module === 'utf_16_be' ? 'utf-16be' : 'utf-16le';
+  if (module === 'utf_16' && buf.length >= 2) {
+    if (buf[0] === 0xff && buf[1] === 0xfe) buf = buf.subarray(2);
+    else if (buf[0] === 0xfe && buf[1] === 0xff) {
+      label = 'utf-16be';
+      buf = buf.subarray(2);
+    }
+  }
+  return new TextDecoder(label, { fatal: false, ignoreBOM: true }).decode(buf);
+}
+
+/** `utf_32` as CPython decodes it: BOM as for utf_16, a bad unit or a short tail one U+FFFD. */
+function decodeUtf32(buf: Uint8Array, module: string): string {
+  let big = module === 'utf_32_be';
+  if (module === 'utf_32' && buf.length >= 4) {
+    if (buf[0] === 0xff && buf[1] === 0xfe && buf[2] === 0 && buf[3] === 0) buf = buf.subarray(4);
+    else if (buf[0] === 0 && buf[1] === 0 && buf[2] === 0xfe && buf[3] === 0xff) {
+      big = true;
+      buf = buf.subarray(4);
+    }
+  }
+  let out = '';
+  let i = 0;
+  for (; i + 4 <= buf.length; i += 4) {
+    const cp = big
+      ? ((buf[i] as number) << 24) + ((buf[i + 1] as number) << 16) + ((buf[i + 2] as number) << 8) + (buf[i + 3] as number)
+      : ((buf[i + 3] as number) << 24) + ((buf[i + 2] as number) << 16) + ((buf[i + 1] as number) << 8) + (buf[i] as number);
+    out += cp > 0x10ffff || cp < 0 || (cp >= 0xd800 && cp <= 0xdfff) ? '�' : String.fromCodePoint(cp);
+  }
+  if (i < buf.length) out += '�';
+  return out;
+}
+
+/**
+ * A CJK codec with CPython's `errors="replace"`: a byte that starts no character the codec
+ * knows is ONE U+FFFD and decoding resumes at the next byte, so `A4 FF` in euc-jp is two
+ * replacement characters where ICU's own lenient mode prints one. The whole buffer is tried
+ * fatally first — the common case decodes in one call — and only a buffer that fails is
+ * walked byte by byte, each position taking the shortest slice the codec accepts.
+ *
+ * What this does NOT make identical is the two tables: 300 random 0–9 byte strings per
+ * codec against `bytes.decode(codec, "replace")` (H2, seed 7) agree 297/300 for euc_jp,
+ * 296 euc_kr, 295 cp932, 292 gb18030, 278 gbk, 268 shift_jis, 208 big5, 205 big5hkscs,
+ * 192 cp949, 141 gb2312 — every remaining case a pair one table knows and the other does
+ * not (gbk and gb2312 are decoded through the gb18030 label, #270, which is what WHATWG says
+ * they are; big5 by ICU's HKSCS table). The utf_16/utf_32 family
+ * and utf_8_sig are 300/300.
+ */
+function decodeMultiByte(buf: Uint8Array, module: string): string {
+  const label = MULTI_BYTE_LABELS[module] as string;
+  const fatal = new TextDecoder(label, { fatal: true, ignoreBOM: true });
+  const singles = lookup(MULTI_BYTE_SINGLES, module) as string;
+  const icuAlone = acceptedAlone(label, fatal);
+  // A byte ICU decodes on its own that CPython does not (0x80 is U+0080 to ICU's euc-jp and
+  // U+20AC to its gb18030, U+FFFD to both of CPython's) is the one case the fast path cannot
+  // take: ICU would print the byte, and in a longer slice would consume it as a prefix.
+  const suspect = (b: number): boolean => b >= 0x80 && singles[b - 0x80] === '\ufffd' && icuAlone[b - 0x80] === 1;
+  if (!buf.some(suspect)) {
+    try {
+      return fatal.decode(buf);
+    } catch {
+      // fall through to the walk
+    }
+  }
+  let out = '';
+  let i = 0;
+  const n = buf.length;
+  while (i < n) {
+    let j = i;
+    while (j < n && (buf[j] as number) < 0x80) j += 1;
+    if (j > i) {
+      out += fatal.decode(buf.subarray(i, j));
+      i = j;
+      continue;
+    }
+    // A byte that is a character on its own to CPython (`MULTI_BYTE_SINGLES`, written by the
+    // registry) is that character; one that is not is never a one-byte slice here, whatever
+    // ICU would make of it alone — it accepts 0x80 as U+0080 where CPython refuses it.
+    const single = singles[(buf[i] as number) - 0x80] as string;
+    let taken = 0;
+    if (single !== '\ufffd') {
+      out += single;
+      i += 1;
+      continue;
+    }
+    if (icuAlone[(buf[i] as number) - 0x80] === 1) {
+      out += '\ufffd';
+      i += 1;
+      continue;
+    }
+    for (let len = 2; len <= 4 && i + len <= n; len += 1) {
+      try {
+        out += fatal.decode(buf.subarray(i, i + len));
+        taken = len;
+        break;
+      } catch {
+        // a longer slice may be the character
+      }
+    }
+    if (taken === 0) {
+      out += '�';
+      taken = 1;
+    }
+    i += taken;
+  }
+  return out;
+}
+
+
+/**
+ * `except OSError`: a rejection the FILESYSTEM produced, or the `OSError` this reader raised
+ * itself. A Node `fs` error carries a numeric `errno` and the `syscall` it came from; a
+ * `zlib` error carries an `errno` (-3, `Z_DATA_ERROR`) but no syscall, and Node's own
+ * `ERR_INVALID_ARG_VALUE` / `ERR_STRING_TOO_LONG` carry a string `code` and nothing else.
+ * Until job43 G2 any Error with a string `code` passed here, so a corrupt deflate stream in a
+ * rels part was swallowed as "no relationships" where the reference lets `zlib.error` escape.
+ */
+export function isOsError(err: unknown): err is NodeJS.ErrnoException {
+  if (err instanceof PyOSError) return true;
+  const e = err as NodeJS.ErrnoException;
+  return err instanceof Error && typeof e.errno === 'number' && typeof e.syscall === 'string';
+}
+
+
+export interface Stat {
+  exists: boolean;
+  isDir: boolean;
+  size: number;
+}
+
+/** `Path.is_dir()`/`exists()`/`stat().st_size`, with pathlib's tolerance for a dead link. */
+export function statPath(path: string): Stat {
+  try {
+    const st = statSync(pyPathStr(path));
+    return { exists: true, isDir: st.isDirectory(), size: st.size };
+  } catch (err) {
+    if (isOsError(err) && ['ENOENT', 'ENOTDIR', 'EBADF', 'ELOOP'].includes(err.code ?? '')) {
+      return { exists: false, isDir: false, size: 0 };
+    }
+    // `Path('a\x00b').exists()` is False: `os.stat` raises `ValueError("embedded null
+    // byte")` and pathlib's `exists`/`is_dir` catch it. Node refuses the same string with
+    // `ERR_INVALID_ARG_VALUE` before any syscall, and until job43 G2 that reached the wire as
+    // a fabricated `[Errno 0] ERR_INVALID_ARG_VALUE` where the reference says `no such file`.
+    if (err instanceof Error && (err as NodeJS.ErrnoException).code === 'ERR_INVALID_ARG_VALUE') {
+      return { exists: false, isDir: false, size: 0 };
+    }
+    throw err;
+  }
+}
+
+/**
+ * `handle.read(n)`: at most `n` bytes from the front of the file, never the whole file.
+ *
+ * The count is what `read(2)` RETURNS, never `st_size`: a device or procfs file reports
+ * 0 bytes and still answers a read. Measured (job43 F3): `/dev/zero` was `an empty file
+ * (0 bytes)` here while the reference read 4096 zero bytes and named `not a recognised
+ * container`. The buffer grows a chunk at a time so a 12-byte file does not allocate the
+ * 16 MiB `extract_text` may ask for.
+ */
+export function readPrefix(path: string, n: number): Buffer {
+  const fd = openSync(pyPathStr(path), 'r');
+  try {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < n) {
+      const chunk = Buffer.allocUnsafe(Math.min(n - total, 1 << 20));
+      const got = readSync(fd, chunk, 0, chunk.length, total);
+      if (got === 0) break;
+      chunks.push(chunk.subarray(0, got));
+      total += got;
+    }
+    return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+
+// -------------------------------------------------------------------------------- zip
+
+/** `zipfile.BadZipFile`. Not a `DocumentReadError`: the reference lets it through too. */
+export class BadZipFile extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BadZipFile';
+  }
+}
+
+interface ZipEntry {
+  filename: string;
+  method: number;
+  flags: number;
+  crc: number;
+  compressedSize: number;
+  fileSize: number;
+  headerOffset: number;
+}
+
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+
+export function crc32(buf: Uint8Array): number {
+  let crc = -1;
+  for (const b of buf) crc = (CRC_TABLE[(crc ^ b) & 0xff] as number) ^ (crc >>> 8);
+  return (crc ^ -1) >>> 0;
+}
+
+// IBM code page 437, the name encoding a zip uses when its UTF-8 flag (bit 11) is clear.
+const CP437_HIGH =
+  'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\xa0';
+
+function decodeZipName(raw: Uint8Array, flags: number): string {
+  if (flags & 0x800) return decodeUtf8(raw);
+  let out = '';
+  for (const b of raw) out += b < 0x80 ? String.fromCharCode(b) : CP437_HIGH[b - 0x80];
+  return out;
+}
+
+
+/** `zipfile.ZipFile` read-only: the central directory, and `read(name)` with a CRC check. */
+export class ZipReader {
+  private readonly byName = new Map<string, ZipEntry>();
+
+  private constructor(
+    private readonly data: Buffer,
+    private readonly entries: readonly ZipEntry[],
+    private readonly concat: number,
+    /** `Path(p).name`, for the one sentence `read` composes itself (the bzip2/lzma ruling). */
+    private readonly pathName: string,
+  ) {
+    for (const entry of entries) this.byName.set(entry.filename, entry);
+  }
+
+  static open(path: string): ZipReader {
+    return ZipReader.from(readFileSync(pyPathStr(path)), pyPathName(path));
+  }
+
+  static from(data: Buffer, pathName = ''): ZipReader {
+    // `_EndRecData`: the last 22 bytes are an EOCD with no comment, or the record is
+    // searched for in the last 64 KiB + 22.
+    const n = data.length;
+    let eocd = -1;
+    if (n >= 22 && data.readUInt32LE(n - 22) === 0x06054b50 && data.readUInt16LE(n - 2) === 0) {
+      eocd = n - 22;
+    } else {
+      const start = Math.max(0, n - (1 << 16) - 22);
+      for (let i = n - 22; i >= start; i -= 1) {
+        if (data.readUInt32LE(i) === 0x06054b50) {
+          eocd = i;
+          break;
+        }
+      }
+    }
+    if (eocd < 0) throw new BadZipFile('File is not a zip file');
+    let count = data.readUInt16LE(eocd + 10);
+    let sizeCd = data.readUInt32LE(eocd + 12);
+    let offsetCd = data.readUInt32LE(eocd + 16);
+    let location = eocd;
+    if (eocd >= 20 && data.readUInt32LE(eocd - 20) === 0x07064b50) {
+      const zip64Offset = Number(data.readBigUInt64LE(eocd - 20 + 8));
+      if (zip64Offset + 56 <= n && data.readUInt32LE(zip64Offset) === 0x06064b50) {
+        count = Number(data.readBigUInt64LE(zip64Offset + 32));
+        sizeCd = Number(data.readBigUInt64LE(zip64Offset + 40));
+        offsetCd = Number(data.readBigUInt64LE(zip64Offset + 48));
+        location = zip64Offset;
+      }
+    }
+    const concat = location - sizeCd - offsetCd;
+    const entries: ZipEntry[] = [];
+    let pos = offsetCd + concat;
+    // `_RealGetContents`: `if self.start_dir < 0: raise BadZipFile(...)`. Without it the
+    // first `readUInt32LE` below throws a `RangeError` carrying `ERR_OUT_OF_RANGE`.
+    if (pos < 0) throw new BadZipFile('Bad offset for central directory');
+    for (let k = 0; k < count; k += 1) {
+      if (pos + 46 > n || data.readUInt32LE(pos) !== 0x02014b50) {
+        throw new BadZipFile('Bad magic number for central directory');
+      }
+      const flags = data.readUInt16LE(pos + 8);
+      const method = data.readUInt16LE(pos + 10);
+      const crc = data.readUInt32LE(pos + 16);
+      let compressedSize = data.readUInt32LE(pos + 20);
+      let fileSize = data.readUInt32LE(pos + 24);
+      const nameLen = data.readUInt16LE(pos + 28);
+      const extraLen = data.readUInt16LE(pos + 30);
+      const commentLen = data.readUInt16LE(pos + 32);
+      let headerOffset = data.readUInt32LE(pos + 42);
+      const filename = decodeZipName(data.subarray(pos + 46, pos + 46 + nameLen), flags);
+      // zip64 extra field: the 0xFFFFFFFF sentinels are replaced in this order.
+      let extra = pos + 46 + nameLen;
+      const extraEnd = extra + extraLen;
+      while (extra + 4 <= extraEnd) {
+        const id = data.readUInt16LE(extra);
+        const len = data.readUInt16LE(extra + 2);
+        if (id === 0x0001) {
+          let at = extra + 4;
+          if (fileSize === 0xffffffff && at + 8 <= extraEnd) {
+            fileSize = Number(data.readBigUInt64LE(at));
+            at += 8;
+          }
+          if (compressedSize === 0xffffffff && at + 8 <= extraEnd) {
+            compressedSize = Number(data.readBigUInt64LE(at));
+            at += 8;
+          }
+          if (headerOffset === 0xffffffff && at + 8 <= extraEnd) {
+            headerOffset = Number(data.readBigUInt64LE(at));
+          }
+        }
+        extra += 4 + len;
+      }
+      entries.push({ filename, method, flags, crc, compressedSize, fileSize, headerOffset });
+      pos += 46 + nameLen + extraLen + commentLen;
+    }
+    return new ZipReader(data, entries, concat, pathName);
+  }
+
+  namelist(): string[] {
+    return this.entries.map((e) => e.filename);
+  }
+
+  /** `infolist()` reduced to what `_media_index` reads: name, size, and whether it is a directory. */
+  infolist(): { filename: string; fileSize: number; isDir: boolean }[] {
+    return this.entries.map((e) => ({
+      filename: e.filename,
+      fileSize: e.fileSize,
+      isDir: e.filename.endsWith('/'),
+    }));
+  }
+
+  has(name: string): boolean {
+    return this.byName.has(name);
+  }
+
+  /** `getinfo(name).file_size`: what the central directory DECLARES, before any inflate. */
+  declaredSize(name: string): number {
+    const entry = this.byName.get(name);
+    if (entry === undefined) throw new RangeError(`There is no item named ${pyRepr(name)} in the archive`);
+    return entry.fileSize;
+  }
+
+  /** `ZipFile.read(name)`; a missing member is a `KeyError` — here `RangeError`, see `readMember`. */
+  read(name: string): Buffer {
+    const entry = this.byName.get(name);
+    if (entry === undefined) throw new RangeError(`There is no item named ${pyRepr(name)} in the archive`);
+    const at = entry.headerOffset + this.concat;
+    const data = this.data;
+    // `ZipFile.open` seeks to `header_offset`, and a NEGATIVE offset — an EOCD whose
+    // central-directory offset overshoots, so `concat` is a large negative number — is
+    // `fp.seek(-n)`, which the C library refuses as `OSError(EINVAL)`. The reference lets
+    // that reach the model as `[Errno 22] Invalid argument`, no filename (measured, job43
+    // F3, EOCD offset 0x7FFFFFF0). This port read from a `Buffer`, so the same archive
+    // threw `RangeError: The value of "offset" is out of range ...` and the handler printed
+    // `[Errno 0] ERR_OUT_OF_RANGE`.
+    if (at < 0) throw new PyOSError(22, 'EINVAL', 'Invalid argument', null);
+    if (at + 30 > data.length || data.readUInt32LE(at) !== 0x04034b50) {
+      throw new BadZipFile('Bad magic number for file header');
+    }
+    // `RuntimeError("File 'x' is encrypted, password required for extraction")`, raised
+    // off the central directory's flag before the data is touched. `readMember` words it.
+    if (entry.flags & 0x1) throw new ZipMemberUnreadable(name);
+    const nameLen = data.readUInt16LE(at + 26);
+    const extraLen = data.readUInt16LE(at + 28);
+    const start = at + 30 + nameLen + extraLen;
+    const raw = data.subarray(start, start + entry.compressedSize);
+    let out: Buffer;
+    // THE CLAMP THE REFERENCE GETS FOR FREE, review round 5 (H1). `zipfile.ZipExtFile` stops
+    // at `ZipInfo.file_size` and CRCs what it produced, so on the reference a member that
+    // declares 10 bytes and holds 100,000 yields 10 bytes and `Bad CRC-32`. That is CPython's
+    // and not the format's, and this reader is hand-written: MEASURED before this line
+    // existed, a forged central directory declaring 10 bytes over a 19,600,112-byte deflate
+    // stream inflated all 19,600,112, passed the CRC (which covers the real content), and
+    // `extract` rendered 400,000 rows. So `readMember`'s ceiling on the DECLARED size was
+    // walked past by one 4-byte edit, and the property it exists for held on the reference
+    // and not here.
+    //
+    // `maxOutputLength` is the same clamp with a hard stop instead of a truncation: nothing
+    // past `file_size` is ever allocated. A member that overruns its declaration is what
+    // `ZipExtFile` would have handed to the CRC check as a short prefix, and a prefix of a
+    // longer stream is not what the checksum covers, so the refusal is that check's own
+    // sentence rather than a new one — the same words the reference prints for the same file.
+    if (entry.method === 0) out = Buffer.from(raw.subarray(0, entry.fileSize));
+    else if (entry.method === 8) out = entry.fileSize === 0 ? Buffer.alloc(0) : inflateRaw(raw, entry.fileSize, name);
+    else if (entry.method === 12 || entry.method === 14) {
+      // DELIBERATE DIVERGENCE (docs/porting.md, "bzip2 and lzma zip members on Node"): the
+      // reference's `zipfile` decompresses methods 12 and 14 through the stdlib `bz2` and
+      // `lzma` modules; Node core has neither, and a decompressor is not a dependency this
+      // package takes. The sentence is in the pdf/doc/rtf ruling family: what the member is,
+      // which server reads it, where the ruling is written down.
+      throw new ZipMethodUnsupported(
+        `${this.pathName} is a zip but its ${name} uses compression method ${entry.method} ` +
+          `(${entry.method === 12 ? 'bzip2' : 'lzma'}), which the Node server cannot decompress ` +
+          '(the Python server reads it); see docs/porting.md',
+      );
+    } else {
+      // `NotImplementedError("That compression method is not supported")` — a
+      // `RuntimeError` subclass on the reference, which until review round 3 made it the
+      // ENCRYPTED sentence there; `_read` now catches it first and names the method number.
+      throw new ZipMemberUnreadable(name, entry.method);
+    }
+    if (crc32(out) !== entry.crc) throw new BadZipFile(`Bad CRC-32 for file ${pyRepr(name)}`);
+    return out;
+  }
+}
+
+/**
+ * The ruled bzip2/lzma refusal, as its own class — review round 4 (M1).
+ *
+ * It IS a `DocumentReadError` and its sentence is unchanged, so `docs/porting.md`'s ruling
+ * and every case that pins the wording still hold. What the subclass buys is that
+ * `isUnreadableOptional` can name exactly this refusal: on the reference the same members are
+ * a `NotImplementedError`, which `_UNREADABLE_OPTIONAL` catches through `RuntimeError`, so a
+ * TOLERANT read swallows it there and must swallow it here. Without the class the only way to
+ * recognise it would be `instanceof DocumentReadError`, which would also swallow the
+ * encrypted-member and shared-string refusals that the same call can raise.
+ */
+export class ZipMethodUnsupported extends DocumentReadError {
+  constructor(message: string) {
+    super(message);
+    // `BantamError` stamps `new.target.name`, and `name` is OBSERVABLE — `dump_py.py` prints
+    // `type(e).__name__` for the reference, where the same refusal is one class. The subclass
+    // is an internal distinction and must not become a second class name on the wire.
+    this.name = 'DocumentReadError';
+  }
+}
+
+/**
+ * `ZipFile.read`'s `RuntimeError` family: the member is encrypted (`method` undefined), or
+ * (its subclass `NotImplementedError`) compressed by a method zipfile has no decompressor
+ * for (`method` is the number). Not a `DocumentReadError` itself, because the reference's
+ * `_read` is what words it, and the parts `_rel_targets`/`_date_formats` read swallow it
+ * silently instead.
+ */
+export class ZipMemberUnreadable extends Error {
+  constructor(
+    readonly member: string,
+    readonly method?: number,
+  ) {
+    super(
+      method === undefined
+        ? `File ${pyRepr(member)} is encrypted, password required for extraction`
+        : 'That compression method is not supported',
+    );
+    this.name = 'ZipMemberUnreadable';
+  }
+}
+
+/**
+ * `zlib.decompressobj(-15).decompress(raw)` as `zipfile` calls it, with CPython's errors.
+ *
+ * A stream zlib rejects is `zlib.error("Error -3 while decompressing data: invalid block
+ * type")` — the number is zlib's return code and the phrase is zlib's own `msg`, which Node
+ * exposes as `errno` and `message`, so the sentence is rebuilt rather than translated. A
+ * stream that merely ENDS early is not an error to `decompressobj` — it hands back what it
+ * has, and `ZipExtFile` then fails the CRC — so `Z_BUF_ERROR` is retried with a sync flush
+ * for the same partial bytes, and the CRC check in `read` refuses them the way it does there.
+ *
+ * `limit` is `ZipInfo.file_size` and it is `ZipExtFile`'s `_left`, not a budget of this
+ * reader's own: nothing past what the archive DECLARES the member holds is allocated, so an
+ * overrun costs the limit and never the stream. Node reports it as `ERR_BUFFER_TOO_LARGE`,
+ * a `RangeError` with no `errno`, which the arm below rethrows untouched for the outer catch.
+ *
+ * The one input where this and `ZipExtFile` could answer differently is a member whose
+ * declared CRC is the CRC of the first `file_size` bytes of a LONGER stream: the reference
+ * would hand back that prefix and this refuses it. Forging that costs the attacker a second
+ * field, it is not reachable from any file a writer produces, and closing it would mean
+ * materialising the overrun to checksum a prefix of it — which is the hole this closes.
+ */
+function inflateRaw(raw: Buffer, limit: number, member: string): Buffer {
+  try {
+    try {
+      return inflateRawSync(raw, { maxOutputLength: limit });
+    } catch (err) {
+      const e = err as NodeJS.ErrnoException;
+      if (!(err instanceof Error) || typeof e.errno !== 'number') throw err;
+      if (e.code === 'Z_BUF_ERROR') {
+        return inflateRawSync(raw, { maxOutputLength: limit, finishFlush: zlibConstants.Z_SYNC_FLUSH });
+      }
+      const out = new Error(`Error ${e.errno} while decompressing data: ${e.message}`);
+      // `type(zlib.error).__name__` is `error` — the class is `zlib.error`, and `error` is what
+      // the reference records for it (`tools/conformance/ref/docread_ref.py`, `_error`).
+      out.name = 'error';
+      throw out;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ERR_BUFFER_TOO_LARGE') throw err;
+    throw new BadZipFile(`Bad CRC-32 for file ${pyRepr(member)}`);
+  }
+}
+
+
+/** `zipfile.BadZipFile` off the CRC, or `zlib.error` off the deflate stream. */
+export function isDamagedMember(err: unknown): err is Error {
+  return err instanceof BadZipFile || (err instanceof Error && err.name === 'error');
+}
+
+/**
+ * `_UNREADABLE_OPTIONAL`: why a tolerant read of `.rels` or `styles.xml` yields nothing
+ * rather than raising — malformed, absent, unreadable, encrypted or unsupported-method
+ * (`RuntimeError`), a lying checksum (`BadZipFile`) or a broken deflate stream (`zlib.error`).
+ *
+ * `ZipMethodUnsupported` is here, and that is review round 4 (M1). The reference's tuple
+ * catches `RuntimeError`, which covers the `NotImplementedError` its `zipfile` raises for a
+ * method it has no decompressor for; this list covered method 9 (`ZipMemberUnreadable`) but
+ * not 12 and 14, which this port answers with the ruled bzip2/lzma refusal instead. MEASURED
+ * on an `.xlsx` whose OPTIONAL `xl/styles.xml` is bzip2-compressed: the reference read the
+ * whole workbook and this port refused it — no manifest, no parts. `docs/porting.md`'s bzip2
+ * row rules the REQUIRED member and has no optional-member fixture, so that difference was
+ * unruled and unpinned; `bzip2-optional-styles.xlsx` is the fixture it lacked, and the two
+ * runtimes now answer the same bytes for it.
+ *
+ * The list is a CLASS list and the comment above it names the reference's classes; the two
+ * are the same SET, which is the claim the paragraph above used to make while the code
+ * quietly did not deliver it.
+ */
+export function isUnreadableOptional(err: unknown): boolean {
+  return (
+    err instanceof XmlParseError ||
+    err instanceof RangeError ||
+    isOsError(err) ||
+    err instanceof ZipMemberUnreadable ||
+    err instanceof ZipMethodUnsupported ||
+    isDamagedMember(err)
+  );
+}
+
+// -------------------------------------------------------------------------------- xml
+
+/** `xml.etree.ElementTree.ParseError`. Not a `DocumentReadError`: the reference lets it through. */
+export class XmlParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'XmlParseError';
+  }
+}
+
+/** An element the way ET exposes one: expanded `{ns}tag`, attributes, `.text`, children. */
+export class XmlElement {
+  text = '';
+  readonly children: XmlElement[] = [];
+  constructor(
+    public readonly tag: string,
+    public readonly attrs: Map<string, string>,
+  ) {}
+
+  get(name: string): string | undefined {
+    return this.attrs.get(name);
+  }
+
+  /** `Element.find(tag)`: the first DIRECT child with that tag. */
+  find(tag: string): XmlElement | undefined {
+    return this.children.find((c) => c.tag === tag);
+  }
+
+  /**
+   * `find` under a name of its own (J96-4): ts2py reads `.find(x)` as `Array.prototype.find`,
+   * so `docread.ts` calls this one.
+   */
+  first(tag: string): XmlElement | undefined {
+    return this.find(tag);
+  }
+
+  /** `Element.iter(tag)`: this element and every descendant, document order. */
+  *iter(tag?: string): IterableIterator<XmlElement> {
+    if (tag === undefined || this.tag === tag) yield this;
+    for (const child of this.children) yield* child.iter(tag);
+  }
+}
+
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+const XML_NAME = /[:A-Za-z_\p{L}\p{Nl}][-.:A-Za-z0-9_\u00b7\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*/uy;
+
+const XML_ENTITIES = new Map([
+  ['amp', '&'],
+  ['lt', '<'],
+  ['gt', '>'],
+  ['quot', '"'],
+  ['apos', "'"],
+]);
+
+/** XML 1.0 `Char`: what a character reference may name. `&#0;` and a surrogate may not. */
+function isXmlChar(cp: number): boolean {
+  return (
+    cp === 0x9 ||
+    cp === 0xa ||
+    cp === 0xd ||
+    (cp >= 0x20 && cp <= 0xd7ff) ||
+    (cp >= 0xe000 && cp <= 0xfffd) ||
+    (cp >= 0x10000 && cp <= 0x10ffff)
+  );
+}
+
+/**
+ * A declared encoding expat has no decoder for. `LookupError("unknown encoding: x")` on the
+ * reference — NOT an `ET.ParseError`, so `_parse` does not word it and it escapes to the
+ * wire as a raised exception; the same class of thing here, deliberately not `XmlParseError`.
+ */
+export class XmlEncodingError extends Error {
+  constructor(encoding: string) {
+    super(`unknown encoding: ${encoding}`);
+    this.name = 'LookupError';
+  }
+}
+
+// `cp1252` bytes 0x80–0x9F, 0 where the codec has no character (0x81, 0x8D, 0x8F, 0x90, 0x9D).
+const CP1252_HIGH = [
+  0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
+  0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178,
+];
+
+// `<?xml version="1.0" encoding="..." standalone="..."?>` — the three in that order, or
+// expat's "XML declaration not well-formed".
+const XML_DECL =
+  /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])1\.[0-9]+\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])([A-Za-z][A-Za-z0-9._-]*)\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\4)?[ \t\r\n]*\?>/;
+
+/**
+ * The bytes of an XML part as the characters expat hands ET.
+ *
+ * A byte-order mark decides first (UTF-8's is dropped, UTF-16's picks the byte order); then
+ * the declaration's `encoding`; then UTF-8. The property, measured against `ET.fromstring`
+ * (job43 G2): UTF-8 is STRICT — `<a>caf\xe9</a>` with no declaration is "not well-formed
+ * (invalid token)", where until G2 this port decoded it lossily to `caf�` and read a
+ * row the reference refuses; `encoding="ISO-8859-1"` over the same byte reads `café`, and
+ * over `\xc3\xa9` reads `Ã©`, because a declaration is obeyed and not sniffed past;
+ * `US-ASCII` refuses any byte over 0x7f; a name no codec answers to is `LookupError`.
+ * Every other name goes to `TextDecoder`, which has the single-byte codecs CPython has
+ * (windows-125x, iso-8859-x, koi8) but not utf-7 — the docs/porting.md utf-7 row.
+ */
+function decodeXmlSource(data: Uint8Array): string {
+  let bytes = data;
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3);
+  // A UTF-16 byte-order mark, or expat's BOM-less detection off the first `<`: `3C 00` is
+  // little-endian, `00 3C` big-endian.
+  const bom = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
+  const bare16 = (bytes[0] === 0x3c && bytes[1] === 0x00) || (bytes[0] === 0x00 && bytes[1] === 0x3c);
+  if (bom || bare16) {
+    const order = bytes[0] === 0xff || bytes[0] === 0x3c ? 'utf-16le' : 'utf-16be';
+    try {
+      return new TextDecoder(order, { fatal: true, ignoreBOM: !bom }).decode(bytes);
+    } catch {
+      throw new XmlParseError('not well-formed (invalid token)');
+    }
+  }
+  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.length, 1024)).toString('latin1');
+  let encoding: string | null = null;
+  if (/^<\?xml[ \t\r\n?]/.test(head)) {
+    const m = XML_DECL.exec(head);
+    if (!m) throw new XmlParseError('XML declaration not well-formed');
+    encoding = m[3] === undefined ? null : m[3].toLowerCase();
+  }
+  const name = (encoding ?? 'utf-8').replace(/_/g, '-');
+  if (['utf-8', 'utf8'].includes(name)) {
+    const scan = utf8Scan(bytes, true);
+    if (scan.invalidAt >= 0) throw new XmlParseError('not well-formed (invalid token)');
+    return decodeUtf8(bytes);
+  }
+  if (['iso-8859-1', 'iso8859-1', 'latin-1', 'latin1', 'l1', '8859', 'cp819'].includes(name)) {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
+  }
+  if (['us-ascii', 'ascii', 'us', '646', 'ansi-x3.4-1968'].includes(name)) {
+    for (const b of bytes) if (b >= 0x80) throw new XmlParseError('not well-formed (invalid token)');
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
+  }
+  if (['utf-16', 'utf16'].includes(name)) {
+    // No BOM: expat assumes the little-endian order (measured on the reference).
+    return new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true }).decode(bytes);
+  }
+  if (['windows-1252', 'cp1252', '1252'].includes(name)) {
+    // Node's `TextDecoder('windows-1252')` takes a latin1 fast path and answers U+0093 for
+    // 0x93 (measured, job43 G2); CPython's `cp1252` answers U+201C, and expat sees the codec's
+    // answer. The 0x80–0x9F row is spelled out; a byte the codec has no character for is
+    // what expat refuses (measured: 0x81, 0x8D, 0x8F, 0x90, 0x9D are "not well-formed").
+    let out = '';
+    for (const b of bytes) {
+      if (b < 0x80 || b >= 0xa0) out += String.fromCharCode(b);
+      else {
+        const ch = CP1252_HIGH[b - 0x80] as number;
+        if (ch === 0) throw new XmlParseError('not well-formed (invalid token)');
+        out += String.fromCharCode(ch);
+      }
+    }
+    return out;
+  }
+  let decoder: { decode(input: Uint8Array): string };
+  try {
+    decoder = new TextDecoder(name, { fatal: true, ignoreBOM: true });
+  } catch {
+    throw new XmlEncodingError(encoding as string);
+  }
+  try {
+    return decoder.decode(bytes);
+  } catch {
+    throw new XmlParseError('not well-formed (invalid token)');
+  }
+}
+
+// Every character of the decoded document must be an XML 1.0 `Char`: `\x01`, `\x0c` and
+// NUL in text, in an attribute, anywhere, are "not well-formed (invalid token)" to expat
+// (measured, job43 G2); `\x7f` and the C1 range are allowed. A lone surrogate cannot come
+// out of the decoders above, so the class is the BMP's non-characters and C0.
+// eslint-disable-next-line no-control-regex
+const NOT_XML_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/;
+
+/** The `<!ENTITY name "replacement">` declarations of a document's internal subset. */
+type EntityMap = Map<string, string>;
+
+/**
+ * A reference's body — `#123`, `#x1F`, `lt`, or a declared name — resolved through the
+ * predefined five and `entities`, or `XmlParseError`; `resolve` is how the caller expands a
+ * declared entity in ITS context (an attribute value cannot hold markup, a text run can).
+ */
+function refValue(body: string, entities: EntityMap, resolve: (name: string) => string): string {
+  let cp: number;
+  if (/^#x[0-9a-fA-F]+$/.test(body)) cp = parseInt(body.slice(2), 16);
+  else if (/^#[0-9]+$/.test(body)) cp = parseInt(body.slice(1), 10);
+  else {
+    const known = XML_ENTITIES.get(body);
+    if (known !== undefined) return known;
+    if (!/^[A-Za-z_:][-.:A-Za-z0-9_]*$/.test(body)) throw new XmlParseError('not well-formed (invalid token)');
+    if (!entities.has(body)) throw new XmlParseError(`undefined entity: &${body};`);
+    return resolve(body);
+  }
+  if (!isXmlChar(cp)) throw new XmlParseError('reference to invalid character number');
+  return String.fromCodePoint(cp);
+}
+
+/**
+ * Text and attribute values with their references expanded, or `XmlParseError`.
+ *
+ * Every `&` MUST begin a well-formed reference — expat says `not well-formed (invalid
+ * token)` for a bare one, `&amp b` without its semicolon, `&#0;`, `&#xD800;` (a surrogate)
+ * and `&#x110000;` (past Unicode). Until job43 F3 this port accepted all of them: `a & b`
+ * came back as a row where the reference refused the whole part, and `&#x110000;` threw a
+ * `RangeError` out of `String.fromCodePoint`. The five predefined names are the only named
+ * entities an OOXML part may use without a DTD; a name the internal subset declared is
+ * expanded through `resolve` (job43 G2), and any other name is "undefined entity".
+ */
+function xmlUnescape(text: string, entities: EntityMap = NO_ENTITIES, resolve: (name: string) => string = undefinedEntity): string {
+  if (!text.includes('&')) return text;
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const amp = text.indexOf('&', i);
+    if (amp < 0) return out + text.slice(i);
+    out += text.slice(i, amp);
+    const semi = text.indexOf(';', amp + 1);
+    if (semi < 0) throw new XmlParseError('not well-formed (invalid token)');
+    out += refValue(text.slice(amp + 1, semi), entities, resolve);
+    i = semi + 1;
+  }
+}
+
+const NO_ENTITIES: EntityMap = new Map();
+function undefinedEntity(name: string): string {
+  throw new XmlParseError(`undefined entity: &${name};`);
+}
+
+/**
+ * The internal subset of a `<!DOCTYPE ... [ ... ]>`: its `<!ENTITY name "value">`
+ * declarations, and where the declaration ends.
+ *
+ * What expat does with the subset, reduced to what an OOXML part could carry: a general
+ * entity with a literal value is declared (the first declaration of a name wins; a
+ * character reference in the value is expanded at declaration time, a general-entity
+ * reference is kept for use time, a bare `&` is refused); a parameter entity (`%`), an
+ * external entity (`SYSTEM`/`PUBLIC`) and every other declaration (`ELEMENT`, `ATTLIST`,
+ * `NOTATION`) are skipped over their quoted strings; comments and processing instructions
+ * inside the subset are skipped, so an `<!ENTITY>` inside a comment declares nothing.
+ * Measured against `ET.fromstring` on fourteen subset shapes (job43 G2).
+ */
+function parseDoctype(src: string, at: number): { end: number; entities: EntityMap } {
+  const entities: EntityMap = new Map();
+  const n = src.length;
+  let i = at + 2;
+  const skipQuoted = (): void => {
+    const q = src[i] as string;
+    const close = src.indexOf(q, i + 1);
+    if (close < 0) throw new XmlParseError('unterminated declaration');
+    i = close + 1;
+  };
+  // The prolog of the declaration: up to `[` or `>`, honouring quoted external identifiers.
+  for (; i < n; i += 1) {
+    const ch = src[i];
+    if (ch === '"' || ch === "'") {
+      skipQuoted();
+      i -= 1;
+    } else if (ch === '[' || ch === '>') break;
+  }
+  if (i >= n) throw new XmlParseError('unterminated declaration');
+  if (src[i] === '>') return { end: i + 1, entities };
+  i += 1;
+  for (;;) {
+    while (i < n && ' \t\n'.includes(src[i] as string)) i += 1;
+    if (i >= n) throw new XmlParseError('unterminated declaration');
+    if (src[i] === ']') break;
+    if (src.startsWith('<!--', i)) {
+      const j = src.indexOf('-->', i + 4);
+      if (j < 0) throw new XmlParseError('unterminated comment');
+      i = j + 3;
+      continue;
+    }
+    if (src.startsWith('<?', i)) {
+      const j = src.indexOf('?>', i + 2);
+      if (j < 0) throw new XmlParseError('unterminated processing instruction');
+      i = j + 2;
+      continue;
+    }
+    if (src[i] === '%') {
+      // A parameter-entity reference in the subset: `%name;` — nothing to expand here.
+      const j = src.indexOf(';', i + 1);
+      if (j < 0) throw new XmlParseError('not well-formed (invalid token)');
+      i = j + 1;
+      continue;
+    }
+    if (!src.startsWith('<!', i)) throw new XmlParseError('not well-formed (invalid token)');
+    const isEntity = src.startsWith('<!ENTITY', i) && ' \t\n'.includes(src[i + 8] ?? '');
+    i += 2;
+    let name: string | null = null;
+    let value: string | null = null;
+    if (isEntity) {
+      i += 6;
+      while (i < n && ' \t\n'.includes(src[i] as string)) i += 1;
+      let parameter = false;
+      if (src[i] === '%') {
+        parameter = true;
+        i += 1;
+        while (i < n && ' \t\n'.includes(src[i] as string)) i += 1;
+      }
+      XML_NAME.lastIndex = i;
+      const m = XML_NAME.exec(src);
+      if (!m || m.index !== i) throw new XmlParseError('not well-formed (invalid token)');
+      i += m[0].length;
+      while (i < n && ' \t\n'.includes(src[i] as string)) i += 1;
+      if (src[i] === '"' || src[i] === "'") {
+        const q = src[i] as string;
+        const close = src.indexOf(q, i + 1);
+        if (close < 0) throw new XmlParseError('unterminated declaration');
+        if (!parameter) {
+          name = m[0];
+          value = src.slice(i + 1, close);
+        }
+        i = close + 1;
+      }
+    }
+    // The rest of this declaration, to its `>`, over any quoted string.
+    for (; i < n; i += 1) {
+      const ch = src[i];
+      if (ch === '"' || ch === "'") {
+        skipQuoted();
+        i -= 1;
+      } else if (ch === '>') break;
+    }
+    if (i >= n) throw new XmlParseError('unterminated declaration');
+    i += 1;
+    if (name !== null && value !== null && !entities.has(name)) {
+      // Character references are expanded now; `&name;` stays for use time; `&` bare or
+      // `%` in a literal are refused as expat refuses them.
+      let text = '';
+      let k = 0;
+      for (;;) {
+        const amp = value.indexOf('&', k);
+        if (amp < 0) {
+          text += value.slice(k);
+          break;
+        }
+        text += value.slice(k, amp);
+        const semi = value.indexOf(';', amp + 1);
+        if (semi < 0) throw new XmlParseError('not well-formed (invalid token)');
+        const body = value.slice(amp + 1, semi);
+        if (body.startsWith('#')) text += refValue(body, NO_ENTITIES, undefinedEntity);
+        else if (/^[A-Za-z_:][-.:A-Za-z0-9_]*$/.test(body)) text += `&${body};`;
+        else throw new XmlParseError('not well-formed (invalid token)');
+        k = semi + 1;
+      }
+      if (text.includes('%')) throw new XmlParseError('not well-formed (invalid token)');
+      entities.set(name, text);
+    }
+  }
+  i += 1;
+  while (i < n && ' \t\n'.includes(src[i] as string)) i += 1;
+  if (src[i] !== '>') throw new XmlParseError('not well-formed (invalid token)');
+  return { end: i + 1, entities };
+}
+
+/**
+ * A strict-enough XML reader: one root, matched tags, declared prefixes, the five
+ * predefined entities and the internal subset's own, comments and PIs dropped, CDATA kept,
+ * line ends normalised, and attribute values whitespace-normalised — what expat gives ET
+ * for an OOXML part.
+ *
+ * A declared entity is expanded the way expat expands it: in a text run its replacement
+ * text is PARSED in place, so `<!ENTITY e "<x>in</x>y">` yields an element, and a
+ * replacement that opens what it does not close is "asynchronous entity"; in an attribute
+ * value it is expanded as text and may not contain `<`; a reference to the entity being
+ * expanded is "recursive entity reference". Measured against `ET.fromstring` (job43 G2).
+ */
+export function parseXml(data: Uint8Array): XmlElement {
+  const src = decodeXmlSource(data).replace(/\r\n?/g, '\n');
+  if (NOT_XML_CHAR.test(src)) throw new XmlParseError('not well-formed (invalid token)');
+  const stack: { el: XmlElement; ns: Map<string, string> }[] = [];
+  let root: XmlElement | undefined;
+  let entities: EntityMap = NO_ENTITIES;
+  let doctypeSeen = false;
+  const expanding = new Set<string>();
+  const appendText = (text: string): void => {
+    const top = stack[stack.length - 1];
+    if (top === undefined) {
+      if (pyStrip(text)) throw new XmlParseError('text outside the root element');
+      return;
+    }
+    if (top.el.children.length === 0) top.el.text += text;
+  };
+  /** A declared entity in an attribute value: text only, no markup, no cycles. */
+  const attrEntity = (name: string): string => {
+    if (expanding.has(name)) throw new XmlParseError('recursive entity reference');
+    const replacement = entities.get(name) as string;
+    if (replacement.includes('<')) throw new XmlParseError('not well-formed (invalid token)');
+    expanding.add(name);
+    try {
+      // Attribute-value normalisation reaches into the replacement text: a literal tab or
+      // newline there (a character reference's included) becomes a space.
+      return xmlUnescape(replacement.replace(/[\t\n]/g, ' '), entities, attrEntity);
+    } finally {
+      expanding.delete(name);
+    }
+  };
+  /** A declared entity in a text run: its replacement text parsed here, at this depth. */
+  const textEntity = (name: string): void => {
+    if (expanding.has(name)) throw new XmlParseError('recursive entity reference');
+    const depth = stack.length;
+    expanding.add(name);
+    try {
+      scan(entities.get(name) as string, true);
+    } finally {
+      expanding.delete(name);
+    }
+    if (stack.length !== depth) throw new XmlParseError('asynchronous entity');
+  };
+  /** A run of character data: references expanded, declared entities parsed in place. */
+  const emitText = (run: string): void => {
+    if (run.includes(']]>')) throw new XmlParseError('not well-formed (invalid token)');
+    let i = 0;
+    for (;;) {
+      const amp = run.indexOf('&', i);
+      if (amp < 0) {
+        appendText(xmlUnescape(run.slice(i)));
+        return;
+      }
+      const semi = run.indexOf(';', amp + 1);
+      if (semi < 0) throw new XmlParseError('not well-formed (invalid token)');
+      const body = run.slice(amp + 1, semi);
+      if (body.startsWith('#') || !entities.has(body)) {
+        appendText(xmlUnescape(run.slice(i, semi + 1), entities, undefinedEntity));
+      } else {
+        appendText(xmlUnescape(run.slice(i, amp)));
+        textEntity(body);
+      }
+      i = semi + 1;
+    }
+  };
+  const scan = (text: string, inEntity: boolean): void => {
+    let i = 0;
+    const n = text.length;
+    const fail: (what: string) => never = (what) => {
+      throw new XmlParseError(`${what} at offset ${i}`);
+    };
+    const expand = (qname: string, ns: Map<string, string>, isAttr: boolean): string => {
+      const colon = qname.indexOf(':');
+      if (colon < 0) {
+        if (isAttr) return qname;
+        const def = ns.get('');
+        return def ? `{${def}}${qname}` : qname;
+      }
+      const prefix = qname.slice(0, colon);
+      const local = qname.slice(colon + 1);
+      if (prefix === 'xml') return `{${XML_NS}}${local}`;
+      const uri = ns.get(prefix);
+      if (uri === undefined) return fail(`unbound prefix ${prefix}`);
+      return `{${uri}}${local}`;
+    };
+    while (i < n) {
+      if (text[i] !== '<') {
+        const j = text.indexOf('<', i);
+        const end = j < 0 ? n : j;
+        emitText(text.slice(i, end));
+        i = end;
+        continue;
+      }
+      if (text.startsWith('<!--', i)) {
+        const j = text.indexOf('-->', i + 4);
+        if (j < 0) fail('unterminated comment');
+        i = j + 3;
+        continue;
+      }
+      if (text.startsWith('<![CDATA[', i)) {
+        const j = text.indexOf(']]>', i + 9);
+        if (j < 0) fail('unterminated CDATA section');
+        appendText(text.slice(i + 9, j));
+        i = j + 3;
+        continue;
+      }
+      if (text.startsWith('<?', i)) {
+        const j = text.indexOf('?>', i + 2);
+        if (j < 0) fail('unterminated processing instruction');
+        // `<?xml ...?>` anywhere but the very start is "XML or text declaration not at
+        // start of entity"; at the start it was read by `decodeXmlSource` already.
+        if (i !== 0 && /^<\?xml(?![-.:A-Za-z0-9_])/i.test(text.slice(i, i + 6))) {
+          fail('XML or text declaration not at start of entity');
+        }
+        i = j + 2;
+        continue;
+      }
+      if (text.startsWith('<!', i)) {
+        if (!text.startsWith('<!DOCTYPE', i) || inEntity || root !== undefined || stack.length || doctypeSeen) {
+          fail('not well-formed (invalid token)');
+        }
+        doctypeSeen = true;
+        const doctype = parseDoctype(text, i);
+        entities = doctype.entities;
+        i = doctype.end;
+        continue;
+      }
+      if (text.startsWith('</', i)) {
+        XML_NAME.lastIndex = i + 2;
+        const m = XML_NAME.exec(text);
+        if (!m) return fail('malformed end tag');
+        let j = i + 2 + m[0].length;
+        while (j < n && ' \t\n'.includes(text[j] as string)) j += 1;
+        if (text[j] !== '>') return fail('malformed end tag');
+        const top = stack.pop();
+        if (top === undefined) return fail('end tag with no open element');
+        const expected = expand(m[0], top.ns, false);
+        if (expected !== top.el.tag) fail('mismatched tag');
+        i = j + 1;
+        continue;
+      }
+      // A start tag.
+      XML_NAME.lastIndex = i + 1;
+      const m = XML_NAME.exec(text);
+      if (!m) return fail('not well-formed');
+      const qname = m[0];
+      let j = i + 1 + qname.length;
+      const rawAttrs: [string, string][] = [];
+      let selfClosing = false;
+      for (;;) {
+        while (j < n && ' \t\n'.includes(text[j] as string)) j += 1;
+        if (j >= n) fail('unterminated start tag');
+        if (text[j] === '>') {
+          j += 1;
+          break;
+        }
+        if (text[j] === '/' && text[j + 1] === '>') {
+          selfClosing = true;
+          j += 2;
+          break;
+        }
+        XML_NAME.lastIndex = j;
+        const am = XML_NAME.exec(text);
+        if (!am) return fail('malformed attribute');
+        j += am[0].length;
+        while (j < n && ' \t\n'.includes(text[j] as string)) j += 1;
+        if (text[j] !== '=') fail('attribute without value');
+        j += 1;
+        while (j < n && ' \t\n'.includes(text[j] as string)) j += 1;
+        const quote = text[j];
+        if (quote !== '"' && quote !== "'") return fail('unquoted attribute value');
+        const close = text.indexOf(quote, j + 1);
+        if (close < 0) fail('unterminated attribute value');
+        const value = text.slice(j + 1, close);
+        if (value.includes('<')) fail("'<' in attribute value");
+        rawAttrs.push([am[0], xmlUnescape(value.replace(/[\t\n]/g, ' '), entities, attrEntity)]);
+        j = close + 1;
+      }
+      const parentNs = stack[stack.length - 1]?.ns ?? new Map<string, string>();
+      let ns = parentNs;
+      for (const [name, value] of rawAttrs) {
+        if (name === 'xmlns' || name.startsWith('xmlns:')) {
+          if (ns === parentNs) ns = new Map(parentNs);
+          ns.set(name === 'xmlns' ? '' : name.slice(6), value);
+        }
+      }
+      const attrs = new Map<string, string>();
+      for (const [name, value] of rawAttrs) {
+        if (name === 'xmlns' || name.startsWith('xmlns:')) continue;
+        const key = expand(name, ns, true);
+        if (attrs.has(key)) fail('duplicate attribute');
+        attrs.set(key, value);
+      }
+      const el = new XmlElement(expand(qname, ns, false), attrs);
+      const parent = stack[stack.length - 1];
+      if (parent === undefined) {
+        if (root !== undefined) fail('junk after document element');
+        root = el;
+      } else {
+        parent.el.children.push(el);
+      }
+      if (!selfClosing) stack.push({ el, ns });
+      i = j;
+    }
+  };
+  scan(src, false);
+  if (stack.length) throw new XmlParseError('unclosed element');
+  if (root === undefined) throw new XmlParseError('no element found');
+  return root;
+}
+
+
+// ------------------------------------------------------------------- HTML (html.parser)
+
+const BLOCK_TAGS = new Set(
+  'p div br hr li tr h1 h2 h3 h4 h5 h6 table tbody thead blockquote pre section article header footer nav aside figure figcaption dt dd ul ol form fieldset title'.split(
+    ' ',
+  ),
+);
+const FIELD_TAGS = new Set(['td', 'th']);
+const SILENT_TAGS = new Set(['script', 'style', 'template', 'noscript']);
+
+const INVALID_CHARREFS: Readonly<Record<number, string>> = {
+  0x00: '�',
+  0x0d: '\r',
+  0x80: '€',
+  0x81: '\x81',
+  0x82: '‚',
+  0x83: 'ƒ',
+  0x84: '„',
+  0x85: '…',
+  0x86: '†',
+  0x87: '‡',
+  0x88: 'ˆ',
+  0x89: '‰',
+  0x8a: 'Š',
+  0x8b: '‹',
+  0x8c: 'Œ',
+  0x8d: '\x8d',
+  0x8e: 'Ž',
+  0x8f: '\x8f',
+  0x90: '\x90',
+  0x91: '‘',
+  0x92: '’',
+  0x93: '“',
+  0x94: '”',
+  0x95: '•',
+  0x96: '–',
+  0x97: '—',
+  0x98: '˜',
+  0x99: '™',
+  0x9a: 'š',
+  0x9b: '›',
+  0x9c: 'œ',
+  0x9d: '\x9d',
+  0x9e: 'ž',
+  0x9f: 'Ÿ',
+};
+
+function isInvalidCodepoint(num: number): boolean {
+  if ((num >= 0x1 && num <= 0x8) || (num >= 0xe && num <= 0x1f) || (num >= 0x7f && num <= 0x9f)) return true;
+  if (num >= 0xfdd0 && num <= 0xfdef) return true;
+  if (num === 0xb) return true;
+  return (num & 0xfffe) === 0xfffe && num <= 0x10ffff;
+}
+
+const CHARREF = /&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)/g;
+
+function replaceCharref(s: string): string {
+  if (s[0] === '#') {
+    const num = s[1] === 'x' || s[1] === 'X' ? parseInt(s.slice(2).replace(/;$/, ''), 16) : parseInt(s.slice(1).replace(/;$/, ''), 10);
+    const invalid = INVALID_CHARREFS[num];
+    if (invalid !== undefined) return invalid;
+    if ((num >= 0xd800 && num <= 0xdfff) || num > 0x10ffff) return '�';
+    if (isInvalidCodepoint(num)) return '';
+    return String.fromCodePoint(num);
+  }
+  const whole = HTML5_ENTITIES.get(s);
+  if (whole !== undefined) return whole;
+  for (let x = s.length - 1; x > 1; x -= 1) {
+    const hit = HTML5_ENTITIES.get(s.slice(0, x));
+    if (hit !== undefined) return hit + s.slice(x);
+  }
+  return '&' + s;
+}
+
+/** `html.unescape`. */
+export function unescape(s: string): string {
+  if (!s.includes('&')) return s;
+  return s.replace(CHARREF, (_, body: string) => replaceCharref(body));
+}
+
+const TAGFIND_TOLERANT = /([a-zA-Z][^\t\n\r\f />]*)(?:[\t\n\r\f ]|\/(?!>))*/y;
+const ATTRFIND_TOLERANT =
+  /((?<=['"\t\n\r\f /])[^\t\n\r\f />][^\t\n\r\f /=>]*)([\t\n\r\f ]*=[\t\n\r\f ]*('[^']*'|"[^"]*"|(?!['"])[^>\t\n\r\f ]*))?(?:[\t\n\r\f ]|\/(?!>))*/y;
+const LOCATETAGEND =
+  /[a-zA-Z][^\t\n\r\f />]*[\t\n\r\f /]*(?:(?<=['"\t\n\r\f /])[^\t\n\r\f />][^\t\n\r\f /=>]*(?:[\t\n\r\f ]*=[\t\n\r\f ]*(?:'[^']*'|"[^"]*"|(?!['"])[^>\t\n\r\f ]*))?[\t\n\r\f /]*)*>?/y;
+const STARTTAGOPEN = /<[a-zA-Z]/y;
+const ENDTAGOPEN = /<\/[a-zA-Z]/y;
+const COMMENTCLOSE = /--!?>/g;
+const COMMENTABRUPTCLOSE = /-?>/y;
+const CHARREF_TOKEN = /&#(?:[0-9]+|[xX][0-9a-fA-F]+)[^0-9a-fA-F]/y;
+const ENTITYREF_TOKEN = /&([a-zA-Z][-.a-zA-Z0-9]*)[^a-zA-Z0-9]/y;
+const INCOMPLETE_TOKEN = /&[a-zA-Z#]/y;
+const CDATA_CONTENT_ELEMENTS = new Set(['script', 'style', 'xmp', 'iframe', 'noembed', 'noframes']);
+const RCDATA_CONTENT_ELEMENTS = new Set(['textarea', 'title']);
+
+function stickyMatch(re: RegExp, s: string, at: number): RegExpExecArray | null {
+  re.lastIndex = at;
+  return re.exec(s);
+}
+
+/**
+ * `html.parser.HTMLParser`, `convert_charrefs=True`, ported statement for statement from
+ * CPython 3.12.13 — including the RAWTEXT handling of `<script>`/`<style>` and the RCDATA
+ * handling of `<title>`/`<textarea>` that release carries. Only the three handlers
+ * `_HtmlText` overrides do anything; comments, declarations and PIs are consumed and
+ * dropped exactly where the reference drops them.
+ */
+abstract class HtmlParserBase {
+  private rawdata = '';
+  private cdataElem: string | null = null;
+  private escapable = true;
+  private interesting: RegExp | null = null;
+
+  abstract handleStarttag(tag: string): void;
+  abstract handleEndtag(tag: string): void;
+  abstract handleData(data: string): void;
+
+  feed(data: string): void {
+    this.rawdata += data;
+    this.goahead(false);
+  }
+
+  close(): void {
+    this.goahead(true);
+  }
+
+  private setCdataMode(elem: string, escapable: boolean): void {
+    this.cdataElem = elem.toLowerCase();
+    this.escapable = escapable;
+    if (this.cdataElem === 'plaintext') this.interesting = /$(?![\s\S])/g;
+    else this.interesting = new RegExp(`</${this.cdataElem}(?=[\\t\\n\\r\\f />])`, 'ig');
+  }
+
+  private clearCdataMode(): void {
+    this.interesting = null;
+    this.cdataElem = null;
+    this.escapable = true;
+  }
+
+  private goahead(end: boolean): void {
+    const rawdata = this.rawdata;
+    let i = 0;
+    const n = rawdata.length;
+    while (i < n) {
+      let j: number;
+      if (!this.cdataElem) {
+        j = rawdata.indexOf('<', i);
+        if (j < 0) {
+          const amppos = rawdata.lastIndexOf('&', n - 1);
+          const from = Math.max(i, n - 34);
+          const amp = amppos >= from ? amppos : -1;
+          if (amp >= 0 && !/[\t\n\r\f ;]/.test(rawdata.slice(amp))) break;
+          j = n;
+        }
+      } else {
+        const re = this.interesting as RegExp;
+        re.lastIndex = i;
+        const match = re.exec(rawdata);
+        if (match) j = match.index;
+        else break;
+      }
+      if (i < j) {
+        if (this.escapable) this.handleData(unescape(rawdata.slice(i, j)));
+        else this.handleData(rawdata.slice(i, j));
+      }
+      i = j;
+      if (i === n) break;
+      if (rawdata.startsWith('<', i)) {
+        let k: number;
+        if (stickyMatch(STARTTAGOPEN, rawdata, i)) k = this.parseStarttag(i);
+        else if (rawdata.startsWith('</', i)) k = this.parseEndtag(i);
+        else if (rawdata.startsWith('<!--', i)) k = this.parseComment(i);
+        else if (rawdata.startsWith('<?', i)) k = this.parsePi(i);
+        else if (rawdata.startsWith('<!', i)) k = this.parseHtmlDeclaration(i);
+        else if (i + 1 < n || end) {
+          this.handleData('<');
+          k = i + 1;
+        } else break;
+        if (k < 0) {
+          if (!end) break;
+          if (rawdata.startsWith('</', i) && i + 2 === n) this.handleData('</');
+          k = n;
+        }
+        i = k;
+      } else if (rawdata.startsWith('&#', i)) {
+        // Unreachable with convert_charrefs=True outside cdata mode; kept for shape.
+        const match = stickyMatch(CHARREF_TOKEN, rawdata, i);
+        if (match) {
+          let k = i + match[0].length;
+          if (rawdata[k - 1] !== ';') k -= 1;
+          i = k;
+          continue;
+        }
+        if (rawdata.slice(i).includes(';')) {
+          this.handleData(rawdata.slice(i, i + 2));
+          i += 2;
+        }
+        break;
+      } else if (rawdata.startsWith('&', i)) {
+        const match = stickyMatch(ENTITYREF_TOKEN, rawdata, i);
+        if (match) {
+          let k = i + match[0].length;
+          if (rawdata[k - 1] !== ';') k -= 1;
+          i = k;
+          continue;
+        }
+        if (stickyMatch(INCOMPLETE_TOKEN, rawdata, i)) break;
+        if (i + 1 < n) {
+          this.handleData('&');
+          i += 1;
+        } else break;
+      } else {
+        throw new Error('interesting.search() lied');
+      }
+    }
+    if (end && i < n) {
+      if (this.escapable) this.handleData(unescape(rawdata.slice(i, n)));
+      else this.handleData(rawdata.slice(i, n));
+      i = n;
+    }
+    this.rawdata = rawdata.slice(i);
+  }
+
+  private parseHtmlDeclaration(i: number): number {
+    const rawdata = this.rawdata;
+    if (rawdata.startsWith('<!--', i)) return this.parseComment(i);
+    if (rawdata.startsWith('<![CDATA[', i)) {
+      const j = rawdata.indexOf(']]>', i + 9);
+      return j < 0 ? -1 : j + 3;
+    }
+    if (rawdata.slice(i, i + 9).toLowerCase() === '<!doctype') {
+      const gtpos = rawdata.indexOf('>', i + 9);
+      return gtpos === -1 ? -1 : gtpos + 1;
+    }
+    if (rawdata.startsWith('<![', i)) {
+      const j = rawdata.indexOf('>', i + 3);
+      return j < 0 ? -1 : j + 1;
+    }
+    return this.parseBogusComment(i);
+  }
+
+  private parseComment(i: number): number {
+    const rawdata = this.rawdata;
+    COMMENTCLOSE.lastIndex = i + 4;
+    let match: RegExpExecArray | null = COMMENTCLOSE.exec(rawdata);
+    if (!match) {
+      match = stickyMatch(COMMENTABRUPTCLOSE, rawdata, i + 4);
+      if (!match) return -1;
+    }
+    return match.index + match[0].length;
+  }
+
+  private parseBogusComment(i: number): number {
+    const pos = this.rawdata.indexOf('>', i + 2);
+    return pos === -1 ? -1 : pos + 1;
+  }
+
+  private parsePi(i: number): number {
+    const pos = this.rawdata.indexOf('>', i + 2);
+    return pos === -1 ? -1 : pos + 1;
+  }
+
+  private parseStarttag(i: number): number {
+    const rawdata = this.rawdata;
+    const endpos = this.checkForWholeStartTag(i);
+    if (endpos < 0) return endpos;
+    const match = stickyMatch(TAGFIND_TOLERANT, rawdata, i + 1) as RegExpExecArray;
+    let k = i + 1 + match[0].length;
+    const tag = (match[1] as string).toLowerCase();
+    while (k < endpos) {
+      const m = stickyMatch(ATTRFIND_TOLERANT, rawdata, k);
+      if (!m || m[0].length === 0) break;
+      k += m[0].length;
+    }
+    const endText = pyStrip(rawdata.slice(k, endpos));
+    if (endText !== '>' && endText !== '/>') {
+      this.handleData(rawdata.slice(i, endpos));
+      return endpos;
+    }
+    if (endText.endsWith('/>')) {
+      this.handleStarttag(tag);
+      this.handleEndtag(tag);
+    } else {
+      this.handleStarttag(tag);
+      if (CDATA_CONTENT_ELEMENTS.has(tag) || tag === 'plaintext') this.setCdataMode(tag, false);
+      else if (RCDATA_CONTENT_ELEMENTS.has(tag)) this.setCdataMode(tag, true);
+    }
+    return endpos;
+  }
+
+  private checkForWholeStartTag(i: number): number {
+    const match = stickyMatch(LOCATETAGEND, this.rawdata, i + 1) as RegExpExecArray;
+    const j = i + 1 + match[0].length;
+    return this.rawdata[j - 1] !== '>' ? -1 : j;
+  }
+
+  private parseEndtag(i: number): number {
+    const rawdata = this.rawdata;
+    if (rawdata.indexOf('>', i + 2) < 0) return -1;
+    if (!stickyMatch(ENDTAGOPEN, rawdata, i)) {
+      if (rawdata[i + 2] === '>') return i + 3;
+      return this.parseBogusComment(i);
+    }
+    const match = stickyMatch(LOCATETAGEND, rawdata, i + 2) as RegExpExecArray;
+    const j = i + 2 + match[0].length;
+    if (rawdata[j - 1] !== '>') return -1;
+    const name = stickyMatch(TAGFIND_TOLERANT, rawdata, i + 2) as RegExpExecArray;
+    this.handleEndtag((name[1] as string).toLowerCase());
+    this.clearCdataMode();
+    return j;
+  }
+}
+
+/** HTML to rows. Block markup ends a row, `<td>`/`<th>` separate fields with a tab. */
+class HtmlText extends HtmlParserBase {
+  readonly rows: string[] = [];
+  private fields: string[] = [];
+  private silent = 0;
+
+  handleStarttag(tag: string): void {
+    if (SILENT_TAGS.has(tag)) this.silent += 1;
+    else if (FIELD_TAGS.has(tag)) this.fields.push('');
+    else if (BLOCK_TAGS.has(tag)) this.flush();
+  }
+
+  handleEndtag(tag: string): void {
+    if (SILENT_TAGS.has(tag)) this.silent = Math.max(0, this.silent - 1);
+    else if (BLOCK_TAGS.has(tag)) this.flush();
+  }
+
+  handleData(data: string): void {
+    if (this.silent) return;
+    const text = pySplit(data).join(' ');
+    if (!text) return;
+    if (this.fields.length) {
+      const last = this.fields.length - 1;
+      this.fields[last] = pyStrip(`${this.fields[last]} ${text}`);
+    } else {
+      this.fields.push(text);
+    }
+  }
+
+  private flush(): void {
+    const line = pyStrip(pyStripChars(this.fields.map((field) => pyStrip(clean(field))).join('\t'), '\t'));
+    this.fields = [];
+    if (line) this.rows.push(line);
+  }
+
+  override close(): void {
+    super.close();
+    this.flush();
+  }
+}
+
+/** Rendered rows of one HTML fragment. A pure function of the string: no I/O, no host. */
+export function htmlRows(markup: string): string[] {
+  const parser = new HtmlText();
+  parser.feed(markup);
+  parser.close();
+  return parser.rows;
+}
+
+// ------------------------------------------------------------------------ MIME (email)
+
+interface MimePart {
+  headers: [string, string][];
+  /** The body bytes, as a latin1 string (one char per byte), when this part is a leaf. */
+  body: string | null;
+  children: MimePart[];
+  defaultType: string;
+}
+
+/** `Message.get(name)`: the first header of that name, unfolded the way the policy does. */
+function header(part: MimePart, name: string): string | undefined {
+  const want = name.toLowerCase();
+  for (const [key, value] of part.headers) {
+    if (key.toLowerCase() === want) return value.replace(/[\r\n]/g, '');
+  }
+  return undefined;
+}
+
+/** `email.message._parseparam`. */
+function parseParam(s: string): string[] {
+  s = ';' + s;
+  const plist: string[] = [];
+  while (s.startsWith(';')) {
+    s = s.slice(1);
+    let end = s.indexOf(';');
+    const count = (text: string, needle: string): number => text.split(needle).length - 1;
+    while (end > 0 && (count(s.slice(0, end), '"') - count(s.slice(0, end), '\\"')) % 2) {
+      end = s.indexOf(';', end + 1);
+    }
+    if (end < 0) end = s.length;
+    let f = s.slice(0, end);
+    if (f.includes('=')) {
+      const i = f.indexOf('=');
+      f = pyStrip(f.slice(0, i)).toLowerCase() + '=' + pyStrip(f.slice(i + 1));
+    }
+    plist.push(pyStrip(f));
+    s = s.slice(end);
+  }
+  return plist;
+}
+
+function unquoteValue(value: string): string {
+  if (value.length > 1) {
+    if (value.startsWith('"') && value.endsWith('"')) {
+      return value.slice(1, -1).replace(/\\\\/g, '\\').replace(/\\"/g, '"');
+    }
+    if (value.startsWith('<') && value.endsWith('>')) return value.slice(1, -1);
+  }
+  return value;
+}
+
+function getParam(part: MimePart, name: string): string | undefined {
+  const value = header(part, 'content-type');
+  if (value === undefined) return undefined;
+  for (const p of parseParam(value)) {
+    let key: string;
+    let val: string;
+    const eq = p.indexOf('=');
+    if (eq >= 0) {
+      key = pyStrip(p.slice(0, eq));
+      val = pyStrip(p.slice(eq + 1));
+    } else {
+      key = pyStrip(p);
+      val = '';
+    }
+    if (key.toLowerCase() === name.toLowerCase()) return unquoteValue(val);
+  }
+  return undefined;
+}
+
+function contentType(part: MimePart): string {
+  const value = header(part, 'content-type');
+  if (value === undefined) return part.defaultType;
+  const ctype = pyStrip(value.split(';')[0] as string).toLowerCase();
+  if (ctype.split('/').length - 1 !== 1) return 'text/plain';
+  return ctype;
+}
+
+function contentMaintype(part: MimePart): string {
+  return contentType(part).split('/')[0] as string;
+}
+
+function contentSubtype(part: MimePart): string {
+  return contentType(part).split('/')[1] as string;
+}
+
+function contentCharset(part: MimePart): string | undefined {
+  const charset = getParam(part, 'charset');
+  if (charset === undefined) return undefined;
+  // eslint-disable-next-line no-control-regex
+  if (/[^\x00-\x7f]/.test(charset)) return undefined;
+  return charset.toLowerCase();
+}
+
+/** `binascii.a2b_qp(data, header=False)`, i.e. `quopri.decodestring`. */
+export function decodeQuotedPrintable(data: Uint8Array): Buffer {
+  const out: number[] = [];
+  const n = data.length;
+  let i = 0;
+  const isHex = (b: number) => (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66);
+  while (i < n) {
+    const b = data[i] as number;
+    if (b === 0x3d) {
+      i += 1;
+      if (i >= n) break;
+      const c = data[i] as number;
+      if (c === 0x0a || c === 0x0d) {
+        if (c !== 0x0a) while (i < n && data[i] !== 0x0a) i += 1;
+        if (i < n) i += 1;
+      } else if (c === 0x3d) {
+        out.push(0x3d);
+        i += 1;
+      } else if (i + 1 < n && isHex(c) && isHex(data[i + 1] as number)) {
+        out.push(parseInt(String.fromCharCode(c, data[i + 1] as number), 16));
+        i += 2;
+      } else {
+        out.push(0x3d);
+      }
+    } else {
+      out.push(b);
+      i += 1;
+    }
+  }
+  return Buffer.from(out);
+}
+
+/** `binascii.Error`, which is a `ValueError`. */
+class BinasciiError extends Error {}
+
+/**
+ * `binascii.a2b_uu(line)`: one uuencoded line to its bytes, in the C module's own steps.
+ *
+ * The first character is the byte count; each following character carries six bits, a line
+ * end or a line that ran out counts as zero ("some spaces got eaten at end-of-line"); a
+ * character outside `' '..'\x60'` is "Illegal char"; and whatever is left after the count
+ * is satisfied must be space, backtick or a line end, or it is "Trailing garbage".
+ */
+export function a2bUu(line: Uint8Array): Buffer {
+  // An empty line is 32 zero bytes on the reference (measured: `a2b_uu(b'')`), the count a
+  // missing first character implies — the same answer as a NUL first character.
+  let binLen = line.length === 0 ? 32 : ((line[0] as number) - 0x20) & 0x3f;
+  const out: number[] = [];
+  let i = 1;
+  let leftchar = 0;
+  let leftbits = 0;
+  for (; binLen > 0; i += 1) {
+    let ch: number;
+    if (i >= line.length) ch = 0;
+    else {
+      ch = line[i] as number;
+      if (ch === 0x0a || ch === 0x0d) ch = 0;
+      else {
+        if (ch < 0x20 || ch > 0x20 + 64) throw new BinasciiError('Illegal char');
+        ch = (ch - 0x20) & 0x3f;
+      }
+    }
+    leftchar = (leftchar << 6) | ch;
+    leftbits += 6;
+    if (leftbits >= 8) {
+      leftbits -= 8;
+      out.push((leftchar >> leftbits) & 0xff);
+      leftchar &= (1 << leftbits) - 1;
+      binLen -= 1;
+    }
+  }
+  for (; i < line.length; i += 1) {
+    const ch = line[i] as number;
+    if (ch !== 0x20 && ch !== 0x20 + 64 && ch !== 0x0a && ch !== 0x0d) throw new BinasciiError('Trailing garbage');
+  }
+  return Buffer.from(out);
+}
+
+/** `bytes.splitlines()`: `\n`, `\r` and `\r\n` split, no trailing empty line. */
+function bytesSplitlines(data: Buffer): Buffer[] {
+  const out: Buffer[] = [];
+  let start = 0;
+  for (let i = 0; i < data.length; i += 1) {
+    const b = data[i];
+    if (b === 0x0a || b === 0x0d) {
+      out.push(data.subarray(start, i));
+      if (b === 0x0d && data[i + 1] === 0x0a) i += 1;
+      start = i + 1;
+    }
+  }
+  if (start < data.length) out.push(data.subarray(start));
+  return out;
+}
+
+/**
+ * `email.message._decode_uu`: the lines between `begin <octal mode> ...` and `end`, or
+ * `ValueError` — which `get_payload` answers with the payload UNDECODED.
+ *
+ * `begin` must start the line and its mode must parse in base 8; a blank line before `end`
+ * is "Truncated input"; `end` is recognised stripped of ` \t\r\n\f`; and a line
+ * `a2b_uu` rejects is retried cut to the length its count character implies (the workaround
+ * for broken encoders that the stdlib carries by name). Measured against the reference
+ * (job43 G2) on seventeen payload shapes, including the Truncated and no-`begin` ones.
+ */
+export function decodeUu(encoded: Buffer): Buffer {
+  const lines = bytesSplitlines(encoded);
+  let at = 0;
+  for (;;) {
+    if (at >= lines.length) throw new BinasciiError('`begin` line not found');
+    const line = lines[at] as Buffer;
+    at += 1;
+    if (line.subarray(0, 6).toString('latin1') === 'begin ') {
+      const mode = line.subarray(6).toString('latin1').split(' ')[0] as string;
+      // `int(mode, base=8)`: a sign, optional `0o`, octal digits with single underscores.
+      if (/^[ \t\n\x0b\x0c\r]*[+-]?(?:0[oO]_?)?[0-7]+(?:_[0-7]+)*[ \t\n\x0b\x0c\r]*$/.test(mode)) break;
+    }
+  }
+  const out: Buffer[] = [];
+  for (; at < lines.length; at += 1) {
+    const line = lines[at] as Buffer;
+    if (line.length === 0) throw new BinasciiError('Truncated input');
+    if (line.toString('latin1').replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '') === 'end') break;
+    try {
+      out.push(a2bUu(line));
+    } catch (err) {
+      if (!(err instanceof BinasciiError)) throw err;
+      const nbytes = Math.floor(((((line[0] as number) - 32) & 63) * 4 + 5) / 3);
+      out.push(a2bUu(line.subarray(0, nbytes)));
+    }
+  }
+  return Buffer.concat(out);
+}
+
+/** `Message.get_payload(decode=True)` for a leaf; `null` for a multipart the way it is there. */
+function decodedPayload(part: MimePart): Buffer | null {
+  if (part.body === null) return null;
+  const raw = Buffer.from(part.body, 'latin1');
+  const cte = (header(part, 'content-transfer-encoding') ?? '').toLowerCase();
+  if (cte === 'quoted-printable') return decodeQuotedPrintable(raw);
+  if (['x-uuencode', 'uuencode', 'uue', 'x-uue'].includes(cte)) {
+    // `except ValueError: return bpayload` — a payload that will not decode is handed back
+    // as it is, `begin` line and all, and read as text.
+    try {
+      return decodeUu(raw);
+    } catch (err) {
+      if (err instanceof BinasciiError) return raw;
+      throw err;
+    }
+  }
+  if (cte === 'base64') {
+    const joined = part.body.replace(/\r\n|\r|\n/g, '');
+    const pad = joined.length % 4;
+    return Buffer.from(pad ? joined + '='.repeat(4 - pad) : joined, 'base64');
+  }
+  return raw;
+}
+
+const HEADER_LINE = /^(From |[\x21-\x39\x3b-\x7e]*:|[\t ])/;
+
+function splitLines(text: string): string[] {
+  // `NLCRE_crack`: every line keeps its own terminator.
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\n') {
+      out.push(text.slice(start, i + 1));
+      start = i + 1;
+    } else if (ch === '\r') {
+      const end = text[i + 1] === '\n' ? i + 2 : i + 1;
+      out.push(text.slice(start, end));
+      start = end;
+      i = end - 1;
+    }
+  }
+  if (start < text.length) out.push(text.slice(start));
+  return out;
+}
+
+function stripEol(line: string): string {
+  return line.replace(/\r\n$|\r$|\n$/, '');
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** `email.feedparser` for what `extract_mhtml` walks: headers, multipart, message/*. */
+function parseMessage(lines: string[], defaultType: string): MimePart {
+  const part: MimePart = { headers: [], body: null, children: [], defaultType };
+  // `_parse_headers`: up to the first line that is not a header; a blank line is consumed.
+  let at = 0;
+  const raw: string[][] = [];
+  while (at < lines.length) {
+    const line = lines[at] as string;
+    if (!HEADER_LINE.test(line)) {
+      if (/^(\r\n|\r|\n)$/.test(line)) at += 1;
+      break;
+    }
+    if (/^[ \t]/.test(line) && raw.length) (raw[raw.length - 1] as string[]).push(line);
+    else raw.push([line]);
+    at += 1;
+  }
+  for (const source of raw) {
+    const first = source[0] as string;
+    if (first.startsWith('From ')) continue;
+    const colon = first.indexOf(':');
+    if (colon < 0) continue;
+    const name = first.slice(0, colon);
+    const value = (first.slice(colon + 1).replace(/^[ \t]+/, '') + source.slice(1).join('')).replace(/[\r\n]+$/, '');
+    part.headers.push([name, value]);
+  }
+  const body = lines.slice(at);
+  const maintype = contentMaintype(part);
+  if (maintype === 'message') {
+    part.children.push(parseMessage(body, 'text/plain'));
+    return part;
+  }
+  if (maintype === 'multipart') {
+    const boundary = getParam(part, 'boundary');
+    if (boundary === undefined) {
+      part.body = body.join('');
+      return part;
+    }
+    const childDefault = contentType(part) === 'multipart/digest' ? 'message/rfc822' : 'text/plain';
+    const boundaryRe = new RegExp(`^(--${escapeRegex(pyRstrip(boundary))})(--)?([ \\t]*)(\\r\\n|\\r|\\n)?$`);
+    let k = 0;
+    let sawBoundary = false;
+    while (k < body.length) {
+      const line = body[k] as string;
+      const mo = boundaryRe.exec(line);
+      k += 1;
+      if (!mo) continue;
+      if (mo[2]) break;
+      // Consume any multiple boundary lines that may be following.
+      while (k < body.length && boundaryRe.test(body[k] as string)) k += 1;
+      const sub: string[] = [];
+      while (k < body.length && !boundaryRe.test(body[k] as string)) {
+        sub.push(body[k] as string);
+        k += 1;
+      }
+      const child = parseMessage(sub, childDefault);
+      // The newline preceding the boundary belongs to the boundary, not to the part — and
+      // the reference strips it after every subpart, closing boundary seen or not.
+      if (child.body !== null) child.body = stripEol(child.body);
+      part.children.push(child);
+      sawBoundary = true;
+    }
+    if (!sawBoundary) part.body = body.join('');
+    return part;
+  }
+  part.body = body.join('');
+  return part;
+}
+
+function* walk(part: MimePart): IterableIterator<MimePart> {
+  yield part;
+  for (const child of part.children) yield* walk(child);
+}
+
+function decodedBody(part: MimePart): string {
+  const payload = decodedPayload(part);
+  if (payload === null) return '';
+  return decodeCharset(payload, contentCharset(part) ?? 'utf-8');
+}
+// ------------------------------------------------------------- J96-4: the new seam names
+
+/** `Path(p).stat().st_size`: the size every refusal and every ceiling names. */
+export function fileSize(path: string): number {
+  return statSync(pyPathStr(path)).size;
+}
+
+// Python's `\s` and `\b` are Unicode-aware in a `str` pattern; the classes below say so.
+const HTML_HEAD = new RegExp(
+  `<(?:!doctype${PY_WS_CLASS}+html|html(?![\\p{L}\\p{N}_])|head(?![\\p{L}\\p{N}_])|body(?![\\p{L}\\p{N}_]))`,
+  'iu',
+);
+
+/** `text[:n]` counts CODE POINTS, which `String.prototype.slice` does not. */
+function sliceChars(text: string, n: number): string {
+  let out = '';
+  let count = 0;
+  for (const ch of text) {
+    if (count >= n) break;
+    out += ch;
+    count += 1;
+  }
+  return out;
+}
+
+/** `_HTML_HEAD.search(stripped[:2048])`: the head of an HTML document, in its first 2048 characters. */
+export function htmlHead(stripped: string): boolean {
+  return HTML_HEAD.test(sliceChars(stripped, 2048));
+}
+
+/** `posixpath.join(posixpath.dirname(member), '_rels', posixpath.basename(member) + '.rels')`. */
+export function relsMemberOf(member: string): string {
+  return posix.join(posix.dirname(member), '_rels', posix.basename(member) + '.rels');
+}
+
+/** `posixpath.normpath(posixpath.join(base, target))` (DZ4: a trailing `/`, unruled). */
+export function normJoin(base: string, target: string): string {
+  return posix.normalize(posix.join(base, target));
+}
+
+/** `posixpath.dirname(member)`. */
+export function posixDirname(member: string): string {
+  return posix.dirname(member);
+}
+
+/**
+ * `row.encode()[:maxBytes].decode(errors="ignore")`: the longest prefix of `row` whose UTF-8
+ * fits `maxBytes`, never a character cut in half (`page`'s one-row cut).
+ */
+export function utf8Cut(row: string, maxBytes: number): string {
+  const encoded = Buffer.from(row, 'utf8').subarray(0, maxBytes);
+  const scan = utf8Scan(encoded, false);
+  return decodeUtf8(encoded.subarray(0, scan.end));
+}
+
+/** The phrase a damaged member's refusal quotes: zipfile's / zlib's own words. */
+export function errorMessage(err: Error): string {
+  return err.message;
+}
+
+/** What `mimeLeaves` answers for each part of a message that is not a multipart container. */
+export interface MimeLeaf {
+  maintype: string;
+  subtype: string;
+  type: string;
+  /** `get_payload(decode=True)`. */
+  payload: Buffer | null;
+  /** `get_content_charset()`. */
+  charset: string | null;
+}
+
+/**
+ * `email.message_from_bytes(raw).walk()`, every part but the multipart containers, in walk order:
+ * the content type, the decoded payload and the charset label `extractMhtml` reads off each.
+ */
+export function mimeLeaves(raw: Buffer): MimeLeaf[] {
+  const message = parseMessage(splitLines(raw.toString('latin1')), 'text/plain');
+  const out: MimeLeaf[] = [];
+  for (const part of walk(message)) {
+    if (contentMaintype(part) === 'multipart') continue;
+    out.push({
+      maintype: contentMaintype(part),
+      subtype: contentSubtype(part),
+      type: contentType(part),
+      payload: decodedPayload(part),
+      charset: contentCharset(part) ?? null,
+    });
+  }
+  return out;
+}
+
+/** `_decoded_body`: a part's payload as text, its `charset` label deciding how (`decodeCharset`). */
+export function decodeBody(payload: Buffer | null, charset: string | null): string {
+  if (payload === null) return '';
+  return decodeCharset(payload, charset ?? 'utf-8');
+}
+
+/**
+ * The kinds only the Python server reads (`pdf` through `pdfread`, `doc` and `rtf` through
+ * `/usr/bin/textutil`): their `Document`, or `null` where this runtime has no reader for `kind`.
+ * Always `null` on Node, so `extract` refuses them with the ruled sentence (docs/porting.md,
+ * "pdf, doc and rtf on Node"); the Python half is the hand-written `extract_pdf` /
+ * `extract_textutil`, so no capability is lost there.
+ */
+export function readPythonOnly(path: string, kind: string): Document | null {
+  void path;
+  void kind;
+  return null;
+}
