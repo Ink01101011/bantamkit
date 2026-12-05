@@ -1,8 +1,9 @@
 """The B summaries (#200, E1-B): one short line about what was edited, read off the touch log.
 
 Generated since #316 G7 (J95-1C): the body is `bantamkit._generated.summary`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/summary.ts`. This module is the Python surface the
-hand-written callers (hookadapter, the tests) import.
+`tools/ts2py` from `runtime-ts/src/touch/summary.ts`. This module is the Python surface its Python
+callers (the `bantamkit.touch` package, the tests) import; the generated hook dispatch calls the
+generated module directly since J95-7B.
 
 - At SessionStart (`startup`, `resume`, `clear`): `last_session_line`, the PREVIOUS session in
   this repo -- the files it edited, the commits made while it ran (from `git log`), and how many

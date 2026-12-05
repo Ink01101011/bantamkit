@@ -1,11 +1,12 @@
 """The git repository a hook or a recall runs in (#200). Finding it costs stats, never a subprocess.
 
-Generated since #316 G7 (J95-4): the body is `bantamkit._generated.repo`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/repo.ts`, whose header holds the rules. This module is
-the Python surface the hand-written callers (hookadapter, skillmine, touch/graph,
-touch/recallfile, touch/bashturn, the tests and tools) import: `Repo` stays the frozen dataclass
-it was (the generated functions take and answer the plain object `{top, gitdir, id}`, converted
-at the crossing), `renames` answers a `dict`, the constants are Python ints and strings.
+Generated since #316 G7 (J95-4): the body is `bantamkit._generated.repo`, compiled by `tools/ts2py`
+from `runtime-ts/src/touch/repo.ts`, whose header holds the rules. This module is the Python
+surface its Python callers (skillmine, the `touch/recallfile` and `touch/bashturn` shims, the tests
+and tools; the generated hook dispatch calls the generated module directly since J95-7B) import:
+`Repo` stays the frozen dataclass it was (the generated functions take and answer the plain object
+`{top, gitdir, id}`, converted at the crossing), `renames` answers a `dict`, the constants are
+Python ints and strings.
 
 `find_repo` walks up from a directory for `.git`: a directory (a plain checkout) or a file
 `gitdir: <path>` (a linked worktree or a submodule). `relpath` makes a path repo-relative with

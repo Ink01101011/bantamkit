@@ -2,10 +2,11 @@
 
 Generated since #316 G7 (J95-5): the body is `bantamkit._generated.graph`, compiled by
 `tools/ts2py` from `runtime-ts/src/touch/graph.ts`, whose header holds the rules. This module is
-the Python surface the hand-written callers (hookadapter, the tests, the conformance reference
-and the recall eval) import: `TouchGraph` over a `Repo` and a home `Path`, `load` taking the
-reference's `(label, store)` / `(label, store, writable)` layers and answering a `dict`,
-`build_strong` and `build_weak` answering `dict`s, the constants Python ints.
+the Python surface its Python callers (the tests, the conformance reference and the recall eval;
+the generated hook dispatch calls the generated module directly since J95-7B) import: `TouchGraph`
+over a `Repo` and a home `Path`, `load` taking the reference's `(label, store)` / `(label, store,
+writable)` layers and answering a `dict`, `build_strong` and `build_weak` answering `dict`s, the
+constants Python ints.
 
 `~/.bantamkit/graph/<repo-id>.json` holds two halves, each with its own print:
 

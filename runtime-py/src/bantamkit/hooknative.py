@@ -4,10 +4,10 @@ hook compares directories with.
 Generated since #316 G7 (J95-6): the body is `bantamkit._generated.hooknative`, compiled by
 `tools/ts2py` from `runtime-ts/src/hooknative.ts`, whose header holds the rules. The TypeScript
 module was split out of `hookadapter.ts` so that the capability tiers (`storage/tiers.ts`) no
-longer import the hook dispatcher; the generated tiers import the generated resolver directly.
-This module is the Python surface the hand-written `hookadapter` (and anything that imported
-these names from it) uses: `NativeMemory` and `NativeExport` stay the dataclasses they were (the
-generated functions answer plain objects, converted at the crossing), the constants are Python
+longer import the hook dispatcher; the generated tiers import the generated resolver directly. This
+module is the Python surface the `hookadapter` shim re-exports (for anything that imported these
+names from it) and the tests use: `NativeMemory` and `NativeExport` stay the dataclasses they were
+(the generated functions answer plain objects, converted at the crossing), the constants are Python
 ints and strings, `_resolve_native_memory` keeps its `(run, payload)` signature. The hand-written
 answers J95-6 kept here (the resolver, `_real_dir` for a path that does not resolve, the fact text
 of a description holding a lone surrogate) went in J95-F: the owner ruled S1-S5 "as Node" on

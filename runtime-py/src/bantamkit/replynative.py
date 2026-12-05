@@ -3,9 +3,10 @@
 Generated since #316 G7 (J95-1C): the body is `bantamkit._generated.replynative`, compiled by
 `tools/ts2py` from `runtime-ts/src/replynative.ts`, whose comments hold the rules (every regex
 means the same thing in both engines; the tag rule as a scan; a quoted span of two or more
-characters). This module is the Python surface the hand-written callers (hookadapter,
-mcpserver, the tests and tools) import: `Mode` and `Plan` as frozen dataclasses, the functions
-over them. Spec: docs/superpowers/specs/2026-11-07-reply-native-design.md.
+characters). This module is the Python surface its Python callers (mcpserver, the tests and tools;
+the generated hook dispatch calls the generated module directly since J95-7B) import: `Mode` and
+`Plan` as frozen dataclasses, the functions over them. Spec:
+docs/superpowers/specs/2026-11-07-reply-native-design.md.
 """
 
 from __future__ import annotations

@@ -2,11 +2,11 @@
 status` at Stop. A path already dirty before the turn is caught by its stat moving.
 
 Generated since #316 G7 (J95-4): the body is `bantamkit._generated.bashturn`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/bashturn.ts`, whose header holds the rules. This module
-is the Python surface the hand-written hook arms (`hookadapter._turn_open` / `_turn_close`), the
-tests and `tools/conformance/ref/touch_ref.py` import: a snapshot is a `dict` of
-`path -> [xy, mtime_ns, size]` lists (the generated `Map` converted at the crossing),
-`load_turn` answers `(seq, dict)`.
+`tools/ts2py` from `runtime-ts/src/touch/bashturn.ts`, whose header holds the rules. This module is
+the Python surface the tests and `tools/conformance/ref/touch_ref.py` import (the hook arms,
+generated since J95-7B, call the generated module directly): a snapshot is a `dict` of `path ->
+[xy, mtime_ns, size]` lists (the generated `Map` converted at the crossing), `load_turn` answers
+`(seq, dict)`.
 
 `snapshot` reads `git status --porcelain=v1 -z -uall` into `path -> [xy, mtime_ns, size]`
 (`mtime_ns` a decimal string, past 2**53; `"-"` and `-1` when the path cannot be statted, a

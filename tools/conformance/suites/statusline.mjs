@@ -401,7 +401,8 @@ export async function run(ctx) {
   ];
 
   // J95-1B (#316 G7 prep): direct calls of the pure functions no case asked one by one, and the
-  // sweep's divergences pinned UNRULED (lib/g7_j95b.mjs). `--j95b-record=<file>` re-pins them.
+  // sweep's divergences, pinned UNRULED until the owner ruled them; each is a compared case now
+  // (lib/g7_j95b.mjs). `--j95b-record=<file>` re-pins them.
   const j95b = await (await import('../lib/g7_j95b.mjs')).j95bSuite(ctx, 'statusline');
   cases.push(...j95b.cases);
   notes.push(...j95b.notes);

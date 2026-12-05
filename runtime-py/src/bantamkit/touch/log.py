@@ -2,11 +2,11 @@
 a Bash turn changed. A #204 `LogSegment` at `home/.bantamkit/touch/<repo-id>.jsonl`; paths
 only, never content.
 
-Generated since #316 G7 (J95-3): the body is `bantamkit._generated.log`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/log.ts`, whose header holds the rules (line shapes, the
-bound on append, `boundBody`'s fold, the seq counter, `useNames`' anchored header). This module
-is the Python surface the hand-written callers (hookadapter, touch/graph, touch/recallfile, the
-tests and tools) import:
+Generated since #316 G7 (J95-3): the body is `bantamkit._generated.log`, compiled by `tools/ts2py`
+from `runtime-ts/src/touch/log.ts`, whose header holds the rules (line shapes, the bound on append,
+`boundBody`'s fold, the seq counter, `useNames`' anchored header). This module is the Python
+surface its Python callers (skillmine's `AGENT_ID`, the `bantamkit.touch` package, the tests and
+tools; the generated hook dispatch calls the generated module directly since J95-7B) import:
 
 - the constants as Python values (`TOUCH_OPS` a dict);
 - `USE_HEADER` and `AGENT_ID` as compiled `re` patterns, as before (`AGENT_ID.fullmatch(s)` is

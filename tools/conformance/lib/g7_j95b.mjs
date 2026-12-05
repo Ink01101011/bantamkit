@@ -10,7 +10,8 @@
  *     landing on both runtimes is still red.
  *   - unruled: the sides differ today. A `ruling: UNRULED DIVERGENCE (J95-1B)` case (required to
  *     differ: STALE the day they agree) and a literal per side (red the day either moves).
- *     Not ruled in docs/porting.md and not fixed: the owner rules each one.
+ *     Not ruled in docs/porting.md and not fixed: the owner rules each one. (None left since
+ *     J95-F: every G7 direct-call divergence is ruled and a compared case.)
  *
  * `--j95b-record=<file>` (a runner option) writes the observations as a pins file instead of
  * comparing. `args` entries equal to '<HOME>' are replaced by a scratch directory the spec's

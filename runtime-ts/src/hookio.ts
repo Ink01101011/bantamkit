@@ -23,7 +23,9 @@
  *   J74-4 port here (`realDir` on win32), `os.path.realpath` there (`ntpath`'s on win32).
  * - `sameStore`: SessionStart's "the project store is not the profile store": `path.resolve` of
  *   both here, `os.path.realpath` of both there (a link to the profile is the same store on the
- *   reference and a second one here; not ruled, kept as each runtime had it).
+ *   reference and a second one here). Kept as each runtime had it: the owner's 2026-12-05 "as Node"
+ *   was not landed (J95-F: Node's answer exports the profile into the host's native memory) and is
+ *   back with the owner; pinned UNRULED, `--suite hooks` `same-store/…` (J95-D).
  * - `cutOut`: the auto-compact report's cut, in UTF-16 code units here and code points there
  *   (job62 row 7, a ruled difference that stays until a ruling repairs it in both).
  * - `promptChars`: the prompt fingerprint's `chars`, UTF-16 code units here and code points there

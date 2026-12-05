@@ -1,9 +1,10 @@
 """Path references in fact text, resolved against the repo (#200, E4).
 
 Generated since #316 G7 (J95-1C): the body is `bantamkit._generated.refs`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/refs.ts`, whose header holds the rules. This module is
-the Python surface the hand-written callers (hookadapter, touch/graph, touch/recallfile, the
-tests and tools) import.
+`tools/ts2py` from `runtime-ts/src/touch/refs.ts`, whose header holds the rules. This module is the
+Python surface its Python callers (the `touch/recallfile` shim, the `bantamkit.touch` package, the
+tests and tools; the generated hook dispatch calls the generated module directly since J95-7B)
+import.
 
 `extract_refs` finds the raw references a text names: a match of `REF_RE` that holds a `/` or
 ends in `.<letter>[A-Za-z0-9]{0,7}`, with a `:line` / `:a-b` suffix dropped and a `#symbol`

@@ -1,9 +1,10 @@
 """What the session touched, as ranking context (#200, E1-A and E3).
 
 Generated since #316 G7 (J95-3): the body is `bantamkit._generated.context`, compiled by
-`tools/ts2py` from `runtime-ts/src/touch/context.ts`, whose header holds the rules. This module
-is the Python surface the hand-written callers (hookadapter, the tests, `tools/eval/recall`)
-import.
+`tools/ts2py` from `runtime-ts/src/touch/context.ts`, whose header holds the rules. This module is
+the Python surface its Python callers (the `hookadapter` shim's `via_enabled` seam, the tests,
+`tools/eval/recall`) import; the generated hook dispatch calls the generated module directly since
+J95-7B.
 
 `window` is the paths this session read, edited or wrote in its last `TOUCH_WINDOW` tool
 calls, most recent first. `context_weights` turns them into a per-fact `ctx` in `[0, 1]` for
