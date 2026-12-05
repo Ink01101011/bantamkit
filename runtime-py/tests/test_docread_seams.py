@@ -20,6 +20,7 @@ import io
 import json
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from pathlib import Path
@@ -231,6 +232,8 @@ _INTS = ["0", "007", "-1", "--1", "+1", " 1", "1 ", "1_0", "١٢", "x", "", "-",
 _HEADS = [
     "<!DOCTYPE html>", "<!doctype\nhtml>", "<html>", "<HTML lang=en>", "<htmlx>", "<head>",
     "<body>", "<bodyx", "x" * 3000 + "<html>", "<p>no</p>", "<html_>", "<htmlé>",
+    # J96-X: the 2,048-character window, at its edge and well inside it.
+    *("x" * n + "<html>" for n in (500, 511, 512, 600, 2041, 2042, 2043, 2044)),
 ]
 _LABELS = [
     "utf-8", "UTF8", "latin-1", "latin.1", "iso-8859-1", "cp1252", "windows-1252", "ascii",
@@ -872,3 +875,26 @@ def test_a_run_that_records_pins_says_so_last_and_fails(tmp_path):
     assert got.returncode == 3, got.stdout[-2000:] + got.stderr[-2000:]
     last = got.stdout.strip().splitlines()[-1]
     assert last.startswith("RECORD MODE (BANTAMKIT_J96_RECORD=") and "NOT a gate" in last
+
+
+# ------------------------------------- the optional members' error set (J96-X, item 3)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ET.ParseError("x"),
+        KeyError("x"),
+        OSError("x"),
+        RuntimeError("x"),
+        NotImplementedError("x"),
+        zipfile.BadZipFile("x"),
+        zlib.error("x"),
+    ],
+    ids=lambda e: type(e).__name__,
+)
+def test_an_optional_member_forgives_every_error_the_hand_written_reader_forgave(error):
+    """`isUnreadableOptional`'s Python half is the hand-written `_UNREADABLE_OPTIONAL` tuple:
+    `(ET.ParseError, KeyError, OSError, RuntimeError, zipfile.BadZipFile, zlib.error)`."""
+    assert A.doc_is_unreadable_optional(error) is True
+    assert A.doc_is_unreadable_optional(ValueError("x")) is False
