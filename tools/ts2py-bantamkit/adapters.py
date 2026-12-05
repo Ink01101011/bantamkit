@@ -708,7 +708,9 @@ class BigIntStats(Stats):
 
 
 class _NtStats(Stats):
-    """`Stats` of a Windows `lstatSync` (J95-J, owner ruling 2026-12-04: fix before 1.0.0). libuv
+    """`Stats` of a Windows `lstatSync` that libuv reports as a link (J95-J; J95-F, W2: only a
+    reparse point `fs__readlink_handle` reads, see `_nt_readlink`; its size is the target's WTF-8
+    length, `stat_info.EndOfFile.QuadPart = target_length`). libuv
     reports a symlink or a directory junction to `lstat` as `S_IFLNK` (src/win/fs.c,
     `fs__stat_assign_statbuf`), so Node's `isDirectory()` / `isFile()` are false and
     `isSymbolicLink()` true; CPython's `os.lstat` sets `S_IFLNK` only for
@@ -719,15 +721,13 @@ class _NtStats(Stats):
     on Windows until CI runs the nt-only test."""
 
     def isDirectory(self, *_):
-        st = self._js_st
-        return _stat.S_ISDIR(st.st_mode) and not _nt_link(st)
+        return False
 
     def isFile(self, *_):
-        st = self._js_st
-        return _stat.S_ISREG(st.st_mode) and not _nt_link(st)
+        return False
 
     def isSymbolicLink(self, *_):
-        return _nt_link(self._js_st)
+        return True
 
 
 class _NtBigIntStats(BigIntStats):
@@ -765,10 +765,22 @@ def lstat_sync(path, *rest):
         if not (only and "bigint" in options):
             raise TypeError("ts2py: fs.lstatSync options other than bigint are outside the subset")
         bigint = _js_truthy(options["bigint"])
-    st = _os.lstat(_node_path(path, "fs.lstatSync"))
-    if _os.name == "nt":
-        # J95-J: a junction is a link, as libuv reports it (`_NtStats`)
-        return _NtBigIntStats(st) if bigint else _NtStats(st)
+    p = _node_path(path, "fs.lstatSync")
+    st = _os.lstat(p)
+    if _os.name == "nt" and getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT:
+        # J95-F (W2, owner ruling 2026-12-05: libuv exactly). libuv 1.52.1 src/win/fs.c
+        # `fs__stat_handle`: "If reading the link fails, the reparse point is not a symlink and
+        # needs to be treated as a regular file" (`if (fs__readlink_handle(handle, NULL,
+        # &target_length) != 0) return -1;`), and `fs__stat_impl` then "opened a reparse point but
+        # it was not a symlink. Try again." (`fs__stat_impl(req, 0)`: a stat that follows it).
+        target = _nt_readlink(p)
+        if target is None:
+            st = _os.stat(p)
+            return BigIntStats(st) if bigint else Stats(st)
+        link = _NtBigIntStats(st) if bigint else _NtStats(st)
+        size = len(target.encode("utf-8", "surrogatepass"))
+        link.__dict__["size"] = _JsBigInt(size) if bigint else size
+        return link
     return BigIntStats(st) if bigint else Stats(st)
 
 
@@ -880,6 +892,114 @@ def _nt_link(st):
     return bool(attributes & _stat.FILE_ATTRIBUTE_REPARSE_POINT) and bool(
         tag & _IO_REPARSE_TAG_NAME_SURROGATE
     )
+
+
+_FILE_ATTRIBUTE_DEVICE = 0x40
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_IO_REPARSE_TAG_APPEXECLINK = 0x8000001B
+_IO_REPARSE_TAG_LX_SYMLINK = 0xA000001D
+
+
+def _nt_drive_form(w):
+    # `\??\<drive>:` then the end or `\`
+    return (
+        len(w) >= 6
+        and w[:4] == "\\??\\"
+        and ("A" <= w[4] <= "Z" or "a" <= w[4] <= "z")
+        and w[5] == ":"
+        and (len(w) == 6 or w[6] == "\\")
+    )
+
+
+def _nt_readlink_data(tag, data):
+    """libuv 1.52.1 src/win/fs.c `fs__readlink_handle`, ported branch for branch, over a reparse
+    point already read (`tag`, and `data`: the substitute name for a symlink or a junction, the
+    string list for an app execution alias, the target bytes for a WSL symlink). The target
+    string libuv answers, or None where it fails (`ERROR_SYMLINK_NOT_SUPPORTED`):
+      - IO_REPARSE_TAG_SYMLINK: any target; `\\??\\<drive>:` loses `\\??\\`, `\\??\\UNC\\`
+        becomes `\\\\`, any other form is returned unmodified;
+      - IO_REPARSE_TAG_LX_SYMLINK: "Real (Linux) symlink", the target bytes;
+      - IO_REPARSE_TAG_MOUNT_POINT: "Only treat junctions that look like \\??\\<drive>:\\ as
+        symlink" (a volume mount point `\\??\\Volume{<guid>}` fails), then "Remove leading
+        \\??\\";
+      - IO_REPARSE_TAG_APPEXECLINK: "String #3 in the list has the target filename", which must be
+        an absolute `<drive>:\\` path; fewer strings, an empty one or a relative one fail;
+      - any other tag: "Reparse tag does not indicate a symlink."
+    """
+    if tag == _IO_REPARSE_TAG_SYMLINK:
+        w = data
+        if len(w) >= 4 and w[:4] == "\\??\\":
+            if _nt_drive_form(w):
+                w = w[4:]
+            elif len(w) >= 8 and w[4:7].upper() == "UNC" and w[7] == "\\":
+                w = "\\" + w[7:]
+        return w
+    if tag == _IO_REPARSE_TAG_LX_SYMLINK:
+        return bytes(data).decode("utf-8", "surrogateescape")
+    if tag == _IO_REPARSE_TAG_MOUNT_POINT:
+        return data[4:] if _nt_drive_form(data) else None
+    if tag == _IO_REPARSE_TAG_APPEXECLINK:
+        strings = list(data)
+        if len(strings) < 3 or strings[0] == "" or strings[1] == "" or strings[2] == "":
+            return None
+        w = strings[2]
+        ok = len(w) >= 3 and ("a" <= w[0] <= "z" or "A" <= w[0] <= "Z") and w[1:3] == ":\\"
+        return w if ok else None
+    return None
+
+
+def _nt_reparse_point(path):
+    """(tag, data) of the reparse point at `path`, read as libuv reads it (`CreateFileW` with
+    FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, then `DeviceIoControl
+    (FSCTL_GET_REPARSE_POINT)` into a MAXIMUM_REPARSE_DATA_BUFFER_SIZE buffer), or None where
+    either fails. Windows only; unmeasured here (a test replaces it)."""
+    import ctypes
+    import struct
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    handle = kernel32.CreateFileW(path, 0, 0x7, None, 3, 0x00200000 | 0x02000000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    try:
+        buf = ctypes.create_string_buffer(16 * 1024)
+        got = wintypes.DWORD(0)
+        if not kernel32.DeviceIoControl(
+            handle, 0x000900A8, None, 0, buf, len(buf), ctypes.byref(got), None
+        ):
+            return None
+        raw = buf.raw[: got.value]
+    finally:
+        kernel32.CloseHandle(handle)
+    tag, length = struct.unpack_from("<IH", raw, 0)
+
+    def name(base, offset, size):
+        return raw[base + offset : base + offset + size].decode("utf-16-le", "surrogatepass")
+
+    if tag == _IO_REPARSE_TAG_SYMLINK:
+        offset, size = struct.unpack_from("<HH", raw, 8)
+        return tag, name(20, offset, size)
+    if tag == _IO_REPARSE_TAG_MOUNT_POINT:
+        offset, size = struct.unpack_from("<HH", raw, 8)
+        return tag, name(16, offset, size)
+    if tag == _IO_REPARSE_TAG_APPEXECLINK:
+        (count,) = struct.unpack_from("<I", raw, 8)
+        strings = raw[12:].decode("utf-16-le", "surrogatepass").split("\0")
+        return tag, (strings if count >= 3 else [])
+    if tag == _IO_REPARSE_TAG_LX_SYMLINK:
+        return tag, raw[12 : 8 + length]
+    return tag, None
+
+
+def _nt_readlink(path):
+    """The target libuv's `fs__readlink_handle` answers for `path`, or None (not a link to
+    libuv: `lstatSync` follows it, `readlinkSync` fails)."""
+    point = _nt_reparse_point(path)
+    return None if point is None else _nt_readlink_data(*point)
 
 
 def _remove_all(path):
@@ -3594,7 +3714,14 @@ def hook_context_weight(*_):
 
 
 def hook_native_realpath(filename, *_):
-    """`nativeRealpath` (runtime-ts/src/hookio.ts): `os.path.realpath`."""
+    """`nativeRealpath` (runtime-ts/src/hookio.ts): `os.path.realpath`; on Windows `realDir`, as
+    Node answers there (J95-F, owner ruling 2026-12-05 "win32 realpath as Node"): the native
+    realpath, else `path.resolve`. Unmeasured on Windows."""
+    if _os.name == "nt":
+        try:
+            return realpath_sync_native(filename)
+        except Exception:  # noqa: BLE001 - `realDir`'s bare catch
+            return path_resolve(filename)
     return _os.path.realpath(filename)
 
 
@@ -4291,9 +4418,20 @@ def _dirent_kind_nt(entry):
     A name-surrogate reparse point (`_nt_link`, J94-OF's test) is a link here, read from
     `entry.stat(follow_symlinks=False)`, which on Windows is the entry's cached find data (no
     system call). Unmeasured on Windows until CI runs the nt-only test."""
-    if _nt_link(entry.stat(follow_symlinks=False)):
+    # J95-F (W1, owner ruling 2026-12-05): libuv 1.52.1 src/win/fs.c `fs__scandir`, exactly:
+    #   if (info->FileAttributes & FILE_ATTRIBUTE_DEVICE) dirent->d_type = UV__DT_CHAR;
+    #   else if (info->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) dirent->d_type = UV__DT_LINK;
+    #   else if (info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) dirent->d_type = UV__DT_DIR;
+    #   else dirent->d_type = UV__DT_FILE;
+    # ANY reparse point is a link (a cloud placeholder, a dedup file, an app execution alias).
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    if attributes & _FILE_ATTRIBUTE_DEVICE:
+        return "other"
+    if attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
         return "link"
-    return _dirent_kind(entry)
+    if attributes & _FILE_ATTRIBUTE_DIRECTORY:
+        return "dir"
+    return "file"
 
 
 def _dirent_kind(entry):
@@ -4487,7 +4625,15 @@ def readlink_sync(path, *rest):
         raise TypeError("ts2py: fs.readlinkSync options are outside the subset")
     p = _node_path(path, "fs.readlinkSync")
     if _os.name == "nt":
-        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in _os.readlink(p))
+        # J95-F (W3, owner ruling 2026-12-05): libuv's `fs__readlink_handle` answer (`\\??\\`
+        # stripped from a drive-letter target, `\\??\\UNC\\` read as `\\\\`), where CPython's
+        # `os.readlink` answers `\\\\?\\C:\\t`. A reparse point it does not read is EINVAL
+        # (`ERROR_SYMLINK_NOT_SUPPORTED`; unmeasured on Windows).
+        _os.lstat(p)  # a missing path fails as CPython words it
+        target = _nt_readlink(p)
+        if target is None:
+            raise OSError(_errno.EINVAL, "Invalid argument", p)
+        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in target)
     return _os.readlink(_os.fsencode(p)).decode("utf-8", "replace")
 
 

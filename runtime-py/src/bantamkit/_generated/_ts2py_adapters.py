@@ -621,15 +621,13 @@ class BigIntStats(Stats):
 class _NtStats(Stats):
 
     def isDirectory(self, *_):
-        st = self._js_st
-        return _stat.S_ISDIR(st.st_mode) and not _nt_link(st)
+        return False
 
     def isFile(self, *_):
-        st = self._js_st
-        return _stat.S_ISREG(st.st_mode) and not _nt_link(st)
+        return False
 
     def isSymbolicLink(self, *_):
-        return _nt_link(self._js_st)
+        return True
 
 
 class _NtBigIntStats(BigIntStats):
@@ -659,9 +657,17 @@ def lstat_sync(path, *rest):
         if not (only and "bigint" in options):
             raise TypeError("ts2py: fs.lstatSync options other than bigint are outside the subset")
         bigint = _js_truthy(options["bigint"])
-    st = _os.lstat(_node_path(path, "fs.lstatSync"))
-    if _os.name == "nt":
-        return _NtBigIntStats(st) if bigint else _NtStats(st)
+    p = _node_path(path, "fs.lstatSync")
+    st = _os.lstat(p)
+    if _os.name == "nt" and getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT:
+        target = _nt_readlink(p)
+        if target is None:
+            st = _os.stat(p)
+            return BigIntStats(st) if bigint else Stats(st)
+        link = _NtBigIntStats(st) if bigint else _NtStats(st)
+        size = len(target.encode("utf-8", "surrogatepass"))
+        link.__dict__["size"] = _JsBigInt(size) if bigint else size
+        return link
     return BigIntStats(st) if bigint else Stats(st)
 
 
@@ -739,6 +745,93 @@ def _nt_link(st):
     return bool(attributes & _stat.FILE_ATTRIBUTE_REPARSE_POINT) and bool(
         tag & _IO_REPARSE_TAG_NAME_SURROGATE
     )
+
+
+_FILE_ATTRIBUTE_DEVICE = 0x40
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_IO_REPARSE_TAG_APPEXECLINK = 0x8000001B
+_IO_REPARSE_TAG_LX_SYMLINK = 0xA000001D
+
+
+def _nt_drive_form(w):
+    return (
+        len(w) >= 6
+        and w[:4] == "\\??\\"
+        and ("A" <= w[4] <= "Z" or "a" <= w[4] <= "z")
+        and w[5] == ":"
+        and (len(w) == 6 or w[6] == "\\")
+    )
+
+
+def _nt_readlink_data(tag, data):
+    if tag == _IO_REPARSE_TAG_SYMLINK:
+        w = data
+        if len(w) >= 4 and w[:4] == "\\??\\":
+            if _nt_drive_form(w):
+                w = w[4:]
+            elif len(w) >= 8 and w[4:7].upper() == "UNC" and w[7] == "\\":
+                w = "\\" + w[7:]
+        return w
+    if tag == _IO_REPARSE_TAG_LX_SYMLINK:
+        return bytes(data).decode("utf-8", "surrogateescape")
+    if tag == _IO_REPARSE_TAG_MOUNT_POINT:
+        return data[4:] if _nt_drive_form(data) else None
+    if tag == _IO_REPARSE_TAG_APPEXECLINK:
+        strings = list(data)
+        if len(strings) < 3 or strings[0] == "" or strings[1] == "" or strings[2] == "":
+            return None
+        w = strings[2]
+        ok = len(w) >= 3 and ("a" <= w[0] <= "z" or "A" <= w[0] <= "Z") and w[1:3] == ":\\"
+        return w if ok else None
+    return None
+
+
+def _nt_reparse_point(path):
+    import ctypes
+    import struct
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    handle = kernel32.CreateFileW(path, 0, 0x7, None, 3, 0x00200000 | 0x02000000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    try:
+        buf = ctypes.create_string_buffer(16 * 1024)
+        got = wintypes.DWORD(0)
+        if not kernel32.DeviceIoControl(
+            handle, 0x000900A8, None, 0, buf, len(buf), ctypes.byref(got), None
+        ):
+            return None
+        raw = buf.raw[: got.value]
+    finally:
+        kernel32.CloseHandle(handle)
+    tag, length = struct.unpack_from("<IH", raw, 0)
+
+    def name(base, offset, size):
+        return raw[base + offset : base + offset + size].decode("utf-16-le", "surrogatepass")
+
+    if tag == _IO_REPARSE_TAG_SYMLINK:
+        offset, size = struct.unpack_from("<HH", raw, 8)
+        return tag, name(20, offset, size)
+    if tag == _IO_REPARSE_TAG_MOUNT_POINT:
+        offset, size = struct.unpack_from("<HH", raw, 8)
+        return tag, name(16, offset, size)
+    if tag == _IO_REPARSE_TAG_APPEXECLINK:
+        (count,) = struct.unpack_from("<I", raw, 8)
+        strings = raw[12:].decode("utf-16-le", "surrogatepass").split("\0")
+        return tag, (strings if count >= 3 else [])
+    if tag == _IO_REPARSE_TAG_LX_SYMLINK:
+        return tag, raw[12 : 8 + length]
+    return tag, None
+
+
+def _nt_readlink(path):
+    point = _nt_reparse_point(path)
+    return None if point is None else _nt_readlink_data(*point)
 
 
 def _remove_all(path):
@@ -2918,6 +3011,11 @@ def hook_context_weight(*_):
 
 
 def hook_native_realpath(filename, *_):
+    if _os.name == "nt":
+        try:
+            return realpath_sync_native(filename)
+        except Exception:  # noqa: BLE001 - `realDir`'s bare catch
+            return path_resolve(filename)
     return _os.path.realpath(filename)
 
 
@@ -3470,9 +3568,14 @@ class Dirent(_JsObject):
 
 
 def _dirent_kind_nt(entry):
-    if _nt_link(entry.stat(follow_symlinks=False)):
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    if attributes & _FILE_ATTRIBUTE_DEVICE:
+        return "other"
+    if attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
         return "link"
-    return _dirent_kind(entry)
+    if attributes & _FILE_ATTRIBUTE_DIRECTORY:
+        return "dir"
+    return "file"
 
 
 def _dirent_kind(entry):
@@ -3622,7 +3725,11 @@ def readlink_sync(path, *rest):
         raise TypeError("ts2py: fs.readlinkSync options are outside the subset")
     p = _node_path(path, "fs.readlinkSync")
     if _os.name == "nt":
-        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in _os.readlink(p))
+        _os.lstat(p)  # a missing path fails as CPython words it
+        target = _nt_readlink(p)
+        if target is None:
+            raise OSError(_errno.EINVAL, "Invalid argument", p)
+        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in target)
     return _os.readlink(_os.fsencode(p)).decode("utf-8", "replace")
 
 

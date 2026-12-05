@@ -11,6 +11,7 @@ real junction and runs only where `os.name == "nt"`, so the Windows CI job measu
 
 from __future__ import annotations
 
+import errno
 import os
 import posixpath
 import stat
@@ -182,6 +183,13 @@ def _types(value) -> tuple[bool, bool, bool]:
     return (value.isDirectory(), value.isFile(), value.isSymbolicLink())
 
 
+# What `FSCTL_GET_REPARSE_POINT` reads at each link of NT_TABLE (J95-F: `lstatSync` asks it).
+REPARSE_POINTS = {
+    "/w/junction": (MOUNT_POINT, "\\??\\C:\\target"),
+    "/w/dirlink": (SYMLINK, "\\??\\C:\\dir"),
+    "/w/filelink": (SYMLINK, "file.txt"),
+}
+
 NT_TABLE = {
     "/w/dir": PLAIN_DIR,
     "/w/file": PLAIN_FILE,
@@ -205,6 +213,9 @@ def test_lstat_sync_on_nt_answers_a_link_as_node(
     monkeypatch: pytest.MonkeyPatch, path: str, bigint: bool
 ) -> None:
     monkeypatch.setattr(adapters, "_os", _FakeNtStat(NT_TABLE))
+    monkeypatch.setattr(
+        adapters, "_nt_reparse_point", lambda p: REPARSE_POINTS.get(p), raising=False
+    )
     value = adapters.lstat_sync(path, {"bigint": True}) if bigint else adapters.lstat_sync(path)
     assert _types(value) == NODE_LSTAT[path]
     assert type(value)._js_name == ("BigIntStats" if bigint else "Stats")
@@ -306,3 +317,177 @@ def test_rm_sync_force_on_nt_still_refuses_a_plain_directory(
     with pytest.raises(IsADirectoryError):
         adapters.rm_sync("/w/skill", {"force": True})
     assert fake.removed == []
+
+
+# ---------------------------------------------------------------- J95-F (owner rulings 2026-12-05:
+# W1-W3 and win32 realpath "as Node"). libuv 1.52.1 src/win/fs.c, quoted in the adapters:
+# `fs__scandir` types ANY reparse point UV__DT_LINK (W1); `fs__stat_handle` reports a reparse point
+# as a link only when `fs__readlink_handle` reads it, else `fs__stat_impl(req, 0)` follows it (W2);
+# `fs__readlink_handle` strips `\??\` (W3). Each case is red on J95-J's code (`_nt_link`: every
+# name surrogate a link; `os.readlink`'s `\\?\` form; `os.path.realpath`). Unmeasured on Windows:
+# the real-junction test above is the CI job's.
+
+APPEXECLINK = 0x8000001B  # IO_REPARSE_TAG_APPEXECLINK
+LX_SYMLINK = 0xA000001D  # IO_REPARSE_TAG_LX_SYMLINK
+CLOUD = 0x9000001A  # IO_REPARSE_TAG_CLOUD_6, not a name surrogate
+OTHER_SURROGATE = 0xA0000019  # IO_REPARSE_TAG_GLOBAL_REPARSE, a name surrogate libuv does not read
+DEVICE = 0x40  # FILE_ATTRIBUTE_DEVICE
+
+W2_LSTAT = {
+    "/w/sym-any": _st(stat.S_IFLNK | 0o666, REPARSE, SYMLINK),
+    "/w/junction-drive": _st(stat.S_IFDIR | 0o777, DIRECTORY | REPARSE, MOUNT_POINT),
+    "/w/junction-volume": _st(stat.S_IFDIR | 0o777, DIRECTORY | REPARSE, MOUNT_POINT),
+    "/w/lx": _st(stat.S_IFLNK | 0o666, REPARSE, LX_SYMLINK),
+    "/w/alias": _st(stat.S_IFREG | 0o666, REPARSE, APPEXECLINK),
+    "/w/alias-relative": _st(stat.S_IFREG | 0o666, REPARSE, APPEXECLINK),
+    "/w/surrogate": _st(stat.S_IFDIR | 0o777, DIRECTORY | REPARSE, OTHER_SURROGATE),
+    "/w/cloud": _st(stat.S_IFREG | 0o666, REPARSE, CLOUD),
+}
+W2_POINTS = {
+    "/w/sym-any": (SYMLINK, "..\\rel\\x"),
+    "/w/junction-drive": (MOUNT_POINT, "\\??\\D:\\t"),
+    "/w/junction-volume": (MOUNT_POINT, "\\??\\Volume{0b1e2c3d-0000-0000-0000-000000000000}\\"),
+    "/w/lx": (LX_SYMLINK, b"/mnt/c/t"),
+    "/w/alias": (APPEXECLINK, ["Pkg", "App", "C:\\Program Files\\WindowsApps\\a.exe", "0"]),
+    "/w/alias-relative": (APPEXECLINK, ["Pkg", "App", "a.exe", "0"]),
+    "/w/surrogate": (OTHER_SURROGATE, None),
+    "/w/cloud": (CLOUD, None),
+}
+# what `os.stat` (following) answers for the reparse points libuv follows
+W2_FOLLOWED = {
+    "/w/junction-volume": _st(stat.S_IFDIR | 0o777, DIRECTORY),
+    "/w/alias-relative": _st(stat.S_IFREG | 0o666, 0),
+    "/w/surrogate": _st(stat.S_IFDIR | 0o777, DIRECTORY),
+    "/w/cloud": _st(stat.S_IFREG | 0o666, 0),
+}
+# (isDirectory, isFile, isSymbolicLink, size) as libuv's lstat answers each
+W2_NODE = {
+    "/w/sym-any": (False, False, True, 8),
+    "/w/junction-drive": (False, False, True, 4),
+    "/w/junction-volume": (True, False, False, 0),
+    "/w/lx": (False, False, True, 8),
+    "/w/alias": (False, False, True, 34),
+    "/w/alias-relative": (False, True, False, 0),
+    "/w/surrogate": (True, False, False, 0),
+    "/w/cloud": (False, True, False, 0),
+}
+
+
+class _FakeNtFollow(_FakeNtStat):
+    def stat(self, p: str) -> SimpleNamespace:
+        return _with_times(W2_FOLLOWED[p])
+
+
+@pytest.mark.parametrize("bigint", [False, True])
+@pytest.mark.parametrize("path", sorted(W2_LSTAT))
+def test_w2_lstat_sync_on_nt_is_a_link_only_where_libuv_reads_one(
+    monkeypatch: pytest.MonkeyPatch, path: str, bigint: bool
+) -> None:
+    monkeypatch.setattr(adapters, "_os", _FakeNtFollow(W2_LSTAT))
+    monkeypatch.setattr(adapters, "_nt_reparse_point", lambda p: W2_POINTS.get(p), raising=False)
+    value = adapters.lstat_sync(path, {"bigint": True}) if bigint else adapters.lstat_sync(path)
+    size = int(str(value.size).rstrip("n")) if bigint else value.size
+    assert (*_types(value), size) == W2_NODE[path]
+
+
+def test_w3_readlink_sync_on_nt_strips_the_nt_prefix_as_libuv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table = {
+        "/w/j": (MOUNT_POINT, "\\??\\C:\\t"),
+        "/w/s": (SYMLINK, "\\??\\C:\\t"),
+        "/w/unc": (SYMLINK, "\\??\\UNC\\srv\\share\\x"),
+        "/w/nt": (SYMLINK, "\\??\\GLOBALROOT\\x"),
+        "/w/rel": (SYMLINK, "a\\b"),
+    }
+    stats = dict.fromkeys(table, JUNCTION)
+    stats["/w/vol"] = JUNCTION
+    monkeypatch.setattr(adapters, "_os", _FakeNtStat(stats))
+    table["/w/vol"] = (MOUNT_POINT, "\\??\\Volume{x}\\")
+    monkeypatch.setattr(adapters, "_nt_reparse_point", lambda p: table.get(p), raising=False)
+    got = {p: adapters.readlink_sync(p) for p in sorted(table) if p != "/w/vol"}
+    assert got == {
+        "/w/j": "C:\\t",
+        "/w/nt": "\\??\\GLOBALROOT\\x",
+        "/w/rel": "a\\b",
+        "/w/s": "C:\\t",
+        "/w/unc": "\\\\srv\\share\\x",
+    }
+    with pytest.raises(OSError) as e:
+        adapters.readlink_sync("/w/vol")
+    assert e.value.errno == errno.EINVAL
+
+
+class _FakeNtScandirW1:
+    name = "nt"
+
+    def __init__(self, entries: dict[str, SimpleNamespace]):
+        self.entries = entries
+
+    @contextmanager
+    def scandir(self, p: str):
+        yield [_FakeEntry(k, v) for k, v in self.entries.items()]
+
+    def __getattr__(self, attr: str):
+        return getattr(os, attr)
+
+
+def test_w1_dirent_on_nt_types_any_reparse_point_a_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    entries = {
+        "cloud": _st(stat.S_IFREG | 0o666, REPARSE, CLOUD),
+        "cloud-dir": _st(stat.S_IFDIR | 0o777, DIRECTORY | REPARSE, CLOUD),
+        "alias": _st(stat.S_IFREG | 0o666, REPARSE, APPEXECLINK),
+        "junction": JUNCTION,
+        "device": _st(stat.S_IFCHR | 0o666, DEVICE),
+        "dir": PLAIN_DIR,
+        "file": PLAIN_FILE,
+    }
+    monkeypatch.setattr(adapters, "_os", _FakeNtScandirW1(entries))
+    got = {d.name: _types(d) for d in adapters.readdir_sync("/w", {"withFileTypes": True})}
+    assert got == {
+        "cloud": (False, False, True),
+        "cloud-dir": (False, False, True),
+        "alias": (False, False, True),
+        "junction": (False, False, True),
+        "device": (False, False, False),
+        "dir": (True, False, False),
+        "file": (False, True, False),
+    }
+
+
+class _FakeNtPath:
+    name = "nt"
+
+    class path:  # noqa: N801 - stands for `os.path`
+        @staticmethod
+        def realpath(p: str) -> str:
+            return "OS.PATH.REALPATH"
+
+    def __getattr__(self, attr: str):
+        return getattr(os, attr)
+
+
+def test_win32_native_realpath_is_node_realdir(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(adapters, "_os", _FakeNtPath())
+    monkeypatch.setattr(adapters, "path_resolve", lambda p: "RESOLVED " + p)
+    monkeypatch.setattr(adapters, "realpath_sync_native", lambda p: "NATIVE " + p)
+    assert adapters.hook_native_realpath("C:\\x") == "NATIVE C:\\x"
+
+    def refused(p: str) -> str:
+        raise FileNotFoundError(2, "No such file or directory", p)
+
+    monkeypatch.setattr(adapters, "realpath_sync_native", refused)
+    assert adapters.hook_native_realpath("C:\\x") == "RESOLVED C:\\x"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a real volume reparse read needs Windows")
+def test_w2_w3_a_real_junction_reads_as_libuv(tmp_path: Path) -> None:
+    import _winapi  # type: ignore[import-not-found]
+
+    target = tmp_path / "target"
+    target.mkdir()
+    _winapi.CreateJunction(str(target), str(tmp_path / "j"))
+    assert adapters.readlink_sync(str(tmp_path / "j")) == str(target)
+    st = adapters.lstat_sync(str(tmp_path / "j"))
+    assert _types(st) == (False, False, True)
+    assert st.size == len(str(target).encode("utf-8"))
