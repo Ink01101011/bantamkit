@@ -327,6 +327,29 @@ const SPECS = [
     // (docs/porting.md: Python `node-only`, Node `fresh`) and masked here.
     mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
   })))),
+  // sameStore (J95-7's `hook_same_store` adapter row). The owner ruled it "as Node" on 2026-12-05
+  // 09:20; J95-F did not land it (Node's answer exports the PROFILE into the host's native memory)
+  // and it is back with the owner. Pinned by J95-D so the row has a case; not ruled here.
+  {
+    name: 'same-store/project-store-a-link-to-the-profile-store',
+    why: 'J95-7 `hook_same_store` (sameStore, back with the owner after J95-F): the project store `<proj>/.bantamkit/memory` is a symlink to the profile store `~/.bantamkit/memory`. Python (`os.path.realpath` of both, as v0.40.0) calls them one store and exports nothing; Node (`path.resolve` of both) calls them two and SessionStart exports the profile fact into the host\'s auto-memory directory.',
+    native: true,
+    bed: repo,
+    home: (h, r) => {
+      mkdirSync(join(h, '.bantamkit', 'memory', 'facts'), { recursive: true });
+      writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
+      writeFileSync(join(h, '.bantamkit', 'memory', 'facts', 'prof-fact.md'), '---\nname: prof-fact\ndescription: a profile fact about saving memory\ntype: user\ncreated: 2026-01-01\n---\nbody text\n');
+      mkdirSync(join(h, 'native'), { recursive: true });
+      writeFileSync(join(h, 'native', 'MEMORY.md'), '# idx\n');
+      mkdirSync(join(h, '.claude'), { recursive: true });
+      writeFileSync(join(h, '.claude', 'settings.json'), JSON.stringify({ autoMemoryDirectory: join(h, 'native') }));
+      mkdirSync(join(r, 'Proj', '.bantamkit'), { recursive: true });
+      symlinkSync(join(h, '.bantamkit', 'memory'), join(r, 'Proj', '.bantamkit', 'memory'));
+    },
+    stdin: (r) => J({ hook_event_name: 'SessionStart', session_id: 's1', transcript_path: '', cwd: join(r, 'Proj'), source: 'startup' }),
+    // The seeded update-check stamp moves with the clock; `updateProbe` is ruled different.
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+  },
 ];
 
 // ================================================================================== the runs
@@ -396,7 +419,7 @@ function observe(ctx, side, spec, bedRoot, given, home = given) {
   // The PostToolUse usage event (`~/.claude/tool-metrics/events.jsonl`; TOOL_METRICS_DIR is scrubbed).
   for (const [k, v] of Object.entries(tree(join(home, '.claude')))) files[`~claude/${k}`] = v.replace(/"ts":"[^"]*"/g, '"ts":"<TS>"');
   // J95-6: what the run left in the host's native memory directory, when the spec seeds one.
-  if (spec.homeAs) for (const [k, v] of Object.entries(tree(join(home, 'native')))) files[`~native/${k}`] = v;
+  if (spec.homeAs || spec.native) for (const [k, v] of Object.entries(tree(join(home, 'native')))) files[`~native/${k}`] = v;
   let text = JSON.stringify({ exit: r.exit, stdout: r.stdout, log, files });
   if (spec.mask) text = spec.mask(text);
   // The usage event's `project` is the cwd with `/`, `\\` and `:` turned into `-`: mask that spelling too.
