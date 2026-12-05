@@ -187,6 +187,50 @@ const SPECS = [
     // `updateProbe` is ruled different (docs/porting.md: Python `node-only`, Node `fresh`).
     mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/\(2026-01-01, [^)]*\)/g, '(2026-01-01, <AGE>)').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
   },
+  // F1 (owner ruling 2026-12-05, landed in J95-F): a cwd or a file path holding a NUL answers the
+  // repository above it, as Node: an Edit of `Src/a\u0000b.ts` records that row on both (v0.40.0's
+  // Python recorded none: its `relpath` answered None), and a NUL cwd reads as the repository
+  // above. Every file-system call the NUL reaches is refused before any system call with Node's
+  // `ERR_INVALID_ARG_VALUE` TypeError (`_node_path`; `readFileSync` too since J95-F, where the
+  // generated dispatch's `.mcp.json` read had logged a ts2py refusal as `error`).
+  { name: 'f1/post-edit/file-path-holding-a-nul', agree: true, bed: repo, stdin: (r) => post(join(r, 'Proj'), join(r, 'Proj', 'Src', 'a\u0000b.ts')) },
+  ...[
+    ['post-edit', (c, r) => ({ hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: join(r, 'Proj', 'Src', 'Main.ts') }, tool_response: {}, cwd: c })],
+    ['pre-read', (c, r) => ({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: join(r, 'Proj', 'Src', 'Main.ts') }, cwd: c })],
+    ['post-bash', (c) => ({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: {}, cwd: c })],
+    ['pre-bash', (c) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: c })],
+    ['pre-compact', (c) => ({ hook_event_name: 'PreCompact', trigger: 'auto', cwd: c })],
+  ].map(([n, body]) => ({
+    name: `f1/${n}/cwd-holding-a-nul`,
+    agree: true,
+    bed: repo,
+    stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(join(r, 'Proj', 'a\u0000b'), r) }),
+    // The read ledger's signature carries the file's mtime and its `at` the clock.
+    mask: (text) => text.replace(/\\"sig\\":\\"[0-9.]+\|/g, '\\"sig\\":\\"<MTIME>|').replace(/\\"at\\":\\"[^\\"]*\\"/g, '<AT>'),
+  })),
+  // NEW, found by J95-F while following F1's NUL (not ruled; pinned for the owner): a cwd holding a
+  // NUL in SessionStart, UserPromptSubmit and Stop reaches the store's `pyResolve`. CPython's
+  // `realpath` raises ValueError (`lstat: embedded null character in path`) out of it; Node's port
+  // treats the failed `lstat` as "not a link" and answers the path, and the store's next fs call
+  // throws the `OSError` (errno 0, `ERR_INVALID_ARG_VALUE`) `asPyOSError` makes, which the arms
+  // catch. v0.40.0's Python warned (SessionStart) and dream-skipped (Stop) with the ValueError's
+  // text; the generated dispatch (J95-7B) lets the ValueError out (`_js_catch` does not take it),
+  // logged as `error`.
+  ...[
+    ['session-start', (c) => ({ hook_event_name: 'SessionStart', source: 'startup', cwd: c }), 'SessionStart: Python logs `error` (`ValueError: lstat: embedded null character in path`); Node warns twice with the `ERR_INVALID_ARG_VALUE` OSError text and injects its context (344 bytes). v0.40.0 Python warned with the ValueError text and injected.'],
+    ['user-prompt', (c) => ({ hook_event_name: 'UserPromptSubmit', prompt: 'how do I fix the touch hook', cwd: c }), 'UserPromptSubmit: both log `error`, Python `ValueError: lstat: embedded null character in path` (as v0.40.0), Node `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: …`.'],
+    ['stop', (c) => ({ hook_event_name: 'Stop', cwd: c }), 'Stop: Python logs `error` (`ValueError: lstat: …`); Node logs `dream-skip` / `unresolved-store` with the `ERR_INVALID_ARG_VALUE` OSError text. v0.40.0 Python logged `dream-skip` with the ValueError text.'],
+  ].map(([n, body, why]) => ({
+    name: `f1/${n}/cwd-holding-a-nul`,
+    why: `J95-F (new): a cwd holding a NUL reaches the store's \`pyResolve\`. ${why}`,
+    bed: repo,
+    home: (h) => {
+      mkdirSync(join(h, '.bantamkit'), { recursive: true });
+      writeFileSync(join(h, '.bantamkit', 'update-check.json'), JSON.stringify({ checked_at: new Date().toISOString(), npm: { latest: '0.0.0' } }));
+    },
+    stdin: (r) => J({ session_id: 's1', transcript_path: '', ...body(join(r, 'Proj', 'a\u0000b')) }),
+    mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
+  })),
   // H1 (owner ruling 2026-12-05, landed in J95-F): a payload holding `NaN` / `Infinity` is a
   // parse error on both, as `JSON.parse` reads it. Was held by J95-7B's shell (CPython's `json`
   // read it first and the payload was dispatched: the usage event was logged).

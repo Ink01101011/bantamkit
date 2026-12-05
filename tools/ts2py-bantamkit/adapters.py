@@ -394,6 +394,10 @@ def read_file_sync(path, encoding=_JS_UNDEFINED, *_):
         return read_file_bytes(path)
     if encoding not in ("utf8", "utf-8"):
         raise TypeError("ts2py: fs.readFileSync with an encoding but 'utf8' is outside the subset")
+    if isinstance(path, str) and "\0" in path:
+        # J95-F (F1, S2 ruled as Node): a NUL is the TypeError Node throws (`ERR_INVALID_ARG_VALUE`,
+        # before any system call), which a generated `catch` takes as Node's; no `os` call is made.
+        _node_path(path, "fs.readFileSync")
     with open(_checked_path(path, "fs.readFileSync"), "rb") as handle:
         data = handle.read()
     return data.decode("utf-8", "replace")

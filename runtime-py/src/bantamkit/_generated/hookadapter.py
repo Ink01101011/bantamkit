@@ -108,7 +108,7 @@ from .log import TOUCH_OPS, agent_of, current_seq, next_seq, TouchLog, use_names
 from .logsegment import ROTATE_BYTES, LogSegment
 from .refs import FileSet, shortest_suffix
 from .replynative import STATE_FILE, classify, mode as _js_bound_mode, plan
-from .repo import find_repo as _js_bound_find_repo, git, git_on_path, ls_files, rel_path as _js_bound_rel_path
+from .repo import find_repo, git, git_on_path, ls_files, rel_path
 from .retention import maybe_spawn
 from .skillreport import session_line as _js_bound_session_line
 from .store import NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, MemoryStore, py_text, tokens, utc_now
@@ -124,8 +124,6 @@ native_memory_dir: _JsAny = _js_bound_native_memory_dir
 real_dir: _JsAny = _js_bound_real_dir
 resolve_native_memory: _JsAny = _js_bound_resolve_native_memory
 mode: _JsAny = _js_bound_mode
-find_repo: _JsAny = _js_bound_find_repo
-rel_path: _JsAny = _js_bound_rel_path
 session_line: _JsAny = _js_bound_session_line
 
 __all__ = ["HEAD_CUT", "HEAD_SHORT", "TAIL_BYTES", "dispatch_hook", "head_query", "hook_input", "log_hook_failure", "native_memory_dir", "new_run", "previous_prompt", "run_hook_text"]

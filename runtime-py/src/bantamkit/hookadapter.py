@@ -23,9 +23,9 @@ The hook-dispatch holds J95-7B kept (H1-H4: stdlib-json-first parse, the post-di
 `in MIRROR_TOOLS` check, the `mirrorRefusal` adapter row, the `hook_write_stdout` rebind) and the
 touch summary's lone-surrogate wrappers are gone: the owner ruled them "as Node" on 2026-12-05
 (`.shiftwork/briefs-job95/RULINGS.md`) and J95-F deleted them, so the generated dispatch answers.
-The names other generated modules answer and a Python shim holds (`touch.repo` F1,
-`touch.bashturn` F2-F4, `hooknative` S1-S4 and `_real_dir`) are rebound on the generated module to
-those shims' answers, so the dispatch reads what the hand-written arms read.
+The names other generated modules answer and a Python shim holds (`touch.bashturn` F2-F4,
+`hooknative` S1-S4 and `_real_dir`) are rebound on the generated module to those shims' answers,
+so the dispatch reads what the hand-written arms read.
 
 `hooks` and `storage-tiers` compare the two runtimes.
 """
@@ -223,19 +223,6 @@ def _js_str(value: Any) -> str:
 # ------------------------------------------------- the generated dispatch reads these answers
 
 
-def _find_repo(cwd: Any) -> Any:
-    from .touch import repo as _repo
-
-    found = _repo.find_repo(cwd)
-    return None if found is None else _repo._plain(found)
-
-
-def _rel_path(repo: Any, path: Any) -> Any:
-    from .touch import repo as _repo
-
-    return _repo.relpath(_repo.Repo(repo["top"], repo["gitdir"], repo["id"]), path)
-
-
 def _snap_dict(snap: Any) -> dict[str, Any]:
     return snap if isinstance(snap, dict) else {k: v for k, v in snap}
 
@@ -341,8 +328,6 @@ def _via_enabled() -> bool:
     return bool(globals()["via_enabled"]())
 
 
-_generated.find_repo = _find_repo
-_generated.rel_path = _rel_path
 _generated.changed = _changed
 _generated.save_turn = _save_turn
 _generated.load_turn = _load_turn

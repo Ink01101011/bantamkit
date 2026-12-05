@@ -49,16 +49,6 @@ why = "J95-2: tests/test_statusline.py replaces the generated `probe` with one t
 
 [[rebound]]
 module = "hookadapter.ts"
-name = "find_repo"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.find_repo`: the `touch.repo` shim answer (F1, held for J95-F)."
-
-[[rebound]]
-module = "hookadapter.ts"
-name = "rel_path"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.rel_path`: the `touch.repo` shim answer (F1, held for J95-F)."
-
-[[rebound]]
-module = "hookadapter.ts"
 name = "changed"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.changed`: the `touch.bashturn` shim answer (F2-F4)."
 

@@ -210,16 +210,16 @@ const SPECS = {
     // (`GIT_MAX_BUFFER`) on both; Python reads at most the cap, then kills and reaps the child. Was
     // UNRULED (J95-1B): Python had no cap and answered all 68,000,000 characters.
     { name: 'git/output over 64 MiB', fn: 'repo.gitLen', args: ['<HOME>', ['cat-file', '-p', 'big']], home: bigBlob },
-    // J95-4 three-way sweep finding F1 (UNRULED; the shim keeps the hand-written answer): a cwd or
-    // path holding a NUL, or a cwd the OS cannot encode, beside agreeing neighbours.
+    // J95-4 three-way sweep finding F1, RULED by the owner 2026-12-05 as Node (landed in J95-F): a
+    // cwd or path holding a NUL, or a cwd the OS cannot encode, answers the repository above it
+    // (`relPath` `Src/a\u0000b.ts`) on both. Was UNRULED: the hand-written `find_repo` / `relpath`
+    // (kept by the shim until J95-F) answered no repository (`os.path.realpath` raised ValueError,
+    // or the cwd raised UnicodeEncodeError) and None.
     { name: 'findRepo/a subdirectory (J95-4)', fn: 'repo.findAt', args: ['<HOME>', '/Src'], home: gitHead('ref: refs/heads/main\n') },
-    { name: 'findRepo/a cwd holding a NUL (J95-4)', fn: 'repo.findAt', args: ['<HOME>', '/a\u0000b'], home: gitHead('ref: refs/heads/main\n'),
-      why: 'J95-4 sweep F1: a cwd holding a NUL: the hand-written `find_repo` (kept by the shim) answers no repository (`os.path.realpath` raised ValueError); Node realpaths the part above the NUL and answers the repository there.' },
-    { name: 'findRepo/a cwd holding a lone high surrogate (J95-4)', fn: 'repo.findAt', args: ['<HOME>', '/x\ud800'], home: gitHead('ref: refs/heads/main\n'),
-      why: 'J95-4 sweep F1: a cwd holding U+D800 (not encodable by surrogateescape): the hand-written `find_repo` (kept by the shim) answers no repository (UnicodeEncodeError); Node answers the repository above it. A lone low surrogate in U+DC80-U+DCFF is encodable and agrees.' },
+    { name: 'findRepo/a cwd holding a NUL (J95-4)', fn: 'repo.findAt', args: ['<HOME>', '/a\u0000b'], home: gitHead('ref: refs/heads/main\n') },
+    { name: 'findRepo/a cwd holding a lone high surrogate (J95-4)', fn: 'repo.findAt', args: ['<HOME>', '/x\ud800'], home: gitHead('ref: refs/heads/main\n') },
     { name: 'relPath/a file in the repository (J95-4)', fn: 'repo.relAt', args: ['<HOME>', '/Src/a.ts'], home: gitHead('ref: refs/heads/main\n') },
-    { name: 'relPath/a path holding a NUL (J95-4)', fn: 'repo.relAt', args: ['<HOME>', '/Src/a\u0000b.ts'], home: gitHead('ref: refs/heads/main\n'),
-      why: 'J95-4 sweep F1: a file path holding a NUL: the hand-written `relpath` (kept by the shim) answers None (outside the repository); Node `relPath` answers `Src/a\u0000b.ts`, which a touch row would then carry.' },
+    { name: 'relPath/a path holding a NUL (J95-4)', fn: 'repo.relAt', args: ['<HOME>', '/Src/a\u0000b.ts'], home: gitHead('ref: refs/heads/main\n') },
   ],
   'touch-turn': [
     // J95-4 three-way sweep findings F2-F4 (UNRULED; the shim keeps the hand-written `changed`,

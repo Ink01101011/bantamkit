@@ -501,18 +501,12 @@
   }
  },
  "touch-refs findRepo/a cwd holding a NUL (J95-4)": {
-  "py": {
-   "ok": null
-  },
-  "nd": {
+  "pin": {
    "ok": "<HOME>"
   }
  },
  "touch-refs findRepo/a cwd holding a lone high surrogate (J95-4)": {
-  "py": {
-   "ok": null
-  },
-  "nd": {
+  "pin": {
    "ok": "<HOME>"
   }
  },
@@ -522,10 +516,7 @@
   }
  },
  "touch-refs relPath/a path holding a NUL (J95-4)": {
-  "py": {
-   "ok": null
-  },
-  "nd": {
+  "pin": {
    "ok": "Src/a\u0000b.ts"
   }
  },

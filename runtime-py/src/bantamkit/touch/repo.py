@@ -31,7 +31,6 @@ runtimes.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 
 from bantamkit._generated import repo as _generated
@@ -60,34 +59,19 @@ def repo_id(top: str) -> str:
     return _generated.repo_id(top)
 
 
-# J95-4 three-way sweep finding F1, pinned UNRULED in `touch-log` (`lib/g7_j95b.mjs`) and kept
-# as the hand-written module answered until the owner rules: a cwd or a path holding a NUL, or a
-# cwd this OS cannot encode (a lone surrogate outside surrogateescape's U+DC80-U+DCFF), is no
-# repository and outside every one (`os.path.realpath` raised, the hand-written code answered
-# None). Node (and the generated module) realpaths the part above it, so it answers the
-# repository there, and `relPath` a repo-relative path holding the NUL.
-
-
-def _unspellable(path: str) -> bool:
-    if "\0" in path:
-        return True
-    try:
-        os.fsencode(path)
-    except UnicodeEncodeError:
-        return True
-    return False
+# J95-4 three-way sweep finding F1, ruled by the owner 2026-12-05 "as Node" (landed in J95-F): a
+# cwd or a path holding a NUL, or a cwd this OS cannot encode (a lone surrogate outside
+# surrogateescape's U+DC80-U+DCFF), answers the repository above it, and `relpath` a repo-relative
+# path holding the NUL, as the generated module (and Node) answer. The hand-written module answered
+# no repository; the shim held that until J95-F.
 
 
 def find_repo(cwd: str) -> Repo | None:
-    if isinstance(cwd, str) and _unspellable(cwd):
-        return None
     found = _generated.find_repo(cwd)
     return None if found is None else Repo(found["top"], found["gitdir"], found["id"])
 
 
 def relpath(repo: Repo, path: str) -> str | None:
-    if isinstance(path, str) and "\0" in path:
-        return None
     return _generated.rel_path(_plain(repo), path)
 
 
