@@ -148,16 +148,18 @@ def maybe_spawn(home: Path | str, cwd: str, *, server: bool = False) -> str:
 def child_main(argv: list[str], now: str | None = None) -> int:
     """The detached child, `<cwd> <home>`: claim the day under the lock, run, record (the generated
     `child_sweep`); then, under the same stamp, the daily skill audit and the experience miner when
-    the audit switch is on (#205 A3, #206 Task 8). Silent; 0."""
+    the audit switch is on (#205 A3, #206 Task 8). Silent; 0. The audit is the generated
+    `skillreport.daily` (J94-9) through the shim's name (a test replaces it), called with the two
+    argv strings as `retentionmain.ts` calls it; the miner's `daily` stays the shim's (its drafter
+    half is awaited on Node, so not compiled)."""
     stamp = _g.child_sweep([os.fspath(a) for a in argv], now)
     if stamp is None:
         return 0
     try:
-        from bantamkit import skillmine
-        from bantamkit.skillreport import daily
+        from bantamkit import skillmine, skillreport
 
         home = Path(argv[1])
-        daily(home, argv[0], stamp)
+        skillreport.daily(os.fspath(argv[1]), os.fspath(argv[0]), stamp)
         # #206 Task 8: the experience miner after the audit, under the same claimed day.
         skillmine.daily(home, argv[0], stamp)
     except Exception:  # noqa: BLE001 - silent, as Node's `catch` (J90-3F; was `OSError` only)

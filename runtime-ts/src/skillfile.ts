@@ -12,9 +12,9 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { FactParseError, parseFrontmatter, wellFormed } from './memory/factfile.js';
+import { FactParseError, isTextKey, parseFrontmatterCodec, wellFormed } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
-import { dumpJson, fromJs, parseJson, toJs, type PyValue } from './pyjson.js';
+import { dumpJsonJs, parseJsonJs, type PyJsDocument } from './pyjson.js';
 import { cmpCodepoint, pyRepr, pyStrip } from './pysem.js';
 import { exclusive } from './storage/lock.js';
 import { parseNow } from './storage/retention.js';
@@ -41,10 +41,7 @@ const BACKUP_NAME = /^(\d{8}T\d{6}\.\d{3}Z)(?:-(\d+))?$/;
 let counter = 0;
 
 export class SkillFileError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SkillFileError';
-  }
+  override name = 'SkillFileError';
 }
 
 /** A metadata value as the frontmatter reader produced it; `validate` judges it. */
@@ -85,13 +82,20 @@ export function parseSkill(text: string): SkillDoc {
   if (parts === null || parts[0] !== '') {
     throw new SkillFileError('SKILL.md has no frontmatter at the top of the file');
   }
-  let meta: Record<string, unknown>;
-  try {
-    meta = parseFrontmatter(parts[1]) as Record<string, unknown>;
-  } catch (e) {
-    if (e instanceof FactParseError) throw new SkillFileError('SKILL.md frontmatter is not a readable mapping');
-    throw e;
+  // #316 G6 (J94-2, owner ruling 2026-11-29, items 1-9: Node as Python): what PyYAML refuses
+  // in a frontmatter is refused here with the reference's sentence, before the codec reads it.
+  if (!printable(parts[1])) throw new SkillFileError(UNREADABLE);
+  let front = placeNonTextKeys(parts[1]);
+  let got = readFront(front.text);
+  // a placeholder read as text, not as a key, stood inside a quoted scalar: read it unplaced
+  if (front.placed.length > 0 && holdsText(got.meta, NONTEXT)) {
+    front = { text: parts[1], placed: [] };
+    got = readFront(front.text);
   }
+  const meta = got.meta;
+  if (breakRefused(got.seen)) throw new SkillFileError(UNREADABLE);
+  // a key PyYAML reads as a bool or a null (`yes:`, `null:`) is no `str` key there
+  if (!Object.keys(meta).every((k) => isTextKey(k))) throw new SkillFileError(UNREADABLE);
   const name = meta.name;
   if (typeof name !== 'string') throw new SkillFileError('SKILL.md has no string name');
   let description = meta.description;
@@ -100,9 +104,409 @@ export function parseSkill(text: string): SkillDoc {
   let metadata = meta.metadata;
   if (metadata === undefined || metadata === null) metadata = {};
   if (!isMapping(metadata)) throw new SkillFileError('SKILL.md metadata is not a mapping');
+  // a metadata key PyYAML reads as no `str` (`1:`, `~:`, `yes:`): the reference's sentence
+  if (!Object.keys(metadata).every((k) => !front.placed.includes(k) && isTextKey(k))) {
+    throw new SkillFileError('SKILL.md metadata is not a mapping');
+  }
+  // a `__proto__:` key is never one of `md`'s own keys (assigning it sets the prototype, or is
+  // ignored for a string): skipped by name, the same record (#316 G6, J94-4: the generated Python
+  // has no prototype to set; owner ruling 2026-11-30 (c), Python as Node)
   const md: Record<string, MetaValue> = {};
-  for (const [k, v] of Object.entries(metadata)) md[k] = wellFormedDeep(v);
+  for (const [k, v] of Object.entries(metadata)) if (k !== '__proto__') md[k] = wellFormedDeep(v);
   return { name, description, metadata: md, body: pyStrip(parts[2]) };
+}
+
+// ------------------------------------------------- what PyYAML refuses (J94-2, ruling 1)
+//
+// The reference reads a frontmatter with PyYAML (`yaml.scan` + `yaml.safe_load`), the port
+// with the fact-file codec. Owner ruling 2026-11-29 (#316 G6, J94-1 items 1-9, Node as
+// Python): what PyYAML refuses is refused here too, with the reference's sentences. Three
+// rules, each measured against the reference (`docs/porting.md`, G6):
+//   1. PyYAML's reader refuses the whole stream when it holds a character outside
+//      `Reader.NON_PRINTABLE`'s complement: NUL and the C0 controls but tab, LF and CR; DEL;
+//      the C1 controls but U+0085; a lone surrogate; U+FFFE and U+FFFF (`printable`).
+//   2. A key PyYAML resolves to no `str` (`1`, `~`, `1.5`, `yes`, `null`, ...): at the top the
+//      frontmatter is unreadable, under `metadata` the metadata is not a mapping. The codec
+//      only takes letter keys, so such a nested key is read here under a placeholder name
+//      first and named afterwards, where the reference names it (`placeNonTextKeys`).
+//   3. CR, U+0085, U+2028 and U+2029 are LINE BREAKS to YAML 1.1 and plain characters to the
+//      codec. Where the break puts what follows at a column PyYAML cannot read (a plain
+//      scalar, a comment or a block scalar broken onto column 0 with no `key:` there), the
+//      reference refuses the file (`breakRefused`). Where PyYAML reads on (a folded
+//      continuation, a quoted scalar, a flow sequence), the port keeps reading as it did: the
+//      values differ there, a divergence J94-2 reported and did not rule on.
+
+const UNREADABLE = 'SKILL.md frontmatter is not a readable mapping';
+/** The placeholder key's prefix (`placeNonTextKeys`). */
+const NONTEXT = '__bantamkit_nontext_';
+/** The characters YAML 1.1 breaks a line at, besides LF (CRLF is LF by now). */
+const YAML11_BREAKS = '\r\u0085\u2028\u2029';
+const isBreak = (ch: string | undefined): boolean => ch !== undefined && ch !== '' && YAML11_BREAKS.includes(ch);
+const TOP_KEY = /^([A-Za-z_][A-Za-z0-9_-]*):/;
+const EMPTY_VALUE = /^(?: +(?:#[^\n]*)?)?$/;
+const BLANK_LINE = /^ *(?:#[^\n]*)?$/;
+const NESTED_KEY = /^( +)([A-Za-z_][A-Za-z0-9_-]*):(?= |$)/;
+/** A plain YAML key the codec's pattern does not take: no indicator first, the first `: ` ends it. */
+const PLAIN_KEY = /^( +)((?:[^ \t\r\u0085\u2028\u2029\-?:,[\]{}#&*!|>'"%@`]|[-?:](?=[^ \t\r\u0085\u2028\u2029]))[^\n]*?) *:(?= |$)/;
+
+/** False when `text` holds a character PyYAML's reader refuses (rule 1). */
+function printable(text: string): boolean {
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    if (c === 0x09 || c === 0x0a || c === 0x0d || c === 0x85) continue;
+    if ((c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xd7ff) || (c >= 0xe000 && c <= 0xfffd) || c >= 0x10000) continue;
+    return false;
+  }
+  return true;
+}
+
+/** Whether a plain key resolves to no `str` in PyYAML; a key its resolver raises on is left alone. */
+function nonText(key: string): boolean {
+  if (key.includes(' #') || key.includes('\t')) return false;
+  try {
+    return !isTextKey(key);
+  } catch {
+    return false;
+  }
+}
+
+interface Front {
+  /** The frontmatter with each nested non-`str` key renamed, for the codec. */
+  text: string;
+  /** The placeholder names, in order. */
+  placed: string[];
+}
+
+/**
+ * Rule 2's nested half: each line of a nested mapping (the lines right below an empty-valued
+ * top-level key, at one indent, as the codec reads them) whose key PyYAML resolves to no
+ * `str` gets a placeholder key the codec reads, so the rest is read exactly as it was and the
+ * reference's sentence is answered at the reference's step.
+ */
+function placeNonTextKeys(front: string): Front {
+  const lines = front.split('\n');
+  const placed: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const key = TOP_KEY.exec(lines[i]!);
+    if (key === null || !EMPTY_VALUE.test(lines[i]!.slice(key[0].length))) continue;
+    let indent = -1;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const line = lines[j]!;
+      const known = NESTED_KEY.exec(line);
+      let at: number;
+      if (known !== null) {
+        at = known[1]!.length;
+        if (indent !== -1 && at !== indent) break;
+      } else {
+        const m = PLAIN_KEY.exec(line);
+        if (m === null || !nonText(m[2]!)) break;
+        at = m[1]!.length;
+        if (indent !== -1 && at !== indent) break;
+        const ph = `${NONTEXT}${placed.length}__`;
+        placed.push(ph);
+        lines[j] = `${m[1]!}${ph}:${line.slice(m[0].length)}`;
+      }
+      indent = at;
+      i = j;
+    }
+  }
+  if (placed.length === 0 || placed.some((ph) => front.includes(ph))) return { text: front, placed: [] };
+  return { text: lines.join('\n'), placed };
+}
+
+/** Where a break stands, as PyYAML scans it: what the line after it may hold. */
+interface BreakAt {
+  /** `quoted`: a quoted scalar or a flow sequence; `plain`, `comment`, `block` (a block scalar's content). */
+  kind: 'quoted' | 'plain' | 'comment' | 'block';
+  /** The indent of the mapping the value belongs to (0 at the top, the nested indent below). */
+  m: number;
+  /** A block scalar's content indent. */
+  b: number;
+  /** Inside a block sequence, where a `- ` at column 0 is the next item. */
+  seq: boolean;
+  /** A plain scalar the codec wraps onto the next line (a comment cutting it is refused). */
+  wraps: boolean;
+  /** After a key whose value has not started: a deeper line or a `- ` is its value. */
+  pending: boolean;
+}
+
+/** Rule 3: whether a YAML 1.1 line break in `front` makes PyYAML refuse it (the codec read it). */
+function breakRefused(front: string): boolean {
+  return breaksOf(front).some((x) => judge(front, x[0], x[1]));
+}
+
+/**
+ * `front` with each line break that ends a COMMENT, or stands before a value's first
+ * character, made a `\n`: what PyYAML scans there is then what the codec reads (what follows
+ * is a line of its own). Answered unchanged when there is none.
+ */
+function cutComments(front: string): string {
+  const cuts = breaksOf(front).filter((x) => x[1].kind === 'comment').map((x) => x[0]);
+  if (cuts.length === 0) return front;
+  let out = '';
+  let from = 0;
+  for (const p of cuts) {
+    out += front.slice(from, p) + '\n';
+    from = p + 1;
+  }
+  return out + front.slice(from);
+}
+
+/** Every YAML 1.1 line break in `front`, in order, with where it stands (`BreakAt`). */
+function breaksOf(front: string): Array<[number, BreakAt]> {
+  const found: Array<[number, BreakAt]> = [];
+  let any = false;
+  for (const ch of YAML11_BREAKS) if (front.includes(ch)) any = true;
+  if (!any) return found;
+  const lines = front.split('\n');
+  const starts: number[] = [];
+  let off = 0;
+  for (const l of lines) {
+    starts.push(off);
+    off += l.length + 1;
+  }
+  /** Every break in `lines[li]` from column `from` to `to`, standing `at`. */
+  const scan = (li: number, from: number, to: number, at: BreakAt): void => {
+    const l = lines[li]!;
+    for (let c = from; c < to && c < l.length; c += 1) {
+      if (isBreak(l[c])) found.push([starts[li]! + c, at]);
+    }
+  };
+  /** A value from column `col` of line `li`; answers the line after it. */
+  const value = (li: number, col: number, m: number, seq: boolean, wrap: boolean): number => {
+    const l = lines[li]!;
+    let c = col;
+    while (l[c] === ' ') c += 1;
+    const ch = l[c];
+    if (ch === undefined) return li + 1;
+    if (isBreak(ch)) {
+      // a break before the value's first character: the value starts on the line after it
+      scan(li, c, c + 1, { kind: 'comment', m, b: 0, seq, pending: true, wraps: false });
+      return li + 1;
+    }
+    if (ch === '#') {
+      scan(li, c, l.length, { kind: 'comment', m, b: 0, seq, pending: true, wraps: false });
+      return li + 1;
+    }
+    if (ch === '"' || ch === "'") {
+      // to the closing quote, over lines when the codec reads it so
+      let k = li;
+      let p = c + 1;
+      for (;;) {
+        const t = lines[k]!;
+        let close = -1;
+        for (let q = p; q < t.length; q += 1) {
+          if (ch === '"' && t[q] === '\\') {
+            q += 1;
+            continue;
+          }
+          if (t[q] === ch) {
+            if (ch === "'" && t[q + 1] === "'") {
+              q += 1;
+              continue;
+            }
+            close = q;
+            break;
+          }
+        }
+        scan(k, p, close === -1 ? t.length : close, { kind: 'quoted', m, b: 0, seq, wraps: false, pending: false });
+        if (close !== -1) {
+          scan(k, close + 1, t.length, { kind: 'comment', m, b: 0, seq, wraps: false, pending: false });
+          return k + 1;
+        }
+        if (!wrap || k + 1 >= lines.length) return k + 1;
+        k += 1;
+        p = 0;
+      }
+    }
+    if (ch === '[') {
+      const close = l.indexOf(']', c);
+      scan(li, c, close === -1 ? l.length : close, { kind: 'quoted', m, b: 0, seq, wraps: false, pending: false });
+      if (close !== -1) scan(li, close + 1, l.length, { kind: 'comment', m, b: 0, seq, wraps: false, pending: false });
+      return li + 1;
+    }
+    if (ch === '|' || ch === '>') {
+      if (!wrap) return li + 1;
+      // an explicit indentation indicator is relative to the mapping (`|2`, `|-2`, `|2-`)
+      const digit = /^[|>](?:[+-]?([1-9])|([1-9])[+-]?)/.exec(l.slice(c));
+      let k = li + 1;
+      let b = digit === null ? -1 : m + Number(digit[1] ?? digit[2]);
+      while (k < lines.length && (lines[k]!.startsWith(' ') || lines[k] === '')) {
+        const t = lines[k]!;
+        if (b === -1 && !/^ *$/.test(t)) b = t.length - t.replace(/^ +/, '').length;
+        k += 1;
+      }
+      for (let q = li + 1; q < k; q += 1) scan(q, 0, lines[q]!.length, { kind: 'block', m, b: b === -1 ? 1 : b, seq, wraps: false, pending: false });
+      return k;
+    }
+    // plain, and its wrapped lines
+    let k = li;
+    let p = c;
+    for (;;) {
+      const t = lines[k]!;
+      const hash = t.indexOf(' #', p);
+      const wraps = hash === -1 && wrap && k + 1 < lines.length && lines[k + 1]!.startsWith(' ') && !/^[ \t]*$/.test(lines[k + 1]!);
+      scan(k, p, hash === -1 ? t.length : hash, { kind: 'plain', m, b: 0, seq, wraps, pending: false });
+      if (hash !== -1) {
+        scan(k, hash, t.length, { kind: 'comment', m, b: 0, seq, wraps: false, pending: false });
+        return k + 1;
+      }
+      if (!wraps) return k + 1;
+      k += 1;
+      p = 0;
+    }
+  };
+  let pending = false; // a key whose value has not started: what follows a break may be its value
+  let i = 0;
+  while (i < lines.length) {
+    const l = lines[i]!;
+    if (BLANK_LINE.test(l)) {
+      scan(i, 0, l.length, { kind: 'comment', m: 0, b: 0, seq: false, pending, wraps: false });
+      i += 1;
+      continue;
+    }
+    const key = TOP_KEY.exec(l);
+    if (key === null) {
+      i += 1;
+      continue;
+    }
+    pending = false;
+    const rest = l.slice(key[0].length);
+    if (!EMPTY_VALUE.test(rest)) {
+      i = rest.startsWith(' ') ? value(i, key[0].length, 0, false, true) : i + 1;
+      continue;
+    }
+    // an empty value: a block sequence (after blank lines), a nested mapping, or null
+    scan(i, key[0].length, l.length, { kind: 'comment', m: 0, b: 0, seq: false, pending: true, wraps: false });
+    let g = i + 1;
+    while (g < lines.length && BLANK_LINE.test(lines[g]!)) g += 1;
+    if (g < lines.length && /^-(?: |$)/.test(lines[g]!)) {
+      for (let q = i + 1; q < g; q += 1) scan(q, 0, lines[q]!.length, { kind: 'comment', m: 0, b: 0, seq: false, pending: true, wraps: false });
+      let k = g;
+      while (k < lines.length) {
+        const t = lines[k]!;
+        if (/^-(?: |$)/.test(t)) k = value(k, 1, 0, true, true);
+        else if (BLANK_LINE.test(t)) {
+          scan(k, 0, t.length, { kind: 'comment', m: 0, b: 0, seq: true, wraps: false, pending: false });
+          k += 1;
+        } else break;
+      }
+      i = k;
+      continue;
+    }
+    let k = i + 1;
+    let indent = -1;
+    while (k < lines.length) {
+      const n = NESTED_KEY.exec(lines[k]!);
+      if (n === null || (indent !== -1 && n[1]!.length !== indent)) break;
+      indent = n[1]!.length;
+      value(k, n[0].length, indent, false, false);
+      k += 1;
+    }
+    if (k === i + 1) pending = true;
+    i = k;
+  }
+  return found;
+}
+
+/**
+ * Whether PyYAML refuses the line a break at `p` starts. `quoted`: only a document marker at
+ * column 0 (`---` or `...` and a blank) is refused. Otherwise PyYAML reads the text after the
+ * break (blank lines stepped over) as a new line at column `n`, and refuses it unless it is:
+ * a plain scalar's continuation (deeper than its mapping), a block scalar's content (at its
+ * indent), a comment (not cutting a plain scalar the codec wraps on), the next sequence item, a
+ * complex key, a final document end, or a key holding its `:` at its mapping's column (or at
+ * column 0). After a key whose value has not started, a line deeper than column 0, a `- ` or a
+ * block scalar is that value: read on, as the reference reads it (a value divergence J94-2
+ * reported).
+ */
+function judge(front: string, p: number, at: BreakAt): boolean {
+  let s = p + 1;
+  let n = 0;
+  for (;;) {
+    if (at.kind === 'quoted') {
+      const mark = front.slice(s, s + 3);
+      if ((mark === '---' || mark === '...') && (s + 3 >= front.length || ' \t\n'.includes(front[s + 3]!) || isBreak(front[s + 3]))) return true;
+    }
+    n = 0;
+    while (front[s + n] === ' ' || (at.kind === 'quoted' && front[s + n] === '\t')) n += 1;
+    if (isBreak(front[s + n])) {
+      s = s + n + 1;
+      continue;
+    }
+    break;
+  }
+  if (at.kind === 'quoted') return false;
+  // `:` and a break is a value indicator to PyYAML: `mapping values are not allowed here`
+  if (at.kind === 'plain' && !at.seq && front[p - 1] === ':') return true;
+  const t = front[s + n];
+  if (t === undefined || t === '\n') return false;
+  if (t === '#') return at.kind === 'plain' && at.wraps;
+  if (at.kind === 'plain' && n > at.m) return false;
+  if (at.kind === 'block' && n >= at.b) return false;
+  if (t === '\t' && at.kind === 'plain') return false;
+  let e = s + n;
+  while (e < front.length && front[e] !== '\n' && !isBreak(front[e])) e += 1;
+  const r = front.slice(s + n, e);
+  // the value of a key that has none yet: a deeper node, a sequence at its column, or a block
+  // scalar at column 0 under a top-level key; refused when it starts with what PyYAML refuses
+  // as a node (an anchor, an alias, a tag, a flow mapping: the tokens `parse_skill` refuses;
+  // `@` and a backquote: no token at all) or a block scalar header PyYAML cannot read
+  if (at.pending && t !== '\t') {
+    const item = /^-(?= |$)/.test(r);
+    if (n > at.m || (n === at.m && item) || (n === 0 && at.m === 0 && /^[|>]/.test(r))) {
+      const node = item ? r.slice(1).replace(/^ +/, '') : r;
+      if (/^[&*!{@`]/.test(node)) return true;
+      return /^[|>]/.test(node) && !/^[|>](?:[+-]?[1-9]?|[1-9][+-])(?:[ \t]+(?:#.*)?)?$/.test(node);
+    }
+  }
+  // a line deeper than its mapping that is no continuation: PyYAML finds a node where a key belongs
+  if (n > at.m) return true;
+  const kv = /^(.*?) *:(?=[ \t]|$)/.exec(r);
+  // a key at column 0 that is empty or no `str` (`1:`, `yes:`) is a top-level key the reference refuses
+  if (kv !== null) return n === 0 ? kv[1] === '' || nonText(kv[1]!) : n !== at.m;
+  // a complex key (`? x`): refused when the key is empty or no `str`, as a `key:` is
+  const complex = /^\?(?:[ \t]+(.*))?$/.exec(r);
+  if (complex !== null) {
+    const k = (complex[1] ?? '').replace(/[ \t]+$/, '');
+    return n === 0 && (k === '' || nonText(k));
+  }
+  if (at.seq && n === 0 && /^-(?= |$)/.test(r)) return false;
+  if (n === 0 && /^\.\.\.(?:[ \t]+(?:#[^\n]*)?)?$/.test(r)) {
+    // a document end: read on when nothing but blank and comment lines follows it
+    return !front.slice(e).split(/[\n\r\u0085\u2028\u2029]/).every((l) => /^[ \t]*(?:#.*)?$/.test(l));
+  }
+  return true;
+}
+
+/**
+ * The codec's read of a frontmatter, and the text it read. A comment ends at a YAML 1.1 break:
+ * what follows it is read as the line PyYAML reads (`cutComments`) when the codec reads that;
+ * else the text as it stands is read and its breaks are judged (`judge`).
+ */
+function readFront(text: string): { meta: Record<string, unknown>; seen: string } {
+  const cut = cutComments(text);
+  if (cut !== text) {
+    try {
+      return { meta: parseFrontmatterCodec(cut) as Record<string, unknown>, seen: cut };
+    } catch (e) {
+      if (!(e instanceof FactParseError)) throw e;
+    }
+  }
+  try {
+    return { meta: parseFrontmatterCodec(text) as Record<string, unknown>, seen: text };
+  } catch (e) {
+    if (e instanceof FactParseError) throw new SkillFileError(UNREADABLE);
+    throw e;
+  }
+}
+
+/** Whether any string value (at any depth, in a list too) holds `needle`. */
+function holdsText(v: unknown, needle: string): boolean {
+  if (typeof v === 'string') return v.includes(needle);
+  if (Array.isArray(v)) return v.some((x) => holdsText(x, needle));
+  if (isMapping(v)) return Object.keys(v).some((k) => holdsText(v[k], needle));
+  return false;
 }
 
 /** `text.split("---\n", 2)` when it yields three parts, else null. */
@@ -119,21 +523,35 @@ export function bodyLines(body: string): number {
 }
 
 export function hasSteps(body: string): boolean {
-  const lines = body.split('\n');
-  for (let i = 0; i < lines.length; i += 1) {
-    if (lines[i]!.replace(/[ \t]+$/, '') !== '## Steps') continue;
-    for (const nxt of lines.slice(i + 1)) {
-      if (HEADING_BREAK.test(nxt)) return false;
-      if (nxt.replace(/^[ \t]+|[ \t]+$/g, '') !== '') return true;
+  // One pass (J94-4P): the first `## Steps` line opens the section; past it, a heading break
+  // answers false (only a line starting `#` can be one) and a line holding anything but blanks
+  // (anything left once its leading `[ \t]` run is gone) true.
+  let inSteps = false;
+  for (const line of body.split('\n')) {
+    if (!inSteps) {
+      inSteps = line.replace(/[ \t]+$/, '') === '## Steps';
+      continue;
     }
-    return false;
+    if (line.startsWith('#') && HEADING_BREAK.test(line)) return false;
+    if (line.replace(/^[ \t]+/, '') !== '') return true;
   }
   return false;
 }
 
 export function validate(doc: SkillDoc, dirname: string | null = null): string[] {
+  // The record's fields read once each, in the order the rules read them (J94-4P: `doc` is a
+  // plain record; in `validateFields` the three strings are proven `str`s in the generated Python).
+  return validateFields(doc.name, doc.description, doc.body, doc.metadata, dirname);
+}
+
+function validateFields(
+  name: string,
+  description: string,
+  body: string,
+  metadata: Record<string, unknown>,
+  dirname: string | null,
+): string[] {
   const out: string[] = [];
-  const name = doc.name;
   if (cpLen(name) > NAME_MAX || !NAME_RE.test(name)) {
     out.push(`name ${pyRepr(name)} must be 1-${NAME_MAX} characters of a-z, 0-9 and single inner hyphens`);
   } else if (GENERIC_NAMES.includes(name)) {
@@ -142,14 +560,14 @@ export function validate(doc: SkillDoc, dirname: string | null = null): string[]
   if (dirname !== null && dirname !== name) {
     out.push(`name ${pyRepr(name)} does not match its directory ${pyRepr(dirname)}`);
   }
-  const d = cpLen(doc.description);
+  const d = cpLen(description);
   if (d > DESC_MAX) out.push(`description is ${d} characters; at most ${DESC_MAX}`);
-  const n = bodyLines(doc.body);
+  const n = bodyLines(body);
   if (n > BODY_MAX_LINES) out.push(`body is ${n} lines; at most ${BODY_MAX_LINES}`);
-  for (const key of Object.keys(doc.metadata).sort(cmpCodepoint)) {
-    if (typeof doc.metadata[key] !== 'string') out.push(`metadata ${key} must be a string`);
+  for (const key of Object.keys(metadata).sort(cmpCodepoint)) {
+    if (typeof metadata[key] !== 'string') out.push(`metadata ${key} must be a string`);
   }
-  if (!hasSteps(doc.body)) out.push('## Steps is missing or empty');
+  if (!hasSteps(body)) out.push('## Steps is missing or empty');
   return out;
 }
 
@@ -159,10 +577,12 @@ export function canonicalHash(text: string): string {
   text = wellFormed(lf(text));
   const parts = splitFront(text);
   if (parts !== null && (parts[0] === '' || parts[0] === '﻿')) {
-    const lines = parts[1].split('\n').map((l) => {
+    // A for-of, not `.map` (J94-4P): each `l` is then a proven string where it is read.
+    const lines: string[] = [];
+    for (const l of parts[1].split('\n')) {
       const m = HASH_LINE.exec(l);
-      return m === null ? l : `${m[0]} ""`;
-    });
+      lines.push(m === null ? l : `${m[0]} ""`);
+    }
     text = `${parts[0]}---\n${lines.join('\n')}---\n${parts[2]}`;
   }
   return createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
@@ -185,7 +605,8 @@ export function stamp(text: string, metadataUpdates: Record<string, string>): st
     if (!key.startsWith(KEY_PREFIX)) throw new SkillFileError(`metadata key ${pyRepr(key)} is not a ${KEY_PREFIX} key`);
     if (typeof metadataUpdates[key] !== 'string') throw new SkillFileError(`metadata ${key} must be a string`);
   }
-  const metadata: Record<string, MetaValue> = { ...doc.metadata, ...metadataUpdates, [HASH_KEY]: '' };
+  const metadata: Record<string, MetaValue> = { ...doc.metadata, ...metadataUpdates };
+  metadata[HASH_KEY] = '';
   const draft: SkillDoc = { name: doc.name, description: doc.description, metadata, body: doc.body };
   metadata[HASH_KEY] = canonicalHash(render(draft));
   return render(draft);
@@ -203,19 +624,27 @@ const ESCAPES: Record<string, string> = {
   '\f': '\\f',
 };
 const ESCAPED = new Set([0x2028, 0x2029, 0xfeff, 0xfffe, 0xffff]);
+// Every unit `yamlQuote`'s loop does not copy as it is (`ESCAPES`' keys are `"`, `\\` and controls).
+const QUOTE_CHANGES = /["\\\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff\ud800-\udfff]/;
 
 /** A one-line YAML double-quoted scalar both readers take back as `s` (see the reference). */
 export function yamlQuote(s: string): string {
-  let out = '"';
+  // J94-4P: a string holding no unit the loop below would write otherwise (an `ESCAPES` key, a
+  // control, C1, an `ESCAPED` code point or any surrogate unit, an astral pair's included) is its
+  // characters as they are, between the quotes.
+  if (!QUOTE_CHANGES.test(s)) return `"${s}"`;
+  // Gathered as parts and joined once, as the reference gathers it (J94-4P).
+  const parts: string[] = ['"'];
   for (const ch of s) {
     const o = ch.codePointAt(0)!;
     const esc = ESCAPES[ch];
-    if (esc !== undefined) out += esc;
-    else if (o < 0x20 || (o >= 0x7f && o <= 0x9f) || ESCAPED.has(o) || (o >= 0xd800 && o <= 0xdfff)) {
-      out += `\\u${o.toString(16).padStart(4, '0')}`;
-    } else out += ch;
+    if (esc !== undefined) parts.push(esc);
+    else if (o < 0x20 || (o >= 0x7f && o <= 0x9f) || (o >= 0x2028 && ESCAPED.has(o)) || (o >= 0xd800 && o <= 0xdfff)) {
+      parts.push(`\\u${o.toString(16).padStart(4, '0')}`);
+    } else parts.push(ch);
   }
-  return `${out}"`;
+  parts.push('"');
+  return parts.join('');
 }
 
 function nameScalar(name: string): string {
@@ -225,11 +654,12 @@ function nameScalar(name: string): string {
 
 export function render(doc: SkillDoc): string {
   const lines = ['---', `name: ${nameScalar(doc.name)}`, `description: ${yamlQuote(doc.description)}`];
-  const keys = Object.keys(doc.metadata).sort(cmpCodepoint);
+  const metadata = doc.metadata;
+  const keys = Object.keys(metadata).sort(cmpCodepoint);
   if (keys.length > 0) {
     lines.push('metadata:');
     for (const key of keys) {
-      const value = doc.metadata[key];
+      const value = metadata[key];
       if (!KEY_RE.test(key)) throw new SkillFileError(`metadata key ${pyRepr(key)} cannot be written`);
       if (typeof value !== 'string') throw new SkillFileError(`metadata ${key} must be a string`);
       lines.push(`  ${key}: ${yamlQuote(value)}`);
@@ -241,36 +671,49 @@ export function render(doc: SkillDoc): string {
 
 // ------------------------------------------------------------------------ the writes
 
-/** The seams tests and the conformance suite replace to inject a failure at a step. */
+function fsyncSeam(fd: number): void {
+  fs.fsyncSync(fd);
+}
+
+function writeSeam(file: string, data: Uint8Array): void {
+  // 'wx': a temp name is predictable, so an entry already at it (a planted symlink, a
+  // file another writer owns) is refused, never truncated or followed (#250).
+  let fd: number;
+  try {
+    fd = fs.openSync(file, 'wx', 0o644);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw taken(file);
+    throw e;
+  }
+  try {
+    let off = 0;
+    while (off < data.length) off += fs.writeSync(fd, data, off, data.length - off);
+    seams.fsync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function renameSeam(src: string, dst: string): void {
+  fs.renameSync(src, dst);
+}
+
+function tempSeam(target: string, kind: string): string {
+  counter += 1;
+  return `${target}.${kind}-${process.pid}-${counter}`;
+}
+
+/**
+ * The seams tests and the conformance suite replace to inject a failure at a step. Each is a
+ * named function so ts2py compiles the object (#316 G6, J94-4: a call `seams.f(...)` of a
+ * module object of functions is `seams["f"](...)`, which the Python shim's `_write`,
+ * `_rename`, `_fsync` and `_temp` replace as these are replaced here).
+ */
 export const seams = {
-  fsync(fd: number): void {
-    fs.fsyncSync(fd);
-  },
-  write(file: string, data: Uint8Array): void {
-    // 'wx': a temp name is predictable, so an entry already at it (a planted symlink, a
-    // file another writer owns) is refused, never truncated or followed (#250).
-    let fd: number;
-    try {
-      fd = fs.openSync(file, 'wx', 0o644);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw taken(file);
-      throw e;
-    }
-    try {
-      let off = 0;
-      while (off < data.length) off += fs.writeSync(fd, data, off, data.length - off);
-      seams.fsync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-  },
-  rename(src: string, dst: string): void {
-    fs.renameSync(src, dst);
-  },
-  temp(target: string, kind: string): string {
-    counter += 1;
-    return `${target}.${kind}-${process.pid}-${counter}`;
-  },
+  fsync: fsyncSeam,
+  write: writeSeam,
+  rename: renameSeam,
+  temp: tempSeam,
 };
 
 const temp = (target: string, kind: string): string => seams.temp(target, kind);
@@ -353,7 +796,8 @@ function build(target: string, files: Record<string, Uint8Array>): string {
   const tmp = claim(target, 'tmp', mkdirTemp);
   try {
     for (const rel of rels) {
-      const file = path.join(tmp, ...rel.split('/'));
+      let file = tmp;
+      for (const part of rel.split('/')) file = path.join(file, part);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       seams.write(file, files[rel]!);
     }
@@ -429,12 +873,9 @@ export function backupStamp(now: string): string {
   } catch {
     throw new SkillFileError(`not a timestamp: ${pyRepr(String(now))}`);
   }
-  const t = new Date(ms);
-  const p = (n: number, w = 2): string => String(n).padStart(w, '0');
-  return (
-    `${p(t.getUTCFullYear(), 4)}${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}` +
-    `T${p(t.getUTCHours())}${p(t.getUTCMinutes())}${p(t.getUTCSeconds())}.${p(t.getUTCMilliseconds(), 3)}Z`
-  );
+  // `parseNow` answers years 1-9999 only, which `toISOString` spells `YYYY-MM-DDTHH:mm:ss.sssZ`:
+  // the stamp is that less its `-` and `:` (J94-4P; each field zero-padded as before).
+  return new Date(ms).toISOString().replace(/[-:]/g, '');
 }
 
 function newBackup(root: string, name: string, now: string, fill: (tmp: string) => void): string {
@@ -459,7 +900,7 @@ function newBackup(root: string, name: string, now: string, fill: (tmp: string) 
 }
 
 export function backupAbsent(root: string, name: string, now: string): string {
-  return newBackup(root, name, now, (tmp) => seams.write(path.join(tmp, ABSENT_MARKER), new Uint8Array(0)));
+  return newBackup(root, name, now, (tmp) => seams.write(path.join(tmp, ABSENT_MARKER), Buffer.alloc(0)));
 }
 
 export function backupDir(root: string, target: string, now: string): string {
@@ -569,6 +1010,12 @@ export function undo(root: string, name: string, target: string): string {
   return `restored ${name} from its backup of ${entry}`;
 }
 
+/** J94-8: `undo` under the name `skillinstall.ts` calls it by, since that module exports an `undo`
+ * of its own (ts2py compiles no renamed import). */
+export function undoDir(root: string, name: string, target: string): string {
+  return undo(root, name, target);
+}
+
 export function historyAdd(skillDir: string, version: number): void {
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
     throw new SkillFileError(`version must be a whole number from 1, not ${version}`);
@@ -624,24 +1071,24 @@ export function readState(home: string): SkillsState {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { version: STATE_VERSION, skills: {} };
     throw e;
   }
-  let py: PyValue;
+  let got: PyJsDocument;
   try {
-    py = parseJson(STRICT.decode(raw));
+    got = parseJsonJs(STRICT.decode(raw));
   } catch {
     throw new SkillFileError(`${STATE_NAME} is not readable JSON`);
   }
-  const version = py.t === 'dict' ? py.v.get('version') : undefined;
-  const skills = py.t === 'dict' ? py.v.get('skills') : undefined;
-  if (version?.t !== 'int' || version.v !== BigInt(STATE_VERSION) || skills?.t !== 'dict') {
+  // A Python `int` 1 (not `1.0`, not `true`): the tag says `int`, and `toJs` of an int is 1
+  // only for the int 1 (J94-4P: the tags of the top level, not the whole tagged tree).
+  const doc = got.value as SkillsState;
+  if (got.t !== 'dict' || got.tags.get('version') !== 'int' || doc.version !== STATE_VERSION || got.tags.get('skills') !== 'dict') {
     throw new SkillFileError(`${STATE_NAME} is not a version ${STATE_VERSION} skills state`);
   }
-  const doc = toJs(py);
-  return doc as SkillsState;
+  return doc;
 }
 
 export function stateBytes(state: Record<string, unknown>): Buffer {
   const doc = { ...state, version: STATE_VERSION };
-  return Buffer.from(`${dumpJson(fromJs(doc), { indent: 2, sortKeys: true, ensureAscii: false })}\n`, 'utf8');
+  return Buffer.from(`${dumpJsonJs(doc, { indent: 2, sortKeys: true, ensureAscii: false })}\n`, 'utf8');
 }
 
 export function writeState(home: string, state: Record<string, unknown>): void {

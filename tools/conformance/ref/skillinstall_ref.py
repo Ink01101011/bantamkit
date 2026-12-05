@@ -103,6 +103,11 @@ def run(bed: Path, op: dict):
             ]
         if kind == "evidence":
             return {"text": si.evidence_markdown(op["cluster"], op["name"], op["level"])}
+        if kind == "liveauto":  # J94-RF: a state that is not a mapping (migration row 63)
+            try:
+                return si.live_auto(op["state"])
+            except (AttributeError, TypeError) as exc:  # a raise is an answer here, not the end
+                return {"raised": type(exc).__name__}
         if kind == "mkdir":
             (home / op["rel"]).mkdir(parents=True, exist_ok=True)
             return {}

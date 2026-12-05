@@ -138,6 +138,16 @@ export function pySearchWord(alternatives: string, text: string): string | null 
   return m === null ? null : m[1]!;
 }
 
+/**
+ * `s[:n]` for a count `n` >= 0: the first `n` code points, a lone surrogate counted as one (a
+ * spread splits a string by code point and keeps a lone surrogate whole), or `s` itself when it
+ * has no more (J94-7P; the Python adapter is `s[:n]`).
+ */
+export function pyCut(s: string, n: number): string {
+  const cps = [...s];
+  return cps.length <= n ? s : cps.slice(0, n).join('');
+}
+
 const PY_LSTRIP = new RegExp(`^${PY_WS_CLASS}+`);
 
 /** `str.lstrip()` with no argument. */
@@ -337,4 +347,65 @@ export const WORDCHAR = /^[\p{L}\p{N}\p{M}]$/u;
 /** `WORDCHAR.test(ch)`: CPython's `unicodedata.category(ch)[0] in 'LNM'` for one code point. */
 export function pyWordchar(ch: string): boolean {
   return WORDCHAR.test(ch);
+}
+
+const MARK = /^[\p{Mn}\p{Mc}]$/u;
+
+/**
+ * A combining mark (one code point): CPython's `unicodedata.category(ch) in ('Mn', 'Mc')`, the
+ * test the miner's `tokenizeLabel` (#289) makes on each character of a no-space run (moved here
+ * from `skilllabel.ts` by #316 G6, J94-3, so ts2py's adapter seam maps it); the same drift as
+ * `pyNfkcLower`.
+ */
+export function pyMark(ch: string): boolean {
+  return MARK.test(ch);
+}
+
+const STARTS_WITH_PY_SPACE = new RegExp(`^${PY_WS_CLASS}`);
+
+/**
+ * `s[:1].isspace()`: whether `s` starts with a character CPython's `str.isspace()` calls
+ * whitespace (`PY_WS`). Moved here from `skillaudit.ts`'s `startsWithSpace` (#316 G6, J94-5) so
+ * ts2py's adapter seam maps it; job44 unit F4 gated the regex against the set for every code point.
+ */
+export function pyStartsWithSpace(s: string): boolean {
+  return STARTS_WITH_PY_SPACE.test(s);
+}
+
+const LETTER = /\p{L}/u;
+
+/**
+ * `ch.isalpha()` for ONE code point: CPython's `L*` categories (`Lu Ll Lt Lm Lo`), and nothing
+ * wider. Moved here from `skillaudit.ts`'s `LETTER` (#316 G6, J94-5); the same drift as
+ * `pyNfkcLower` (Node's ICU is newer).
+ */
+export function pyIsAlpha(ch: string): boolean {
+  return LETTER.test(ch);
+}
+
+const STARTS_WITH_LETTER = /^\p{L}/u;
+const ENDS_WITH_LETTER = /\p{L}$/u;
+
+/**
+ * `s[:1].isalpha()` / `s[-1:].isalpha()`: whether `s` starts (ends) with a code point
+ * `pyIsAlpha` calls a letter; false for `''`. With the `u` flag a surrogate pair is one code
+ * point and a lone surrogate is none of `\p{L}`, as in CPython. Added for skillaudit's apostrophe
+ * test (#316 G6, J94-5P); the same drift as `pyIsAlpha`.
+ */
+export function pyStartsWithAlpha(s: string): boolean {
+  return STARTS_WITH_LETTER.test(s);
+}
+
+export function pyEndsWithAlpha(s: string): boolean {
+  return ENDS_WITH_LETTER.test(s);
+}
+
+const ALNUM = /[\p{L}\p{N}]/u;
+
+/**
+ * `any(c.isalnum() for c in s)`: whether `s` holds a letter or a numeric character. Moved here
+ * from `skillaudit.ts`'s `ALNUM` (#316 G6, J94-5); the same drift as `pyNfkcLower`.
+ */
+export function pyHasAlnum(s: string): boolean {
+  return ALNUM.test(s);
 }

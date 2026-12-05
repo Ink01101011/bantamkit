@@ -635,6 +635,38 @@ export function parseJsonHostDepth(s: string): PyValue {
   return parseJson(s);
 }
 
+/** What `parseJsonJs` answers: the document as `toJs` lowers it, and the top level's tags. */
+export interface PyJsDocument {
+  /** `parseJson(s).t`. */
+  t: PyValue['t'];
+  /** For a dict document, each value's `t` by key in the dict's order; else empty. */
+  tags: Map<string, PyValue['t']>;
+  /** `toJs(parseJson(s))`. */
+  value: unknown;
+}
+
+/**
+ * `toJs(parseJson(s))`, with the tag of the document and of each value of a dict document: what
+ * a reader needs that checks its top level's Python types (an `int`, not a `float` or a `bool`)
+ * and then wants the data (#316 G6, J94-4P). Its refusals are `parseJson`'s. The generated Python
+ * answers it with one adapter call that does not build the tagged tree below the top level.
+ */
+export function parseJsonJs(s: string): PyJsDocument {
+  const py = parseJson(s);
+  const tags = new Map<string, PyValue['t']>();
+  if (py.t === 'dict') for (const [k, v] of py.v) tags.set(k, v.t);
+  return { t: py.t, tags, value: toJs(py) };
+}
+
+/**
+ * `dumpJson(fromJs(value), options)` (#316 G6, J94-4P): one adapter call in the generated
+ * Python, which lifts the value straight to what `json.dumps` is handed and never builds the
+ * tagged tree (a value that lift does not take goes the `fromJs` way, its answer or refusal).
+ */
+export function dumpJsonJs(value: unknown, options: DumpOptions = {}): string {
+  return dumpJson(fromJs(value), options);
+}
+
 /** `raw_decode` without the codepoint conversion, for callers that slice with the offset. */
 function scanValueTop(s: string, idx: number): [PyValue, number] {
   return scanValue(s, idx);

@@ -90,6 +90,7 @@ __all__ = [
     "BigIntStats",
     "CountsView",
     "Date",
+    "Dirent",
     "Hash",
     "PyOSError",
     "PyUnicodeDecodeError",
@@ -184,6 +185,7 @@ __all__ = [
     "rm_sync",
     "rmdir_sync",
     "retentionFs",
+    "skillreportDeps",
     "spawn_retention_child",
     "touch_reducer",
     "native_memory_dir",
@@ -211,19 +213,22 @@ __all__ = [
     "py_slot_groups",
     "py_sub_spaces",
     "py_unresolved_terms",
-    "SkillStore",
     "file_links",
-    "fire_on",
-    "is_skill_store",
+    "frame",
     "load_skill",
     "path_resolve",
     "py_home",
     "py_lower",
-    "skill_roots",
-    "triggers_enabled",
     "via_enabled",
     "via_label",
     "via_pick",
+    "py_has_alnum",
+    "py_is_alpha",
+    "py_starts_with_space",
+    "py_starts_with_alpha",
+    "py_ends_with_alpha",
+    "realpath_sync",
+    "realpath_sync_native",
 ]
 
 
@@ -556,11 +561,14 @@ def _os_char(c):
     return c
 
 
-def _node_path(path, what):
+def _node_path(path, what, arg="path"):
     if not isinstance(path, str):
         raise TypeError(f"ts2py: {what} of anything but a string path is outside the subset")
     if "\0" in path:
-        error = _JsTypeError("The argument 'path' must be a string without null bytes")
+        error = _JsTypeError(
+            f"The argument '{arg}' must be a string, Uint8Array, or URL without null bytes."
+            " Received " + _js_received(path)
+        )
         error.code = "ERR_INVALID_ARG_VALUE"
         raise error
     return _os_text(path)
@@ -661,7 +669,17 @@ def fstat_sync(fd, *rest):
 
 def readdir_sync(path, *rest):
     if rest:
-        raise TypeError("ts2py: fs.readdirSync options are outside the subset")
+        options = rest[0]
+        if not (
+            len(rest) == 1
+            and isinstance(options, dict)
+            and len(options) == 1
+            and options.get("withFileTypes") is True
+        ):
+            raise TypeError(
+                "ts2py: fs.readdirSync options other than withFileTypes are outside the subset"
+            )
+        return _readdir_dirents(_node_path(path, "fs.readdirSync"))
     path = _node_path(path, "fs.readdirSync")
     names = _os.listdir(path)
     if "".join(names).isascii():
@@ -675,6 +693,9 @@ def readdir_sync(path, *rest):
 
 
 def mkdir_sync(path, options=_JS_UNDEFINED, *_):
+    if options is _JS_UNDEFINED:
+        _os.mkdir(_node_path(path, "fs.mkdirSync"), 0o777)
+        return _JS_UNDEFINED
     recursive = isinstance(options, dict) and set(options) == {"recursive"}
     if not (recursive and options["recursive"] is True):
         raise TypeError("ts2py: fs.mkdirSync without {recursive: true} is outside the subset")
@@ -683,13 +704,89 @@ def mkdir_sync(path, options=_JS_UNDEFINED, *_):
 
 
 def rename_sync(old, new, *_):
-    _os.replace(_node_path(old, "fs.renameSync"), _node_path(new, "fs.renameSync"))
+    _os.replace(
+        _node_path(old, "fs.renameSync", "oldPath"), _node_path(new, "fs.renameSync", "newPath")
+    )
     return _JS_UNDEFINED
 
 
+_IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000
+
+
+def _nt_link(st):
+    if _stat.S_ISLNK(st.st_mode):
+        return True
+    attributes = getattr(st, "st_file_attributes", 0)
+    tag = getattr(st, "st_reparse_tag", 0)
+    return bool(attributes & _stat.FILE_ATTRIBUTE_REPARSE_POINT) and bool(
+        tag & _IO_REPARSE_TAG_NAME_SURROGATE
+    )
+
+
+def _remove_all(path):
+    if _os.name == "nt":
+        try:
+            st = _os.lstat(path)
+            if _nt_link(st):
+                if getattr(st, "st_file_attributes", 0) & _stat.FILE_ATTRIBUTE_DIRECTORY:
+                    _os.rmdir(path)
+                else:
+                    _os.unlink(path)
+            elif _stat.S_ISDIR(st.st_mode):
+                with _os.scandir(path) as entries:
+                    for entry in entries:
+                        error = _remove_all(_os.path.join(path, entry.name))
+                        if error is not None:
+                            return error
+                _os.rmdir(path)
+            else:
+                _os.unlink(path)
+        except OSError as error:
+            return error
+        return None
+    flags = _os.O_RDONLY | _os.O_DIRECTORY | _os.O_NOFOLLOW | getattr(_os, "O_CLOEXEC", 0)
+    try:
+        fd = _os.open(path, flags)
+    except OSError as error:
+        if error.errno not in (_errno.ENOTDIR, _errno.ELOOP):
+            return error
+        try:
+            _os.unlink(path)
+        except OSError as failed:
+            return failed
+        return None
+    try:
+        names = _os.listdir(fd)
+    except OSError:
+        names = []
+    finally:
+        _os.close(fd)
+    for name in names:
+        _remove_all(_os.path.join(path, name))
+    try:
+        _os.rmdir(path)
+    except OSError as error:
+        return error
+    return None
+
+
 def rm_sync(path, options=_JS_UNDEFINED, *_):
+    if (
+        isinstance(options, dict)
+        and len(options) == 2
+        and options.get("recursive") is True
+        and options.get("force") is True
+    ):
+        path = _node_path(path, "fs.rmSync")
+        error = _remove_all(path)
+        if error is not None and error.errno != _errno.ENOENT:
+            raise error
+        return _JS_UNDEFINED
     if not (isinstance(options, dict) and set(options) == {"force"} and options["force"] is True):
-        raise TypeError("ts2py: fs.rmSync without exactly {force: true} is outside the subset")
+        raise TypeError(
+            "ts2py: fs.rmSync without exactly {force: true} or {recursive: true, force: true}"
+            " is outside the subset"
+        )
     path = _node_path(path, "fs.rmSync")
     try:
         st = _os.lstat(path)
@@ -705,7 +802,10 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
 
 
 def link_sync(existing, new, *_):
-    _os.link(_node_path(existing, "fs.linkSync"), _node_path(new, "fs.linkSync"))
+    _os.link(
+        _node_path(existing, "fs.linkSync", "existingPath"),
+        _node_path(new, "fs.linkSync", "newPath"),
+    )
     return _JS_UNDEFINED
 
 
@@ -732,6 +832,13 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
+def fsync_sync(fd, *_):
+    if isinstance(fd, bool) or not isinstance(fd, int):
+        raise TypeError("ts2py: fs.fsyncSync of anything but a descriptor is outside the subset")
+    _os.fsync(fd)
+    return _JS_UNDEFINED
+
+
 def close_sync(fd, *_):
     if isinstance(fd, bool) or not isinstance(fd, int):
         raise TypeError("ts2py: fs.closeSync of anything but a descriptor is outside the subset")
@@ -742,6 +849,16 @@ def close_sync(fd, *_):
 def write_sync(fd, data, *rest):
     if not rest and isinstance(data, str):
         return _os.write(fd, _node_utf8(data))
+    if len(rest) == 2 and isinstance(data, (bytes, bytearray, memoryview)):
+        offset, length = rest
+        if (
+            type(offset) is int
+            and type(length) is int
+            and 0 <= offset <= len(data)
+            and 0 <= length <= len(data) - offset
+        ):
+            return _os.write(fd, memoryview(data)[offset : offset + length])
+        raise TypeError("ts2py: fs.writeSync with that offset or length is outside the subset")
     if rest or not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError("ts2py: fs.writeSync of anything but (fd, buffer) is outside the subset")
     return _os.write(fd, data)
@@ -950,10 +1067,15 @@ def random_bytes(size, *rest):
 
 
 def buffer_from(value, encoding=_JS_UNDEFINED, *_):
+    if encoding is _JS_UNDEFINED and isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
     if not isinstance(value, str) or encoding not in (_JS_UNDEFINED, "utf8", "utf-8"):
         raise TypeError("ts2py: Buffer.from of anything but a string as utf8 is outside the subset")
-    if not value.isascii() and any(0xD800 <= ord(c) <= 0xDFFF for c in value):
-        value = "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in value)
+    try:
+        return value.encode("utf-8")
+    except UnicodeEncodeError:
+        pass
+    value = "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in value)
     return value.encode("utf-8")
 
 
@@ -1076,6 +1198,10 @@ def py_nfkc_lower(text, *_):
 
 def py_wordchar(ch, *_):
     return _unicodedata.category(ch)[0] in "LNM"
+
+
+def py_mark(ch, *_):
+    return _unicodedata.category(ch) in ("Mn", "Mc")
 
 
 def _os_text(text):
@@ -1224,8 +1350,8 @@ def __getattr__(name):
         from .pyyaml import PyScalar as value
     elif name == "VALID_OUTCOMES":
         from .factfile import VALID_OUTCOMES as value
-    elif name == "SKILL_LAYER":
-        from ..memory.skills import SKILL_LAYER as value
+    elif name == "FactParseError":
+        from .factfile import FactParseError as value
     elif name in ("QUERY_IGNORED", "RECALL_NEEDS_QUERY_OR_FILE"):
         from ..touch import recallfile as _recallfile
 
@@ -1406,6 +1532,25 @@ def parse_frontmatter(front, *_):
     if codec is None:
         return _factfile("parse_frontmatter")(front)
     return codec.held_frontmatter(front)
+
+
+def parse_frontmatter_codec(front, *_):
+    return _factfile("parse_frontmatter")(front)
+
+
+def is_text_key(key, *_):
+    return _factfile("is_text_key")(key)
+
+
+def well_formed(text, *_):
+    if type(text) is str:
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            pass
+        else:
+            return text
+    return _factfile("well_formed")(text)
 
 
 def py_list(value, *_):
@@ -1717,15 +1862,64 @@ def _json_too_deep(text):
 def parse_json(text, *_):
     if not isinstance(text, str):
         raise TypeError("ts2py: parseJson of anything but a string is outside the subset")
+    return _tagged(_json_loads_bounded(text))
+
+
+def _json_loads_bounded(text, **options):
     if _json_too_deep(text):
         raise _JsRangeError("Maximum call stack size exceeded")
     try:
-        value = _stdlib312().json_loads(text)
+        return _stdlib312().json_loads(text, **options)
     except RecursionError:
         raise _JsRangeError("Maximum call stack size exceeded") from None
     except ValueError as error:
         raise PyJSONDecodeError(str(error)) from None
-    return _tagged(value)
+
+
+def _json_tag(item):
+    kind = type(item)
+    if kind is str:
+        return "str"
+    if kind is dict:
+        return "dict"
+    if kind is list:
+        return "list"
+    if kind is int:
+        return "int"
+    if item is None:
+        return "null"
+    if kind is bool:
+        return "bool"
+    if kind is float:
+        return "float"
+    raise TypeError("ts2py: parseJsonJs of a " + kind.__name__ + " is outside the subset")
+
+
+_JSON_DIGITS_TO_ZERO = bytes.maketrans(b"123456789", b"000000000")
+_JSON_SIXTEEN_ZEROS = b"0" * 16
+
+
+def parse_json_js(text, *_):
+    if not isinstance(text, str):
+        raise TypeError("ts2py: parseJsonJs of anything but a string is outside the subset")
+    digits = text.encode("utf-8", "surrogatepass").translate(_JSON_DIGITS_TO_ZERO)
+    unsafe = []
+    if _JSON_SIXTEEN_ZEROS in digits:
+
+        def parse_int(token):
+            number = int(token)
+            if not -(2**53) <= number <= 2**53:
+                unsafe.append(number)
+            return number
+
+        value = _json_loads_bounded(text, parse_int=parse_int)
+    else:
+        value = _json_loads_bounded(text)
+    tags = _JsMap()
+    if type(value) is dict:
+        tags._entries = {k: _json_tag(v) for k, v in value.items()}
+    value_js = _to_js(_tagged(value)) if unsafe else value
+    return {"t": _json_tag(value), "tags": tags, "value": value_js}
 
 
 def _untagged_fast(item):
@@ -1799,23 +1993,40 @@ _DUMP_OPTIONS = frozenset({"indent", "sortKeys", "ensureAscii", "separators"})
 
 
 def dump_json(value, options=_JS_UNDEFINED, *_):
+    options = _json_dump_options(options)
+    plain = _untagged(value)
+    return _json.dumps(plain, **_json_dump_kwargs(options))
+
+
+def dump_json_js(value, options=_JS_UNDEFINED, *_):
+    try:
+        plain = _js_lifted(value)
+    except Exception:  # noqa: BLE001 - every refusal is the general path's to answer
+        return dump_json(from_js(value), options)
+    options = _json_dump_options(options)
+    return _json.dumps(plain, **_json_dump_kwargs(options))
+
+
+def _json_dump_options(options):
     if options is _JS_UNDEFINED:
         options = {}
     if not isinstance(options, dict) or not set(options) <= _DUMP_OPTIONS:
         raise TypeError("ts2py: dumpJson with those options is outside the subset")
+    return options
 
+
+def _json_dump_kwargs(options):
     def opt(name, default):
         got = options.get(name, _JS_UNDEFINED)
         return default if got is _JS_UNDEFINED or got is None else got
 
     separators = opt("separators", None)
-    return _json.dumps(
-        _untagged(value),
-        indent=opt("indent", None),
-        sort_keys=opt("sortKeys", False) is True,
-        ensure_ascii=opt("ensureAscii", True) is not False,
-        separators=None if separators is None else (separators[0], separators[1]),
-    )
+    return {
+        "indent": opt("indent", None),
+        "sort_keys": opt("sortKeys", False) is True,
+        "ensure_ascii": opt("ensureAscii", True) is not False,
+        "separators": None if separators is None else (separators[0], separators[1]),
+    }
 
 
 def encode_basestring_ascii(text, *_):
@@ -1845,11 +2056,15 @@ def _node_utf8(text):
 
 
 def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
-    if rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
+    if not rest and options is _JS_UNDEFINED and isinstance(data, (bytes, bytearray, memoryview)):
+        payload = bytes(data)
+    elif rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
         raise TypeError(
-            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8') is outside the subset"
+            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8') or (path, buffer)"
+            " is outside the subset"
         )
-    payload = _node_utf8(data)
+    else:
+        payload = _node_utf8(data)
     fd = _os.open(_node_path(path, "fs.writeFileSync"), _OPEN_FLAGS["w"] | _BINARY, 0o666)
     try:
         view = memoryview(payload)
@@ -2217,112 +2432,12 @@ def py_lower(text, *_):
     return _js_m_toLowerCase(text)
 
 
-def _store_shim():
-    from ..memory import store as shim
+def frame(prompt, *_):
+    if not isinstance(prompt, str):
+        raise TypeError("ts2py: frame of anything but a string is outside the subset")
+    from ..replynative import frame as _frame
 
-    return shim
-
-
-def _python_set(values):
-    return frozenset() if values is _JS_UNDEFINED or values is None else frozenset(values)
-
-
-def _skipped_list(skipped):
-    return None if skipped is _JS_UNDEFINED else skipped
-
-
-class SkillStore(_JsObject):
-
-    _js_name = "SkillStore"
-    _js_own = frozenset(
-        {"archivedRecall", "candidates", "count", "lookup", "offer", "pool", "resolve", "root"}
-    )
-    _js_own_methods = frozenset(
-        {"archivedRecall", "candidates", "count", "lookup", "offer", "pool", "resolve"}
-    )
-
-    def __init__(self, roots, home=None, *_):
-        from ..memory.skills import SkillStore as _Skills
-
-        if home is _JS_UNDEFINED:
-            home = None
-        self._bind(_Skills(list(roots), home))
-
-    def _bind(self, skills):
-        object.__setattr__(self, "_js_skill", skills)
-        object.__setattr__(self, "root", str(skills.root))
-
-    @classmethod
-    def _of(cls, skills):
-        adapter = cls.__new__(cls)
-        adapter._bind(skills)
-        return adapter
-
-    def _call(self, method, *args):
-        from ..client import BantamError as _Native
-
-        try:
-            return getattr(self._js_skill, method)(*args)
-        except _Native as error:
-            raise _native_bantam_error(error) from None
-
-    def candidates(self, skipped=_JS_UNDEFINED, shadow=_JS_UNDEFINED, *_):
-        got = self._call("candidates", _skipped_list(skipped), _python_set(shadow))
-        fact_in = _store_shim()._fact_in
-        return [fact_in(f) for f in got]
-
-    def offer(self, *_):
-        return self._call("offer")
-
-    def count(self, *_):
-        return self._call("count")
-
-    def pool(self, q, skipped=_JS_UNDEFINED, shadow=_JS_UNDEFINED, every_row=False, *_):
-        if every_row is _JS_UNDEFINED:
-            every_row = False
-        got = self._call(
-            "pool", list(q), _skipped_list(skipped), _python_set(shadow), bool(every_row)
-        )
-        return _store_shim()._pool_in(got)
-
-    def resolve(self, pool, row, *_):
-        return pool["facts"][row]
-
-    def lookup(self, name, stamp=False, skipped=_JS_UNDEFINED, *_):
-        if stamp is _JS_UNDEFINED:
-            stamp = False
-        got = self._call("lookup", name, stamp, _skipped_list(skipped))
-        return None if got is None else _store_shim()._fact_in(got)
-
-    def archivedRecall(self, query, k, exclude=_JS_UNDEFINED, *_):
-        got = self._call("archived_recall", query, k, [] if exclude is _JS_UNDEFINED else exclude)
-        fact_in = _store_shim()._fact_in
-        return [fact_in(f) for f in got]
-
-
-def is_skill_store(store, *_):
-    return isinstance(store, SkillStore)
-
-
-def skill_roots(project_store, home, *_):
-    from ..memory.skills import skill_roots as _roots
-
-    return [str(p) for p in _roots(project_store, home)]
-
-
-def triggers_enabled(*_):
-    from ..memory.skills import triggers_enabled as _enabled
-
-    return _enabled()
-
-
-def fire_on(query, shown, offer, *_):
-    from ..memory.skills import SkillStore as _Skills
-    from ..replynative import frame
-    from ..skillmine import tokenize_label
-
-    fact = _Skills.fire(tokenize_label(frame(query)), set(shown), offer)
-    return None if fact is None else _store_shim()._fact_in(fact)
+    return str(_frame(prompt))
 
 
 def load_skill(name, *_):
@@ -2584,6 +2699,21 @@ class _ColdFs(_JsObject):
 
 
 coldFs = _ColdFs()
+
+
+class _SkillreportDeps(_JsObject):
+
+    _js_name = "Object"
+    _js_own = frozenset({"selectAdapter"})
+    _js_own_methods = frozenset({"selectAdapter"})
+
+    def selectAdapter(self, home, *_):
+        from bantamkit import skillreport as _skillreport
+
+        return _skillreport._select_seam(home)
+
+
+skillreportDeps = _SkillreportDeps()
 
 
 def cold_error_text(error, *_):
@@ -2965,3 +3095,282 @@ def py_resolve_target(path, *_):
         return str(_stdlib312().path_resolve(path))
     except (OSError, RuntimeError):
         return path
+
+
+
+
+def realpath_sync(path, *rest):
+    if rest:
+        raise TypeError("ts2py: fs.realpathSync options are outside the subset")
+    text = _node_path(path, "fs.realpathSync")
+    if _os.name == "nt":
+        return _os.path.realpath(text, strict=True)
+    p = path_resolve(text)
+    seen_links = {}
+    known_hard = set()
+    reached_pipe_or_socket = False
+    current = base = "/"
+    pos = 1
+    while pos < len(p):
+        result = p.find("/", pos)
+        previous = current
+        if result == -1:
+            last = p[pos:]
+            current += last
+            base = previous + last
+            pos = len(p)
+        else:
+            current += p[pos : result + 1]
+            base = previous + p[pos:result]
+            pos = result + 1
+        if base in known_hard:
+            if reached_pipe_or_socket:
+                break
+            continue
+        st = _os.lstat(base)
+        if not _stat.S_ISLNK(st.st_mode):
+            known_hard.add(base)
+            continue
+        link_id = (st.st_dev, st.st_ino)
+        link_target = seen_links.get(link_id)
+        if link_target is None:
+            target = _os.stat(base)
+            mode = target.st_mode
+            reached_pipe_or_socket = _stat.S_ISFIFO(mode) or _stat.S_ISSOCK(mode)
+            link_target = _os.readlink(_os.fsencode(base)).decode("utf-8", "replace")
+        resolved_link = path_resolve(previous, link_target)
+        seen_links[link_id] = link_target
+        p = path_resolve(resolved_link, p[pos:])
+        current = base = "/"
+        pos = 1
+    return p
+
+
+def realpath_sync_native(path, *rest):
+    if rest:
+        raise TypeError("ts2py: fs.realpathSync.native options are outside the subset")
+    return _realpath_native(_node_path(path, "fs.realpathSync.native"))
+
+
+class Dirent(_JsObject):
+
+    _js_name = "Dirent"
+    _js_own = frozenset({"name", "isDirectory", "isFile", "isSymbolicLink"})
+    _js_own_methods = frozenset({"isDirectory", "isFile", "isSymbolicLink"})
+
+    def __init__(self, name, kind, *_):
+        self.__dict__.update(name=name, _js_kind=kind)
+
+    def isDirectory(self, *_):
+        return self._js_kind == "dir"
+
+    def isFile(self, *_):
+        return self._js_kind == "file"
+
+    def isSymbolicLink(self, *_):
+        return self._js_kind == "link"
+
+
+def _dirent_kind(entry):
+    if entry.is_symlink():
+        return "link"
+    if entry.is_dir(follow_symlinks=False):
+        return "dir"
+    if entry.is_file(follow_symlinks=False):
+        return "file"
+    return "other"
+
+
+def _readdir_dirents(path):
+    with _os.scandir(path) as it:
+        entries = [(entry.name, _dirent_kind(entry)) for entry in it]
+    if "".join(name for name, _ in entries).isascii():
+        return [Dirent(name, kind) for name, kind in entries]
+    if _os.name == "nt":
+        return [
+            Dirent("".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in name), kind)
+            for name, kind in entries
+        ]
+    with _os.scandir(_os.fsencode(path)) as it:
+        raw = [(entry.name, _dirent_kind(entry)) for entry in it]
+    return [Dirent(name.decode("utf-8", "replace"), kind) for name, kind in raw]
+
+
+def py_starts_with_space(s, *_):
+    if type(s) is not str:
+        raise TypeError("ts2py: pyStartsWithSpace of anything but a string is outside the subset")
+    return s[:1].isspace()
+
+
+def py_is_alpha(ch, *_):
+    if type(ch) is not str:
+        raise TypeError("ts2py: pyIsAlpha of anything but a string is outside the subset")
+    return ch.isalpha()
+
+
+def py_starts_with_alpha(s, *_):
+    if type(s) is not str:
+        raise TypeError("ts2py: pyStartsWithAlpha of anything but a string is outside the subset")
+    return s[:1].isalpha()
+
+
+def py_ends_with_alpha(s, *_):
+    if type(s) is not str:
+        raise TypeError("ts2py: pyEndsWithAlpha of anything but a string is outside the subset")
+    return s[-1:].isalpha()
+
+
+def py_has_alnum(s, *_):
+    if type(s) is not str:
+        raise TypeError("ts2py: pyHasAlnum of anything but a string is outside the subset")
+    return any(c.isalnum() for c in s)
+
+
+
+
+def tmpdir(*_):
+    env = _os.environ
+    if _os.name == "nt":
+        path = (
+            env.get("TEMP")
+            or env.get("TMP")
+            or (env.get("SystemRoot") or env.get("windir") or "") + "\\temp"
+        )
+        if len(path) > 1 and path.endswith("\\") and not path.endswith(":\\"):
+            path = path[:-1]
+        return path
+    path = env.get("TMPDIR") or env.get("TMP") or env.get("TEMP") or "/tmp"
+    if len(path) > 1 and path.endswith("/"):
+        path = path[:-1]
+    return path
+
+
+_MKDTEMP_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def mkdtemp_sync(prefix, *rest):
+    if rest and rest[0] is not _JS_UNDEFINED:
+        raise TypeError("ts2py: fs.mkdtempSync with options is outside the subset")
+    base = _node_path(prefix, "fs.mkdtempSync", "prefix")
+    for _attempt in range(62**3):
+        path = base + "".join(_secrets.choice(_MKDTEMP_LETTERS) for _ in range(6))
+        try:
+            _os.mkdir(path, 0o700)
+        except FileExistsError:
+            continue
+        except OSError as error:
+            raise OSError(error.errno, error.strerror, base + "XXXXXX") from None
+        return path
+    raise FileExistsError(_errno.EEXIST, _os.strerror(_errno.EEXIST), base + "XXXXXX")
+
+
+
+
+def assign_own(target, source, *_):
+    if not isinstance(target, dict) or not isinstance(source, dict):
+        raise TypeError("ts2py: assignOwn of anything but two plain objects is outside the subset")
+    target.update(source)
+    return _JS_UNDEFINED
+
+
+def py_cut(s, n, *_):
+    if type(s) is not str or type(n) is not int or n < 0:
+        raise TypeError("ts2py: pyCut of anything but a string and a count is outside the subset")
+    return s[:n]
+
+
+def py_lstrip(s, *_):
+    if type(s) is not str:
+        raise TypeError("ts2py: pyLstrip of anything but a string is outside the subset")
+    return s.lstrip()
+
+
+def is_agent_id(s, *_):
+    from bantamkit.touch.log import AGENT_ID
+
+    if type(s) is not str:
+        raise TypeError("ts2py: isAgentId of anything but a string is outside the subset")
+    return AGENT_ID.fullmatch(s) is not None
+
+
+def _repo_out(repo):
+    if repo is None:
+        return None
+    return {"top": repo.top, "gitdir": repo.gitdir, "id": repo.id}
+
+
+def find_repo(cwd, *_):
+    from bantamkit.touch.repo import find_repo as _find
+
+    if type(cwd) is not str:
+        raise TypeError("ts2py: findRepo of anything but a string is outside the subset")
+    return _repo_out(_find(cwd))
+
+
+def rel_path(repo, p, *_):
+    from bantamkit.touch.repo import Repo, relpath
+
+    if not isinstance(repo, dict) or type(p) is not str:
+        raise TypeError("ts2py: relPath of anything but a repo and a string is outside the subset")
+    return relpath(Repo(top=repo["top"], gitdir=repo["gitdir"], id=repo["id"]), p)
+
+
+class TouchLog(_JsObject):
+
+    _js_name = "TouchLog"
+    _js_own = frozenset({"read"})
+    _js_own_methods = frozenset({"read"})
+
+    def __init__(self, home=_JS_UNDEFINED, repo_id=_JS_UNDEFINED, *_):
+        from bantamkit.touch.log import TouchLog as _Log
+
+        if type(home) is not str or type(repo_id) is not str:
+            raise TypeError("ts2py: a TouchLog of anything but two strings is outside the subset")
+        object.__setattr__(self, "_js_log", _Log(home, repo_id))
+
+    def read(self, *_):
+        return self._js_log.read()
+
+
+def path_is_absolute(p, *_):
+    if type(p) is not str:
+        raise TypeError("ts2py: path.isAbsolute of anything but a string is outside the subset")
+    if _os.name != "nt":
+        return p[:1] == "/"
+    if not p:
+        return False
+    if p[0] in "/\\":
+        return True
+    return len(p) > 2 and p[0].isascii() and p[0].isalpha() and p[1] == ":" and p[2] in "/\\"
+
+
+def symlink_sync(target, path, kind=_JS_UNDEFINED, *_):
+    if kind is not _JS_UNDEFINED and kind is not None and kind not in ("dir", "file"):
+        raise TypeError("ts2py: fs.symlinkSync types other than dir/file are outside the subset")
+    link = _node_path(path, "fs.symlinkSync", "path")
+    try:
+        _os.symlink(
+            _node_path(target, "fs.symlinkSync", "target"), link, target_is_directory=kind == "dir"
+        )
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            raise PermissionError(_errno.EPERM, _os.strerror(_errno.EPERM), link) from None
+        raise
+    return _JS_UNDEFINED
+
+
+def readlink_sync(path, *rest):
+    if rest and rest[0] is not _JS_UNDEFINED:
+        raise TypeError("ts2py: fs.readlinkSync options are outside the subset")
+    p = _node_path(path, "fs.readlinkSync")
+    if _os.name == "nt":
+        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in _os.readlink(p))
+    return _os.readlink(_os.fsencode(p)).decode("utf-8", "replace")
+
+
+def is_os_error(e, *_):
+    if isinstance(e, OSError):
+        return True
+    if isinstance(e, _JsError):
+        return isinstance(e.__dict__.get("code"), str)
+    return False

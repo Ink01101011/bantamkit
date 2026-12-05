@@ -22,12 +22,18 @@ import { join, relative, sep } from 'node:path';
 const CLASSES = [
   { file: 'node_modules/@types/node/fs.d.ts', type: 'Stats', cls: 'Stats' },
   { file: 'node_modules/@types/node/fs.d.ts', type: 'BigIntStats', cls: 'BigIntStats' },
+  // J94-5 (#316 G6): `readdirSync(p, {withFileTypes: true})`'s entries (skillaudit, skillhost).
+  { file: 'node_modules/@types/node/fs.d.ts', type: 'Dirent<string>', cls: 'Dirent' },
   { file: 'node_modules/@types/node/crypto.d.ts', type: 'Hash', cls: 'Hash' },
   { file: 'node_modules/@types/node/util.d.ts', type: 'TextDecoder', cls: 'TextDecoder' },
   { file: 'node_modules/typescript/lib/lib.es5.d.ts', type: 'Date', cls: 'Date' },
-  { file: 'src/memory/skills.ts', type: 'SkillStore', cls: 'SkillStore' },
+  // (`src/memory/skills.ts`'s `SkillStore` was a row until J94-6, #316 G6, compiled memory/skills.ts.)
   { file: 'src/storage/coldfs.ts', type: null, cls: '_ColdFs' },
   { file: 'src/storage/retentionfs.ts', type: null, cls: '_RetentionFs' },
+  // J94-9 (#316 G6): the skill audit's test seam (`skillreportDeps`).
+  { file: 'src/skillreportdeps.ts', type: null, cls: '_SkillreportDeps' },
+  // J94-8 (#316 G6): the touch log the miner reads (touch/log.ts is G7, not compiled).
+  { file: 'src/touch/log.ts', type: 'TouchLog', cls: 'TouchLog' },
 ];
 
 /** Declaring file -> the adapter (or shim) that builds that object as a plain dict. */
@@ -35,6 +41,9 @@ const DICTS = [
   { file: 'src/storage/nativefact.ts', provider: 'parse_native' },
   { file: 'src/memory/dreamre.ts', provider: 'py_relative_scan' },
   { file: 'src/memory/grantconfig.ts', provider: 'parse_config_document' },
+  // J94-4P (#316 G6): `parseJsonJs`'s `{t, tags, value}` (`PyJsDocument`), before the file's other
+  // shapes, which `parse_json` builds.
+  { file: 'src/pyjson.ts', type: 'PyJsDocument', provider: 'parse_json_js' },
   { file: 'src/pyjson.ts', provider: 'parse_json' },
   { file: 'src/touch/recallfile.ts', provider: 'file_links' },
   { file: 'src/touch/context.ts', provider: 'component._context_in' },
@@ -42,6 +51,8 @@ const DICTS = [
   { file: 'src/experiment.ts', provider: 'experiment_rank' },
   // J93-4 (#316 G5): the `{status, error}` a relay probe's `spawnSync` answers (`spawn_sync`).
   { file: 'node_modules/@types/node/child_process.d.ts', provider: 'spawn_sync' },
+  // J94-8 (#316 G6): the `{top, gitdir, id}` repository `findRepo` answers (`find_repo`).
+  { file: 'src/touch/repo.ts', provider: 'find_repo' },
 ];
 
 /**
@@ -134,9 +145,15 @@ export function adapterReads(repoRoot, sources) {
             (runtime['`new Date(...).toISOString()`, which lower.rs lowers to the runtime\'s ISO formatter'] ??= new Set()).add(`${name}.${member}`);
             continue;
           }
-          // J93-3: `new Date(ms).getUTC<Field>()` is lowered at compile time too (`_js_date_utc`).
-          if (/^getUTC(FullYear|Month|Date|Hours|Minutes|Seconds)$/.test(member) && name === 'Date' && ts.isNewExpression(receiver)) {
+          // J93-3: `new Date(ms).getUTC<Field>()` is lowered at compile time too (`_js_date_utc`); J94-4: `Milliseconds`.
+          if (/^getUTC(FullYear|Month|Date|Hours|Minutes|Seconds|Milliseconds)$/.test(member) && name === 'Date' && ts.isNewExpression(receiver)) {
             (runtime['`new Date(ms).getUTC<Field>()`, which lower.rs lowers to the runtime\'s `_js_date_utc`'] ??= new Set()).add(`${name}.${member}`);
+            continue;
+          }
+          // J94-5 (G6-11): `fs.realpathSync.native(p)` is lowered at compile time to the `node:fs`
+          // row named `realpathSync.native`, never read off the adapter's `realpathSync`.
+          if (member === 'native' && name === 'typeof realpathSync' && ts.isCallExpression(node.parent)) {
+            (runtime['`ns.f.g(...)` of a namespace-imported module, which lower.rs lowers to the row named `f.g`'] ??= new Set()).add(`${name}.${member}`);
             continue;
           }
           const cls = CLASSES.find((c) => c.file === declFile && (c.type === null || c.type === name));
@@ -144,7 +161,7 @@ export function adapterReads(repoRoot, sources) {
             (classes[cls.cls] ??= new Set()).add(member);
             continue;
           }
-          const dict = DICTS.find((d) => d.file === declFile);
+          const dict = DICTS.find((d) => d.file === declFile && (d.type === undefined || d.type === name));
           if (dict) {
             const literals = {};
             const declared = [];

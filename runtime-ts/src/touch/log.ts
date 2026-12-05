@@ -46,6 +46,10 @@ const clampN = (n: number): number => Math.max(-TOUCH_N_CAP, Math.min(TOUCH_N_CA
 export const USE_HEADER = /^(?:\[[^\]\n]+\] )*\[([^\]\n]+)\] \([a-z]+\) /;
 /** #266: a subagent id the use row may carry; the rule `shiftwork.AGENT_ID` checks at clock-out. */
 export const AGENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** `AGENT_ID.test(s)`, as a function a compiled module reaches through an adapter row (J94-8). */
+export function isAgentId(s: string): boolean {
+  return AGENT_ID.test(s);
+}
 const UNSAFE = /[^A-Za-z0-9_-]/g; // the ledger file-name rule, `ledgerPath` in hookadapter
 const RECALL = 'mcp__bantamkit__memory_recall';
 const SAVE = 'mcp__bantamkit__memory_save';

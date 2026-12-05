@@ -556,6 +556,20 @@ def _js_put(obj, key, value):
     obj[key] = value
 
 
+def _js_delete(obj, key):
+    """J94-8: `delete obj[key]` / `delete obj.key` on a plain object: its own key removed when
+    there (written again later, it is appended last, where JS puts a re-added property), and
+    `true` either way, as JS answers for a configurable or missing own property. A nullish
+    receiver throws Node's TypeError; anything else (an array, a class instance, a Map) is outside
+    the subset."""
+    if isinstance(obj, dict):
+        obj.pop(key if isinstance(key, str) else _js_str(key), None)
+        return True
+    if obj is None or obj is _JS_UNDEFINED:
+        raise _JsTypeError("Cannot convert undefined or null to object")
+    raise TypeError("ts2py: delete on anything but a plain object is outside the subset")
+
+
 def _js_len(value):
     """`value.length`: UTF-16 code units for a string, element count for an array."""
     # J90-P: a plain list first (its element count, the branch below).
@@ -957,6 +971,9 @@ def _js_same_value_zero(left, right):
 
 
 def _js_m_includes(receiver, item):
+    if isinstance(receiver, _JS_BYTES):
+        # J94-5: `buf.includes(value)` is `buf.indexOf(value) !== -1` (lib/buffer.js).
+        return _js_buffer_index_of(receiver, item, _JS_UNDEFINED) != -1
     if isinstance(receiver, str):
         needle = _js_str(item)
         if receiver.isascii() and needle.isascii():
@@ -983,12 +1000,42 @@ def _js_m_startsWith(receiver, prefix):
     raise _js_outside("startsWith", receiver)
 
 
+def _js_split_len(receiver, separator):
+    """J94-4P: `len(_js_m_split(receiver, separator))`. For two `str`s and a non-empty separator,
+    `_js_m_split` splits the receiver's UTF-16 units at each of the separator's, left to right and
+    never overlapping, which is what `str.count` counts: one part more than that. An ASCII
+    separator is counted in the receiver itself: the units differ from its characters only where
+    an astral character is two surrogate units, and no ASCII unit is either of those."""
+    if type(receiver) is str and type(separator) is str and separator:
+        if separator.isascii():
+            return receiver.count(separator) + 1
+        return _js_code_units(receiver).count(_js_code_units(separator)) + 1
+    return len(_js_m_split(receiver, separator))
+
+
 def _js_m_split(receiver, separator):
+    # J94-6P: two exact `str`s and a non-empty ASCII separator first (every split by a literal),
+    # with the J94-4P test below inlined: no surrogate code point in the receiver, so the cuts are
+    # `str.split`'s and each part is canonical. Anything else takes the steps below, as before.
+    if type(receiver) is str and type(separator) is str and separator and separator.isascii():
+        if receiver.isascii():
+            return receiver.split(separator)
+        try:
+            receiver.encode("utf-8")
+        except UnicodeEncodeError:
+            pass
+        else:
+            return receiver.split(separator)
     if isinstance(receiver, str) and isinstance(separator, (_js_re.Pattern, _JsGlobalRegExp)):
         return _js_split_regex(receiver, separator)
     if isinstance(receiver, str) and isinstance(separator, str):
         if receiver.isascii() and separator.isascii():
             return list(receiver) if separator == "" else receiver.split(separator)
+        # J94-4P: a non-empty ASCII separator and a receiver with no surrogate code point: the
+        # cuts fall where they fall in its units (no ASCII unit is half of an astral character),
+        # and each part, holding no surrogate, is canonical as `str.split` gives it.
+        if separator and separator.isascii() and _js_lacks_surrogate(receiver):
+            return receiver.split(separator)
         # J86: by UTF-16 code unit, so `""` splits an astral character into its two surrogates
         # and a separator that is half of a pair is found inside one, as in JS.
         units = _js_code_units(receiver)
@@ -997,7 +1044,7 @@ def _js_m_split(receiver, separator):
         parts = units.split(_js_code_units(separator))
         # J89-2: with no surrogate anywhere in the units, every part is already canonical
         # (`_js_from_units` would return it unchanged), so the per-part pass is skipped.
-        if _JS_SURROGATE.search(units) is None:
+        if _js_lacks_surrogate(units):
             return parts
         return [_js_from_units(part) for part in parts]
     raise _js_outside("split", receiver)
@@ -1153,6 +1200,14 @@ def _js_every_string(receiver):
     """J90-2: `xs.every((x) => typeof x === 'string')`: a list of Python `str` only is answered at
     once; any other list runs `typeof` on each element, as `_js_m_every` would."""
     items = _js_array("every", receiver)
+    if len(items) < 8:
+        # J94-9P: a short list is walked (cheaper than building the set): every item a `str` is
+        # the set test's True; any other item leaves the answer to the paths below.
+        for item in items:
+            if type(item) is not str:
+                break
+        else:
+            return True
     if set(map(type, items)) <= _JS_STR_ONLY:
         return True
     return all(_js_typeof(item) == "string" for item in items)
@@ -1238,6 +1293,11 @@ def _js_m_slice(receiver, start=_JS_UNDEFINED, end=_JS_UNDEFINED):
         else:
             hi = max(length + end, 0) if end < 0 else min(end, length)
         return units[lo:hi] if ascii_ else _js_from_units(units[lo:hi])
+    # J94-8P: a list cut at plain int bounds (or to its end) is Python's own list slice, which
+    # clamps an int bound as `_js_slice_bound` does (a negative one counted from the end, then
+    # into [0, length]) and answers a new list.
+    if type(receiver) is list and type(start) is int and (end is _JS_UNDEFINED or type(end) is int):
+        return receiver[start:] if end is _JS_UNDEFINED else receiver[start:end]
     if isinstance(receiver, str):
         # J86: string positions are UTF-16 code units; a cut through a pair leaves a lone surrogate.
         units = _js_code_units(receiver)
@@ -1268,6 +1328,16 @@ def _js_m_entries(receiver):
 
 def _js_utf16(text):
     return text.encode("utf-16-be", "surrogatepass")
+
+
+def _js_sorted_keys(value, compare):
+    """J94-4P: `Object.keys(value).sort(compare)`, `compare` an adapter whose row promises
+    code-point order (the compiler checks it). A dict whose keys are all `str`s has exactly those
+    own keys, which code-point order (`str`'s own `<`; no two keys tie) puts in `sorted`'s order
+    whatever order `Object.keys` gave them; anything else is the general lowering."""
+    if type(value) is dict and set(map(type, value)) <= _JS_STR_ONLY:
+        return sorted(value)
+    return _js_m_sort(_js_object_keys(value), compare)
 
 
 def _js_m_sort(receiver, compare=_JS_UNDEFINED):
@@ -1436,11 +1506,22 @@ _JS_TRAIL_MIN: _Final = chr(0xDC00)
 _JS_TRAIL_MAX: _Final = chr(0xDFFF)
 
 
+def _js_lacks_surrogate(text):
+    """J94-4P: `_JS_SURROGATE.search(text) is None`: whether `text` holds no code point in
+    U+D800..U+DFFF. Python's strict UTF-8 encoder refuses exactly those (`UnicodeEncodeError`) and
+    encodes every other code point, and it runs several times faster than the regex scan."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _js_from_units(text):
     """The canonical spelling of a JS string held as code units: every lead surrogate followed by a
     trail surrogate joined into its astral character, lone surrogates kept. Two halves that meet by
     concatenation form one character in JS, so they must here too."""
-    if text.isascii() or _JS_SURROGATE.search(text) is None:
+    if text.isascii() or _js_lacks_surrogate(text):
         return text
     return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
 
@@ -1541,7 +1622,9 @@ def _js_m_indexOf(receiver, search, position=_JS_UNDEFINED):
 
 def _js_m_lastIndexOf(receiver, search, position=_JS_UNDEFINED):
     """`s.lastIndexOf(search, position)` in UTF-16 code units; a NaN or missing position is
-    +Infinity."""
+    +Infinity. J94-5: `buf.lastIndexOf(byte, offset)` on a Buffer, `byte` a number."""
+    if isinstance(receiver, _JS_BYTES):
+        return _js_buffer_last_index_of(receiver, search, position)
     units = _js_code_units(_js_string_receiver("lastIndexOf", receiver))
     needle = _js_code_units(_js_str(search))
     number = _js_to_number(_js_to_primitive(position))
@@ -1868,12 +1951,14 @@ def _js_mul(left, right):
     if (
         kind is int
         and type(right) is int
-        and left
-        and right
         and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
         and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
     ):
-        return _js_num(left * right)
+        if left and right:
+            return _js_num(left * right)
+        # J94-8P: a zero factor is the general path's `_js_double_out(float(left) * float(right))`:
+        # -0.0 when the other factor is negative, else 0.
+        return -0.0 if left < 0 or right < 0 else 0
     left, right = _js_to_numeric(left), _js_to_numeric(right)
     if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
         a, b = _js_bigint_operands(left, right)
@@ -1888,9 +1973,20 @@ def _js_mul(left, right):
 def _js_div(left, right):
     """`left / right`: IEEE division of the two doubles, so `1 / 0` is Infinity and `0 / 0` NaN;
     two BigInts divide truncating toward zero and a BigInt zero divisor is a RangeError."""
+    kind, other = type(left), type(right)
+    # J94-8P: two ints in the exact range, the divisor positive and dividing the dividend: the
+    # quotient, which IEEE division of the two (each exact as a double) answers exactly and
+    # `_js_double_out` makes that int (+0 for a zero dividend: the divisor is positive).
+    if (
+        kind is int
+        and other is int
+        and 0 < right <= _JS_SAFE_MAX
+        and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
+        and left % right == 0
+    ):
+        return left // right
     # J89-2: the general path's answer for two numbers that are floats or ints in the exact range,
     # the divisor not zero.
-    kind, other = type(left), type(right)
     if (
         (kind is float or (kind is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX))
         and (other is float or (other is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX))
@@ -1942,6 +2038,10 @@ def _js_mod(left, right):
 
 def _js_neg(value):
     """Unary `-`: `-0` is a float (an int has no negative zero); a BigInt negates exactly."""
+    if type(value) is int and value and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        # J94-9P: a nonzero int in the exact range is its own ToNumeric and `_js_num`; its
+        # negation is exact (`-MAX_SAFE_INTEGER`, a negative literal past 15 digits).
+        return -value
     value = _js_to_numeric(value)
     if isinstance(value, _JsBigInt):
         return _JsBigInt(-value.value)
@@ -1974,6 +2074,10 @@ def _js_floor(value):
 
 def _js_abs(value):
     """`Math.abs`."""
+    # J94-8P: a float, or an int in the exact range, is its own `_js_math_arg`.
+    kind = type(value)
+    if kind is float or (kind is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX):
+        return abs(value)
     return abs(_js_math_arg(value))
 
 
@@ -2602,6 +2706,17 @@ def _js_object_has_own(obj, key):
     raise TypeError(f"ts2py: Object.hasOwn on {type(obj).__name__} is outside the subset")
 
 
+def _js_own_get(obj, key):
+    """`Object.hasOwn(obj, key) ? obj[key] : undefined` (J94-5P, G6-12): the own property's value,
+    else `undefined`. A plain object read by a `str` key is `dict.get` (the key is either its own,
+    and `obj[key]` is that value, or not, and the answer is `undefined` without reading
+    `Object.prototype`); anything else is the test and the read as the general lowering writes
+    them, refusals and errors included."""
+    if type(obj) is dict and type(key) is str:
+        return obj.get(key, _JS_UNDEFINED)
+    return _js_get(obj, key) if _js_object_has_own(obj, key) else _JS_UNDEFINED
+
+
 def _js_object_from_entries(entries):
     """`Object.fromEntries(entries)` over an array of `[key, value]` arrays: each key an OWN data
     property (CreateDataProperty, so `__proto__` is a key, not the prototype), a repeated key
@@ -3167,7 +3282,8 @@ def _js_date_to_iso(value):
 def _js_date_utc(value, part):
     """`new Date(value).getUTC<part>()` (J93-3) for a number (a boolean or `null` read through
     ToNumber, `undefined` as NaN; a string, which `Date.parse` would read, is outside the subset),
-    `part` one of `FullYear`, `Month` (0-based), `Date`, `Hours`, `Minutes`, `Seconds`. TimeClip
+    `part` one of `FullYear`, `Month` (0-based), `Date`, `Hours`, `Minutes`, `Seconds` and (J94-4)
+    `Milliseconds`. TimeClip
     as `_js_date_to_iso`'s: a value that is not finite or past 8.64e15 in magnitude is an invalid
     Date, whose every getter answers NaN (no RangeError: only `toISOString` throws); else the time
     truncated toward zero and split on UTC days by floor division, so a time before 1970 counts
@@ -3196,6 +3312,8 @@ def _js_date_utc(value, part):
         return rest // 60_000 % 60
     if part == "Seconds":
         return rest // 1000 % 60
+    if part == "Milliseconds":
+        return rest % 1000  # J94-4: the millisecond of the second, 0-999 before 1970 too
     raise TypeError("ts2py: Date.prototype.getUTC" + str(part) + " is outside the subset")
 
 
@@ -3546,11 +3664,33 @@ def _js_buffer_index_of(buffer, search, offset):
     """`buf.indexOf(value, byteOffset)` for a number `value` (lib/buffer.js `bidirectionalIndexOf`
     and node_buffer.cc `IndexOfNumber`): the byte `value >>> 0` truncated to eight bits; the
     offset is ToNumber, NaN (or missing) is 0, a negative one counts from the end (clamped to 0),
-    and a fraction truncates toward zero."""
-    if isinstance(search, bool) or not isinstance(search, (int, float)):
+    and a fraction truncates toward zero. J94-5: a NON-EMPTY Buffer `value` (node_buffer.cc
+    `IndexOfBuffer`, the same offset rule) is the first index at or after the offset where its
+    bytes start; an empty one is outside the subset.
+
+    J94-5P: a non-empty `bytes` needle or a byte number 0..255, with no offset or a whole offset
+    >= 0, is answered at once: every step below leaves those as they are (the byte is its own
+    `% 256`, the offset its own ToNumber and ToIntegerOrInfinity)."""
+    kind = type(search)
+    if (kind is bytes and search or kind is int and 0 <= search <= 255) and (
+        offset is _JS_UNDEFINED or type(offset) is int and offset >= 0
+    ):
+        at = 0 if offset is _JS_UNDEFINED else offset
+        if at >= len(buffer):
+            return -1
+        if type(buffer) is bytes or type(buffer) is bytearray:
+            return buffer.find(search, at)
+        return bytes(buffer).find(search, at)
+    if isinstance(search, _JS_BYTES):
+        needle = bytes(search)
+        if not needle:
+            raise TypeError("ts2py: Buffer.indexOf of an empty Buffer is outside the subset")
+    elif isinstance(search, bool) or not isinstance(search, (int, float)):
         raise TypeError("ts2py: Buffer.indexOf of anything but a byte number is outside the subset")
-    number = _js_to_number(_js_to_primitive(search))
-    byte = 0 if number != number or number in (_js_math.inf, -_js_math.inf) else int(number) % 256
+    else:
+        number = _js_to_number(_js_to_primitive(search))
+        infinite = number in (_js_math.inf, -_js_math.inf)
+        needle = 0 if number != number or infinite else int(number) % 256
     length = len(buffer)
     start = _js_to_number(_js_to_primitive(offset)) if offset is not _JS_UNDEFINED else 0
     if start != start:
@@ -3561,8 +3701,54 @@ def _js_buffer_index_of(buffer, search, offset):
     if start >= length:
         return -1
     if isinstance(buffer, (bytes, bytearray)):
-        return buffer.find(byte, int(start))
-    return bytes(buffer).find(byte, int(start))
+        return buffer.find(needle, int(start))
+    return bytes(buffer).find(needle, int(start))
+
+
+def _js_buffer_last_index_of(buffer, search, offset):
+    """`buf.lastIndexOf(value, byteOffset)` for a number `value` (J94-5; lib/buffer.js
+    `bidirectionalIndexOf` and node_buffer.cc `IndexOfNumber` / `IndexOfOffset` searching back):
+    the byte `value >>> 0` truncated to eight bits; the offset is ToNumber, NaN (or missing) the
+    whole buffer, a fraction truncated toward zero, a negative one counted from the end (before
+    the start: -1), one past the end the whole buffer; the last index at or before it holding the
+    byte, else -1.
+
+    J94-5P: a byte number 0..255 with no offset or a whole offset >= 0 is answered at once (the
+    offset clamped to the last index, as below; nothing in an empty buffer)."""
+    if (
+        type(search) is int
+        and 0 <= search <= 255
+        and (offset is _JS_UNDEFINED or type(offset) is int and offset >= 0)
+    ):
+        size = len(buffer)
+        if size == 0:
+            return -1
+        end = size if offset is _JS_UNDEFINED or offset >= size else offset + 1
+        if type(buffer) is bytes or type(buffer) is bytearray:
+            return buffer.rfind(search, 0, end)
+        return bytes(buffer).rfind(search, 0, end)
+    if isinstance(search, bool) or not isinstance(search, (int, float)):
+        raise TypeError(
+            "ts2py: Buffer.lastIndexOf of anything but a byte number is outside the subset"
+        )
+    number = _js_to_number(_js_to_primitive(search))
+    byte = 0 if number != number or number in (_js_math.inf, -_js_math.inf) else int(number) % 256
+    length = len(buffer)
+    start = _js_to_number(_js_to_primitive(offset)) if offset is not _JS_UNDEFINED else length
+    if start != start:
+        start = length
+    start = _js_to_integer(start)
+    if start < 0:
+        if start + length < 0:
+            return -1
+        start = length + start
+    elif start + 1 > length:
+        start = length - 1
+    if start < 0 or length == 0:
+        return -1
+    if isinstance(buffer, (bytes, bytearray)):
+        return buffer.rfind(byte, 0, int(start) + 1)
+    return bytes(buffer).rfind(byte, 0, int(start) + 1)
 
 
 # ---------------------------------------------------------------- J89-3 (#316 G3): numeric lowering

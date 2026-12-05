@@ -37,6 +37,10 @@ pub enum Contract {
     /// J91-3 (#341): `f(...)` answers an exact `str` (`type(v) is str`) or raises, whatever its
     /// arguments, so a call is a proven `str` (`types::Fact::str_`).
     Str,
+    /// J94-3P: `f(...)` answers an exact `bool` (`type(v) is bool`) or raises, whatever its
+    /// arguments, so a call is a proven `bool` (`types::Fact::bool_`): a test of it needs no
+    /// `_js_truthy`, and `&&` / `||` with it is Python's `and` / `or`.
+    Bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

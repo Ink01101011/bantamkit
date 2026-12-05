@@ -204,7 +204,7 @@ def _validate_rate(model, rate):
         raise PriceTableError("price table rate " + _js_str(py_repr(model)) + " has a 'source' that is not a non-empty string")
     for cls in TOKEN_CLASSES:
         if _js_in(cls, rate) and not _is_count(_js_get(rate, cls)):
-            raise PriceTableError("price table rate " + _js_str(py_repr(model)) + " prices " + _js_str(py_repr(cls)) + " with something that is not a " + "non-negative integer below 2**53")
+            raise PriceTableError("".join(("price table rate ", _js_str(py_repr(model)), " prices ", _js_str(py_repr(cls)), " with something that is not a ")) + "non-negative integer below 2**53")
     if not any(_js_in(cls, rate) for cls in TOKEN_CLASSES):
         raise PriceTableError("price table rate " + _js_str(py_repr(model)) + " prices no token class at all")
     narrowed = {**_js_spread(rate)}
@@ -239,7 +239,7 @@ def _price_tokens__typed(table, model, usage):
         return _unavailable("usage has unknown token class " + _js_str(py_repr(_js_list_at(extra, 0))) + " -- the price table prices exactly " + _CLASSES)
     for cls in TOKEN_CLASSES:
         if not _js_in(cls, usage):
-            return _unavailable("usage is missing token class " + _js_str(py_repr(cls)) + " -- all four of " + _CLASSES + " must be " + "given, because a missing count is not a zero")
+            return _unavailable("".join(("usage is missing token class ", _js_str(py_repr(cls)), " -- all four of ", _CLASSES, " must be ")) + "given, because a missing count is not a zero")
         if not _is_count(_js_get(usage, cls)):
             return _unavailable("usage token class " + _js_str(py_repr(cls)) + " is not a non-negative integer below 2**53")
     rates = _js_get(table, "rates")
@@ -253,7 +253,7 @@ def _price_tokens__typed(table, model, usage):
         micros = _JS_UNDEFINED
         if not _js_in(cls, rate):
             if not _js_strict_eq(count, 0):
-                return _unavailable("rate for model " + _js_str(py_repr(model)) + " does not price " + _js_str(py_repr(cls)) + ", and " + _js_str(count) + " such " + "tokens were used -- a missing rate is not a zero")
+                return _unavailable("".join(("rate for model ", _js_str(py_repr(model)), " does not price ", _js_str(py_repr(cls)), ", and ", _js_str(count), " such ")) + "tokens were used -- a missing rate is not a zero")
             micros = _JsBigInt(0)
         else:
             micros = _js_div((_js_h1 + _HALF_BIG if type(_js_h1 := _js_mul(_js_bigint(count), _js_bigint(_js_get(rate, cls)))) is int and type(_HALF_BIG) is int and -4503599627370496 <= _HALF_BIG <= 4503599627370496 and -4503599627370496 <= _js_h1 <= 4503599627370496 else _js_add(_js_h1, _HALF_BIG)), _MICROS_PER_UNIT_BIG)
@@ -277,7 +277,7 @@ def price_tokens(table, model, usage):
         return _unavailable("usage has unknown token class " + _js_str(py_repr(_js_list_at(extra, 0))) + " -- the price table prices exactly " + _CLASSES)
     for cls in TOKEN_CLASSES:
         if not _js_in(cls, usage):
-            return _unavailable("usage is missing token class " + _js_str(py_repr(cls)) + " -- all four of " + _CLASSES + " must be " + "given, because a missing count is not a zero")
+            return _unavailable("".join(("usage is missing token class ", _js_str(py_repr(cls)), " -- all four of ", _CLASSES, " must be ")) + "given, because a missing count is not a zero")
         if not _is_count(_js_get(usage, cls)):
             return _unavailable("usage token class " + _js_str(py_repr(cls)) + " is not a non-negative integer below 2**53")
     rates = _js_get(table, "rates")
@@ -291,7 +291,7 @@ def price_tokens(table, model, usage):
         micros = _JS_UNDEFINED
         if not _js_in(cls, rate):
             if not _js_strict_eq(count, 0):
-                return _unavailable("rate for model " + _js_str(py_repr(model)) + " does not price " + _js_str(py_repr(cls)) + ", and " + _js_str(count) + " such " + "tokens were used -- a missing rate is not a zero")
+                return _unavailable("".join(("rate for model ", _js_str(py_repr(model)), " does not price ", _js_str(py_repr(cls)), ", and ", _js_str(count), " such ")) + "tokens were used -- a missing rate is not a zero")
             micros = _JsBigInt(0)
         else:
             micros = _js_div((_js_h2 + _HALF_BIG if type(_js_h2 := _js_mul(_js_bigint(count), _js_bigint(_js_get(rate, cls)))) is int and type(_HALF_BIG) is int and -4503599627370496 <= _HALF_BIG <= 4503599627370496 and -4503599627370496 <= _js_h2 <= 4503599627370496 else _js_add(_js_h2, _HALF_BIG)), _MICROS_PER_UNIT_BIG)

@@ -420,6 +420,73 @@ def test_prompt_bytes_literal() -> None:
 PROMPT_SHA_EMPTY = "419d0266e51ae598d30536559562cd4843bd3293a71358323f8a1ebb4b52467f"
 
 
+def test_the_bundle_and_unfence_answer_as_before_on_the_j94_7p_edges() -> None:
+    # J94-7P: the cut, `well_formed`, the code-point key order and `unfence` (`py_cut`, the
+    # `wellFormed` row, `dump_json_js`, `strip` for the edge pattern); mirrored in Node.
+    b = sd.bundle(
+        {
+            "id": "c",
+            "evidence": [
+                {"id": "e1", "prompt": "a" * 499 + "\ud800" + "b"},
+                {"id": "e2", "prompt": "a" * 499 + "\U0001f600" + "b"},
+                {"id": "e3", "prompt": "x" * 498 + "\udc80\ud800" + "y"},
+                {
+                    "id": "e4",
+                    "prompt": "z" * 500,
+                    "signals": {
+                        "\U0001f600": True,
+                        "\uff5a": True,
+                        "a": False,
+                        "b": 1,
+                        "\udc80": True,
+                    },
+                },
+            ],
+        }
+    )
+    assert [e["prompt"] for e in b["evidence"]] == [
+        "a" * 499 + "\ufffd",
+        "a" * 499 + "\U0001f600",
+        "x" * 498 + "\ufffd\ufffd",
+        "z" * 500,
+    ]
+    assert list(b["evidence"][3]["signals"].items()) == [
+        ("a", False),
+        ("\ufffd", True),
+        ("\uff5a", True),
+        ("\U0001f600", True),
+    ]
+    # `sort_keys` orders the cleaned keys: U+FFFD after U+FF5A.
+    assert (
+        '"signals": {\n        "a": false,\n        "\uff5a": true,\n        "\ufffd": true,\n'
+        '        "\U0001f600": true\n      }'
+    ) in sd.bundle_json(b)
+    lists = sd.bundle(
+        {
+            "keywords": ["k\ud800"],
+            "steps": ["\udfffs"],
+            "evidence": [{"id": "e", "tools": ["t\udc80"], "paths": ["p\ud83d"]}],
+            "pitfalls": [{"id": "p", "failure": "f\udc80"}],
+        }
+    )
+    assert [
+        lists["keywords"],
+        lists["steps"],
+        lists["evidence"][0]["tools"],
+        lists["evidence"][0]["paths"],
+        lists["pitfalls"][0]["failure"],
+    ] == [["k\ufffd"], ["\ufffds"], ["t\ufffd"], ["p\ufffd"], "f\ufffd"]
+    for answer, want in [
+        ("\r\n```md\r\n body \r\n```\r\n", "body"),
+        ("```\n```js\nx\n```\n```", "```js\nx\n```"),
+        ("\u2028```\nx\n```", "\u2028```\nx\n```"),
+        ("\x0b a \t", "\x0b a"),
+        ("```\n```", ""),
+        (" \ud800 ", "\ufffd"),
+    ]:
+        assert sd.unfence(answer) == want, repr(answer)
+
+
 def test_x4_end_to_end_from_the_transcript_fixture(tmp_path: Path) -> None:
     """Task 4b's X4 transcript fixture, mined, bundled and sent: no planted text on the wire."""
     import test_skillmine as tsm

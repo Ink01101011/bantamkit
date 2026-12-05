@@ -117,6 +117,8 @@ const EVIDENCE = {
   result: PLANT,
 };
 
+const LIVE_AUTO_NON_MAPPINGS = [[], 'x', 7, true];
+
 function opList() {
   const ops = [];
   const label = [];
@@ -247,6 +249,9 @@ function opList() {
   });
   add('J87-1G auto over a __proto__ key: installed, the key stays a key of the state', { op: 'auto', env: 'on', home: q, now: NOW, proposals: { clusters: [record('proto-a')] } });
   add('J87-1G probation over a __proto__ key: the key stays a key of the state', { op: 'probation', home: q, uses: { 'proto-a': 1 }, now: at(1) });
+  // J94-RF (migration row 63): `live_auto` handed a state that is not a mapping answers no live
+  // skill on both sides (Q4, Q6: Python as Node; v0.40.0's Python raised AttributeError).
+  for (const state of LIVE_AUTO_NON_MAPPINGS) add(`J94-RF live_auto of a non-mapping state ${JSON.stringify(state)}`, { op: 'liveauto', state });
   return { ops, label };
 }
 
@@ -313,6 +318,14 @@ async function runNode(ctx, bed, ops) {
       }
       if (op.op === 'evidence') {
         results.push({ text: si.evidenceMarkdown(op.cluster, op.name, op.level) });
+        continue;
+      }
+      if (op.op === 'liveauto') {
+        try {
+          results.push(si.liveAuto(op.state));
+        } catch (e) {
+          results.push({ raised: e.constructor.name }); // a raise is an answer here
+        }
         continue;
       }
       if (op.op === 'mkdir') {
@@ -518,6 +531,12 @@ export async function run(ctx) {
       expected: [['installed skill proto-a'], '{"planted":true,"skills":{}}', '{"planted":true,"skills":{}}'],
       actual: [got[iProtoAuto].events ?? got[iProtoAuto], protoOf(iProtoAuto), protoOf(iProtoProb)],
     });
+    cases.push({
+      name: `LITERAL: J94-RF live_auto of a non-mapping state answers [] — ${side}`,
+      kind: 'json',
+      expected: LIVE_AUTO_NON_MAPPINGS.map(() => []),
+      actual: LIVE_AUTO_NON_MAPPINGS.map((s) => got[find(`J94-RF live_auto of a non-mapping state ${JSON.stringify(s)}`)]),
+    });
     const evU = got[iEvU].text;
     const evP = got[iEvP].text;
     cases.push({
@@ -533,5 +552,9 @@ export async function run(ctx) {
       },
     });
   }
-  return { cases, notes: [] };
+  // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
+  // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).
+  const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skill-install');
+  cases.push(...j94.cases);
+  return { cases, notes: [j94.note] };
 }

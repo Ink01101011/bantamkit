@@ -32,6 +32,11 @@ module = "storage/logsegment.ts"
 name = "exclusive"
 why = "tests/test_storage_log.py patches the log segment's `exclusive` with a spy."
 
+[[rebound]]
+module = "skillpromote.ts"
+name = "rewrite_dir_atomic"
+why = "J94-8: bantamkit/skillpromote.py routes the copy refresh's rewrite through its own `rewrite_dir_atomic` (tests/test_skillpromote.py patches it to fail the swap)."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
@@ -166,7 +171,7 @@ module = "node:fs"
 name = "mkdirSync"
 py_name = "mkdir_sync"
 kind = "function"
-why = "Node builtin, `{recursive: true}` only: `os.makedirs(exist_ok=True)` (EEXIST for a file in the way, ENOTDIR for a file on the path, as libuv's recursive mkdir); tests/g2.rs."
+why = "Node builtin, `{recursive: true}`: `os.makedirs(exist_ok=True)` (EEXIST for a file in the way, ENOTDIR for a file on the path, as libuv's recursive mkdir); tests/g2.rs. J94-4: no options is mkdir(2) of the one directory (`os.mkdir`, mode 0o777 under the umask: EEXIST, ENOENT as libuv's); tests/j94_4.rs."
 
 [[adapter]]
 module = "node:fs"
@@ -180,7 +185,7 @@ module = "node:fs"
 name = "rmSync"
 py_name = "rm_sync"
 kind = "function"
-why = "Node builtin, `{force: true}` only: unlink, a missing path ignored, a directory refused with an error carrying a string `code` (Node ERR_FS_EISDIR, here CPython's IsADirectoryError)."
+why = "Node builtin, `{force: true}`: unlink, a missing path ignored, a directory refused with an error carrying a string `code` (Node ERR_FS_EISDIR, here CPython's IsADirectoryError). J94-4: `{recursive: true, force: true}` is Node v26's `binding.rmSync` (src/node_file.cc): a missing path nothing to do, else `std::filesystem::remove_all` once (a symlink removed, never followed; depth first in directory order; the first failure stops it, ENOENT answering as done); tests/j94_4.rs."
 
 [[adapter]]
 module = "node:fs"
@@ -208,7 +213,14 @@ module = "node:fs"
 name = "writeSync"
 py_name = "write_sync"
 kind = "function"
-why = "Node builtin, `(fd, buffer)` only: one write(2) of the whole buffer answering the count, as Node's single `writeBuffer` (neither loops)."
+why = "Node builtin, `(fd, buffer)`: one write(2) of the whole buffer answering the count, as Node's single `writeBuffer` (neither loops). J94-4: `(fd, buffer, offset, length)` with both inside the buffer is one write(2) of that slice; tests/j94_4.rs."
+
+[[adapter]]
+module = "node:fs"
+name = "fsyncSync"
+py_name = "fsync_sync"
+kind = "function"
+why = "Node builtin (J94-4): fsync(2), which `os.fsync` calls; tests/j94_4.rs."
 
 [[adapter]]
 module = "node:fs"
@@ -263,7 +275,7 @@ why = "Node builtin: `os.urandom` (both the OS CSPRNG); the bytes are random eit
 name = "Buffer.from"
 py_name = "buffer_from"
 kind = "function"
-why = "Node global, `(string, 'utf8')` only: UTF-8, a lone surrogate written EF BF BD as Node's encoder writes it (tests/g2.rs)."
+why = "Node global, `(string, 'utf8')`: UTF-8, a lone surrogate written EF BF BD as Node's encoder writes it (tests/g2.rs). J94-8: `(buffer)` with no encoding, a copy of the bytes (skillinstall's `newVersion` compares a history file read back with `Buffer.from(u8).equals(raw)`)."
 
 [[adapter]]
 name = "Buffer.concat"
@@ -408,7 +420,21 @@ module = "runtime-ts/src/pysem.ts"
 name = "pyWordchar"
 py_name = "py_wordchar"
 kind = "function"
+# J94-3P: the adapter is `unicodedata.category(ch)[0] in "LNM"`: an exact `bool` for any `str`
+# (`category` refuses anything else, TypeError), as `pyWordchar` answers a boolean.
+contract = "bool"
 why = "Python is the reference: `pyWordchar` is `unicodedata.category(ch)[0] in 'LNM'` (retrieval.py's `_wordchar`), with `pyNfkcLower`'s Unicode-version drift."
+
+# J94-3 (#316 G6: skilllabel).
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyMark"
+py_name = "py_mark"
+kind = "function"
+# J94-3P: the adapter is `unicodedata.category(ch) in ("Mn", "Mc")`: an exact `bool` for any `str`
+# (`category` refuses anything else, TypeError), as `pyMark` answers a boolean.
+contract = "bool"
+why = "Python is the reference: `pyMark` is `unicodedata.category(ch) in ('Mn', 'Mc')` (skillmine.py's `_label_units`, which `tokenizeLabel` ports), with `pyNfkcLower`'s Unicode-version drift."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -561,6 +587,38 @@ name = "VALID_OUTCOMES"
 py_name = "VALID_OUTCOMES"
 kind = "constant"
 why = "The constant ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `VALID_OUTCOMES`, `['error', 'success']`), imported lazily."
+
+# J94-4 (#316 G6: skillfile).
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "parseFrontmatterCodec"
+py_name = "parse_frontmatter_codec"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the `parseFrontmatter` row is the memory store's (#315's owner ruling), and the skill file reads with the codec alone (owner ruling 2026-11-30 on J94-2's frontmatter divergences, Python as Node). `parseFrontmatterCodec` is `parseFrontmatter` on Node."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "isTextKey"
+py_name = "is_text_key"
+kind = "function"
+contract = "bool"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J94-4P: `contract = \"bool\"`, because that function is `isinstance(construct_plain(key), str)`, an exact `bool` or a raise."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "wellFormed"
+py_name = "well_formed"
+kind = "function"
+contract = "str"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J94-4P: a `str` holding no code point in U+D800..U+DFFF is answered as it is (`_js_lacks_surrogate`: the lone-surrogate pattern matches none of its units, so `replace` answers the same string); `contract = \"str\"`, because both answers are exact `str`s (`_js_m_replace` refuses anything but a `str` receiver, and `re.sub` / `_js_from_units` answer a plain `str` even of a subclass) or a raise."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "FactParseError"
+py_name = "FactParseError"
+kind = "class"
+methods = []
+why = "The class ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call), so `instanceof FactParseError` is `isinstance` of the class the codec raises; imported lazily."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -728,7 +786,7 @@ module = "node:fs"
 name = "writeFileSync"
 py_name = "write_file_sync"
 kind = "function"
-why = "Node builtin, `(path, string, 'utf8')` only: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode 0o666 under the umask, binary on Windows) and every byte of the string's UTF-8 written (Node loops until it is; a lone surrogate is U+FFFD's three bytes, as Node's encoder writes it), the path under the G2 path policy. The flags and mode are what `Path.write_text` opens with, which the hand-written queries module used for the sidecar and the term cache (tests/g3_store.rs `j89_5a_*`)."
+why = "Node builtin, `(path, string, 'utf8')` only: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode 0o666 under the umask, binary on Windows) and every byte of the string's UTF-8 written (Node loops until it is; a lone surrogate is U+FFFD's three bytes, as Node's encoder writes it), the path under the G2 path policy. The flags and mode are what `Path.write_text` opens with, which the hand-written queries module used for the sidecar and the term cache (tests/g3_store.rs `j89_5a_*`). J94-8: `(path, buffer)` with no options too, the buffer's bytes written the same way (the miner's proposals file and cache, written with `open(tmp, 'wb')` by the hand-written skillmine: the same flags and mode)."
 
 # J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts that is not compiled.
 [[adapter]]
@@ -845,9 +903,11 @@ py_name = "format_fixed3"
 kind = "function"
 why = "Python is the reference: `formatFixed3` is `f\"{value:.3f}\"`, round half to even on the exact binary value (its doc comment), which CPython's `format` is; the one spelling it adds is no sign on a value that rounds to zero (`-0.0` is `0.000`), and `inf` / `-inf` / `nan`. dream.ts only re-exports it (component.ts prints the two similarity figures with it); the compiled dream never calls it. J89-5c fuzzed it against Node (RULES.md, Adapters)."
 
-# J89-6 (#316 G3 U4: memory/component). The skill layer, the touch modules, the asset pack and
-# the reply-language frame are not compiled; each row reaches the hand-written module the
-# TypeScript ports.
+# J89-6 (#316 G3 U4: memory/component). The touch modules, the asset pack and the reply-language
+# frame are not compiled; each row reaches the hand-written module the TypeScript ports. The skill
+# layer's six rows (`SKILL_LAYER`, `SkillStore`, `skillRoots`, `triggersEnabled`, `isSkillStore`,
+# `fireOn`) were here until J94-6 (#316 G6) compiled memory/skills.ts in the same call: the
+# component reaches the generated module itself now.
 [[adapter]]
 module = "node:path"
 name = "resolve"
@@ -868,49 +928,6 @@ name = "pyLower"
 py_name = "py_lower"
 kind = "function"
 why = "`pyLower` stood for `str.lower()`, the call component.py's `normalize_name` made; on CPython 3.11 to 3.13 that is not Node's `toLowerCase()` for the 55 code points CPython's table has no lowercase for (U+1C89) or a final sigma beside a code point the two tables classify apart, so the adapter is the runtime's `_js_m_toLowerCase` (J89-7b), which answers as Node does on every code point and never refuses."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "SKILL_LAYER"
-py_name = "SKILL_LAYER"
-kind = "constant"
-why = "Python is the reference: `bantamkit.memory.skills.SKILL_LAYER`, the same `skill` label the port declares (`--suite skill-layer`)."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "SkillStore"
-py_name = "SkillStore"
-kind = "imported-class"
-methods = ["archivedRecall", "candidates", "count", "lookup", "offer", "pool", "resolve"]
-why = "Python is the reference: skills.ts is the port of `bantamkit.memory.skills.SkillStore` (#206 X8; `--suite skill-layer` compares the two over the same SKILL.md trees). The adapter is that class with the TypeScript spelling of the seven methods component.ts calls and its `root` as a string; facts and pools cross as the generated store's shapes (the store shim's `_fact_in` / `_pool_in`), a `skipped` list is the caller's own, a shadow `Set` is read as the Python set it stands for, and `offer()` answers the reference's offer unchanged (only `fireOn` reads it)."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "skillRoots"
-py_name = "skill_roots"
-kind = "function"
-why = "Python is the reference: `skillRoots` ports `skills.skill_roots` (`--suite skill-layer`); the adapter is that function, its `Path`s as strings."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "triggersEnabled"
-py_name = "triggers_enabled"
-kind = "function"
-why = "Python is the reference: `triggersEnabled` ports `skills.triggers_enabled` (#301), read every call; the adapter is that function."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "isSkillStore"
-py_name = "is_skill_store"
-kind = "function"
-why = "`store instanceof SkillStore` (its doc comment), named so the compiled component asks it of the adapter class: the adapter is `isinstance` of the `SkillStore` adapter above."
-
-[[adapter]]
-module = "runtime-ts/src/memory/skills.ts"
-name = "fireOn"
-py_name = "fire_on"
-kind = "function"
-why = "Python is the reference: `fireOn` is `SkillStore.fire(tokenizeLabel(frame(query)), shown, offer)` (its doc comment), the three calls component.py's `_fire` makes on `skills.SkillStore.fire`, `skillmine.tokenize_label` and `replynative.frame`. The adapter makes them, and answers the fired fact as the generated store's shape."
 
 [[adapter]]
 module = "runtime-ts/src/assets.ts"
@@ -1047,6 +1064,14 @@ py_name = "retentionFs"
 kind = "imported-class"
 methods = ["writeArchive"]
 why = "Python is the reference: retentionfs.ts is the archive's one write (moved out of retention.ts unchanged, J90-3), the reference's `_write_archive` and `_fsync_dir`: the gzip made before the temp is opened (J90-3F, as Node's), temp, write, `os.fsync`, `os.replace`, the directory fsynced on POSIX, the temp removed on a failure; the gzip is `gzip_sync`'s (the `gzipSync` row: RULED bytes, the same data). `syncs` counts the syncs. A test swaps `writeArchive`. `--suite storage-retention` compares the trees and reports."
+
+[[adapter]]
+module = "runtime-ts/src/skillreportdeps.ts"
+name = "skillreportDeps"
+py_name = "skillreportDeps"
+kind = "imported-class"
+methods = ["selectAdapter"]
+why = "J94-9: skillreportdeps.ts is the skill audit's test seam (moved out of skillreport.ts unchanged): one object a Node test swaps `selectAdapter` on. The adapter's `selectAdapter(home)` is the Python shim's `bantamkit.skillreport._select_seam`: the generated skillhost `selectAdapter`, or, when a test replaced the shim's `select_adapter` (`test_run_live_never_raises`), that function with any exception it raises thrown as a JS `Error` (Node's `catch {}` takes anything; the hand-written module caught `Exception`), looked up when called. Its method dispatches only in skillreport.ts (`ImportedClass`). `--suite skill-host` compares `record`, `status` and `daily`."
 
 [[adapter]]
 module = "runtime-ts/src/storage/retentionspawn.ts"
@@ -1267,3 +1292,189 @@ name = "CANDIDATE_DIMENSIONS"
 py_name = "CANDIDATE_DIMENSIONS"
 kind = "constant"
 why = "Python is the reference: `bantamkit.experiment.CANDIDATE_DIMENSIONS`, `('tokens', 'wallclock_ms')`, the two a candidate budget caps, in the port's order; imported lazily, as a list."
+
+# J94-4P (#316 G6): the tag round trip of the skill state, one adapter call each way.
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "parseJsonJs"
+py_name = "parse_json_js"
+kind = "function"
+why = "Python is the reference: `parseJsonJs(s)` is `toJs(parseJson(s))` with the tags of the document and of a dict document's values, and `parseJson` is `json.loads` (the `parseJson` row). The adapter is that `json.loads` with `parse_json`'s refusals (the 512 depth, `PyJSONDecodeError`), the tags read from its value by exact type, and the value itself as `toJs` of its tags would build it: the same containers, in the same order, when no integer token can be past 2**53 (no run of 16 digits in the text, or else a `parse_int` of `int` that saw none outside +-2**53), else `to_js` of the tagged tree. `tools/ts2py-bantamkit/tests/j94_4p.rs` holds it to `toJs(parseJson(s))` and its tags over 20,009 seeded texts; `--suite skill-file` reads every state shape on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "dumpJsonJs"
+py_name = "dump_json_js"
+kind = "function"
+why = "Python is the reference: `dumpJsonJs(v, o)` is `dumpJson(fromJs(v), o)` (the two rows above it). The adapter is `json.dumps` of `_js_lifted(v)` (what `untag(from_js(v))` is, built in one pass, the `dumpJsValue` row's lift), and for a value that lift refuses (any exception) `dump_json(from_js(v), o)` itself, so its answer or refusal is that call's. `tools/ts2py-bantamkit/tests/j94_4p.rs` holds the two equal over 20,006 seeded values; `--suite skill-file` compares the state bytes."
+
+# J94-5 (#316 G6: skillaudit, skillhost generated).
+[[adapter]]
+module = "node:fs"
+name = "realpathSync"
+py_name = "realpath_sync"
+kind = "function"
+why = "Node builtin, no options: Node v26's JS `realpathSync` (lib/fs.js) ported statement for statement on POSIX: `path.resolve`, then an `lstat` walk from the root, a link's target `stat`ed (a dangling link or a loop throws) and `readlink`ed once per `dev:ino`, resolved against the part before it and the walk restarted, the pipe-or-socket stop kept; the spelling as given (no case folding); each failure CPython's OSError. Windows: CPython's strict `ntpath.realpath`, unmeasured. `tools/ts2py-bantamkit/tests/j94_5.rs` pins it against Node (live, dangling and looping links, `..` through a link, relative and absolute link targets, a link to a FIFO, a missing tail, a file used as a directory, a case variant); `--suite skillaudit` and `--suite skill-host` (the J94-1 symlink specs) compare the scans."
+
+[[adapter]]
+module = "node:fs"
+name = "realpathSync.native"
+py_name = "realpath_sync_native"
+kind = "function"
+why = "Node builtin, no options (J94-5: `fs.realpathSync.native(p)`, called through the namespace, the emitter's `ns.f.g` rule): libuv's `uv_fs_realpath`, `realpath(3)` on POSIX, the `nodeRealpath` row's `_realpath_native` (ctypes; the name a case-insensitive filesystem folds answered as the filesystem spells it, a relative path against the working directory), every failure an OSError. Owner ruling 2026-11-29 (J94-1 item 25, paths: Python as Node): the hand-written `skillhost` used `os.path.realpath`, which keeps a case variant's spelling. `tools/ts2py-bantamkit/tests/j94_5.rs` pins it against Node; `--suite skill-host` compares `gather`."
+
+[[adapter]]
+module = "node:fs"
+name = "Dirent"
+py_name = "Dirent"
+kind = "class"
+methods = ["isDirectory", "isFile", "isSymbolicLink"]
+why = "Node builtin: `fs.Dirent` from `readdirSync(p, {withFileTypes: true})` (J94-5, the `readdirSync` row widened): `name` and the three type tests from the entry's own type (`d_type`, an `lstat` where the directory reports none), never following a link, as libuv and `getDirents` decide them; `os.scandir`'s `is_symlink()`, `is_dir(follow_symlinks=False)`, `is_file(follow_symlinks=False)` make the same tests. Names decoded as the `readdirSync` row decodes them. `tools/ts2py-bantamkit/tests/j94_5.rs` pins it against Node (a file, a directory, a symlink to each, a dangling link, a FIFO, non-UTF-8 and astral names)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyStartsWithSpace"
+py_name = "py_starts_with_space"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyStartsWithSpace` is `s[:1].isspace()` (skillaudit.py's fold test, `line[:1].isspace()`); on Node the `PY_WS` class job44 unit F4 gated against `str.isspace()` for every code point. The adapter answers an exact `bool` for a `str` and refuses anything else (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyIsAlpha"
+py_name = "py_is_alpha"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyIsAlpha` is `ch.isalpha()` for one code point (skillaudit.py's `_is_letter`), with `pyNfkcLower`'s Unicode-version drift (RULES.md, J94-5: the code points Node's `\\p{L}` and CPython's `isalpha` class differently). An exact `bool` for a `str`, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyStartsWithAlpha"
+py_name = "py_starts_with_alpha"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyStartsWithAlpha` is `s[:1].isalpha()`, the code point a text starts with judged as skillaudit.py's `_is_letter` judges one (J94-5P: the apostrophe's right neighbour), with `pyIsAlpha`'s Unicode-version drift (RULES.md, J94-5). On Node `/^\\p{L}/u`: a surrogate pair is one code point and a lone surrogate no letter, as in CPython. An exact `bool` for a `str`, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyEndsWithAlpha"
+py_name = "py_ends_with_alpha"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyEndsWithAlpha` is `s[-1:].isalpha()`, the code point a text ends with judged as skillaudit.py's `_is_letter` judges one (J94-5P: the apostrophe's left neighbour), with `pyIsAlpha`'s Unicode-version drift (RULES.md, J94-5). On Node `/\\p{L}$/u` (no `m` flag: the end of the input). An exact `bool` for a `str`, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyHasAlnum"
+py_name = "py_has_alnum"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `pyHasAlnum` is `any(c.isalnum() for c in s)` (skillaudit.py's `_has_content`), with `pyNfkcLower`'s Unicode-version drift (RULES.md, J94-5: the code points Node's `[\\p{L}\\p{N}]` and CPython's `isalnum` class differently). An exact `bool` for a `str`, anything else refused (TypeError)."
+
+# J94-6 (#316 G6: memory/skills generated).
+[[adapter]]
+module = "runtime-ts/src/replynative.ts"
+name = "frame"
+py_name = "frame"
+kind = "function"
+contract = "str"
+why = "Python is the reference: replynative.ts is the port of `bantamkit.replynative` (its header: every regex written to mean the same thing in Python `re`), and `frame(prompt)` is that module's `frame`, the call the G3 `fireOn` row made on it before memory/skills.ts was compiled (J89-6). The adapter is that function; a prompt that is not a `str` is refused (TypeError), as a `str` contract asks. `--suite reply-native` and `--suite hooks` compare the frame; `--suite skill-layer` and the `#301` trigger tests the fire it feeds."
+
+# J94-7 (#316 G6: skilldraftcore generated, the synchronous half of skilldraft).
+[[adapter]]
+module = "node:os"
+name = "tmpdir"
+py_name = "tmpdir"
+kind = "function"
+why = "Node builtin: `os.tmpdir()` as Node v26's lib/os.js answers it on POSIX: the first of TMPDIR, TMP, TEMP that is set and not empty, else `/tmp`, one trailing `/` cut from a text longer than one character; nothing tested, nothing fallen back to. The hand-written skilldraft used `tempfile.mkdtemp`, whose `gettempdir` reads TMPDIR, TEMP, TMP in that order, tests each by writing a file and falls back to `/tmp`, `/var/tmp` and the working directory: the two differ only where that test fails (an unwritable or missing TMPDIR), where Node's `mkdtempSync` throws and the generated Python now raises too (`--suite skill-draft`, `gate under TMPDIR ...`; J94-7 report, moved without a ruling). Windows (TEMP, TMP, `%SystemRoot%\\temp`) unmeasured. `tools/ts2py-bantamkit/tests/j94_7.rs` pins it against Node over twelve environments."
+
+[[adapter]]
+module = "node:fs"
+name = "mkdtempSync"
+py_name = "mkdtemp_sync"
+kind = "function"
+why = "Node builtin, no options: libuv's `uv_fs_mkdtemp`, mkdtemp(3) of `prefix + 'XXXXXX'`: six characters of `[A-Za-z0-9]`, mode 0o700, a taken name drawn again, the path answered; any other mkdir(2) failure CPython's OSError of that errno with the template as its filename (Node: `EACCES: permission denied, mkdtemp '<prefix>XXXXXX'`), a NUL in the prefix Node's TypeError. The name made never reaches an answer (skilldraftcore's `shared` audits it as the root labelled `draft`, reports skill names only and removes it). `tools/ts2py-bantamkit/tests/j94_7.rs` pins the mode, the name's shape and the ENOENT/ENOTDIR/EACCES failures against Node; `--suite skill-draft` compares the gate."
+
+# J94-8 (#316 G6: skillinstallcore, skillminecore and skillpromote generated in one call).
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "assignOwn"
+py_name = "assign_own"
+kind = "function"
+why = "Python is the reference: `assignOwn` is Python's `dict.update(source)` over plain objects (its doc comment: every own key of `source` an own data property of `target`, `__proto__` included); the hand-written skillinstall and skillpromote wrote `state.clear(); state.update(fresh)`. Plain objects only, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyCut"
+py_name = "py_cut"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `pyCut(s, n)` is CPython's `s[:n]` for a count `n` >= 0, the first `n` code points with a lone surrogate counted as one (pysem.ts: `[...s].slice(0, n).join('')`, the string itself when it has no more); the hand-written skilldraft's `bundle` cut each evidence prompt with `[:500]`. An exact `str` for a `str` and an `int`, anything else refused (TypeError). J94-7P: `--suite skill-draft` and the J94-7P corpus (lone surrogates, astral characters, cuts at every position) against Node."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "pyLstrip"
+py_name = "py_lstrip"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `pyLstrip` is CPython's `str.lstrip()` with no argument (pysem.ts measured its 29-character set against `str.isspace()`, as for `pyStrip`); the hand-written skillmine's `is_correction` called `.lstrip()`. An exact `str` for a `str`, anything else refused (TypeError)."
+
+[[adapter]]
+module = "runtime-ts/src/touch/log.ts"
+name = "isAgentId"
+py_name = "is_agent_id"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `isAgentId` is `AGENT_ID.test(s)`, `/^[A-Za-z0-9_-]{1,64}$/`, the port of touch/log.py's `AGENT_ID.fullmatch(s)` (ASCII classes, `$` the end of the input without the m flag, as `fullmatch` is); touch/log.ts is G7 and not compiled. The #266 join reads it: `--suite skill-install` and `--suite skill-improve` compare the agent-attributed uses."
+
+[[adapter]]
+module = "runtime-ts/src/touch/repo.ts"
+name = "findRepo"
+py_name = "find_repo"
+kind = "function"
+why = "Python is the reference: touch/repo.ts ports touch/repo.py (G7, not compiled); `find_repo`'s frozen `Repo` is answered as the plain object `{top, gitdir, id}` the TypeScript returns, null for none. `--suite skill-miner` compares `repo_key` and the session pieces' repositories."
+
+[[adapter]]
+module = "runtime-ts/src/touch/repo.ts"
+name = "relPath"
+py_name = "rel_path"
+kind = "function"
+why = "Python is the reference: `relPath` ports touch/repo.py's `relpath(repo, path)`, called with the `Repo` the plain object names (the one `findRepo` answered). The hand-written skillmine called `relpath` on the same repository and path."
+
+[[adapter]]
+module = "runtime-ts/src/touch/log.ts"
+name = "TouchLog"
+py_name = "TouchLog"
+kind = "class"
+methods = ["read"]
+why = "Python is the reference: touch/log.ts ports touch/log.py (G7, not compiled); `new TouchLog(home, repoId).read()` is `TouchLog(home, repo_id).read()`, the rows the dicts it decodes, as the hand-written skillmine read them. Only `read` is reached."
+
+[[adapter]]
+module = "node:path"
+name = "isAbsolute"
+py_name = "path_is_absolute"
+kind = "function"
+contract = "bool"
+why = "Node builtin: lib/path.js's `posix.isAbsolute` (the first character `/`) and, on Windows, `win32.isAbsolute` ported statement for statement (a leading `/` or `\\`, or a drive letter, `:` and one of them). CPython's `posixpath.isabs` is the same test; `ntpath.isabs('\\\\x')` answers True on CPython <= 3.12 and False on 3.13+, so it is not used. Windows unmeasured (no Windows host)."
+
+[[adapter]]
+module = "node:fs"
+name = "symlinkSync"
+py_name = "symlink_sync"
+kind = "function"
+why = "Node builtin: symlink(2) through `os.symlink` (`'dir'` is `target_is_directory` on Windows, libuv's `UV_FS_SYMLINK_DIR`; no junctions on either side), a failure CPython's OSError of the errno libuv reports (EEXIST, EACCES, EPERM: skillpromote falls back to a copy on EPERM/EACCES). `--suite skill-promote` compares the link and the copy fallback."
+
+[[adapter]]
+module = "node:fs"
+name = "readlinkSync"
+py_name = "readlink_sync"
+kind = "function"
+why = "Node builtin, no options: readlink(2), the target's bytes decoded as Node decodes a name (UTF-8 with one U+FFFD per invalid subpart, the `readdirSync` row's decode); a failure CPython's OSError (EINVAL for a path that is no link). skillpromote's `real` follows a dangling link with it; `--suite skill-promote` (J94-1's dangling and looping link specs)."
+
+[[adapter]]
+module = "runtime-ts/src/oserror.ts"
+name = "isOsError"
+py_name = "is_os_error"
+kind = "function"
+contract = "bool"
+why = "Node builtin semantics: `e instanceof Error && typeof e.code === 'string'`, true for every fs failure (an errno `code`) and a Node argument error (`ERR_*`). In the generated Python an fs failure is CPython's OSError, which no compiled class test (`isinstance(e, _JsError)`) sees, so the test is an adapter: any OSError (a Node fs failure always carries a `code`; an OSError without a named errno only comes from a hand-written test seam, which the hand-written modules caught as they caught every OSError), or a JS Error with a string `code`. The hand-written skillpromote tested `isinstance(e, OSError)`. `--suite skill-promote` (the copy fallback on EPERM/EACCES, a refused link) and `--suite skill-improve` (a rollback whose history file is missing)."

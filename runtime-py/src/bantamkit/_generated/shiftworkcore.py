@@ -202,7 +202,7 @@ def timestamp(now):
         if w is _JS_UNDEFINED:
             w = 2
         return _js_m_padStart(_js_str(n), w, "0")
-    return _js_str(pad(_js_date_utc(ms, "FullYear"), 4)) + "-" + _js_str(pad(_js_num(_js_date_utc(ms, "Month") + 1))) + "-" + _js_str(pad(_js_date_utc(ms, "Date"))) + ("T" + _js_str(pad(_js_date_utc(ms, "Hours"))) + ":" + _js_str(pad(_js_date_utc(ms, "Minutes"))) + ":" + _js_str(pad(_js_date_utc(ms, "Seconds"))) + "Z")
+    return "".join((_js_str(pad(_js_date_utc(ms, "FullYear"), 4)), "-", _js_str(pad(_js_num(_js_date_utc(ms, "Month") + 1))), "-", _js_str(pad(_js_date_utc(ms, "Date"))))) + "".join(("T", _js_str(pad(_js_date_utc(ms, "Hours"))), ":", _js_str(pad(_js_date_utc(ms, "Minutes"))), ":", _js_str(pad(_js_date_utc(ms, "Seconds"))), "Z"))
 
 
 _timestamp__typed = timestamp
@@ -219,11 +219,11 @@ def _reviews_refusal(units, declared_deps):
         for reviewed in listed(unit, "reviews"):
             target = (by_id._entries.get(reviewed, _JS_UNDEFINED) if type(by_id) is _JsMap and (type(reviewed) is str or type(reviewed) is int and -9007199254740992 <= reviewed <= 9007199254740992) else _js_m_get(by_id, reviewed))
             if target is _JS_UNDEFINED:
-                return "unit " + _js_str(id_) + " reviews " + _js_str(reviewed) + ", which no unit declares"
+                return "".join(("unit ", _js_str(id_), " reviews ", _js_str(reviewed), ", which no unit declares"))
             if not _js_m_includes(_js_coalesce_value((declared_deps._entries.get(unit, _JS_UNDEFINED) if type(declared_deps) is _JsMap and (type(unit) is str or type(unit) is int and -9007199254740992 <= unit <= 9007199254740992) else _js_m_get(declared_deps, unit)), []), reviewed):
-                return "unit " + _js_str(id_) + " reviews " + _js_str(reviewed) + " but does not depend on it"
+                return "".join(("unit ", _js_str(id_), " reviews ", _js_str(reviewed), " but does not depend on it"))
             if (_js_h6 == role if type(_js_h6 := text(_field__typed(target, "role"))) is type(role) is str or type(_js_h6) is type(role) is int and -9007199254740992 <= _js_h6 <= 9007199254740992 and -9007199254740992 <= role <= 9007199254740992 else _js_strict_eq(_js_h6, role)):
-                return "unit " + _js_str(id_) + " reviews " + _js_str(reviewed) + " in the same role " + _js_str(role) + "; a review needs another role"
+                return "".join(("unit ", _js_str(id_), " reviews ", _js_str(reviewed), " in the same role ", _js_str(role), "; a review needs another role"))
     return None
 
 
@@ -247,23 +247,23 @@ def _investigation_refusal(doc, units):
         id_ = text(_field__typed(unit, "id"))
         for tested in strings((_js_h7._entries.get("tests", _JS_UNDEFINED) if type(_js_h7 := _js_get(unit, "v")) is _JsMap else _js_m_get(_js_h7, "tests"))):
             if not _js_m_includes(hypotheses, tested):
-                return "unit " + _js_str(id_) + " tests " + _js_str(tested) + ", which no hypothesis declares"
+                return "".join(("unit ", _js_str(id_), " tests ", _js_str(tested), ", which no hypothesis declares"))
         replayed = (_js_h8._entries.get("replay_of", _JS_UNDEFINED) if type(_js_h8 := _js_get(unit, "v")) is _JsMap else _js_m_get(_js_h8, "replay_of"))
         if replayed is _JS_UNDEFINED or _js_get(replayed, "t") == "null":
             continue
         name = py_format(replayed)
         target = _js_m_get(by_id, _js_get(replayed, "v")) if _js_get(replayed, "t") == "str" else _JS_UNDEFINED
         if target is _JS_UNDEFINED:
-            return "unit " + _js_str(id_) + " replays " + _js_str(name) + ", which no unit declares"
+            return "".join(("unit ", _js_str(id_), " replays ", _js_str(name), ", which no unit declares"))
         role = text(_field__typed(unit, "role"))
         if (_js_h9 == role if type(_js_h9 := text(_field__typed(target, "role"))) is type(role) is str or type(_js_h9) is type(role) is int and -9007199254740992 <= _js_h9 <= 9007199254740992 and -9007199254740992 <= role <= 9007199254740992 else _js_strict_eq(_js_h9, role)):
-            return "unit " + _js_str(id_) + " replays " + _js_str(name) + " in the same role " + _js_str(role) + "; a replay needs another role"
+            return "".join(("unit ", _js_str(id_), " replays ", _js_str(name), " in the same role ", _js_str(role), "; a replay needs another role"))
         procedure = (_js_h10._entries.get("procedure", _JS_UNDEFINED) if type(_js_h10 := _js_get(target, "v")) is _JsMap else _js_m_get(_js_h10, "procedure"))
         if procedure is _JS_UNDEFINED or _js_get(procedure, "t") == "null":
-            return "unit " + _js_str(id_) + " replays " + _js_str(name) + ", which names no procedure"
+            return "".join(("unit ", _js_str(id_), " replays ", _js_str(name), ", which names no procedure"))
         mine = (_js_h11._entries.get("procedure", _JS_UNDEFINED) if type(_js_h11 := _js_get(unit, "v")) is _JsMap else _js_m_get(_js_h11, "procedure"))
         if mine is _JS_UNDEFINED or not _js_strict_eq(_js_get(mine, "t"), _js_get(procedure, "t")) or not _js_strict_eq(_js_get(mine, "v"), _js_get(procedure, "v")):
-            return "unit " + _js_str(id_) + " replays " + _js_str(name) + " with a different procedure"
+            return "".join(("unit ", _js_str(id_), " replays ", _js_str(name), " with a different procedure"))
     return None
 
 
@@ -340,7 +340,7 @@ def _experimentation_refusal(doc, units):
         author = text(_field__typed(candidate, "author_role"))
         role = text(_field__typed(unit, "role"))
         if (author != role if type(author) is type(role) is str or type(author) is type(role) is int and -9007199254740992 <= author <= 9007199254740992 and -9007199254740992 <= role <= 9007199254740992 else not _js_strict_eq(author, role)):
-            return "unit " + _js_str(text(_field__typed(unit, "id"))) + " is a candidate authored by " + _js_str(author) + " but runs as " + _js_str(role)
+            return "".join(("unit ", _js_str(text(_field__typed(unit, "id"))), " is a candidate authored by ", _js_str(author), " but runs as ", _js_str(role)))
     return None
 
 
@@ -470,13 +470,13 @@ def _submit_refusal__typed(doc, unit, status, history_entry):
             return "candidate " + _js_str(id_) + " submitted no commit; report {kind: commit, ref: <full sha>}"
         commit = _js_list_at(commits, 0)
         if not _js_truthy(full_sha(_js_get(commit, "v") if _js_get(commit, "t") == "str" else None)):
-            return "candidate " + _js_str(id_) + " commit " + _js_str(py_format(commit)) + " is not a full sha"
+            return "".join(("candidate ", _js_str(id_), " commit ", _js_str(py_format(commit)), " is not a full sha"))
         scores = _produced_refs(produced, "score")
         if len(scores) == 0:
             return "candidate " + _js_str(id_) + " submitted no score; report {kind: score, ref: <number>}"
         score = _js_list_at(scores, 0)
         if score_value(_js_get(score, "v") if _js_get(score, "t") == "str" else None) is None:
-            return "candidate " + _js_str(id_) + " score " + _js_str(py_format(score)) + " is not a number"
+            return "".join(("candidate ", _js_str(id_), " score ", _js_str(py_format(score)), " is not a number"))
     by_id = _JsMap([[text(_field__typed(u, "id")), u] for u in _js_array("map", _js_get(_sub_list__typed(_sub_dict__typed(doc, "plan"), "units"), "v"))])
     for reviewed in strings(_js_m_get(_js_get(unit, "v"), "reviews")):
         target = (by_id._entries.get(reviewed, _JS_UNDEFINED) if type(by_id) is _JsMap and (type(reviewed) is str or type(reviewed) is int and -9007199254740992 <= reviewed <= 9007199254740992) else _js_m_get(by_id, reviewed))
@@ -484,12 +484,12 @@ def _submit_refusal__typed(doc, unit, status, history_entry):
             continue
         [sha] = _js_destructure(_submission(target), 1)
         if sha is None or _js_get(sha, "t") == "null":
-            return "unit " + _js_str(id_) + " validates " + _js_str(reviewed) + ", which has submitted no commit"
+            return "".join(("unit ", _js_str(id_), " validates ", _js_str(reviewed), ", which has submitted no commit"))
         refs = _produced_refs(produced, "validated-sha")
         if len(refs) == 0:
-            return "unit " + _js_str(id_) + " validates " + _js_str(reviewed) + " but reports no validated-sha"
+            return "".join(("unit ", _js_str(id_), " validates ", _js_str(reviewed), " but reports no validated-sha"))
         if not any(_same_value(ref, sha) for ref in refs):
-            return "unit " + _js_str(id_) + " validated " + _js_str(py_format((refs[0] if 0 < len(refs) else _js_list_at(refs, 0)))) + ", but " + _js_str(reviewed) + " submitted " + _js_str(py_format(sha))
+            return "".join(("unit ", _js_str(id_), " validated ", _js_str(py_format((refs[0] if 0 < len(refs) else _js_list_at(refs, 0)))), ", but ", _js_str(reviewed), " submitted ", _js_str(py_format(sha))))
     return None
 
 
@@ -506,13 +506,13 @@ def submit_refusal(doc, unit, status, history_entry):
             return "candidate " + _js_str(id_) + " submitted no commit; report {kind: commit, ref: <full sha>}"
         commit = _js_list_at(commits, 0)
         if not _js_truthy(full_sha(_js_get(commit, "v") if _js_get(commit, "t") == "str" else None)):
-            return "candidate " + _js_str(id_) + " commit " + _js_str(py_format(commit)) + " is not a full sha"
+            return "".join(("candidate ", _js_str(id_), " commit ", _js_str(py_format(commit)), " is not a full sha"))
         scores = _produced_refs(produced, "score")
         if len(scores) == 0:
             return "candidate " + _js_str(id_) + " submitted no score; report {kind: score, ref: <number>}"
         score = _js_list_at(scores, 0)
         if score_value(_js_get(score, "v") if _js_get(score, "t") == "str" else None) is None:
-            return "candidate " + _js_str(id_) + " score " + _js_str(py_format(score)) + " is not a number"
+            return "".join(("candidate ", _js_str(id_), " score ", _js_str(py_format(score)), " is not a number"))
     by_id = _JsMap([[text(_field__typed(u, "id")), u] for u in _js_array("map", _js_get(_sub_list__typed(_sub_dict__typed(doc, "plan"), "units"), "v"))])
     for reviewed in strings(_js_m_get(_js_get(unit, "v"), "reviews")):
         target = (by_id._entries.get(reviewed, _JS_UNDEFINED) if type(by_id) is _JsMap and (type(reviewed) is str or type(reviewed) is int and -9007199254740992 <= reviewed <= 9007199254740992) else _js_m_get(by_id, reviewed))
@@ -520,12 +520,12 @@ def submit_refusal(doc, unit, status, history_entry):
             continue
         [sha] = _js_destructure(_submission(target), 1)
         if sha is None or _js_get(sha, "t") == "null":
-            return "unit " + _js_str(id_) + " validates " + _js_str(reviewed) + ", which has submitted no commit"
+            return "".join(("unit ", _js_str(id_), " validates ", _js_str(reviewed), ", which has submitted no commit"))
         refs = _produced_refs(produced, "validated-sha")
         if len(refs) == 0:
-            return "unit " + _js_str(id_) + " validates " + _js_str(reviewed) + " but reports no validated-sha"
+            return "".join(("unit ", _js_str(id_), " validates ", _js_str(reviewed), " but reports no validated-sha"))
         if not any(_same_value(ref, sha) for ref in refs):
-            return "unit " + _js_str(id_) + " validated " + _js_str(py_format((refs[0] if 0 < len(refs) else _js_list_at(refs, 0)))) + ", but " + _js_str(reviewed) + " submitted " + _js_str(py_format(sha))
+            return "".join(("unit ", _js_str(id_), " validated ", _js_str(py_format((refs[0] if 0 < len(refs) else _js_list_at(refs, 0)))), ", but ", _js_str(reviewed), " submitted ", _js_str(py_format(sha))))
     return None
 
 
@@ -590,7 +590,7 @@ def dropped_review(doc, unit):
     for reviewed in strings(_js_m_get(_js_get(unit, "v"), "reviews")):
         target = find_unit(doc, reviewed)
         if target is not None and text(_field__typed(target, "status")) == "dropped":
-            return "unit " + _js_str(text(_field__typed(unit, "id"))) + " reviews " + _js_str(reviewed) + ", which was dropped; remove it from reviews or restore it"
+            return "".join(("unit ", _js_str(text(_field__typed(unit, "id"))), " reviews ", _js_str(reviewed), ", which was dropped; remove it from reviews or restore it"))
     return None
 
 
@@ -765,13 +765,13 @@ def _model_refusal__typed(document, unit_id, unit, accounting):
     if allowed is _JS_UNDEFINED:
         return None
     if _js_get(allowed, "t") != "list" or not all(_js_get(model, "t") == "str" for model in _js_array("every", _js_get(allowed, "v"))):
-        return "unit " + unit_id + " in role " + _js_str(role) + " cannot clock out: job.roles." + _js_str(role) + " is not a list of model identifiers, so it allows no model"
+        return "".join(("unit ", unit_id, " in role ", _js_str(role), " cannot clock out: job.roles.", _js_str(role), " is not a list of model identifiers, so it allows no model"))
     names = _js_list_join([py_format(model) for model in _js_array("map", _js_get(allowed, "v"))], ", ")
     offered = _js_m_get(as_patch(accounting), "model")
     if offered is _JS_UNDEFINED or _js_get(offered, "t") == "null":
-        return "unit " + unit_id + " in role " + _js_str(role) + " reported no model, but job.roles." + _js_str(role) + " allows only: " + names
+        return "".join(("unit ", unit_id, " in role ", _js_str(role), " reported no model, but job.roles.", _js_str(role), " allows only: ", names))
     if not any(_js_get(model, "t") == "str" and _js_get(offered, "t") == "str" and _js_strict_eq(_js_get(model, "v"), _js_get(offered, "v")) for model in _js_array("some", _js_get(allowed, "v"))):
-        return "unit " + unit_id + " in role " + _js_str(role) + " reported model " + _js_str(py_format(offered)) + ", which job.roles." + _js_str(role) + " does not allow: " + names
+        return "".join(("unit ", unit_id, " in role ", _js_str(role), " reported model ", _js_str(py_format(offered)), ", which job.roles.", _js_str(role), " does not allow: ", names))
     return None
 
 
@@ -784,13 +784,13 @@ def model_refusal(document, unit_id, unit, accounting):
     if allowed is _JS_UNDEFINED:
         return None
     if _js_get(allowed, "t") != "list" or not all(_js_get(model, "t") == "str" for model in _js_array("every", _js_get(allowed, "v"))):
-        return "unit " + _js_str(unit_id) + " in role " + _js_str(role) + " cannot clock out: job.roles." + _js_str(role) + " is not a list of model identifiers, so it allows no model"
+        return "".join(("unit ", _js_str(unit_id), " in role ", _js_str(role), " cannot clock out: job.roles.", _js_str(role), " is not a list of model identifiers, so it allows no model"))
     names = _js_list_join([py_format(model) for model in _js_array("map", _js_get(allowed, "v"))], ", ")
     offered = _js_m_get(as_patch(accounting), "model")
     if offered is _JS_UNDEFINED or _js_get(offered, "t") == "null":
-        return "unit " + _js_str(unit_id) + " in role " + _js_str(role) + " reported no model, but job.roles." + _js_str(role) + " allows only: " + names
+        return "".join(("unit ", _js_str(unit_id), " in role ", _js_str(role), " reported no model, but job.roles.", _js_str(role), " allows only: ", names))
     if not any(_js_get(model, "t") == "str" and _js_get(offered, "t") == "str" and _js_strict_eq(_js_get(model, "v"), _js_get(offered, "v")) for model in _js_array("some", _js_get(allowed, "v"))):
-        return "unit " + _js_str(unit_id) + " in role " + _js_str(role) + " reported model " + _js_str(py_format(offered)) + ", which job.roles." + _js_str(role) + " does not allow: " + names
+        return "".join(("unit ", _js_str(unit_id), " in role ", _js_str(role), " reported model ", _js_str(py_format(offered)), ", which job.roles.", _js_str(role), " does not allow: ", names))
     return None
 
 
@@ -806,7 +806,7 @@ def _accounting_refusal__typed(unit_id, unit, accounting, shape):
     problem = schema_error(dump_json(_dict___typed([["accounting", line]])), schema)
     if problem is None:
         return None
-    return "unit " + unit_id + " in role " + _js_str(text(_field__typed(unit, "role"))) + " reported an accounting line the schema refuses: " + _js_str(problem)
+    return "".join(("unit ", unit_id, " in role ", _js_str(text(_field__typed(unit, "role"))), " reported an accounting line the schema refuses: ", _js_str(problem)))
 
 
 def accounting_refusal(unit_id, unit, accounting, shape):
@@ -823,7 +823,7 @@ def accounting_refusal(unit_id, unit, accounting, shape):
     problem = schema_error(dump_json(_dict___typed([["accounting", line]])), schema)
     if problem is None:
         return None
-    return "unit " + _js_str(unit_id) + " in role " + _js_str(text(_field__typed(unit, "role"))) + " reported an accounting line the schema refuses: " + _js_str(problem)
+    return "".join(("unit ", _js_str(unit_id), " in role ", _js_str(text(_field__typed(unit, "role"))), " reported an accounting line the schema refuses: ", _js_str(problem)))
 
 
 def _reserved_refusal__typed(unit_id, unit, accounting):
@@ -833,7 +833,7 @@ def _reserved_refusal__typed(unit_id, unit, accounting):
     present = [key for key in RESERVED_LEDGER_KEYS if _js_m_has(line, key)]
     if len(present) == 0:
         return None
-    return "unit " + unit_id + " in role " + _js_str(text(_field__typed(unit, "role"))) + " reported an accounting line that sets the runtime's own keys: " + _js_list_join(present, ", ")
+    return "".join(("unit ", unit_id, " in role ", _js_str(text(_field__typed(unit, "role"))), " reported an accounting line that sets the runtime's own keys: ", _js_list_join(present, ", ")))
 
 
 def reserved_refusal(unit_id, unit, accounting):
@@ -845,7 +845,7 @@ def reserved_refusal(unit_id, unit, accounting):
     present = [key for key in RESERVED_LEDGER_KEYS if _js_m_has(line, key)]
     if len(present) == 0:
         return None
-    return "unit " + _js_str(unit_id) + " in role " + _js_str(text(_field__typed(unit, "role"))) + " reported an accounting line that sets the runtime's own keys: " + _js_list_join(present, ", ")
+    return "".join(("unit ", _js_str(unit_id), " in role ", _js_str(text(_field__typed(unit, "role"))), " reported an accounting line that sets the runtime's own keys: ", _js_list_join(present, ", ")))
 
 
 def agreements_change(doc, change):
@@ -864,7 +864,7 @@ def agreements_change(doc, change):
             listed.append(value)
             adopted.append(value)
     if len(listed) > AGREEMENTS_MAX:
-        return "agreements would number " + _js_str(len(listed)) + "; retire one first (at most " + _js_str(AGREEMENTS_MAX) + ")"
+        return "".join(("agreements would number ", _js_str(len(listed)), "; retire one first (at most ", _js_str(AGREEMENTS_MAX), ")"))
     if len(adopted) == 0 and len(retired) == 0:
         return None
     return [listed, adopted, retired]
@@ -907,7 +907,7 @@ def _follow_ups_graph_refusal__typed(doc, unit, items):
         for item in items:
             role = (item._entries.get("role", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "role"))
             if role is _JS_UNDEFINED or _js_get(role, "t") != "str" or not _js_m_has(_js_get(roles, "v"), _js_get(role, "v")):
-                return "follow-up " + _js_str(shown((item._entries.get("id", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "id")))) + " has role " + _js_str(shown(role)) + ", which job.roles does not declare"
+                return "".join(("follow-up ", _js_str(shown((item._entries.get("id", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "id")))), " has role ", _js_str(shown(role)), ", which job.roles does not declare"))
     return None
 
 
@@ -926,7 +926,7 @@ def follow_ups_graph_refusal(doc, unit, items):
         for item in items:
             role = (item._entries.get("role", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "role"))
             if role is _JS_UNDEFINED or _js_get(role, "t") != "str" or not _js_m_has(_js_get(roles, "v"), _js_get(role, "v")):
-                return "follow-up " + _js_str(shown((item._entries.get("id", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "id")))) + " has role " + _js_str(shown(role)) + ", which job.roles does not declare"
+                return "".join(("follow-up ", _js_str(shown((item._entries.get("id", _JS_UNDEFINED) if type(item) is _JsMap else _js_m_get(item, "id")))), " has role ", _js_str(shown(role)), ", which job.roles does not declare"))
     return None
 
 
@@ -1036,7 +1036,7 @@ def _brief_text(ticket):
         return _js_list_join(_js_m_split(text(field(ticket, key)), "\r\n"), "\n")
     def strip(value, *_js_extra):
         return _js_dispatch(value, "replace", _js_m_replace, _JS_RE_1, "")
-    return "# " + _js_str(text(_field__typed(ticket, "id"))) + " — " + _js_str(lf("title")) + "\n\n" + _js_str(strip(lf("brief"))) + "\n\n" + ("## Data shape\n\n" + _js_str(strip(lf("data_shape"))) + "\n\n") + ("## Verify\n\n`" + _js_str(lf("verify")) + "`\n")
+    return "".join(("# ", _js_str(text(_field__typed(ticket, "id"))), " — ", _js_str(lf("title")), "\n\n", _js_str(strip(lf("brief"))), "\n\n")) + ("## Data shape\n\n" + _js_str(strip(lf("data_shape"))) + "\n\n") + ("## Verify\n\n`" + _js_str(lf("verify")) + "`\n")
 
 
 def _refused(refusal):
@@ -1064,7 +1064,7 @@ def draft_plan(args, schema):
             role = text(_field__typed(t, "role"))
             if not (role in _js_h38._entries if type(_js_h38 := _js_get(roles, "v")) is _JsMap and (type(role) is str or type(role) is int and -9007199254740992 <= role <= 9007199254740992) else role in _js_h38._items if type(_js_h38) is _JsSet and (type(role) is str or type(role) is int and -9007199254740992 <= role <= 9007199254740992) else _js_m_has(_js_h38, role)):
                 declared = _js_list_join(_js_m_sort([*_js_m_keys(_js_get(roles, "v"))]), ", ")
-                return _refused(_error_result__typed("ticket " + _js_str(text(_field__typed(t, "id"))) + " names role " + _js_str(role) + ", which job.roles does not declare; declared is " + declared))
+                return _refused(_error_result__typed("".join(("ticket ", _js_str(text(_field__typed(t, "id"))), " names role ", _js_str(role), ", which job.roles does not declare; declared is ", declared))))
     briefs_dir = DRAFT_BRIEFS_DIR if _is_none(_js_get(args, "briefsDir")) else text(_js_get(args, "briefsDir"))
     checkpoint = DRAFT_CHECKPOINT if _is_none(_js_get(args, "checkpoint")) else text(_js_get(args, "checkpoint"))
     prefix = _js_dispatch(briefs_dir, "replace", _js_m_replace, _JS_RE_2, "")
@@ -1093,7 +1093,7 @@ def draft_plan(args, schema):
             else:
                 _js_m_set(handoff, key, value)
     _js_m_delete(handoff, "next_action")
-    composed_handoff = {"t": "dict", "v": _JsMap([["next_action", _str___typed("Read " + _js_str(cursor_brief) + " and clock in " + _js_str(cursor) + ".")], *handoff])}
+    composed_handoff = {"t": "dict", "v": _JsMap([["next_action", _str___typed("".join(("Read ", _js_str(cursor_brief), " and clock in ", _js_str(cursor), ".")))], *handoff])}
     artifacts = [_dict___typed([["path", str_(_js_get(b, "path"))], ["role", _str___typed("brief")]]) for b in briefs]
     if not _is_none(_js_get(args, "artifacts")):
         _js_m_push(artifacts, *_js_get(_js_get(args, "artifacts"), "v"))

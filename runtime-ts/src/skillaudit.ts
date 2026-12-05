@@ -73,7 +73,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { BantamError } from './errors.js';
-import { cmpCodepoint, PY_WS_CLASS, pyStrip } from './pysem.js';
+import { cmpCodepoint, pyEndsWithAlpha, pyHasAlnum, pyStartsWithAlpha, pyStartsWithSpace, pyStrip } from './pysem.js';
 import { reprValue } from './pyjson.js';
 
 // The file a skill IS. Case-sensitive: the host loads this name and so does this reader.
@@ -119,13 +119,13 @@ export const KIND_NEVER_INVOKED = 'never-invoked';
 export const KIND_FRONTMATTER = 'frontmatter-malformed';
 export const KIND_NAME_MISMATCH = 'name-mismatch';
 
-export const SEVERITY: Readonly<Record<string, string>> = {
-  [KIND_SHARED_PHRASE]: 'high',
-  [KIND_OVER_BUDGET]: 'high',
-  [KIND_NEVER_INVOKED]: 'low',
-  [KIND_FRONTMATTER]: 'medium',
-  [KIND_NAME_MISMATCH]: 'medium',
-};
+export const SEVERITY: Readonly<Record<string, string>> = Object.fromEntries([
+  [KIND_SHARED_PHRASE, 'high'],
+  [KIND_OVER_BUDGET, 'high'],
+  [KIND_NEVER_INVOKED, 'low'],
+  [KIND_FRONTMATTER, 'medium'],
+  [KIND_NAME_MISMATCH, 'medium'],
+]);
 
 /** Reporting order for findings, and the order the contract lists them in. */
 export const FINDING_ORDER = [
@@ -164,15 +164,11 @@ const KEY_ROUTER = 'router';
 /** The values YAML spells `true` with. A `router:` carrying anything else is not a router. */
 const TRUE_VALUES = new Set(['true', 'True', 'TRUE', 'yes', 'Yes', 'YES', 'on', 'On', 'ON']);
 
-/** The two characters a YAML scalar can be wrapped in whole. A value opens with at most one. */
-const SCALAR_QUOTES = ['"', "'"] as const;
-
 // The escape character inside a DOUBLE-quoted scalar, and the only two sequences this reader
 // resolves — `\"` for a quote and `\\` for a backslash. Every other `\x` is left as written,
 // because inventing YAML's full escape table is a second thing two runtimes would have to
 // agree about character for character.
 const BACKSLASH = '\\';
-const DOUBLE_ESCAPES = new Set(['"', BACKSLASH]);
 
 /**
  * The audit could not be run at all: the message names what was seen at `root`.
@@ -217,10 +213,9 @@ export class SkillAuditError extends BantamError {}
  *   that argument and would have to re-establish it.
  */
 
-/** `line[:1].isspace()`: whether the line is a FOLD rather than a key. */
-const STARTS_WITH_PY_SPACE = new RegExp(`^${PY_WS_CLASS}`);
+/** `line[:1].isspace()`: whether the line is a FOLD rather than a key (`pysem.pyStartsWithSpace`). */
 function startsWithSpace(line: string): boolean {
-  return STARTS_WITH_PY_SPACE.test(line);
+  return pyStartsWithSpace(line);
 }
 
 /** `sorted(paths, key=lambda p: p.parts)`: a tuple comparison, segment by segment. */
@@ -233,10 +228,9 @@ function cmpParts(a: readonly string[], b: readonly string[]): number {
   return a.length - b.length;
 }
 
-/** `str.isalpha()` for ONE character: `L*` and nothing wider. */
-const LETTER = /\p{L}/u;
-/** `str.isalnum()`: `L*` plus every numeric category. */
-const ALNUM = /[\p{L}\p{N}]/u;
+// `str.isalpha()` of the code point a text starts or ends with (`L*` and nothing wider) is
+// `pysem.pyStartsWithAlpha` / `pyEndsWithAlpha`; `str.isalnum()` over a phrase (`L*` plus every
+// numeric category) is `pysem.pyHasAlnum`.
 
 // ---------------------------------------------------------------------------- the answer
 
@@ -255,12 +249,17 @@ export interface OmissionDict {
  * at all. `what` is the paths, relative to the root, in scan order.
  */
 export class Omission {
-  constructor(
-    public readonly subject: string,
-    public readonly count: number,
-    public readonly size: number = 0,
-    public readonly what: string = '',
-  ) {}
+  public readonly subject: string;
+  public readonly count: number;
+  public readonly size: number;
+  public readonly what: string;
+
+  constructor(subject: string, count: number, size: number = 0, what: string = '') {
+    this.subject = subject;
+    this.count = count;
+    this.size = size;
+    this.what = what;
+  }
 
   asDict(): OmissionDict {
     return { subject: this.subject, count: this.count, size: this.size, what: this.what };
@@ -281,11 +280,15 @@ export interface FindingDict {
  * is a machine fact and not a sentence. Wording for a person is Layer 2's job.
  */
 export class Finding {
-  constructor(
-    public readonly kind: string,
-    public readonly skills: readonly string[],
-    public readonly detail: string,
-  ) {}
+  public readonly kind: string;
+  public readonly skills: readonly string[];
+  public readonly detail: string;
+
+  constructor(kind: string, skills: readonly string[], detail: string) {
+    this.kind = kind;
+    this.skills = skills;
+    this.detail = detail;
+  }
 
   get severity(): string {
     return SEVERITY[this.kind]!;
@@ -306,13 +309,25 @@ export interface AuditDict {
 
 /** The whole answer. `skills` plus every omission's `count` is every `SKILL.md` found. */
 export class Audit {
+  public readonly roots: readonly string[];
+  public readonly skills: number;
+  public readonly catalogueBytes: number;
+  public readonly findings: readonly Finding[];
+  public readonly omissions: readonly Omission[];
+
   constructor(
-    public readonly roots: readonly string[],
-    public readonly skills: number,
-    public readonly catalogueBytes: number,
-    public readonly findings: readonly Finding[] = [],
-    public readonly omissions: readonly Omission[] = [],
-  ) {}
+    roots: readonly string[],
+    skills: number,
+    catalogueBytes: number,
+    findings: readonly Finding[] = [],
+    omissions: readonly Omission[] = [],
+  ) {
+    this.roots = roots;
+    this.skills = skills;
+    this.catalogueBytes = catalogueBytes;
+    this.findings = findings;
+    this.omissions = omissions;
+  }
 
   asDict(): AuditDict {
     return {
@@ -372,6 +387,13 @@ const descriptionBytes = (s: Skill): number => Buffer.byteLength(s.description, 
 
 // ------------------------------------------------------------------------------ the scan
 
+/** `path.join(root, ...parts)`, one part at a time (each a plain entry name the walk read). */
+function joinAll(root: string, parts: readonly string[]): string {
+  let out = join(root);
+  for (const part of parts) out = join(out, part);
+  return out;
+}
+
 /** `os.path.realpath`: the real path, or the path as given when it cannot be resolved. */
 function realOf(path: string): string {
   try {
@@ -413,7 +435,7 @@ function scanTree(root: string): { files: string[][]; versions: string[][]; link
   const linked = new Set<string>();
   const entered = new Set<string>();
   const visit = (rel: string[], chain: ReadonlySet<string>, viaLink: boolean): void => {
-    const here = join(root, ...rel);
+    const here = joinAll(root, rel);
     let entries;
     try {
       entries = readdirSync(here, { withFileTypes: true });
@@ -464,54 +486,39 @@ function scanTree(root: string): { files: string[][]; versions: string[][]; link
 // -------------------------------------------------------------- the whole-value scalar
 
 /**
- * Index of the quote that CLOSES a scalar opened at index 0, or `-1` when none does.
+ * A scalar opened at index 0 whose CLOSING quote is its last unit: the whole value is one scalar.
  *
  * YAML has exactly two escape rules for this and this reader implements exactly two: inside a
- * `"` scalar a backslash escapes whatever follows it, so `\"` does not close; inside a `'`
- * scalar a doubled `''` is one literal apostrophe, so it does not close either. A quote that
- * is never closed returns `-1`, which is what makes an unterminated value a literal.
+ * `"` scalar a backslash escapes whatever unit follows it, so `\"` does not close; inside a `'`
+ * scalar a doubled `''` is one literal apostrophe, so it does not close either. The first quote
+ * neither rule consumes closes the scalar, and a value is one scalar only when that quote is its
+ * last unit; one that is never closed is a literal.
+ *
+ * Each pattern is that scan written as its token loop (J94-5P, #316 G6): after the opening quote,
+ * runs of plain units and escape tokens (`\` and any unit, spelled as the two classes that make
+ * up "any": a quote or a backslash, or neither; `''`), then the closing quote at `$` (the end of
+ * the input: no `m` flag). The tokens are told apart by their first unit, so the only way through
+ * is the scan's own, and `$` holds exactly when the quote the scan stops at is the last unit.
+ * Without the `u` flag a class matches one UTF-16 unit, as the scan read one, and a negated class
+ * matches a line terminator too.
  */
-function scalarClose(value: string, quote: string): number {
-  let index = 1;
-  while (index < value.length) {
-    const char = value[index]!;
-    if (quote === '"' && char === BACKSLASH) {
-      index += 2;
-      continue;
-    }
-    if (char === quote) {
-      if (quote === "'" && value.slice(index + 1, index + 2) === quote) {
-        index += 2;
-        continue;
-      }
-      return index;
-    }
-    index += 1;
-  }
-  return -1;
-}
+const WHOLE_DOUBLE = /^"[^"\\]*(?:\\(?:["\\]|[^"\\])[^"\\]*)*"$/;
+const WHOLE_SINGLE = /^'[^']*(?:''[^']*)*'$/;
 
 /**
- * The content of a quoted scalar as the host's parser would hand it over.
+ * The content of a `"` scalar as the host's parser would hand it over: `\\` is one backslash and
+ * `\"` one quote, and every other `\x` stays as written.
  *
- * Only the escapes `scalarClose` honours are resolved, so the two functions cannot disagree
- * about what was inside the scalar and what closed it.
+ * Scanned left to right, a run of backslashes pairs up from its first (nothing before a run can
+ * reach into it: an escape takes one unit and the unit before the run is not a backslash), which
+ * is how `split` cuts it; inside each piece no `\\` is left, so every `\"` there is an escape.
  */
-function unescape(content: string, quote: string): string {
-  if (quote === "'") return content.split("''").join("'");
-  let out = '';
-  let index = 0;
-  while (index < content.length) {
-    const char = content[index]!;
-    if (char === BACKSLASH && DOUBLE_ESCAPES.has(content.slice(index + 1, index + 2))) {
-      out += content[index + 1]!;
-      index += 2;
-      continue;
-    }
-    out += char;
-    index += 1;
-  }
-  return out;
+function unescapeDouble(content: string): string {
+  if (!content.includes(BACKSLASH)) return content;
+  return content
+    .split(BACKSLASH + BACKSLASH)
+    .map((piece) => piece.split(BACKSLASH + '"').join('"'))
+    .join(BACKSLASH);
 }
 
 /**
@@ -522,10 +529,8 @@ function unescape(content: string, quote: string): string {
  * both of its phrases survive. `"never closed` never closes and is left alone too.
  */
 export function unwrapScalar(value: string): string {
-  for (const quote of SCALAR_QUOTES) {
-    if (value.length < 2 || !value.startsWith(quote)) continue;
-    if (scalarClose(value, quote) === value.length - 1) return unescape(value.slice(1, -1), quote);
-  }
+  if (WHOLE_DOUBLE.test(value)) return unescapeDouble(value.slice(1, -1));
+  if (WHOLE_SINGLE.test(value)) return value.slice(1, -1).split("''").join("'");
   return value;
 }
 
@@ -586,35 +591,54 @@ function parseFrontmatter(text: string): [Map<string, string> | null, string | n
 // ----------------------------------------------------------------------------- phrases
 
 /**
- * `_is_letter(text, index)` on the reference, and `text` is a CODE POINT array here for the
- * reason porting note 1 gives: `str[i]` in Python is the i-th code point, `str[i]` in
- * JavaScript is the i-th UTF-16 code UNIT, and above U+FFFF those are not the same character.
- * Indexing units hands `\p{L}` a lone surrogate, which is not a letter in any category, so a
- * non-BMP letter beside an apostrophe stops flanking it and the apostrophe becomes a delimiter
- * the reference suppressed. Measured on `trigger-kit/1.0.0/skills/astral-a` and `astral-b`:
- * unit indexing invents a `shared-trigger-phrase` over `并发` that the reference does not emit.
+ * The texts between consecutive APOSTROPHE delimiters in `text`, the text before the first and
+ * after the last included (one more than there are delimiters). For `"`, which always delimits,
+ * that is `text.split('"')`.
+ *
+ * `'` delimits only where it is not flanked by letters on BOTH sides, which is what separates
+ * `'race condition'` from `don't`. Measured on the fixture tree: the naive rule reports a third
+ * `shared-trigger-phrase` over the junk string between two contractions, so this is the one line
+ * that separates a correct reader from a plausible one.
+ *
+ * `split` cuts at every `'` (an ASCII unit never cuts a surrogate pair); a `'` that does not
+ * delimit is put back between its two pieces. Its neighbours are the CODE POINT the text before
+ * it ends with and the one the piece after it starts with (`pyEndsWithAlpha`,
+ * `pyStartsWithAlpha`); an empty side is the start or the end of the text or another `'`, none
+ * of them a letter. Code points, not units, for the reason porting note 1 gives: `str[i]` in
+ * Python is the i-th code point, `str[i]` in JavaScript is the i-th UTF-16 code UNIT, and above
+ * U+FFFF those are not the same character. A unit would hand `\p{L}` a lone surrogate, which is
+ * not a letter in any category, so a non-BMP letter beside an apostrophe would stop flanking it
+ * and the apostrophe would become a delimiter the reference suppressed. Measured on
+ * `trigger-kit/1.0.0/skills/astral-a` and `astral-b`: unit indexing invents a
+ * `shared-trigger-phrase` over `并发` that the reference does not emit.
  */
-function isLetter(chars: readonly string[], index: number): boolean {
-  if (index < 0 || index >= chars.length) return false;
-  return LETTER.test(chars[index]!);
+function betweenApostrophes(text: string): string[] {
+  const out: string[] = [];
+  let current: string | null = null;
+  for (const piece of text.split("'")) {
+    if (current === null) {
+      current = piece;
+    } else if (pyEndsWithAlpha(current) && pyStartsWithAlpha(piece)) {
+      current += "'" + piece;
+    } else {
+      out.push(current);
+      current = piece;
+    }
+  }
+  if (current !== null) out.push(current);
+  return out;
 }
 
 /**
- * The positions where `quote` opens or closes a phrase, in CODE POINTS.
- *
- * `"` always delimits. `'` delimits only where it is not flanked by letters on BOTH sides,
- * which is what separates `'race condition'` from `don't`. Measured on the fixture tree: the
- * naive rule reports a third `shared-trigger-phrase` over the junk string between two
- * contractions, so this is the one line that separates a correct reader from a plausible one.
+ * Into `found`, each pair's text not yet in it: the text between the first and second delimiter,
+ * the third and fourth, ... (the odd entries of `texts`, never the last: the text after the last
+ * delimiter opens nothing).
  */
-function delimiters(chars: readonly string[], quote: string): number[] {
-  const positions: number[] = [];
-  for (let index = 0; index < chars.length; index += 1) {
-    if (chars[index] !== quote) continue;
-    if (quote === "'" && isLetter(chars, index - 1) && isLetter(chars, index + 1)) continue;
-    positions.push(index);
+function pairTexts(found: string[], texts: readonly string[]): void {
+  for (let i = 1; i + 1 < texts.length; i += 2) {
+    const phrase = texts[i]!;
+    if (hasContent(phrase) && !found.includes(phrase)) found.push(phrase);
   }
-  return positions;
 }
 
 /**
@@ -622,7 +646,7 @@ function delimiters(chars: readonly string[], quote: string): number[] {
  * quoted phrases is punctuation, and reporting two skills that both use a dash as a collision
  * is the metric failing, not a finding.
  */
-const hasContent = (phrase: string): boolean => ALNUM.test(phrase);
+const hasContent = (phrase: string): boolean => pyHasAlnum(phrase);
 
 /**
  * Every literal quoted phrase in `text`, in order, deduplicated.
@@ -631,17 +655,9 @@ const hasContent = (phrase: string): boolean => ALNUM.test(phrase);
  * character, and an unpaired trailing delimiter opens nothing.
  */
 export function phrases(text: string): string[] {
-  // `list(text)`: every index below is a CODE POINT index, and every slice is rejoined from
-  // code points, because the reference indexes and slices code points. See `isLetter`.
-  const chars = [...text];
   const found: string[] = [];
-  for (const quote of SCALAR_QUOTES) {
-    const positions = delimiters(chars, quote);
-    for (let i = 0; i + 1 < positions.length; i += 2) {
-      const phrase = chars.slice(positions[i]! + 1, positions[i + 1]!).join('');
-      if (hasContent(phrase) && !found.includes(phrase)) found.push(phrase);
-    }
-  }
+  pairTexts(found, text.split('"'));
+  pairTexts(found, betweenApostrophes(text));
   return found;
 }
 
@@ -704,7 +720,7 @@ function load(root: string, parts: readonly string[]): Skill {
   }
   let text: string;
   try {
-    text = STRICT_UTF8.decode(readFileSync(join(root, ...parts)));
+    text = STRICT_UTF8.decode(readFileSync(joinAll(root, parts)));
   } catch {
     // A byte no strict decoder accepts, or a file that would not open. NOT repaired with
     // `U+FFFD` and not skipped in silence: what the catalogue would have paid for it is
@@ -870,7 +886,7 @@ function applyDedupe(found: Skill[]): void {
 /** Stamp how the walk reached `parts`: through a link or not, and the real directory. */
 function reach(skill: Skill, root: string, parts: readonly string[], linked: ReadonlySet<string>): Skill {
   skill.linked = linked.has(parts.join('/'));
-  skill.real = realOf(join(root, ...parts.slice(0, -1)));
+  skill.real = realOf(joinAll(root, parts.slice(0, -1)));
   return skill;
 }
 
@@ -1044,7 +1060,7 @@ export function scan(
 
 /** The argument refusals `audit` and `auditRoots` share, in the order both raise them. */
 function checkArgs(check: string, budget: bigint | null): void {
-  if (!Object.prototype.hasOwnProperty.call(CHECK_FAMILIES, check)) {
+  if (!Object.hasOwn(CHECK_FAMILIES, check)) {
     throw new SkillAuditError(
       `unknown check ${reprValue({ t: 'str', v: check })}; this tool checks: ` +
         `${Object.keys(CHECK_FAMILIES).sort(cmpCodepoint).join(', ')}`,
@@ -1090,9 +1106,8 @@ function findingsOf(
     const over = BigInt(catalogueBytes) - budget;
     findings.push(new Finding(KIND_OVER_BUDGET, [], `${catalogueBytes} > ${budget}, over by ${over}`));
   }
-  const byId = (a: Skill, b: Skill): number => cmpCodepoint(skillId(a), skillId(b));
   if (wanted.has(KIND_NEVER_INVOKED) && usage !== null) {
-    for (const skill of [...counted].sort(byId)) {
+    for (const skill of [...counted].sort((a, b) => cmpCodepoint(skillId(a), skillId(b)))) {
       // `usage.get(id, 0) == 0` on the reference, which never raises: a float compares, and
       // `0.0 == 0` is True. This used to be `BigInt(calls ?? 0) === 0n`, which throws an
       // UNCAUGHT `RangeError` on any fractional value where the reference simply answers.
@@ -1104,12 +1119,12 @@ function findingsOf(
     }
   }
   if (wanted.has(KIND_FRONTMATTER)) {
-    for (const skill of [...found].sort(byId)) {
+    for (const skill of [...found].sort((a, b) => cmpCodepoint(skillId(a), skillId(b)))) {
       if (skill.malformed !== null) findings.push(new Finding(KIND_FRONTMATTER, [skillId(skill)], skill.malformed));
     }
   }
   if (wanted.has(KIND_NAME_MISMATCH)) {
-    for (const skill of [...counted].sort(byId)) {
+    for (const skill of [...counted].sort((a, b) => cmpCodepoint(skillId(a), skillId(b)))) {
       if (skill.name !== '' && skill.name !== skill.directory) {
         findings.push(new Finding(KIND_NAME_MISMATCH, [skillId(skill)], skill.name));
       }
@@ -1158,7 +1173,9 @@ function decideMany(
 ): Skill[] {
   let found: Skill[] = [];
   const versionDirs: string[][] = [];
-  for (const { label, path: root } of roots) {
+  for (const labelled of roots) {
+    const label = labelOf(labelled);
+    const root = labelled.path;
     const tree = scanTree(root);
     for (const parts of tree.files) {
       const skill = reach(load(root, parts), root, parts, tree.linked);
@@ -1173,6 +1190,16 @@ function decideMany(
   found = dropAliases(found);
   applyDedupe(found);
   return found;
+}
+
+/**
+ * `r.label`, read by a key held in a binding: `memory/retrieval.ts`'s classes declare a `label()`
+ * METHOD, and ts2py, which has no type checker, refuses a member of that name read as a value on
+ * any receiver (J86-R). The same own-property read on Node.
+ */
+const LABEL_KEY = 'label';
+function labelOf(r: LabelledRoot): string {
+  return r[LABEL_KEY];
 }
 
 export function scanRoots(
@@ -1193,7 +1220,7 @@ export function auditRoots(roots: readonly LabelledRoot[], options: AuditOptions
   const budget = options.budget === undefined || options.budget === null ? null : BigInt(options.budget);
   checkArgs(check, budget);
   if (roots.length === 0) throw new SkillAuditError('roots must not be empty; name at least one directory of skills');
-  const labels = roots.map((r) => r.label);
+  const labels = roots.map((r) => labelOf(r));
   for (const label of labels) {
     if (label === '' || label.includes('/') || labels.filter((l) => l === label).length > 1) {
       throw new SkillAuditError(
@@ -1201,7 +1228,7 @@ export function auditRoots(roots: readonly LabelledRoot[], options: AuditOptions
       );
     }
   }
-  for (const { path: root } of roots) checkRoot(root);
+  for (const labelled of roots) checkRoot(labelled.path);
   const found = decideMany(roots, options.enabled ?? null, options.versions ?? null);
   const { counted, catalogueBytes, findings } = findingsOf(found, check, budget, options.usage ?? null);
   return new Audit(

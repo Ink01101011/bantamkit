@@ -206,11 +206,47 @@ pub fn compile_modules(
                 generators: lower::generator_names(program),
                 type_fields: types::TypeDecls::read(program).fields,
                 rets: HashMap::new(),
+                error_classes: HashSet::new(),
             },
         );
     }
     if !errors.is_empty() {
         return Err(errors);
+    }
+    // J94-8: close each module's Error classes over the call: a class extending `Error`, or a
+    // class of its own module or one it imports from a compiled module that does.
+    let bases: Vec<(String, Vec<(String, String, Option<(String, String)>)>)> = sources
+        .iter()
+        .zip(&programs)
+        .map(|((display_path, _), program)| {
+            (
+                display_path.to_string(),
+                lower::class_bases(program, display_path),
+            )
+        })
+        .collect();
+    loop {
+        let mut grew = false;
+        for (path, classes) in &bases {
+            for (class, base, from) in classes {
+                let is_error = match from {
+                    Some((module, name)) => ctx
+                        .modules
+                        .get(module)
+                        .is_some_and(|m| m.error_classes.contains(name)),
+                    None => base == "Error" || ctx.modules[path].error_classes.contains(base),
+                };
+                if is_error
+                    && let Some(m) = ctx.modules.get_mut(path)
+                    && m.error_classes.insert(class.clone())
+                {
+                    grew = true;
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
     }
 
     // J90-2: the import graph between the compiled modules of this call, and each module's

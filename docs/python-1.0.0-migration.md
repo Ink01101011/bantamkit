@@ -17,10 +17,11 @@ version number (`git diff v0.40.0 v0.40.1 -- runtime-py/src runtime-ts/src`), an
 gives the same "before" answers, so the rows were not re-measured on it. Earlier releases were
 not checked. Rows 1–14 ran on CPython 3.12.13. Rows 15–17 ran on
 3.11.15, 3.13.18 and 3.14.10, each interpreter for both sides, with the same probes. Rows 18–25
-(23 and 24: J93-4R; 25: J93-4S), rows 26–36 (J93-D), rows 37–40 (J93-RF) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
+(23 and 24: J93-4R; 25: J93-4S), rows 26–36 (J93-D), rows 37–40 (J93-RF), rows 41–63 (J94-D), row 64 (J94-OF) and the added inputs of row 8 (J90-RF) ran on 3.12.13 and Node v26.13.0. In every row the after
 answer equals Node's, except row 13 (a ruled difference), row 16, where `--suite shiftwork`
-compares Node's sentence and this probe did not run Node, and row 40, a Python-only input (Node
-takes JSON, which has no tuple). In row 10 Node's answer changed as
+compares Node's sentence and this probe did not run Node, row 40, a Python-only input (Node
+takes JSON, which has no tuple), and row 63, where `evidence_ids({})` raises `TypeError` on both
+sides with each runtime's own sentence. In row 10 Node's answer changed as
 well: both runtimes moved to one new sentence.
 
 | # | change | pinned by | recorded in `docs/porting.md` |
@@ -65,6 +66,30 @@ well: both runtimes moved to one new sentence.
 | 38 | a `job.budget` limit `9007199254740993` answers `9007199254740992.0` | `--suite jobbudget`: `double: a token limit above 2**53` and `literal: double: a token limit above 2**53 (view)` | the divergence table row `jobbudget` — beyond 2^53 (J87-1F); G1 |
 | 39 | a ledger `tokens` of `Infinity` / `NaN` counts 0 (`spent.tokens 0`, `affordable null`, `clock_in` briefs), not `OverflowError` / `ValueError` | `--suite jobbudget`: `hand-edited: a bare Infinity token figure counts 0`, `… NaN …` and their literals per side | the divergence table row `jobbudget` — a hand-edited ledger (J87-1F); G1 |
 | 40 | six non-JSON Python inputs 0.40 answered by accident answer otherwise, and eight `TypeError`s are worded `shiftwork takes JSON values; <type> is not one`; a tuple or a set where 0.40's `draft` tested `isinstance` is still refused with its sentence | `runtime-py/tests/test_shiftwork.py`: `test_non_json_python_inputs_give_mains_answers`, `test_draft_refuses_a_tuple_or_a_set_where_main_checked_isinstance`, `test_a_value_json_dumps_writes_is_tagged_as_the_json_value_it_writes` | *Shiftwork's arguments: tuples are lists, subclasses are their values* (J93-RF) and its superseding note |
+| 41 | a `SKILL.md` with a nested `metadata` value: `SKILL.md frontmatter is not a readable mapping` | `--suite skill-file`: `nested metadata (was ruled): a mapping under a metadata key`, `… a block sequence under a metadata key`, and a literal per side | the divergence table row `skillfile` — a `SKILL.md` metadata value nested below one level (RETIRED, J94-4) |
+| 42 | a CR or U+0085 in a frontmatter value kept as text | `--suite skill-file`: `J94-1 skill-file/parse/j94-2a-cr-in-double-quotes` and its literal | *The G6 rulings before generation* (J94-2's five, ruled 2026-11-30) |
+| 43 | a line the codec does not read under an empty-valued key: not a readable mapping | `--suite skill-file`: `…/parse/j94-2b-metadata-line-the-codec-does-not-take` and its sentences | same |
+| 44 | a `__proto__` metadata key dropped | `--suite skill-file`: `…/parse/j94-2c-proto-metadata-key` and its literal | same |
+| 45 | a metadata key the codec cannot lex refused | `--suite skill-file`: `…/parse/j94-2d-octal-text-metadata-key`, its literal and sentences | same |
+| 46 | an invalid date metadata key refused, not `ValueError` | `--suite skill-file`: `…/parse/j94-2e-invalid-date-metadata-key`, its literal and sentences | same |
+| 47 | a NUL in a skill directory path: Node's `TypeError` | `--suite skill-file`: `…/dir/write-with-a-nul-in-the-name` and its literal (J94-1 item 10) | *The G6 rulings before generation*, rulings 2–4 |
+| 48 | undo removes a restored backup that is a link | `--suite skill-file`: `…/dir/undo-whose-backup-is-a-symlink` (item 11) | same |
+| 49 | `skills-state.json` writes 2^53 as `9007199254740992.0` | `--suite skill-file`: `…/dir/write-state-number-shapes` (item 12) | same |
+| 50 | a skill-dir symlink loop skipped by the `[skill]` layer | `--suite skill-layer`: `…/store/symlink-loop-entry` (item 13) | same |
+| 51 | `own_roots` collapses `..` in the cwd | `--suite skillaudit`: `…/own-roots/cwd-with-dot-dot` (item 15) | same |
+| 52 | `link_path` collapses `..` and answers every shape | `--suite skill-promote`: `…/link-path/*`, six specs (items 16–21) | same |
+| 53 | removing a symlinked skill removes its set-aside link | `--suite skill-install`: `…/remove-dir/a-symlinked-skill` (item 22) | same |
+| 54 | install times outside years 1–9999 spelled as `toISOString` | `--suite skill-install`: `…/iso/before-year-1`, `…/iso/year-10000` (items 23, 24) | same |
+| 55 | `repo_key` answers the on-disk case | `--suite skill-miner`: `…/case/repo-key-of-a-case-variant-root` (item 25) | same |
+| 56 | a cwd that is a case variant of the home is no project root | `--suite skill-host`: `…/case/gather-cwd-a-case-variant-of-the-home` (ruling 25) | same, and *G6 as it stands* |
+| 57 | a set-aside directory whose name holds a line feed is left out | `--suite skill-layer`: `…/store/set-aside-names-with-line-terminators` | *G6 as it stands* (Q2, ruled 2026-12-02) |
+| 58 | the gate raises under an unusable `TMPDIR` | `--suite skill-draft`: `J94-7 edge: the gate under an unwritable TMPDIR`, `… a missing TMPDIR`, `… a TMPDIR that is a file`, each with its literal | same (Q4) |
+| 59 | a number or boolean `evidence` / `pitfalls` read as none | `--suite skill-draft`: `J94-7 edge: a record whose evidence and pitfalls are scalars` | same (Q4) |
+| 60 | tune counts printed as JavaScript prints them | `--suite skill-draft`: `J94-7 edge: tune counts that are null and bools` and `J94-7 edge: tune counts that are 2.0, -0.0 and nan` (J94-RF; `2`, `0`, `NaN`), each with its literal | same (Q4) |
+| 61 | the drafts log, proposals file, audit record and hand-off file under a home with `..` or `//`: every function that builds a path under a home or top answers `path.join`'s spelling (J94-RF, run on v0.40.0's Python and this tree with homes `/a/x/../h` and `//x//`): `skilldraft.drafts_log`, `skilldraft.target_root`, `skillinstall.install_root`, `skillmine.proposals_path`, `skillpropose.handoff_path`, `skillreport.state_path`, `skillpromote.link_path` (also entry 52), `skillfile.skills_root`, `skillfile.project_skills_root`, `skillfile.backup_root`, `skillfile.state_path` and `memory.skills.skill_roots` (`skillreport.own_roots` lists only roots on disk: entry 51) | `--suite skill-draft`: `J94-7 edge: the drafts log of a home spelled …` (two) and `… a walk logs under the lexical home`; `--suite skill-miner`: `…/paths/*` (three); `--suite skill-host`: `…/paths/*` (five) | same (Q5) |
+| 62 | `promoted: 0` counted as promoted | `--suite skill-miner`: `…/paths/status-line-promoted-falsy-values` | same (Q6) |
+| 63 | library calls with values the npm types exclude (`evidence_ids`, `bundle_json`, `live_auto`, `draft_candidate`, `surface_key`) | J94-RF: `--suite skill-install`: `J94-RF live_auto of a non-mapping state …` (four: a list, a string, a number, a bool; `[]`); `--suite skill-miner`: `daily — draft_candidate of …` (the same four; `null`); `--suite skill-host`: `report-full — surface_key of whole floats` (`1.0`, `2.0`, `-0.0`, `nan` and a float in `skills`: `1`, `2`, `0`, `NaN`); each with a literal per side. **Not pinned**: `evidence_ids({})` and any bundle without `evidence` or `pitfalls` (both sides raise TypeError, with different sentences: `'_JsUndefined' object is not iterable` / `b.evidence is not iterable`), the `_JsUndefined` member of `evidence_ids`' set, and `bundle_json` of a tuple (a tuple cannot cross the harness); a probe only (J94-D) | same (Q4, Q6) |
+| 64 | `improve_step` over a proposals record whose `evidence` is a number or a boolean reads it as none, not `TypeError` | `--suite skill-improve`: `improve_step: J94-OF evidence 5 is no evidence`, `… 1.5 …`, `… true …` (and `false`, a string, an object, `null`, which 0.40.0 already answered as Node), each with a literal per side holding it to the `[]` control | *G6 as it stands*, the G6 review's finding 4 (ruled 2026-12-04, J94-OF) |
 
 **The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
 and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a
@@ -104,9 +129,26 @@ on this tree: 0.40.0 and `main` gave the same answer on all 86, and this tree gi
 and its eight `TypeError` wordings. Nineteen more `draft` calls (the tuple and set refusals, and
 an earlier fault winning over each) gave 0.40.0's answer on this tree, each pinned.
 
-**Every row has a case.** Rows 2, 7 (the empty path) and 8 had none when this note was first
+**How rows 41–63 were measured (J94-D).** The ten skill suites (`skillaudit`, `skill-draft`,
+`skill-file`, `skill-host`, `skill-improve`, `skill-install`, `skill-layer`, `skill-miner`,
+`skill-promote`, `skill-propose`) were run with their Python reference on the 0.40.0 source (`git
+archive v0.40.0 runtime-py/src`, the reference's `bantamkit` imports bound to that copy) against
+this tree's Node: of 2,546 cases, 2,462 passed, and every one of the 84 that failed is a row
+above (`skill-improve` and `skill-propose` 0). Every J94-1 spec (279, `lib/skill_j94.mjs`) was
+also run three ways, on the 0.40.0 Python, this tree's Python and Node: 31 moved from 0.40.0, and on
+all 279 this tree's Python equals Node. Row 63 and the extra inputs of rows 42, 45 and 60 were a
+probe script calling the public functions on the 0.40.0 source, on this tree and on Node. J94-1's
+items 1–9 moved the npm package, not the Python one (`CHANGELOG.md`, *Changed (npm)*, entries 9–12),
+and item 14 moved neither: both answer the user root alone, the answer the owner accepted on
+2026-12-02.
+
+**How row 64 was measured (J94-OF).** One script installed a skill, pointed its cluster at a record whose `evidence` was `5`, `1.5`, `true`, `false`, `"abc"`, `{}`, `null` or `[]`, and called `improve_step` (with `BANTAMKIT_SKILL_AUTO` `on` and unset) on the 0.40.0 source (`git archive v0.40.0 runtime-py/src`), on this tree and on Node: 0.40.0 raised `TypeError` for `5`, `1.5` and `true` (6 of 18 runs), this tree equals Node on all 18. Through `daily` the record never reaches the step on any of the three: the miner rebuilds the proposals from its pieces and drops a previous record whose `evidence` is not a list.
+
+**Every row has a case, but row 63.** Rows 2, 7 (the empty path) and 8 had none when this note was first
 written; J90-RF added a two-runtime case and a literal per side for each, each red under a
-mutation that restores the 0.40 answer on one side or both.
+mutation that restores the 0.40 answer on one side or both. Row 63 (and the `2.0` / `-0.0` /
+`nan` counts of row 60) is a library caller's value no JSON input produces; J94-D ran it as a
+probe and no case pins it.
 
 **Recorded in `docs/porting.md`, not re-run here.** Several more changes in the *Generated
 modules* chapter were not re-run for this note: the usage ledger's tie at the ninth decimal and

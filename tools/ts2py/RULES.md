@@ -772,9 +772,9 @@ unchanged, and every module the call already compiled recompiles byte for byte.
 | `path.resolve` (node:path) | `path.posix.resolve` ported over `_normalize_string` (path_join's port); on win32 `path.win32.resolve` ported statement for statement (J93-RF, owner ruling 2026-11-29): UNC, rooted, drive-relative (the `=D:` per-drive working directory through `GetEnvironmentVariableW`, else the process's, else the drive root) and `\\?\` / `\\.\` device paths, 0 differences from Node v26.13.0 over a generated corpus run through the `_os` seam on macOS (`test_shiftwork.py::test_win32_resolve_answers_as_node_over_a_generated_corpus`; unmeasured on a Windows host; a device path then meets the `path.join` win32 subset in `repoRoot`, a known 1.0.0 limit in docs/porting.md) | Node builtin, reproduced; `sameDirectory`'s fallback and, since J93-4R, `shiftwork.ts`'s `repoRoot` (D2) are its callers |
 | `pyHome` (pyfs.ts) | `str(Path.home())` | its doc comment |
 | `pyLower` (pysem.ts) | `_js_m_toLowerCase` (J89-7b; `str.lower()` until then) | `normalize_name`'s call, as Node answers it on every CPython (`str.lower()` keeps U+1C89 on 3.11-3.13) |
-| `SKILL_LAYER`, `SkillStore`, `skillRoots`, `triggersEnabled` (skills.ts) | `bantamkit.memory.skills`' own, `SkillStore` with the TypeScript spelling of the seven methods called (`pool`, `candidates`, `lookup`, `count`, `archivedRecall`, `offer`, `resolve`) and `root`; facts and pools as the generated store's shapes | skills.ts is the port (`--suite skill-layer`) |
-| `isSkillStore` (skills.ts) | `isinstance(store, SkillStore)` (the adapter) | `instanceof SkillStore` |
-| `fireOn` (skills.ts) | `SkillStore.fire(tokenize_label(frame(query)), shown, offer)` | the three calls `_fire` made |
+| ~~`SKILL_LAYER`, `SkillStore`, `skillRoots`, `triggersEnabled` (skills.ts)~~ GENERATED since J94-6 (#316 G6): the component imports them from `_generated/skills.py`, compiled in the same call | was `bantamkit.memory.skills`' own, `SkillStore` with the TypeScript spelling of the seven methods called (`pool`, `candidates`, `lookup`, `count`, `archivedRecall`, `offer`, `resolve`) and `root`; facts and pools as the generated store's shapes | skills.ts is the port (`--suite skill-layer`) |
+| ~~`isSkillStore` (skills.ts)~~ GENERATED since J94-6 | was `isinstance(store, SkillStore)` (the adapter) | `instanceof SkillStore` |
+| ~~`fireOn` (skills.ts)~~ GENERATED since J94-6; its `frame` is the J94-6 row | was `SkillStore.fire(tokenize_label(frame(query)), shown, offer)` | the three calls `_fire` made |
 | `loadSkill` (assets.ts) | `bantamkit.assets.load_skill` | assets.ts mirrors it |
 | `viaEnabled`, `viaPick`, `viaLabel` (touch/context.ts) | `touch.context`'s three, a `Set` as a set, `(fact, path)` as an array | context.ts is the port |
 | `fileLinks` (touch/recallfile.ts) | `current_cwd`, `find_repo`, `TouchGraph.load` over the Python layers, `ls_files`, `FileSet`, `recallfile`'s sentences, `shortest_suffix`, `history_line`, `linked_names`, in `recall_file`'s order | the repository half of `recall_file`, moved out of component.ts statement for statement |
@@ -899,6 +899,9 @@ had (a throw in the sweep half skipped the audit, as `null` does). `retention-ch
 The Python shim's `child_main` is the same two halves, the second synchronous (`skillreport.daily`,
 `skillmine.daily`, `except OSError` as the reference had). No `async` / `await` / `import()` is
 lowered.
+Since J94-9 (#316 G6) the shim's second half calls the generated `skillreport.daily`
+(`bantamkit/_generated/skillreport.py`, through the `bantamkit.skillreport` shim's name, which a
+test replaces) with the two argv strings, as `retentionmain.ts` calls `skillreport.ts`'s; `skillmine.daily` stays the shim's (its drafter half is awaited on Node).
 
 TS refactors (Node's answers unchanged; `npm test` and every Node side of the suites unchanged):
 - coldindex.ts: `ColdIndex.add` renamed `addDocs` (J89-4a's clash rule: an exported compiled class's
@@ -1662,3 +1665,883 @@ another type tagged; `RecursionError` not caught (either direction); the shim's 
 dropped; the shim's `RecursionError` not caught; the list tag's type test dropped (red because the
 tuple is pinned as refused; the general path turns it into the same list). Equivalent on every input
 and green: the `t` type test (a non-`str` tag matches no tag and is refused anyway).
+
+## J94-3 (#316 G6: `skilllabel.ts`, the miner's label tokenizer, generated)
+
+No emitter rule changes. `skilllabel.ts` is compiled in the G1-G5 call to
+`_generated/skilllabel.py`, and `skillmine.py` re-exports it (`tokenize_label`, `LABEL_STOPWORDS`
+as a tuple and `LABEL_STOPWORDS_EN` as a frozenset, as before; `_label_units` and
+`_label_word_kept` for the tests). The five constructs the subset refused were rewritten in the
+TypeScript to ones it already lowers, each the same function in Node: `WORDCHAR.test(ch)` is
+`pyWordchar(ch)` (the J89-3 row); `normalize('NFKC').toLowerCase()` is `pyNfkcLower` (the J89-3
+row, which is the reference's `unicodedata.normalize('NFKC', text).lower()`); `replaceAll` of a
+literal is `split(literal).join(literal)`; `Array.from(s)` is `[...s]`; and `out[out.length - 1]
++= ch` is a unit gathered as a list of parts and joined once, as the reference gathers it (the
+element `+=` copied the unit on every joining character, quadratic in CPython:
+`test_label_units_linear_on_long_joining_runs`). A word is gathered the same way (a `+=` on a
+closure's string has no in-place fast path in CPython). The `u`-flag `MARK` class moved to
+`pysem.ts` as `pyMark`. Every other generated module recompiles byte for byte; `_ts2py_adapters.py`
+gains `py_mark`.
+
+### Adapters (J94-3, #316 G6: `skilllabel`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `pyMark` (`pysem.ts`) | `unicodedata.category(ch) in ('Mn', 'Mc')` | Python is the reference: skillmine.py's `_label_units` made this test | every code point but the surrogates: Node v26.13.0 (Unicode 17.0) and CPython 3.12 (`unidata_version` 15.0.0) class 2,530 and 2,437 as marks, and all 93 that differ are unassigned in CPython's tables (the `pyNfkcLower` drift); `--suite skill-miner` (`tokenize_label — ...` and the four `LITERAL: tokenize_label` cases per side) |
+
+## J94-3P rules (#316 G6: the label tokenizer's speed, without a changed answer)
+
+J94-3 measured `tokenize_label` generated at 1.6x to 10.9x the hand-written body pure and 1.1x to
+3.1x compiled. cProfile of the Thai prompt put 79% of the time in the stopword scan
+(`STOP_UNITS.find((w) => ... && w.every(...))`: a `_js_m_find` over 17 entries per unit, each a
+lambda with a nested `_js_m_every` lambda); the rest was `_js_m_codePointAt` on every character
+(its UTF-16 view lookup), and the `_js_and` / `_js_or` thunks and `_js_truthy` tests around the
+two unproven adapter answers (`pyMark`, `pyWordchar`). The scan is a TypeScript shape, respelled in
+`skilllabel.ts`; the other two recur in G6 (`skillfile.ts` reads `ch.codePointAt(0)` of a for-of
+element and tests `pyWordchar`-style adapters; so do `statusline.ts`, `docread.ts`,
+`memory/pyyaml.ts`, `memory/dreamre.ts`), so they are emitter rules. `tests/j94p.rs` pins both
+against what Node v26.13.0 printed for `tests/fixtures/j94p_probe.ts`, pure and (with
+`TS2PY_MYPYC`) compiled, and each fast form against the general one in Python.
+
+- **`ch.codePointAt(0)` of a for-of element of a proven `str` is `ord(ch)`** (an index). Python
+  iterates a `str` by code point, as a JS for-of iterates a string, so each `ch` is one code point:
+  the number `codePointAt(0)` answers, whether `ch` is one UTF-16 unit or an astral pair (a lone
+  surrogate is one unit and one code point). Only for a `const` binding of a for-of whose iterable
+  is a proven `str` (`code_points`, keyed as `consts` are); a for-of over an array, or the guarded
+  entry's for-of over an unproven value, keeps `_js_m_codePointAt`. Checked: every code point the
+  interpreter holds through both (1,114,112, surrogates included).
+- **`s.codePointAt(0)` of any other proven `str` held in a name** is `(ord(s) if len(s) == 1 else
+  _js_m_codePointAt(s, 0))`: a one-code-point `s` is the case above, anything else (empty, longer,
+  a surrogate pair Python holds as two code points) the helper. Not proven a number (an empty `s`
+  answers `undefined`). Checked: 20,000 seeded short strings, two-code-point surrogate pairs among
+  them.
+- **An adapter row's `bool` contract** (`adapters::Contract::Bool`, `contract = "bool"`): the
+  function answers an exact `bool` or raises, whatever its arguments, so a call is a proven `bool`:
+  `if f(x):` without `_js_truthy`, and `f(x) && y` / `f(x) || y` are Python's `and` / `or` when `y`
+  is one too (the J87 rule), with no thunk. Taken by two rows, `pyWordchar` and `pyMark`, whose
+  adapters are `unicodedata.category(ch)[0] in "LNM"` and `unicodedata.category(ch) in ("Mn",
+  "Mc")`: `in` answers a `bool`, and `category` refuses anything but a one-character `str`
+  (TypeError) under either lowering. `tests/j94p.rs` compiles one source with the row and without
+  its contract and pins the same answers and the same TypeError.
+
+In `skilllabel.ts` (Node answers as before; `--suite skill-miner` and 80,000 seeded strings
+against J94-3's hand-written reference, `tokenize_label` and `_label_units` both): the scan asks
+`STOP_BY_FIRST` (the `STOP_UNITS` entries under their first unit, in `STOP_UNITS` order, so the
+first that matches is the entry `find` picked) through `stopAt`, a counted loop; `labelUnits`
+takes the run as one string (so its for-of elements are code points), keeps the newest unit in
+`last` instead of reading `units[units.length - 1]`, and tests `pend`, `units` and then the join
+in one `&&` (all pure, so the order is not observable); `tokenizeLabel` calls `flushWord` /
+`flushRun` only when there is a word or run open (each tests that itself first).
+
+Moved: `_generated/skilllabel.py` (its source) and `_generated/retrieval.py` (four lines: the
+`pyWordchar` tests of `tokenize_v2` and `stale`, each in its typed and its guarded body, lose
+`_js_truthy` / `_js_or`), and `_generated/pyyaml.py` (one line: `resolveImplicitTag`'s
+`value.codePointAt(0)` of a proven `str` takes the named form).
+
+## J94-4 rules (#316 G6: `skillfile.ts`, the skill file, generated)
+
+`skillfile.ts` is compiled in the G1-G6 call to `_generated/skillfile.py`; `bantamkit/skillfile.py`
+is now the Python surface over it (`SkillDoc` a dataclass, a codec `PyScalar` metadata value as
+its Python value, `Path` answers, `SkillFileError` a `ValueError`, Node's fs `TypeError` a plain
+one, the seams `_write` / `_fsync` / `_rename` / `_temp` module attributes the generated `seams`
+table calls through). The first compile counted **31 refusals**; two are rules, the rest closed in
+the TypeScript (Node's answers unchanged: `npm test`) or by adapter rows:
+
+- 3 imports from `memory/factfile.ts` (`FactParseError`, `isTextKey`, `wellFormed`): rows. The
+  frontmatter is read by a new export, `parseFrontmatterCodec` (on Node `parseFrontmatter`
+  itself), because the `parseFrontmatter` row is the memory store's, which falls back to PyYAML
+  (#315); the skill file reads with the codec alone (owner ruling 2026-11-30, Python as Node).
+  `_generated/factfile.py` moves by that one function.
+- the `SkillFileError` constructor (now `override name = 'SkillFileError'`, the same own
+  property); `got.read` (a member name a class in the call declares: the field is `seen`);
+  `.every(isTextKey)` (an arrow); `Object.values(v)` (`Object.keys(v)` and `v[k]`, the same
+  order); `[HASH_KEY]: ''` (assigned after the spread: the key keeps its first place either way);
+  `path.join(tmp, ...parts)` (joined one part at a time: the parts are plain, `checkRel`);
+  `new Date(ms)` held in a binding (each getter on `new Date(ms)`, the J93-3 form);
+  `new Uint8Array(0)` (`Buffer.alloc(0)`, a `Uint8Array` too: `writeSync` writes the same 0 bytes);
+  the four seams as object methods (named module functions in a `const` table, the rule below).
+- found by running the generated module: a `__proto__:` metadata key, which the compiled code
+  refused (`assigning __proto__ is outside the subset`) where Node drops it (assigning a string
+  to `__proto__` is ignored, an object sets the prototype; neither is an own key). `parseSkill`
+  skips the key by name, the same record (owner ruling 2026-11-30 (c), Python as Node).
+
+| # | Rule | Status | Pinned by (`tools/ts2py-bantamkit/tests/`) |
+|---|---|---|---|
+| G6-1 | `o.f(...)` where `o` is a module `const` bound to an object literal whose every property is `key: name` (or the shorthand) for an identifier key other than `__proto__`, and the key `f` names a module function declaration (not a generator, not shadowed) -> `o["f"](...)`: the function the key holds WHEN THE CALL RUNS, so a replacement (`seams.write = ...` in Node, `_g.seams["write"] = ...` in Python) is the one called. JS also passes `o` as `this`, which no compiled function declaration reads. A table with any other property (a value that is not a name, a spread, a computed or quoted key, a method) or a `let` keeps the refusal | new | `j94_4.rs` probe (calls before and after a replacement made by the compiled code itself) and `j94_4_only_a_table_of_module_functions_is_called_by_key`; red when the call is bound to the function the key held at import |
+| G6-2 | `new Date(ms).getUTCMilliseconds()` -> `_js_date_utc(ms, "Milliseconds")`: `rest % 1000` of the UTC day split, counted back before 1970; NaN for an invalid Date (G5-2's TimeClip) | extended (G5-2's six fields) | `j94_4.rs` probe (24 instants: ±0, ±1, ±999, ±1000, ±1001, ±1.5, ±0.999, both TimeClip ends and one past, NaN, ±Infinity, year 9999's last millisecond and year 10000's first); red under `abs(ms) % 1000` |
+
+### Adapters (J94-4, #316 G6: `skillfile`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `parseFrontmatterCodec`, `isTextKey`, `wellFormed`, `FactParseError` (`memory/factfile.ts`) | `_generated/factfile.py`'s `parse_frontmatter`, `is_text_key`, `well_formed` and its `FactParseError` class, imported lazily | compiled from the same TypeScript in the #315 codec call; no PyYAML fallback | `--suite skill-file` (J94-1's 63 frontmatter shapes, J94-2's rules, the five J94-2 divergences pinned equal) and J94-2's sweeps (124,896 frontmatters, 0 differ from Node) |
+| `fs.fsyncSync` (new), `fs.mkdirSync(p)` with no options, `fs.rmSync(p, {recursive: true, force: true})`, `fs.writeSync(fd, buf, offset, length)` (widened) | `os.fsync`; `os.mkdir(p, 0o777)`; Node v26's `binding.rmSync` with `recursive` ported (`std::filesystem::remove_all` once: `lstat`, a directory's entries depth first in directory order then the directory, a symlink removed and never followed, the first failure stops it, ENOENT answering as done; CORRECTED by J94-8: Node's `remove_all` carries on past a failed entry, see *Adapters (J94-8)*); one `os.write` of `memoryview(buf)[offset:offset + length]` | Node builtin | `j94_4.rs` probe against Node (EEXIST, ENOENT, a written slice, a tree holding a symlink to a directory outside it, a symlink to a directory itself, a missing path); `--suite skill-file` `dir/undo-whose-backup-is-a-symlink` (the backup link removed, the owner's ruling) |
+| a NUL in any `node:fs` path (`_node_path`) | Node's TypeError, `code` `ERR_INVALID_ARG_VALUE`, now with Node's sentence: `The argument '<arg>' must be a string, Uint8Array, or URL without null bytes. Received <inspected path>` (`oldPath` / `newPath` for `renameSync`, `existingPath` / `newPath` for `linkSync`, else `path`) | Node's `getValidatedPath` | `j94_4.rs` probe (mkdir, open, both rename arguments, rmSync, a 202-unit path cut at 128); `--suite skill-file` `dir/write-with-a-nul-in-the-name` |
+
+Moved: `_generated/skillfile.py` (new), `_generated/factfile.py` (`parse_frontmatter_codec`),
+`_generated/_ts2py_runtime.py` (`_js_date_utc`'s `Milliseconds`) and `_generated/_ts2py_adapters.py`
+(the rows above). Every other generated module recompiles byte for byte.
+
+## J94-4P rules (#316 G6: the skill file's speed, without a changed answer)
+
+J94-4 measured the generated `skillfile` slower than the hand-written body on seven functions
+(`canonical_hash` 10.6x pure, `read_state` 3.8x, `validate` 3.7x, `yaml_quote` 3.6x, `render`
+3.1x, `state_bytes` 2.2x, `backup_stamp` 1.7x). Each cause was measured again (cProfile, then
+the timing script) and fixed where it lives: an adapter shape in the adapter, a shape J94-5..J94-9
+spell too in the emitter or the runtime, a one-off in `skillfile.ts` (Node's answers unchanged:
+`npm test`, the ten `skill*` suites). `tests/j94_4p.rs` pins every emitter rule against what Node
+v26.13.0 printed for `tests/fixtures/j94_4p_probe.ts`, pure and (with `TS2PY_MYPYC`) compiled, each
+fast form beside an `opaque` twin, and each fast form equal to the general path it stands for in
+Python over 53,221 seeded values (a surrogate pair held as two Python code points, `toString` and
+`__proto__` keys, non-`str` values among them).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-3 | `s.split(sep)` of a proven `str` by a proven `str` (no regex) is a fresh list of exact `str`s (`own`, `elem` a `str`): `_js_m_split` answers `str.split`, `list()` or `_js_from_units` parts, each an exact `str`. A for-of over it binds proven `str`s, so `line.replace(re, lit)` in its body is `_js_re_replace` and `line.startsWith(p)` is `str.startswith` | `j94_4p.rs` (`lines` against `lines_opaque`) |
+| G6-4 | `s.split(sep).length` (the call written `_js_m_split(s, sep)`) is `_js_split_len(s, sep)`: for two `str`s and a non-empty separator, the count of the separator's UTF-16 units in the receiver's plus one (`str.count`, left to right, never overlapping, as `split` cuts); an ASCII separator is counted in the `str` itself (no ASCII unit is half of an astral character); anything else `len(_js_m_split(s, sep))` | `j94_4p.rs` (`parts`, and `_js_split_len` against the units split) |
+| G6-5 | `s.replace(/^[C]+/, '')` / `s.replace(/[C]+$/, '')` of a proven `str`, no flag, `C` a class listing ASCII characters one by one (a space, a printable character other than `\ ] [ ^ -`, or `\t \n \r \f \v`) is `s.lstrip(C)` / `s.rstrip(C)`. Without the `m` flag `^` and `$` match only at the ends of the input in JS (Python's `$` would also match before a final `\n`: `rstrip` does not); `C` is ASCII, so each unit removed is its own code point and no surrogate pair is cut. A range, a negation, a class escape or another quantifier keeps `_js_re_replace` | `j94_4p.rs` (`lines`: `[ \t]+$` and `^[ \t.]+` over lines with tabs, dots, Thai, astral and lone surrogates) |
+| G6-6 | `t += r` of a local `t`, `arith` proving `t + r` a `str`: written `t += r` (CPython's and mypyc's in-place append; `t = t + r` / `_js_cat(t, r)` copied `t` on every call, quadratic in a loop). Where `arith` wrote `_js_cat(t, r)` and `r` is a name or literal, `_js_cat`'s own test is inlined (`_JS_TRAIL_MIN <= r[:1] <= _JS_TRAIL_MAX and _JS_LEAD_MIN <= t[-1:] <= _JS_LEAD_MAX`, `""` below every bound for an empty side) and chooses `t = _js_cat(t, r)` or `t += r`; `r` a for-of code point is tested as it is. Anything else is `t = value` | `j94_4p.rs` (`append`: a lead ending `t` and a trail starting `r` join into one astral character in both) |
+| G6-7 | `C[k]` of a module `const` bound to a plain object literal (every property `key: value` or the shorthand, an identifier or string key other than `__proto__`; a `dict` in Python whatever is done to it later), `k` a name proven a `str`: `C.get(k, _JS_UNDEFINED) if k not in _JS_OBJECT_PROTO_NAMES else _js_get(C, k)`, which is `_js_get`'s own first branch for that pair of types; `k` a for-of code point (type wrappers looked through) is `C.get(k, _JS_UNDEFINED)` alone, since every `Object.prototype` name is longer than one character | `j94_4p.rs` (`table`, `tableKey` with `toString`, `"`, `''`, and the opaque twin) |
+| G6-8 | `n.toString(R)` of a proven index (an int in `[0, 2**52]`) and a literal radix 2, 8, 10 or 16 is `format(n, "b" / "o" / "d" / "x")`: the lower-case unprefixed digits `Number.prototype.toString(R)` writes for a whole number; any other radix keeps `_js_m_toString` | `j94_4p.rs` (`radix` 0..39 in five bases against Node; 0..4,999, 2**52 - 1 and 2**52 against `_js_m_toString`) |
+| G6-9 | `Object.keys(o).sort(cmp)`, `Object` the builtin and `cmp` an adapter whose row promises `compare-codepoints` (not a local, not an arrow): `_js_sorted_keys(o, cmp)`, which is `sorted(o)` for a `dict` whose keys are all `str`s (its own keys are exactly what `Object.keys` answers; code-point order is `str`'s own `<` and no two keys tie, so the order `Object.keys` gave them is gone) and `_js_m_sort(_js_object_keys(o), cmp)` for anything else | `j94_4p_keys_sorted_by_code_point_are_sorted` (3,006 values: index-like keys, astral and lone-surrogate keys, non-dicts, an int key; an arrow, a module function and an adapter with no contract keep the general sort) |
+| G6-10 | `[...s].length` of a proven `str` is `len(s)`: Python iterates a `str` by code point, so the `[*s]` the general lowering builds has `len(s)` items whatever `s` holds; the list is not built. Taken by `cpLen` here and `skilllabel.ts`'s `[...word].length` | `j94_4p.rs` (`cpLen` against Node, a lead joined to a trail by a template; the opaque twin keeps `[*s]`) |
+
+**Runtime (no emitter rule).** `_js_lacks_surrogate(text)` is `text.encode("utf-8")` succeeding: the
+strict encoder refuses exactly a code point in U+D800..U+DFFF, several times faster than the
+`_JS_SURROGATE` scan it replaces in `_js_m_split` and `_js_from_units`. `_js_m_split` by a non-empty
+ASCII separator of a receiver with no surrogate code point is `str.split` itself (the cuts fall
+where they fall in its units, and each part is canonical).
+
+### Adapters (J94-4P)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `Buffer.from(s, 'utf8')` (`buffer_from`) | the strict `s.encode("utf-8")` first; only on `UnicodeEncodeError` the scan writing each U+D800..U+DFFF as U+FFFD (EF BF BD) | the strict encoder refuses exactly those code points | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,001 strings and a literal of Node's bytes) |
+| `wellFormed` (`well_formed`), now `contract = "str"` | a `str` holding no surrogate code point answered as it is, else the compiled `wellFormed` | its lone-surrogate pattern matches none of such a string's units; both answers are exact `str`s or a raise | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,003 values against the compiled function) |
+| `isTextKey` (`is_text_key`), now `contract = "bool"` | unchanged | the compiled function is `isinstance(construct_plain(key), str)` | `--suite skill-file` |
+| `parseJsonJs` (new, `pyjson.ts`) | `json.loads` with `parse_json`'s refusals, the tags by exact type, and the value itself (no tagged tree) unless an int outside +-2**53 is present: a text with no run of 16 digits holds none; one with such a run is read with a `parse_int` of `int` that notes one | `toJs` of the tags of a `json.loads` value is that value, container for container, but for the ints `_js_num` rounds | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,009 texts, the 4,300-digit `ValueError` included) |
+| `dumpJsonJs` (new, `pyjson.ts`) | `json.dumps` of `_js_lifted(v)`; for a value the lift refuses, `dump_json(from_js(v), o)` itself | the lift builds what `untag(from_js(v))` is | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,006 values with four option sets) |
+
+In `skillfile.ts` (Node answers as before: `npm test`, the ten `skill*` suites, and each respelling
+against the form it replaced on Node): `hasSteps` one pass (only a line starting `#` is tested
+against `HEADING_BREAK`; a non-blank line is one whose leading `[ \t]` run is not all of it);
+`validate` reads the record's four fields once, in the order the rules read them, and judges them in
+`validateFields`, whose three strings are proven `str`s; `render` reads `doc.metadata` once;
+`yamlQuote` answers `"s"` at once for a string `QUOTE_CHANGES` finds nothing in (an `ESCAPES` key, a
+control, C1, an `ESCAPED` code point, any surrogate unit), and otherwise gathers parts and joins once
+(checked on Node against the old loop over every code point and 300,000 seeded strings, 0 differ);
+`backupStamp` is `toISOString()` less `-` and `:` (`parseNow` answers years 1-9999 only, which
+`toISOString` spells `YYYY-MM-DDTHH:mm:ss.sssZ`; 200,010 instants against the old field-by-field
+form, 0 differ); `canonicalHash` takes the front lines in a for-of instead of `.map`, so each line
+is a proven `str`; `readState` / `stateBytes` call `parseJsonJs` / `dumpJsonJs`. The mirrored
+`yamlQuote and hasSteps answer as their one-pass forms must` tests (Node and pytest) pin the
+respellings' edges.
+
+## J94-5 rules (#316 G6: `skillhost.ts` and `skillaudit.ts`, the host facts and the catalogue audit, generated)
+
+`skillhost.ts` and `skillaudit.ts` are compiled in the G1-G6 call to `_generated/skillhost.py` and
+`_generated/skillaudit.py`; `bantamkit/skillhost.py` and `bantamkit/skillaudit.py` are now the Python
+surface over them (the frozen dataclasses `UsageScan`, `Gathered`, `Audit`, `Finding`, `Omission`,
+the `_Skill` record and its properties, keyword arguments for the one options object, dicts handed
+over as Maps, `os.PathLike` roots, `_jsonl_files` answering `Path`s for the miner, `_walk` / `_load`
+/ `_scan` for the tests; `SkillAuditError` is the generated class, a `bantamkit.client.BantamError`).
+The first compile counted **73 refusals** (40 skillhost, 33 skillaudit); one is a rule, the rest
+closed in the TypeScript (Node's answers unchanged: `npm test`, the ten `skill*` suites) or by
+adapter rows:
+
+- five classes' parameter properties (`constructor(readonly x)`, 23 fields, 31 refused reads)
+  as declared fields assigned in the constructor; 2 default imports (`import fs from`) as namespace imports; 11 `path.join` calls
+  through them, and 3 spreads of a non-array (`join(root, ...rel)`) joined one part at a time
+  (`joinAll`, which starts from `path.join(root)`: `normalize` is idempotent, so the answer is the
+  one-shot join's); `Object.prototype.hasOwnProperty.call` as `Object.hasOwn`; 5 computed keys
+  (`SEVERITY`) as `Object.fromEntries`; 3 destructured parameters and 3 non-arrow callbacks as
+  arrows; `r instanceof Map` as two functions (`sortedRecord`, `sortedMapRecord`); a local `own`
+  shadowing the module's (`ownRoots`); `pending.shift()` / `unshift(...)` as a recursive `visit`
+  pushing `[rel, files]` before its sorted subdirectories (the same depth-first order, gathered
+  before the callers read it: nothing they do between two listings writes a file);
+- `r.label` read as a value: `memory/retrieval.ts`'s classes declare a `label()` METHOD and ts2py
+  decides by name (J86-R), so the label is read by a key held in a binding (`labelOf`, the same
+  own-property read on Node);
+- the `u`-flag classes and the `PY_WS_CLASS` substitution moved to `pysem.ts` as `pyIsAlpha`,
+  `pyHasAlnum` and `pyStartsWithSpace` (rows below).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-11 | `ns.f.g(...)`, `ns` a namespace-imported module (not a local): the module's adapter row named `f.g`, called with the arguments as given (`fs.realpathSync.native(p)` -> `realpath_sync_native(p)`); no such row is the refusal `ns.f(...)` gives (`<module> function f.g: no declared adapter`). `lib/adaptermembers.mjs` files the `.native` read under the compile-time lowerings | `tools/ts2py-bantamkit/tests/j94_5.rs` (the probe against Node, `fs.promises.readFile` and `fs.realpathSync.other` refused; red when the rule is bound to the JS walk: `cross -> deep/..` answers `<dir>` there and `<dir>/real` from realpath(3)) |
+
+**Runtime (no emitter rule).** `buf.indexOf(value, offset)` and `buf.includes(value)` take a
+non-empty Buffer `value` (node_buffer.cc `IndexOfBuffer`: the offset rule of the number form; an
+empty Buffer is outside the subset), and `buf.lastIndexOf(byte, offset)` searches back
+(`IndexOfOffset` with `is_forward` false: NaN or missing the whole buffer, a negative offset counted
+from the end and -1 before the start, one past the end the whole buffer), on a Buffer and on a
+`subarray` (a `memoryview`). Pinned in `j94_5.rs` (23 searches against Node; red under an
+off-by-one bound, an ignored offset, and `includes` taking the string path).
+
+### Adapters (J94-5, #316 G6: `skillhost`, `skillaudit`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `fs.realpathSync` (new) | Node v26's JS `realpathSync` ported statement for statement on POSIX: `path.resolve`, an `lstat` walk from `/`, a link `stat`ed then `readlink`ed once per `dev:ino` (decoded as Node decodes a name), resolved against the part before it and the walk restarted, `reachedPipeOrSocket` stopping it; CPython's strict `ntpath.realpath` on Windows (unmeasured) | Node builtin | `j94_5.rs` probe against Node (live, relative, absolute, dangling and looping links, `cross -> deep/..`, a link to a FIFO with a tail, a missing tail, a file used as a directory); red as `os.path.realpath(strict=True)` and without the pipe stop |
+| `fs.realpathSync.native` (new, G6-11) | `_realpath_native` (the `nodeRealpath` row's realpath(3) through ctypes) of the path as `_node_path` hands it over | Node builtin; owner ruling 2026-11-29 (J94-1 item 25, paths: Python as Node) for the case-variant spelling | `j94_5.rs` probe; `--suite skill-host` `case/gather-cwd-a-case-variant-of-the-home` (the hand-written Python, `os.path.realpath`, listed a `project` root there; Node and the generated Python do not); red as the non-strict `os.path.realpath` |
+| `fs.readdirSync(p, {withFileTypes: true})` (widened), `fs.Dirent` (new class) | `os.scandir`: `name`, and the type from `is_symlink()`, `is_dir(follow_symlinks=False)`, `is_file(follow_symlinks=False)` (`d_type`, an `lstat` where the directory reports none); a non-ASCII listing decoded as the `readdirSync` row decodes it | Node builtin (`getDirents`) | `j94_5.rs` probe (a file, a directory, links to each, a dangling link, a FIFO, accented and astral names; APFS refuses a name that is not UTF-8, so the decode is the `readdirSync` row's, not re-measured); red when a link is typed by what it names, and with no link type |
+| `pyStartsWithSpace`, `pyIsAlpha`, `pyHasAlnum` (`pysem.ts`, new, `contract = "bool"`) | `s[:1].isspace()`, `ch.isalpha()`, `any(c.isalnum() for c in s)`; anything but a `str` refused (TypeError) | Python is the reference: skillaudit.py's fold test, `_is_letter` and `_has_content` | every code point but the surrogates, Node v26.13.0 (Unicode 17.0) against CPython 3.12.13 (15.0.0): the space test 29 and 29, equal; `\p{L}` 145,672 against `isalpha` 136,104 and `[\p{L}\p{N}]` 147,596 against `isalnum` 137,935, and every one of the 9,568 and 9,661 that differ is unassigned in CPython's tables (the `pyNfkcLower` drift); `--suite skillaudit` (the phrase and fold cases) |
+
+Moved: `_generated/skillhost.py` and `_generated/skillaudit.py` (new), `_generated/_ts2py_runtime.py`
+(the Buffer searches) and `_generated/_ts2py_adapters.py` (the rows above). Every other generated
+module recompiles byte for byte.
+
+## J94-5P rules (#316 G6: the skill audit's and the host facts' speed, without a changed answer)
+
+J94-5 measured the generated `skillaudit` and `skillhost` slower than the hand-written bodies on six
+functions (pure: `unwrap_scalar` 4.84x, `phrases` 3.66x, `count_skill_usage` 1.47x, `gather`
+1.42x, `audit` and `scan_roots` over 300 skills 1.37x and 1.35x). The causes were measured again
+(cProfile, then the timing script) and fixed where they live. `unescape` and `scalarClose` walked
+the value one UTF-16 unit at a time (`_js_add` per unit, `_js_num` / `_js_str` index arithmetic),
+and `delimiters` walked a code-point array the same way; even the best per-unit lowering
+(`t += r` in place and an int index, written by hand) measured 71.5 µs against the hand-written
+23.9 µs for `unwrap_scalar` (3.0x), so those three became TypeScript respellings that split and
+match instead of walking (Node's answers unchanged, below). The 300-skill rows were those three
+functions. `count_skill_usage` and `gather` (which is `count_skill_usage` on that bed) spent the
+difference in `_candidate_lines`' Buffer searches (`_js_buffer_index_of`'s ToNumber /
+ToIntegerOrInfinity steps on every call) and in `own(o, k)`. `tests/j94_5p.rs` pins the rules
+against Node v26.13.0 for `tests/fixtures/j94_5p_probe.ts`, pure and (with `TS2PY_MYPYC`)
+compiled, each beside an `opaque` twin, and each fast form against the general path in Python
+over 272,073 seeded checks; `j94_5p_each_runtime_piece_goes_red` mutates each runtime piece.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-12 | `Object.hasOwn(o, k) ? o[k] : undefined`, `Object` and `undefined` the builtins, `o` the same name in the test and the read and `k` the same name or string literal (nothing in the expression runs code between them, so each is read once): `_js_own_get(o, k)`, which is `o.get(k, _JS_UNDEFINED)` for a `dict` and a `str` key (an own key's value, else `undefined` without reading `Object.prototype`) and otherwise the test and the read as the general lowering writes them (`_js_get(o, k) if _js_object_has_own(o, k) else _JS_UNDEFINED`, refusals and errors included). `skillhost.ts`'s `own`; `skillinstall.ts` and `skillpromote.ts` spell it too | `j94_5p.rs` (`ownOf`, `ownLiteral` against Node: a `JSON.parse`d object owning `__proto__` and `toString`, a literal owning `constructor`, the `Object.prototype` names it does not own; `_js_own_get` against the general form over dicts, lists, strings, numbers, `null`, `undefined`, a Map and a Set by 24 keys) |
+| G6-13 | `xs.slice(a, b)` of a proven list is a fresh list of the receiver's own elements (`contents_fact`: `list`, `own`, the receiver's `elem`), so `.join(sep)` of it is `_js_list_join` (`"".join`, then `_js_from_units`, which makes a lead and a trail joined side by side one code point; a non-`str` element takes `_js_m_join` itself). `[...s].slice(0, n).join('')` is how `skilldraft.ts` and `skillinstall.ts` cut text | `j94_5p.rs` (`head`, `middle`, `glued` against Node, a lead and a trail glued; `_js_list_join` of a slice against `_js_m_join` over 3,000 seeded split lists and three separators) |
+
+**Runtime (no emitter rule).** `_js_buffer_index_of(buf, search, offset)` answers a non-empty
+`bytes` needle or a byte number 0..255, with no offset or a whole offset >= 0, at once
+(`buf.find(search, offset)`, -1 at or past the end; a `memoryview` copied first, as before): every
+step of the general path leaves those arguments as they are. `_js_buffer_last_index_of(buf, byte,
+offset)` likewise for a byte 0..255 and no offset or a whole offset >= 0 (`rfind` up to the offset
+clamped to the last index, -1 in an empty buffer). Pinned in `j94_5p.rs` against the general path
+(the same search with the offset or the byte as a float, or the needle as a `bytearray`) over
+1,500 seeded buffers as `bytes`, `bytearray` and a `memoryview` into a wider buffer, every offset
+from 0 to two past the end and none; red when the offset is ignored, when a `subarray` is searched
+in its whole buffer, when `lastIndexOf` stops one short, and under J94-5's two mutants of the
+general path (`indexOf` from 0, `lastIndexOf` strictly before the offset). The fast path answers
+`j94_5.rs`'s probe searches now, so that test's two Buffer mutants mutate the fast path's lines.
+
+### Adapters (J94-5P)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `pyStartsWithAlpha`, `pyEndsWithAlpha` (`pysem.ts`, new, `contract = "bool"`) | `s[:1].isalpha()`, `s[-1:].isalpha()`; anything but a `str` refused (TypeError) | Python is the reference (`_is_letter` of the code point either side of a `'`); on Node `/^\p{L}/u` and `/\p{L}$/u`, so a pair is one code point and a lone surrogate no letter | `tools/ts2py-bantamkit/tests/j94_5p.rs` (28 texts against Node; against `py_is_alpha` of the first and last code point over every code point and 20,000 seeded texts; red when either reads the wrong code point). Every code point but the surrogates, Node v26.13.0 against CPython 3.12.13 (Unicode 15.0.0): 145,672 letters at either end on Node (the same set for both functions) against 136,104 `isalpha`, and each of the 9,568 that differ is unassigned in CPython's tables, `pyIsAlpha`'s drift |
+
+In `skillaudit.ts` (Node answers as before: `npm test`, the ten `skill*` suites, and each
+respelling against the form it replaced on Node over 300,000 seeded strings of quotes, backslash
+runs, letters, Thai, astral letters and symbols, lone surrogates, line terminators and combining
+marks, 0 differ): `unwrapScalar` is two whole-value patterns, `WHOLE_DOUBLE`
+(`^"[^"\\]*(?:\\(?:["\\]|[^"\\])[^"\\]*)*"$`) and `WHOLE_SINGLE` (`^'[^']*(?:''[^']*)*'$`), the
+scan's token loop unrolled (tokens disjoint by their first unit, so the scan's way through is the
+only one, and `$` is the end of the input); a `"` scalar's content is split at `\\` and each piece's
+`\"` resolved (a backslash run pairs from its first unit, as the scan read it); `phrases` splits at
+`"` (always a delimiter) and at `'`, putting back each `'` whose neighbours are letters
+(`betweenApostrophes`), and takes every other text (`pairTexts`). The mirrored `unwrapScalar and
+phrases answer as the per-unit scans they replaced` tests (Node and pytest) pin the edges, and a
+corpus of 100,098 strings (every escape form, lone and astral units, ASCII) answers the same from
+the generated Python and Node (0 differ, by UTF-16 units).
+
+Moved: `_generated/skillaudit.py` (the respellings, the new rows), `_generated/skillhost.py`
+(G6-12), `_generated/hotindex.py` (G6-12: `HotIndex.lens`), `_generated/component.py` and
+`_generated/retention.py` (G6-13: a code-point slice joined), `_generated/_ts2py_runtime.py` and
+`_generated/_ts2py_adapters.py` (the pieces above). Every other generated module recompiles byte
+for byte.
+
+## J94-6 (#316 G6: `memory/skills.ts`, the read-only `[skill]` recall layer, generated)
+
+`memory/skills.ts` is compiled in the G1-G6 call to `_generated/skills.py`; `bantamkit/memory/skills.py`
+is now the Python surface over it (`SkillStore` with `Path` roots, `Fact` / `Pool` dataclasses
+through the store shim's `_fact_in` / `_fact_out` / `_pool_out`, the reference's
+`(facts, {name: phrases})` offer with each phrase a tuple, the static `fire`, the Python-only
+`snapshot()`; `promoted_names` a frozenset, `triggers_of` tuples; `TRIGGERS_KEY`, `TRIGGERS_ENV` and
+`TRIGGERS_TOP` importable here as before, now the generated module's own). `memory/component.py`'s
+`_store_in` hands the generated component a shim's `_core`, and `_store_out` gives a generated
+`SkillStore` the component built its shim (`SkillStore._of`), as `NativeStore` is handled. The six
+G3 adapter rows (`SKILL_LAYER`, `SkillStore` and its seven methods, `skillRoots`, `triggersEnabled`,
+`isSkillStore`, `fireOn`) are deleted from `ts2py.toml` and `adapters.py`: the component's import
+of `./skills.js` resolves inside the call (`from .skills import ...`), and `_generated/component.py`
+moves by that import and by the `bool` facts it now has of `isSkillStore` and `triggersEnabled`
+(`_js_truthy` / `_js_or` gone around them). `lib/adaptermembers.mjs` drops its `SkillStore` row.
+
+The first compile counted **5 refusals**, no rule; all closed in the TypeScript (Node's answers
+unchanged: `npm test`, the ten `skill*` suites) or by one adapter row:
+
+- `import { frame } from '../replynative.js'`: a row (below).
+- `/^[\s\S]+\.(?:tmp|old)-[0-9]+-[0-9]+$/` (`[\s\S]`, refused as in J90-3): `notASkillDir(n)`, the
+  last two `-` parts digit runs (`/^[0-9]+$/`) and what is before them longer than four units and
+  ending `.tmp` or `.old`. A digit run holds no `-`, so the regex's two runs are exactly those
+  parts; the same answer as the regex on Node over 300,014 seeded names (14,782 matched), pieces of
+  the pattern, line terminators, astral characters and lone surrogates among them.
+- `Object.prototype.hasOwnProperty.call(entry, 'promoted')` as `Object.hasOwn(entry, 'promoted')`.
+- two `skipped?.push(...)` as `if (skipped != null) skipped.push(...)` (native.ts's spelling).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| (none) | no emitter or runtime rule: the module compiles with the G1-G6 rules as they stand | `tools/ts2py-bantamkit/tests/g3_store.rs` `j89_6_component_compiles_with_the_g3_call` (the component imports the skill layer from `.skills`, the skill layer imports `frame` from the adapters); F4 and `test_ts2py_fresh.py` (the bytes) |
+
+**J93-PF.** No generator expression in `_generated/skills.py` holds a lambda (`any(_same(user, r) for
+r in roots)` holds none; the listing's `&&` thunk is in a list comprehension, which mypyc compiles
+correctly); the compiled gate runs it.
+
+### Adapters (J94-6, #316 G6: `memory/skills`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `frame` (`replynative.ts`, new, `contract = "str"`) | `bantamkit.replynative.frame` of a `str`; anything else refused (TypeError) | Python is the reference: replynative.ts ports `replynative.py`, every regex written to mean the same in `re`; the call the G3 `fireOn` row made | `--suite reply-native` (`frame+classify` over the prompt table), `--suite hooks`, `--suite skill-layer`, the #301 trigger tests in `test_memory_skills.py` |
+
+**Moved toward Node (not ruled).** The hand-written `_NOT_A_SKILL_DIR` was `.+` with `fullmatch`, and
+`.` stops at a line feed, so a set-aside directory whose `<name>` held an LF (`a\nb.tmp-1-2`) was
+listed, read and named in `skipped` (`count` one more); Node's `[\s\S]+` leaves it out silently,
+and so does the generated Python. Pinned equal in `--suite skill-layer`
+(`store/set-aside-names-with-line-terminators`); reported to the owner (J94-6).
+
+**J94-2 items 13 and 14, flipped.** Item 13 (`store/symlink-loop-entry`): the generated `isDir`
+answers false for a looping entry and the layer offers the rest, as on Node; the pin is `{nd}`.
+Item 14 (`roots/store-path-with-dot-dot`) was the harness, not the runtimes: `skill_j94.mjs` joined
+the store path with `path.join`, which collapsed `..` before `skillRoots` saw it, while the
+reference got `str(root / p)`. `skillRoots` keeps `..` (`pyParent` is `PurePath.parent`), as
+`skill_roots` does: both answer the user root alone when handed the same string. The harness now
+hands `skill_roots` the path as spelled on both sides (`raw`), and the pin is `{nd}` holding that
+agreed answer (the old `py` literal), not J94-2's `nd`.
+
+**`SkillStore.fire` compared (new).** No suite compared the trigger choice across the runtimes (the
+#301 tests were per side), so a mutation of the generated `fire` stayed green in `--suite
+skill-layer`. Eight `fire/*` specs in `skill_j94.mjs` (a `fire` step on both harness sides) now pin
+the longest trigger then the name, a shown and a promoted skill never firing, a one-token phrase,
+the order of a run, Thai and astral tokens, and the sixth phrase not read.
+
+Moved: `_generated/skills.py` (new), `_generated/component.py` (the import and the `bool` facts) and
+`_generated/_ts2py_adapters.py` (the rows above). Every other generated module recompiles byte for
+byte.
+
+
+## J94-7 (#316 G6: `skilldraftcore.ts`, the synchronous half of the skill drafter, generated)
+
+`skilldraft.ts` was split in two, statement for statement (Node's answers unchanged: `npm test`, the
+ten `skill*` suites). `skilldraftcore.ts` (new) holds every synchronous name: the bundle, the prompt,
+the gate and its helpers, `endpointConfig` / `targetRoot` / `activeDrafter`, `draftsLog` / `logLine`
+/ `promptSha256`, the tune's `improveBundle` / `improvePrompt` / `spliceDescription` /
+`improveCheck`; it is compiled in the G1-G6 call to `_generated/skilldraftcore.py`. `skilldraft.ts`
+re-exports it (`export *`) and keeps the async half, NOT compiled: `Drafter`, `Unreachable`, the
+three drafters (`ask` awaits the MCP client's sampling or `client.ts`), `defaultChain`, and the two
+X5 walks `draft` and `improve`, which await them. No `async`, `await` or `client.ts` is lowered
+(ts2py refuses all three): `client` is reached only from the uncompiled half, as the G4 retention
+child keeps its awaited half in `storage/retentionmain.ts`. Node's importers (`skillinstall.ts`,
+`skillmine.ts`, `skillpropose.ts`, the tests, the suites) still import `./skilldraft.js`; a unit
+that compiles one of them must import the synchronous names from `./skilldraftcore.js` (and cannot
+compile a call to `draft` or `improve`).
+
+`bantamkit/skilldraft.py` is the shim: the constants and every synchronous function call the
+generated module (a `Mapping` handed over as a dict, a path as `os.fspath`), converting at the
+crossing (`(system, user)` tuples, `evidence_ids` a `set`, `TUNE_KINDS` a tuple, `GateResult` /
+`DraftOutcome` dataclasses with `skillfile.SkillDoc`, `drafts_log` a `Path`, the generated skill
+file's refusal as `skillfile.SkillFileError`). The drafters, `default_chain`, `draft` and `improve`
+stay in the shim, synchronous, each walk the Node walk over the generated pieces.
+
+The first compile of `skilldraft.ts` as it stood counted **19 refusals**, no rule. Thirteen are the
+async half, moved out (two async methods, two async functions, two `await`s, six `d.label` reads of a
+drafter's getter, the `client.ts` import); the other five, and one met by the first test run, were
+closed in the TypeScript or by two adapter rows:
+
+- `const prompt = ...` inside `bundle` shadows the exported `prompt`: renamed `cut`.
+- `/\[([^[\] \t\r\n\f\v]+)\](?!\()/g` (an unescaped `[` in a class, `\f` / `\v`): the same class as
+  `[^\[\] \t\r\n\x0c\x0b]` (an identity escape without the u flag; the same two code units).
+- `items[items.length - 1] += ...`: `const last = items.length - 1; items[last] = ...`.
+- `item.matchAll(CITE)`: `item.match(CITE) ?? []`, each whole match `[` + group 1 + `]`, so group 1
+  is the match without its two brackets (the same ids in the same order).
+- and, met by the first test run: `fs.writeFileSync(p, Buffer.from(text, 'utf8'))` as
+  `fs.writeFileSync(p, text, 'utf8')` (the bytes Node writes for both; the row lowers the second).
+- `fs.mkdtempSync`, `os.tmpdir`: two rows (below).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| (none) | no emitter or runtime rule: the module compiles with the G1-G6 rules as they stand | F4 and `test_ts2py_fresh.py` (the bytes); `--suite skill-draft` |
+
+**J93-PF.** No generator expression in `_generated/skilldraftcore.py` holds a lambda (its three
+lambdas are `_js_m_map` / `_js_m_filter` callbacks in function bodies); the compiled gate runs it.
+
+### Adapters (J94-7, #316 G6: `skilldraftcore`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `tmpdir` (`node:os`) | TMPDIR, TMP, TEMP (the first set and not empty), else `/tmp`; one trailing `/` cut from a text longer than one character | Node v26's lib/os.js on POSIX; no writability test and no fallback, where `tempfile.gettempdir` tries TMPDIR, TEMP, TMP, tests each and falls back to `/tmp`, `/var/tmp`, the cwd. Windows (TEMP, TMP, `%SystemRoot%\temp`) unmeasured | `tests/j94_7.rs` over twelve environments, red under the CPython order, every trailing slash cut, and `gettempdir` |
+| `mkdtempSync` (`node:fs`, no options) | `prefix` + six of `[A-Za-z0-9]`, `os.mkdir(path, 0o700)`, a taken name drawn again; any other failure CPython's OSError of that errno with `<prefix>XXXXXX` as its filename; a NUL Node's TypeError | libuv's `uv_fs_mkdtemp` (mkdtemp(3)); the name made never reaches an answer (the draft root is removed and only skill names are reported) | `tests/j94_7.rs`: the mode, the name's shape, ENOENT / ENOTDIR / EACCES, red under the default mode, eight characters and `tempfile`'s fallback; `--suite skill-draft` (`J94-7 edge: the gate under ...`) |
+
+**Moved toward Node (not ruled; the J94-7 report lists each).** Pinned in `--suite skill-draft` as
+agreeing `J94-7 edge` cases with per-side literals; each goes red with the hand-written module back:
+the gate under an unwritable, missing or file TMPDIR (Python fell back and answered; it now raises
+EACCES / ENOENT / ENOTDIR as Node throws); the drafts log of a home spelled with `..` or a leading
+`//` (`pathlib` kept them; `path.join` collapses them, so a walk whose home is `<link>/../h` logs
+under the lexical `h`); a record whose `evidence` or `pitfalls` is a number or a bool (Python raised
+TypeError; it is read as none); a tune count that is `None` or a bool (Python printed `None` /
+`True`; Node's `?? 0` and `String`). Python-API shapes Node's types exclude moved with them, not
+pinned: `evidence_ids` of a mapping without `evidence` raises, an evidence entry that is no dict
+adds `undefined`, `bundle_json` of a tuple value is refused, a count `2.0` / `-0.0` / `nan` prints
+`2` / `0` / `NaN`.
+
+Moved: `_generated/skilldraftcore.py` (new) and `_generated/_ts2py_adapters.py` (the two rows). Every
+other generated module recompiles byte for byte.
+
+## J94-8 (#316 G6: `skillinstallcore.ts`, `skillminecore.ts` and `skillpromote.ts`, one call)
+
+The installer, the miner and promotion import one another (`{skillinstall, skillmine,
+skillpromote}` is a strongly connected component), so the three are compiled in the G1-G6 call
+together, the J90-2 rule writing each in-call cycle import late. `skillinstall.ts` and
+`skillmine.ts` were split statement for statement as J94-7 split the drafter (Node's answers
+unchanged: `npm test`, the ten `skill*` suites): `skillinstallcore.ts` (new) holds every name but
+`improveStep`, which awaits the tune's drafter (`skilldraft.improve`); `skillminecore.ts` (new)
+holds every name but the once-a-day walk `daily` / `dailyRun`, which awaits `draft` and
+`improveStep`. `skillinstall.ts` / `skillmine.ts` re-export their core (`export *`) and keep the
+awaited half, NOT compiled; the core files import each other and `./skilldraftcore.js`. The
+helpers `improveStep` reads are exported from `skillinstallcore.ts` for it (so Node's
+`skillinstall.js` surface grows by them). `bantamkit/skillinstall.py`, `skillmine.py` and
+`skillpromote.py` are the shims; `improve_step` and `daily` stay hand-written there over the
+shim's names, with the private helpers only `improve_step` reads.
+
+The first compile counted **197 refusals** (163 once the async halves were split out, none of them
+`async` or `await`). Two are rules; the rest were closed in the TypeScript (Node's answers unchanged) or by adapter rows:
+
+- the async halves (3 async functions, 4 `await`s, the `skilldraft.js` imports of `draft`,
+  `improve`, `defaultChain`): split out, above; the synchronous drafter names imported from
+  `./skilldraftcore.js`;
+- 4 default imports (`import fs from`) as namespace imports (`crypto.createHash` as the named
+  `createHash`), which closed every `path.*` / `fs.*` builtin-call refusal but the adapter rows below; 3 renamed imports / exports
+  (`undo as undoDir`: `skillfile.ts` exports `undoDir`, a wrapper, since `skillinstall` exports its
+  own `undo`; `render as renderSkill`: `render`; `liveText as _liveText` / `tally as _tally`:
+  `skillpropose.ts` imports `liveText` / `tally`); 3 Error constructors as `override name`;
+- 9 computed keys and one integer-like key (`'1'` in `versions`) as properties written one by one
+  in the literal's order (`firstVersions`, `zeroCounts`, `pieceCounts`, the files of an install,
+  the trigger metadata); `num /= g` as `num = num / g`;
+- 24 reads of a key a class of the call or the JS builtins name as a method (`r.at`, `r.link`,
+  `i.names`, `p.repo`, `t.test`, `m.index`, `s.events`, `c.entries`) through a key held in a
+  binding (`AT`, `LINK`, ...; J94-5's `labelOf`, the same own-property read on Node);
+- 4 arrows defined in a loop (`inside` hoisted as `within(at, mark, start)`; two `forEach`
+  pairs as counted loops, `return` as `continue`); 4 destructured `for-of` heads (`[name, [n,
+  add]]`) as a binding destructured in the body; `.findIndex` as a loop (`lineIndex`); `.flat()`
+  and `Object.values` as loops over keys; `.map(Number)` and `Math.max(n, ...known)` as a loop;
+  two spreads of a parameter as a copy first; `path.join(root, ...parts)` and `...HOOK_LOG`
+  joined one part at a time (the parts are plain names; `normalize` is idempotent);
+  `Array.from(s)` as `[...s]`; `s.startsWith(x, i)` as `s.slice(i, i + x.length) === x` (and
+  `s[i] === '\\' && s[i + 1] === '\n'`); `turn.subjects ??= {}` spelled out; `lstat(p)?.isX()`
+  as a binding; `(opts.symlink ?? defaultSymlink)(...)` through a binding; shadowing locals
+  renamed (`transcripts`, `meta`, `close`); two parameter properties as declared fields;
+- five regexes ts2py refuses as functions equal to them: `TURN_ID` (the `u` flag and `[\s\S]`:
+  the last `#`, one to eight code points before it, `turnId`), `CHECKPOINT` /
+  `BUNDLE_CHECKPOINT` (`[\s\S]+`: `checkpointMatch`, `bundleCheckpoint`), the run-time `CUT`
+  pattern (`cutTags`: from the left, the first `<tag>`, cut through the first `</tag>` after it
+  or to the end), the sticky `HEREDOC` with its backreference (`heredocAt`, read left to right:
+  no optional piece can be followed by what it starts with, so the pattern never backtracks);
+  `PATH_SPLIT` spelled with `\x0c\x0b` and an escaped `[` (J94-7's CITE); the `.normalize('NFKC')
+  .toLowerCase()` of `isCorrection` as `pyNfkcLower` (Python is the reference: `unicodedata`);
+- `e instanceof Error && typeof e.code === 'string'` (skillpromote's `isOsError`, inline in the
+  judge's rollback) as `isOsError` of a new module `oserror.ts`, reached by an adapter row: an fs
+  failure is CPython's OSError in the generated Python, which no compiled class test sees.
+
+| # | Rule | Pinned by (`tools/ts2py-bantamkit/tests/`) |
+|---|---|---|
+| G6-14 | `delete o[k]` / `delete o.k` (no optional chain) -> `_js_delete(o, k)`: on a plain object (`dict`) the own key, as `_js_put` spells it (`str`, or `_js_str` of anything else), popped if there, and `true` either way (JS answers `true` for a missing or configurable own property; a plain object's own data properties are configurable); written again later the key is appended last, where JS puts a re-added property. A nullish receiver is Node's TypeError (`Cannot convert undefined or null to object`); any other receiver (an array, a class instance, a Map) is outside the subset; `delete` of anything but a member is refused at compile time | `j94_8.rs` probe (a key deleted and written again, a missing key, a nested object's key, a key named by a number, `__proto__` as an own key of a parsed object) against Node; red when the key is kept as `undefined` and when a missing key answers `false` |
+| G6-15 | `class C extends B`, `B` imported from a compiled module of the same call: an Error class when `B` extends `Error`, or another Error class of its module or one it imports, closed over the call before lowering (`ModuleExports::error_classes`, `lib.rs`); C is then a subclass of the generated `B` with the Error face (`override name`, `message`). A class extending any other imported class, one of a module outside the call, or one imported through an import cycle (bound only after the body, J90-2's late import) keeps the refusal | `j94_8.rs` probe (`LeafError extends MidError extends BaseError` across two modules: `instanceof` each, `name`, `message`, a `catch` telling them apart) against Node; `j94_8_only_an_imported_error_class_is_extended`; `g4.rs` `j90_2_an_import_cycle_refuses_a_name_read_at_import` (an Error class through a cycle still refused) |
+
+**Runtime (no emitter rule).** `_js_delete`, above.
+
+**J93-PF.** No generator expression in `_generated/skillinstallcore.py`, `skillminecore.py` or
+`skillpromote.py` holds a lambda (an `ast` walk of the three: 0); the compiled gate runs them.
+
+### Adapters (J94-8, #316 G6: `skillinstallcore`, `skillminecore`, `skillpromote`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `assignOwn` (`pyjson.ts`, new) | `target.update(source)` over two dicts | Python is the reference (`dict.update`, `__proto__` a key) | `j94_8.rs` probe (a parsed `__proto__` key kept; red as `Object.assign`'s drop) |
+| `pyLstrip` (`pysem.ts`, new, `contract = "str"`) | `s.lstrip()` | Python is the reference (`str.lstrip()`, pysem's measured 29-character set) | `--suite skill-miner` (`is_correction`) |
+| `isAgentId` (`touch/log.ts`, new export, new row, `contract = "bool"`) | `touch.log.AGENT_ID.fullmatch(s)` | Python is the reference: touch/log.ts (G7) ports touch/log.py | `--suite skill-install`, `--suite skill-improve` (the #266 join) |
+| `findRepo`, `relPath` (`touch/repo.ts`, new) | `touch.repo.find_repo` answered as `{top, gitdir, id}`; `relpath` of the `Repo` that object names | Python is the reference: touch/repo.ts (G7) ports touch/repo.py | `--suite skill-miner` (`repo_key`, the session pieces' paths) |
+| `TouchLog` (`touch/log.ts`, new, `methods = ["read"]`) | `touch.log.TouchLog(home, repo_id).read()` | Python is the reference (G7) | `--suite skill-miner` (touch rows winning over tool inputs) |
+| `isOsError` (`oserror.ts`, new module, `contract = "bool"`) | any OSError; a `_JsError` with a string `code` | Node: an fs failure always carries `code`; an OSError with no errno CPython names comes only from a hand-written test seam, and the hand-written modules caught every OSError | `j94_8.rs` probe (`EEXIST`, `EINVAL` caught as OS errors, a thrown `Error` not); red as "a JS Error only" |
+| `path.isAbsolute` (new) | `p[:1] == "/"` on POSIX; `win32.isAbsolute` ported on Windows | Node builtin (`ntpath.isabs('\\x')` changed in CPython 3.13, so not used) | `j94_8.rs` probe (eight texts; red as `ntpath`'s drive and backslash answers); Windows unmeasured |
+| `fs.symlinkSync` (new) | `os.symlink(target, path, target_is_directory=type == 'dir')`; Windows `ERROR_PRIVILEGE_NOT_HELD` (1314) raised as EPERM, libuv's mapping | Node builtin | `j94_8.rs` probe (a link made, EEXIST over it); `--suite skill-promote` (the copy fallback) |
+| `fs.readlinkSync` (new) | `os.readlink` of the encoded path, decoded UTF-8 with U+FFFD (the `readdirSync` decode) | Node builtin | `j94_8.rs` probe (a link, a dangling link with `é`, EINVAL on a directory; red under the filesystem decode) |
+| `Buffer.from(buffer)` (widened) | `bytes(buffer)` | Node: a copy of the bytes | `j94_8.rs` probe (`equals` after the copy) |
+| `fs.writeFileSync(path, buffer)` (widened) | the bytes written with the `'utf8'` form's flags and mode | Node builtin | `j94_8.rs` probe (a buffer written and read back) |
+| `fs.rmSync(p, {recursive: true, force: true})` (CORRECTED) | `_remove_all` ported from libc++'s `remove_all_impl`: open as a directory with `O_NOFOLLOW` (a file or link unlinked, the link itself), every entry removed in directory order with a failure among them NOT stopping the walk, then the directory; the walk's last failure (ENOTEMPTY when an entry stayed) raised. Windows (`os.name == "nt"`): J94-4's `lstat` walk, the first failure ending it, except that a name-surrogate reparse point (`_nt_link`: `S_IFLNK`, or `FILE_ATTRIBUTE_REPARSE_POINT` with the name-surrogate bit `0x20000000` in `st_reparse_tag`; a directory junction is one, which `lstat` reports as `S_IFDIR`) is removed as the link itself and never entered: `os.rmdir` when `FILE_ATTRIBUTE_DIRECTORY` is set (a junction, a directory symlink), else `os.unlink` (J94-OF, owner ruling 2026-12-04; before it the walk entered a junction and removed its TARGET's entries) | Node v26's `binding.rmSync` calls `std::filesystem::remove_all`; libc++'s `posix_readdir` clears the error code at every entry, so a failed entry does not stop it. J94-4's port stopped at the first failure: over a skill with a read-only `references/` the generated Python left `SKILL.md` where Node (and the hand-written `rmtree(ignore_errors=True)`) removed it | `j94_8.rs` probe (a read-only and an unreadable subdirectory: what is left, ENOTEMPTY) against Node; eight shapes probed against Node by hand (equal); red as J94-4's stop-at-first-failure; `--suite skill-install` `remove-dir/a-read-only-skill`. Windows: UNMEASURED (no Windows run; read from CPython's `os.lstat` and `shutil._rmtree_islink` and MSVC's `remove_all`, which removes a symlink or junction as the link) until CI runs `runtime-py/tests/test_ts2py_rm_sync_windows.py::test_remove_all_a_real_junction_keeps_its_target` (skipped unless `os.name == "nt"`, `_winapi.CreateJunction`); on every OS the same file drives the branch with junction-shaped faked `lstat` results (red on J94-4's walk: the target's entries listed and removed) |
+
+**Rebound (J90-P7).** `skillpromote.ts`'s `rewrite_dir_atomic` (`[[rebound]]`): the shim routes
+the copy refresh's rewrite through its own `rewrite_dir_atomic`, which `test_skillpromote.py`
+patches to fail the swap; read at call time under mypyc too.
+
+**J94-2 items 16-25, flipped.** Each probed on both runtimes directly before the flip: every one
+a real divergence of the hand-written Python (no harness artifact: `link_path` and `iso` take
+their argument as given on both sides, `remove_dir` and `repo_key` a path with no `..`), and
+the generated Python now answers Node's, which is the owner's ruling (2026-11-29, Python as
+Node): `link-path/*` (16-21), `remove-dir/a-symlinked-skill` (22), `iso/before-year-1` and
+`iso/year-10000` (23, 24), `case/repo-key-of-a-case-variant-root` (25). Each pin is `{nd}`. Item
+15 (`own-roots/cwd-with-dot-dot`) is `skillreport`'s (`until: J94-9`), not flipped here.
+
+**Moved toward Node (not ruled; the J94-8 report lists it).** The proposals file's path
+(`proposals_path`, `write_proposals`, `read_proposals`, the miner cache's `for_home`) is
+`path.join`'s: a home spelled with `..` or a leading `//` is collapsed where `pathlib` kept it,
+so a home spelled `<link>/../h` writes under the lexical `h`, not under the link target's
+parent (J94-7's drafts-log move). The `skills:` status line counts a skill whose `promoted` is `0`
+as promoted, as Node's `!== null && !== false` does; the hand-written `not in (None, False)` left it
+out (`0 == False` in Python). Pinned equal in `--suite skill-miner` (`paths/*`, four specs). Moved
+on the Python API only (shapes Node's types exclude, not pinned): a non-mapping `state` / `doc`
+(a list, a scalar) handed to `live_auto` / `draft_candidate` and the like is read as Node reads it
+(no `TypeError` / `AttributeError`).
+
+Moved: `_generated/skillinstallcore.py`, `skillminecore.py`, `skillpromote.py` (new),
+`_generated/skillfile.py` (the `undoDir` export), `_generated/_ts2py_runtime.py` (`_js_delete`)
+and `_generated/_ts2py_adapters.py` (the rows above, the widened rows and the corrected
+`rmSync`). Every other generated module recompiles byte for byte.
+
+## J94-9 (#316 G6: `skillreport.ts` and `skillproposecore.ts`, the G1-G6 call)
+
+The skill audit's report (`skillreport.ts`) and the synchronous half of `skill_propose` are
+compiled in the G1-G6 call (they import `skillaudit`, `skillhost`, `skillfile`, the installer,
+miner and promotion cores). `skillpropose.ts` was split statement for statement as J94-7 / J94-8
+split theirs (Node's answers unchanged: `npm test`, the ten `skill*` suites):
+`skillproposecore.ts` (new) holds every name but the four that await a drafter, `render`,
+`approveProposal`, `approveTune` and `approveSplit`; `skillpropose.ts` re-exports the core
+(`export *`) and keeps those four, NOT compiled. The Python shim keeps the same four
+hand-written (Python's drafter is synchronous), with the readers only they use (`_int`, `_num`,
+`_strs`, `_arg`, `_records`, `_pending`, `_skills`, `_waiting`, `_tuning`, `_tune_kinds`,
+`_state`); every other private step it calls is the generated one.
+
+No emitter or runtime rule. TS rewrites (Node unchanged): namespace imports of `node:fs` and
+`node:path` (skillreport's were default imports), `Object.hasOwn` for
+`Object.prototype.hasOwnProperty.call`, `Number.isSafeInteger(v)` spelled `Number.isInteger(v)`
+within `+-MAX_SAFE_INTEGER`, keys read through a binding (`unreadable`, `count`, `with`, `names`,
+`events`, `at`), two closures hoisted out of loops (`linkedFrom`, `retireHalf`), a `forEach`
+with a destructured parameter written as an index loop, three catch bindings renamed `err` (they
+shadowed a local `e`), and the core's imports from the compiled cores (`skilldraftcore`,
+`skillinstallcore`, `skillminecore`, `oserror`).
+
+### Adapters (J94-9)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `skillreportDeps` (`skillreportdeps.ts`, new module: moved out of skillreport.ts unchanged, `methods = ["selectAdapter"]`) | the shim's `bantamkit.skillreport._select_seam(home)`: the generated skillhost `selectAdapter`, or, when a test replaced the shim's `select_adapter`, that function, any exception it raises thrown as a JS `Error` | Node: a test seam (one object a test swaps a method on), as `retentionFs`; Node's `catch {}` takes any throw, the hand-written module caught `Exception` | `--suite skill-host` (`record`, `status`, `daily`); `test_run_live_never_raises`; the adapter member audit (`_SkillreportDeps`) |
+
+**J94-2 item 15, flipped.** `own-roots/cwd-with-dot-dot`, probed on both runtimes with the same
+raw `<p>/proj/x/..` cwd (x missing) directly before the flip: Node lists
+`<p>/proj/.bantamkit/skills` (`path.join` collapses the `..` first), the hand-written Python did
+not (`os.path.isdir` through the missing `x`), so a real divergence; the generated Python now
+answers Node's, the owner's ruling (2026-11-29, paths: Python as Node). The harness handed the
+Node side a joined cwd (`at`) and the Python side the raw one; it now hands both the raw
+spelling (`raw`). The pin is `{nd}`; no pin with an `until` remains.
+
+**Moved toward Node (not ruled; the J94-9 report lists it).** The audit record's path
+(`state_path`, so `daily`, `read_state`, `status_line`, `session_line`) and the hand-off file's
+(`handoff_path`) are `path.join`'s: a home spelled with `..` or a leading `//` is collapsed where
+`pathlib` kept it, so a daily run under a home spelled `<link>/../h` writes under the lexical `h`
+(J94-7's drafts-log and J94-8's proposals-file move). Pinned equal in `--suite skill-host`
+(`paths/*`, five specs, each red with the hand-written modules back). Moved on the Python API
+only (shapes Node's types exclude, not pinned): `surface_key` of a finding whose `kind` or
+`detail` is a whole float prints it as JS does (`1`, not `1.0`); a record read from the file is
+unaffected (`JSON.parse` and the hand-written `_js_float` both read `1.0` as `1`).
+
+**Retention.** `storage/retention.py`'s `child_main` calls the generated `skillreport.daily`
+through the shim's name (see "The child's async half stays in Node" above).
+
+Moved: `_generated/skillreport.py`, `_generated/skillproposecore.py` (new) and
+`_generated/_ts2py_adapters.py` (the row above). Every other generated module recompiles byte
+for byte.
+
+## J94-6P (#316 G6: the `[skill]` layer's speed, without a changed answer)
+
+J94-6 measured the generated layer slower than the hand-written one on three rows (`fire` 7.92x
+pure / 1.61x compiled, the shim's `offer` 40.7x / 34.8x, `keywords_of` 1.54x / 1.29x). Measured
+again at e3dac8a2 (`cause.py`, a 30-skill bed, 25 tokens): the shim's `fire` 1,854 µs, of which
+the generated `fire` body 1,847 and the input conversion 9; the shim's `offer` 40 µs, of which
+`_fact_out` of the 30 offered facts 26 and the core `offer` 6; `keywords_of` 0.62 µs, of which
+`_js_m_split` 0.25 (`str.split` alone 0.12) and one `py_strip` call per part. Each was fixed where
+it lives:
+
+- **`fire`, a TypeScript respelling** (one module; Node's answers unchanged). Every window of every
+  phrase ran a `_js_m_every` lambda (a closure per window) under `_js_le` / `_js_add` / `_js_num`
+  loop arithmetic. A lowering of that loop could not reach the hand-written body, whose window
+  test is one slice compare in C, so `fire` now looks for a phrase only where its first token
+  stands: `startsOf(tokens)` maps each token to its positions once per call (a `Map`, which groups
+  keys by SameValueZero, so every `===`-equal pair is under one key), and `occurs` tries those
+  starts in order, testing every token of the run with `===` (NaN never matches itself), ends at
+  the first start whose run would pass the end, and answers true for an empty phrase (`every` of
+  nothing); a phrase that could not displace the best one (shorter, or as long under a name not
+  before it) is not looked for, every test being pure. On Node, 300,000 seeded offers and token
+  lists (NaN, `-0`, `undefined`, `null`, `true`, empty phrases, lone surrogates and astral tokens
+  among them) answer as the old loop (0 differ, 191,036 firing), and the generated Python answers
+  Node's over the same corpus (0 differ). The shape recurs once (`skillminecore.ts`'s `within`,
+  J94-8P's to judge); it is no emitter rule, since the win is the algorithm, not the lowering.
+- **`offer`, in the shim.** The shim converted every offered fact with `_fact_out` on every call;
+  the hand-written layer answered the `Fact`s its walk had built. The shim now keeps the last walk
+  (the generated `candidates`' own `offered` list, by identity) with its `Fact`s and phrases: the
+  ones its own `candidates` returned, or, after a walk it did not convert (`pool`, `lookup`, the
+  generated component's), that walk's converted once on the first `offer`. Each call answers a new
+  list and a new dict; the `Fact`s are `candidates`' own, as in the hand-written layer.
+- **`keywords_of`, the runtime and the shim.** `_js_m_split` now tests two exact `str`s and a
+  non-empty ASCII separator first, with J94-4P's surrogate test inlined (`str.split` when the
+  receiver encodes as UTF-8), before the regex and `isinstance` steps, which every other argument
+  still takes as before; the shim answers the generated list without a copy (the generated
+  function builds a fresh one on every call). The rest is one `py_strip` adapter call per part
+  where the hand-written body called `str.strip` (an adapter row many modules share, not changed).
+
+| # | Rule | Pinned by |
+|---|---|---|
+| (none) | no emitter rule. Runtime: `_js_m_split`'s fast path above | `tests/j94_4p.rs` `j94_4p_fast_forms_answer_as_the_general_path` (53,221 seeded checks against the UTF-16 units split; red, 106 bad, with the surrogate test dropped from the fast path) |
+
+Measured against the hand-written layer at eb110afb (interleaved, best of 7, one load; 30 skills,
+the generated pure and compiled with mypyc): `fire` 0.55x pure / 0.25x compiled (from 11.1x /
+1.76x), `fire` with no phrase present 0.27x / 0.11x (from 12.2x / 1.91x), `offer` 0.25x / 0.25x
+(from 42.3x / 35.8x; the first `offer` after a walk the shim did not convert still pays one
+`_fact_out` per fact), `keywords_of` 1.35x / 1.20x (from 1.57x / 1.39x: 0.17 µs per `SKILL.md`
+read, the `py_strip` calls above); the 30-skill rows 0.94x-1.13x pure and 0.72x-1.10x compiled.
+
+Pinned: three new `fire/*` specs in `skill_j94.mjs` (a run ending the prompt, a first token seen
+twice with the run at the second, a later root's skill winning a tie by name), the mirrored
+`fire answers as the window loop it replaced on the edges a skill file cannot hold` tests (Node
+and pytest: NaN, an empty phrase, `-0`), and `test_offer_answers_the_last_walks_own_facts`. Each
+part goes red under a mutant: the end test `>=`, only the first start tried, a tie never taken by
+name, one start per token (`--suite skill-layer`); the first token not tested, an empty phrase not
+occurring (the mirrored tests); the offer ignoring a later walk, or answering its held list or
+dict (`--suite skill-layer` and pytest).
+
+Moved: `_generated/skills.py` (the respelling) and `_generated/_ts2py_runtime.py` (`_js_m_split`).
+Every other generated module recompiles byte for byte.
+
+## J94-7P rules (#316 G6: the skill drafter's speed, without a changed answer)
+
+J94-7 measured the generated `skilldraftcore` slower than the hand-written `skilldraft` on three
+rows (`unfence` 12x, bundle + prompt + sha 2.9x pure / 2.6x compiled, `improve_prompt` 1.9x /
+1.8x). Measured again at 3e164ecb (cProfile, then the timing script): `unfence` spent 0.65 s of
+0.68 s in `re.Pattern.sub` under `_js_m_replace`, the edge pattern `^[ \t\r\n]+|[ \t\r\n]+$` run
+over the whole answer twice (the second time because the binding was not proven a string); the
+bundle path ran `clean`'s lone-surrogate `re.sub` through `_js_dispatch` / `_js_m_replace` per
+string (216 a bundle), the `[...s]` list per evidence prompt (`cpCut`, 3.9 µs a call against
+0.06 for `s[:500]`) and `dump_json(from_js(b))`'s tagged lift. Each was fixed where it lives:
+
+- **`unfence`, the emitter (G6-16, G6-17).** The edge pattern is now `str.strip`, and the binding
+  it initialises a proven `str` (so `endsWith`, `slice` and `length` are its own).
+- **`clean`, a TypeScript respelling.** It was factfile's `wellFormed` statement for statement
+  (the same lone-surrogate pattern, U+FFFD): `skilldraftcore.ts` calls `wellFormed` itself, whose
+  adapter row answers a `str` with no surrogate as it is. The row's test is now written inline (the
+  strict UTF-8 encode, one call fewer per string; `j94_4p.rs` pins the row against the compiled
+  function).
+- **`cpCut`, a new adapter row** (`pysem.ts` `pyCut`, Python's `s[:n]`; below).
+- **`bundleJson`, the adapter J94-4P made for it**: `dumpJsonJs(b, o)`, which is
+  `dumpJson(fromJs(b), o)` (Node unchanged; `j94_4p.rs` holds the Python equal over 20,006 values
+  with this option set).
+- **`bundle` and `signals`, a TypeScript respelling**: each field read once into a local the
+  `typeof` test narrows (the same values for a record of data properties, which every caller
+  passes), and `.map(clean)` an arrow, so the map is a comprehension.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-16 | `s.replace(/^[C]+\|[C]+$/g, '')` of a proven `str`, the same class `C` on both sides (G6-5's: ASCII characters listed one by one) and the `g` flag, is `s.strip(C)`: the first branch takes the leading run, the second the trailing run (the leftmost position whose rest is all `C`), a string all of `C` is taken whole by the first, and without the `m` flag neither anchor matches inside. The pattern of a G6-5 or G6-16 form may be a module `const` bound to the literal (not exported, the name not shadowed: ts2py refuses a local shadowing a module name), read as the literal (`replace` sets `lastIndex` to 0 for a `g` pattern and ignores it otherwise). Two classes, a one-sided `g`, the alternation without `g` (one match), an exported pattern, another replacement or an unproven receiver keep the general path. Taken by `skilldraftcore.ts` (`unfence`), and by `skillinstallcore.ts` (`stripSpaceTab`), `skillminecore.ts` (`messageAt`) and `skillreport.ts` (`stripWs`), which spell `/^[ \t]+\|[ \t]+$/g` | `tests/j94_7p.rs` (the probe against Node v26.13.0 pure and, with `TS2PY_MYPYC`, compiled: every ASCII control, NBSP, U+2028/U+2029, lone surrogates, astral text; 80,000 seeded checks against `_js_m_replace`; the written forms and the six kept general) |
+| G6-17 | A method name a compiled class also declares (`replace` here) is dispatched (`_js_dispatch`); when the receiver or an argument is still optimistic in a type-fact round, the dispatched answer is optimistic too, as the builtin call's below it already was. Before, the first round (where a module `const` read is optimistic) pinned "nothing proven" on the binding the call initialised, and facts only shrink, so `unfence`'s `text` stayed unproven in a multi-module compile (where `Box`-like classes declare `replace`) and was proven alone | `tests/j94_7p.rs` (`bound`: `text` proven; red with the old dispatch, the written-form test failing); moved `_generated/skillfile.py` (two `_js_m_test` of a now-proven `node` are `_JS_RE_n.search(_js_code_units(node))`, J87's own form) |
+
+### Adapters (J94-7P)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `pyCut` (new, `pysem.ts`) | `s[:n]` for a `str` and an `int` `n` >= 0; anything else TypeError | Python is the reference (the hand-written `bundle` cut with `[:500]`); `pysem.ts` ports it as `[...s].slice(0, n).join('')`, a spread keeping a lone surrogate whole, the string itself when it has no more | `--suite skill-draft` (exactly 500 code points, 501, astral past the cut); the mirrored `the bundle and unfence answer as before on the J94-7P edges` tests (a lone surrogate and a pair at the cut); the J94-7P corpus (20,000 calls against Node) |
+| `wellFormed` (changed) | the surrogate-free test inline (`text.encode("utf-8")`), else the compiled function | the same test as `_js_lacks_surrogate`, one call fewer | `tools/ts2py-bantamkit/tests/j94_4p.rs` (20,003 values against the compiled function) |
+
+Measured against the hand-written module at 2859b509 (interleaved, best of 7, one load, the
+J94-7 inputs; pure / compiled with mypyc, the generated at 3e164ecb in brackets): `unfence` 0.28x /
+0.27x (12.3x / 12.3x), bundle + prompt + sha 0.95x / 0.85x (2.92x / 2.56x), `bundle_json` 1.13x /
+1.12x (1.78x / 1.70x; both indent the JSON with CPython's pure-Python encoder, the rest is the
+lift), `improve_prompt` 1.11x / 1.09x (1.82x / 1.73x), the gate 0.99x / 0.86x (flat). Pinned: the ten `skill*`
+suites, `tests/j94_7p.rs`, the mirrored edge tests (Node and pytest), the J94-7 three-way sweep
+(seeds 13 and 29, 10,000 calls each, 0 differences generated vs Node), and a corpus of 20,000
+`unfence` / `bundle` / `bundleJson` / `promptSha256` calls against Node (lone surrogates, astral
+characters, every ASCII control, U+2028/U+2029, nested fences, prompts at the cut; 0 differences).
+
+Moved: `_generated/skilldraftcore.py` (the respellings, G6-16, G6-17), `_generated/skillfile.py`
+(G6-17), `_generated/skillinstallcore.py`, `_generated/skillminecore.py` and
+`_generated/skillreport.py` (G6-16), and `_generated/_ts2py_adapters.py` (`pyCut`, `wellFormed`).
+Every other generated module recompiles byte for byte.
+
+## J94-8P rules (#316 G6: the installer's, the miner's and the promotion's speed, without a changed answer)
+
+J94-8 measured the generated `skillinstallcore` / `skillminecore` / `skillpromote` slower than the
+hand-written modules on most rows (pure at e3e5c2aa: `similarity` 11.9x, `commit_subject` 6.2x,
+`clean_prompt` 6.2x, `evidence_markdown` 6.0x, `append_to_section` 4.4x, `mine` 2.3x,
+`pitfall_line` 2.0x, `proposals_bytes` 2.0x, `session_pieces` 1.8x, `is_correction` 1.4x).
+Measured again (cProfile, then the timing script), each cause was fixed where it lives. No emitter
+rule is new; four runtime helpers answer a common case first, the rest are TypeScript respellings
+(Node's answers unchanged), adapter rows reused, and one shim cache.
+
+**Runtime (no emitter rule).** Each a first test inside the helper, answering what its general path
+answers for the same arguments:
+
+- `_js_mul`: two ints in the exact range with a zero factor: `-0.0` when the other is negative,
+  else `0` (the general path's `_js_double_out(float(l) * float(r))`); `similarity`'s and the
+  trigger filter's products of counts.
+- `_js_div`: two ints in the exact range, the divisor positive and dividing the dividend: `l // r`
+  (IEEE division of two exact doubles is exact when the quotient is an integer).
+- `_js_abs`: a float, or an int in the exact range: `abs(value)`.
+- `_js_m_slice`: a plain `list` with an int start and an int or absent end: the list slice, which
+  clamps an int bound as `_js_slice_bound` does and answers a new list.
+
+**TypeScript respellings (Node's answers unchanged).**
+
+- `cutTags` (`skillminecore.ts`): the text between a `<` and the first `>` after it is looked up in
+  a `Set` of `CUT_TAGS` (no tag holds `>`), instead of `startsWith` per tag per `<`; the `>` is kept
+  while still ahead.
+- `heredocAt`: one anchored pattern (`HEREDOC`) for the hand-written left-to-right scan; its doc
+  comment carries why the two accept the same strings (no alternative can backtrack into another).
+- `clusterTriggers`: the order's last key is `cmpCodepoint` of the keys (tokens joined by U+0000,
+  which no token holds and which sorts below every unit, so the keys' code-point order is the
+  tuples'), so the sort is `_js_sort_lex` (J90-P2); `cmpSeq` is gone. The filter's two right-hand
+  products are computed once.
+- `cutCp`, `clean`, `cut` (both modules): `pyCut` and factfile's `wellFormed` (J94-7P's adapter
+  rows), as `skilldraftcore.ts` does; the installer's `clean` keeps its `typeof` guard so a value the
+  types exclude still raises Node's `s.replace is not a function`.
+- `proposalsBytes`: `dumpJsonJs(doc, o)` (J94-4P), which is `dumpJson(fromJs(doc), o)`.
+- `evidenceMarkdown`: each field read once into a local the `typeof` test narrows; `.map(clean)` an
+  arrow (a comprehension).
+- `appendToSection`: one pass over `body.split('\n')` (each line a proven `str`; `ls`, spliced,
+  would no longer prove it) finds the heading, the section's end and its non-blank lines; a line
+  not starting `#` skips the `HEADING` test.
+
+**Shim.** `skillmine.similarity` keeps each frozen `Signature`'s JS form in a `WeakKeyDictionary`
+(`_sig_js`); a `Signature` subclass or one holding anything but three `frozenset`s is converted
+afresh on every call, as before.
+
+`within` (`skillminecore.ts`) was judged and left: it runs only on the `TRIGGERS_TOP` kept phrases
+and is absent from every profile, so J94-6P's starts-map respelling would buy nothing measurable.
+
+Pinned: `tests/j94_8p.rs` (the four fast paths against the same runtime with them taken out, 97,596
+checks, answer, type and sign of zero, raise and message; red under seven mutants), the mirrored
+`J94-8P respellings ... answer as before on their edges` tests (Node and pytest, the answers Node
+gave at e3e5c2aa), `test_similarity_reads_each_signature_as_it_is_now`, the ten `skill*` suites
+and J94-8's four seeded sweeps (6,100 calls; 0 differences generated vs Node, and each side equal
+to what J94-8 recorded).
+
+Measured against the hand-written modules at 25d33861 (pure) and their mypyc build at 6027f2c5
+(interleaved, best of 7, one process per tree, J94-8's bench rows, seed 7; e3e5c2aa in brackets),
+work / hand pure, then compiled:
+
+| Row | Pure | Compiled | Left over (cProfile) |
+|---|---|---|---|
+| `mine` (150 pieces) | 1.56x (2.31x) | 1.22x (1.64x) | the shared `skilllabel` tokenizer is the same cost in both; the rest is phrase building through `_js_list_join` / `_js_mul` / `_js_is_double` |
+| `proposals_bytes` | 1.58x (1.90x) | 1.46x (1.74x) | `dumpJsonJs`'s lift, about 2.7 µs of a 4-key document; the indenting encoder is CPython's in both |
+| `similarity` (40x40) | 6.37x (11.6x) | 2.16x (5.61x) | the generated body: per-element membership over `_JsSet`s and JS-number arithmetic, where the hand-written one was C set operations on `frozenset`s |
+| `commit_subject` | 3.45x (5.96x) | 1.66x (2.86x) | the shell-word scan's helpers (`shellWord`, `blankAt`, `optionValue`), each a few calls per word |
+| `clean_prompt` | 1.25x (6.21x) | 0.55x (2.72x) | |
+| `is_correction` | 1.19x (1.26x) | 1.06x (1.05x) | |
+| `session_pieces` (cold) | 1.37x (1.72x) | 1.09x (1.40x) | `_js_get` dispatch on the parsed records; `parseNow` is equal |
+| `evidence_markdown` (20) | 1.39x (6.13x) | 0.82x (4.88x) | |
+| `append_to_section` | 1.74x (4.35x) | 1.31x (2.29x) | the second split for `ls` and the `EDGE` replace per line through `_js_m_replace` |
+| `pitfall_line` | 0.90x (2.00x) | 0.87x (1.97x) | |
+| `link_path` | 0.48x (0.47x) | 0.49x (0.49x) | |
+
+Every tree answered the bench's digest `64ac3008efee`.
+
+Moved: `_generated/_ts2py_runtime.py` (the four fast paths), `_generated/skillinstallcore.py` and
+`_generated/skillminecore.py` (the respellings). Every other generated module recompiles byte for
+byte.
+
+## J94-9P rules (#316 G6: the skill audit report's speed, without a changed answer)
+
+J94-9 measured the generated `skillreport` slower than the hand-written module (pure at 6a773656,
+interleaved, best of 7: `render_report` 5.10x, `session_line` 1.64x, `status_line` 1.47x; compiled
+`render_report` 2.04x). Measured again (cProfile, then piece timings), each cause was fixed where it
+lives: one emitter rule (G6-18), two runtime fast paths, and TypeScript respellings (Node's answers
+unchanged). No adapter row is new.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G6-18 | A template literal of five parts or more (literal pieces and substitutions counted alike) whose every junction is safe (no `_js_cat`: J86's lead-meets-trail test) is one `"".join((p1, ..., pn))` of its parts in order, each part what the `+` chain would have used (a literal, a proven `str` at its own precedence, else `_js_str(x)`). Every part is an exact `str`, so the join is the chain's string, and the parts are evaluated left to right as the chain evaluates them; the join builds the result once, where CPython and mypyc copy each `+` intermediate (measured: from five parts the join is faster, pure and compiled). Four parts or fewer keep the `+` chain; a template with any unsafe junction keeps the chain with its `_js_cat`. Taken by 26 generated modules (every template of five parts or more) | `tests/j94_9p.rs` (the probe against Node v26.13.0 pure and, with `TS2PY_MYPYC`, compiled: lone surrogates on either side of every junction, `-0`, `NaN`, `1e21`, arrays and objects through `_js_str`; the written forms, the three-part chain, the `_js_cat` chain and a surrogate literal kept out of the join) |
+
+**Runtime (no emitter rule).** Each a first test inside the helper, answering what its general path
+answers for the same argument:
+
+- `_js_neg`: a nonzero `int` (not a `bool`) in `[-2**53, 2**53]` is `-value` (its own ToNumeric and
+  `_js_num`; the negation is exact). Zero keeps the general path (`-0.0`). `_is_int`'s
+  `_js_neg(9007199254740991)` (the bound `-Number.MAX_SAFE_INTEGER`) cost about 250 ns per call.
+- `_js_every_string`: a list of fewer than eight items is walked; every item a `str` answers True
+  (the set test's answer), any other item leaves the answer to the paths below.
+
+**TypeScript respellings (Node's answers unchanged; V8's TypeError sentences kept).**
+
+- `renderReport`, `statusLine`: the severity counts are three locals, not a `Map` (a `Map` key is
+  SameValueZero, `===` for a string, and only `high`, `medium`, `low` are read back); each
+  `severity` read once; the loop keeps `for (const f of record.findings)`, so a non-iterable
+  `findings` throws `record.findings is not iterable` as before.
+- `renderReport`'s finding line: `skills`, `severity`, `kind`, `detail` each read once in the
+  template's order; a `str` is its own `${x}`; `generated` is a `Set` when it is an array
+  (`includes` and `Set.has` both SameValueZero), else `includes` as before. A `skills` that is no
+  array takes the old `f.skills.map(...)` spelling, so it throws `f.skills.map is not a function`.
+- `renderReport`'s `generated` and `layer` lines: an array is joined as `[...xs].join(', ')` (the
+  same elements; the compiler proves the copy a list); anything else keeps `xs.join(', ')`, so a
+  string throws `generated.join is not a function` / `layer.join is not a function`.
+- `readState`: `findings.every(isRecord)` is `allRecords(findings)`, one loop (no array
+  `readState` sees has a hole: it is `JSON.parse`'s).
+- `surfaceKey`: `skills` read once and joined as a copy; `kind` and `detail` in the template's
+  order, a `str` its own `String(x)`.
+- `surfaceable`: for an array, the filter is one loop reading `wellFormed`'s fields in its order,
+  `kind` once; for anything else, `record.findings.filter(...)` as spelled before (its TypeError).
+
+Judged and left: the per-read `_js_get` (about 40 ns pure against 6 ns for `d[k]`) bounds the pure
+`render_report`. An emitter rule reading a proven-`dict` field inline was measured (the loop 30 to
+about 23.5 µs pure against the hand-written 9.2 µs) and not taken: it would not reach the target and
+J90-P6 declined the same expansion for wheel size. A typed local inside `_js_get` breaks the mypyc
+build. A single-skill shortcut for `who` (no `_js_list_join` of one name) measured no gain compiled
+(19.5 against 19.5 µs) and was dropped.
+
+Pinned: `tests/j94_9p.rs` (G6-18 as above; the two fast paths against the same runtime with them
+taken out, 26,585 checks, answer, type and sign of zero, raise and message; red under five mutants),
+the mirrored `J94-9P respellings answer as before on their edges` tests (Node and pytest, reading
+`tools/conformance/fixtures/skillreport-edges.json`: the records and what Node answered at
+6a773656, and the eight TypeError sentences Node threw), and the ten `skill*` suites.
+
+Measured against the hand-written module at 98c1acb2 (pure) and its mypyc build at 74e84872
+(interleaved, best of 7, one process per tree, J94-9's bench rows; every tree answered the digest
+`78a869743d98`), before (6a773656) and after, generated / hand, pure then compiled:
+
+| Row | Pure before | Pure after | Compiled before | Compiled after | Left over (cProfile) |
+|---|---|---|---|---|---|
+| `render_report` (60 skills) | 5.15x | 3.04x | 2.00x | 1.25x | pure: `_js_get` per field read (about 40 ns against 6 ns), the `_JsSet` membership expression per name, `_js_list_join`'s surrogate check of the report |
+| `status_line` | 1.48x | 1.13x | 1.01x | 0.94x | `JSON.parse` of the record is equal |
+| `session_line` | 1.63x | 1.25x | 1.03x | 0.88x | |
+| `skillpropose.render_list` | 1.15x | 1.15x | 0.71x | 0.71x | |
+| `skillpropose.session_line` | 1.03x | 1.04x | 0.92x | 0.93x | |
+| `run_live` | 1.00x | 1.00x | 0.99x | 0.98x | |
+| `daily` | 1.00x | 0.99x | 0.99x | 0.98x | |
+
+The pure `render_report` stays above 1.3x (see *Judged and left*).
+
+Moved: every generated module holding a template of five parts or more (G6-18):
+`_generated/component.py`, `_generated/dream.py`, `_generated/factfile.py`, `_generated/hotindex.py`, `_generated/jobbudget.py`, `_generated/layers.py`, `_generated/logsegment.py`, `_generated/native.py`, `_generated/pricing.py`, `_generated/pyyaml.py`, `_generated/queries.py`, `_generated/shiftwork.py`, `_generated/shiftworkcore.py`, `_generated/skillaudit.py`, `_generated/skilldraftcore.py`, `_generated/skillfile.py`, `_generated/skillinstallcore.py`, `_generated/skillminecore.py`, `_generated/skillpromote.py`, `_generated/skillproposecore.py`, `_generated/skillreport.py`, `_generated/skills.py`, `_generated/store.py`, `_generated/tiers.py`, `_generated/usage.py`, `_generated/workplan.py`; `_generated/_ts2py_runtime.py` (the two fast paths); `_generated/skillreport.py` also
+for the respellings. Every other generated module recompiles byte for byte.
+
+## G6 in one list (J94-D)
+
+Every rule G6 added, by number, with the section that holds its text and pins. The numbers run in
+the order the rules landed (J94-8's G6-14 and G6-15 before J94-7P's G6-16 and G6-17); none is
+reused or skipped. `docs/porting.md`, *G6 as it stands*, has the adapter rows in one table.
+
+| # | In short | Section |
+|---|---|---|
+| G6-1 | a call through a module `const` table of module functions reads the key when it runs | J94-4 rules |
+| G6-2 | `new Date(ms).getUTCMilliseconds()` | J94-4 rules |
+| G6-3 | `s.split(sep)` of a proven `str` is a fresh list of `str`s | J94-4P rules |
+| G6-4 | `s.split(sep).length` counts the separator | J94-4P rules |
+| G6-5 | a one-sided `replace(/^[C]+/, '')` / `(/[C]+$/, '')` is `lstrip` / `rstrip` | J94-4P rules |
+| G6-6 | `t += r` of a proven `str` appends in place | J94-4P rules |
+| G6-7 | `C[k]` of a module object literal by a proven `str` key | J94-4P rules |
+| G6-8 | `n.toString(R)` of a proven index, radix 2, 8, 10 or 16 | J94-4P rules |
+| G6-9 | `Object.keys(o).sort(cmp)` with a code-point comparator | J94-4P rules |
+| G6-10 | `[...s].length` of a proven `str` | J94-4P rules |
+| G6-11 | `ns.f.g(...)` through an adapter row named `f.g` (`realpathSync.native`) | J94-5 rules |
+| G6-12 | `Object.hasOwn(o, k) ? o[k] : undefined` | J94-5P rules |
+| G6-13 | `xs.slice(a, b)` of a proven list, and its `.join` | J94-5P rules |
+| G6-14 | `delete o[k]` / `delete o.k` | J94-8 |
+| G6-15 | `class C extends B`, `B` an Error class imported in the call | J94-8 |
+| G6-16 | the two-sided `replace(/^[C]+\|[C]+$/g, '')` is `strip(C)` | J94-7P rules |
+| G6-17 | a dispatched method's answer stays optimistic in a type-fact round | J94-7P rules |
+| G6-18 | a template literal of five safe parts or more is one `"".join` | J94-9P rules |
+

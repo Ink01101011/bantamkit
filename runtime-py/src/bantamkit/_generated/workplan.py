@@ -67,7 +67,7 @@ def _touches_refusal__typed(node_id, touches):
     bad = touches if not isinstance(touches, list) else _js_m_find(touches, lambda path, *_: not _plain_path(path))
     if isinstance(touches, list) and bad is _JS_UNDEFINED:
         return None
-    return "node " + node_id + " touches " + _js_str(_js_json_stringify(bad)) + ", which is not a plain relative path"
+    return "".join(("node ", node_id, " touches ", _js_str(_js_json_stringify(bad)), ", which is not a plain relative path"))
 
 
 def touches_refusal(node_id, touches):
@@ -78,7 +78,7 @@ def touches_refusal(node_id, touches):
     bad = touches if not isinstance(touches, list) else _js_m_find(touches, lambda path, *_: not _plain_path(path))
     if isinstance(touches, list) and bad is _JS_UNDEFINED:
         return None
-    return "node " + _js_str(node_id) + " touches " + _js_str(_js_json_stringify(bad)) + ", which is not a plain relative path"
+    return "".join(("node ", _js_str(node_id), " touches ", _js_str(_js_json_stringify(bad)), ", which is not a plain relative path"))
 
 
 def _read_nodes(nodes):
@@ -135,7 +135,7 @@ def _plan__typed(input):
     for node in nodes:
         for dep in _js_get(node, "depends_on"):
             if not (dep in declared._entries if type(declared) is _JsMap and (type(dep) is str or type(dep) is int and -9007199254740992 <= dep <= 9007199254740992) else dep in declared._items if type(declared) is _JsSet and (type(dep) is str or type(dep) is int and -9007199254740992 <= dep <= 9007199254740992) else _js_m_has(declared, dep)):
-                return _refuse("node " + _js_str(_js_get(node, "id")) + " depends on " + _js_str(dep) + ", which no node declares")
+                return _refuse("".join(("node ", _js_str(_js_get(node, "id")), " depends on ", _js_str(dep), ", which no node declares")))
     emitted = _JsSet()
     batches = []
     sequence = []
@@ -189,7 +189,7 @@ def plan(input):
     for node in nodes:
         for dep in _js_get(node, "depends_on"):
             if not (dep in declared._entries if type(declared) is _JsMap and (type(dep) is str or type(dep) is int and -9007199254740992 <= dep <= 9007199254740992) else dep in declared._items if type(declared) is _JsSet and (type(dep) is str or type(dep) is int and -9007199254740992 <= dep <= 9007199254740992) else _js_m_has(declared, dep)):
-                return _refuse("node " + _js_str(_js_get(node, "id")) + " depends on " + _js_str(dep) + ", which no node declares")
+                return _refuse("".join(("node ", _js_str(_js_get(node, "id")), " depends on ", _js_str(dep), ", which no node declares")))
     emitted = _JsSet()
     batches = []
     sequence = []

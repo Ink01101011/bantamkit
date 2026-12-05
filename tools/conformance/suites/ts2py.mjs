@@ -122,7 +122,14 @@ const CODEC_SOURCES = ['runtime-ts/src/memory/pyyaml.ts', 'runtime-ts/src/memory
  * G4 (J90-2) the lock and the hot index (which the store imports and which imports the store back:
  * an import cycle, written at the end of each module); G4 (J90-3) the cold index, retention, the
  * tiers and the storage package file (`storage/index.ts`, its re-exports); G5 (J93-3) the pure half of
- * shiftwork (`shiftworkcore.ts`) and (J93-4) its I/O half (`shiftwork.ts`). One ts2py call into the same package,
+ * shiftwork (`shiftworkcore.ts`) and (J93-4) its I/O half (`shiftwork.ts`); G6 (J94-3) the miner's label tokenizer
+ * (`skilllabel.ts`), (J94-4) the skill file (`skillfile.ts`), (J94-5) the host facts and the
+ * catalogue audit (`skillhost.ts`, `skillaudit.ts`) and (J94-6) the `[skill]` recall layer
+ * (`memory/skills.ts`), (J94-7) the synchronous half of the skill drafter (`skilldraftcore.ts`) and
+ * (J94-8) the installer, the miner and promotion (`skillinstallcore.ts`, `skillminecore.ts`,
+ * `skillpromote.ts`) and (J94-9) the skill audit's report and the synchronous half of `skill_propose`
+ * (`skillreport.ts`, `skillproposecore.ts`).
+ * One ts2py call into the same package,
  * because the token ledger imports pricing and the event log and the usage ledger import the log
  * segment, and an import between compiled modules resolves only inside one call.
  */
@@ -149,6 +156,24 @@ const G1_SOURCES = [
   // #316 G5 (J93-3): the pure half of shiftwork; (J93-4) the I/O half.
   'runtime-ts/src/shiftworkcore.ts',
   'runtime-ts/src/shiftwork.ts',
+  // #316 G6 (J94-3): the miner's label tokenizer.
+  'runtime-ts/src/skilllabel.ts',
+  // #316 G6 (J94-4): the skill file.
+  'runtime-ts/src/skillfile.ts',
+  // #316 G6 (J94-5): the host facts the audit reads, and the catalogue audit.
+  'runtime-ts/src/skillhost.ts',
+  'runtime-ts/src/skillaudit.ts',
+  // #316 G6 (J94-6): the read-only `[skill]` recall layer.
+  'runtime-ts/src/memory/skills.ts',
+  // #316 G6 (J94-7): the synchronous half of the skill drafter.
+  'runtime-ts/src/skilldraftcore.ts',
+  // #316 G6 (J94-8): the installer, the miner and promotion, one call (an import cycle).
+  'runtime-ts/src/skillinstallcore.ts',
+  'runtime-ts/src/skillminecore.ts',
+  'runtime-ts/src/skillpromote.ts',
+  // #316 G6 (J94-9): the skill audit's record, report, daily run and lines.
+  'runtime-ts/src/skillreport.ts',
+  'runtime-ts/src/skillproposecore.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

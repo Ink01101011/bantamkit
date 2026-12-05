@@ -425,8 +425,8 @@ def _dump_terms__typed(facts, sha):
     for name in _sorted_cp([*_js_dispatch(facts, "keys", _js_m_keys)]):
         dl, counts = _js_destructure(_js_dispatch(facts, "get", _js_m_get, name), 2)
         terms = [_js_str(_json_ascii(t)) + "," + _js_str(_js_dispatch(counts, "get", _js_m_get, t)) for t in _sorted_cp([*_js_dispatch(counts, "keys", _js_m_keys)])]
-        parts.append(_js_str(_json_ascii(name)) + ":[" + _js_str(dl) + ",[" + _js_list_join(terms, ",") + "]]")
-    return "{\"facts\":{" + _js_list_join(parts, ",") + "},\"sidecar\":" + _js_str(_json_ascii__typed(sha)) + ",\"v\":" + _js_str(TERMS_VERSION) + "}"
+        parts.append("".join((_js_str(_json_ascii(name)), ":[", _js_str(dl), ",[", _js_list_join(terms, ","), "]]")))
+    return "".join(("{\"facts\":{", _js_list_join(parts, ","), "},\"sidecar\":", _js_str(_json_ascii__typed(sha)), ",\"v\":", _js_str(TERMS_VERSION), "}"))
 
 
 def dump_terms(facts, sha):
@@ -436,8 +436,8 @@ def dump_terms(facts, sha):
     for name in _sorted_cp([*_js_dispatch(facts, "keys", _js_m_keys)]):
         dl, counts = _js_destructure(_js_dispatch(facts, "get", _js_m_get, name), 2)
         terms = [_js_str(_json_ascii(t)) + "," + _js_str(_js_dispatch(counts, "get", _js_m_get, t)) for t in _sorted_cp([*_js_dispatch(counts, "keys", _js_m_keys)])]
-        parts.append(_js_str(_json_ascii(name)) + ":[" + _js_str(dl) + ",[" + _js_list_join(terms, ",") + "]]")
-    return "{\"facts\":{" + _js_list_join(parts, ",") + "},\"sidecar\":" + _js_str(_json_ascii(sha)) + ",\"v\":" + _js_str(TERMS_VERSION) + "}"
+        parts.append("".join((_js_str(_json_ascii(name)), ":[", _js_str(dl), ",[", _js_list_join(terms, ","), "]]")))
+    return "".join(("{\"facts\":{", _js_list_join(parts, ","), "},\"sidecar\":", _js_str(_json_ascii(sha)), ",\"v\":", _js_str(TERMS_VERSION), "}"))
 
 
 def _flat_terms(counts):
@@ -557,7 +557,7 @@ def check_queries(queries):
     def _js_fn16(x=_JS_UNDEFINED, i=_JS_UNDEFINED, *_js_extra):
         n = _cps(x)
         if n > MAX_QUERY_CHARS:
-            raise MemoryValidationError("queries: each at most " + _js_str(MAX_QUERY_CHARS) + " characters; query " + _js_str(_js_add(i, 1)) + " has " + _js_str(n))
+            raise MemoryValidationError("".join(("queries: each at most ", _js_str(MAX_QUERY_CHARS), " characters; query ", _js_str(_js_add(i, 1)), " has ", _js_str(n))))
         return _JS_UNDEFINED
     _js_m_forEach(queries, _js_fn16)
     return queries
@@ -674,7 +674,7 @@ def write_entries(p, entries):
 
 
 def status_line(n, m):
-    return "queries: " + _js_str(n) + " of " + _js_str(m) + " facts"
+    return "".join(("queries: ", _js_str(n), " of ", _js_str(m), " facts"))
 
 
 _status_line__typed = status_line

@@ -180,6 +180,126 @@ test('parse refusals', () => {
   }
 });
 
+// ---------------------------------------- J94-2: what PyYAML refuses (#316 G6, owner ruling 2026-11-29)
+//
+// Ruling 1 (J94-1 items 1-9, Node as Python): the port refuses every frontmatter the reference's
+// PyYAML refuses, with the reference's sentence. Each expectation below was run against
+// `runtime-py`'s `skillfile.parse_skill` (J94-2's probe); `--suite skill-file` compares a sample.
+
+/** PyYAML's `Reader.NON_PRINTABLE`, written out independently of the port's `printable`. */
+const READER_REFUSES = (c) =>
+  (c <= 0x08) || c === 0x0b || c === 0x0c || (c >= 0x0e && c <= 0x1f) || (c >= 0x7f && c <= 0x84) ||
+  (c >= 0x86 && c <= 0x9f) || (c >= 0xd800 && c <= 0xdfff) || c === 0xfffe || c === 0xffff;
+const UNREADABLE = 'SKILL.md frontmatter is not a readable mapping';
+
+test('J94-2 ruling 1: every code point PyYAML\'s reader refuses is refused, and no other', () => {
+  // inside double quotes, where the codec and PyYAML read every other character as text
+  const wrong = [];
+  const points = [];
+  // (not `"` and `\\`, which end and escape; not LF, which the codec's lines split at)
+  for (let c = 0; c <= 0xffff; c += 1) if (c !== 0x22 && c !== 0x5c && c !== 0x0a) points.push(c);
+  points.push(0x10000, 0x1f600, 0xe0001, 0x10fffd, 0x10ffff);
+  for (const c of points) {
+    const ch = String.fromCodePoint(c);
+    let refused = false;
+    try {
+      const d = sf.parseSkill(`---\nname: a-b\ndescription: "x${ch}y"\n---\n\n## Steps\n\n1. x\n`);
+      // CR and U+0085 are folded by PyYAML and kept by the codec: a value divergence J94-2
+      // reported and did not rule on, so only their verdict is held here
+      if (c !== 0x0d && c !== 0x85 && d.description !== `x${ch}y`) wrong.push(`U+${c.toString(16)} read as ${JSON.stringify(d.description)}`);
+    } catch (e) {
+      if (!(e instanceof sf.SkillFileError) || e.message !== UNREADABLE) throw e;
+      refused = true;
+    }
+    if (refused !== READER_REFUSES(c)) wrong.push(`U+${c.toString(16)} ${refused ? 'refused' : 'read'}`);
+  }
+  // a lone surrogate either way round, and a reversed pair, are refused; a pair is one astral point
+  for (const t of ['\ud800', '\udc00', '\udfff\ud800']) {
+    try {
+      sf.parseSkill(`---\nname: a-b\ndescription: x${t}y\n---\n`);
+      wrong.push(`${JSON.stringify(t)} read`);
+    } catch (e) {
+      if (e.message !== UNREADABLE) throw e;
+    }
+  }
+  assert.equal(sf.parseSkill('---\nname: a-b\ndescription: x😀y\n---\n').description, 'x😀y');
+  // and anywhere in the frontmatter: a name, a comment, a metadata value
+  for (const t of ['---\nname: a\u0000b\ndescription: d\n---\n', '---\nname: a-b\ndescription: d # \u007f\n---\n',
+    '---\nname: a-b\ndescription: d\nmetadata:\n  k: \u0090\n---\n', '---\nname: a-b\ndescription: d\n# \u0001\n---\n']) {
+    try {
+      sf.parseSkill(t);
+      wrong.push(`${JSON.stringify(t)} read`);
+    } catch (e) {
+      if (e.message !== UNREADABLE) throw e;
+    }
+  }
+  // the body is no frontmatter: the reference never scans it
+  assert.equal(sf.parseSkill('---\nname: a-b\ndescription: d\n---\n\nx\u0000y\n').body, 'x\u0000y');
+  assert.deepEqual(wrong, []);
+});
+
+test('J94-2 ruling 1: a key PyYAML reads as no str is refused with the reference\'s sentence', () => {
+  const META = 'SKILL.md metadata is not a mapping';
+  const meta = (k, head = 'name: a-b\ndescription: d\n') => `---\n${head}metadata:\n  bantamkit-x: y\n  ${k}: v\n---\n\n## Steps\n\n1. x\n`;
+  for (const k of ['1', '-1', '+1', '0', '0x1F', '017', '0b101', '1_000', '1:30', '1.5', '.5', '.inf', '-.inf', '.nan',
+    '~', 'null', 'Null', 'NULL', 'yes', 'Yes', 'YES', 'no', 'No', 'true', 'True', 'FALSE', 'on', 'ON', 'off', 'Off', '2026-11-29']) {
+    throwsSentence(() => sf.parseSkill(meta(k)), META);
+    // the reference names the name and the description before it reaches the metadata
+    throwsSentence(() => sf.parseSkill(meta(k, 'description: d\n')), 'SKILL.md has no string name');
+    throwsSentence(() => sf.parseSkill(meta(k, 'name: a-b\ndescription: 7\n')), 'SKILL.md description is not a string');
+  }
+  // the same words at the top are no str key of the frontmatter
+  for (const k of ['null', 'Null', 'yes', 'no', 'True', 'off', 'ON']) {
+    throwsSentence(() => sf.parseSkill(`---\nname: a-b\ndescription: d\n${k}: v\n---\n`), UNREADABLE);
+    throwsSentence(() => sf.parseSkill(`---\n${k}: v\nname: a-b\n---\n`), UNREADABLE);
+  }
+  // words PyYAML 1.1 reads as text stay keys
+  for (const k of ['y', 'n', 'Y', 'nULL', 'yEs', 'bantamkit-a', '_', 'x1']) {
+    assert.equal(sf.parseSkill(meta(k)).metadata[k], 'v', k);
+  }
+  // a key under a key that is neither metadata nor the name nor the description is the reference's to ignore
+  assert.equal(sf.parseSkill('---\nname: a-b\ndescription: d\nextra:\n  1: x\n---\n').name, 'a-b');
+});
+
+test('J94-2 ruling 1: a YAML 1.1 line break refuses where PyYAML cannot read what follows it', () => {
+  const ok = (front, description) => assert.equal(sf.parseSkill(`---\n${front}\n---\n\n## Steps\n\n1. x\n`).description, description, JSON.stringify(front));
+  const no = (front, sentence = UNREADABLE) => throwsSentence(() => sf.parseSkill(`---\n${front}\n---\n\n## Steps\n\n1. x\n`), sentence);
+  for (const br of ['\r', '\u0085', '\u2028', '\u2029']) {
+    // a plain scalar broken onto column 0 with no `key:` there
+    no(`name: a-b\ndescription: x${br}y`);
+    no(`name: a${br}b\ndescription: d`);
+    no(`name: a-b\ndescription: d\nmetadata:\n  k: x${br}y`);
+    no(`name: a-b\ndescription: d\nmetadata:\n  k: x${br} y`);
+    no(`name: a-b\ndescription: x:${br}`);
+    no(`name: a-b\ndescription: x${br}--- y`);
+    no(`name: a-b\ndescription: x${br}...\nmetadata:\n  k: v`);
+    no(`name: a-b\ndescription: x${br}1: v`);
+    no(`name: a-b\ndescription: x${br}? `);
+    // a comment or a block scalar broken the same way
+    no(`name: a-b\ndescription: d # c${br}y`);
+    no(`name: a-b\ndescription: d\n# c${br}y`);
+    no(`name: a-b\ndescription: d # c${br}  j: k`);
+    no(`name: a-b\ndescription: |\n  x${br}y`);
+    // a document marker at column 0 inside quotes or a flow sequence
+    no(`name: a-b\ndescription: "x${br}--- y"`);
+    // the value of a key that has none yet, read on the line after the break
+    no(`name: a-b\ndescription: # c${br}- y`, 'SKILL.md description is not a string');
+    no(`name: a-b\ndescription:${' '}${br}- y`, 'SKILL.md description is not a string');
+    no(`name: a-b\ndescription: # c${br}&a x`);
+    // what PyYAML reads on: a key after the break, a comment, a final document end, a complex key
+    ok(`name: a-b\ndescription: d # c${br}license: x`, 'd');
+    ok(`name: a-b\ndescription: d\n# c${br}# more`, 'd');
+    ok(`name: a-b\ndescription: d\n# c${br}...`, 'd');
+    ok(`name: a-b\ndescription: d\n# c${br}? license`, 'd');
+    ok(`name: a-b\ndescription: # c${br}|`, '');
+  }
+  // inside quotes a break is folded, not refused (the value is the reference's where PyYAML keeps
+  // the character, U+2028 and U+2029; CR and U+0085 it folds to a space and the codec keeps, a
+  // value divergence J94-2 reported and did not rule on)
+  ok('name: a-b\ndescription: "x\u2028y"', 'x\u2028y');
+  ok('name: a-b\ndescription: \'x\u2029y\'', 'x\u2029y');
+});
+
 // ------------------------------------------------------------------ the hash
 
 test('hash is stable under restamp and moved by an edit', () => {
@@ -554,4 +674,20 @@ test('parse refuses what the reader refuses, as the reference now does (job73 C8
   const doc = sf.parseSkill("---\nname: a-b\ndescription: fish & chips!\nmetadata:\n  k: a {b} c\n  j: '{}'\n---\n");
   assert.equal(doc.description, 'fish & chips!');
   assert.deepEqual(doc.metadata, { k: 'a {b} c', j: '{}' });
+});
+
+test('yamlQuote and hasSteps answer as their one-pass forms must (J94-4P)', () => {
+  // The fast path of a string nothing in it changes, beside each unit that sends it the long way.
+  assert.equal(sf.yamlQuote('plain ไทย words'), '"plain ไทย words"');
+  assert.equal(sf.yamlQuote('say "hi"'), '"say \\"hi\\""');
+  assert.equal(sf.yamlQuote('a\\b'), '"a\\\\b"');
+  assert.equal(sf.yamlQuote('tab\there'), '"tab\\there"');
+  assert.equal(sf.yamlQuote('nel\u0085 ls  bom﻿'), '"nel\\u0085 ls\\u2028 bom\\ufeff"');
+  assert.equal(sf.yamlQuote('\u{1F600} lone \ud83d'), '"\u{1F600} lone \\ud83d"');
+  // A `#` heading breaks the section; a line of blanks (spaces, tabs) is no step.
+  assert.equal(sf.hasSteps('## Steps\n# H\n1. x'), false);
+  assert.equal(sf.hasSteps('## Steps\n#tag\n'), true);
+  assert.equal(sf.hasSteps('## Steps\n\t \n'), false);
+  assert.equal(sf.hasSteps('## Steps\n\t \n\tx'), true);
+  assert.equal(sf.hasSteps('## Steps  \n\n## Next\n1. x'), false);
 });

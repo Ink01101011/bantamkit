@@ -1,0 +1,2630 @@
+{
+ "parse/nul-escaped-in-description": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "x\u0000y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/nul-raw-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/lone-surrogate-escape-in-description": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "x�y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/surrogate-pair-escape-in-description": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "x😀y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/astral-escape-in-description": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "x😀y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/lone-surrogate-raw-in-name": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/thai-name": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "d",
+    "metadata": {},
+    "name": "ทดสอบ"
+   }
+  ]
+ },
+ "parse/nel-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/ls-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/del-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/c1-control-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/bom-inside-frontmatter": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "x﻿y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/tab-indent-metadata": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/duplicate-name-key": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "d",
+    "metadata": {},
+    "name": "c-d"
+   }
+  ]
+ },
+ "parse/name-null": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/name-tilde": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/description-int": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/description-float": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/description-bool-yes": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/description-timestamp": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/metadata-empty-flow-mapping": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/metadata-flow-mapping": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/metadata-empty-flow-sequence": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/metadata-scalar": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/metadata-int-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
+  ]
+ },
+ "parse/metadata-bool-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
+  ]
+ },
+ "parse/metadata-null-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
+  ]
+ },
+ "parse/top-level-int-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/unknown-top-level-key": {
+  "pin": [
+   {
+    "body": "",
+    "description": "d",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/frontmatter-is-a-list": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/frontmatter-is-a-scalar": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/frontmatter-empty": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/frontmatter-only-comment": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/fence-with-trailing-space": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/closing-fence-with-trailing-space": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/closing-fence-dots": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/cr-only-line-ends": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/crlf-inside-quoted": {
+  "pin": [
+   {
+    "body": "",
+    "description": "a b",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/single-quoted-escape": {
+  "pin": [
+   {
+    "body": "",
+    "description": "it's",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/double-quoted-line-folding": {
+  "pin": [
+   {
+    "body": "",
+    "description": "a\nb",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/plain-multiline": {
+  "pin": [
+   {
+    "body": "",
+    "description": "a b c",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/block-literal-keep": {
+  "pin": [
+   {
+    "body": "",
+    "description": "a\n\n",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/block-folded-strip": {
+  "pin": [
+   {
+    "body": "",
+    "description": "a b",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/block-indent-indicator": {
+  "pin": [
+   {
+    "body": "",
+    "description": " a\n",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/anchor": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/alias": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/tag-str": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/directive": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/colon-in-plain-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/hash-in-plain-description": {
+  "pin": [
+   {
+    "body": "",
+    "description": "a",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/description-empty": {
+  "pin": [
+   {
+    "body": "",
+    "description": "",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/body-only-whitespace": {
+  "pin": [
+   {
+    "body": "",
+    "description": "d",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/no-newline-after-closing-fence": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/three-fences": {
+  "pin": [
+   {
+    "body": "x\n---\ny",
+    "description": "d",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/huge-int-metadata": {
+  "pin": [
+   {
+    "body": "",
+    "description": "d",
+    "metadata": {
+     "n": {
+      "py": "int"
+     }
+    },
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/octal-like-metadata": {
+  "pin": [
+   {
+    "body": "",
+    "description": "d",
+    "metadata": {
+     "e": "1e3",
+     "h": {
+      "py": "int"
+     },
+     "i": {
+      "py": "float"
+     },
+     "m": {
+      "py": "int"
+     },
+     "n": "0o17",
+     "z": "-.NaN"
+    },
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/sexagesimal-metadata": {
+  "pin": [
+   {
+    "body": "",
+    "description": "d",
+    "metadata": {
+     "n": {
+      "py": "int"
+     }
+    },
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/ps-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/cr-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/unit-separator-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/fffe-in-description": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/nul-in-a-comment": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/top-level-yes-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/top-level-null-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/metadata-float-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
+  ]
+ },
+ "parse/metadata-off-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md metadata is not a mapping"
+  ]
+ },
+ "parse/metadata-int-key-and-no-name": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md has no string name"
+  ]
+ },
+ "parse/ls-then-a-key-after-a-comment": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "d",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/ls-in-double-quotes": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "x y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/ls-before-a-document-marker-in-quotes": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/nel-in-a-block-scalar-onto-column-0": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/ps-in-a-nested-value-onto-column-0": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "validate/thai-name-dir-matches": {
+  "pin": [
+   [
+    "name 'ทดสอบ' must be 1-64 characters of a-z, 0-9 and single inner hyphens"
+   ]
+  ]
+ },
+ "validate/nfd-name-vs-nfc-dir": {
+  "pin": [
+   [
+    "name 'café' must be 1-64 characters of a-z, 0-9 and single inner hyphens",
+    "name 'café' does not match its directory 'café'"
+   ]
+  ]
+ },
+ "validate/name-with-nul": {
+  "pin": [
+   [
+    "name 'a\\x00b' must be 1-64 characters of a-z, 0-9 and single inner hyphens",
+    "name 'a\\x00b' does not match its directory 'a'"
+   ]
+  ]
+ },
+ "validate/description-with-angle-brackets": {
+  "pin": [
+   []
+  ]
+ },
+ "validate/description-astral-1024-code-points-plus-surrogate": {
+  "pin": [
+   []
+  ]
+ },
+ "validate/name-fullwidth-digits": {
+  "pin": [
+   [
+    "name 'a１' must be 1-64 characters of a-z, 0-9 and single inner hyphens"
+   ]
+  ]
+ },
+ "validate/name-turkish-dotless": {
+  "pin": [
+   [
+    "name 'ı-b' must be 1-64 characters of a-z, 0-9 and single inner hyphens"
+   ]
+  ]
+ },
+ "validate/name-kelvin": {
+  "pin": [
+   [
+    "name 'K-b' must be 1-64 characters of a-z, 0-9 and single inner hyphens"
+   ]
+  ]
+ },
+ "validate/steps-after-tab-heading": {
+  "pin": [
+   [
+    "## Steps is missing or empty"
+   ]
+  ]
+ },
+ "validate/steps-nbsp-body": {
+  "pin": [
+   [
+    "## Steps is missing or empty"
+   ]
+  ]
+ },
+ "validate/steps-ideographic-space-body": {
+  "pin": [
+   [
+    "## Steps is missing or empty"
+   ]
+  ]
+ },
+ "render/description-with-nul": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"x\\u0000y\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": "x\u0000y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/description-with-lone-surrogate": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"x\\ud800y\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": "x�y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/description-with-nel": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"x\\u0085y\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": "xy",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/description-with-ls": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"x\\u2028y\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": "x y",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/description-with-bom": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"\\ufeffx\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": "﻿x",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/description-with-tab-and-cr": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"x\\ty\\rz\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": "x\ty\rz",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/description-leading-space": {
+  "pin": [
+   "---\nname: a-b\ndescription: \" x\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": " x",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/description-dash-space": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"- x\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": "- x",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/description-astral": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"😀 x\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": "😀 x",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/metadata-value-null-word": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"d\"\nmetadata:\n  bantamkit-x: \"null\"\n  bantamkit-y: \"~\"\n  bantamkit-z: \"0o7\"\n---\n\nb\n",
+   {
+    "body": "b",
+    "description": "d",
+    "metadata": {
+     "bantamkit-x": "null",
+     "bantamkit-y": "~",
+     "bantamkit-z": "0o7"
+    },
+    "name": "a-b"
+   }
+  ]
+ },
+ "render/metadata-key-needing-quotes": {
+  "pin": [
+   "RAISE SkillFileError",
+   "RAISE SkillFileError"
+  ]
+ },
+ "render/hash-reads-crlf-as-lf": {
+  "pin": [
+   "---\nname: a-b\ndescription: \"d\"\nmetadata:\n  bantamkit-sha256: \"x\"\n---\n\nb\r\nc\n",
+   {
+    "body": "b\nc",
+    "description": "d",
+    "metadata": {
+     "bantamkit-sha256": "x"
+    },
+    "name": "a-b"
+   }
+  ]
+ },
+ "dir/write-over-an-existing-skill": {
+  "pin": [
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/write-where-a-file-stands": {
+  "pin": [
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/write-where-a-symlink-to-a-dir-stands": {
+  "pin": [
+   null,
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/write-where-a-broken-symlink-stands": {
+  "pin": [
+   null,
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/write-where-a-symlink-loop-stands": {
+  "pin": [
+   null,
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/write-into-a-read-only-root": {
+  "pin": [
+   null,
+   null,
+   "RAISE OSError EACCES"
+  ]
+ },
+ "dir/write-under-a-root-that-is-a-file": {
+  "pin": [
+   null,
+   "RAISE OSError EEXIST"
+  ]
+ },
+ "dir/write-with-a-thai-name": {
+  "pin": [
+   null
+  ]
+ },
+ "dir/write-with-a-nul-in-the-name": {
+  "nd": [
+   {
+    "r": {
+     "raised": "TypeError",
+     "msg": "The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<dir>/skills/a\\x00b.tmp-<pid>-<n>'"
+    },
+    "files": {
+     "skills": "<dir>"
+    }
+   }
+  ]
+ },
+ "dir/write-a-file-key-with-dot-dot": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/write-a-file-key-absolute": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/replace-a-symlinked-skill": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/replace-a-broken-symlink": {
+  "pin": [
+   null,
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/replace-with-a-read-only-backups-root": {
+  "pin": [
+   null,
+   null,
+   null,
+   "RAISE OSError EACCES"
+  ]
+ },
+ "dir/replace-in-a-read-only-root": {
+  "pin": [
+   null,
+   null,
+   "RAISE OSError EACCES"
+  ]
+ },
+ "dir/undo-with-no-backup": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/undo-with-a-backups-root-that-is-a-file": {
+  "pin": [
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/undo-whose-backup-is-a-symlink": {
+  "nd": [
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "real": "<dir>",
+     "real/x": "<dir>"
+    }
+   },
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "backups": "<dir>",
+     "backups/a-b": "<dir>",
+     "real": "<dir>",
+     "real/x": "<dir>"
+    }
+   },
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "backups": "<dir>",
+     "backups/a-b": "<dir>",
+     "backups/a-b/20261129T120000.000Z": "->../../real",
+     "real": "<dir>",
+     "real/x": "<dir>"
+    }
+   },
+   {
+    "r": {
+     "value": "restored a-b from its backup of 20261129T120000.000Z"
+    },
+    "files": {
+     "backups": "<dir>",
+     "backups/a-b": "<dir>",
+     "real": "<dir>",
+     "real/x": "<dir>",
+     "skills": "<dir>",
+     "skills/a-b": "<dir>",
+     "skills/a-b/x": "<dir>"
+    }
+   }
+  ]
+ },
+ "dir/read-state-symlink-loop": {
+  "pin": [
+   null,
+   null,
+   "RAISE OSError ELOOP"
+  ]
+ },
+ "dir/read-state-a-directory": {
+  "pin": [
+   null,
+   "RAISE OSError EISDIR"
+  ]
+ },
+ "dir/read-state-not-utf8": {
+  "pin": [
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/read-state-bom": {
+  "pin": [
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/read-state-nan": {
+  "pin": [
+   null,
+   {
+    "skills": {
+     "a": {
+      "n": {
+       "float": "nan"
+      }
+     }
+    },
+    "version": 1
+   }
+  ]
+ },
+ "dir/read-state-big-int": {
+  "pin": [
+   null,
+   {
+    "skills": {
+     "a": {
+      "n": 12345678901234567000
+     }
+    },
+    "version": 1
+   }
+  ]
+ },
+ "dir/read-state-duplicate-keys": {
+  "pin": [
+   null,
+   {
+    "skills": {
+     "a": {
+      "n": 2
+     }
+    },
+    "version": 1
+   }
+  ]
+ },
+ "dir/read-state-version-2": {
+  "pin": [
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/read-state-version-1.0": {
+  "pin": [
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/read-state-skills-a-list": {
+  "pin": [
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "dir/read-state-proto-key": {
+  "pin": [
+   null,
+   {
+    "skills": {
+     "__proto__": {
+      "promoted": "x"
+     }
+    },
+    "version": 1
+   }
+  ]
+ },
+ "dir/write-state-number-shapes": {
+  "nd": [
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "home": "<dir>",
+     "home/.bantamkit": "<dir>",
+     "home/.bantamkit/skills-state.json": "ewogICJza2lsbHMiOiB7CiAgICAiYSI6IHsKICAgICAgImJpZyI6IDkwMDcxOTkyNTQ3NDA5OTIuMCwKICAgICAgImUiOiAxZSsyMSwKICAgICAgImYiOiAxLjUsCiAgICAgICJuZWciOiAwLAogICAgICAicyI6ICLguYTguJfguKLigKgiLAogICAgICAieiI6IDAKICAgIH0KICB9LAogICJ2ZXJzaW9uIjogMQp9Cg=="
+    }
+   }
+  ]
+ },
+ "dir/write-state-key-order": {
+  "pin": [
+   null
+  ]
+ },
+ "dir/write-state-read-only-home": {
+  "pin": [
+   null,
+   null,
+   "RAISE OSError EACCES"
+  ]
+ },
+ "store/symlinked-skill-dir": {
+  "pin": [
+   null,
+   null,
+   null,
+   {
+    "count": 1,
+    "names": [
+     "a-b"
+    ],
+    "skipped": []
+   }
+  ]
+ },
+ "store/broken-symlink": {
+  "pin": [
+   null,
+   null,
+   {
+    "count": 1,
+    "names": [
+     "c-d"
+    ],
+    "skipped": []
+   }
+  ]
+ },
+ "store/symlink-loop-entry": {
+  "nd": [
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "skills": "<dir>",
+     "skills/c-d": "<dir>",
+     "skills/c-d/SKILL.md": "LS0tCm5hbWU6IGMtZApkZXNjcmlwdGlvbjogRG9lcyBjLWQuIFVzZSB3aGVuIGFza2VkLgotLS0KCiMjIFdoZW4gdG8gdXNlCgpXaGVuIGl0IGFwcGxpZXMuCgojIyBTdGVwcwoKMS4gRG8gaXQgKEoxLTEpLgo="
+    }
+   },
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "skills": "<dir>",
+     "skills/a-b": "->a-b",
+     "skills/c-d": "<dir>",
+     "skills/c-d/SKILL.md": "LS0tCm5hbWU6IGMtZApkZXNjcmlwdGlvbjogRG9lcyBjLWQuIFVzZSB3aGVuIGFza2VkLgotLS0KCiMjIFdoZW4gdG8gdXNlCgpXaGVuIGl0IGFwcGxpZXMuCgojIyBTdGVwcwoKMS4gRG8gaXQgKEoxLTEpLgo="
+    }
+   },
+   {
+    "r": {
+     "value": {
+      "count": 1,
+      "names": [
+       "c-d"
+      ],
+      "skipped": []
+     }
+    },
+    "files": {
+     "skills": "<dir>",
+     "skills/a-b": "->a-b",
+     "skills/c-d": "<dir>",
+     "skills/c-d/SKILL.md": "LS0tCm5hbWU6IGMtZApkZXNjcmlwdGlvbjogRG9lcyBjLWQuIFVzZSB3aGVuIGFza2VkLgotLS0KCiMjIFdoZW4gdG8gdXNlCgpXaGVuIGl0IGFwcGxpZXMuCgojIyBTdGVwcwoKMS4gRG8gaXQgKEoxLTEpLgo="
+    }
+   }
+  ]
+ },
+ "store/skill-md-is-a-symlink": {
+  "pin": [
+   null,
+   null,
+   null,
+   {
+    "count": 1,
+    "names": [
+     "a-b"
+    ],
+    "skipped": []
+   }
+  ]
+ },
+ "store/skill-md-is-a-broken-symlink": {
+  "pin": [
+   null,
+   null,
+   {
+    "count": 0,
+    "names": [],
+    "skipped": []
+   }
+  ]
+ },
+ "store/skill-md-is-a-directory": {
+  "pin": [
+   null,
+   {
+    "count": 0,
+    "names": [],
+    "skipped": []
+   }
+  ]
+ },
+ "store/skill-md-unreadable": {
+  "pin": [
+   null,
+   null,
+   {
+    "count": 1,
+    "names": [],
+    "skipped": [
+     {
+      "file": "a-b/SKILL.md",
+      "reason": "malformed skill <dir>/skills/a-b/SKILL.md: SKILL.md could not be read"
+     }
+    ]
+   }
+  ]
+ },
+ "store/skill-dir-unsearchable": {
+  "pin": [
+   null,
+   null,
+   "RAISE OSError EACCES"
+  ]
+ },
+ "store/root-unreadable": {
+  "pin": [
+   null,
+   null,
+   "RAISE OSError EACCES"
+  ]
+ },
+ "store/root-unsearchable": {
+  "pin": [
+   null,
+   null,
+   "RAISE OSError EACCES"
+  ]
+ },
+ "store/root-is-a-symlink-loop": {
+  "pin": [
+   null,
+   "RAISE OSError ELOOP"
+  ]
+ },
+ "store/root-is-a-broken-symlink": {
+  "pin": [
+   null,
+   {
+    "count": 0,
+    "names": [],
+    "skipped": []
+   }
+  ]
+ },
+ "store/root-is-a-file": {
+  "pin": [
+   null,
+   {
+    "count": 0,
+    "names": [],
+    "skipped": []
+   }
+  ]
+ },
+ "store/two-symlinks-to-one-skill": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   {
+    "count": 2,
+    "names": [
+     "a-b"
+    ],
+    "skipped": [
+     {
+      "file": "z-z/SKILL.md",
+      "reason": "malformed skill <dir>/skills/z-z/SKILL.md: name 'a-b' does not match its directory 'z-z'"
+     }
+    ]
+   }
+  ]
+ },
+ "store/thai-and-nfd-dirs": {
+  "pin": [
+   null,
+   null,
+   {
+    "count": 2,
+    "names": [],
+    "skipped": [
+     {
+      "file": "café/SKILL.md",
+      "reason": "malformed skill <dir>/skills/café/SKILL.md: name 'café' must be 1-64 characters of a-z, 0-9 and single inner hyphens"
+     },
+     {
+      "file": "ทดสอบ/SKILL.md",
+      "reason": "malformed skill <dir>/skills/ทดสอบ/SKILL.md: name 'ทดสอบ' must be 1-64 characters of a-z, 0-9 and single inner hyphens"
+     }
+    ]
+   }
+  ]
+ },
+ "store/case-only-dir-mismatch": {
+  "pin": [
+   null,
+   {
+    "count": 1,
+    "names": [],
+    "skipped": [
+     {
+      "file": "A-b/SKILL.md",
+      "reason": "malformed skill <dir>/skills/A-b/SKILL.md: name 'a-b' does not match its directory 'A-b'"
+     }
+    ]
+   }
+  ]
+ },
+ "store/not-utf8-skill": {
+  "pin": [
+   null,
+   {
+    "count": 1,
+    "names": [],
+    "skipped": [
+     {
+      "file": "a-b/SKILL.md",
+      "reason": "malformed skill <dir>/skills/a-b/SKILL.md: SKILL.md is not UTF-8"
+     }
+    ]
+   }
+  ]
+ },
+ "store/surrogate-bytes-skill": {
+  "pin": [
+   null,
+   {
+    "count": 1,
+    "names": [],
+    "skipped": [
+     {
+      "file": "a-b/SKILL.md",
+      "reason": "malformed skill <dir>/skills/a-b/SKILL.md: SKILL.md is not UTF-8"
+     }
+    ]
+   }
+  ]
+ },
+ "store/dir-names-sorting": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   {
+    "count": 6,
+    "names": [
+     "a-a",
+     "b-b",
+     "z-z"
+    ],
+    "skipped": [
+     {
+      "file": "é-a/SKILL.md",
+      "reason": "malformed skill <dir>/skills/é-a/SKILL.md: name 'é-a' must be 1-64 characters of a-z, 0-9 and single inner hyphens"
+     },
+     {
+      "file": "ａ-a/SKILL.md",
+      "reason": "malformed skill <dir>/skills/ａ-a/SKILL.md: name 'y-y' does not match its directory 'ａ-a'"
+     },
+     {
+      "file": "😀-a/SKILL.md",
+      "reason": "malformed skill <dir>/skills/😀-a/SKILL.md: name 'x-x' does not match its directory '😀-a'"
+     }
+    ]
+   }
+  ]
+ },
+ "store/temp-and-old-dirs-and-hidden": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   {
+    "count": 1,
+    "names": [],
+    "skipped": [
+     {
+      "file": "a-b.tmp-x-2/SKILL.md",
+      "reason": "malformed skill <dir>/skills/a-b.tmp-x-2/SKILL.md: name 'a-b' does not match its directory 'a-b.tmp-x-2'"
+     }
+    ]
+   }
+  ]
+ },
+ "roots/home-is-a-symlink-to-the-project": {
+  "pin": [
+   null,
+   null,
+   null,
+   [
+    "<dir>/proj/.bantamkit/skills"
+   ]
+  ]
+ },
+ "roots/store-path-with-dot-dot": {
+  "nd": [
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "proj": "<dir>",
+     "proj/.bantamkit": "<dir>",
+     "proj/.bantamkit/memory": "<dir>"
+    }
+   },
+   {
+    "r": {
+     "value": [
+      "<dir>/home/.bantamkit/skills"
+     ]
+    },
+    "files": {
+     "proj": "<dir>",
+     "proj/.bantamkit": "<dir>",
+     "proj/.bantamkit/memory": "<dir>"
+    }
+   }
+  ]
+ },
+ "roots/store-path-with-trailing-slash": {
+  "pin": [
+   null,
+   [
+    "<dir>/proj/.bantamkit/skills",
+    "<dir>/home/.bantamkit/skills"
+   ]
+  ]
+ },
+ "audit/symlinked-skill-dir": {
+  "pin": [
+   null,
+   null,
+   null,
+   {
+    "catalogue_bytes": 25,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 1
+   }
+  ]
+ },
+ "audit/broken-symlink": {
+  "pin": [
+   null,
+   null,
+   {
+    "catalogue_bytes": 25,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 1
+   }
+  ]
+ },
+ "audit/symlink-loop-entry": {
+  "pin": [
+   null,
+   null,
+   {
+    "catalogue_bytes": 25,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 1
+   }
+  ]
+ },
+ "audit/skill-md-unreadable": {
+  "pin": [
+   null,
+   null,
+   {
+    "catalogue_bytes": 0,
+    "findings": [],
+    "omissions": [
+     {
+      "count": 1,
+      "size": 0,
+      "subject": "unreadable-file",
+      "what": "u/a-b/SKILL.md"
+     }
+    ],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 0
+   }
+  ]
+ },
+ "audit/skill-dir-unsearchable": {
+  "pin": [
+   null,
+   null,
+   {
+    "catalogue_bytes": 0,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 0
+   }
+  ]
+ },
+ "audit/root-is-a-symlink": {
+  "pin": [
+   null,
+   null,
+   {
+    "catalogue_bytes": 25,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 1
+   }
+  ]
+ },
+ "audit/root-is-a-broken-symlink": {
+  "pin": [
+   null,
+   "RAISE SkillAuditError"
+  ]
+ },
+ "audit/root-is-a-symlink-loop": {
+  "pin": [
+   null,
+   "RAISE SkillAuditError"
+  ]
+ },
+ "audit/root-is-a-file": {
+  "pin": [
+   null,
+   "RAISE SkillAuditError"
+  ]
+ },
+ "audit/root-missing": {
+  "pin": [
+   "RAISE SkillAuditError"
+  ]
+ },
+ "audit/nested-skill-below-a-skill": {
+  "pin": [
+   null,
+   null,
+   {
+    "catalogue_bytes": 50,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 2
+   }
+  ]
+ },
+ "audit/thai-and-nfd-dirs": {
+  "pin": [
+   null,
+   null,
+   {
+    "catalogue_bytes": 65,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 2
+   }
+  ]
+ },
+ "audit/lowercase-skill-md": {
+  "pin": [
+   null,
+   {
+    "catalogue_bytes": 0,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 0
+   }
+  ]
+ },
+ "audit/surrogate-bytes-skill": {
+  "pin": [
+   null,
+   {
+    "catalogue_bytes": 0,
+    "findings": [],
+    "omissions": [
+     {
+      "count": 1,
+      "size": 0,
+      "subject": "unreadable-file",
+      "what": "u/a-b/SKILL.md"
+     }
+    ],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 0
+   }
+  ]
+ },
+ "audit/nul-in-description": {
+  "pin": [
+   null,
+   {
+    "catalogue_bytes": 3,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 1
+   }
+  ]
+ },
+ "audit/dir-loop-through-parent": {
+  "pin": [
+   null,
+   null,
+   {
+    "catalogue_bytes": 25,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/skills"
+    ],
+    "skills": 1
+   }
+  ]
+ },
+ "known/symlinked-skill-dir": {
+  "pin": [
+   null,
+   null,
+   null,
+   []
+  ]
+ },
+ "known/broken-symlink-and-loop": {
+  "pin": [
+   null,
+   null,
+   null,
+   [
+    "c-d"
+   ]
+  ]
+ },
+ "known/root-is-a-symlink": {
+  "pin": [
+   null,
+   null,
+   [
+    "a-b"
+   ]
+  ]
+ },
+ "known/root-unsearchable-dir": {
+  "pin": [
+   null,
+   null,
+   null,
+   [
+    "c-d"
+   ]
+  ]
+ },
+ "known/plugin-shape-with-symlinked-version": {
+  "pin": [
+   null,
+   null,
+   [
+    "s"
+   ]
+  ]
+ },
+ "own-roots/cwd-is-the-home": {
+  "pin": [
+   null,
+   [
+    [
+     "bantamkit-project",
+     "<dir>/home/.bantamkit/skills"
+    ]
+   ]
+  ]
+ },
+ "own-roots/cwd-is-a-symlink-to-the-home": {
+  "pin": [
+   null,
+   null,
+   [
+    [
+     "bantamkit-project",
+     "<dir>/link/.bantamkit/skills"
+    ]
+   ]
+  ]
+ },
+ "own-roots/project-root-is-a-symlink-to-the-user-root": {
+  "pin": [
+   null,
+   null,
+   null,
+   [
+    [
+     "bantamkit-project",
+     "<dir>/proj/.bantamkit/skills"
+    ]
+   ]
+  ]
+ },
+ "own-roots/user-root-is-a-broken-symlink": {
+  "pin": [
+   null,
+   null,
+   []
+  ]
+ },
+ "own-roots/user-root-is-a-file": {
+  "pin": [
+   null,
+   []
+  ]
+ },
+ "own-roots/cwd-missing": {
+  "pin": [
+   null,
+   [
+    [
+     "bantamkit-user",
+     "<dir>/home/.bantamkit/skills"
+    ]
+   ]
+  ]
+ },
+ "own-roots/cwd-with-dot-dot": {
+  "nd": [
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "home": "<dir>",
+     "home/.bantamkit": "<dir>",
+     "home/.bantamkit/skills": "<dir>"
+    }
+   },
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "home": "<dir>",
+     "home/.bantamkit": "<dir>",
+     "home/.bantamkit/skills": "<dir>",
+     "proj": "<dir>",
+     "proj/.bantamkit": "<dir>",
+     "proj/.bantamkit/skills": "<dir>"
+    }
+   },
+   {
+    "r": {
+     "value": [
+      [
+       "bantamkit-project",
+       "<dir>/proj/.bantamkit/skills"
+      ],
+      [
+       "bantamkit-user",
+       "<dir>/home/.bantamkit/skills"
+      ]
+     ]
+    },
+    "files": {
+     "home": "<dir>",
+     "home/.bantamkit": "<dir>",
+     "home/.bantamkit/skills": "<dir>",
+     "proj": "<dir>",
+     "proj/.bantamkit": "<dir>",
+     "proj/.bantamkit/skills": "<dir>"
+    }
+   }
+  ]
+ },
+ "tree-hash/plain": {
+  "pin": [
+   null,
+   null,
+   "9efde89374da76f45b7edd6ae89e4de9c77db0e458cb6a96729fbb2b5a5a64df"
+  ]
+ },
+ "tree-hash/a-symlinked-file-inside": {
+  "pin": [
+   null,
+   null,
+   null,
+   "d691a7e494cb31abbf89a9296f16173df1fd7a4dcaec53321432f1436745b5e2"
+  ]
+ },
+ "tree-hash/a-broken-symlink-inside": {
+  "pin": [
+   null,
+   null,
+   "d691a7e494cb31abbf89a9296f16173df1fd7a4dcaec53321432f1436745b5e2"
+  ]
+ },
+ "tree-hash/a-symlink-loop-inside": {
+  "pin": [
+   null,
+   null,
+   "d691a7e494cb31abbf89a9296f16173df1fd7a4dcaec53321432f1436745b5e2"
+  ]
+ },
+ "tree-hash/a-dir-symlink-to-its-parent": {
+  "pin": [
+   null,
+   null,
+   "d691a7e494cb31abbf89a9296f16173df1fd7a4dcaec53321432f1436745b5e2"
+  ]
+ },
+ "tree-hash/an-unreadable-file": {
+  "pin": [
+   null,
+   null,
+   null,
+   "RAISE OSError EACCES"
+  ]
+ },
+ "tree-hash/the-root-missing": {
+  "pin": [
+   "RAISE OSError ENOENT"
+  ]
+ },
+ "tree-hash/the-root-a-symlink": {
+  "pin": [
+   null,
+   null,
+   null,
+   "d691a7e494cb31abbf89a9296f16173df1fd7a4dcaec53321432f1436745b5e2"
+  ]
+ },
+ "tree-hash/names-in-code-point-order": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "78930af1b34dd9944f6f28a72de7672f4bb61472f0084d3fedc926dd2c902bf3"
+  ]
+ },
+ "link-path/home-shape": {
+  "pin": [
+   "/h/.claude/skills/a-b"
+  ]
+ },
+ "link-path/trailing-slash": {
+  "pin": [
+   "/h/.claude/skills/a-b"
+  ]
+ },
+ "link-path/dot-segment": {
+  "pin": [
+   "/h/.claude/skills/a-b"
+  ]
+ },
+ "link-path/double-slash": {
+  "pin": [
+   "/h/.claude/skills/a-b"
+  ]
+ },
+ "link-path/dot-dot-segment": {
+  "nd": [
+   {
+    "r": {
+     "value": "/h/.claude/skills/a-b"
+    },
+    "files": {}
+   }
+  ]
+ },
+ "link-path/windows-drive-text": {
+  "nd": [
+   {
+    "r": {
+     "value": ".claude/skills/C:\\Users\\u\\.bantamkit\\skills\\a-b"
+    },
+    "files": {}
+   }
+  ]
+ },
+ "link-path/windows-unc-text": {
+  "nd": [
+   {
+    "r": {
+     "value": ".claude/skills/\\\\srv\\share\\.bantamkit\\skills\\a-b"
+    },
+    "files": {}
+   }
+  ]
+ },
+ "link-path/relative-two-parts": {
+  "nd": [
+   {
+    "r": {
+     "value": ".claude/skills/a-b"
+    },
+    "files": {}
+   }
+  ]
+ },
+ "link-path/absolute-two-parts": {
+  "nd": [
+   {
+    "r": {
+     "value": "/.claude/skills/a-b"
+    },
+    "files": {}
+   }
+  ]
+ },
+ "link-path/one-part": {
+  "nd": [
+   {
+    "r": {
+     "value": ".claude/skills/a-b"
+    },
+    "files": {}
+   }
+  ]
+ },
+ "promote/into-a-read-only-claude-skills": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   {
+    "mode": null,
+    "ok": false,
+    "reason": "no skill named 'a-b' is installed"
+   }
+  ]
+ },
+ "promote/where-a-broken-symlink-stands": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   {
+    "mode": null,
+    "ok": false,
+    "reason": "no skill named 'a-b' is installed"
+   }
+  ]
+ },
+ "promote/where-claude-skills-is-a-file": {
+  "pin": [
+   null,
+   null,
+   null,
+   {
+    "mode": null,
+    "ok": false,
+    "reason": "no skill named 'a-b' is installed"
+   }
+  ]
+ },
+ "promote/a-skill-dir-that-is-a-symlink": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   {
+    "mode": null,
+    "ok": false,
+    "reason": "no skill named 'a-b' is installed"
+   }
+  ]
+ },
+ "promote/a-name-with-a-slash": {
+  "pin": [
+   null,
+   null,
+   {
+    "mode": null,
+    "ok": false,
+    "reason": "no skill named '../a-b' is installed"
+   }
+  ]
+ },
+ "promote/a-name-with-a-nul": {
+  "pin": [
+   null,
+   null,
+   {
+    "mode": null,
+    "ok": false,
+    "reason": "no skill named 'a\\x00b' is installed"
+   }
+  ]
+ },
+ "promote/demote-a-foreign-symlink": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   "RAISE PromoteError"
+  ]
+ },
+ "remove-dir/a-symlinked-skill": {
+  "nd": [
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "elsewhere": "<dir>",
+     "elsewhere/a-b": "<dir>",
+     "elsewhere/a-b/SKILL.md": "eA=="
+    }
+   },
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "elsewhere": "<dir>",
+     "elsewhere/a-b": "<dir>",
+     "elsewhere/a-b/SKILL.md": "eA==",
+     "skills": "<dir>"
+    }
+   },
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "elsewhere": "<dir>",
+     "elsewhere/a-b": "<dir>",
+     "elsewhere/a-b/SKILL.md": "eA==",
+     "skills": "<dir>",
+     "skills/a-b": "->../elsewhere/a-b"
+    }
+   },
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "elsewhere": "<dir>",
+     "elsewhere/a-b": "<dir>",
+     "elsewhere/a-b/SKILL.md": "eA==",
+     "skills": "<dir>"
+    }
+   }
+  ]
+ },
+ "remove-dir/a-read-only-skill": {
+  "pin": [
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "remove-dir/in-a-read-only-root": {
+  "pin": [
+   null,
+   null,
+   "RAISE OSError EACCES"
+  ]
+ },
+ "remove-dir/missing": {
+  "pin": [
+   "RAISE OSError ENOENT"
+  ]
+ },
+ "undo/not-installed": {
+  "pin": [
+   "RAISE InstallError"
+  ]
+ },
+ "undo/name-with-dot-dot": {
+  "pin": [
+   "RAISE InstallError"
+  ]
+ },
+ "undo/name-with-nul": {
+  "pin": [
+   "RAISE InstallError"
+  ]
+ },
+ "undo/name-thai": {
+  "pin": [
+   null,
+   null,
+   "RAISE InstallError"
+  ]
+ },
+ "new-version/over-a-symlinked-skill": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   "RAISE InstallError"
+  ]
+ },
+ "new-version/in-a-read-only-skill": {
+  "pin": [
+   null,
+   null,
+   null,
+   "RAISE InstallError"
+  ]
+ },
+ "new-version/text-with-a-lone-surrogate": {
+  "pin": [
+   null,
+   null,
+   "RAISE InstallError"
+  ]
+ },
+ "repo-key/plain": {
+  "pin": [
+   null,
+   "<dir>/repo/.git"
+  ]
+ },
+ "repo-key/not-a-repo": {
+  "pin": [
+   null,
+   ""
+  ]
+ },
+ "repo-key/root-is-a-symlink": {
+  "pin": [
+   null,
+   null,
+   "<dir>/real/.git"
+  ]
+ },
+ "repo-key/git-dir-is-a-symlink": {
+  "pin": [
+   null,
+   null,
+   null,
+   "<dir>/real-git"
+  ]
+ },
+ "repo-key/git-file-pointing-to-a-worktree": {
+  "pin": [
+   null,
+   null,
+   null,
+   "<dir>/main/.git"
+  ]
+ },
+ "repo-key/commondir-to-a-missing-dir": {
+  "pin": [
+   null,
+   null,
+   null,
+   "<dir>/main/.git/nowhere"
+  ]
+ },
+ "repo-key/commondir-absolute-windows-text": {
+  "pin": [
+   null,
+   null,
+   null,
+   "<dir>/main/.git/worktrees/w/C:\\x\\.git"
+  ]
+ },
+ "repo-key/commondir-with-crlf-and-bom": {
+  "pin": [
+   null,
+   null,
+   null,
+   "<dir>/main/.git/worktrees/w"
+  ]
+ },
+ "repo-key/git-symlink-loop": {
+  "pin": [
+   null,
+   null,
+   ""
+  ]
+ },
+ "repo-key/from-a-subdirectory": {
+  "pin": [
+   null,
+   null,
+   "<dir>/repo/.git"
+  ]
+ },
+ "iso/epoch": {
+  "pin": [
+   "1970-01-01T00:00:00.000Z"
+  ]
+ },
+ "iso/one-ms-before-the-epoch": {
+  "pin": [
+   "1969-12-31T23:59:59.999Z"
+  ]
+ },
+ "iso/a-fraction-of-a-ms": {
+  "pin": [
+   "1970-01-01T00:00:00.001Z"
+  ]
+ },
+ "iso/year-999": {
+  "pin": [
+   "0999-01-01T00:00:00.000Z"
+  ]
+ },
+ "iso/year-1-first-ms": {
+  "pin": [
+   "0001-01-01T00:00:00.000Z"
+  ]
+ },
+ "iso/before-year-1": {
+  "nd": [
+   {
+    "r": {
+     "value": "0000-12-31T23:59:59.999Z"
+    },
+    "files": {}
+   }
+  ]
+ },
+ "iso/year-9999-last-ms": {
+  "pin": [
+   "9999-12-31T23:59:59.999Z"
+  ]
+ },
+ "iso/year-10000": {
+  "nd": [
+   {
+    "r": {
+     "value": "+010000-01-01T00:00:00.000Z"
+    },
+    "files": {}
+   }
+  ]
+ },
+ "backup-stamp/plain": {
+  "pin": [
+   "20261129T120000.000Z"
+  ]
+ },
+ "backup-stamp/no-fraction": {
+  "pin": [
+   "20261129T120000.000Z"
+  ]
+ },
+ "backup-stamp/one-digit-fraction": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "backup-stamp/year-1": {
+  "pin": [
+   "00010101T000000.000Z"
+  ]
+ },
+ "backup-stamp/before-the-epoch": {
+  "pin": [
+   "19691231T235959.999Z"
+  ]
+ },
+ "backup-stamp/year-9999": {
+  "pin": [
+   "99991231T235959.999Z"
+  ]
+ },
+ "backup-stamp/lowercase-t-and-z": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "backup-stamp/offset-instead-of-z": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "backup-stamp/leap-second": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "backup-stamp/feb-30": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "backup-stamp/fullwidth-digit": {
+  "pin": [
+   "RAISE SkillFileError"
+  ]
+ },
+ "case/repo-key-of-a-case-variant-root": {
+  "nd": [
+   {
+    "r": {
+     "value": null
+    },
+    "files": {
+     "real": "<dir>",
+     "real/.git": "<dir>",
+     "real/.git/HEAD": "eA=="
+    }
+   },
+   {
+    "r": {
+     "value": "<dir>/real/.git"
+    },
+    "files": {
+     "real": "<dir>",
+     "real/.git": "<dir>",
+     "real/.git/HEAD": "eA=="
+    }
+   }
+  ]
+ },
+ "paths/write-proposals-home-through-a-link-and-dot-dot": {
+  "pin": [
+   null,
+   null,
+   null,
+   "<dir>/h/.bantamkit/skill-proposals.json"
+  ]
+ },
+ "paths/proposals-path-of-a-home-with-dot-dot": {
+  "pin": [
+   "/h/.bantamkit/skill-proposals.json"
+  ]
+ },
+ "paths/proposals-path-of-a-home-with-a-leading-double-slash": {
+  "pin": [
+   "/x/.bantamkit/skill-proposals.json"
+  ]
+ },
+ "paths/status-line-promoted-falsy-values": {
+  "pin": [
+   null,
+   null,
+   "skills: off; mined 2026-11-01T00:00:00Z in 1 ms; 0 pending, 0 of 5 auto-installed live, 4 promoted; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO=on to opt in)"
+  ]
+ },
+ "case/known-skills-of-a-case-variant-root": {
+  "pin": [
+   null,
+   [
+    "a-b"
+   ]
+  ]
+ },
+ "case/gather-cwd-a-case-variant-of-the-home": {
+  "pin": [
+   null,
+   {
+    "enabled": [],
+    "host": "claude-code",
+    "roots": [
+     [
+      "user",
+      "<dir>/home/.claude/skills"
+     ]
+    ],
+    "sources": {},
+    "usage": {
+     "calls": 0,
+     "counts": {},
+     "skipped_lines": 0,
+     "span_days": 0,
+     "transcripts": 0,
+     "unreadable": 0
+    },
+    "versions": null
+   }
+  ]
+ },
+ "case/audit-of-a-case-variant-root": {
+  "pin": [
+   null,
+   {
+    "catalogue_bytes": 25,
+    "findings": [],
+    "omissions": [],
+    "roots": [
+     "<dir>/REAL"
+    ],
+    "skills": 1
+   }
+  ]
+ },
+ "case/own-roots-cwd-a-case-variant-of-the-home": {
+  "pin": [
+   null,
+   [
+    [
+     "bantamkit-project",
+     "<dir>/HOME/.bantamkit/skills"
+    ],
+    [
+     "bantamkit-user",
+     "<dir>/home/.bantamkit/skills"
+    ]
+   ]
+  ]
+ },
+ "case/store-of-a-case-variant-root": {
+  "pin": [
+   null,
+   {
+    "count": 1,
+    "names": [
+     "a-b"
+    ],
+    "skipped": []
+   }
+  ]
+ },
+ "case/skill-roots-home-a-case-variant-of-the-project": {
+  "pin": [
+   null,
+   null,
+   [
+    "<dir>/home/.bantamkit/skills",
+    "<dir>/HOME/.bantamkit/skills"
+   ]
+  ]
+ },
+ "case/tree-hash-of-a-case-variant-root": {
+  "pin": [
+   null,
+   "d691a7e494cb31abbf89a9296f16173df1fd7a4dcaec53321432f1436745b5e2"
+  ]
+ },
+ "case/write-dir-over-a-case-variant": {
+  "pin": [
+   null,
+   "RAISE SkillFileError"
+  ]
+ },
+ "parse/j94-2a-cr-in-double-quotes": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "x\ry",
+    "metadata": {},
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/j94-2b-metadata-line-the-codec-does-not-take": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/j94-2c-proto-metadata-key": {
+  "pin": [
+   {
+    "body": "## Steps\n\n1. x",
+    "description": "d",
+    "metadata": {
+     "bantamkit-a": "z"
+    },
+    "name": "a-b"
+   }
+  ]
+ },
+ "parse/j94-2d-octal-text-metadata-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "parse/j94-2e-invalid-date-metadata-key": {
+  "pin": [
+   "RAISE SkillFileError"
+  ],
+  "msgs": [
+   "SKILL.md frontmatter is not a readable mapping"
+  ]
+ },
+ "store/set-aside-names-with-line-terminators": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   {
+    "count": 1,
+    "names": [],
+    "skipped": [
+     {
+      "file": "a\nb.tmp-1/SKILL.md",
+      "reason": "malformed skill <dir>/skills/a\nb.tmp-1/SKILL.md: name 'a-b' does not match its directory 'a\\nb.tmp-1'"
+     }
+    ]
+   }
+  ]
+ },
+ "fire/longest-then-name": {
+  "pin": [
+   null,
+   null,
+   null,
+   "c-d"
+  ]
+ },
+ "fire/a-shown-skill-never-fires": {
+  "pin": [
+   null,
+   null,
+   null,
+   "e-f"
+  ]
+ },
+ "fire/a-shorter-run-only": {
+  "pin": [
+   null,
+   null,
+   null,
+   "a-b"
+  ]
+ },
+ "fire/a-one-token-phrase-never-fires": {
+  "pin": [
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "fire/no-run-in-order": {
+  "pin": [
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "fire/thai-and-astral-tokens": {
+  "pin": [
+   null,
+   "a-b"
+  ]
+ },
+ "fire/the-sixth-phrase-is-not-read": {
+  "pin": [
+   null,
+   null
+  ]
+ },
+ "fire/a-promoted-skill-never-fires": {
+  "pin": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   "e-f"
+  ]
+ },
+ "fire/a-run-ending-the-prompt": {
+  "pin": [
+   null,
+   null,
+   null,
+   "c-d"
+  ]
+ },
+ "fire/a-first-token-seen-twice": {
+  "pin": [
+   null,
+   null,
+   null,
+   "a-b"
+  ]
+ },
+ "fire/a-later-root-wins-a-tie-by-name": {
+  "pin": [
+   null,
+   null,
+   "a-b"
+  ]
+ },
+ "paths/state-path-of-a-home-with-dot-dot": {
+  "pin": [
+   "/h/.bantamkit/skill-audit.json"
+  ]
+ },
+ "paths/state-path-of-a-home-with-a-leading-double-slash": {
+  "pin": [
+   "/x/.bantamkit/skill-audit.json"
+  ]
+ },
+ "paths/handoff-path-of-a-home-with-dot-dot": {
+  "pin": [
+   "/h/.bantamkit/skill-handoff/c1/SKILL.md"
+  ]
+ },
+ "paths/handoff-path-of-a-home-with-a-leading-double-slash": {
+  "pin": [
+   "/x/.bantamkit/skill-handoff/c1/SKILL.md"
+  ]
+ },
+ "paths/daily-home-through-a-link-and-dot-dot": {
+  "pin": [
+   null,
+   null,
+   null,
+   [
+    "skill-audit.json"
+   ]
+  ]
+ }
+}

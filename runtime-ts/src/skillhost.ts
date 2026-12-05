@@ -18,8 +18,8 @@
  * never descends a symlinked directory and treats a symlink to a file as a file, as `os.walk`
  * does; mtime is `st_mtime_ns // 1_000_000`.
  */
-import fs from 'node:fs';
-import path from 'node:path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 import { cmpCodepoint } from './pysem.js';
 import { parseNow } from './storage/retention.js';
@@ -42,7 +42,7 @@ const NL = 0x0a;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const own = (o: Obj, k: string): unknown => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+const own = (o: Obj, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
 
 const STRICT = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -82,18 +82,30 @@ export interface UsageSummary {
 }
 
 export class UsageScan {
+  readonly counts: ReadonlyMap<string, number>;
+  readonly spanDays: number;
+  readonly transcripts: number;
+  readonly unreadable: number;
+  readonly skippedLines: number;
+
   constructor(
-    readonly counts: ReadonlyMap<string, number>,
-    readonly spanDays: number,
-    readonly transcripts: number,
-    readonly unreadable: number,
-    readonly skippedLines: number,
-  ) {}
+    counts: ReadonlyMap<string, number>,
+    spanDays: number,
+    transcripts: number,
+    unreadable: number,
+    skippedLines: number,
+  ) {
+    this.counts = counts;
+    this.spanDays = spanDays;
+    this.transcripts = transcripts;
+    this.unreadable = unreadable;
+    this.skippedLines = skippedLines;
+  }
 
   summary(): UsageSummary {
-    const entries = [...this.counts.entries()].sort(([x], [y]) => cmpCodepoint(x, y));
+    const entries = [...this.counts.entries()].sort((x, y) => cmpCodepoint(x[0], y[0]));
     let calls = 0;
-    for (const [, n] of entries) calls += n;
+    for (const entry of entries) calls += entry[1];
     return {
       calls,
       // `fromEntries` DEFINES each key, so a skill named `__proto__` is a key, not a prototype.
@@ -115,24 +127,43 @@ export interface GatheredDict {
   versions: Record<string, string> | null;
 }
 
-const sortedRecord = (r: Record<string, string> | ReadonlyMap<string, string>): Record<string, string> =>
-  Object.fromEntries((r instanceof Map ? [...r.entries()] : Object.entries(r)).sort(([x], [y]) => cmpCodepoint(x, y)));
+/** A record's entries in code-point order of their keys, as a fresh record. */
+const sortedRecord = (r: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(r).sort((x, y) => cmpCodepoint(x[0], y[0])));
+
+/** A map's entries in code-point order of their keys, as a fresh record. */
+const sortedMapRecord = (r: ReadonlyMap<string, string>): Record<string, string> =>
+  Object.fromEntries([...r.entries()].sort((x, y) => cmpCodepoint(x[0], y[0])));
 
 export class Gathered {
+  readonly host: string;
+  readonly roots: readonly (readonly [string, string])[];
+  readonly enabled: readonly string[];
+  readonly versions: Record<string, string> | null;
+  readonly sources: Record<string, string>;
+  readonly usage: UsageScan | null;
+
   constructor(
-    readonly host: string,
-    readonly roots: readonly (readonly [string, string])[] = [],
-    readonly enabled: readonly string[] = [],
-    readonly versions: Record<string, string> | null = null,
-    readonly sources: Record<string, string> = {},
-    readonly usage: UsageScan | null = null,
-  ) {}
+    host: string,
+    roots: readonly (readonly [string, string])[] = [],
+    enabled: readonly string[] = [],
+    versions: Record<string, string> | null = null,
+    sources: Record<string, string> = {},
+    usage: UsageScan | null = null,
+  ) {
+    this.host = host;
+    this.roots = roots;
+    this.enabled = enabled;
+    this.versions = versions;
+    this.sources = sources;
+    this.usage = usage;
+  }
 
   asDict(): GatheredDict {
     return {
       enabled: [...this.enabled],
       host: this.host,
-      roots: this.roots.map(([l, p]) => [l, p]),
+      roots: this.roots.map((r) => [r[0], r[1]]),
       sources: sortedRecord(this.sources),
       usage: this.usage === null ? null : this.usage.summary(),
       versions: this.versions === null ? null : sortedRecord(this.versions),
@@ -140,28 +171,36 @@ export class Gathered {
   }
 }
 
+/** `path.join(root, ...parts)`, one part at a time (each a plain entry name the walk read). */
+function joinAll(root: string, parts: readonly string[]): string {
+  let out = path.join(root);
+  for (const part of parts) out = path.join(out, part);
+  return out;
+}
+
 /**
- * `os.walk(root)` in sorted order: yields `[dir as path parts under root, file names]`. A
- * directory is descended only when it is not a symlink; an entry whose `stat` (following a
- * link) is not a directory is a file name, as `os.scandir().is_dir()` decides it. A directory
- * that cannot be listed is skipped (`onerror=None`).
+ * `os.walk(root)` in sorted order: `[dir as path parts under root, file names]` per directory,
+ * depth first with each directory's subdirectories in code-point order, as `os.walk` (topdown)
+ * visits. A directory is descended only when it is not a symlink; an entry whose `stat`
+ * (following a link) is not a directory is a file name, as `os.scandir().is_dir()` decides it.
+ * A directory that cannot be listed is skipped (`onerror=None`). Gathered whole before the
+ * caller reads it: nothing the callers do between two listings writes a file.
  */
-function* walk(root: string): Generator<[string[], string[]]> {
-  const pending: string[][] = [[]];
-  while (pending.length > 0) {
-    const rel = pending.shift()!;
+function walk(root: string): [string[], string[]][] {
+  const out: [string[], string[]][] = [];
+  const visit = (rel: string[]): void => {
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(path.join(root, ...rel), { withFileTypes: true });
+      entries = fs.readdirSync(joinAll(root, rel), { withFileTypes: true });
     } catch {
-      continue;
+      return;
     }
     const dirs: string[] = [];
     const files: string[] = [];
     for (const entry of entries) {
       const link = entry.isSymbolicLink();
       let directory = entry.isDirectory();
-      if (link) directory = isDir(path.join(root, ...rel, entry.name));
+      if (link) directory = isDir(path.join(joinAll(root, rel), entry.name));
       if (directory) {
         if (!link) dirs.push(entry.name);
       } else {
@@ -170,16 +209,17 @@ function* walk(root: string): Generator<[string[], string[]]> {
     }
     dirs.sort(cmpCodepoint);
     files.sort(cmpCodepoint);
-    yield [rel, files];
-    // Depth first, in sorted order, as `os.walk` (topdown) visits.
-    pending.unshift(...dirs.map((d) => [...rel, d]));
-  }
+    out.push([rel, files]);
+    for (const d of dirs) visit([...rel, d]);
+  };
+  visit([]);
+  return out;
 }
 
 export function jsonlFiles(root: string): string[] {
   const out: string[] = [];
   for (const [rel, files] of walk(root)) {
-    for (const f of files) if (f.endsWith('.jsonl')) out.push(path.join(root, ...rel, f));
+    for (const f of files) if (f.endsWith('.jsonl')) out.push(path.join(joinAll(root, rel), f));
   }
   return out;
 }
@@ -334,7 +374,7 @@ function enabledPlugins(home: string, cwd: string | null): [string[], Record<str
       if (typeof on === 'boolean') won.set(pid, [on, f]);
     }
   }
-  const ids = [...won.entries()].filter(([, [v]]) => v).map(([pid]) => pid).sort(cmpCodepoint);
+  const ids = [...won.entries()].filter((e) => e[1][0]).map((e) => e[0]).sort(cmpCodepoint);
   return [ids, Object.fromEntries(ids.map((pid) => [pid, won.get(pid)![1]]))];
 }
 
@@ -363,7 +403,7 @@ function installedVersions(home: string, cwd: string | null): Record<string, str
     const name = chosen ? chosen.replace(/[\\/]+$/, '').split(/[\\/]/).pop()! : '';
     if (name) out.set(pid, name);
   }
-  return sortedRecord(out);
+  return sortedMapRecord(out);
 }
 
 export interface Adapter {
@@ -392,13 +432,13 @@ export class ClaudeCodeAdapter implements Adapter {
       if (real(project) !== real(user)) candidates.push(['project', project]);
     }
     candidates.push(['user', user]);
-    const roots = candidates.filter(([, p]) => isDir(p));
+    const roots = candidates.filter((c) => isDir(c[1]));
     const [enabled, sources] = enabledPlugins(home, cwd);
     // job73 C15 (#206 Component 7): a typed `/<name>` of a skill bantamkit promoted by symlink
     // names a directory under `.bantamkit/skills` (the walk never follows the link), so those
     // roots' names are known too; the audit reads them as roots of its own (`skillreport`).
-    const own = [...(cwd !== null ? [path.join(cwd, '.bantamkit', 'skills')] : []), path.join(home, '.bantamkit', 'skills')];
-    const known = knownSkills([...roots.map(([, p]) => p), ...own.filter(isDir)]);
+    const ownRoots = [...(cwd !== null ? [path.join(cwd, '.bantamkit', 'skills')] : []), path.join(home, '.bantamkit', 'skills')];
+    const known = knownSkills([...roots.map((r) => r[1]), ...ownRoots.filter((p) => isDir(p))]);
     return new Gathered(
       HOST_CLAUDE_CODE,
       roots,

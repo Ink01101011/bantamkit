@@ -206,6 +206,20 @@ test('build and hidden directories are not skills', () =>
     assert.deepEqual(skipped, []);
   }));
 
+// #316 G6 (J94-6): `notASkillDir`, the tests that replaced `/^[\s\S]+\.(?:tmp|old)-[0-9]+-[0-9]+$/`.
+// A set-aside name is left out silently (a line terminator in `<name>` included); a near miss is
+// listed and named in `skipped` by its directory. Mirrored in test_memory_skills.py.
+test('set-aside names are left out and near misses are listed', () =>
+  withBed(({ proj }) => {
+    const out = ['x.tmp-1-2', 'a-b.old-0-0', 'a\nb.tmp-1-2', 'a\u2028b.old-3-4', 'a.b.tmp-12-345', 'é.tmp-1-2'];
+    const kept = ['.tmp-x-2', 'a.tmp-1-', 'a.tmp--2', 'a.TMP-1-2', 'a.tmp-1-2-x', 'a.tmp-١-2', 'tmp-1-2', 'a.tmp-1'];
+    for (const d of [...out, ...kept]) skill(proj, 'a-b', 'decode', { dirname: d });
+    const skipped = [];
+    assert.deepEqual(new SkillStore([proj]).candidates(skipped), []);
+    const listed = skipped.map((s) => s.file.slice(0, -'/SKILL.md'.length)).sort();
+    assert.deepEqual(listed, kept.filter((d) => !d.startsWith('.')).sort());
+  }));
+
 test('project first and a duplicate name is skipped', () =>
   withBed(({ project, proj, user }) => {
     skill(proj, 'fixing-windows-encoding', 'project copy decode failures');
@@ -549,3 +563,17 @@ test('a skipped duplicate lends the kept skill no triggers', () =>
       assert.equal(quiet(m, 'zzz เปิด chrome zzz', 3).fired, 'web-driving');
     }),
   ));
+
+test('fire answers as the window loop it replaced on the edges a skill file cannot hold', () => {
+  // J94-6P: `fire` looks for a run only where its first token stands (a Map, SameValueZero) and
+  // tests every token of it with `===`, so NaN never matches itself; an empty phrase occurs (at 0,
+  // as `every` of nothing is true), so it fires even with no tokens. Mirrored in pytest.
+  const x = { name: 'x' };
+  const y = { name: 'y' };
+  const offer = (phrases) => [[x, y], new Map([['x', phrases], ['y', [['b', 'c']]]])];
+  assert.equal(SkillStore.fire([NaN, 'b'], new Set(), offer([[NaN, 'b']])), null);
+  assert.equal(SkillStore.fire(['a', NaN, 'b', 'c'], new Set(), offer([[NaN, 'b']])), y);
+  assert.equal(SkillStore.fire([], new Set(), offer([[]])), x);
+  assert.equal(SkillStore.fire(['b', 'c'], new Set(), offer([[]])), y);
+  assert.equal(SkillStore.fire([-0, 'b'], new Set(), offer([[0, 'b'], ['q']])), x);
+});

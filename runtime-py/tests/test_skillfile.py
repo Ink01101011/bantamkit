@@ -167,15 +167,19 @@ def test_a_name_yaml_would_not_read_as_a_string_is_quoted(name):
     assert sf.parse_skill(sf.render(doc(name=name))).name == name
 
 
-def test_parse_reads_crlf_as_lf_and_nested_metadata():
-    # RULED (docs/porting.md row `skillfile`): the port refuses this nesting by #120.
+def test_parse_reads_crlf_as_lf_and_refuses_nested_metadata():
+    # Was RULED (docs/porting.md row `skillfile`): the hand-written reference read this nesting
+    # with PyYAML. #316 G6 (J94-4): generated from the port, which refuses it (#120), so CRLF is
+    # read as LF and the nesting refused, as Node does.
     text = (
         "---\r\nname: a-b\r\ndescription: d\r\nmetadata:\r\n  bantamkit-x:\r\n    deep: v\r\n"
         "---\r\n\r\n## Steps\r\n\r\n1. x\r\n"
     )
-    d = sf.parse_skill(text)
-    assert d.metadata == {"bantamkit-x": {"deep": "v"}}
-    assert sf.validate(d) == ["metadata bantamkit-x must be a string"]
+    with pytest.raises(SkillFileError, match="SKILL.md frontmatter is not a readable mapping"):
+        sf.parse_skill(text)
+    d = sf.parse_skill(text.replace("\r\n    deep: v", " v"))
+    assert d.metadata == {"bantamkit-x": "v"}
+    assert sf.validate(d) == []
 
 
 @pytest.mark.parametrize(
@@ -602,10 +606,10 @@ def test_a_swap_leaves_no_old_dir_behind(tmp_path):
     assert (target / "SKILL.md").read_bytes() == b"v2\n"
 
 
-def test_parse_reads_a_block_sequence_under_a_metadata_key():
-    # RULED as above: the port refuses it.
-    seq = sf.parse_skill('---\nname: a\nmetadata:\n  k:\n  - a\n  - b\n  j: "x"\n---\n')
-    assert seq.metadata == {"k": ["a", "b"], "j": "x"}
+def test_parse_refuses_a_block_sequence_under_a_metadata_key():
+    # Was RULED as above (PyYAML read it); generated from the port since J94-4, which refuses it.
+    with pytest.raises(SkillFileError, match="SKILL.md frontmatter is not a readable mapping"):
+        sf.parse_skill('---\nname: a\nmetadata:\n  k:\n  - a\n  - b\n  j: "x"\n---\n')
 
 
 @pytest.mark.parametrize(
@@ -651,3 +655,18 @@ def test_braces_and_ampersands_inside_scalars_are_text():
     )
     assert doc.description == "fish & chips!"
     assert doc.metadata == {"k": "a {b} c", "j": "{}"}
+
+
+def test_yaml_quote_and_has_steps_answer_as_their_one_pass_forms_must():
+    """J94-4P: mirrors the Node test of the same name."""
+    assert sf.yaml_quote("plain ไทย words") == '"plain ไทย words"'
+    assert sf.yaml_quote('say "hi"') == '"say \\"hi\\""'
+    assert sf.yaml_quote("a\\b") == '"a\\\\b"'
+    assert sf.yaml_quote("tab\there") == '"tab\\there"'
+    assert sf.yaml_quote("nel\u0085 ls  bom﻿") == '"nel\\u0085 ls\\u2028 bom\\ufeff"'
+    assert sf.yaml_quote("\U0001f600 lone \ud83d") == '"\U0001f600 lone \\ud83d"'
+    assert sf.has_steps("## Steps\n# H\n1. x") is False
+    assert sf.has_steps("## Steps\n#tag\n") is True
+    assert sf.has_steps("## Steps\n\t \n") is False
+    assert sf.has_steps("## Steps\n\t \n\tx") is True
+    assert sf.has_steps("## Steps  \n\n## Next\n1. x") is False

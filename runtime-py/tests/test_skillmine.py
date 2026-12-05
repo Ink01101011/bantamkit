@@ -1268,3 +1268,116 @@ def test_proposal_record_carries_triggers() -> None:
     # the 6-filler corpus: every bravo phrase is in 3 of 9 pieces, over 1/8, so none
     doc = skillmine.mine(_corpus([("bravo", 3, 0)]), None, NOW)
     assert _by_word(doc)["bravo"]["triggers"] == []
+
+
+def test_j94_8p_respellings_answer_as_before_on_their_edges() -> None:
+    # J94-8P: `cutTags` (the text up to the first `>` looked up), `heredocAt` (one anchored
+    # pattern) and the trigger order (keys compared by code point) answer as before on the edges
+    # their new forms could get wrong (Node's answers at e3e5c2aa); mirrored in skillmine.test.mjs.
+    clean = [
+        "a <system-reminder>x</system-reminder> b",
+        "<local-command-stdout>x",
+        "<local-command-caveat>x</local-command-caveat>y<local-command-stderr>z",
+        "<browser_instruction>q</browser_instruction>w",
+        "a <b <system-reminder>c</system-reminder> d",
+        "x < y and <system-reminder> z",
+        "<<system-reminder>>x</system-reminder>>",
+        "p < q",
+        "a > b <ide_selection>s</ide_selection> c",
+        "<system-reminder >x</system-reminder>",
+        "<System-reminder>x</System-reminder>y",
+        "<system-reminder>a</system-reminder><system-reminder>b",
+        "<x" + "y" * 30 + "> <task-notification>t</task-notification>",
+        "<ide_opened_file>😀</ide_opened_file>ก<ide_diagnostics>",
+    ]
+    assert [skillmine.clean_prompt(t) for t in clean] == [
+        "a  b",
+        "",
+        "y",
+        "w",
+        "a <b  d",
+        "x < y and",
+        "<>",
+        "p < q",
+        "a > b  c",
+        "<system-reminder >x</system-reminder>",
+        "<System-reminder>x</System-reminder>y",
+        "",
+        "<xyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy>",
+        "\u0e01",
+    ]
+    commits = [
+        "git commit -m \"$(cat <<'EOF'\nfeat: a\n\nbody\nEOF\n)\"",
+        'git commit -m "$(cat <<"EOF"\nfeat: b\nEOF\n)"',
+        'git commit -m "$(cat <<EOF\nfeat: c\nEOF\n)"',
+        'git commit -m "$(cat <<-  EOF  \nfeat: d\n  EOF\n)"',
+        'git commit -m "$(cat <<\'EOF"\nfeat: e\nEOF\n)"',
+        "git commit -m \"$(cat <<'EOF' x\nfeat: f\nEOF\n)\"",
+        'git commit -m "$(cat <<1EOF\nfeat: g\n1EOF\n)"',
+        "git commit -m \"$(cat <<''\nfeat: h\n)\"",
+        "git commit -m $(cat <<E_1\nfeat: i\nE_1\n)",
+        "git commit -m \"$(cat\t<<\t'T'\t\nfeat: j\nT\n)\"",
+        'git commit -m "$(cat <<EOF',
+        'git commit -m "$(cat <<EOFé\nfeat: k\n)"',
+        'git commit -m "$(cat <EOF\nfeat: l\nEOF\n)"',
+    ]
+    assert [skillmine.commit_subject(t) for t in commits] == [
+        "feat: a",
+        "feat: b",
+        "feat: c",
+        "feat: d",
+        "$(cat <<'EOF",
+        "$(cat <<'EOF' x",
+        "$(cat <<1EOF",
+        "$(cat <<''",
+        "feat: i",
+        "feat: j",
+        "$(cat <<EOF",
+        "$(cat <<EOF\u00e9",
+        "$(cat <EOF",
+    ]
+    noise = [_tp(10 + i, f"n{i} m{i}") for i in range(30)]
+    for prompt, want in (
+        (
+            lambda i: "a bc ab c zz yy ab cd a bcd",
+            ["ab cd bcd", "ab zz yy", "bc ab zz", "yy ab cd", "zz yy ab"],
+        ),
+        (
+            lambda i: f"ข้อ ความ ab abc ab ab x{i}",
+            [
+                "ab abc ab",
+                "abc ab ab",
+                "\u0e02\u0e49\u0e2d \u0e04\u0e27\u0e32 \u0e27\u0e32\u0e21",
+                "\u0e04\u0e27\u0e32 \u0e27\u0e32\u0e21 ab",
+                "\u0e27\u0e32\u0e21 ab abc",
+            ],
+        ),
+    ):
+        members = [_tp(i, prompt(i)) for i in range(3)]
+        df, n = skillmine.phrase_doc_freq(members + noise)
+        assert list(skillmine.cluster_triggers(members, df, n)) == want
+
+
+def test_similarity_reads_each_signature_as_it_is_now() -> None:
+    # J94-8P: the shim keeps each frozen `Signature`'s JS form; a signature holding mutable sets is
+    # read afresh on every call (it cannot be a cache key), and equal signatures answer alike.
+    a = Signature({"x", "y"}, {"x y"}, {"p"})  # type: ignore[arg-type]
+    b = Signature(frozenset({"x"}), frozenset(), frozenset({"p"}))
+    c = Signature(frozenset({"x"}), frozenset(), frozenset({"p"}))
+    d = Signature(frozenset({"x", "q"}), frozenset({"x q"}), frozenset())
+    assert similarity(a, b) == (1, 2)
+    a.keywords.add("z")  # type: ignore[attr-defined]
+    assert similarity(a, b) == (5, 12)
+    assert [similarity(b, c), similarity(c, c), similarity(b, d), similarity(d, b)] == [
+        (1, 1), (1, 1), (1, 4), (1, 4),
+    ]  # fmt: skip
+
+
+def test_share_cut_at_exactly_one_half_keeps_and_one_fewer_drops() -> None:
+    # J94-8P: the share's right-hand product is computed once; 2 of 4 successes is exactly 1/2.
+    for k, want in ((2, ("gamma delta",)), (1, ())):
+        members = [_tp(i, "gamma delta") for i in range(k)]
+        members += [_tp(5 + i, f"other{i} thing{i}") for i in range(4 - k)]
+        noise = [_tp(10 + i, f"noise item{i}") for i in range(30)]
+        df, n = skillmine.phrase_doc_freq(members + noise)
+        assert skillmine.cluster_triggers(members, df, n) == want

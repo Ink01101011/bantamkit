@@ -1368,6 +1368,8 @@ const readOrNull = (p) => {
   }
 };
 
+const CANDIDATE_NON_MAPPINGS = [[], 'x', 7, true];
+
 async function runNodeDaily(sm, RT, ops) {
   const out = [];
   for (const o of ops) {
@@ -1383,6 +1385,12 @@ async function runNodeDaily(sm, RT, ops) {
       out.push(await withEnvAsync(o.env, () => sm.statusLine(o.home, o.sampling)));
     } else if (o.op === 'read') {
       out.push(o.paths.map(readOrNull));
+    } else if (o.op === 'candidate') {
+      try {
+        out.push(sm.draftCandidate(o.doc));
+      } catch (e) {
+        out.push({ raised: e.constructor.name }); // a raise is an answer here
+      }
     } else throw new Error(o.op);
   }
   return out;
@@ -1464,6 +1472,9 @@ async function dailyCases(ctx, base) {
       status('st-corrupt'),
       status('st-never', { BANTAMKIT_SKILL_AUTO: null }),
       status('st-never', { BANTAMKIT_SKILL_AUTO: ' On ' }),
+      // J94-RF (migration row 63): a proposals doc that is not a mapping drafts nothing on both
+      // sides (Q4, Q6: Python as Node; v0.40.0's Python raised AttributeError).
+      ...CANDIDATE_NON_MAPPINGS.map((doc) => ({ op: 'candidate', doc, tag: `draft_candidate of ${JSON.stringify(doc)}` })),
     ];
   };
   let py;
@@ -1520,6 +1531,12 @@ async function dailyCases(ctx, base) {
     ['python', py, 'py'],
     ['node', nd, 'node'],
   ]) {
+    cases.push({
+      name: `LITERAL: J94-RF draft_candidate of a non-mapping doc answers null — ${side}`,
+      kind: 'json',
+      expected: CANDIDATE_NON_MAPPINGS.map(() => null),
+      actual: CANDIDATE_NON_MAPPINGS.map((d) => T(ans, `draft_candidate of ${JSON.stringify(d)}`)),
+    });
     const full = T(ans, 'full child').changed;
     const backups = full.filter((p) => p.startsWith('home/.bantamkit/skill-backups/'));
     cases.push({
@@ -1592,5 +1609,9 @@ async function dailyCases(ctx, base) {
       actual: sides.tags.filter((t) => t.startsWith('st-')).map((t) => T(ans, t)),
     });
   }
-  return { cases, note: `${sides.tags.length} daily ops per side; the stub answered ${asked.length} requests` };
+  // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
+  // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).
+  const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skill-miner');
+  cases.push(...j94.cases);
+  return { cases, note: `${j94.note}; ${sides.tags.length} daily ops per side; the stub answered ${asked.length} requests` };
 }

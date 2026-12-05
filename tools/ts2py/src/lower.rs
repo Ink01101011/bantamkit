@@ -341,6 +341,34 @@ fn contents_fact(method: &str, receiver: &Py, args: &[Fact]) -> Option<Fact> {
                 ..Fact::default()
             }))
         }
+        // J94-4P: `s.split(sep)` of a proven `str` by a proven `str` (no regex: a group may split
+        // out `undefined`) is a fresh list of exact `str`s: `_js_m_split` answers `str.split` of
+        // the `str` (or of its UTF-16 view), `list()` of it, or each part through
+        // `_js_from_units`, each an exact `str`.
+        "split"
+            if receiver.is_str
+                && !receiver.top
+                && args.len() == 1
+                && args[0].str_
+                && !args[0].top =>
+        {
+            Some(Fact {
+                list: true,
+                own: true,
+                elem: Some(Box::new(Fact::str_())),
+                ..Fact::default()
+            })
+        }
+        // J94-5P (G6-13): `xs.slice(a, b)` of a proven list is a fresh list of the receiver's own
+        // elements (`_js_m_slice` answers `items[lo:hi]` of the list it was handed), so what the
+        // receiver's elements are proven to be its elements are too; `.join(sep)` of it is then
+        // `_js_list_join`, as of any proven list.
+        "slice" if receiver.is_list && !receiver.top && args.len() <= 2 => Some(Fact {
+            list: true,
+            own: true,
+            elem: receiver.elem.clone(),
+            ..Fact::default()
+        }),
         "match" if args.len() == 1 && args[0].gregex && !args[0].top => Some(Fact {
             nn: Some(Box::new(Fact {
                 list: true,
@@ -571,6 +599,63 @@ pub struct ModuleExports {
     /// answer: what every return of the body that call runs proved (`Lowerer::export_rets`), from
     /// the previous round of the whole compile (`lib.rs`). Empty in the first round.
     pub rets: HashMap<String, Fact>,
+    /// J94-8: the module's classes that extend `Error`, directly or through another Error class
+    /// (one it declares, or one it imports from a compiled module of the call), by source name.
+    /// A module importing one may extend it in turn (`class InstallError extends SkillFileError`).
+    pub error_classes: HashSet<String>,
+}
+
+/// J94-8: each top-level class of `program` that extends a plain name: (the class, that name,
+/// and where the name is imported from when it is: the resolved module path and the name that
+/// module exports). `lib.rs` closes `ModuleExports::error_classes` over these.
+pub fn class_bases(
+    program: &Program<'_>,
+    path: &str,
+) -> Vec<(String, String, Option<(String, String)>)> {
+    let mut imported: HashMap<String, (String, String)> = HashMap::new();
+    for stmt in &program.body {
+        let Statement::ImportDeclaration(i) = stmt else {
+            continue;
+        };
+        if i.import_kind.is_type() {
+            continue;
+        }
+        let (Some(spec), Some(specifiers)) = (i.source.value.as_str(), &i.specifiers) else {
+            continue;
+        };
+        let Some(target) = resolve_specifier(path, spec) else {
+            continue;
+        };
+        for s in specifiers {
+            if let ImportDeclarationSpecifier::ImportSpecifier(s) = s
+                && !s.import_kind.is_type()
+            {
+                imported.insert(
+                    s.local.name.to_string(),
+                    (target.clone(), s.imported.name().to_string()),
+                );
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        let Some(Declaration::ClassDeclaration(c)) = decl else {
+            continue;
+        };
+        let (Some(id), Some(h)) = (&c.id, &c.heritage) else {
+            continue;
+        };
+        if let Expression::Identifier(base) = strip(&h.expression) {
+            let base = base.name.to_string();
+            let from = imported.get(&base).cloned();
+            out.push((id.name.to_string(), base, from));
+        }
+    }
+    out
 }
 
 /// Everything about the other modules of a multi-module compile a module needs (J86).
@@ -716,6 +801,20 @@ pub struct Lowerer<'s> {
     generator_call_ok: bool,
     /// J87: frozen module constants bound to an object literal (read by member only).
     frozen_objects: HashSet<String>,
+    /// J94-4P: module `const`s bound to a plain object literal (`plain_object`): a `dict` in
+    /// Python whatever is done to it later (no rebinding, no prototype change in the subset).
+    plain_objects: HashSet<String>,
+    /// J94-7P: module `const`s, not exported, bound to a regex literal with no flag or `g`: the
+    /// pattern's text and whether it is `g`, for the `replace` forms that read the pattern (G6-5,
+    /// G6-16) through the name as through the literal.
+    regex_consts: HashMap<String, (String, bool)>,
+    /// J94-4P: the argument's code of the array literal just lowered when it is `[...s]`, one
+    /// spread of a proven `str` and nothing else (`array` sets it, a `.length` read takes it).
+    str_spread: Option<String>,
+    /// J94-4 (#316 G6): module `const`s bound to an object literal whose every property is a
+    /// plain key naming a module function (`{ write: writeSeam }`, a seam table): each key and
+    /// the function it names, so `o.key(...)` is `o["key"](...)`.
+    fn_objects: HashMap<String, HashMap<String, String>>,
     /// J87: `const` bindings (never reassigned), which a guard may narrow.
     consts: HashSet<Key>,
     /// J87: narrowed facts in force, innermost last: (binding, what it is here).
@@ -728,6 +827,12 @@ pub struct Lowerer<'s> {
     imported_rets: HashMap<String, Fact>,
     /// J91-3 (#341): adapter functions whose row promises a `str` (`Contract::Str`).
     str_fns: HashSet<String>,
+    /// J94-3P: the `const` bindings of a for-of over a proven `str`, each element one code point
+    /// (Python iterates a `str` by code point, as a JS for-of does), so `ch.codePointAt(0)` is
+    /// `ord(ch)`.
+    code_points: HashSet<Key>,
+    /// J94-3P: adapter functions whose row promises a `bool` (`Contract::Bool`).
+    bool_fns: HashSet<String>,
     /// J88-2: `import * as fs from 'node:fs'`: local name -> the module specifier.
     namespaces: HashMap<String, String>,
     /// J88-2: lines to emit before the statement being lowered (an arrow function used as a value
@@ -922,6 +1027,7 @@ impl<'s> Lowerer<'s> {
             rets: Vec::new(),
             sigs: HashMap::new(),
             module_consts: HashSet::new(),
+            fn_objects: HashMap::new(),
             entries_aliases: HashSet::new(),
             module_lets: HashSet::new(),
             global_writes: Vec::new(),
@@ -937,12 +1043,17 @@ impl<'s> Lowerer<'s> {
             generator_fns: HashSet::new(),
             generator_call_ok: false,
             frozen_objects: HashSet::new(),
+            plain_objects: HashSet::new(),
+            regex_consts: HashMap::new(),
+            str_spread: None,
             consts: HashSet::new(),
             narrow: Vec::new(),
             peek_read: false,
             seal: None,
             imported_rets: HashMap::new(),
             str_fns: HashSet::new(),
+            code_points: HashSet::new(),
+            bool_fns: HashSet::new(),
             namespaces: HashMap::new(),
             pre: Vec::new(),
             cur_indent: 0,
@@ -1544,6 +1655,30 @@ impl<'s> Lowerer<'s> {
                                         {
                                             self.frozen.insert(id.name.to_string());
                                             self.frozen_objects.insert(id.name.to_string());
+                                        }
+                                        if !public
+                                            && let Some(Expression::ObjectExpression(o)) = init
+                                            && plain_object(o)
+                                        {
+                                            self.plain_objects.insert(id.name.to_string());
+                                        }
+                                        if !public
+                                            && let Some(Expression::RegExpLiteral(r)) = init
+                                            && (r.regex.flags.is_empty()
+                                                || r.regex.flags == RegExpFlags::G)
+                                        {
+                                            self.regex_consts.insert(
+                                                id.name.to_string(),
+                                                (
+                                                    r.regex.pattern.text.to_string(),
+                                                    r.regex.flags == RegExpFlags::G,
+                                                ),
+                                            );
+                                        }
+                                        if let Some(Expression::ObjectExpression(o)) = init
+                                            && let Some(table) = fn_table(o)
+                                        {
+                                            self.fn_objects.insert(id.name.to_string(), table);
                                         }
                                         self.declare_annotation(
                                             id.name.as_str(),
@@ -2339,6 +2474,14 @@ impl<'s> Lowerer<'s> {
         {
             self.observed.observe(key, fact);
         }
+    }
+
+    /// J94-4P: `e` names the `const` of a for-of over a proven `str` (`code_points`): one code
+    /// point, a Python `str` of length 1. Type-only wrappers (`ch as K`, `ch!`) are looked through:
+    /// they write no code.
+    fn is_code_point(&self, e: &Expression<'_>) -> bool {
+        matches!(strip(e), Expression::Identifier(id)
+            if self.var_key(id.name.as_str()).is_some_and(|k| self.code_points.contains(&k)))
     }
 
     /// J87: the object of a member read. A frozen module object read here does not escape.
@@ -3902,6 +4045,15 @@ impl<'s> Lowerer<'s> {
         match &a.left {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let target = self.local_target(id.name.as_str(), id.span);
+                if op == Some(BinaryOperator::Addition) {
+                    let one = self.is_code_point(&a.right);
+                    let right = self.expr(&a.right);
+                    let value = arith(BinaryOperator::Addition, target.clone(), right.clone());
+                    self.check_carried(id.name.as_str(), &value);
+                    self.bind(id.name.as_str(), value.fact());
+                    out.extend(str_append(&p, &target, &right, &value, one));
+                    return;
+                }
                 let value = self.assigned_value(op, target.clone(), &a.right);
                 self.check_carried(id.name.as_str(), &value);
                 self.bind(id.name.as_str(), value.fact());
@@ -4113,6 +4265,14 @@ impl<'s> Lowerer<'s> {
             BindingPattern::BindingIdentifier(id) => {
                 let name = py_name(id.name.as_str(), false, false);
                 self.bind(id.name.as_str(), element.clone());
+                // J94-3P: each element of a proven `str` is one code point (a `str` of length 1).
+                if right.is_str
+                    && !right.top
+                    && v.kind == VariableDeclarationKind::Const
+                    && let Some(key) = self.var_key(id.name.as_str())
+                {
+                    self.code_points.insert(key);
+                }
                 out.push(format!("{p}for {name} in {}:", right.code));
             }
             BindingPattern::ArrayPattern(a) => {
@@ -4589,6 +4749,16 @@ impl<'s> Lowerer<'s> {
             Expression::LogicalExpression(l) => self.logical(l),
             Expression::UnaryExpression(u) => self.unary(u),
             Expression::ConditionalExpression(c) => {
+                // J94-5P (G6-12): `Object.hasOwn(o, k) ? o[k] : undefined`, `o` and `k` names or
+                // literals read twice by the source itself: `_js_own_get(o, k)`, the own value or
+                // `undefined` (`dict.get` for a plain object and a `str` key, else the test and the
+                // read as written here).
+                if let Some((object, key)) = self.own_read(c) {
+                    let (o, k) = (self.expr(object), self.expr(key));
+                    if simple_operand(&o.code) && simple_operand(&k.code) {
+                        return Py::atom(format!("_js_own_get({}, {})", o.code, k.code));
+                    }
+                }
                 let test = self.expr(&c.test);
                 let test = truthy(test);
                 // J90-P: each branch under what the test being true (false) proves.
@@ -4725,7 +4895,18 @@ impl<'s> Lowerer<'s> {
                 if matches!(m.property.name.as_str(), "length" | "size") {
                     self.seal_next(&m.object, Seal::Use);
                 }
+                self.str_spread = None;
                 let object = self.member_object(&m.object);
+                // J94-4P: `[...s].length`, `s` a proven `str`: `len(s)`. Python iterates a `str`
+                // by code point, so `[*s]` holds `len(s)` items whatever `s` holds; the list is
+                // not built. (JS counts code points too, the J94-3P for-of argument.)
+                if let Some(arg) = self.str_spread.take()
+                    && m.property.name == "length"
+                    && matches!(strip(&m.object), Expression::ArrayExpression(_))
+                    && object.code == format!("[*{arg}]")
+                {
+                    return len_idx(returned(Ret::Num, format!("len({arg})")));
+                }
                 // J87: a read of an optimistic value is optimistic too (`types::Fact::top`).
                 if object.top {
                     let read = match m.property.name.as_str() {
@@ -4747,6 +4928,19 @@ impl<'s> Lowerer<'s> {
                             len_idx(returned(Ret::Num, format!("_js_str_len({})", object.code)))
                         }
                     },
+                    // J94-4P: `s.split(sep).length` (the call itself, `_js_m_split(s, sep)`) is
+                    // `_js_split_len(s, sep)`: the count of `sep`'s units in `s`'s plus one for a
+                    // non-empty `str` separator of a `str`, else the general call's `len`.
+                    "length"
+                        if object.is_list
+                            && let Some(inner) = object
+                                .code
+                                .strip_prefix("_js_m_split(")
+                                .and_then(|c| c.strip_suffix(')'))
+                                .filter(|i| one_expression(i)) =>
+                    {
+                        len_idx(returned(Ret::Num, format!("_js_split_len({inner})")))
+                    }
                     "length" if object.is_list => {
                         len_idx(returned(Ret::Num, format!("len({})", object.code)))
                     }
@@ -4837,6 +5031,32 @@ impl<'s> Lowerer<'s> {
                 if object.top || key.top {
                     return Py::atom(format!("_js_get({}, {})", object.code, key.code))
                         .with_fact(None);
+                }
+                // J94-4P: a module `const` bound to a plain object literal (`plain_objects`, a
+                // `dict` whatever was done to it) read by a name proven a `str`: the dict's own
+                // value or `undefined`, which is `_js_get`'s first branch for that pair, unless the
+                // key names an `Object.prototype` member, which `_js_get` itself answers (its own
+                // value, or the refusal of the inherited one).
+                if key.is_str
+                    && is_name(&key.code)
+                    && let Expression::Identifier(id) = strip_parens(&m.object)
+                    && !self.is_scoped(id.name.as_str())
+                    && self.plain_objects.contains(id.name.as_str())
+                {
+                    let (o, k) = (&object.code, &key.code);
+                    // A key that is one code point (a for-of `const` over a proven `str`) names no
+                    // `Object.prototype` member: each of those names is longer.
+                    let read = if self.is_code_point(&m.expression) {
+                        Py::atom(format!("{o}.get({k}, _JS_UNDEFINED)"))
+                    } else {
+                        Py::new(
+                            format!(
+                                "{o}.get({k}, _JS_UNDEFINED) if {k} not in _JS_OBJECT_PROTO_NAMES else _js_get({o}, {k})"
+                            ),
+                            TERNARY,
+                        )
+                    };
+                    return self.frozen_member(&object, read);
                 }
                 // J87: an index into a proven `str` is a `str` or `undefined`.
                 let unit = |code: Py| Py {
@@ -5111,6 +5331,20 @@ impl<'s> Lowerer<'s> {
             };
         }
         let safe_start = parts[0].1;
+        // J94-9P (G6-18): five parts or more, every junction safe (no `_js_cat`): one `"".join`
+        // of the parts in order. Each part is an exact `str` (a literal, a proven `str` or
+        // `_js_str(...)`), so the join is the `+` chain's string, the parts evaluated left to
+        // right as the chain evaluates them; CPython and mypyc copy each `+` intermediate.
+        if parts.len() >= TEMPLATE_JOIN_MIN && parts.windows(2).all(|w| w[0].2 || w[1].1) {
+            let safe_end = parts[parts.len() - 1].2;
+            let items: Vec<String> = parts.into_iter().map(|(code, _, _)| code).collect();
+            return Py {
+                is_str: true,
+                safe_start,
+                safe_end,
+                ..Py::atom(format!("\"\".join(({}))", items.join(", ")))
+            };
+        }
         let mut parts = parts.into_iter();
         let (first, _, mut end_safe) = parts.next().expect("not empty");
         let mut code = first;
@@ -5137,6 +5371,7 @@ impl<'s> Lowerer<'s> {
         let mut items = Vec::new();
         let mut facts = Vec::new();
         let mut spread = false;
+        let mut single_str = None;
         for element in &a.elements {
             match element {
                 ArrayExpressionElement::SpreadElement(s) => {
@@ -5146,6 +5381,9 @@ impl<'s> Lowerer<'s> {
                     self.generator_call_ok = false;
                     items.push(format!("*{}", value.at(ATOM)));
                     spread = true;
+                    if a.elements.len() == 1 && value.is_str && !value.top {
+                        single_str = Some(value.at(ATOM));
+                    }
                 }
                 ArrayExpressionElement::Elision(e) => {
                     self.refuse(e.span, "array hole");
@@ -5171,6 +5409,7 @@ impl<'s> Lowerer<'s> {
                 None => Fact::top(),
             })
         });
+        self.str_spread = single_str;
         Py {
             pure: items.is_empty(),
             is_list: true,
@@ -5565,6 +5804,21 @@ impl<'s> Lowerer<'s> {
                     ..Py::atom(format!("_js_typeof({})", value.code))
                 }
             }
+            // J94-8: `delete o[k]` / `delete o.k` (no optional chain): `_js_delete`, the own key of
+            // a plain object removed (true, there or not); anything else is outside the subset.
+            UnaryOperator::Delete => match strip(&u.argument) {
+                Expression::ComputedMemberExpression(m) if !m.optional => {
+                    let object = self.expr(&m.object);
+                    let key = self.expr(&m.expression);
+                    Py::boolean(format!("_js_delete({}, {})", object.code, key.code), ATOM)
+                }
+                Expression::StaticMemberExpression(m) if !m.optional => {
+                    let object = self.expr(&m.object);
+                    let key = py_str(m.property.name.as_str());
+                    Py::boolean(format!("_js_delete({}, {key})", object.code), ATOM)
+                }
+                _ => self.refuse(u.span, "delete of anything but a member"),
+            },
             other => {
                 let construct = format!("operator {}", other.as_str());
                 self.refuse(u.span, construct)
@@ -6006,6 +6260,32 @@ impl<'s> Lowerer<'s> {
             "exec" if receiver.is_regex && one_str => {
                 Some(returned(Ret::Match, format!("_js_re_exec({})", all(args))))
             }
+            // J94-4P: `s.replace(/^[C]+/, '')` / `s.replace(/[C]+$/, '')`, `s` a proven `str`, no
+            // flag, `C` a class of ASCII characters listed one by one (`strip_class`): the run of
+            // them that starts (ends) the string removed, which is `str.lstrip(C)` (`rstrip`). `C`
+            // is ASCII, so each unit it matches is its own code point, and taking units off an end
+            // leaves no new surrogate pair, so the answer is canonical as it stands.
+            //
+            // J94-7P (G6-16): the pattern read through a module `const` bound to the literal
+            // (`regex_consts`, not exported, the name not shadowed; `replace` resets or ignores
+            // `lastIndex`, so the shared object answers as a fresh literal would), and the
+            // alternation `^[C]+|[C]+$` with the `g` flag, the same class on both sides, is
+            // `str.strip(C)`: the first branch takes the leading run, the second the trailing run
+            // (the leftmost position whose rest is all `C`), and a string all of `C` is taken
+            // whole by the first.
+            "replace"
+                if receiver.is_str
+                    && args.len() == 2
+                    && let Some((pattern, global)) = self.regex_pattern(call.arguments.first())
+                    && matches!(call.arguments.get(1).and_then(|a| a.as_expression()).map(strip),
+                        Some(Expression::StringLiteral(l)) if l.value.is_empty())
+                    && let Some((side, chars)) = strip_class(pattern.as_str(), global) =>
+            {
+                Some(returned(
+                    Ret::Str,
+                    format!("{}.{side}({})", receiver.at(ATOM), py_str(&chars)),
+                ))
+            }
             "replace"
                 if receiver.is_str
                     && args.len() == 2
@@ -6047,6 +6327,64 @@ impl<'s> Lowerer<'s> {
                         ATOM,
                     ))
                 }
+            }
+            // J94-4P: `n.toString(R)`, `n` a proven index (an int in `[0, 2**52]`) and `R` the
+            // literal 2, 8, 10 or 16: Python's `format` of the int in that base, lower-case and
+            // unprefixed, the digits `Number.prototype.toString(R)` writes for a whole number
+            // (`_js_int_to_radix`'s own answer for one).
+            "toString"
+                if receiver.is_idx
+                    && !receiver.top
+                    && args.len() == 1
+                    && let Some(Expression::NumericLiteral(n)) = call
+                        .arguments
+                        .first()
+                        .and_then(|a| a.as_expression())
+                        .map(strip)
+                    && let Some(spec) = match n.value {
+                        2.0 => Some("b"),
+                        8.0 => Some("o"),
+                        10.0 => Some("d"),
+                        16.0 => Some("x"),
+                        _ => None,
+                    } =>
+            {
+                Some(returned(
+                    Ret::Str,
+                    format!("format({}, \"{spec}\")", receiver.code),
+                ))
+            }
+            // J94-3P: `ch.codePointAt(0)`, `ch` the `const` of a for-of over a proven `str`
+            // (`code_points`): one code point, which `codePointAt(0)` answers in JS whether it
+            // is one UTF-16 unit or two. `ord(ch)`, an int in [0, 0x10FFFF] (an index).
+            "codePointAt"
+                if args.len() == 1
+                    && matches!(call.arguments.first().and_then(|a| a.as_expression()).map(strip),
+                        Some(Expression::NumericLiteral(n)) if n.value == 0.0)
+                    && matches!(strip_parens(object), Expression::Identifier(id)
+                        if self.var_key(id.name.as_str()).is_some_and(|k| self.code_points.contains(&k))) =>
+            {
+                Some(len_idx(returned(
+                    Ret::Num,
+                    format!("ord({})", receiver.code),
+                )))
+            }
+            // J94-3P: `s.codePointAt(0)`, `s` a proven `str` held in a name (read twice): a
+            // one-code-point `s` (each for-of element of a string) is its own code point, which
+            // `codePointAt(0)` answers in JS for every such `s` (an astral one, two units, is its
+            // pair combined; a lone surrogate, one unit, is that unit). Any other `s` (empty, or
+            // longer) goes to the helper, as before.
+            "codePointAt"
+                if receiver.is_str
+                    && is_name(&receiver.code)
+                    && args.len() == 1
+                    && matches!(call.arguments.first().and_then(|a| a.as_expression()).map(strip),
+                        Some(Expression::NumericLiteral(n)) if n.value == 0.0) =>
+            {
+                let r = &receiver.code;
+                Some(Py::atom(format!(
+                    "(ord({r}) if len({r}) == 1 else _js_m_codePointAt({r}, 0))"
+                )))
             }
             "startsWith" if receiver.is_str && one_str => Some(returned(
                 Ret::Bool,
@@ -6179,6 +6517,13 @@ impl<'s> Lowerer<'s> {
                         ..called
                     };
                 }
+                // J94-3P: an adapter whose row promises a `bool` (`Contract::Bool`): its answer.
+                if self.bool_fns.contains(name) && !self.is_scoped(name) {
+                    return Py {
+                        is_bool: true,
+                        ..called
+                    };
+                }
                 // J91-3 (#341): a function of another compiled module proves of its answer what
                 // its returns proved there (`ModuleExports::rets`).
                 match self
@@ -6256,7 +6601,13 @@ impl<'s> Lowerer<'s> {
                 if let Some(part) = method.strip_prefix("getUTC")
                     && matches!(
                         part,
-                        "FullYear" | "Month" | "Date" | "Hours" | "Minutes" | "Seconds"
+                        "FullYear"
+                            | "Month"
+                            | "Date"
+                            | "Hours"
+                            | "Minutes"
+                            | "Seconds"
+                            | "Milliseconds"
                     )
                     && c.arguments.is_empty()
                     && let Expression::NewExpression(n) = strip(&m.object)
@@ -6289,11 +6640,48 @@ impl<'s> Lowerer<'s> {
                         format!("hash_hex({}, {})", py_str(alg), value.code),
                     );
                 }
+                // J94-4 (#316 G6): `o.f(...)` for `o` a module `const` bound to an object literal
+                // of module functions (`fn_objects`, a seam table) and `f` one of its keys that
+                // names a function declaration: `o["f"](...)`, the function the key holds when
+                // the call runs (a test may have replaced it). JS also passes `o` as `this`, which
+                // no compiled function declaration reads.
+                if let Expression::Identifier(object) = strip(&m.object)
+                    && !self.is_scoped(object.name.as_str())
+                    && let Some(func) = self
+                        .fn_objects
+                        .get(object.name.as_str())
+                        .and_then(|table| table.get(method))
+                    && self.sigs.contains_key(func.as_str())
+                    && !self.generator_fns.contains(func.as_str())
+                    && !self.is_scoped(func.as_str())
+                {
+                    let receiver = self.expr(&m.object);
+                    let Some(args) = self.args(&c.arguments, None, false) else {
+                        return Py::atom("None");
+                    };
+                    return Py::atom(format!(
+                        "{}[{}]({})",
+                        receiver.at(ATOM),
+                        py_str(method),
+                        args.join(", ")
+                    ));
+                }
                 if let Expression::Identifier(object) = strip(&m.object)
                     && !self.is_local(object.name.as_str())
                     && !self.classes.contains_key(object.name.as_str())
                 {
                     return self.static_call(object.name.as_str(), method, c);
+                }
+                // J94-5 (#316 G6): `ns.f.g(...)`, `ns` a namespace-imported Node module
+                // (`fs.realpathSync.native(p)`): the module's adapter row named `f.g`, called
+                // with the arguments as given; no row is a refusal, as for `ns.f(...)`.
+                if let Expression::StaticMemberExpression(inner) = strip(&m.object)
+                    && let Expression::Identifier(ns) = strip(&inner.object)
+                    && !self.is_local(ns.name.as_str())
+                    && self.namespaces.contains_key(ns.name.as_str())
+                {
+                    let dotted = format!("{}.{method}", inner.property.name);
+                    return self.static_call(ns.name.as_str(), &dotted, c);
                 }
                 // J88-2: `C.m(...)`, a static method a compiled class declares.
                 if let Expression::Identifier(object) = strip(&m.object)
@@ -6565,6 +6953,31 @@ impl<'s> Lowerer<'s> {
                         result
                     };
                 }
+                // J94-4P: `Object.keys(o).sort(cmp)`, `cmp` an adapter whose row promises
+                // code-point order (not a local) and `Object` the builtin: `_js_sorted_keys(o,
+                // cmp)`, which answers `sorted(o)` for a dict whose keys are all `str`s (its own
+                // keys, each a key `Object.keys` answers; code-point order is `str`'s own `<`,
+                // and no two keys tie, so the order `Object.keys` gave them is gone) and the
+                // general lowering's own `_js_m_sort(_js_object_keys(o), cmp)` for anything else.
+                if method == "sort"
+                    && !class_method
+                    && !spread
+                    && args.len() == 1
+                    && simple_operand(&args[0].code)
+                    && matches!(c.arguments[0].as_expression().map(strip),
+                        Some(Expression::Identifier(id))
+                            if self.codepoint_fns.contains(id.name.as_str())
+                                && !self.is_scoped(id.name.as_str()))
+                    && let Some(inner) = self.object_keys_of(&m.object, &receiver.code)
+                {
+                    let code = format!("_js_sorted_keys({inner}, {})", args[0].code);
+                    let result = returned(Ret::List, code);
+                    return if receiver.top {
+                        result.with_fact(None)
+                    } else {
+                        result
+                    };
+                }
                 let optimistic = receiver.top || args.iter().any(|a| a.top);
                 if !optimistic
                     && !spread
@@ -6582,7 +6995,15 @@ impl<'s> Lowerer<'s> {
                     // (`_js_m_toString` dispatches to an instance itself.)
                     let mut all = vec![receiver.code, py_str(method), format!("_js_m_{method}")];
                     all.extend(args);
-                    return Py::atom(format!("_js_dispatch({})", all.join(", ")));
+                    let dispatched = Py::atom(format!("_js_dispatch({})", all.join(", ")));
+                    // J94-7P (G6-17): under an optimistic operand the answer is optimistic too, as the
+                    // builtin's below is: a round that has not proven the operand yet must not
+                    // pin "nothing proven" on the binding it initialises (facts only shrink).
+                    return if optimistic {
+                        dispatched.with_fact(None)
+                    } else {
+                        dispatched
+                    };
                 }
                 // J91-3 (#341): what the call proves of its answer from the receiver's or the
                 // argument's contents (`contents_fact`), taken before the codes are moved.
@@ -7003,34 +7424,68 @@ impl<'s> Lowerer<'s> {
             return None;
         }
         let inner = code.strip_prefix("[*_JsSet(")?.strip_suffix(")]")?;
-        // The text between is one balanced expression (no `), (` splitting it into two).
-        let mut depth = 0i32;
-        let mut quote: Option<char> = None;
-        let mut escaped = false;
-        for ch in inner.chars() {
-            if let Some(q) = quote {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-                continue;
-            }
-            match ch {
-                '"' | '\'' => quote = Some(ch),
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => {
-                    depth -= 1;
-                    if depth < 0 {
-                        return None;
-                    }
-                }
-                _ => {}
-            }
+        one_expression(inner).then(|| inner.to_string())
+    }
+
+    /// J94-5P (G6-12): the `o` and `k` of `Object.hasOwn(o, k) ? o[k] : undefined`, `Object` and
+    /// `undefined` the builtins (not a local, not a class), `o` the same name in the test and the
+    /// read, and `k` the same name or the same string literal: nothing in the expression runs code
+    /// between the test and the read, so reading `o` and `k` once each is the same.
+    fn own_read<'b, 'c>(
+        &self,
+        c: &'b ConditionalExpression<'c>,
+    ) -> Option<(&'b Expression<'c>, &'b Expression<'c>)> {
+        let Expression::CallExpression(call) = strip(&c.test) else {
+            return None;
+        };
+        let Expression::StaticMemberExpression(callee) = strip(&call.callee) else {
+            return None;
+        };
+        let builtin = matches!(strip(&callee.object), Expression::Identifier(id)
+            if id.name == "Object" && !self.is_local("Object") && !self.classes.contains_key("Object"));
+        if !builtin
+            || call.optional
+            || callee.optional
+            || callee.property.name != "hasOwn"
+            || call.arguments.len() != 2
+        {
+            return None;
         }
-        (depth == 0 && quote.is_none() && !inner.is_empty()).then(|| inner.to_string())
+        let object = call.arguments[0].as_expression()?;
+        let key = call.arguments[1].as_expression()?;
+        let Expression::ComputedMemberExpression(read) = strip(&c.consequent) else {
+            return None;
+        };
+        let undefined = matches!(strip(&c.alternate), Expression::Identifier(u)
+            if u.name == "undefined" && !self.is_local("undefined"));
+        let same_name = |a: &Expression<'_>, b: &Expression<'_>| matches!((strip(a), strip(b)), (Expression::Identifier(x), Expression::Identifier(y)) if x.name == y.name);
+        let same_key = same_name(key, &read.expression)
+            || matches!((strip(key), strip(&read.expression)),
+                (Expression::StringLiteral(x), Expression::StringLiteral(y)) if x.value == y.value);
+        (undefined && !read.optional && same_name(object, &read.object) && same_key)
+            .then_some((object, key))
+    }
+
+    /// J94-4P: `Object.keys(e)` of the builtin `Object` (not a local, not a class), one argument
+    /// and no spread, lowered to `code`: the text of `e` (`_js_object_keys(<e>)`).
+    fn object_keys_of(&self, object: &Expression<'_>, code: &str) -> Option<String> {
+        let Expression::CallExpression(call) = strip(object) else {
+            return None;
+        };
+        let Expression::StaticMemberExpression(callee) = strip(&call.callee) else {
+            return None;
+        };
+        let builtin = matches!(strip(&callee.object), Expression::Identifier(id)
+            if id.name == "Object" && !self.is_local("Object") && !self.classes.contains_key("Object"));
+        if !builtin
+            || callee.property.name != "keys"
+            || call.arguments.len() != 1
+            || matches!(call.arguments[0], Argument::SpreadElement(_))
+        {
+            return None;
+        }
+        let inner = code.strip_prefix("_js_object_keys(")?.strip_suffix(')')?;
+        one_expression(inner).then(|| inner.to_string())
     }
 
     fn key_lambda(&mut self, arrow: &ArrowFunctionExpression<'_>, key: &Expression<'_>) -> String {
@@ -7351,6 +7806,25 @@ impl<'s> Lowerer<'s> {
         Py::atom(format!("_js_regexp_dynamic({})", parts.join(", ")))
     }
 
+    /// J94-7P: a `replace` pattern argument's text and whether it is `g`: a regex literal with no
+    /// flag or `g`, or a name bound to one in `regex_consts` and not shadowed here.
+    fn regex_pattern(&self, arg: Option<&Argument<'_>>) -> Option<(String, bool)> {
+        match arg.and_then(|a| a.as_expression()).map(strip)? {
+            Expression::RegExpLiteral(r)
+                if r.regex.flags.is_empty() || r.regex.flags == RegExpFlags::G =>
+            {
+                Some((
+                    r.regex.pattern.text.to_string(),
+                    r.regex.flags == RegExpFlags::G,
+                ))
+            }
+            Expression::Identifier(id) if !self.is_scoped(id.name.as_str()) => {
+                self.regex_consts.get(id.name.as_str()).cloned()
+            }
+            _ => None,
+        }
+    }
+
     fn regex(&mut self, r: &RegExpLiteral<'_>) -> Py {
         // J86: `g` is the one flag accepted (only `.replace` takes a `g` regex at run time).
         let global = r.regex.flags == RegExpFlags::G;
@@ -7452,6 +7926,9 @@ impl<'s> Lowerer<'s> {
                 if module.generators.contains(local) {
                     self.generator_fns.insert(local.to_string());
                 }
+                if is_class && module.error_classes.contains(local) {
+                    self.error_classes.insert(local.to_string());
+                }
                 if is_class {
                     self.classes.insert(local.to_string(), py);
                 }
@@ -7485,6 +7962,9 @@ impl<'s> Lowerer<'s> {
                             }
                             if adapter.contract == Some(Contract::Str) {
                                 self.str_fns.insert(local.to_string());
+                            }
+                            if adapter.contract == Some(Contract::Bool) {
+                                self.bool_fns.insert(local.to_string());
                             }
                             if adapter.is(Some("node:crypto"), "createHash") {
                                 self.hash_fns.insert(local.to_string());
@@ -7676,9 +8156,15 @@ impl<'s> Lowerer<'s> {
                 Expression::Identifier(base) if base.name == "Error" && !self.is_local("Error") => {
                     Some("_JsError".to_string())
                 }
+                // J94-8: not one imported through an import cycle, which is bound only after the
+                // body (J90-2's late import), so the class statement would run before it exists.
                 Expression::Identifier(base)
                     if self.error_classes.contains(base.name.as_str())
-                        && !self.is_scoped(base.name.as_str()) =>
+                        && !self.is_scoped(base.name.as_str())
+                        && !self
+                            .classes
+                            .get(base.name.as_str())
+                            .is_some_and(|py| self.cyclic_py.contains(py)) =>
                 {
                     Some(self.classes[base.name.as_str()].clone())
                 }
@@ -9104,6 +9590,10 @@ const JS_NON_SPACE_CLASS: &str = "[^\\t\\n\\u000b\\u000c\\r \\u00a0\\u1680\\u200
 /// nesting is a `RecursionError` at import rather than a pattern.
 const REGEX_MAX_DEPTH: usize = 64;
 
+/// G6-18 (J94-9P): the fewest parts a template literal joins with one `"".join` instead of a
+/// `+` chain (measured: from five parts the join is faster pure and compiled).
+const TEMPLATE_JOIN_MIN: usize = 5;
+
 /// Largest `{n,m}` bound accepted: past `re`'s MAXREPEAT a bound is an error at import.
 const REGEX_MAX_REPEAT: u32 = 65_535;
 
@@ -9525,6 +10015,37 @@ fn is_keyword_arg(arg: &str) -> bool {
     !head.is_empty() && arg[head.len()..].starts_with('=') && !arg[head.len()..].starts_with("==")
 }
 
+/// J94-4P: the statement(s) of `t += r` for a local `t`, `value` being `arith`'s `t + r`. Two
+/// proven `str`s are appended in place (`t += r`: CPython's and mypyc's append, which may grow `t`
+/// where it stands; `t = _js_cat(t, r)` copies `t` on every call, quadratic in a loop). Where
+/// `arith` wrote `_js_cat(t, r)` (neither end known safe) and `r` is a name or a literal, `_js_cat`'s
+/// own test (a lead surrogate ending `t` and a trail surrogate starting `r`, `t[-1:]` / `r[:1]`
+/// being `""` for an empty side, below every bound) chooses between its join and the append, so
+/// the answer is `_js_cat`'s; an `r` that is one code point (`one`) is tested as it is. Any other
+/// value is `t = value`, as before.
+fn str_append(p: &str, target: &Py, right: &Py, value: &Py, one: bool) -> Vec<String> {
+    let t = &target.code;
+    let r = &right.code;
+    if value.is_str && is_name(t) {
+        if value.code == format!("_js_cat({t}, {r})") && simple_operand(r) {
+            // `r` one code point (`one`: a for-of `const` over a proven `str`) is its own `r[:1]`.
+            let first = if one { r.clone() } else { format!("{r}[:1]") };
+            return vec![
+                format!(
+                    "{p}if _JS_TRAIL_MIN <= {first} <= _JS_TRAIL_MAX and _JS_LEAD_MIN <= {t}[-1:] <= _JS_LEAD_MAX:"
+                ),
+                format!("{p}    {t} = _js_cat({t}, {r})"),
+                format!("{p}else:"),
+                format!("{p}    {t} += {r}"),
+            ];
+        }
+        if value.code == format!("{} + {}", target.at(ADD), right.at(ADD + 1)) {
+            return vec![format!("{p}{t} += {r}")];
+        }
+    }
+    vec![format!("{p}{t} = {}", value.code)]
+}
+
 /// J90-P6: an operand `hot` may read twice: a Python name (never a keyword other than the three
 /// constants), an int or float literal, or a plain double-quoted string literal. Reading one runs
 /// no code, so a second read gives the same value.
@@ -9736,6 +10257,122 @@ fn has_word(line: &str, word: &str) -> bool {
         !line[..at].chars().next_back().is_some_and(ident)
             && !line[at + word.len()..].chars().next().is_some_and(ident)
     })
+}
+
+/// J94-4P: `^[C]+` as `("lstrip", C)` and `[C]+$` as `("rstrip", C)`, for a class `C` that lists
+/// characters one by one: a space, a printable ASCII character other than `\\ ] [ ^ -`, or one of
+/// the escapes `\\t \\n \\r \\f \\v`. Anything else (a range, a negation, a class escape, an empty
+/// class, another quantifier) is None.
+/// J94-7P (G6-16): with the `g` flag, only `^[C]+|[C]+$` (the same `C` twice) is taken, as
+/// `("strip", C)`; a one-sided form keeps G6-5's no-flag condition.
+fn strip_class(pattern: &str, global: bool) -> Option<(&'static str, String)> {
+    let (side, class) = if global {
+        let (left, right) = pattern.split_once("]+|[")?;
+        let class = left.strip_prefix("^[")?;
+        (class == right.strip_suffix("]+$")?).then_some(())?;
+        ("strip", class)
+    } else if let Some(rest) = pattern.strip_prefix("^[") {
+        ("lstrip", rest.strip_suffix("]+")?)
+    } else {
+        ("rstrip", pattern.strip_prefix('[')?.strip_suffix("]+$")?)
+    };
+    let mut chars = String::new();
+    let mut it = class.chars();
+    while let Some(c) = it.next() {
+        let ch = match c {
+            '\\' => match it.next()? {
+                't' => '\t',
+                'n' => '\n',
+                'r' => '\r',
+                'f' => '\u{0c}',
+                'v' => '\u{0b}',
+                _ => return None,
+            },
+            ' ' => ' ',
+            c if c.is_ascii_graphic() && !"\\][^-".contains(c) => c,
+            _ => return None,
+        };
+        chars.push(ch);
+    }
+    (!chars.is_empty()).then_some((side, chars))
+}
+
+/// The text between a call's parentheses is one balanced expression (no `), (` splitting it
+/// into two), and not empty.
+fn one_expression(inner: &str) -> bool {
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0 && quote.is_none() && !inner.is_empty()
+}
+
+/// J94-4P: an object literal whose every property is `key: value` (or the shorthand) for an
+/// identifier or string key other than `__proto__`: no spread, method, accessor or computed key,
+/// so it builds a plain object whose prototype is `Object.prototype`, a `dict` in Python.
+fn plain_object(o: &ObjectExpression<'_>) -> bool {
+    o.properties.iter().all(|p| {
+        let ObjectPropertyKind::ObjectProperty(p) = p else {
+            return false;
+        };
+        if p.computed || p.method || p.kind != PropertyKind::Init {
+            return false;
+        }
+        match &p.key {
+            PropertyKey::StaticIdentifier(key) => key.name != "__proto__",
+            PropertyKey::StringLiteral(key) => key.value != "__proto__",
+            _ => false,
+        }
+    })
+}
+
+/// J94-4 (#316 G6): an object literal whose every property is `key: name` (or the shorthand
+/// `name`) for an identifier key other than `__proto__` and an identifier value: each key and the
+/// name it holds. `None` for anything else (a spread, a computed or quoted key, a method, any
+/// other value), so only a plain table of functions is a `fn_objects` entry.
+fn fn_table(o: &ObjectExpression<'_>) -> Option<HashMap<String, String>> {
+    let mut table = HashMap::new();
+    for p in &o.properties {
+        let ObjectPropertyKind::ObjectProperty(p) = p else {
+            return None;
+        };
+        if p.computed || p.method || p.kind != PropertyKind::Init {
+            return None;
+        }
+        let PropertyKey::StaticIdentifier(key) = &p.key else {
+            return None;
+        };
+        if key.name == "__proto__" {
+            return None;
+        }
+        let Expression::Identifier(value) = &p.value else {
+            return None;
+        };
+        table.insert(key.name.to_string(), value.name.to_string());
+    }
+    if table.is_empty() { None } else { Some(table) }
 }
 
 #[cfg(test)]

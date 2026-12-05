@@ -172,10 +172,15 @@ const PHRASE_TEXTS = [
  * reference does not, never the other way round, because 16.0 only ADDED characters. The first
  * is U+1C89 (CYRILLIC CAPITAL LETTER TJE), which is `Cn` — unassigned — in 15.0.0.
  *
- * `_is_letter` is the apostrophe guard, so a letter on one side and not the other flips
- * whether an apostrophe delimits: the REFERENCE finds a phrase here where the port finds
- * none. `_has_content` is the punctuation filter, so it flips the other way: the PORT keeps a
- * phrase the reference drops. Both directions are ruled below, each with a literal companion
+ * The apostrophe guard (`_is_letter` / `isLetter` when this was measured; since #316 G6 the
+ * generated `betweenApostrophes` asks `pysem.ts`'s `pyEndsWithAlpha` / `pyStartsWithAlpha`,
+ * whose adapter rows answer `str.isalpha()` in Python and `\p{L}` on Node) decides whether an
+ * apostrophe delimits, so a letter on one side and not the other flips it: the REFERENCE finds
+ * a phrase here where the port finds none. `_has_content` / `hasContent` (since G6
+ * `pyHasAlnum`) is the punctuation filter, so it flips the other way: the PORT keeps a
+ * phrase the reference drops. Recounted by J94-D on Node v26.13.0 (Unicode 17.0) and CPython
+ * 3.12.13 (15.0.0): 9,568 code points more are letters on Node and 9,661 more alphanumeric,
+ * U+1C89 still among them. Both directions are ruled below, each with a literal companion
  * saying which side answers what. See docs/porting.md, "`str.isalpha()` against `\p{L}`".
  */
 const UNICODE_VERSION_TEXTS = [
@@ -223,7 +228,7 @@ const UNICODE_VERSION_RULING =
   '25.2.1 carries Unicode 16.0 (ICU 77.1), 4,924 code points disagree for alpha and 5,004 for ' +
   'alnum, and every disagreement is one-directional — the port says letter where the reference ' +
   'does not, never the reverse, because 16.0 only added characters. U+1C89 is the first of ' +
-  'them: a letter in 16.0 and unassigned (Cn) in 15.0.0. It reaches two sites. In `_is_letter` ' +
+  'them: a letter in 16.0 and unassigned (Cn) in 15.0.0. It reaches two sites. In `_is_letter` (since G6 `pyEndsWithAlpha` / `pyStartsWithAlpha`) ' +
   'it is the apostrophe guard, so the REFERENCE emits a `shared-trigger-phrase` the port does ' +
   'not; in `_has_content` it is the punctuation filter, so the PORT keeps a phrase the ' +
   'reference drops. Not lifted, because the fix is one of two things this program will not ' +
@@ -718,10 +723,18 @@ export async function run(ctx) {
       `${UNICODE_VERSION_TEXTS.length} RULED (the Unicode version under \`isalpha\`/\`\\p{L}\`) ` +
       `with ${UNICODE_VERSION_TEXTS.length} literal companions and ${UNICODE_VERSION_TWINS.length} ` +
       `NON-ruled ascii twins, each with its own both-sides literal`,
-    'ruled: CPython 3.12.13 unidata 15.0.0 against Node 25.2.1 Unicode 16.0 (ICU 77.1) — ' +
-      '4,924 of 1,112,064 code points disagree for alpha and 5,004 for alnum, all one-directional ' +
-      '(the port says letter where the reference does not). U+1C89 is the first. See ' +
-      'docs/porting.md, "`str.isalpha()` against `\\p{L}`"',
+    // J94-RF: this run's Node and Unicode are read, not written down; the counts are the
+    // measurement's, and say which runtimes they were measured on.
+    `ruled: the reference's unicodedata against Node ${process.version} Unicode ${process.versions.unicode} ` +
+      `(ICU ${process.versions.icu}) in this run. Measured on CPython 3.12.13 unidata 15.0.0 against ` +
+      'Node 25.2.1 Unicode 16.0: 4,924 of 1,112,064 code points disagreed for alpha and 5,004 for ' +
+      'alnum, all one-directional (the port says letter where the reference does not), U+1C89 the ' +
+      'first; the gap moves with either Unicode. See docs/porting.md, "`str.isalpha()` against `\\p{L}`"',
   );
+  // J94-1 (#316 G6 prep): the user paths no case above reaches, and the inputs the runtimes
+  // disagreed on, pinned per side; the owner ruled them 2026-11-29 (J94-2, lib/skill_j94.mjs).
+  const j94 = await (await import('../lib/skill_j94.mjs')).j94Suite(ctx, 'skillaudit');
+  cases.push(...j94.cases);
+  notes.push(j94.note);
   return { cases, notes };
 }

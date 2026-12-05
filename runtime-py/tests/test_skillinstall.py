@@ -422,10 +422,11 @@ def test_triggers_step_skips_no_record_and_an_empty_list(tmp_path):
     assert (target(tmp_path, "fixing-a") / "SKILL.md").read_bytes() == before
 
 
-@pytest.mark.parametrize("bad", ["\n    - c-fixing-a", "\n    k: c-fixing-a", " 7"])
+@pytest.mark.parametrize("bad", [" 7", " true", " [c-fixing-a]"])
 def test_triggers_step_skips_a_non_string_cluster_id_only(tmp_path, bad):
-    # f1 (#301): a list, mapping or number `bantamkit-cluster` is no id; that skill alone is
-    # skipped, as the Node step skips it (a list or mapping raised TypeError here).
+    # f1 (#301): a number, bool or list `bantamkit-cluster` is no id; that skill alone is
+    # skipped, as the Node step skips it. (A block list or mapping under the key was a case here
+    # while PyYAML read the frontmatter; since #316 G6, J94-4, parse refuses it, as Node does.)
     for name in ("fixing-a", "fixing-b"):
         si.install(record(name), draft(name), None, tmp_path, NOW, auto=False)
     skill = target(tmp_path, "fixing-a") / "SKILL.md"
@@ -457,3 +458,95 @@ def test_a_backfill_on_probation_day_30_is_still_removed_as_unused(tmp_path):
         "added triggers to skill fixing-a"
     ]
     assert si.probation_step(state, {}, tmp_path, stamp_at(30)) == ["removed unused skill fixing-a"]
+
+
+def test_j94_8p_respellings_answer_as_before_on_their_edges() -> None:
+    # J94-8P: `appendToSection` (one pass), `evidenceMarkdown` (each field read once), `clean`
+    # (factfile's `wellFormed` for a string) and `cut` (`pyCut`) answer as before on the edges their
+    # new forms could get wrong (Node's answers at e3e5c2aa); mirrored in skillinstall.test.mjs.
+    B = "# T\n\n## Steps\n\n1. a\n\n## Pitfalls\n\n- p\n"
+    cases = [
+        [B, "## Steps", ["2. b"]],
+        [B, "## Pitfalls", ["- q"]],
+        [B, "## When to use", ["x"]],
+        ["## Steps\n## Pitfalls\n- p", "## Steps", ["1. a"]],
+        ["## Steps \t\n\n  None.  \n\n## Pitfalls\n", "## Steps", ["1. a", "2. b"]],
+        ["## Steps\n\nNone.\nx\n", "## Steps", ["1. a"]],
+        ["## Steps\n#x\n### deep\n#\t\n1. a\n", "## Steps", ["2. b"]],
+        ["## Steps\n1. a\n#", "## Steps", ["2. b"]],
+        ["x\n## Steps\n1. a\n   \n\t\n## Next\n", "## Steps", ["2. b"]],
+        ["", "## Steps", ["1. a"]],
+        ["## Steps\n\n1. a\n## Steps\n\n1. z\n", "## Steps", ["2. b"]],
+    ]
+    assert [si.append_to_section(b, h, ls) for b, h, ls in cases] == [
+        "# T\n\n## Steps\n\n1. a\n2. b\n\n## Pitfalls\n\n- p\n",
+        "# T\n\n## Steps\n\n1. a\n\n## Pitfalls\n\n- p\n- q\n",
+        "# T\n\n## Steps\n\n1. a\n\n## Pitfalls\n\n- p\n\n## When to use\n\nx",
+        "## Steps\n\n1. a\n\n## Pitfalls\n- p",
+        "## Steps \t\n\n1. a\n2. b\n\n## Pitfalls\n",
+        "## Steps\n\nNone.\nx\n1. a\n",
+        "## Steps\n#x\n### deep\n2. b\n\n#\t\n1. a\n",
+        "## Steps\n1. a\n2. b\n\n#",
+        "x\n## Steps\n1. a\n2. b\n   \n\t\n## Next\n",
+        "## Steps\n\n1. a",
+        "## Steps\n\n1. a\n2. b\n\n## Steps\n\n1. z\n",
+    ]
+    evidence = [
+        {
+            "id": "e1", "ok": True, "ts": "t", "signals": {"b": True, "a": True, "c": False},
+            "tools": ["T"], "paths": ["p"], "commits": ["c1"],
+            "failure": "corrected in the next turn: no\ud800", "prompt": "x" * 10,
+        },
+        {"id": "", "ok": False},
+        {"id": 5},
+        "junk",
+        {"id": "e2", "ok": None, "failure": "", "prompt": ""},
+        {"id": "e3", "failure": 3, "prompt": 7, "ts": 9, "signals": []},
+    ]  # fmt: skip
+    cl = {"id": "c\ud800", "source": "s", "successes": 2, "members": 3, "evidence": evidence}
+    assert si.evidence_markdown(cl, "n\udc00", "user").split("\n") == [
+        "# Evidence: n\ufffd",
+        "",
+        "Cluster `c\ufffd` (s): 2 successful of 3 pieces of work, user level.",
+        "Every step in SKILL.md cites one of the ids below. Prompts are cut to 500 characters.",
+        "",
+        "## e1",
+        "",
+        "- Result: success",
+        "- Time: t",
+        "- Signals: a, b",
+        "- Tools: T",
+        "- Paths: `p`",
+        "- Commits:",
+        "  - c1",
+        "- Failure: corrected in the next turn: no\ufffd",
+        "- Prompt:",
+        "",
+        "  > xxxxxxxxxx",
+        "",
+        "## e2",
+        "",
+        "- Result: not known",
+        "- Time: not known",
+        "- Signals: none",
+        "- Tools: none",
+        "- Paths: none",
+        "",
+        "## e3",
+        "",
+        "- Result: not known",
+        "- Time: not known",
+        "- Signals: none",
+        "- Tools: none",
+        "- Paths: none",
+        "",
+    ]
+    assert si.evidence_markdown({"evidence": "x"}, "n", "project").split("\n") == [
+        "# Evidence: n",
+        "",
+        "Cluster `` (): 0 successful of 0 pieces of work, project level.",
+        "Every step in SKILL.md cites one of the ids below. Prompts are cut to 80 characters.",
+        "",
+    ]
+    want = "- [e\ufffd] a"
+    assert si.pitfall_line("e\ud800", "corrected in the next turn:  a\nb") == want

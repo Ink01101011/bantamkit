@@ -444,3 +444,29 @@ test('a layer skill is never called never-invoked', () => {
   assert.ok(!never.some((s) => s[0] === 'gen-a'));
   assert.ok(never.some((s) => s[0] === 'alpha:a1'));
 });
+
+test('the J94-9P respellings answer as before on their edges', () => {
+  // Edge records and what Node answered for them before the respelling (6a773656): mixed and
+  // non-string skills, generated and layer of every shape, a lone surrogate, missing fields.
+  const fixture = path.join(import.meta.dirname, '..', '..', 'tools', 'conformance', 'fixtures', 'skillreport-edges.json');
+  const d = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  assert.deepEqual(d.records.map((r) => R.renderReport(r)), d.answers.render);
+  assert.deepEqual(d.surfaceable.map((r) => R.surfaceable(r)), d.answers.surfaceable);
+  assert.deepEqual(d.keys.map((f) => R.surfaceKey(f)), d.answers.keys);
+  const home = path.join(tmp(), 'home');
+  fs.mkdirSync(path.join(home, '.bantamkit'), { recursive: true });
+  const states = [];
+  const status = [];
+  for (const s of d.states) {
+    fs.writeFileSync(path.join(home, '.bantamkit', 'skill-audit.json'), JSON.stringify(s) + '\n');
+    states.push(R.readState(home) !== null);
+    // Without the prefix `off; ` (whether the audit is on is this host's setting, not the record's).
+    status.push(R.statusLine(home).replace('skill audit: off; ', 'skill audit: '));
+  }
+  assert.deepEqual([states, status], [d.answers.states, d.answers.status]);
+  // The TypeErrors keep V8's sentences, which spell the throwing expression.
+  for (const [fn, rec, message] of d.throws) {
+    const call = fn === 'render' ? () => R.renderReport(rec) : () => R.surfaceable(rec);
+    assert.throws(call, (e) => `${e.constructor.name}: ${e.message}` === message, message);
+  }
+});

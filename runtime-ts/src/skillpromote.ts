@@ -10,13 +10,14 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { isOsError } from './oserror.js';
 import { assignOwn } from './pyjson.js';
 import { cmpCodepoint, pyRepr } from './pysem.js';
 import { auditRoots } from './skillaudit.js';
 import { readState, rewriteDirAtomic, SKILL_FILE, SkillFileError, updateState, writeDirAtomic } from './skillfile.js';
 import type { SkillsState } from './skillfile.js';
 import { Gathered, HOST_CLAUDE_CODE, selectAdapter } from './skillhost.js';
-import { autoEnabled, InstallError, iso } from './skillinstall.js';
+import { autoEnabled, InstallError, iso } from './skillinstallcore.js';
 import { parseNow } from './storage/retention.js';
 
 export const PROMOTE_USES = 3;
@@ -37,10 +38,7 @@ type Rec = Record<string, unknown>;
 export type Symlink = (target: string, link: string) => void;
 
 export class PromoteError extends SkillFileError {
-  constructor(message: string) {
-    super(message);
-    this.name = 'PromoteError';
-  }
+  override name = 'PromoteError';
 }
 
 export interface PromoteResult {
@@ -56,6 +54,10 @@ export interface PromoteOptions {
 
 const isObj = (v: unknown): v is Rec => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o: Rec, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
+/** J94-8: the record keys `link` and `at` read through a binding: ts2py takes `r.link` / `r['at']`
+ * for the JS method of that name (J86-R, J94-5's `labelOf`); the same own-property read. */
+const LINK = 'link';
+const AT = 'at';
 
 function int(v: unknown): number | null {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER ? v : null;
@@ -92,7 +94,10 @@ const lstat = (p: string): fs.Stats | null => {
     return null;
   }
 };
-const isLink = (p: string): boolean => lstat(p)?.isSymbolicLink() ?? false;
+const isLink = (p: string): boolean => {
+  const st = lstat(p);
+  return st !== null && st.isSymbolicLink();
+};
 const isDir = (p: string): boolean => {
   try {
     return fs.statSync(p).isDirectory();
@@ -170,7 +175,7 @@ const isPromoted = (entry: Rec): boolean => {
 function ours(link: string, source: string, entry: Rec): boolean {
   if (isLink(link)) return real(link) === real(source);
   const rec = record(entry);
-  return isDir(link) && rec !== null && rec['mode'] === MODE_COPY && rec['link'] === link;
+  return isDir(link) && rec !== null && rec['mode'] === MODE_COPY && rec[LINK] === link;
 }
 
 /** The errno name of an OS error (`EEXIST`), `EUNKNOWN` without one: Python's `_code`. */
@@ -179,7 +184,7 @@ export const codeOf = (e: unknown): string => {
   return typeof c === 'string' && c !== '' ? c : 'EUNKNOWN';
 };
 
-export const isOsError = (e: unknown): boolean => e instanceof Error && typeof (e as { code?: unknown }).code === 'string';
+export { isOsError };
 
 function rootsOf(gathered: Gathered, home: string, cwd: string | null): [string, string][] {
   const roots: [string, string][] = gathered.roots.filter(([label]) => label === 'plugins').map(([l, p]) => [l, p]);
@@ -258,7 +263,8 @@ export function promote(
   fs.mkdirSync(path.dirname(link), { recursive: true });
   const rec: Rec = { at: now, link };
   try {
-    (opts.symlink ?? defaultSymlink)(path.relative(path.dirname(link), source), link);
+    const symlink = opts.symlink ?? defaultSymlink;
+    symlink(path.relative(path.dirname(link), source), link);
     rec['mode'] = MODE_SYMLINK;
   } catch (e) {
     if (!isOsError(e)) throw e;
@@ -307,10 +313,10 @@ export function refreshCopy(name: string, home: string): string | null {
   const entry = entryOf(home, name);
   if (entry === null) return null;
   const rec = record(entry);
-  if (rec === null || rec['mode'] !== MODE_COPY || typeof rec['link'] !== 'string') return null;
+  if (rec === null || rec['mode'] !== MODE_COPY || typeof rec[LINK] !== 'string') return null;
   const source = entry['path'] as string;
   if (!isFile(path.join(source, SKILL_FILE))) return null;
-  const link = rec['link'];
+  const link = rec[LINK];
   const got = files(source);
   const want = filesHash(got);
   const have = isDir(link) && !isLink(link) ? treeHash(link) : null;
@@ -330,7 +336,7 @@ export function refreshCopy(name: string, home: string): string | null {
   updateState(home, (state: SkillsState) => {
     const live = own(state.skills as Rec, name);
     const r = isObj(live) ? record(live) : null;
-    if (r !== null && r['mode'] === MODE_COPY && r['link'] === link) r['tree_sha256'] = want;
+    if (r !== null && r['mode'] === MODE_COPY && r[LINK] === link) r['tree_sha256'] = want;
   });
   return null;
 }
@@ -342,7 +348,7 @@ export function demote(name: string, home: string): string {
   if (!isPromoted(entry)) throw new PromoteError(`skill ${name} is not promoted`);
   const source = entry['path'] as string;
   const rec = record(entry) ?? {};
-  const link = typeof rec['link'] === 'string' ? rec['link'] : linkPath(source);
+  const link = typeof rec[LINK] === 'string' ? rec[LINK] : linkPath(source);
   const changed = `${link} was changed after promotion; remove it yourself or keep it`;
   if (isLink(link)) {
     if (real(link) !== real(source)) throw new PromoteError(changed);
@@ -363,9 +369,9 @@ export function demote(name: string, home: string): string {
 
 function refusedToday(entry: Rec, today: string): boolean {
   const r = own(entry, 'promote_refused');
-  if (!isObj(r) || typeof r['at'] !== 'string') return false;
+  if (!isObj(r) || typeof r[AT] !== 'string') return false;
   try {
-    return iso(msOf(r['at'])).slice(0, 10) === today;
+    return iso(msOf(r[AT])).slice(0, 10) === today;
   } catch (e) {
     if (e instanceof SkillFileError) return false;
     throw e;

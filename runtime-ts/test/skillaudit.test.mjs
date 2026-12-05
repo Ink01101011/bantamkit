@@ -1444,3 +1444,44 @@ test('a promotion link is still counted once, at its source (#245)', { skip: pro
   const found = skillaudit.scanRoots([{ label: 'bantamkit-user', path: own }, { label: 'user', path: user }]);
   assert.deepEqual(found.map((s) => [s.relpath, s.omitted]), [['bantamkit-user/p/SKILL.md', null]]);
 });
+
+/**
+ * J94-5P (#316 G6): `unwrapScalar` takes the scan's answer from two patterns and a split, and
+ * `phrases` cuts at every quote and puts a flanked apostrophe back; each row here is what the
+ * per-unit scans these replaced answered on Node (escape runs, a doubled `''` run, a line
+ * terminator inside and after the scalar, lone and astral units after a backslash, apostrophes
+ * flanked by astral letters and by lone surrogates). Mirrored in runtime-py/tests/test_skillaudit.py.
+ */
+const SCAN_TABLE = [
+  ['"\\\\\\""', '\\"'],
+  ['"x\\y"', 'x\\y'],
+  ['"\\\\\\\\"', '\\\\'],
+  ['"a\\"b"', 'a"b'],
+  ["'''", "'''"],
+  ["''''", "'"],
+  ['"a\nb"', 'a\nb'],
+  ['"a"\n', '"a"\n'],
+  ['"\uD800"', '\uD800'],
+  ['"\u{20000}"', '\u{20000}'],
+  ['"\\\u{20000}"', '\\\u{20000}'],
+  ["'a''b''c'", "a'b'c"],
+  ['"\\\\"\\""', '"\\\\"\\""'],
+];
+const PHRASE_TABLE = [
+  ['"a" \'b\' "a"', ['a', 'b']],
+  ["don't 'x' won't", ['x']],
+  ["\u{20000}'s 'y'", ['y']],
+  ["a'\uD800'b'", []],
+  ["''", []],
+  ['"a"b"c"', ['a', 'c']],
+  ["x 'α' y", ['α']],
+  ["it's 'ok'", ['ok']],
+  ['"a" "b', ['a']],
+  ["'a'b'c'", ["a'b'c"]],
+  ["'\u{20000}'\u{20000}'", ["\u{20000}'\u{20000}"]],
+];
+
+test('unwrapScalar and phrases answer as the per-unit scans they replaced', () => {
+  for (const [value, unwrapped] of SCAN_TABLE) assert.equal(skillaudit.unwrapScalar(value), unwrapped, JSON.stringify(value));
+  for (const [text, found] of PHRASE_TABLE) assert.deepEqual(skillaudit.phrases(text), found, JSON.stringify(text));
+});

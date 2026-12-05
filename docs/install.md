@@ -61,8 +61,15 @@ Part of the Python package is compiled from the TypeScript in `runtime-ts/src` b
 a Rust compiler: everything in `runtime-py/src/bantamkit/_generated/` (the memory store, recall,
 layers, dream and component, the fact-file codec, the event log, the token ledger, pricing, the
 job budget, the log segment, the storage lock, the hot and cold indexes, retention, the capability
-tiers, the work planner and shift work: the checkpoint reader, the ledger, `clock_in`,
-`clock_out`, `status`, `plan_batches` and `draft`). The generated files are committed, so
+tiers, the work planner, shift work: the checkpoint reader, the ledger, `clock_in`,
+`clock_out`, `status`, `plan_batches` and `draft`, and, since #316 G6, the skill catalogue: the
+`SKILL.md` file, the `[skill]` recall layer, the catalogue audit and its host facts, the audit
+report, the miner's label tokenizer, and the synchronous halves of the drafter, the installer, the
+miner, promotion and `skill_propose`). The halves that await a drafter (`skilldraft`'s drafters,
+`draft` and `improve`, `skillinstall.improve_step`, `skillmine.daily` and `error_name`, and
+`skillpropose.render` with its three approvals) stay hand-written in both
+runtimes for 1.0.0, because ts2py does not lower `async`/`await` (`docs/porting.md`, *G6 as it
+stands*). The generated files are committed, so
 installing, testing and building the wheel need no Rust. You need `cargo` only to regenerate.
 
 To change one of these modules, edit the TypeScript, never `_generated/`, and regenerate from the
@@ -82,7 +89,11 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/memory/component.ts runtime-ts/src/storage/lock.ts runtime-ts/src/storage/hotindex.ts \
   runtime-ts/src/storage/coldindex.ts runtime-ts/src/storage/retention.ts \
   runtime-ts/src/storage/tiers.ts runtime-ts/src/storage/index.ts \
-  runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts \
+  runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts runtime-ts/src/skilllabel.ts \
+  runtime-ts/src/skillfile.ts runtime-ts/src/skillhost.ts runtime-ts/src/skillaudit.ts \
+  runtime-ts/src/memory/skills.ts runtime-ts/src/skilldraftcore.ts \
+  runtime-ts/src/skillinstallcore.ts runtime-ts/src/skillminecore.ts runtime-ts/src/skillpromote.ts \
+  runtime-ts/src/skillreport.ts runtime-ts/src/skillproposecore.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -126,10 +137,11 @@ extensions built.
 | Linux, glibc 2.17+, x86_64 and aarch64 | 3.11, 3.12, 3.13, 3.14 | `cp3XX-cp3XX-manylinux2014_<arch>.manylinux_2_17_<arch>.manylinux_2_28_<arch>`, mypyc-compiled (built in the `manylinux_2_28` image; auditwheel measured it needs nothing past glibc 2.17) |
 | everything else: **Windows** (#336), musl Linux, macOS on Intel, any other interpreter | any >= 3.11 | `py3-none-any`, pure Python |
 
-The compiled wheel carries the same `.py` files as the pure one and, beside 25 of them
-(`bantamkit/_generated/_ts2py_runtime` and the 24 modules compiled from the TypeScript; #316 G5
-added `shiftworkcore` and `shiftwork`), an extension module built by mypyc 2.4.1 (`-O3`, debug
-level 0, `strip -x`); with the group library below that is 26 extension files. `_ts2py_adapters` stays
+The compiled wheel carries the same `.py` files as the pure one and, beside 36 of them
+(`bantamkit/_generated/_ts2py_runtime` and the 35 modules compiled from the TypeScript; #316 G5
+added `shiftworkcore` and `shiftwork`, #316 G6 the eleven skill modules), an extension module
+built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`); with the group library below that is 37
+extension files (26 at G5). `_ts2py_adapters` stays
 interpreted. Python imports the extension when one matches the interpreter and the `.py` file
 otherwise, so there is no switch to set. Both builds answer every call identically — that is
 gated by the conformance suites run against each — and only speed differs: measured on macOS
@@ -141,7 +153,7 @@ at the top of site-packages: mypyc's shared library for the whole group,
 `<hash>__mypyc.cpython-3XX-<platform>.so`, which every compiled module imports by that top-level
 name. It is in the wheel's `RECORD`, so pip installs, upgrades and removes it with the package.
 Measured (J90-RF2, a cp312 wheel built from this tree into a fresh venv): the package imports and
-serves from an empty directory with all 23 modules then in the compile set compiled (25 since G5); `pip install --upgrade` to a build
+serves from an empty directory with all 23 modules then in the compile set compiled (25 since G5, 36 since G6); `pip install --upgrade` to a build
 whose module set differs (so its library has another hash) removed the old library and installed
 the new one; a downgrade swapped them back; `pip uninstall` removed it. A copy of the
 `bantamkit/` directory alone, without that library, cannot import its compiled modules: nothing
@@ -150,8 +162,8 @@ the kept install under `~/.bantamkit/mcp` is the npm package), but a hand-made c
 library too.
 
 **Which one am I running?** `build_identity` (an MCP tool) answers `compiled`:
-`mypyc (25 compiled, 1 interpreted)` for a platform wheel, `none (0 compiled, 26 interpreted)`
-for the pure wheel or a checkout. The Node server answers the same field
+`mypyc (36 compiled, 1 interpreted)` for a platform wheel, `none (0 compiled, 37 interpreted)`
+for the pure wheel or a checkout (25 and 26 at #316 G5, 23 and 24 at G4). The Node server answers the same field
 `not applicable (the Node runtime runs JavaScript; it has no compiled build)`. `build_id` is the
 same for both Python builds of one release, because they are the same source; this field is
 what tells them apart. From a shell:

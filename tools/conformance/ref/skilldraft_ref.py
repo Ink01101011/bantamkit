@@ -27,6 +27,7 @@ Protocol: one JSON request on stdin, one JSON response on stdout.
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -122,6 +123,54 @@ def run_draft(case: dict) -> dict:
     }
 
 
+def run_edge(case: dict) -> dict:
+    """J94-7 (#316 G6): the edges generating `skilldraftcore` moved toward Node (the suite says
+    which), each answered here as the suite's Node half answers it."""
+    op = case["op"]
+    if op == "tmpgate":
+        saved = {k: os.environ.get(k) for k in ("TMPDIR", "TMP", "TEMP")}
+        try:
+            for key in ("TMP", "TEMP"):
+                os.environ.pop(key, None)
+            os.environ["TMPDIR"] = case["tmpdir"]
+            try:
+                g = sd.gate(case["text"], sd.bundle(case["record"]), case["home"], case["cwd"])
+            except OSError as e:
+                return {"raised": errno.errorcode.get(e.errno, str(e.errno))}
+            return {"ok": g.ok, "reasons": g.reasons}
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+    if op == "paths":
+        return {
+            "log": str(sd.drafts_log(case["home"])),
+            "target": sd.target_root({"level": "project", "top": case["home"]}, case["home"]),
+        }
+    if op == "logwalk":
+        sd.draft({"id": "c"}, [], case["home"], None, case["now"])
+        return {k: os.path.exists(p) for k, p in case["probe"].items()}
+    if op == "bundle":
+        return {"json": sd.bundle_json(sd.bundle(case["record"]))}
+    if op == "counts":
+        counts = case["counts"]
+        if case.get("floats"):  # J94-RF: text lifted to float, as the suite lifts it with Number
+            counts = {k: float(v) for k, v in counts.items()}
+        user = sd.improve_prompt(["narrow"], "x", sd.bundle({}), counts)[1]
+        return {"line": next(x for x in user.split("\n") if x.startswith("The counts:"))}
+    raise ValueError(op)
+
+
+def edge(case: dict) -> dict:
+    """`run_edge`, a raise answered as its class (so a moved edge fails its case, not the run)."""
+    try:
+        return run_edge(case)
+    except Exception as e:  # noqa: BLE001 - the answer is the raise
+        return {"raisedPython": type(e).__name__}
+
+
 def main() -> None:
     request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     json.dump(
@@ -131,6 +180,7 @@ def main() -> None:
             "gates": [run_gate(c) for c in request.get("gates", [])],
             "env": [run_env(c) for c in request.get("env", [])],
             "drafts": [run_draft(c) for c in request.get("drafts", [])],
+            "edges": [edge(c) for c in request.get("edges", [])],
         },
         sys.stdout,
     )

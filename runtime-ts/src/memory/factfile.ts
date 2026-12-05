@@ -415,6 +415,17 @@ export function parseFrontmatter(front: string): FactMeta {
 }
 
 /**
+ * `parseFrontmatter` itself, under a name of its own (#316 G6, J94-4). On Node the two are one
+ * function. The name is for the Python side: ts2py's `parseFrontmatter` row is the memory
+ * store's, which falls back to PyYAML where this codec refuses (#315's owner ruling). The skill
+ * file reads a frontmatter with this codec alone and no fallback (owner ruling 2026-11-30 on
+ * J94-2's frontmatter divergences: Python as Node), and this name's row is that codec.
+ */
+export function parseFrontmatterCodec(front: string): FactMeta {
+  return parseFrontmatter(front);
+}
+
+/**
  * Each lone surrogate a lone U+FFFD (#212) — the rule a UTF-8 encode already applies here,
  * which is how this port wrote U+FFFD to disk while the reference raised. Named once so the
  * read applies it on purpose rather than leaving it to whichever writer runs first.

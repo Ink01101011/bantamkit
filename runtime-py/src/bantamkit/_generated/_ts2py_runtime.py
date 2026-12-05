@@ -477,6 +477,15 @@ def _js_put(obj, key, value):
     obj[key] = value
 
 
+def _js_delete(obj, key):
+    if isinstance(obj, dict):
+        obj.pop(key if isinstance(key, str) else _js_str(key), None)
+        return True
+    if obj is None or obj is _JS_UNDEFINED:
+        raise _JsTypeError("Cannot convert undefined or null to object")
+    raise TypeError("ts2py: delete on anything but a plain object is outside the subset")
+
+
 def _js_len(value):
     if type(value) is list:
         return len(value)
@@ -802,6 +811,8 @@ def _js_same_value_zero(left, right):
 
 
 def _js_m_includes(receiver, item):
+    if isinstance(receiver, _JS_BYTES):
+        return _js_buffer_index_of(receiver, item, _JS_UNDEFINED) != -1
     if isinstance(receiver, str):
         needle = _js_str(item)
         if receiver.isascii() and needle.isascii():
@@ -826,17 +837,36 @@ def _js_m_startsWith(receiver, prefix):
     raise _js_outside("startsWith", receiver)
 
 
+def _js_split_len(receiver, separator):
+    if type(receiver) is str and type(separator) is str and separator:
+        if separator.isascii():
+            return receiver.count(separator) + 1
+        return _js_code_units(receiver).count(_js_code_units(separator)) + 1
+    return len(_js_m_split(receiver, separator))
+
+
 def _js_m_split(receiver, separator):
+    if type(receiver) is str and type(separator) is str and separator and separator.isascii():
+        if receiver.isascii():
+            return receiver.split(separator)
+        try:
+            receiver.encode("utf-8")
+        except UnicodeEncodeError:
+            pass
+        else:
+            return receiver.split(separator)
     if isinstance(receiver, str) and isinstance(separator, (_js_re.Pattern, _JsGlobalRegExp)):
         return _js_split_regex(receiver, separator)
     if isinstance(receiver, str) and isinstance(separator, str):
         if receiver.isascii() and separator.isascii():
             return list(receiver) if separator == "" else receiver.split(separator)
+        if separator and separator.isascii() and _js_lacks_surrogate(receiver):
+            return receiver.split(separator)
         units = _js_code_units(receiver)
         if separator == "":
             return list(units)
         parts = units.split(_js_code_units(separator))
-        if _JS_SURROGATE.search(units) is None:
+        if _js_lacks_surrogate(units):
             return parts
         return [_js_from_units(part) for part in parts]
     raise _js_outside("split", receiver)
@@ -957,6 +987,12 @@ def _js_every_integer(receiver):
 
 def _js_every_string(receiver):
     items = _js_array("every", receiver)
+    if len(items) < 8:
+        for item in items:
+            if type(item) is not str:
+                break
+        else:
+            return True
     if set(map(type, items)) <= _JS_STR_ONLY:
         return True
     return all(_js_typeof(item) == "string" for item in items)
@@ -1035,6 +1071,8 @@ def _js_m_slice(receiver, start=_JS_UNDEFINED, end=_JS_UNDEFINED):
         else:
             hi = max(length + end, 0) if end < 0 else min(end, length)
         return units[lo:hi] if ascii_ else _js_from_units(units[lo:hi])
+    if type(receiver) is list and type(start) is int and (end is _JS_UNDEFINED or type(end) is int):
+        return receiver[start:] if end is _JS_UNDEFINED else receiver[start:end]
     if isinstance(receiver, str):
         units = _js_code_units(receiver)
         length = len(units)
@@ -1064,6 +1102,12 @@ def _js_m_entries(receiver):
 
 def _js_utf16(text):
     return text.encode("utf-16-be", "surrogatepass")
+
+
+def _js_sorted_keys(value, compare):
+    if type(value) is dict and set(map(type, value)) <= _JS_STR_ONLY:
+        return sorted(value)
+    return _js_m_sort(_js_object_keys(value), compare)
 
 
 def _js_m_sort(receiver, compare=_JS_UNDEFINED):
@@ -1204,8 +1248,16 @@ _JS_TRAIL_MIN: _Final = chr(0xDC00)
 _JS_TRAIL_MAX: _Final = chr(0xDFFF)
 
 
+def _js_lacks_surrogate(text):
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _js_from_units(text):
-    if text.isascii() or _JS_SURROGATE.search(text) is None:
+    if text.isascii() or _js_lacks_surrogate(text):
         return text
     return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
 
@@ -1294,6 +1346,8 @@ def _js_m_indexOf(receiver, search, position=_JS_UNDEFINED):
 
 
 def _js_m_lastIndexOf(receiver, search, position=_JS_UNDEFINED):
+    if isinstance(receiver, _JS_BYTES):
+        return _js_buffer_last_index_of(receiver, search, position)
     units = _js_code_units(_js_string_receiver("lastIndexOf", receiver))
     needle = _js_code_units(_js_str(search))
     number = _js_to_number(_js_to_primitive(position))
@@ -1571,12 +1625,12 @@ def _js_mul(left, right):
     if (
         kind is int
         and type(right) is int
-        and left
-        and right
         and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
         and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
     ):
-        return _js_num(left * right)
+        if left and right:
+            return _js_num(left * right)
+        return -0.0 if left < 0 or right < 0 else 0
     left, right = _js_to_numeric(left), _js_to_numeric(right)
     if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
         a, b = _js_bigint_operands(left, right)
@@ -1590,6 +1644,14 @@ def _js_mul(left, right):
 
 def _js_div(left, right):
     kind, other = type(left), type(right)
+    if (
+        kind is int
+        and other is int
+        and 0 < right <= _JS_SAFE_MAX
+        and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
+        and left % right == 0
+    ):
+        return left // right
     if (
         (kind is float or (kind is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX))
         and (other is float or (other is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX))
@@ -1636,6 +1698,8 @@ def _js_mod(left, right):
 
 
 def _js_neg(value):
+    if type(value) is int and value and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        return -value
     value = _js_to_numeric(value)
     if isinstance(value, _JsBigInt):
         return _JsBigInt(-value.value)
@@ -1664,6 +1728,9 @@ def _js_floor(value):
 
 
 def _js_abs(value):
+    kind = type(value)
+    if kind is float or (kind is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX):
+        return abs(value)
     return abs(_js_math_arg(value))
 
 
@@ -2221,6 +2288,12 @@ def _js_object_has_own(obj, key):
     raise TypeError(f"ts2py: Object.hasOwn on {type(obj).__name__} is outside the subset")
 
 
+def _js_own_get(obj, key):
+    if type(obj) is dict and type(key) is str:
+        return obj.get(key, _JS_UNDEFINED)
+    return _js_get(obj, key) if _js_object_has_own(obj, key) else _JS_UNDEFINED
+
+
 def _js_object_from_entries(entries):
     if not isinstance(entries, list):
         raise TypeError("ts2py: Object.fromEntries of anything but an array is outside the subset")
@@ -2681,6 +2754,8 @@ def _js_date_utc(value, part):
         return rest // 60_000 % 60
     if part == "Seconds":
         return rest // 1000 % 60
+    if part == "Milliseconds":
+        return rest % 1000  # J94-4: the millisecond of the second, 0-999 before 1970 too
     raise TypeError("ts2py: Date.prototype.getUTC" + str(part) + " is outside the subset")
 
 
@@ -2993,10 +3068,26 @@ def _js_m_toFixed(receiver, digits=_JS_UNDEFINED):
 
 
 def _js_buffer_index_of(buffer, search, offset):
-    if isinstance(search, bool) or not isinstance(search, (int, float)):
+    kind = type(search)
+    if (kind is bytes and search or kind is int and 0 <= search <= 255) and (
+        offset is _JS_UNDEFINED or type(offset) is int and offset >= 0
+    ):
+        at = 0 if offset is _JS_UNDEFINED else offset
+        if at >= len(buffer):
+            return -1
+        if type(buffer) is bytes or type(buffer) is bytearray:
+            return buffer.find(search, at)
+        return bytes(buffer).find(search, at)
+    if isinstance(search, _JS_BYTES):
+        needle = bytes(search)
+        if not needle:
+            raise TypeError("ts2py: Buffer.indexOf of an empty Buffer is outside the subset")
+    elif isinstance(search, bool) or not isinstance(search, (int, float)):
         raise TypeError("ts2py: Buffer.indexOf of anything but a byte number is outside the subset")
-    number = _js_to_number(_js_to_primitive(search))
-    byte = 0 if number != number or number in (_js_math.inf, -_js_math.inf) else int(number) % 256
+    else:
+        number = _js_to_number(_js_to_primitive(search))
+        infinite = number in (_js_math.inf, -_js_math.inf)
+        needle = 0 if number != number or infinite else int(number) % 256
     length = len(buffer)
     start = _js_to_number(_js_to_primitive(offset)) if offset is not _JS_UNDEFINED else 0
     if start != start:
@@ -3007,8 +3098,45 @@ def _js_buffer_index_of(buffer, search, offset):
     if start >= length:
         return -1
     if isinstance(buffer, (bytes, bytearray)):
-        return buffer.find(byte, int(start))
-    return bytes(buffer).find(byte, int(start))
+        return buffer.find(needle, int(start))
+    return bytes(buffer).find(needle, int(start))
+
+
+def _js_buffer_last_index_of(buffer, search, offset):
+    if (
+        type(search) is int
+        and 0 <= search <= 255
+        and (offset is _JS_UNDEFINED or type(offset) is int and offset >= 0)
+    ):
+        size = len(buffer)
+        if size == 0:
+            return -1
+        end = size if offset is _JS_UNDEFINED or offset >= size else offset + 1
+        if type(buffer) is bytes or type(buffer) is bytearray:
+            return buffer.rfind(search, 0, end)
+        return bytes(buffer).rfind(search, 0, end)
+    if isinstance(search, bool) or not isinstance(search, (int, float)):
+        raise TypeError(
+            "ts2py: Buffer.lastIndexOf of anything but a byte number is outside the subset"
+        )
+    number = _js_to_number(_js_to_primitive(search))
+    byte = 0 if number != number or number in (_js_math.inf, -_js_math.inf) else int(number) % 256
+    length = len(buffer)
+    start = _js_to_number(_js_to_primitive(offset)) if offset is not _JS_UNDEFINED else length
+    if start != start:
+        start = length
+    start = _js_to_integer(start)
+    if start < 0:
+        if start + length < 0:
+            return -1
+        start = length + start
+    elif start + 1 > length:
+        start = length - 1
+    if start < 0 or length == 0:
+        return -1
+    if isinstance(buffer, (bytes, bytearray)):
+        return buffer.rfind(byte, 0, int(start) + 1)
+    return bytes(buffer).rfind(byte, 0, int(start) + 1)
 
 
 
