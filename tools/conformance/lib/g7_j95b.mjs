@@ -236,28 +236,31 @@ const SPECS = {
   'storage-tiers': [
     // J95-6 (#316 G7): the native resolver and `realDir`, split out of the hook dispatcher into
     // `hooknative.ts` and generated. `realDir` answers the on-disk spelling on both (owner ruling
-    // 2026-12-04, Q1, the realDir half: was the spelling given on Python). The sweep's UNRULED
-    // findings (J95-6 S1-S4; the shim keeps the hand-written answer), each beside an agreeing
-    // neighbour. `<HOME>` stands for the scratch directory on both sides.
+    // 2026-12-04, Q1, the realDir half: was the spelling given on Python). The sweep's findings
+    // S1-S5, RULED by the owner 2026-12-05 as Node (landed in J95-F; the hooknative shim held the
+    // hand-written answers until then), each beside an agreeing neighbour: S1 a dangling link
+    // answers the link (was its target, `os.path.realpath`); S2 a path holding a NUL answers the
+    // path (was ValueError); S3 the override is trimmed by JS `trim` (U+FEFF trimmed, U+0085 kept;
+    // was `str.strip`); S4 a settings.json holding `NaN` is no settings answer (null; was the
+    // configured directory, CPython `json`); S5 a lone surrogate in a fact description is escaped
+    // (`\udc80`; was written raw). `<HOME>` stands for the scratch directory on both sides.
+    // Q1 realDir (owner 2026-12-05, accepted as it stands): an absolute directory is NOT
+    // NFC-normalised, on disk or not (J95-F's two NFD cases).
     { name: 'realDir/a directory spelled as the disk spells it (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Dir'], home: (h) => mkdirSync(join(h, 'Dir')) },
     { name: 'realDir/a directory spelled in another case (Q1, J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/dir'], home: (h) => mkdirSync(join(h, 'Dir')) },
     { name: 'realDir/NFC given, NFD on disk (Q1, J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/café'], home: (h) => mkdirSync(join(h, 'café')) },
+    { name: 'realDir/an NFD directory given as NFD stays NFD (Q1, J95-F)', fn: 'hn.realDir', args: ['<HOME>', '/cafe\u0301'], home: (h) => mkdirSync(join(h, 'cafe\u0301')) },
+    { name: 'realDir/a missing NFD directory stays NFD (Q1, J95-F)', fn: 'hn.realDir', args: ['<HOME>', '/nope/cafe\u0301'], home: () => {} },
     { name: 'realDir/a link to a directory (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Link'], home: (h) => { mkdirSync(join(h, 'Dir')); symlinkSync(join(h, 'Dir'), join(h, 'Link')); } },
-    { name: 'realDir/a dangling link (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Dangling'], home: (h) => symlinkSync(join(h, 'nowhere'), join(h, 'Dangling')),
-      why: 'J95-6 sweep S1: a path the native realpath cannot resolve: the hand-written `_real_dir` (kept by the shim) is `os.path.realpath`, which follows the dangling link to `<HOME>/nowhere` (and a missing name below a link to the link\'s target); Node falls back to `path.resolve` and answers `<HOME>/Dangling`.' },
-    { name: 'realDir/a path holding a NUL (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Dir\u0000x'], home: (h) => mkdirSync(join(h, 'Dir')),
-      why: 'J95-6 sweep S2: a path holding a NUL: the hand-written `_real_dir` (kept by the shim) raises ValueError out of `os.path.realpath`; Node\'s native realpath fails and `path.resolve` answers the path as given.' },
+    { name: 'realDir/a dangling link (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Dangling'], home: (h) => symlinkSync(join(h, 'nowhere'), join(h, 'Dangling')) },
+    { name: 'realDir/a path holding a NUL (J95-6)', fn: 'hn.realDir', args: ['<HOME>', '/Dir\u0000x'], home: (h) => mkdirSync(join(h, 'Dir')) },
     { name: 'nativeMemoryDir/a plain override (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', '/x/native'], home: () => {} },
-    { name: 'nativeMemoryDir/an override edged with U+0085 (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', '/x/native\u0085'], home: () => {},
-      why: 'J95-6 sweep S3: the override is trimmed by `str.strip` on Python (kept by the shim), which strips U+0085 (and U+001C-U+001F), and by JS `trim` on Node, which does not: `/x/native` against `/x/native\\u0085`.' },
-    { name: 'nativeMemoryDir/an override edged with U+FEFF (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', '﻿/x/native'], home: () => {},
-      why: 'J95-6 sweep S3: JS `trim` strips U+FEFF and `str.strip` (kept by the shim) does not: Node answers `/x/native`, Python `\\ufeff/x/native`. The same pair of sets trims `autoMemoryDirectory`.' },
+    { name: 'nativeMemoryDir/an override edged with U+0085 (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', '/x/native\u0085'], home: () => {} },
+    { name: 'nativeMemoryDir/an override edged with U+FEFF (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', '﻿/x/native'], home: () => {} },
     { name: 'nativeMemoryDir/settings naming a readable index (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', null], home: (h) => { mkdirSync(join(h, '.claude')); mkdirSync(join(h, 'nat')); writeFileSync(join(h, 'nat', 'MEMORY.md'), '# m\n'); writeFileSync(join(h, '.claude', 'settings.json'), JSON.stringify({ autoMemoryDirectory: join(h, 'nat') })); } },
-    { name: 'nativeMemoryDir/settings holding NaN (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', null], home: (h) => { mkdirSync(join(h, '.claude')); mkdirSync(join(h, 'nat')); writeFileSync(join(h, 'nat', 'MEMORY.md'), '# m\n'); writeFileSync(join(h, '.claude', 'settings.json'), `{"x": NaN, "autoMemoryDirectory": ${JSON.stringify(join(h, 'nat'))}}`); },
-      why: 'J95-6 sweep S4: CPython `json` (kept by the shim) reads `NaN` (and `Infinity`) and the configured directory answers; `JSON.parse` refuses the file, so Node has no settings answer (null). The host-data tier of `bantamkit_status` follows.' },
+    { name: 'nativeMemoryDir/settings holding NaN (J95-6)', fn: 'hn.dirEnv', args: ['<HOME>', null], home: (h) => { mkdirSync(join(h, '.claude')); mkdirSync(join(h, 'nat')); writeFileSync(join(h, 'nat', 'MEMORY.md'), '# m\n'); writeFileSync(join(h, '.claude', 'settings.json'), `{"x": NaN, "autoMemoryDirectory": ${JSON.stringify(join(h, 'nat'))}}`); } },
     { name: 'nativeFactText/a plain description (J95-6)', fn: 'hn.factText', args: ['alpha', 'user', 'say "hi"\tก'] },
-    { name: 'nativeFactText/a description holding a lone surrogate (J95-6)', fn: 'hn.factText', args: ['alpha', 'user', 'a\udc80b'],
-      why: 'J95-6 sweep S5: `json.dumps(ensure_ascii=False)` (kept by the shim) writes the lone surrogate raw; `JSON.stringify` escapes it as `\\\\udc80`. The export never hands one over (the fact codec decodes with replacement): a direct call only.' },
+    { name: 'nativeFactText/a description holding a lone surrogate (J95-6)', fn: 'hn.factText', args: ['alpha', 'user', 'a\udc80b'] },
   ],
   statusline: [
     // The pure pieces, compared before only through the `--statusline` process.

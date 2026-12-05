@@ -101,7 +101,7 @@ from .bashturn import changed, load_turn, save_turn, snapshot
 from .component import Memory
 from .context import TOUCH_WINDOW, context_weights, via_enabled as _js_bound_via_enabled, window
 from .graph import TouchGraph
-from .hooknative import NATIVE_INDEX, collapse_whitespace, export_to_native, native_memory_dir as _js_bound_native_memory_dir, rank_by_session_drop_rule, real_dir as _js_bound_real_dir, resolve_native_memory as _js_bound_resolve_native_memory, tolerant_facts
+from .hooknative import NATIVE_INDEX, collapse_whitespace, export_to_native, native_memory_dir, rank_by_session_drop_rule, real_dir, resolve_native_memory, tolerant_facts
 from .layers import discover_project_store, resolve_project_store
 from .lock import exclusive
 from .log import TOUCH_OPS, agent_of, current_seq, next_seq, TouchLog, use_names
@@ -117,9 +117,6 @@ from .usage import UsageLedger
 parse_frontmatter: _JsAny = _js_bound_parse_frontmatter
 random_bytes: _JsAny = _js_bound_random_bytes
 via_enabled: _JsAny = _js_bound_via_enabled
-native_memory_dir: _JsAny = _js_bound_native_memory_dir
-real_dir: _JsAny = _js_bound_real_dir
-resolve_native_memory: _JsAny = _js_bound_resolve_native_memory
 mode: _JsAny = _js_bound_mode
 session_line: _JsAny = _js_bound_session_line
 

@@ -35,11 +35,10 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsMap,
 )
 from ._ts2py_adapters import has_bantamkit_hooks, parse_json, path_join, process_cwd, read_file_sync, readdir_sync, stat_sync, TextDecoder
-from .hooknative import native_memory_dir as _js_bound_native_memory_dir
+from .hooknative import native_memory_dir
 from .hotindex import FAMILIES, SHARDS
 from .logsegment import LogSegment
 from .retention import enabled, state_path
-native_memory_dir: _JsAny = _js_bound_native_memory_dir
 
 __all__ = ["current_cwd", "hook_tier", "host_data_tier", "index_lines", "log_lines", "retention_line", "settings_paths", "status_lines", "tier_line", "tiers", "touch_line"]
 

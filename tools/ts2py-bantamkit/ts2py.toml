@@ -38,29 +38,9 @@ name = "rewrite_dir_atomic"
 why = "J94-8: bantamkit/skillpromote.py routes the copy refresh's rewrite through its own `rewrite_dir_atomic` (tests/test_skillpromote.py patches it to fail the swap)."
 
 [[rebound]]
-module = "storage/tiers.ts"
-name = "native_memory_dir"
-why = "J95-6: bantamkit/storage/tiers.py points the host-data tier at the hand-written resolver the hooknative shim keeps (`_g.native_memory_dir = hooknative.native_memory_dir`; the generated one moves UNRULED answers, see g7_j95b storage-tiers)."
-
-[[rebound]]
 module = "statusline.ts"
 name = "probe"
 why = "J95-2: tests/test_statusline.py replaces the generated `probe` with one that raises, to show `statusLine`'s outer catch renders the UNKNOWN state."
-
-[[rebound]]
-module = "hookadapter.ts"
-name = "resolve_native_memory"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.resolve_native_memory`: the `hooknative` shim resolver (S1-S4)."
-
-[[rebound]]
-module = "hookadapter.ts"
-name = "real_dir"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.real_dir`: the `hooknative` shim `_real_dir` (S1-S2)."
-
-[[rebound]]
-module = "hookadapter.ts"
-name = "native_memory_dir"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.native_memory_dir`: the `hooknative` shim (S1-S4)."
 
 [[rebound]]
 module = "hookadapter.ts"

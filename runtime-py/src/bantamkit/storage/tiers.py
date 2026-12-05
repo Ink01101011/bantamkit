@@ -25,13 +25,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from bantamkit import hooknative as _hooknative
 from bantamkit._generated import tiers as _g
-
-# J95-6: the host-data tier asks the resolver the hooknative shim keeps hand-written (the
-# generated one answers Node's on UNRULED inputs: g7_j95b, storage-tiers). A `[[rebound]]` row
-# makes the generated module read this name at call time, compiled too.
-_g.native_memory_dir = _hooknative.native_memory_dir
 
 
 def _cwd_text(p: Path | str | None) -> str | None:

@@ -23,9 +23,9 @@ The hook-dispatch holds J95-7B kept (H1-H4: stdlib-json-first parse, the post-di
 `in MIRROR_TOOLS` check, the `mirrorRefusal` adapter row, the `hook_write_stdout` rebind) and the
 touch summary's lone-surrogate wrappers are gone: the owner ruled them "as Node" on 2026-12-05
 (`.shiftwork/briefs-job95/RULINGS.md`) and J95-F deleted them, so the generated dispatch answers.
-The names other generated modules answer and a Python shim holds (`hooknative` S1-S4 and
-`_real_dir`) are rebound on the generated module to those shims' answers,
-so the dispatch reads what the hand-written arms read.
+No name another generated module answers is rebound to a hand-written shim any more: the
+`touch.repo` (F1), `touch.bashturn` (F2-F4) and `hooknative` (S1-S4, `_real_dir`) holds went in
+J95-F, so the dispatch reads the generated modules directly.
 
 `hooks` and `storage-tiers` compare the two runtimes.
 """
@@ -223,17 +223,6 @@ def _js_str(value: Any) -> str:
 # ------------------------------------------------- the generated dispatch reads these answers
 
 
-@dataclass
-class _Home:
-    home: str
-
-
-def _resolve_native(home: Any, transcript_path: Any) -> Any:
-    payload = {} if transcript_path is _JS_UNDEFINED else {"transcript_path": transcript_path}
-    found = _resolve_native_memory(_Home(home), payload)
-    return {"dir": found.dir, "branch": found.branch, "tried": list(found.tried)}
-
-
 def _session_line(home: Any) -> Any:
     # Imported here, not at the top: the other hook events never pay for the audit's modules.
     from . import skillreport
@@ -302,9 +291,6 @@ def _via_enabled() -> bool:
     return bool(globals()["via_enabled"]())
 
 
-_generated.resolve_native_memory = _resolve_native
-_generated.real_dir = _real_dir
-_generated.native_memory_dir = native_memory_dir
 _generated.session_line = _session_line
 _generated.random_bytes = _random_bytes
 _generated.via_enabled = _via_enabled

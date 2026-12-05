@@ -261,8 +261,9 @@ export function collapseWhitespace(text: string): string {
  * The description is a JSON string, which is a valid YAML 1.2 double-quoted scalar, so the
  * escaping needs no YAML writer on either side. `json.dumps(desc, ensure_ascii=False)` agrees
  * with `JSON.stringify` byte for byte on this input, except a lone surrogate, which
- * `JSON.stringify` escapes and `json.dumps` writes raw (J95-6, UNRULED; the export never hands
- * one over). Exported for that direct-call pin (`g7_j95b`, storage-tiers) only.
+ * `JSON.stringify` escapes and `json.dumps` wrote raw (J95-6; ruled 2026-12-05 S5 as this
+ * escape on both, J95-F; the export never hands one over). Exported for that direct-call case
+ * (`g7_j95b`, storage-tiers) only.
  */
 export function nativeFactText(name: string, type: string, description: string): string {
   return [
