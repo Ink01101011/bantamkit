@@ -1,7 +1,7 @@
 //! G8-2 (#316 G8, J96-X): a call of a `[[rebound]]` name from its own module runs the name, read
 //! from the module's globals at call time, and never the typed body behind it. Before G8-2 a call
 //! whose arguments were proven called `_f__typed(...)` directly, so a shim that rebound `f`
-//! (`bantamkit/repomap.py`'s `scan_definitions`) was not reached from inside the module.
+//! (in a host's shim module) was not reached from inside the module.
 
 use std::path::PathBuf;
 use std::process::Command;
