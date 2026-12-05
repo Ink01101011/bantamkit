@@ -8339,8 +8339,14 @@ impl<'s> Lowerer<'s> {
                 };
             let mut signature = vec!["self".to_string()];
             signature.extend(params.iter().map(|(_, py)| py.clone()));
-            // Extra constructor arguments are ignored in JS.
-            signature.push("*_".to_string());
+            // Extra constructor arguments are ignored in JS. G7-1 (J95-X): a parameter spelled `_`
+            // (`constructor(_: number, b: number)`) takes the name they are caught in, so they go to
+            // `*_js_extra`, as an arrow callback's do; `def __init__(self, _, b, *_)` would not import.
+            if params.iter().any(|(_, py)| py == "_") {
+                signature.push("*_js_extra".to_string());
+            } else {
+                signature.push("*_".to_string());
+            }
             if is_error && constructor.is_none() {
                 out.push("    def __init__(self, *args):".to_string());
                 out.push(format!("        {base}.__init__(self, *args)"));

@@ -2663,7 +2663,7 @@ The first compile counted these refusals; each closed as said:
 
 | # | Rule | Pinned by |
 |---|---|---|
-| G7-1 | an arrow callback with a parameter spelled `_` (`rows.map((_, i) => i)`) catches the extra arguments in `*_js_extra`, not `*_`: `lambda _, i, *_:` repeats a parameter name and Python refuses the whole module at import. A callback without such a parameter keeps `*_`, so no committed module moved | `tools/ts2py/tests/g7_1.rs` (`fixtures/g7_1_probe.ts` against what Node printed; the module written with `*_` back raises `SyntaxError: duplicate argument '_'`) |
+| G7-1 | an arrow callback with a parameter spelled `_` (`rows.map((_, i) => i)`) catches the extra arguments in `*_js_extra`, not `*_`: `lambda _, i, *_:` repeats a parameter name and Python refuses the whole module at import. A callback without such a parameter keeps `*_`, so no committed module moved. The rule covers the two places ts2py appends `*_` after source parameters: an arrow callback and (J95-X) a class constructor, where `constructor(_: number, b: number)` was written `def __init__(self, _, b, *_)`, a `SyntaxError` when the module imports; it is now `def __init__(self, _, b, *_js_extra)`. A module function, a method and a nested function append nothing or `*_js_extra` already, so a `_` parameter there was never repeated | `tools/ts2py/tests/g7_1.rs` (`fixtures/g7_1_probe.ts` against what Node printed, the constructor pair included; the module written with `*_` back raises `SyntaxError: duplicate argument '_'`) |
 
 **What the generated Python answers apart from the hand-written one** (found by the J95-3
 three-way sweep; each pinned UNRULED in fcbe56e7, flipped to agreeing by this unit, red with the

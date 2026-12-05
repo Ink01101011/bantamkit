@@ -6,7 +6,8 @@
 //! Pinned ANSWERING as Node does: `probe()` of `tests/fixtures/g7_1_probe.ts` against what Node
 //! v26.13.0 printed (`fixtures/g7_1_probe.node.txt`). Pinned NOT MOVING the other callbacks: a
 //! callback with no `_` parameter keeps `*_`, so no committed module changes bytes. Red: the
-//! module written with `*_` in place of `*_js_extra` does not import.
+//! module written with `*_` in place of `*_js_extra` does not import. J95-X extends the rule to a
+//! class constructor's parameter spelled `_` (`def __init__(self, _, b, *_)` did not import).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -72,6 +73,8 @@ fn g7_1_underscore_parameter_answers_like_node() {
         "lambda a, _, *_js_extra:",
         "[_js_len(_) for _ in xs]",
         "lambda a, x, *_: ",
+        "def __init__(self, _, b, *_js_extra):",
+        "def __init__(self, a, b, *_):",
     ] {
         assert!(code.contains(want), "`{want}` missing in:\n{code}");
     }

@@ -1119,7 +1119,7 @@ module = "runtime-ts/src/hookio.ts"
 name = "sameStore"
 py_name = "hook_same_store"
 kind = "function"
-why = "J95-7: SessionStart's \"the project store is the profile store\", `os.path.realpath` of both on the reference, `path.resolve` of both on Node (a symlinked profile is one store there and two here). Not ruled; kept as each runtime had it and reported to the owner."
+why = "J95-7: SessionStart's \"the project store is the profile store\", `os.path.realpath` of both on the reference, `path.resolve` of both on Node (a symlinked profile is one store there and two here). The owner ruled it as Node on 2026-12-05 09:20; J95-F did not land that (Node's answer exports the profile into the host's native memory) and it is back with the owner: each runtime keeps its own answer, pinned UNRULED (`--suite hooks` `J95-1 same-store/project-store-a-link-to-the-profile-store`). J95-X: each path reaches `realpath` as the OS receives it (`_os_text`), so a cwd holding a lone surrogate no longer raises here (F1); the answer itself is unchanged."
 
 [[adapter]]
 module = "runtime-ts/src/hookio.ts"
