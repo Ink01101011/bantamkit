@@ -4626,6 +4626,58 @@ runtimes, each a compared case now (`--suite hooks`, the `J95-1` hook-process bl
   `checkpoint-Banana.json`. `row8: which checkpoint wins a tie — code point on both sides (Q12)` and
   its per-side literal; the divergence-table row is gone.
 
+### G7: the hook dispatch generated (#316 G7, J95-7B)
+
+`hookadapter.ts`'s sync core (`hookInput`, `dispatchHook` and every arm) is compiled in the G1-G7
+call (`_generated/hookadapter.py`). Its process steps (stdout, the auto-compact and dream children,
+the node-only update probe) are `hookio.ts` adapter rows, and the stdin shells stay hand-written in
+both runtimes (`hookshell.ts`; `bantamkit/hookadapter.py`, owner ruling Q2). The shim converts its
+snake_case `HookRun` at the crossing, keeps the names tests and modules import (`_log`,
+`_ledger_path`, `_write_ledger`, `_js_or`, `_js_str`, the constants, the `secrets.token_hex` and
+`via_enabled` seams), and rebinds on the generated module the names a Python shim holds
+(`touch.repo` F1, `touch.bashturn` F2-F4, `hooknative` S1-S4, the S2 touch summary line), so the
+dispatch reads what the hand-written arms read. Two `hookio.ts` rows keep a runtime's own answer:
+`promptChars` (the ruled `promptFingerprint.chars`) and `mirrorRefusal` (H3 below).
+
+Held for J95-F (owner ruling of 2026-12-05: H1-H5 "as Node"; the shim keeps v0.40.0's Python
+answer until J95-F deletes the hold): H1 a payload holding `NaN` / `Infinity` is dispatched (Node:
+`parse-error`); H2 a PostToolUse `tool_name` that is a list or an object logs a `TypeError`
+`error` after the touch and usage arms; H3 an `OSError` out of the mirror's save propagates (Node:
+`mirror-refused`); H4 an emitted object holding a lone surrogate raises `UnicodeEncodeError` (Node
+escapes it). H5 needs no hold: the generated `log` writes Node's key order, and the sweep below
+found the hand-written order equal to it. On Windows the usage-event prune walk now reads `Dirent`
+as Node does (a junctioned `~/.claude/projects/<slug>` is not entered; ruling W1); the hand-written
+`is_dir(follow_symlinks=False)` entered it. Windows is unmeasured.
+
+The J95-7B sweep: the 50 hook-process specs of `lib/hooks_j95.mjs` recorded on the hand-written
+Python (8102310e) and on this tree answer identically on every spec (exit code, stdout, the
+hook-log records with their key order, every file under `~/.bantamkit` and `~/.claude`), and differ
+from Node only in the UNRULED `session-start/after-a-lone-low-surrogate-row`; eleven events
+(SessionStart, UserPromptSubmit, two PreToolUse[Read], PostToolUse Edit and a mirrored Write,
+PreCompact, Stop, a truncated object, an unknown event, SessionEnd) log records whose keys come in
+the same order on the hand-written Python, the generated Python and Node. Red proof: two answers
+mutated in `_generated/hookadapter.py` turn 9 `test_hookadapter.py` tests and 7 `--suite hooks`
+cases red.
+
+Perf (J95-7B, macOS arm64, CPython 3.12.13, Node v26.13.0; a `--hook` process, best of 7,
+the five sides interleaved, ms; before = 8102310e pure and c6e0ecd8 compiled, after = bfc0436d):
+
+| event | before pure | before compiled | after pure | after compiled | Node |
+|---|---|---|---|---|---|
+| floor (`{}`) | 370.5 | 378.1 | 369.4 | 371.8 | 46.0 |
+| SessionStart | 422.8 | 425.2 | 422.0 | 434.0 | 94.6 |
+| UserPromptSubmit | 391.6 | 398.2 | 386.5 | 390.7 | 65.5 |
+| PreToolUse[Read] | 369.6 | 372.4 | 370.8 | 372.5 | 46.9 |
+| PostToolUse[Edit] | 368.5 | 376.8 | 369.6 | 376.1 | 47.6 |
+| Stop | 394.9 | 392.1 | 390.5 | 394.4 | 62.1 |
+
+In process (the dispatch alone, best of 3 x 5 runs, ms, before / after): PreToolUse[Read] pure
+0.385 / 0.480, compiled 0.389 / 0.462; PostToolUse[Edit] pure 0.472 / 0.502, compiled
+0.436 / 0.464; floor pure 0.155 / 0.176; SessionStart, UserPromptSubmit and Stop within 1 ms
+either way. The process rows move within the run-to-run spread except compiled SessionStart
+(+8.8 ms, one run; not repeated); a `--hook` process imports 117 bantamkit modules on every event
+measured, 116 before (the one more is `_generated.hookadapter`).
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**
