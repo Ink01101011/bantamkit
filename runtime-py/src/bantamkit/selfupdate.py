@@ -71,11 +71,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from . import stdlib312 as _stdlib312
+from ._generated.updatecheck import PROGRAM
+from ._generated.versioncmp import compare_versions
 
-#: The command the operator typed, on BOTH runtimes. Not the distribution name — see the
-#: module docstring: PyPI has `bantamkit`, npm has `bantamkit-mcp`, and only this word is
-#: the same on both, so only this word can appear in a sentence the port copies verbatim.
-PROGRAM = "bantamkit-mcp"
+# `PROGRAM`: the command the operator typed, on BOTH runtimes. Not the distribution name — see
+# the module docstring: PyPI has `bantamkit`, npm has `bantamkit-mcp`, and only this word is
+# the same on both, so only this word can appear in a sentence the port copies verbatim.
+# Imported (J97-2) from the module ts2py compiles out of `runtime-ts/src/updatecheck.ts`, which
+# declares it as `selfupdate.ts` does, so `updatecheck.PROGRAM is selfupdate.PROGRAM` still
+# holds without the import cycle the hand-written `updatecheck` made by importing it from here.
 
 #: The PyPI distribution this interpreter would upgrade. Divergent by construction.
 DISTRIBUTION = "bantamkit"
@@ -433,46 +437,11 @@ def run_installer(command: list[str]) -> tuple[int, str]:
     return done.returncode, done.stdout.decode("utf-8", "replace")
 
 
-def _version_key(version: str) -> list[tuple[int, int, str]]:
-    """A dotted version as something orderable, deterministically, without claiming PEP 440.
-
-    Split on `.`; a component that is all digits sorts as a NUMBER, anything else sorts as
-    a STRING after every number in that position. So `0.9.0 < 0.10.0` (the thing a plain
-    string compare gets wrong and the reason this exists) and `0.31.0 < 0.31.0rc1`.
-
-    THE PRERELEASE ORDERING IS WRONG BY PEP 440 AND RIGHT BY THIS FUNCTION'S CONTRACT, and
-    it is spelled out rather than fixed because bantamkit has never published a prerelease
-    to either registry: implementing PEP 440 here would be a second, larger thing for
-    `runtime-ts` to reproduce exactly, in service of a case neither index can currently
-    return. What matters is that both runtimes are wrong in the SAME direction, which a
-    conformance case can pin and a reader can check. If a prerelease is ever published,
-    this is the function to fix — in both runtimes, in one job.
-    """
-    key: list[tuple[int, int, str]] = []
-    for part in version.split("."):
-        if part.isdigit():
-            key.append((0, int(part), ""))
-        else:
-            key.append((1, 0, part))
-    return key
-
-
-def compare_versions(installed: str, latest: str) -> int:
-    """-1 when the index is ahead, 0 when they agree, 1 when the installed version is ahead.
-
-    The shorter of the two is padded with numeric zeros, so `0.30` and `0.30.0` agree —
-    which is what a person means by them and what both registries would print for one
-    release.
-    """
-    left, right = _version_key(installed), _version_key(latest)
-    pad = (0, 0, "")
-    while len(left) < len(right):
-        left.append(pad)
-    while len(right) < len(left):
-        right.append(pad)
-    if left == right:
-        return 0
-    return 1 if left > right else -1
+# The dotted-version order (`compare_versions`) is imported above from the module ts2py compiles
+# out of `runtime-ts/src/versioncmp.ts` (#316 G9, J97-2), the one comparator of both runtimes.
+# Its doc comment carries the rule (and why `0.31.0 < 0.31.0rc1` is kept); what a part IS and
+# how two parts order stay this module's old `_version_key` and tuple order, as the Python halves
+# of `versionseams.ts`'s two adapter rows, so no answer moved.
 
 
 #: The `checked_at` stamp's shape, spelled rather than defaulted. `datetime.isoformat()`
@@ -492,11 +461,14 @@ def record_update(latest: str, now: str | None = None) -> bool:
     both halves are gated (`test_updatecheck.py::test_the_source_writes_nothing_and_reaches_
     no_network`), so a future reader cannot grow a write by accident.
 
-    `updatecheck` IS IMPORTED INSIDE THE BODY, and not for style. `updatecheck` imports
-    `PROGRAM` and `compare_versions` from THIS module at its top level, so a module-level
-    import here would be a cycle that fails at interpreter start. The function-local import
-    is the direction that works, and `_names_reached_by` in `test_selfupdate.py` sees it —
-    `bantamkit.updatecheck` is on that gate's allowlist by name.
+    `updatecheck` IS IMPORTED INSIDE THE BODY. Until J97-2 that was forced: `updatecheck`
+    imported `PROGRAM` and `compare_versions` from THIS module at its top level, so a
+    module-level import here was a cycle that failed at interpreter start. Since #316 G9
+    (J97-2) `updatecheck` is a shim over generated code and imports nothing from here (the
+    comparator is `_generated.versioncmp`, `PROGRAM` its own), so the cycle is gone; the import
+    stays function-local so that the one function reaching the record is the one
+    `_names_reached_by` in `test_selfupdate.py` sees — `bantamkit.updatecheck` is on that
+    gate's allowlist by name.
 
     IT CREATES NO DIRECTORY. `<homedir>/.bantamkit` is made by an install, and a `--update`
     run on a machine that has never had one writes nothing rather than deciding where this

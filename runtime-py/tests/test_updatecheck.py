@@ -625,8 +625,11 @@ def test_the_source_writes_nothing_and_reaches_no_network():
     # `sys` since job66/#171: `update_command()` reads `sys.executable`. Not a network module.
     # `bantamkit.stdlib312` since J90-P8F: `json.loads` with CPython 3.12's error sentence on every
     # interpreter. Standard library only (`json`, `os`, `pathlib`, `re`, `stat`, `sys`, `errno`).
+    # J97-2 (#316 G9): the generated reader, its runtime and the generated comparator, in place of
+    # `bantamkit.selfupdate` (the import cycle is gone); the generated modules are walked below.
     assert imported == {"__future__", "re", "sys", "dataclasses", "pathlib", "typing",
-                        "bantamkit.selfupdate", "bantamkit.stdlib312"}
+                        "bantamkit.stdlib312", "bantamkit._generated",
+                        "bantamkit._generated._ts2py_runtime", "bantamkit._generated.versioncmp"}
 
     called: set[str] = set()
     for node in ast.walk(tree):
@@ -640,6 +643,30 @@ def test_the_source_writes_nothing_and_reaches_no_network():
                "unlink", "open", "urlopen", "__import__", "import_module"}
     assert not (called & writing), called & writing
 
+    # J97-2: the generated reader and comparator import only the ts2py runtime, the adapter module
+    # and each other, and call nothing that writes; what they reach through the adapter module is
+    # the seams' Python halves (`uc_*`, `vc_*`), each walked the same way.
+    generated = SRC.parent / "_generated"
+    for name in ("updatecheck.py", "versioncmp.py"):
+        tree = ast.parse((generated / name).read_text(encoding="utf-8"))
+        modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        assert modules <= {"_ts2py_runtime", "_ts2py_adapters", "versioncmp"}, (name, modules)
+        assert not any(isinstance(n, ast.Import) for n in ast.walk(tree)), name
+        reached = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        adapters = {r for r in reached if r.startswith(("uc_", "vc_", "UC_"))}
+        assert adapters <= {"uc_fill", "uc_parse_record_text", "uc_read_record_text",
+                            "uc_trim_text", "uc_update_command", "UC_RECORD_KEY",
+                            "vc_compare_keys", "vc_version_key"}, adapters
+        assert not (reached & writing), (name, reached & writing)
+    halves = ast.parse((generated / "_ts2py_adapters.py").read_text(encoding="utf-8"))
+    for node in halves.body:
+        if isinstance(node, ast.FunctionDef) and node.name.startswith(("uc_", "vc_")):
+            calls = {getattr(c.func, "attr", getattr(c.func, "id", None))
+                     for c in ast.walk(node) if isinstance(c, ast.Call)}
+            assert not (calls & writing), (node.name, calls & writing)
+            local = {a.name for n in ast.walk(node) if isinstance(n, ast.Import) for a in n.names}
+            assert not (local & network), (node.name, local & network)
+
 
 def test_the_states_are_five_and_named():
     assert updatecheck.STATES == (
@@ -650,3 +677,51 @@ def test_the_states_are_five_and_named():
         STATE_UNREADABLE,
     )
     assert len(set(updatecheck.STATES)) == 5
+
+
+# --- direct calls the generated decision reads through the shim (#316 G9, J97-2) -----------
+
+
+def test_a_direct_decide_reads_the_record_as_the_hand_written_module_did(tmp_path):
+    """`decide` and `load_record` called with what no JSON text holds answer as e2aabb5f's
+    hand-written module did (and v0.40.0's): `record.get(key)` for any hashable key, an entry that
+    is not a dict is no entry, a `float` command rendered by `str.format`, a path through `Path`.
+    The generated code reads JS values; the shim hands it these as the hand-written module read
+    them (J97-2's edge sweep: 1,877 calls, identical on v0.40.0, e2aabb5f and the shim)."""
+    good = {"checked_at": "2026-09-19", "pypi": {"latest": "0.36.0"}}
+    unreadable = updatecheck.UpdateStatus(STATE_UNREADABLE, updatecheck.UPDATE_UNREADABLE)
+    for entry in (("0.36.0",), {"0.36.0"}, object()):
+        record = {"pypi": entry, "checked_at": "2026-09-19"}
+        assert updatecheck.decide("0.35.1", "record", record, "pypi", "C") == unreadable
+    assert updatecheck.decide("0.35.1", "record", good, ("pypi",), "C") == unreadable
+    with pytest.raises(TypeError, match="unhashable type: 'list'"):
+        updatecheck.decide("0.35.1", "record", good, ["pypi"], "C")
+    assert updatecheck.decide("0.35.1", "absent", good, ["pypi"], "C").state == STATE_NEVER
+    by_int = {1: {"latest": "0.36.0", "checked_at": "2026-09-19"}, "checked_at": "2026-09-19"}
+    assert updatecheck.decide("0.35.1", "record", by_int, 1, "C").state == STATE_AVAILABLE
+    inherited = {"toString": {"latest": "0.36.0"}, "constructor": {"latest": "1.0"},
+                 "checked_at": "2026-09-19"}
+    assert updatecheck.decide("0.35.1", "record", inherited, "constructor", "C").line == (
+        "update: bantamkit-mcp 0.35.1 is running; the package index has 1.0 — run `C`, "
+        "then reconnect the host."
+    )
+    assert updatecheck.decide("0.35.1", "record", [good], "pypi", "C") == unreadable
+    assert "run `1.0`," in updatecheck.decide("0.1", "record", good, "pypi", 1.0).line
+    (tmp_path / "rec.json").write_text(json.dumps(good), encoding="utf-8")
+    assert updatecheck.load_record(f"{tmp_path / 'rec.json'}/") == (SOURCE_RECORD, good)
+    assert updatecheck.load_record("") == ("unreadable", None)
+
+
+def test_a_rebound_comparator_is_asked_by_pythons_rules(monkeypatch):
+    """J97-2: a `compare_versions` rebound on the shim is read as the hand-written `decide` read
+    it, `order < 0` then `order == 0` by Python's rules, not by JS's (`False` is not `=== 0`,
+    `None < 0` is no error there). Answers of e2aabb5f's module, measured before the shim."""
+    record = {"checked_at": "2026-09-19", "pypi": {"latest": "0.36.0"}}
+    asked = ((False, STATE_CURRENT), (True, STATE_AHEAD), (0.0, STATE_CURRENT),
+             (-0.5, STATE_AVAILABLE))
+    for order, state in asked:
+        monkeypatch.setattr(updatecheck, "compare_versions", lambda i, latest, order=order: order)
+        assert updatecheck.decide("0.35.1", "record", record, "pypi", "C").state == state, order
+    monkeypatch.setattr(updatecheck, "compare_versions", lambda i, latest: None)
+    with pytest.raises(TypeError, match="'<' not supported"):
+        updatecheck.decide("0.35.1", "record", record, "pypi", "C")

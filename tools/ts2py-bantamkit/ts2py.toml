@@ -147,6 +147,31 @@ module = "docread.ts"
 name = "DocumentReadError"
 why = "J96-X: the hand-written docread module's every refusal raised `DocumentReadError` by its module name at call time, so a caller that rebound it on `bantamkit.docread` reached the read; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
 
+[[rebound]]
+module = "updatecheck.ts"
+name = "_checked_date"
+why = "J97-2: the hand-written updatecheck module's `decide` read `_checked_date` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "updatecheck.ts"
+name = "_latest_in"
+why = "J97-2: the hand-written updatecheck module's `decide` read `_latest_in` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "updatecheck.ts"
+name = "compare_versions"
+why = "J97-2: the hand-written updatecheck module's `decide` read `compare_versions` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "updatecheck.ts"
+name = "_version_shaped"
+why = "J97-2: the hand-written updatecheck module's `_latest_in` read `_VERSION` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module (a pattern a caller rebinds there is asked `.match(latest)`, as it was), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "updatecheck.ts"
+name = "_date_prefix"
+why = "J97-2: the hand-written updatecheck module's `_checked_date` read `_DATE_PREFIX` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module (a pattern a caller rebinds there is asked `.match(stamp)`, as it was), and this row makes the compiled module read it."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
@@ -1941,3 +1966,67 @@ name = "XmlEncodingError"
 py_name = "DocXmlEncodingError"
 kind = "error-class"
 why = "Python is the reference: the `LookupError` expat raises for a declared encoding it has no decoder for (its doc comment); re-exported only (the Python parse lets the `LookupError` itself escape)."
+
+# J97-2 (#316 G9): the version compare's and the update check's seams (`versionseams.ts`,
+# `updateseams.ts`, not compiled). Each Python half is the hand-written code it replaces
+# (`selfupdate._version_key` / the tuple order, `bantamkit/updatecheck.py`), so no Python answer
+# moves; V1-V4 and U1-U4 of J97-1 are UNRULED. docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/versionseams.ts"
+name = "versionKey"
+py_name = "vc_version_key"
+kind = "function"
+why = "Python is the reference: `versionKey` ports `selfupdate._version_key` (its doc comment); the Python half is that function: `str.split('.')`, `part.isdigit()` and an exact `int(part)` (`(0, n, '')`, else `(1, 0, part)`), raising `ValueError` where `int()` refuses a digit `isdigit()` admits (V2) and reading non-ASCII digits as numbers (V3), where Node reads `/^\\d+$/` and `Number` (V1-V3, unruled). `--suite updatecheck` (J97-1's `compare` specs), `--suite version`."
+
+[[adapter]]
+module = "runtime-ts/src/versionseams.ts"
+name = "compareKeys"
+py_name = "vc_compare_keys"
+kind = "function"
+why = "Python is the reference: the rest of the hand-written `compare_versions` after its two `_version_key` calls, unchanged: pad the shorter with `(0, 0, '')`, then -1 / 0 / 1 by list order (kind, the exact `int`, the text by code point) in one comparison; Node compares doubles (V1) and UTF-16 code units (V4, unruled) part by part. One seam for the whole order, not one per part: the generated loop around a per-part seam cost the Python comparator 2.5x its hand-written time (J97-2 perf). `--suite updatecheck`, `--suite version`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "readRecordText"
+py_name = "uc_read_record_text"
+kind = "function"
+why = "Python is the reference: the read of the hand-written `load_record`, `Path(path).read_text(encoding='utf-8-sig')` (one leading BOM stripped, universal newlines), answered `[found, text]`: `FileNotFoundError` / `NotADirectoryError` are `[False, None]`, any other `OSError` or a `ValueError` (`UnicodeDecodeError`, an embedded NUL) `[True, None]`; anything else raises as it did. Node: `readFileSync` and a fatal `TextDecoder`. `--suite updatecheck` (absent, directory, unreadable, non-UTF-8, BOM arms)."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "parseRecordText"
+py_name = "uc_parse_record_text"
+kind = "function"
+why = "Python is the reference: the parse of the hand-written `load_record`, `stdlib312.json_loads(text)` (CPython 3.12's json, which reads NaN / Infinity: U1), `[True, value]`, or `[False, None]` where it raises `ValueError`; anything else (a `RecursionError` past the interpreter's limit: U4) raises out of the reader as it did. Node: `JSON.parse`. Both unruled. `--suite updatecheck`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "trimText"
+py_name = "uc_trim_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `str.strip()`, which the hand-written `_latest_in` and `_checked_date` applied to a `latest` / `checked_at` already known to be a string; it strips U+001C-001F and U+0085 and keeps U+FEFF, where `String.prototype.trim` does the opposite (U2, U3, unruled). `--suite updatecheck`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "updateCommand"
+py_name = "uc_update_command"
+kind = "function"
+contract = "str"
+why = "Ruled per runtime (`docs/porting.md`, *the update command names each runtime's own interpreter*): `bantamkit.updatecheck.update_command()` read at call time (the shim's, `\"<sys.executable>\" -m bantamkit.mcpserver --update`, a name tests patch), asked only when the `available` sentence is rendered, where the hand-written `decide` asked it; Node names `process.execPath` and its own `cli.js`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "fill"
+py_name = "uc_fill"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `fill` ports the `str.format(**values)` the hand-written `decide` rendered each sentence with (its doc comment); the two agree on the five shipped templates, and a template a caller rebinds on the shim is rendered by `str.format`, as it was."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "RECORD_KEY"
+py_name = "UC_RECORD_KEY"
+kind = "constant"
+why = "Ruled per runtime (J57-5, `docs/porting.md`: the update record's registry key): the hand-written `updatecheck.KEY`, `pypi`; Node reads `npm`."

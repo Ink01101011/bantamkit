@@ -132,6 +132,14 @@ __all__ = [
     "doc_utf8_length",
     "doc_utf8_prefix",
     "doc_utf8_scan",
+    "UC_RECORD_KEY",
+    "uc_fill",
+    "uc_parse_record_text",
+    "uc_read_record_text",
+    "uc_trim_text",
+    "uc_update_command",
+    "vc_compare_keys",
+    "vc_version_key",
     "BigIntStats",
     "CountsView",
     "Date",
@@ -4561,3 +4569,66 @@ def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
     start = None if start is _JS_UNDEFINED else start
     got = _resolve(env, store=store, start=start)
     return None if got is None else str(got)
+
+
+
+
+def vc_version_key(version, *_):
+    key = []
+    for part in version.split("."):
+        if part.isdigit():
+            key.append((0, int(part), ""))
+        else:
+            key.append((1, 0, part))
+    return key
+
+
+def vc_compare_keys(left, right, *_):
+    left, right = list(left), list(right)
+    pad = (0, 0, "")
+    while len(left) < len(right):
+        left.append(pad)
+    while len(right) < len(left):
+        right.append(pad)
+    if left == right:
+        return 0
+    return 1 if left > right else -1
+
+
+
+UC_RECORD_KEY = "pypi"
+
+
+def uc_read_record_text(path, *_):
+    try:
+        text = _pathlib.Path(path).read_text(encoding="utf-8-sig")
+    except (FileNotFoundError, NotADirectoryError):
+        return [False, None]
+    except (OSError, ValueError):
+        return [True, None]
+    return [True, text]
+
+
+def uc_parse_record_text(text, *_):
+    try:
+        return [True, _stdlib312().json_loads(text)]
+    except ValueError:
+        return [False, None]
+
+
+def uc_trim_text(text, *_):
+    return text.strip()
+
+
+def uc_fill(template, values, *_):
+    return template.format(**values)
+
+
+def uc_update_command(*_):
+    try:
+        from .. import updatecheck as module
+    except ImportError:
+        import sys as _sys
+
+        return f'"{_sys.executable}" -m bantamkit.mcpserver --update'
+    return module.update_command()

@@ -148,6 +148,14 @@ __all__ = [
     "doc_utf8_length",
     "doc_utf8_prefix",
     "doc_utf8_scan",
+    "UC_RECORD_KEY",
+    "uc_fill",
+    "uc_parse_record_text",
+    "uc_read_record_text",
+    "uc_trim_text",
+    "uc_update_command",
+    "vc_compare_keys",
+    "vc_version_key",
     "BigIntStats",
     "CountsView",
     "Date",
@@ -5561,3 +5569,92 @@ def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
     start = None if start is _JS_UNDEFINED else start
     got = _resolve(env, store=store, start=start)
     return None if got is None else str(got)
+
+
+# J97-2 (#316 G9): the version compare's seams (`runtime-ts/src/versionseams.ts`, not compiled).
+# Python is the reference: the hand-written `selfupdate._version_key` and the tuple order its
+# `compare_versions` took, moved here unchanged. V1-V4 (J97-1) are unruled.
+
+
+def vc_version_key(version, *_):
+    """`versionKey(version)`: the hand-written `selfupdate._version_key`. Split on `.`; a part
+    `str.isdigit()` admits is `(0, int(part), '')` (exact past 2**53; `int()` raises `ValueError`
+    on a superscript), anything else `(1, 0, part)`."""
+    key = []
+    for part in version.split("."):
+        if part.isdigit():
+            key.append((0, int(part), ""))
+        else:
+            key.append((1, 0, part))
+    return key
+
+
+def vc_compare_keys(left, right, *_):
+    """`compareKeys(left, right)`: the hand-written `compare_versions` after its two
+    `_version_key` calls, unchanged: the shorter padded with `(0, 0, '')`, then -1, 0 or 1 by list
+    order (kind, the exact int, the text by code point), in one comparison. The keys are copied, so
+    the caller's lists are left as they were."""
+    left, right = list(left), list(right)
+    pad = (0, 0, "")
+    while len(left) < len(right):
+        left.append(pad)
+    while len(right) < len(left):
+        right.append(pad)
+    if left == right:
+        return 0
+    return 1 if left > right else -1
+
+
+# J97-2 (#316 G9): the update check's seams (`runtime-ts/src/updateseams.ts`, not compiled).
+# Python is the reference: the hand-written `bantamkit/updatecheck.py`'s own calls. U1-U4 (J97-1)
+# are unruled.
+
+#: `RECORD_KEY`: the record key this runtime reads (ruled, J57-5); Node reads `npm`.
+UC_RECORD_KEY = "pypi"
+
+
+def uc_read_record_text(path, *_):
+    """`readRecordText(path)` -> `[found, text]`: the hand-written `load_record`'s read,
+    `Path(path).read_text(encoding='utf-8-sig')`. Nothing there (`FileNotFoundError`,
+    `NotADirectoryError`) is `[False, None]`; any other `OSError`, and a `ValueError`
+    (`UnicodeDecodeError`, an embedded NUL), is `[True, None]`."""
+    try:
+        text = _pathlib.Path(path).read_text(encoding="utf-8-sig")
+    except (FileNotFoundError, NotADirectoryError):
+        return [False, None]
+    except (OSError, ValueError):
+        return [True, None]
+    return [True, text]
+
+
+def uc_parse_record_text(text, *_):
+    """`parseRecordText(text)` -> `[parsed, value]`: the hand-written `load_record`'s parse,
+    `stdlib312.json_loads(text)` (NaN and Infinity read, U1); `[False, None]` where it raises
+    `ValueError`. Anything else (a `RecursionError`, U4) raises out of the reader as it did."""
+    try:
+        return [True, _stdlib312().json_loads(text)]
+    except ValueError:
+        return [False, None]
+
+
+def uc_trim_text(text, *_):
+    """`trimText(text)`: `str.strip()`, as the hand-written `_latest_in` / `_checked_date` (U2, U3)."""
+    return text.strip()
+
+
+def uc_fill(template, values, *_):
+    """`fill(template, values)`: `template.format(**values)`, as the hand-written `decide`."""
+    return template.format(**values)
+
+
+def uc_update_command(*_):
+    """`updateCommand()`: `bantamkit.updatecheck.update_command()` (this interpreter, absolute),
+    read at call time, so a caller who rebinds it there is answered as the hand-written `decide`
+    answered; outside the package, the same sentence."""
+    try:
+        from .. import updatecheck as module
+    except ImportError:
+        import sys as _sys
+
+        return f'"{_sys.executable}" -m bantamkit.mcpserver --update'
+    return module.update_command()

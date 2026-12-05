@@ -208,6 +208,10 @@ const G1_SOURCES = [
   // `bantamkit/docread.py` is its shim).
   'runtime-ts/src/docerror.ts',
   'runtime-ts/src/docread.ts',
+  // #316 G9 (J97-2): the version compare and the update check (`versionseams.ts` and
+  // `updateseams.ts` are not compiled; `bantamkit/updatecheck.py` is the shim).
+  'runtime-ts/src/versioncmp.ts',
+  'runtime-ts/src/updatecheck.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

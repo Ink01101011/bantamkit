@@ -42,6 +42,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { compareVersions as npmCompareVersions } from '../dist/npminstall.js';
+import { compareVersions as vcCompareVersions } from '../dist/versioncmp.js';
 import { PROGRAM as SELFUPDATE_PROGRAM, compareVersions as selfupdateCompareVersions } from '../dist/selfupdate.js';
 import {
   KEY,
@@ -258,8 +259,10 @@ test('padding makes an unpadded release agree', () => {
 
 test('there is no second comparator', () => {
   // The ordering is the shared `compareVersions` itself, not a copy that agrees today. It comes
-  // from `npminstall.ts`, which is where it lives; `selfupdate.ts` re-exports the same binding,
-  // so all three are one function and this asserts it by identity.
+  // from `versioncmp.ts` (J97-2; `npminstall.ts` before), which is where it lives; `npminstall.ts`
+  // and `selfupdate.ts` re-export the same binding, so all four are one function and this asserts
+  // it by identity.
+  assert.equal(compareVersions, vcCompareVersions);
   assert.equal(compareVersions, npmCompareVersions);
   assert.equal(compareVersions, selfupdateCompareVersions);
 
@@ -727,8 +730,15 @@ test('the source writes nothing and reaches no network', () => {
   const source = code(readFileSync(SRC, 'utf8'));
 
   const imported = [...source.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
-  // `node:url` since job66/#171: `updateCommand()` resolves this build's own `cli.js`.
-  assert.deepEqual(imported.sort(), ['./npminstall.js', 'node:fs', 'node:os', 'node:path', 'node:url']);
+  // `node:url` since job66/#171: `updateCommand()` resolves this build's own `cli.js`. J97-2
+  // (#316 G9) moved the read, the parse, the trim, `fill` and `updateCommand` into
+  // `updateseams.ts` and the comparator into `versioncmp.ts` (each over `versionseams.ts`), so the
+  // file and URL imports are theirs now; the scan below covers all four files.
+  assert.deepEqual(imported.sort(), ['./updateseams.js', './versioncmp.js', 'node:os', 'node:path']);
+  const seams = code(readFileSync(join(dirname(SRC), 'updateseams.ts'), 'utf8'));
+  assert.deepEqual([...seams.matchAll(/from '([^']+)'/g)].map((m) => m[1]).sort(), ['node:fs', 'node:url']);
+  const versions = ['versioncmp.ts', 'versionseams.ts'].map((name) => code(readFileSync(join(dirname(SRC), name), 'utf8')));
+  assert.deepEqual([...versions.join('\n').matchAll(/from '([^']+)'/g)].map((m) => m[1]), ['./versionseams.js']);
 
   for (const forbidden of [
     'fetch(',
@@ -752,6 +762,8 @@ test('the source writes nothing and reaches no network', () => {
     'createWriteStream',
   ]) {
     assert.ok(!source.includes(forbidden), `\`${forbidden}\` appears in updatecheck.ts's CODE`);
+    assert.ok(!seams.includes(forbidden), `\`${forbidden}\` appears in updateseams.ts's CODE`);
+    for (const text of versions) assert.ok(!text.includes(forbidden), `\`${forbidden}\` appears in the version compare's CODE`);
   }
 
   // RED-PROOF ON A SAMPLE, watched rather than asserted from the shape of the regex: the first

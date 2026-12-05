@@ -520,11 +520,13 @@ NETWORK_FREE = {
     "_article",
     "upgrade_command",
     "run_installer",
-    "_version_key",
-    "compare_versions",
     "update",
     "_seconds",
 }
+# J97-2 (#316 G9): `_version_key` and `compare_versions` are no longer defined here.
+# `compare_versions` is imported from the generated `_generated.versioncmp` (its key and part order
+# are the adapter rows of `versionseams.ts`, offline both), so it is a NAME `update` reaches,
+# allowed below, and no longer a function of this module.
 #: What the offline half of this module may touch. `fetch_index` is deliberately absent:
 #: it is the one function allowed to reach `urllib`, and it is checked separately below.
 ALLOWED = {
@@ -574,7 +576,6 @@ ALLOWED = {
     "COMMAND_FAILED",
     "UpdateRefused",
     "_seconds",
-    "_version_key",
     "compare_versions",
     "fetch_index",
     "json",

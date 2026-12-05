@@ -1,0 +1,1271 @@
+{
+ "(none)": {
+  "command": "'\"<PYTHON>\" -m bantamkit.mcpserver --update'",
+  "decide absent": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "decide ahead": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 1.0 is ahead of the package index, which has 0.37.0.')"
+  ],
+  "decide current": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: bantamkit-mcp 0.36.0 is current as of 2026-09-19.')"
+  ],
+  "decide record": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "decide unreadable": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "line ahead.json": "'update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.30.'",
+  "line available.json": "'update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.'",
+  "line broken.json": "'update: the update record could not be read.'",
+  "line current.json": "'update: bantamkit-mcp 0.35.1 is current as of 2026-09-20.'",
+  "line home": "'update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.36.0.'",
+  "line missing.json": "'update: never checked.'",
+  "line nodate.json": "'update: the update record could not be read.'",
+  "line notdict.json": "'update: the update record could not be read.'",
+  "line vprefix.json": "'update: the update record could not be read.'",
+  "load ahead.json": "('record', {'checked_at': '2026-09-19', 'pypi': {'latest': '0.30'}})",
+  "load available.json": "('record', {'checked_at': '2026-09-19T21:04:11Z', 'pypi': {'latest': '0.36.0'}, 'npm': {'latest': '0.37.0'}})",
+  "load broken.json": "('unreadable', None)",
+  "load current.json": "('record', {'checked_at': '2026-09-19T21:04:11Z', 'pypi': {'latest': ' 0.35.1 ', 'checked_at': '2026-09-20T00:00:00Z'}})",
+  "load home": "('record', {'checked_at': '2026-09-19T21:04:11Z', 'pypi': {'latest': '0.36.0'}, 'npm': {'latest': '0.37.0'}})",
+  "load missing.json": "('absent', None)",
+  "load nodate.json": "('record', {'checked_at': '19 Sep 2026', 'pypi': {'latest': '0.36.0'}})",
+  "load notdict.json": "('unreadable', None)",
+  "load vprefix.json": "('record', {'checked_at': '2026-09-19', 'pypi': {'latest': 'v0.40.0'}})",
+  "npm ahead.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm available.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.37.0 — run `CMD`, then reconnect the host.')"
+  ],
+  "npm broken.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm current.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm missing.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "npm nodate.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm notdict.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm vprefix.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "path": [
+   "Path",
+   "<ROOT>/.bantamkit/update-check.json"
+  ],
+  "read ahead.json": "{'checked_at': '2026-09-19', 'pypi': {'latest': '0.30'}}",
+  "read available.json": "{'checked_at': '2026-09-19T21:04:11Z', 'pypi': {'latest': '0.36.0'}, 'npm': {'latest': '0.37.0'}}",
+  "read broken.json": "None",
+  "read current.json": "{'checked_at': '2026-09-19T21:04:11Z', 'pypi': {'latest': ' 0.35.1 ', 'checked_at': '2026-09-20T00:00:00Z'}}",
+  "read missing.json": "None",
+  "read nodate.json": "{'checked_at': '19 Sep 2026', 'pypi': {'latest': '0.36.0'}}",
+  "read notdict.json": "None",
+  "read vprefix.json": "{'checked_at': '2026-09-19', 'pypi': {'latest': 'v0.40.0'}}",
+  "status ahead.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.30.')"
+  ],
+  "status ahead.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.30.')"
+  ],
+  "status ahead.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.30.')"
+  ],
+  "status available.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status available.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: bantamkit-mcp 0.36.0 is current as of 2026-09-19.')"
+  ],
+  "status available.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.36.0.')"
+  ],
+  "status broken.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status broken.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status broken.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status current.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: bantamkit-mcp 0.35.1 is current as of 2026-09-20.')"
+  ],
+  "status current.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.35.1.')"
+  ],
+  "status current.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.35.1.')"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status missing.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "status missing.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "status missing.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "status nodate.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status nodate.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status nodate.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status notdict.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status notdict.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status notdict.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status vprefix.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status vprefix.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status vprefix.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ]
+ },
+ "KEY": {},
+ "PROGRAM": {
+  "decide ahead": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: BANTAMKIT-MCP! 1.0 is ahead of the package index, which has 0.37.0.')"
+  ],
+  "decide current": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: BANTAMKIT-MCP! 0.36.0 is current as of 2026-09-19.')"
+  ],
+  "decide record": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: BANTAMKIT-MCP! 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "line ahead.json": "'update: BANTAMKIT-MCP! 0.35.1 is ahead of the package index, which has 0.30.'",
+  "line available.json": "'update: BANTAMKIT-MCP! 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.'",
+  "line current.json": "'update: BANTAMKIT-MCP! 0.35.1 is current as of 2026-09-20.'",
+  "line home": "'update: BANTAMKIT-MCP! 0.40.0 is ahead of the package index, which has 0.36.0.'",
+  "npm available.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: BANTAMKIT-MCP! 0.35.1 is running; the package index has 0.37.0 — run `CMD`, then reconnect the host.')"
+  ],
+  "status ahead.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: BANTAMKIT-MCP! 0.35.1 is ahead of the package index, which has 0.30.')"
+  ],
+  "status ahead.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: BANTAMKIT-MCP! 0.36.0 is ahead of the package index, which has 0.30.')"
+  ],
+  "status ahead.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: BANTAMKIT-MCP! 0.40.0 is ahead of the package index, which has 0.30.')"
+  ],
+  "status available.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: BANTAMKIT-MCP! 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status available.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: BANTAMKIT-MCP! 0.36.0 is current as of 2026-09-19.')"
+  ],
+  "status available.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: BANTAMKIT-MCP! 0.40.0 is ahead of the package index, which has 0.36.0.')"
+  ],
+  "status current.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: BANTAMKIT-MCP! 0.35.1 is current as of 2026-09-20.')"
+  ],
+  "status current.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: BANTAMKIT-MCP! 0.36.0 is ahead of the package index, which has 0.35.1.')"
+  ],
+  "status current.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: BANTAMKIT-MCP! 0.40.0 is ahead of the package index, which has 0.35.1.')"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: BANTAMKIT-MCP! 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ]
+ },
+ "RECORD_DIR": {
+  "line home": "'update: never checked.'",
+  "load home": "('absent', None)",
+  "path": [
+   "Path",
+   "<ROOT>/.BANTAMKIT!/update-check.json"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='update: never checked.')"
+  ]
+ },
+ "RECORD_NAME": {
+  "line home": "'update: never checked.'",
+  "load home": "('absent', None)",
+  "path": [
+   "Path",
+   "<ROOT>/.bantamkit/alt.json"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='update: never checked.')"
+  ]
+ },
+ "SOURCE_ABSENT": {
+  "decide ABSENT!": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "decide absent": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "load missing.json": "('ABSENT!', None)"
+ },
+ "SOURCE_RECORD": {
+  "decide RECORD!": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "decide ahead": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "decide current": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "decide record": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "load ahead.json": "('RECORD!', {'checked_at': '2026-09-19', 'pypi': {'latest': '0.30'}})",
+  "load available.json": "('RECORD!', {'checked_at': '2026-09-19T21:04:11Z', 'pypi': {'latest': '0.36.0'}, 'npm': {'latest': '0.37.0'}})",
+  "load current.json": "('RECORD!', {'checked_at': '2026-09-19T21:04:11Z', 'pypi': {'latest': ' 0.35.1 ', 'checked_at': '2026-09-20T00:00:00Z'}})",
+  "load home": "('RECORD!', {'checked_at': '2026-09-19T21:04:11Z', 'pypi': {'latest': '0.36.0'}, 'npm': {'latest': '0.37.0'}})",
+  "load nodate.json": "('RECORD!', {'checked_at': '19 Sep 2026', 'pypi': {'latest': '0.36.0'}})",
+  "load vprefix.json": "('RECORD!', {'checked_at': '2026-09-19', 'pypi': {'latest': 'v0.40.0'}})"
+ },
+ "SOURCE_UNREADABLE": {
+  "decide UNREADABLE!": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "load broken.json": "('UNREADABLE!', None)",
+  "load notdict.json": "('UNREADABLE!', None)"
+ },
+ "STATE_AHEAD": {
+  "decide ahead": [
+   "UpdateStatus",
+   "UpdateStatus(state='AHEAD!', line='update: bantamkit-mcp 1.0 is ahead of the package index, which has 0.37.0.')"
+  ],
+  "status ahead.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='AHEAD!', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.30.')"
+  ],
+  "status ahead.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='AHEAD!', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.30.')"
+  ],
+  "status ahead.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='AHEAD!', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.30.')"
+  ],
+  "status available.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='AHEAD!', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.36.0.')"
+  ],
+  "status current.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='AHEAD!', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.35.1.')"
+  ],
+  "status current.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='AHEAD!', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.35.1.')"
+  ]
+ },
+ "STATE_AVAILABLE": {
+  "decide record": [
+   "UpdateStatus",
+   "UpdateStatus(state='AVAILABLE!', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "npm available.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='AVAILABLE!', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.37.0 — run `CMD`, then reconnect the host.')"
+  ],
+  "status available.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='AVAILABLE!', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='AVAILABLE!', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ]
+ },
+ "STATE_CURRENT": {
+  "decide current": [
+   "UpdateStatus",
+   "UpdateStatus(state='CURRENT!', line='update: bantamkit-mcp 0.36.0 is current as of 2026-09-19.')"
+  ],
+  "status available.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='CURRENT!', line='update: bantamkit-mcp 0.36.0 is current as of 2026-09-19.')"
+  ],
+  "status current.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='CURRENT!', line='update: bantamkit-mcp 0.35.1 is current as of 2026-09-20.')"
+  ]
+ },
+ "STATE_NEVER": {
+  "decide absent": [
+   "UpdateStatus",
+   "UpdateStatus(state='NEVER!', line='update: never checked.')"
+  ],
+  "npm missing.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='NEVER!', line='update: never checked.')"
+  ],
+  "status missing.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='NEVER!', line='update: never checked.')"
+  ],
+  "status missing.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='NEVER!', line='update: never checked.')"
+  ],
+  "status missing.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='NEVER!', line='update: never checked.')"
+  ]
+ },
+ "STATE_UNREADABLE": {
+  "decide unreadable": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "npm ahead.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "npm broken.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "npm current.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "npm nodate.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "npm notdict.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "npm vprefix.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status broken.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status broken.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status broken.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status nodate.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status nodate.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status nodate.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status notdict.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status notdict.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status notdict.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status vprefix.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status vprefix.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ],
+  "status vprefix.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='UNREADABLE!', line='update: the update record could not be read.')"
+  ]
+ },
+ "UPDATE_AHEAD": {
+  "decide ahead": {
+   "msg": "'nope'",
+   "raise": "KeyError"
+  },
+  "line ahead.json": {
+   "msg": "'nope'",
+   "raise": "KeyError"
+  },
+  "line home": {
+   "msg": "'nope'",
+   "raise": "KeyError"
+  },
+  "status ahead.json 0.35.1": {
+   "msg": "'nope'",
+   "raise": "KeyError"
+  },
+  "status ahead.json 0.36.0": {
+   "msg": "'nope'",
+   "raise": "KeyError"
+  },
+  "status ahead.json 0.40.0": {
+   "msg": "'nope'",
+   "raise": "KeyError"
+  },
+  "status available.json 0.40.0": {
+   "msg": "'nope'",
+   "raise": "KeyError"
+  },
+  "status current.json 0.36.0": {
+   "msg": "'nope'",
+   "raise": "KeyError"
+  },
+  "status current.json 0.40.0": {
+   "msg": "'nope'",
+   "raise": "KeyError"
+  }
+ },
+ "UPDATE_AVAILABLE": {
+  "decide record": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='NEW 0.36.0 over 0.35.1 via \"<PYTHON>\" -m bantamkit.mcpserver --update; {braces}')"
+  ],
+  "line available.json": "'NEW 0.36.0 over 0.35.1 via \"<PYTHON>\" -m bantamkit.mcpserver --update; {braces}'",
+  "npm available.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='NEW 0.37.0 over 0.35.1 via CMD; {braces}')"
+  ],
+  "status available.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='NEW 0.36.0 over 0.35.1 via \"<PYTHON>\" -m bantamkit.mcpserver --update; {braces}')"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='NEW 0.36.0 over 0.35.1 via \"<PYTHON>\" -m bantamkit.mcpserver --update; {braces}')"
+  ]
+ },
+ "UPDATE_CURRENT": {
+  "decide current": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line=\"SAME 0.36.0 since '2026-09-19'\")"
+  ],
+  "line current.json": "\"SAME 0.35.1 since '2026-09-20'\"",
+  "status available.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line=\"SAME 0.36.0 since '2026-09-19'\")"
+  ],
+  "status current.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line=\"SAME 0.35.1 since '2026-09-20'\")"
+  ]
+ },
+ "UPDATE_NEVER": {
+  "decide absent": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='UPDATE: NEVER CHECKED.!')"
+  ],
+  "line missing.json": "'UPDATE: NEVER CHECKED.!'",
+  "npm missing.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='UPDATE: NEVER CHECKED.!')"
+  ],
+  "status missing.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='UPDATE: NEVER CHECKED.!')"
+  ],
+  "status missing.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='UPDATE: NEVER CHECKED.!')"
+  ],
+  "status missing.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='UPDATE: NEVER CHECKED.!')"
+  ]
+ },
+ "UPDATE_UNREADABLE": {
+  "decide unreadable": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "line broken.json": "'UPDATE: THE UPDATE RECORD COULD NOT BE READ.!'",
+  "line nodate.json": "'UPDATE: THE UPDATE RECORD COULD NOT BE READ.!'",
+  "line notdict.json": "'UPDATE: THE UPDATE RECORD COULD NOT BE READ.!'",
+  "line vprefix.json": "'UPDATE: THE UPDATE RECORD COULD NOT BE READ.!'",
+  "npm ahead.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "npm broken.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "npm current.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "npm nodate.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "npm notdict.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "npm vprefix.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status broken.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status broken.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status broken.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status nodate.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status nodate.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status nodate.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status notdict.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status notdict.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status notdict.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status vprefix.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status vprefix.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ],
+  "status vprefix.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='UPDATE: THE UPDATE RECORD COULD NOT BE READ.!')"
+  ]
+ },
+ "UpdateStatus": {
+  "decide absent": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "decide ahead": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='ahead', line='update: bantamkit-mcp 1.0 is ahead of the package index, which has 0.37.0.')"
+  ],
+  "decide current": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='current', line='update: bantamkit-mcp 0.36.0 is current as of 2026-09-19.')"
+  ],
+  "decide record": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "decide unreadable": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm ahead.json": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm available.json": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.37.0 — run `CMD`, then reconnect the host.')"
+  ],
+  "npm broken.json": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm current.json": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm missing.json": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "npm nodate.json": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm notdict.json": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "npm vprefix.json": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status ahead.json 0.35.1": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='ahead', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.30.')"
+  ],
+  "status ahead.json 0.36.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.30.')"
+  ],
+  "status ahead.json 0.40.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.30.')"
+  ],
+  "status available.json 0.35.1": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status available.json 0.36.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='current', line='update: bantamkit-mcp 0.36.0 is current as of 2026-09-19.')"
+  ],
+  "status available.json 0.40.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.36.0.')"
+  ],
+  "status broken.json 0.35.1": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status broken.json 0.36.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status broken.json 0.40.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status current.json 0.35.1": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='current', line='update: bantamkit-mcp 0.35.1 is current as of 2026-09-20.')"
+  ],
+  "status current.json 0.36.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.35.1.')"
+  ],
+  "status current.json 0.40.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.35.1.')"
+  ],
+  "status home": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status missing.json 0.35.1": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "status missing.json 0.36.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "status missing.json 0.40.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='never', line='update: never checked.')"
+  ],
+  "status nodate.json 0.35.1": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status nodate.json 0.36.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status nodate.json 0.40.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status notdict.json 0.35.1": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status notdict.json 0.36.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status notdict.json 0.40.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status vprefix.json 0.35.1": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status vprefix.json 0.36.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status vprefix.json 0.40.0": [
+   "XUpdateStatus",
+   "XUpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ]
+ },
+ "_DATE_PREFIX": {
+  "decide ahead": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "decide current": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "decide record": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "line ahead.json": "'update: the update record could not be read.'",
+  "line available.json": "'update: the update record could not be read.'",
+  "line current.json": "'update: the update record could not be read.'",
+  "line home": "'update: the update record could not be read.'",
+  "line nodate.json": "'update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.'",
+  "npm available.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status ahead.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status ahead.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status ahead.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status available.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status available.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status available.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status current.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status current.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status current.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "status nodate.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status nodate.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: bantamkit-mcp 0.36.0 is current as of 19.')"
+  ],
+  "status nodate.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.36.0.')"
+  ]
+ },
+ "_VERSION": {
+  "line vprefix.json": "'update: bantamkit-mcp 0.35.1 is running; the package index has v0.40.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.'",
+  "status vprefix.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has v0.40.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status vprefix.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.36.0 is running; the package index has v0.40.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status vprefix.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.40.0 is running; the package index has v0.40.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ]
+ },
+ "_checked_date": {
+  "decide current": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: bantamkit-mcp 0.36.0 is current as of DATE.')"
+  ],
+  "line current.json": "'update: bantamkit-mcp 0.35.1 is current as of DATE.'",
+  "line nodate.json": "'update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.'",
+  "status available.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: bantamkit-mcp 0.36.0 is current as of DATE.')"
+  ],
+  "status current.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: bantamkit-mcp 0.35.1 is current as of DATE.')"
+  ],
+  "status nodate.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status nodate.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='current', line='update: bantamkit-mcp 0.36.0 is current as of DATE.')"
+  ],
+  "status nodate.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.36.0.')"
+  ]
+ },
+ "_home": {
+  "line home": {
+   "msg": "maximum recursion depth exceeded",
+   "raise": "RecursionError"
+  },
+  "load home": {
+   "msg": "maximum recursion depth exceeded",
+   "raise": "RecursionError"
+  },
+  "path": {
+   "msg": "maximum recursion depth exceeded",
+   "raise": "RecursionError"
+  },
+  "status home": {
+   "msg": "maximum recursion depth exceeded",
+   "raise": "RecursionError"
+  }
+ },
+ "_latest_in": {
+  "line vprefix.json": "'update: bantamkit-mcp 0.35.1 is running; the package index has 9.9.9 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.'",
+  "npm ahead.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 9.9.9 — run `CMD`, then reconnect the host.')"
+  ],
+  "npm current.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 9.9.9 — run `CMD`, then reconnect the host.')"
+  ],
+  "npm vprefix.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 9.9.9 — run `CMD`, then reconnect the host.')"
+  ],
+  "status vprefix.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 9.9.9 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status vprefix.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.36.0 is running; the package index has 9.9.9 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ],
+  "status vprefix.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.40.0 is running; the package index has 9.9.9 — run `\"<PYTHON>\" -m bantamkit.mcpserver --update`, then reconnect the host.')"
+  ]
+ },
+ "compare_versions": {
+  "decide current": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.36.0.')"
+  ],
+  "line current.json": "'update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.35.1.'",
+  "status available.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.36.0.')"
+  ],
+  "status current.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.35.1.')"
+  ]
+ },
+ "decide": {
+  "decide record": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `WRAPPED`, then reconnect the host.')"
+  ],
+  "line available.json": "'update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `WRAPPED`, then reconnect the host.'",
+  "npm available.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.37.0 — run `WRAPPED`, then reconnect the host.')"
+  ],
+  "status available.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `WRAPPED`, then reconnect the host.')"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `WRAPPED`, then reconnect the host.')"
+  ]
+ },
+ "load_record": {
+  "line ahead.json": "'update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.'",
+  "line available.json": "'update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.'",
+  "line current.json": "'update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.'",
+  "line home": "'update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.1.'",
+  "line nodate.json": "'update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.'",
+  "line vprefix.json": "'update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.'",
+  "load ahead.json": "('record', {'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}})",
+  "load available.json": "('record', {'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}})",
+  "load broken.json": "('unreadable', {'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}})",
+  "load current.json": "('record', {'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}})",
+  "load home": "('record', {'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}})",
+  "load missing.json": "('absent', {'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}})",
+  "load nodate.json": "('record', {'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}})",
+  "load notdict.json": "('unreadable', {'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}})",
+  "load vprefix.json": "('record', {'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}})",
+  "npm available.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='unreadable', line='update: the update record could not be read.')"
+  ],
+  "read ahead.json": "{'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}}",
+  "read available.json": "{'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}}",
+  "read broken.json": "{'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}}",
+  "read current.json": "{'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}}",
+  "read missing.json": "{'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}}",
+  "read nodate.json": "{'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}}",
+  "read notdict.json": "{'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}}",
+  "read vprefix.json": "{'pypi': {'latest': '0.1', 'checked_at': '2020-01-01'}}",
+  "status ahead.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.')"
+  ],
+  "status ahead.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.1.')"
+  ],
+  "status ahead.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.1.')"
+  ],
+  "status available.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.')"
+  ],
+  "status available.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.1.')"
+  ],
+  "status available.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.1.')"
+  ],
+  "status current.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.')"
+  ],
+  "status current.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.1.')"
+  ],
+  "status current.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.1.')"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.')"
+  ],
+  "status nodate.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.')"
+  ],
+  "status nodate.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.1.')"
+  ],
+  "status nodate.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.1.')"
+  ],
+  "status vprefix.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.35.1 is ahead of the package index, which has 0.1.')"
+  ],
+  "status vprefix.json 0.36.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.36.0 is ahead of the package index, which has 0.1.')"
+  ],
+  "status vprefix.json 0.40.0": [
+   "UpdateStatus",
+   "UpdateStatus(state='ahead', line='update: bantamkit-mcp 0.40.0 is ahead of the package index, which has 0.1.')"
+  ]
+ },
+ "record_path": {
+  "line home": "'update: never checked.'",
+  "load home": "('absent', None)",
+  "path": [
+   "Path",
+   "<ROOT>/.bantamkit/alt.json"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='never', line='update: never checked.')"
+  ]
+ },
+ "update_command": {
+  "command": "'REBOUND --update'",
+  "decide record": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `REBOUND --update`, then reconnect the host.')"
+  ],
+  "line available.json": "'update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `REBOUND --update`, then reconnect the host.'",
+  "status available.json 0.35.1": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `REBOUND --update`, then reconnect the host.')"
+  ],
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='available', line='update: bantamkit-mcp 0.35.1 is running; the package index has 0.36.0 — run `REBOUND --update`, then reconnect the host.')"
+  ]
+ },
+ "update_status": {
+  "line ahead.json": "'y'",
+  "line available.json": "'y'",
+  "line broken.json": "'y'",
+  "line current.json": "'y'",
+  "line home": "'y'",
+  "line missing.json": "'y'",
+  "line nodate.json": "'y'",
+  "line notdict.json": "'y'",
+  "line vprefix.json": "'y'",
+  "npm ahead.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='x', line='y')"
+  ],
+  "npm available.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='x', line='y')"
+  ],
+  "npm broken.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='x', line='y')"
+  ],
+  "npm current.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='x', line='y')"
+  ],
+  "npm missing.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='x', line='y')"
+  ],
+  "npm nodate.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='x', line='y')"
+  ],
+  "npm notdict.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='x', line='y')"
+  ],
+  "npm vprefix.json": [
+   "UpdateStatus",
+   "UpdateStatus(state='x', line='y')"
+  ],
+  "status ahead.json 0.35.1": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status ahead.json 0.36.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status ahead.json 0.40.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status available.json 0.35.1": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status available.json 0.36.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status available.json 0.40.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status broken.json 0.35.1": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status broken.json 0.36.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status broken.json 0.40.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status current.json 0.35.1": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status current.json 0.36.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status current.json 0.40.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status home": [
+   "UpdateStatus",
+   "UpdateStatus(state='x', line='y')"
+  ],
+  "status missing.json 0.35.1": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status missing.json 0.36.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status missing.json 0.40.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status nodate.json 0.35.1": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status nodate.json 0.36.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status nodate.json 0.40.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status notdict.json 0.35.1": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status notdict.json 0.36.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status notdict.json 0.40.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status vprefix.json 0.35.1": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status vprefix.json 0.36.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  },
+  "status vprefix.json 0.40.0": {
+   "msg": "<lambda>.<locals>.<lambda>() got an unexpected keyword argument 'path'",
+   "raise": "TypeError"
+  }
+ }
+}
