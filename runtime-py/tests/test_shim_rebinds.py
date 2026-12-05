@@ -95,15 +95,15 @@ def documents(root: Path) -> list[str]:
 def tree(root: Path) -> None:
     (root / "sub").mkdir()
     (root / "node_modules").mkdir()
-    (root / "a.py").write_text("from b import helper_fn\n# comment helper_two\nclass Alpha:\n    pass\ndef run_alpha():\n    return helper_fn() + helper_two()\n")
-    (root / "b.py").write_text('def helper_fn():\n    """doc Alpha"""\n    return 1\ndef helper_two():\n    return Alpha\n')
-    (root / "sub" / "c.ts").write_text("export function gamma_fn() { return helper_fn(); }\nexport const zeta = 1;\n// run_alpha\n")
-    (root / "node_modules" / "d.js").write_text("function deep_fn() { return gamma_fn(); }\n")
-    (root / "big.py").write_text("def big_one():\n    pass\n" + "x = 1\n" * 30)
-    (root / "notes.md").write_text("Alpha helper_fn\n")
-    (root / "empty.py").write_text("x = 1\n")
+    (root / "a.py").write_text("from b import helper_fn\n# comment helper_two\nclass Alpha:\n    pass\ndef run_alpha():\n    return helper_fn() + helper_two()\n", encoding="utf-8")
+    (root / "b.py").write_text('def helper_fn():\n    """doc Alpha"""\n    return 1\ndef helper_two():\n    return Alpha\n', encoding="utf-8")
+    (root / "sub" / "c.ts").write_text("export function gamma_fn() { return helper_fn(); }\nexport const zeta = 1;\n// run_alpha\n", encoding="utf-8")
+    (root / "node_modules" / "d.js").write_text("function deep_fn() { return gamma_fn(); }\n", encoding="utf-8")
+    (root / "big.py").write_text("def big_one():\n    pass\n" + "x = 1\n" * 30, encoding="utf-8")
+    (root / "notes.md").write_text("Alpha helper_fn\n", encoding="utf-8")
+    (root / "empty.py").write_text("x = 1\n", encoding="utf-8")
     (root / "bad.py").write_bytes(b"def bad_fn():\n    \xff\n")
-    (root / "é.py").write_text("def accent_fn():\n    return gamma_fn()\n")
+    (root / "é.py").write_text("def accent_fn():\n    return gamma_fn()\n", encoding="utf-8")
 
 
 def shape(value: object) -> object:
@@ -149,7 +149,7 @@ def doc_workload(root: Path, names: list[str]) -> dict[str, object]:
 
 
 def rm_workload(root: Path) -> dict[str, object]:
-    src = (root / "a.py").read_text()
+    src = (root / "a.py").read_text(encoding="utf-8")
     return {
         "map": call(R.repo_map, root, focus=["a.py"], budget=4000),
         "map_files": call(R.repo_map, root, focus=["b.py"], budget=4000, files=["b.py", "a.py", "sub/c.ts", "notes.md"]),
@@ -336,7 +336,7 @@ def _changed(record: dict[str, dict[str, object]], name: str) -> dict[str, objec
 
 
 def _check(kind: str) -> None:
-    record = json.loads(RECORD.read_text())[kind]
+    record = json.loads(RECORD.read_text(encoding="utf-8"))[kind]
     got = answers(kind)
     assert got["(restored)"] == got["(none)"], "a rebinding outlived its restore"
     wrong = {}
@@ -361,7 +361,7 @@ def test_every_repomap_rebinding_reaches_the_read_as_at_f32caa4a() -> None:
 def test_the_record_holds_a_change_for_each_reaching_name() -> None:
     """What the record proves: each name below changed f32caa4a's answers (so this file would
     see it ignored), and each name it lists as inert there changes nothing here either."""
-    record = json.loads(RECORD.read_text())
+    record = json.loads(RECORD.read_text(encoding="utf-8"))
     inert = {
         kind: sorted(name for name in record[kind] if name != "(none)" and not record[kind][name])
         for kind in record
@@ -414,4 +414,4 @@ def record() -> dict[str, dict[str, object]]:
 
 
 if __name__ == "__main__":
-    Path(sys.argv[1]).write_text(json.dumps(record(), indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+    Path(sys.argv[1]).write_text(json.dumps(record(), indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
