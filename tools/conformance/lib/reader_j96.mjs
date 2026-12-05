@@ -31,6 +31,7 @@ import { deflateRawSync, crc32 as zlibCrc32 } from 'node:zlib';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PINS = join(HERE, 'reader_j96.pins.json');
 export const UNRULED_J96 = 'UNRULED DIVERGENCE (J96-1): not ruled in docs/porting.md and not fixed; ';
+export const UNRULED_J96P = 'UNRULED DIVERGENCE (J96-P): not ruled in docs/porting.md and not fixed; ';
 
 // ------------------------------------------------------------------ a raw zip writer
 //
@@ -481,7 +482,42 @@ function unruledShapes() {
   };
 }
 
-/** Every file this lib adds, as `{agree: {name: bytes}, unruled: {name: {bytes, why}}}`. */
+/**
+ * J96-P: the `.rels` path of a member whose name carries `.` / `..` segments. A `/`-rooted sheet
+ * Target is used as written (both readers strip the slash and nothing else), so a package can
+ * hold a member literally named `xl/./worksheets/sheet1.xml`. The sheet's own relationships are
+ * then looked up at `posix.join(dirname, '_rels', basename + '.rels')` on Node, which normalises
+ * (`xl/worksheets/_rels/sheet1.xml.rels`), and at `posixpath.join(...)` on Python, which does not
+ * (`xl/./worksheets/_rels/sheet1.xml.rels`). The two files put the drawing's relationships at one
+ * path each, so one side finds the image the sheet shows and the other does not. Found by J96-4
+ * (`relsMemberOf`, `test_docread_seams.py`); `docread.ts` at 9831c24e joined the same way, so it
+ * predates the generated reader.
+ */
+function unruledShapesJ96P() {
+  const written = 'xl/./worksheets/sheet1.xml';
+  const drawingRels = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>';
+  const pkg = (relsAt) => rawZip([
+    member('[Content_Types].xml', CT),
+    member('xl/workbook.xml', WB),
+    member('xl/_rels/workbook.xml.rels', wbRels(`/${written}`)),
+    member(written, SHEET),
+    member(relsAt, drawingRels),
+    member('xl/media/image1.png', 'png'),
+  ]);
+  return {
+    'rels-of-dot-segment-member-normalised.xlsx': {
+      bytes: pkg('xl/worksheets/_rels/sheet1.xml.rels'),
+      why: 'a sheet member literally named `xl/./worksheets/sheet1.xml` (its `/`-rooted Target used as written) whose relationships sit at the NORMALISED path `xl/worksheets/_rels/sheet1.xml.rels`: Node\'s `posix.join` looks there and counts the sheet\'s image in the part\'s `media` omission; Python\'s `posixpath.join` looks at `xl/./worksheets/_rels/sheet1.xml.rels`, finds nothing, and the part carries no media omission (the package-level count is the same on both). Found by J96-4 (`relsMemberOf`), present since before the generated reader.',
+    },
+    'rels-of-dot-segment-member-as-written.xlsx': {
+      bytes: pkg('xl/./worksheets/_rels/sheet1.xml.rels'),
+      why: 'the same package with the relationships at the path AS WRITTEN, `xl/./worksheets/_rels/sheet1.xml.rels`: now Python finds them and counts the image on the part and Node does not. The pair is the whole of the difference: neither side is right about both.',
+    },
+  };
+}
+
+/** Every file this lib adds, as `{agree: {name: bytes}, unruled: {name: {bytes, why, unit}}}`. */
 export function j96Files() {
   const agree = {};
   for (const [k, v] of Object.entries(zipShapes())) agree[`j96-zip-${k}`] = v;
@@ -493,8 +529,13 @@ export function j96Files() {
   agree['j96-html-latin1-meta.html'] = latin('<html><head><meta charset="iso-8859-1"></head><body><p>caf\xe9</p>');
   for (const [k, v] of Object.entries(textShapes())) agree[`j96-text-${k}`] = v;
   for (const [k, v] of Object.entries(mimeShapes())) agree[`j96-mime-${k}`] = v;
+  // J96-P: a `charset` label holding a NUL (J96-1's `l010.mht`): both read the body as UTF-8.
+  // 0.40.0's Python raised `ValueError: embedded null character` out of `extract`; since #344
+  // (`stdlib312.codec_decode`) the label falls back to UTF-8 (migration row 79).
+  agree['j96p-mime-charset-holds-a-nul.mht'] = mime(`charset="UTF-8${String.fromCharCode(0)}"`, 'caf=C3=A9');
   const unruled = {};
-  for (const [k, v] of Object.entries(unruledShapes())) unruled[`j96-${k}`] = v;
+  for (const [k, v] of Object.entries(unruledShapes())) unruled[`j96-${k}`] = { ...v, unit: 'J96-1' };
+  for (const [k, v] of Object.entries(unruledShapesJ96P())) unruled[`j96p-${k}`] = { ...v, unit: 'J96-P' };
   return { agree, unruled };
 }
 

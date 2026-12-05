@@ -208,5 +208,25 @@
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=9 rows=1:6d420ffde81c1303 omissions=[]"
   }
+ },
+ "j96p-rels-of-dot-segment-member-as-written.xlsx": {
+  "python": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}},{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
+  },
+  "node": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
+  }
+ },
+ "j96p-rels-of-dot-segment-member-normalised.xlsx": {
+  "python": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
+  },
+  "node": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}},{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
+  }
  }
 }

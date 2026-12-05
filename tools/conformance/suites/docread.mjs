@@ -47,7 +47,7 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { j96Brief, j96Files, j96Pages, j96Pins, j96Record, UNRULED_J96 } from '../lib/reader_j96.mjs';
+import { j96Brief, j96Files, j96Pages, j96Pins, j96Record, UNRULED_J96, UNRULED_J96P } from '../lib/reader_j96.mjs';
 
 export const name = 'docread';
 export const summary = 'the reader: sniff, rows, omissions and refusals over the same files, and the pdf/doc/rtf rulings';
@@ -1671,17 +1671,21 @@ export async function run(ctx) {
   if (j96Record(j96Observed)) notes.push(`J96-1: pins RECORDED for ${j96Names.length} unruled files, nothing compared`);
   const j96Pinned = j96Pins();
   j96Names.forEach((n, i) => {
-    cases.push({ name: `ruling: ${n}`, kind: 'json', expected: j96Py[i], actual: j96Node[i], ruling: UNRULED_J96 + j96.unruled[n].why });
+    const unit = j96.unruled[n].unit;
+    const prefix = unit === 'J96-P' ? UNRULED_J96P : UNRULED_J96;
+    cases.push({ name: `ruling: ${n}`, kind: 'json', expected: j96Py[i], actual: j96Node[i], ruling: prefix + j96.unruled[n].why });
     for (const side of ['python', 'node']) {
       cases.push({
-        name: `${n}: the ${side === 'python' ? 'reference' : 'port'} answers as pinned (J96-1)`,
+        name: `${n}: the ${side === 'python' ? 'reference' : 'port'} answers as pinned (${unit})`,
         kind: 'json',
         expected: j96Pinned[n]?.[side] ?? '<no pin recorded>',
         actual: j96Observed[n][side],
       });
     }
   });
-  notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length} UNRULED DIVERGENCE files pinned per side`);
+  const j96pCount = j96Names.filter((n) => j96.unruled[n].unit === 'J96-P').length;
+  notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length - j96pCount} UNRULED DIVERGENCE files pinned per side`);
+  notes.push(`J96-P: ${j96pCount} UNRULED DIVERGENCE files pinned per side (the .rels path of a member named with . segments)`);
 
   notes.push(
     `${names.length} files: ${readBoth} read on both sides, ${refusedBoth} refused on both, ${ruled} ruled ` +
