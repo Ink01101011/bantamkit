@@ -5034,6 +5034,113 @@ proof does not apply), while the scan takes 1,219 ms against 1,666 ms (single pa
 interpreted)` on the platform wheel (the compiled gate at 96890fca: `51 of 51 compile-set modules from
 extensions`).
 
+**J96-4: `docread` generated, its parsers kept behind seams.** `runtime-ts/src/docread.ts` and
+`runtime-ts/src/docerror.ts` (`DocumentReadError`, a module of its own so the seams raise it without
+a cycle) are compiled in the G1-G8 call to `_generated/docread.py` and `_generated/docerror.py`.
+Everything the reader decides is generated: what a file IS (`sniff`), the xlsx / docx / html /
+mhtml / text rows and their omissions, `extract`, `page` and its byte cut, every ceiling and every
+refusal sentence. What it parses with is not: `runtime-ts/src/docseams.ts` (not compiled) holds
+the primitives, moved verbatim out of `docread.ts`, and each one the generated module reaches is an
+`[[adapter]]` row (39) whose Python half is the hand-written reader's own primitive. No owner ruling
+on J96-1's divergences was needed, because no Python answer moves; `tools/ts2py/RULES.md`, *J96-4*,
+has the rows, the respellings and why no emitter rule is new.
+
+`bantamkit/docread.py` is the shim: the frozen `Document` / `Part` / `Omission` / `Page` /
+`Container`, its 63 public names (the four stdlib module names included), the ceilings callers and
+tests set (`TEXT_MAX_BYTES`, `XLSX_MAX_TEXT_BYTES`, `ZIP_MEMBER_MAX_BYTES`, `_HEAD_BYTES`, `TEXTUTIL`;
+handed to the generated module before each call and held equal to its literals at import),
+`html_rows` and its bounded `unescape` (`HTML_UNESCAPE_BOUNDED`, the `HTMLParser` rebinding),
+`_decoded_payload`, and the Python-only arms: `extract_pdf` over `pdfread.py` and
+`extract_textutil`, which the generated `extract` reaches through the `readPythonOnly` seam (Node
+answers `null` there and keeps refusing pdf, doc and rtf). Two Python answers the generated code
+cannot give are kept in the shim: a `part` key that is neither a `str` nor an `int` within 2**53
+(`True`, `1.0`, `None`, `2**64`) and a `page` argument that is not such an `int` (`"last"`, `1.5`,
+`True`) take the hand-written rule, so they answer and raise as v0.40.0 did.
+
+The seams, each a place where an "as Node" ruling becomes a small follow-up (swap the row's Python
+half for the generated port of the TypeScript beside it, or drop the row and compile the function):
+
+| seam (`docseams.ts`) | Python half | divergences it holds (J96-1) |
+|---|---|---|
+| `ZipReader` (open / from / namelist / infolist / has / declaredSize / read), `isDamagedMember`, `isUnreadableOptional`, `crc32` | `zipfile.ZipFile`, `zlib` | DZ1-DZ3 |
+| `parseXml`, `XmlElement` | `ET.fromstring` (expat) | DX1-DX7 |
+| `htmlRows`, `unescape` | `HTMLParser` with the capped `unescape` | DH1 |
+| `mimeLeaves`, `decodeBody`, `decodeCharset`, `pyCodecModule`, `pyNormalizeEncoding` | `email` (default policy), `stdlib312.codec_decode` | DC1-DC6 |
+| `decodeQuotedPrintable`, `a2bUu`, `decodeUu` | `binascii`, `email.message._decode_uu` | none found |
+| `normJoin`, `relsMemberOf`, `posixDirname` | `posixpath` | DZ4; NEW: `relsMemberOf` of a member named with `.` / `..` segments (below) |
+| `utf8Scan`, `decodeUtf8`, `utf8Length`, `utf8Cut`, `bytesRepr`, `pySplit`, `pySplitlines`, `pyInt`, `htmlHead` | the CPython call the hand-written reader made | none (`pyInt` past 2**53 differs and is unobservable) |
+| `statPath`, `readPrefix`, `fileSize`, `isOsError`, `errorMessage`, `readPythonOnly` | `pathlib` / `os` through `stdlib312`, `str(exc)`, the pdf and textutil arms | — (`readPythonOnly` is roadmap decision 1, not a divergence) |
+
+`runtime-py/tests/test_docread_seams.py` asks each seam's two halves the same 632 questions (every
+byte through `bytesRepr`, UTF-8 scans final and not, cuts at every byte, whitespace classes,
+integer strings, labels, charsets, XML, HTML, MIME, paths, zip calls) and holds the answers equal; red
+under a one-bit change to a Python half. Four answers differ and are pinned there, UNRULED: `pyInt`
+past 2**53 (a float on Node; every use is a lookup both sides miss), DZ4's trailing `/`, and a NEW
+one: Node's `posix.join` normalises the `.rels` path of a member whose name carries `.` or `..`
+segments (`xl/./worksheets/sheet1.xml` -> `xl/worksheets/_rels/sheet1.xml.rels`) and `posixpath.join`
+does not. It is reachable only through a crafted package (a `/`-rooted sheet Target is used as
+written, so a member literally named that way has its drawing rels looked up at two different
+paths); it predates this unit (`docread.ts` at 9831c24e joins the same way) and no fixture pins it
+yet.
+
+The sweep (three-way, scripts in the unit's scratch): J96-1's corpus (406 real files, 658 mutated, 77
+XML, 228 HTML, 321 text, 104 charset-label MIME files, 11 MIME header files, the astral page file)
+and the 13 files of `runtime-py/tests/data/docread`, 1,818 files: `sniff`, `extract` (the whole
+document) and 23 `page` calls each (string, negative, bool, float, huge and missing part keys;
+offsets, limits and byte ceilings including non-ints), 30,063 calls. The branch base (9831c24e) and
+the shim over the generated module answer all of them identically, exception class names and
+messages included; so does v0.40.0's module, except one file that the branch base already reads
+and v0.40.0 refused (`l010.mht`, a `charset="UTF-8\0"` label: v0.40.0 raised `ValueError: embedded
+null character` out of `extract`; since #344's `stdlib312.codec_decode` the label falls back to
+UTF-8; not a J96-4 change, and not yet in the CHANGELOG). 137 edge calls (missing, unreadable,
+looping, directory, NUL, `Path`, `bytes`, `int`, `None` paths; odd keys and page arguments) answer
+identically on v0.40.0 and here. Against Node (20,241 comparable calls): 19,696 agree, 268 are
+pdf / doc / rtf (ruled: Node refuses), 277 differ, all on the 64 files J96-1 found (4 mutated
+zips, DZ1-DZ4; 14 XML, DX1-DX7; 27 text and 12 label files, DC1-DC5; 6 MIME header files, DC6; the
+ruled `rfc2231-charset.eml`) or a page of one of them, and the branch base differs from Node on the
+same calls.
+
+Timings, interleaved, best of 7, ms (J96-1's bench scripts and inputs; CPython 3.12.13, Node
+v26.13.0; before = the branch base 9831c24e, its compiled build from the J96-3 gate; after =
+3ff9f953, its compiled build from this unit's gate):
+
+| input | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| xlsx small | 0.861 | 1.179 | 0.834 | 1.005 | 4.46 | 4.42 |
+| xlsx large | 447.5 | 1570.7 | 447.7 | 1014.8 | 783.8 | 760.2 |
+| docx small | 0.374 | 0.414 | 0.386 | 0.409 | 0.556 | 0.554 |
+| docx large | 1.789 | 4.151 | 1.836 | 3.344 | 3.834 | 3.845 |
+| text small | 0.265 | 0.808 | 0.274 | 0.486 | 2.381 | 2.472 |
+| text large | 48.5 | 67.5 | 49.0 | 63.3 | 43.5 | 43.4 |
+| html small | 1.066 | 1.141 | 1.044 | 1.096 | 1.457 | 1.474 |
+| html large | 315.8 | 323.0 | 308.2 | 320.9 | 72.0 | 72.4 |
+| mhtml small | 1.428 | 1.487 | 1.411 | 1.488 | 1.404 | 1.392 |
+| mhtml large | 129.9 | 134.1 | 130.8 | 133.6 | 64.1 | 64.3 |
+| pdf small | 1.029 | 1.056 | 1.046 | 1.108 | refused | refused |
+| pdf large | 2384.9 | 2386.7 | 2369.9 | 2381.2 | refused | refused |
+
+Charset decode (1 MiB, `stdlib312.codec_decode`, the call the `decodeCharset` / `decodeBody` rows
+make) is unchanged by construction: cp1252 0.482 / 0.495 / 0.479 / 0.501 ms (pure before / after,
+compiled before / after), shift_jis 1.411 / 1.336 / 1.461 / 1.461, gbk 1.410 / 1.178 / 1.222 /
+1.237, utf_8 0.370 / 0.367 / 0.404 / 0.372; every one of the twelve labels within noise.
+
+**NOT closed, reported:** the workbook path. `xlsx-large` (300,000 cells) is 3.5x the hand-written
+reader pure and 2.3x compiled (Node: 760 ms, so the pure build is now slower than Node there and
+the compiled one 1.3x faster), `docx-large` 2.3x / 1.8x, `text-large` 1.39x / 1.29x,
+and `text-small` 0.27 -> 0.81 / 0.49 ms (the generated module's per-call work, not the file).
+The cost is the generated per-cell work: each cell is three to five calls through `_js_dispatch` /
+`_js_invoke` on an adapter `XmlElement` (a `get` that `Map.get` shares its name with), a
+`_js_m_exec` for its reference and the runtime's Map. Three respellings took `xlsx-large` from
+1,953 to 1,571 ms pure (one pass for `clean`, a column-fold memo, `t` read once). What would close
+it is either a seam one level up (the sheet's cells handed over as plain rows by the Python half)
+or emitter work on method calls of an imported class; neither is a respelling, so it waits for the
+owner. html, mhtml and pdf are within 2-5% (their time is in `HTMLParser`, `email` and `pdfread`).
+
+**The compiled build counts.** The compile set is 53 modules (52 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 54 interpreted)` on a checkout and `mypyc (53 compiled, 1
+interpreted)` on the platform wheel (the compiled gate at 3ff9f953: `53 of 53 compile-set modules from
+extensions`).
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**

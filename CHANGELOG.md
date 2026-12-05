@@ -546,6 +546,16 @@ entry holding `link/..` or an absolute path, a NUL in a path, `None` or a float 
 Python package keeps its 0.40 answer; those 13 calls are pinned and wait for a ruling
 (`docs/porting.md`, *G8 as it stands*).
 
+The document reader (`bantamkit.docread`: `sniff`, `extract`, `page` and the `document_read` tool's
+engine) is compiled from `runtime-ts/src/docread.ts` as well (#316 G8, J96-4); `bantamkit/docread.py`
+keeps its public names, dataclasses and ceilings over it. It still parses with CPython: the zip
+container (`zipfile`, `zlib`), the XML (expat), the HTML (`html.parser`), the MIME message (`email`)
+and the charset decode (CPython's codecs) are adapter rows to the code 0.40 ran, and PDF, `.doc` and
+`.rtf` are read by the same Python as before. No answer changes: over 1,818 files and 30,063 calls
+the reader answers what this branch answered before it, and where 0.40's Python and npm packages
+already answered differently the Python package keeps its answer, unruled (`docs/porting.md`, *G8 as
+it stands*).
+
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1
