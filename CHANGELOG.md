@@ -463,6 +463,13 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     SessionStart exported nothing. Now `_real_dir` answers the on-disk spelling, as the npm
     package does: no export and `dream-skip` (`single-layer`) in the first case, the export in
     the second (owner ruling of 2026-12-04, Q1, the `realDir` half).
+70. **The hook reads an odd payload as the npm package does.** Its dispatch is now generated
+    (`bantamkit/_generated/hookadapter.py`). A payload with no `hook_event_name` (empty stdin, a
+    top-level array) is logged as `{"action": "ignored"}`; 0.40 logged `"event": null` as well
+    (Q3). A Read whose `file_path` holds a NUL is a missing file and nothing is logged; 0.40
+    logged an `error` record, `ValueError: stat: embedded null character in path` (Q4). A
+    `cwd` that is not a string is treated as absent: the hook reads the process cwd, and the usage
+    event's `project` is `""`; 0.40 named a project from the value (`"x"` for `["x"]`) (Q5).
 
 ### Changed (npm)
 

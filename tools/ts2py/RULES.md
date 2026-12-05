@@ -2998,3 +2998,27 @@ unchanged (no provider row named the removed function).
 Moved: `_generated/hooknative.py` (new), `_generated/tiers.py` (its import of
 `native_memory_dir` and the rebound binding), `_ts2py_adapters.py` (`native_memory_dir` out,
 `hook_message` in, the three widened rows). Every other generated module recompiles byte for byte.
+
+## J95-7B (#316 G7: `hookadapter.ts` generated, the hook dispatch's sync core)
+
+`runtime-ts/src/hookadapter.ts` is compiled in the G1-G7 call (`_generated/hookadapter.py`); its
+process steps stay in `hookio.ts` (not compiled) behind adapter rows. No emitter rule is new and no
+emitter rule changed: every other generated module recompiles byte for byte (`_ts2py_adapters.py`
+aside, re-emitted with the rows below).
+
+### Adapters (J95-7B)
+
+New rows (`hookio.ts`, kind `function`), each so a runtime keeps its own answer:
+`promptChars` → `hook_prompt_chars` (the ruled `promptFingerprint.chars`: UTF-16 units on Node,
+code points on Python) and `mirrorRefusal` → `hook_mirror_refusal` (Node catches every error the
+mirror's save throws; Python re-raises an `OSError`, the hand-written answer, held for J95-F: owner
+ruling H3 of 2026-12-05 is "as Node").
+
+Widened (`tools/ts2py-bantamkit/adapters.py`, probe `tests/j95_7b.rs` against Node v26.13.0, each
+piece red under a mutation): `write_file_sync(fd, string)` writes the string's UTF-8 (a lone
+surrogate as U+FFFD) at the descriptor's position and leaves it open, and `(path, string)` with no
+options is `'utf8'`; `Hash.update(string)` with no encoding is `'utf8'`, and with `'latin1'` takes
+each UTF-16 unit's low byte.
+
+`ref/ts2py_ref.py` and `lib/adaptermembers.mjs` gained the dict producers `hook_compact_child`
+(`CompactChild`), `hook_dream_child` (`DreamChild`) and `hook_update_signal` (`UpdateSignal`).

@@ -69,7 +69,10 @@ for any other feature. A shim or adapter change is still Python-side work and mu
 two answers identical. The halves ts2py cannot compile because they `await` a drafter
 (`skilldraft.ts`, `skillinstall.ts`, `skillmine.ts`, `skillpropose.ts`, over their generated
 `*core` modules; #316 G6) stay hand-written in both runtimes for 1.0.0, so a change there is
-two-runtime work as above (`docs/porting.md`, *G6 as it stands*).
+two-runtime work as above (`docs/porting.md`, *G6 as it stands*). The hook's dispatch is generated
+(`hookadapter.ts`, #316 G7); its process steps (`hookio.ts`: stdout, the compaction and dream
+children, the update probe) are adapter rows, and its stdin shells (`hookshell.ts`,
+`bantamkit/hookadapter.py`) stay hand-written in both runtimes (owner ruling Q2).
 
 The compiled build is a gate too (#316 G4, J90-P7/P8): a change that reaches `_generated/` must keep
 pytest and `--all` green with the mypyc extensions beside the `.py` files as well as on the pure

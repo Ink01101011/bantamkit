@@ -19,15 +19,20 @@ constants, `_js_or` / `_js_str` (`hooknative` reads the payload with them), `_DR
 seams tests patch (`secrets.token_hex` names the ledger temp; `via_enabled` here gates the
 context build).
 
-WHERE THE GENERATED DISPATCH WOULD MOVE A PYTHON ANSWER WITHOUT A RULING, the hand-written answer
-is kept here, each pinned UNRULED in `tools/conformance/suites/lib/g7_j95b.mjs` (`hooks`):
+WHERE THE GENERATED DISPATCH WOULD MOVE A PYTHON ANSWER, the hand-written answer is HELD here (and
+in `hookio.ts`'s `mirrorRefusal` row, H3). The owner ruled H1-H5 "as Node" on 2026-12-05
+(`.shiftwork/briefs-job95/RULINGS.md`); unit J95-F lands them by deleting these holds:
   H1  a payload CPython's `json` reads and `JSON.parse` refuses (`NaN`, `Infinity`) is
       dispatched, not logged as `parse-error`: `run_hook` parses with `stdlib312.json_loads`, as
       the hand-written shell did, and only then with the JS reader;
   H2  a PostToolUse `tool_name` that is a list or an object raises `TypeError` (unhashable, the
       hand-written `in MIRROR_TOOLS`) after the touch and usage arms, logged as `error`;
+  H3  an `OSError` out of the mirror's save propagates (the hand-written arm caught only
+      `BantamError`), logged as `error`, where Node logs `mirror-refused`;
   H4  an emitted object holding a lone surrogate raises `UnicodeEncodeError` (`json.dumps` keeps
-      it, the strict encode refuses it) where `JSON.stringify` escapes it and writes.
+      it, the strict encode refuses it) where `JSON.stringify` escapes it and writes;
+  H5  nothing to hold: the generated `log` writes each record's keys in Node's order, and the
+      J95-7B sweep found the hand-written order equal to it on every record it compared.
 The names other generated modules answer and a Python shim holds (`touch.repo` F1,
 `touch.bashturn` F2-F4, `hooknative` S1-S4 and `_real_dir`) are rebound on the generated module to
 those shims' answers, so the dispatch reads what the hand-written arms read.
