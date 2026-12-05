@@ -532,6 +532,10 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `~/.claude/projects` no longer enters a junction or another reparse-point directory, so a
     transcript under one does not count as present and its session's lines are kept; 0.40 walked
     into it.
+79. **A MIME `charset` label holding a NUL is read as UTF-8** (#344). An `.eml` / `.mht` part
+    labelled `charset="UTF-8<NUL>"` now reads as UTF-8 text (`café`), as an unknown label does;
+    0.40 raised `ValueError: embedded null character` out of `docread.extract` (and the
+    `document_read` tool). `sniff` is unchanged (`mhtml`).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -555,6 +559,12 @@ and the charset decode (CPython's codecs) are adapter rows to the code 0.40 ran,
 the reader answers what this branch answered before it, and where 0.40's Python and npm packages
 already answered differently the Python package keeps its answer, unruled (`docs/porting.md`, *G8 as
 it stands*).
+
+The generated document reader reads large workbooks, Word documents and text files as fast as the
+hand-written one did (#316 G8, J96-P; a small workbook, HTML or MHTML file still takes up to 0.1 ms
+longer, `docs/porting.md`, *G8 as it stands*): one worksheet's cells, a document's paragraphs, the shared strings and a text file's lines
+are each walked by the Python reader's own loop behind a seam, and the zip a read opens is closed
+when the read ends, on a refusal or an error too, as 0.40 closed it. No answer changes.
 
 ### Changed (npm)
 

@@ -5080,8 +5080,8 @@ one: Node's `posix.join` normalises the `.rels` path of a member whose name carr
 segments (`xl/./worksheets/sheet1.xml` -> `xl/worksheets/_rels/sheet1.xml.rels`) and `posixpath.join`
 does not. It is reachable only through a crafted package (a `/`-rooted sheet Target is used as
 written, so a member literally named that way has its drawing rels looked up at two different
-paths); it predates this unit (`docread.ts` at 9831c24e joins the same way) and no fixture pins it
-yet.
+paths); it predates this unit (`docread.ts` at 9831c24e joins the same way); J96-P pins it in
+`--suite docread` (below).
 
 The sweep (three-way, scripts in the unit's scratch): J96-1's corpus (406 real files, 658 mutated, 77
 XML, 228 HTML, 321 text, 104 charset-label MIME files, 11 MIME header files, the astral page file)
@@ -5140,6 +5140,97 @@ owner. html, mhtml and pdf are within 2-5% (their time is in `HTMLParser`, `emai
 `build_identity` answers `none (0 compiled, 54 interpreted)` on a checkout and `mypyc (53 compiled, 1
 interpreted)` on the platform wheel (the compiled gate at 3ff9f953: `53 of 53 compile-set modules from
 extensions`).
+
+**J96-P: the generated reader's speed, its zips closed, one more difference pinned.** Profiled
+first (cProfile and per-stage timers over J96-1's bench inputs): on `xlsx-large` the generated cell
+loop alone (1,650,012 `_js_dispatch` calls, 300,000 `_js_m_exec`, 780,005 `DocXmlElement`
+wrappers) cost more than the whole hand-written loop (about 0.8 us a cell), so no respelling or
+emitter rule could reach parity there; `text-large` spent its extra time in a second UTF-8 decode,
+`_js_m_split`'s surrogate check and a 4 ms hash of the whole text in `_js_code_units`;
+`text-small` in a per-code-point `isBinaryControl` loop; `docx-large` in the paragraph walk.
+
+What changed (`tools/ts2py/RULES.md`, *J96-P*):
+- runtime, one fast path (G8-1): `_js_code_units` no longer looks a text longer than
+  `_JS_UNITS_LONGEST` up in a cache it is never stored in. Every other generated module
+  regenerates byte for byte.
+- respellings of `docread.ts`, Node's answers unchanged: `textKind` tests `BINARY_CONTROL` once;
+  `decodeHead` / `extractText` decode once (`utf8Prefix`).
+- coarser seams (option c), six adapter rows: `sheetTally` (one worksheet's cells: the `sheetRows`
+  loop, `cellText` and a `pyIndex` copy), `sharedStringTexts`, `paragraphRows`, `textRows`,
+  `utf8Prefix` and `ZipReader.close`. That moves 129 lines of TypeScript logic out of the
+  compiled `docread.ts` into `docseams.ts` (verbatim; 110 for the cells, 14 paragraphs, 5 text
+  lines) and adds 150 lines to `adapters.py`, the hand-written reader's own loops. The seams they
+  touch: `XmlElement` / `parseXml` (DX1-DX7: the Python half walks the same `ET.Element`),
+  `pyInt` / `pyIndex` (Python's `int()` on both readers as before), `utf8Length` (DC3 unchanged)
+  and `columnIndex`, which the Python half now spells itself (`_doc_column`, the hand-written
+  `_column`), held equal by the probe.
+- the zips are closed. The hand-written reader opened each zip in a `with` block (`_zip_kind`,
+  `extract_xlsx`, `extract_docx`); the generated one left `ZipFile` to reference counting. `zipKind`,
+  `sniff`, `extract`, `extractXlsx` and `extractDocx` now close the `ZipReader` they opened
+  (`try` / `finally`; a no-op on Node, whose reader holds a `Buffer`).
+
+`test_docread_seams.py` asks 785 questions now (98 worksheet tallies: every cell kind, reference
+shape, style and shared index, budgets that run out, five cells that raise), red under a one-off
+column in the Python half; and checks that every `ZipReader` opened by `extract` / `sniff` /
+`extract_xlsx` / `extract_docx` over 11 files (read, refused, raising) is closed, red with `close` a
+no-op, and that the same reads raise no `ResourceWarning` under `-W error -X dev`.
+
+The sweep (J96-4's harness and corpus: 1,818 files, 30,063 calls, the 104 label files and 137 edge
+calls) writes byte-identical answer files before and after this unit for the generated Python,
+for Node, and equal to the branch base's (9831c24e): no answer moved.
+
+UNRULED, pinned (J96-P): the `.rels` path of a member whose name carries `.` segments. Two packages
+whose sheet member is literally `xl/./worksheets/sheet1.xml` (a `/`-rooted Target, used as
+written), the drawing relationships at the normalised path in one and as written in the other: the
+port (`posix.join`) counts the sheet's image on the part in the first, the reference
+(`posixpath.join`) in the second. `--suite docread`: `ruling: j96p-rels-of-dot-segment-member-*.xlsx`
+(`UNRULED DIVERGENCE (J96-P)`, required to differ) and a literal per side in
+`lib/reader_j96.pins.json` (red when the two are swapped). Not ruled; neither side is right about
+both.
+
+Recorded: a MIME `charset` label holding a NUL (J96-1's `l010.mht`). v0.40.0 raised `ValueError:
+embedded null character` out of `extract`; since #344 (J90-P8F, `stdlib312.codec_decode`) the label
+falls back to UTF-8, as Node reads it. Measured on the v0.40.0 worktree and this tree (CPython
+3.12.13): a 1.0.0 move no row covered, so it is migration row 79 and CHANGELOG entry 79, pinned by
+the agreeing fixture `j96p-mime-charset-holds-a-nul.mht`.
+
+Timings, interleaved, best of 7, ms (J96-1's bench scripts and inputs; CPython 3.12.13, Node
+v26.13.0; before = the hand-written reader at 9831c24e and its compiled build from the J96-3 gate;
+J96-4 = that unit's table above; after = f2ecf31f and its compiled build from this unit's gate):
+
+| input | pure before | pure J96-4 | pure after | compiled before | compiled J96-4 | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|---|---|
+| xlsx small | 0.842 | 1.179 | 0.934 | 0.853 | 1.005 | 0.906 | 4.51 | 4.62 |
+| xlsx large | 446.3 | 1570.7 | 434.9 | 444.1 | 1014.8 | 433.3 | 792.9 | 744.5 |
+| docx small | 0.391 | 0.414 | 0.389 | 0.370 | 0.409 | 0.359 | 0.580 | 0.592 |
+| docx large | 1.787 | 4.151 | 1.717 | 1.779 | 3.344 | 1.600 | 3.878 | 3.773 |
+| text small | 0.268 | 0.808 | 0.264 | 0.267 | 0.486 | 0.243 | 2.398 | 2.375 |
+| text large | 49.1 | 67.5 | 48.0 | 49.0 | 63.3 | 47.8 | 43.0 | 44.0 |
+| html small | 1.060 | 1.141 | 1.147 | 1.044 | 1.096 | 1.118 | 1.447 | 1.453 |
+| html large | 317.0 | 323.0 | 322.7 | 309.0 | 320.9 | 321.5 | 72.8 | 72.5 |
+| mhtml small | 1.395 | 1.487 | 1.503 | 1.395 | 1.488 | 1.451 | 1.379 | 1.460 |
+| mhtml large | 130.2 | 134.1 | 133.1 | 131.3 | 133.6 | 131.9 | 64.1 | 64.3 |
+| pdf small | 0.975 | 1.056 | 0.996 | 1.036 | 1.108 | 1.063 | refused | refused |
+| pdf large | 2374.7 | 2386.7 | 2383.4 | 2369.1 | 2381.2 | 2399.9 | refused | refused |
+
+Closed: xlsx large, docx small and large, text small and large are at or below the hand-written
+reader, pure and compiled. **NOT closed, reported:** `xlsx-small` is +0.09 ms pure (1.11x) and
++0.05 ms compiled (1.06x), every one of its seven rounds above the before rounds; profiled warm it
+is 450 us against 402 us, spread over `dateFormats` (+9 us), `worksheetTargets` (+9), `sniff` (+7),
+`mediaIndex` (+5.5) and the runtime `Map`'s `_js_dispatch` (75 calls a read). `html-small` (+8% /
++7%) and `mhtml-small` (+8% / +4%) moved 0.05-0.1 ms the same way, as they had at J96-4 (their
+large rows are within 2-4%: the time is in `HTMLParser` and `email`); they were not profiled
+further. The options: three more seams (`dateFormats`, `relTargets` / `worksheetTargets`, `mediaIndex`:
+about 60 lines more per runtime), or an emitter rule that calls a method of an imported adapter
+class directly instead of through `_js_dispatch`; neither is a respelling, so both wait for the
+owner. The charset rows are the CPython call they were and did not move, except `gbk`, whose
+rounds are bimodal on this host (1.1-1.3 or 2.4-2.8 ms): the before trees landed in the fast mode in
+two (pure) and four (compiled) of seven rounds, the after trees in none (best 1.14 -> 2.34 pure,
+1.17 -> 2.50 compiled; J96-4's after build read 1.18 / 1.24). Unexplained, not chased: the bench
+decodes after the docread rows in the same process, and the decode itself is unchanged.
+
+**The compiled build counts.** Unchanged: 53 modules (no module added); the compiled gate at
+f2ecf31f: `53 of 53 compile-set modules from extensions`.
 
 ## Concurrency
 

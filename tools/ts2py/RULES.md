@@ -3173,3 +3173,46 @@ members (the `ZipReader`, `XmlElement` and `ZipMemberUnreadable` classes, the `U
 
 Proven Node-neutral by `node --test test/docread.test.mjs test/document-cache-and-bounds.test.mjs`,
 `npm test` and `--suite docread` (2,509 cases, 0 failures, as at J96-1).
+
+## J96-P (#316 G8: the generated reader's speed, and its zips closed)
+
+No emitter rule is new or changed. One runtime fast path (G8-1); every other gain is a respelling
+of `docread.ts` or a coarser seam in `docseams.ts` (the adapters below). Every other generated
+module recompiles byte for byte.
+
+| id | rule | status | pinned by |
+|---|---|---|---|
+| G8-1 | `_js_code_units(s)` of a `str` longer than `_JS_UNITS_LONGEST` is `_js_code_units_of(s)`, held by identity in `_JS_UNITS_LAST`, WITHOUT a lookup in `_JS_UNITS`: such a text is never stored there (J90-3), so the lookup could only miss, and it hashed the whole text to miss (4 ms for the 10.8 M-character text row of the `text-large` bench). A text at or under the bound takes the dict as before. The units are the same either way | runtime (new) | `tools/ts2py/tests/j96p.rs` (long texts of BMP, astral and lone-surrogate characters, each a `str` whose `__hash__` raises: never hashed, held by identity, never cached; 3,018 seeded short and boundary texts against `_js_code_units_of`); red with the lookup restored (`AssertionError: hashed a long text`) |
+
+### Respellings of `docread.ts` (Node's answer unchanged)
+
+- `textKind`: the per-code-point `isBinaryControl` loop is `BINARY_CONTROL.test(text)` (the J96-4
+  literal class, which hits the same 26 units). `isBinaryControl` stays exported as the
+  per-code definition `test_docread.py` compares the class with.
+- `decodeHead` / `extractText`: `utf8Prefix(buf, final)` (below) where `utf8Scan` was followed by a
+  second decode of the valid prefix.
+- `sharedStrings`, `sheetRows`, `extractDocx`'s paragraph walk and `textRows` call the seams below.
+- `zipKind`, `sniff`, `extract`, `extractXlsx`, `extractDocx` close the `ZipReader` they opened
+  (`try` / `finally`), as the hand-written reader's `with zipfile.ZipFile(...)` blocks did.
+
+### Adapters (J96-P)
+
+Six rows, `module = "runtime-ts/src/docseams.ts"`, each with its `why`, each Python half the
+hand-written reader's own loop:
+
+- `utf8Prefix(buf, final)` -> `doc_utf8_prefix`: `{text, invalidAt, reason}`, one incremental
+  decode (`utf8Scan` then `decodeUtf8` of the valid prefix on Node).
+- `sheetTally(root, shared, dateStyles, budget)` -> `doc_sheet_tally`: one worksheet's rows and
+  its blank / dated / unplaced / duplicated tallies (the `sheetRows` cell loop, `cellText` and the
+  `pyIndex` copy moved verbatim on Node; `_sheet_rows`'s loop over the `ET.Element` in Python).
+  `budget` is the caller's `{remaining, total, dropped}`, updated in place on both sides; a cell
+  past the column bound raises the generated `DocumentReadError`.
+- `sharedStringTexts(root)` -> `doc_shared_string_texts`, `paragraphRows(root)` ->
+  `doc_paragraph_rows`, `textRows(text)` -> `doc_text_rows`.
+- `ZipReader.close()` (method row): `ZipFile.close()` in Python, a no-op on Node (a `Buffer`
+  holds no descriptor).
+
+Pinned by `runtime-py/tests/test_docread_seams.py` (785 questions to both halves, answers equal;
+red under a one-off column in the Python half; every `ZipReader` the reader opens is closed on a
+read, a refusal and a raise, red with `close` a no-op; no `ResourceWarning` under `-W error`) and
+`--suite ts2py`'s adapter members (`Utf8Prefix`, `SheetTally` shapes, `ZipReader.close`).
