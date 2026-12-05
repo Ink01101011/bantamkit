@@ -26,6 +26,11 @@
  *   reference and a second one here; not ruled, kept as each runtime had it).
  * - `cutOut`: the auto-compact report's cut, in UTF-16 code units here and code points there
  *   (job62 row 7, a ruled difference that stays until a ruling repairs it in both).
+ * - `promptChars`: the prompt fingerprint's `chars`, UTF-16 code units here and code points there
+ *   (the ruled `promptFingerprint.chars` row, row 7's class, kept until the same repair; J95-7B).
+ * - `mirrorRefusal`: which throw out of the native mirror's save is a `mirror-refused` line. Every
+ *   one here (a bare `catch`); there, every one but an `OSError`, which the hand-written arm let
+ *   propagate (it caught `BantamError` only; J95-7B, pinned UNRULED as H3).
  *
  * `import.meta.url` / `fileURLToPath` (`HERE`, `DIST`, `UPDATE_PROBE`), `spawn`, `Date.parse` and
  * `process.execPath` live here and nowhere in the generated dispatch.
@@ -340,6 +345,16 @@ export function sameStore(store: string, profile: string): boolean {
 /** `text.slice(0, n)`: UTF-16 code units (the reference cuts code points; job62 row 7). */
 export function cutOut(text: string, n: number): string {
   return text.slice(0, n);
+}
+
+/** `prompt.length`: UTF-16 code units (the reference counts code points; `promptFingerprint.chars`). */
+export function promptChars(prompt: string): number {
+  return prompt.length;
+}
+
+/** Whether a throw out of the mirror's save is a refusal to log: here, every throw. */
+export function mirrorRefusal(_e: unknown): boolean {
+  return true;
 }
 
 /**

@@ -1109,6 +1109,20 @@ kind = "function"
 why = "J95-7: the auto-compact report's cut, `text[:n]` (code points) on the reference and `text.slice(0, n)` (UTF-16 units) on Node: the ruled job62 row 7 (`--suite hooks` `row7`), kept until a ruling repairs it in both."
 
 [[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "promptChars"
+py_name = "hook_prompt_chars"
+kind = "function"
+why = "J95-7B: the prompt fingerprint's `chars`, `len(prompt)` (code points) on the reference and `prompt.length` (UTF-16 units) on Node: the ruled `promptFingerprint.chars` row (`--suite hooks` `prompt-fingerprint`), row 7's class, kept until a ruling repairs it in both."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "mirrorRefusal"
+py_name = "hook_mirror_refusal"
+kind = "function"
+why = "J95-7B: which throw out of the native mirror's save is a `mirror-refused` line: every one on Node (a bare `catch`), every one but an `OSError` on the reference (the hand-written `_mirror_native_write` caught `BantamError` only, so a disk error propagated and was logged as `error`). Not ruled; pinned UNRULED (H3) and kept as each runtime had it."
+
+[[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
 name = "message"
 py_name = "hook_message"

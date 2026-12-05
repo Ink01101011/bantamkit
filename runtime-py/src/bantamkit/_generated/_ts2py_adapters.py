@@ -1276,10 +1276,13 @@ class Hash(_JsObject):
         if isinstance(data, (bytes, bytearray, memoryview)) and encoding is _JS_UNDEFINED:
             self._live().update(data)
             return self
-        if not isinstance(data, str) or encoding not in ("utf8", "utf-8"):
+        if isinstance(data, str) and encoding == "latin1":
+            self._live().update(_latin1(data))
+            return self
+        if not isinstance(data, str) or encoding not in (_JS_UNDEFINED, "utf8", "utf-8"):
             raise TypeError(
-                "ts2py: hash.update of anything but a 'utf8' string or a Buffer is outside the"
-                " subset"
+                "ts2py: hash.update of anything but a string ('utf8', the default, or 'latin1')"
+                " or a Buffer is outside the subset"
             )
         self._live().update(_hash_bytes(data))
         return self
@@ -1290,6 +1293,23 @@ class Hash(_JsObject):
         out = self._live().hexdigest()
         object.__setattr__(self, "_js_hash", None)
         return out
+
+
+def _latin1(text):
+    try:
+        return text.encode("latin-1")
+    except UnicodeEncodeError:
+        pass
+    out = bytearray()
+    for ch in text:
+        code = ord(ch)
+        if code > 0xFFFF:
+            code -= 0x10000
+            out.append((0xD800 + (code >> 10)) & 0xFF)
+            out.append((0xDC00 + (code & 0x3FF)) & 0xFF)
+        else:
+            out.append(code & 0xFF)
+    return bytes(out)
 
 
 def _hash_bytes(text):
@@ -2084,15 +2104,28 @@ def _node_utf8(text):
 
 def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
     flags = _OPEN_FLAGS["w"]
+    if (
+        not rest
+        and options is _JS_UNDEFINED
+        and isinstance(path, int)
+        and not isinstance(path, bool)
+        and isinstance(data, str)
+    ):
+        view = memoryview(_node_utf8(data))
+        while len(view):
+            view = view[_os.write(path, view) :]
+        return _JS_UNDEFINED
     if not rest and options is _JS_UNDEFINED and isinstance(data, (bytes, bytearray, memoryview)):
         payload = bytes(data)
+    elif not rest and options is _JS_UNDEFINED and isinstance(data, str):
+        payload = _node_utf8(data)
     elif not rest and isinstance(data, str) and options == {"flag": "wx"}:
         payload = _node_utf8(data)
         flags = _OPEN_FLAGS["wx"]
     elif rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
         raise TypeError(
-            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8'), (path, string,"
-            " {flag: 'wx'}) or (path, buffer) is outside the subset"
+            "ts2py: fs.writeFileSync of anything but (path, string[, 'utf8']), (path, string,"
+            " {flag: 'wx'}), (path, buffer) or (fd, string) is outside the subset"
         )
     else:
         payload = _node_utf8(data)
@@ -2892,6 +2925,14 @@ def hook_same_store(store, profile, *_):
 
 def hook_cut_out(text, n, *_):
     return text[: int(n)]
+
+
+def hook_prompt_chars(prompt, *_):
+    return len(prompt)
+
+
+def hook_mirror_refusal(error, *_):
+    return not isinstance(error, OSError)
 
 
 def has_bantamkit_hooks(path, *_):

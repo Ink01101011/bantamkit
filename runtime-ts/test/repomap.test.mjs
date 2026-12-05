@@ -835,8 +835,9 @@ test("the map over this repository's python package finds its own modules", () =
   // converters and the store, and the generated modules they reach rank with them.
   assert.ok(listed.slice(0, 3).includes('memory/factcodec.py'), JSON.stringify(listed.slice(0, 6)));
   // Since J94-9 `_generated/skillproposecore.py` (it imports the store's neighbours) ranks
-  // fourth, so the shim `memory/store.py` is seventh: still near the top, one place lower.
-  assert.ok(listed.slice(0, 7).includes('memory/store.py'), JSON.stringify(listed.slice(0, 8)));
+  // fourth, so the shim `memory/store.py` was seventh; since J95-7B (`_generated/hookadapter.py`
+  // imports nearly every generated module, moving the ranks below the top five) it is eighth.
+  assert.ok(listed.slice(0, 8).includes('memory/store.py'), JSON.stringify(listed.slice(0, 9)));
   assert.ok(!listed.includes('memory/dream.py'));
   assert.ok(result.listingBytes <= DEFAULT_BUDGET);
   assert.ok(result.damping > 0.0 && result.iterations === ITERATIONS);

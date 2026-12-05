@@ -84,7 +84,9 @@ import {
   contextWeight,
   cutOut,
   dreamChild,
+  mirrorRefusal,
   nativeRealpath,
+  promptChars,
   sameStore,
   setEnv,
   updateSignal,
@@ -822,7 +824,7 @@ function scoreHeader(head: string, queryTokens: Set<string>): ScoredHeader | nul
 function promptFingerprint(prompt: string): { sha256: string; chars: number; bytes: number } {
   return {
     sha256: createHash('sha256').update(prompt, 'utf8').digest('hex'),
-    chars: prompt.length,
+    chars: promptChars(prompt),
     bytes: Buffer.byteLength(prompt),
   };
 }
@@ -2483,6 +2485,7 @@ function mirrorNativeWrite(run: HookRun, input: HookInput): void {
   try {
     result = m[STORE].save(factType as string, name, description, body, links);
   } catch (e) {
+    if (!mirrorRefusal(e)) throw e;
     log(run, { action: 'mirror-refused', ...base, name, reason: message(e) });
     return;
   }

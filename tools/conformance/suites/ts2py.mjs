@@ -197,6 +197,8 @@ const G1_SOURCES = [
   'runtime-ts/src/touch/recallfile.ts',
   // #316 G7 (J95-6): the native memory resolver and export, split out of `hookadapter.ts`.
   'runtime-ts/src/hooknative.ts',
+  // #316 G7 (J95-7B): the hook dispatch, the sync core (`hookshell.ts` and `hookio.ts` are not compiled).
+  'runtime-ts/src/hookadapter.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

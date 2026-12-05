@@ -179,6 +179,12 @@ def _adapters(request) -> dict:
             ),
         ],
         # J94-8's `find_repo` sample is gone: `findRepo` is generated since J95-4 (no adapter).
+        # J95-7B: the hook's two children, each over a scratch store / cwd (`hookio.ts`).
+        "hook_compact_child": [
+            adapters.hook_compact_child(str(fact.parent / "store"), 24000, 0),
+        ],
+        "hook_dream_child": [adapters.hook_dream_child(str(fact.parent))],
+        "hook_update_signal": [adapters.hook_update_signal(str(fact.parent), [])],
         "component._context_in": [
             component._context_in(
                 types.SimpleNamespace(weights={}, strong_window=["p"], graph=None)

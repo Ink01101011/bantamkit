@@ -120,6 +120,8 @@ MODULES = {
     # #316 G7 (J95-6), the same call: the native memory resolver and export, split out of
     # `hookadapter.ts` so the tiers no longer import the hook dispatcher.
     "hooknative.py": TS / "hooknative.ts",
+    # #316 G7 (J95-7B), the same call: the hook dispatch's sync core (its shells are hand-written).
+    "hookadapter.py": TS / "hookadapter.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -154,7 +156,7 @@ REGENERATE = (
     "runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts "
     "runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts "
     "runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts "
-    "runtime-ts/src/hooknative.ts "
+    "runtime-ts/src/hooknative.ts runtime-ts/src/hookadapter.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -304,7 +306,7 @@ _G1_G4 = [
         "skilldraftcore", "skillinstallcore", "skillminecore", "skillpromote", "skillreport",
         "skillproposecore", "statusline", "touch/log", "touch/context", "touch/refs",
         "replynative", "touch/summary", "touch/repo", "touch/bashturn", "touch/graph",
-        "touch/recallfile", "hooknative",
+        "touch/recallfile", "hooknative", "hookadapter",
     )
 ]
 
