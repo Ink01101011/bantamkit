@@ -1,5 +1,5 @@
-//! G8-1 (#316 G8, J96-X): a call of a `[[rebound]]` name from its own module runs the name, read
-//! from the module's globals at call time, and never the typed body behind it. Before G8-1 a call
+//! G8-2 (#316 G8, J96-X): a call of a `[[rebound]]` name from its own module runs the name, read
+//! from the module's globals at call time, and never the typed body behind it. Before G8-2 a call
 //! whose arguments were proven called `_f__typed(...)` directly, so a shim that rebound `f`
 //! (`bantamkit/repomap.py`'s `scan_definitions`) was not reached from inside the module.
 
@@ -25,7 +25,7 @@ fn options(rebound: &[&str]) -> ts2py::Options {
     let mut host = ts2py::Host::default();
     for name in rebound {
         host.rebound.push(ts2py::Rebound {
-            module: "src/g81.ts".to_string(),
+            module: "src/g82.ts".to_string(),
             name: (*name).to_string(),
             why: "the test rebinds it".to_string(),
         });
@@ -37,7 +37,7 @@ fn options(rebound: &[&str]) -> ts2py::Options {
 }
 
 fn compile(rebound: &[&str]) -> String {
-    ts2py::compile(SOURCE, "src/g81.ts", &options(rebound))
+    ts2py::compile(SOURCE, "src/g82.ts", &options(rebound))
         .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")))
 }
 
@@ -58,15 +58,15 @@ fn a_rebound_name_is_called_by_its_name_from_its_own_module() {
 
 #[test]
 fn a_rebinding_of_the_name_reaches_the_module_s_own_caller() {
-    let dir: PathBuf = std::env::temp_dir().join(format!("ts2py-g81-{}", std::process::id()));
+    let dir: PathBuf = std::env::temp_dir().join(format!("ts2py-g82-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("g81.py"), compile(&["scale", "_shout"])).unwrap();
+    std::fs::write(dir.join("g82.py"), compile(&["scale", "_shout"])).unwrap();
     let python = std::env::var("TS2PY_PYTHON").unwrap_or_else(|_| "python3".to_string());
     let out = Command::new(python)
         .arg("-c")
         .arg(
-            "import g81\nprint(g81.both())\ng81.scale = lambda n: 'S'\ng81._shout = lambda s: 'X'\nprint(g81.both())",
+            "import g82\nprint(g82.both())\ng82.scale = lambda n: 'S'\ng82._shout = lambda s: 'X'\nprint(g82.both())",
         )
         .current_dir(&dir)
         .output()

@@ -143,7 +143,7 @@ generated plain objects converted at the crossing), `scan_definitions` a tuple,
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field  # noqa: F401 (`field`: importable at f32caa4a)
 from pathlib import Path
 
 from bantamkit._generated import repomap as _g

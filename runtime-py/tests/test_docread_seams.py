@@ -845,3 +845,30 @@ def test_page_asks_the_document_for_its_part_and_measures_rows_as_python_did():
 
     own = Own("text", (docread.Part("a", 0, ("x",)), docread.Part("b", 1, ("y",))))
     assert docread.page(own, "a").rows == ("y",)
+
+
+# ------------------------------------------------ a recording run is never a gate (J96-X, 7)
+
+
+def test_a_run_that_records_pins_says_so_last_and_fails(tmp_path):
+    """`BANTAMKIT_J96_RECORD` writes pins instead of comparing them, so every pinned case passes
+    by construction: the run says `RECORD MODE ... NOT a gate` last and exits 3."""
+    import os
+    import sys
+
+    root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "BANTAMKIT_J96_RECORD": str(tmp_path / "pins.json"), "HOME": str(tmp_path)}
+    got = subprocess.run(
+        [
+            NODE,
+            str(root / "tools/conformance/run.mjs"),
+            *("--suite", "version", "--python", sys.executable),
+        ],
+        capture_output=True,
+        encoding="utf-8",
+        env=env,
+        cwd=root,
+    )
+    assert got.returncode == 3, got.stdout[-2000:] + got.stderr[-2000:]
+    last = got.stdout.strip().splitlines()[-1]
+    assert last.startswith("RECORD MODE (BANTAMKIT_J96_RECORD=") and "NOT a gate" in last

@@ -5,7 +5,8 @@ Every module-level name of the hand-written `bantamkit/docread.py` and `bantamki
 (f32caa4a, the last commit before G8) that one of their functions read at call time, and that
 the shims still define, is rebound here one at a time, and a fixed workload is read under it.
 The answers are held to what f32caa4a answered under the same rebinding
-(`data/rebinds/f32caa4a.json`): for each name, every workload entry the rebinding changed there.
+(`data/rebinds/f32caa4a.json`: the workload's answers, and for each name only the entries the
+rebinding changed there).
 A name the generated reader no longer read (the shim copied a constant once, or the generated
 code called its own function) fails here, as 35 docread and 22 repomap rebindings did at 72839ee7.
 
@@ -20,12 +21,15 @@ separate command and never a mode of this test.
 # ruff: noqa: E501  (fixture XML and one rebinding per line, kept whole to be read as a table)
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import sys
 import tempfile
 import zipfile
 from pathlib import Path
+
+import pytest
 
 from bantamkit import docread as D
 from bantamkit import repomap as R
@@ -337,9 +341,9 @@ def _check(kind: str) -> None:
     assert got["(restored)"] == got["(none)"], "a rebinding outlived its restore"
     wrong = {}
     for name in record:
-        if name in ("(none)", "(restored)"):
+        if name == "(none)":
             continue
-        want = _changed(record, name)
+        want = record[name]
         have = {key: got[name].get(key) for key in want}
         if have != want:
             wrong[name] = sorted(key for key in want if have[key] != want[key])
@@ -359,7 +363,7 @@ def test_the_record_holds_a_change_for_each_reaching_name() -> None:
     see it ignored), and each name it lists as inert there changes nothing here either."""
     record = json.loads(RECORD.read_text())
     inert = {
-        kind: sorted(name for name in record[kind] if name not in ("(none)", "(restored)") and not _changed(record[kind], name))
+        kind: sorted(name for name in record[kind] if name != "(none)" and not record[kind][name])
         for kind in record
     }
     # The names whose rebinding changed nothing at f32caa4a: `NS_R`, `OMIT_UNMAPPED` and
@@ -377,7 +381,37 @@ def test_the_record_holds_a_change_for_each_reaching_name() -> None:
             assert got[name] == got["(none)"], (kind, name)
 
 
-if __name__ == "__main__":
-    Path(sys.argv[1]).write_text(
-        json.dumps({kind: answers(kind) for kind in ("docread", "repomap")}, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+# The public names (no leading underscore, not a module) each hand-written module had at f32caa4a,
+# measured with vars(); `repomap.field` (an import of dataclasses.field) is one of them.
+BASE_PUBLIC = {
+    "repomap": "DAMPING DEFAULT_BUDGET Definition ITERATIONS LANGUAGES MAX_DEFINITIONS_PER_FILE MAX_FILE_BYTES MIN_REFERENCE_LENGTH OMISSION_ORDER OMIT_BUDGET OMIT_NO_DEFINITIONS OMIT_PER_FILE_CAP OMIT_SIZE_CAP OMIT_UNKNOWN_LANGUAGE OMIT_UNREACHABLE OMIT_UNREADABLE Omission Path REFERENCE_DF_MAX_DEN REFERENCE_DF_MAX_NUM RankedFile RepoMap SCORE_SCALE SKIP_DIRS annotations build_graph dataclass field language_of pagerank reference_names repo_map scan_definitions select_definitions strip_noncode walk_sources".split(),
+    "docread": "BantamError Container DEFAULT_ROW_LIMIT DUPLICATE_CELL Document DocumentReadError HTML_UNESCAPE_BOUNDED NS_R NS_S NS_W OMIT_BLANK_ROWS OMIT_DUPLICATE_CELL OMIT_MEDIA OMIT_NUMBER_FORMAT OMIT_SIZE_CAP OMIT_UNMAPPED OMIT_UNPLACED_CELL OMIT_UNREAD_PAGE OMIT_UNREAD_TAIL Omission PAGE_MAX_BYTES PAGE_MAX_ROWS Page Part Path SUFFIX_KINDS SUPPORTED TEXTUTIL TEXTUTIL_SUPPORTED TEXTUTIL_TIMEOUT TEXT_MAX_BYTES UNPLACED_RANGE UNPLACED_SHAPE XLSX_MAX_COLUMNS XLSX_MAX_TEXT_BYTES ZIP_MEMBER_MAX_BYTES annotations bound dataclass extract extract_docx extract_html extract_mhtml extract_pdf extract_text extract_textutil extract_xlsx html_rows page sniff textutil_path".split(),
+}
+
+
+@pytest.mark.parametrize("module", sorted(BASE_PUBLIC))
+def test_every_public_name_of_the_hand_written_module_is_still_there(module):
+    import types
+
+    mod = importlib.import_module(f"bantamkit.{module}")
+    public = sorted(
+        n for n, v in vars(mod).items() if not n.startswith("_") and not isinstance(v, types.ModuleType)
     )
+    assert public == sorted(BASE_PUBLIC[module])
+
+
+def record() -> dict[str, dict[str, object]]:
+    """What the JSON holds: `(none)`'s answers whole, and for each rebinding only the entries it
+    changed (an empty dict: it changed none)."""
+    out = {}
+    for kind in ("docread", "repomap"):
+        got = answers(kind)
+        out[kind] = {"(none)": got["(none)"]}
+        for name in got:
+            if name not in ("(none)", "(restored)"):
+                out[kind][name] = _changed(got, name)
+    return out
+
+
+if __name__ == "__main__":
+    Path(sys.argv[1]).write_text(json.dumps(record(), indent=1, sort_keys=True, ensure_ascii=False) + "\n")

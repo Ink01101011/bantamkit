@@ -311,7 +311,7 @@ pub fn compile_modules(
             if let Some(private) = private_methods.get(*display_path) {
                 module_ctx.class_methods.extend(private.iter().cloned());
             }
-            // G8-1 (J96-X): the names this module's `[[rebound]]` rows name.
+            // G8-2 (J96-X): the names this module's `[[rebound]]` rows name.
             module_ctx.rebound = options
                 .host
                 .rebound
