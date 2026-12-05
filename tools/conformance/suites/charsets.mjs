@@ -50,6 +50,7 @@ export const summary =
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const REF = join(here, 'ref', 'charsets_ref.py');
 const CJK_REF = join(here, 'ref', 'cjk_ref.py');
+const GENERATED_REF = join(here, 'ref', 'generated_tables_ref.py');
 
 const ASCII = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i)).join('');
 const HEADER = /^\/\/ Registry: CPython .*\n/m;
@@ -546,6 +547,55 @@ export async function run(ctx) {
     expected: ISO.textPort,
     actual: digest(isoTextPort),
   });
+
+  // J96-2 (#316 G8): the generated Python tables. `charsets.ts` and `htmlentities.ts` are compiled
+  // by ts2py to `bantamkit/_generated/`; each export there must be the port's, entry for entry in
+  // the order JS enumerates it (comparisons 1-3 above hold the port to CPython, so these hold the
+  // generated Python to CPython too). The product reads the registry through `_codecs312`, whose
+  // two names are now the generated ones; and the entity map is held to `html.entities.html5`,
+  // the table CPython's `html.unescape` reads (the same 2231 entries on 3.11-3.14, measured).
+  const htmlentities = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'htmlentities.js')).href);
+  const gen = ctx.runPython(GENERATED_REF, {});
+  const nested = (obj) =>
+    Object.entries(obj).map(([k, v]) => [k, v !== null && typeof v === 'object' ? nested(v) : v]);
+  const byKey = (pairs) => [...pairs].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const genCases = [
+    ['CODEC_MODULES', [...charsets.CODEC_MODULES], gen.codec_modules],
+    ['CODEC_ALIASES', nested(charsets.CODEC_ALIASES), gen.codec_aliases],
+    ['SINGLE_BYTE_TABLES', nested(charsets.SINGLE_BYTE_TABLES), gen.single_byte_tables],
+    ['MULTI_BYTE_SINGLES', nested(charsets.MULTI_BYTE_SINGLES), gen.multi_byte_singles],
+    ['HTML5_ENTITIES', [...htmlentities.HTML5_ENTITIES], gen.html5_entities],
+  ];
+  for (const [exportName, port, python] of genCases) {
+    const module = exportName === 'HTML5_ENTITIES' ? 'htmlentities' : 'charsets';
+    cases.push({
+      name: `generated (J96-2): _generated/${module}.py ${exportName} is the port's, entry for entry in JS order`,
+      kind: 'json',
+      expected: port,
+      actual: python,
+    });
+  }
+  cases.push({
+    name: 'generated (J96-2): HTML5_ENTITIES holds exactly html.entities.html5, the table html.unescape reads',
+    kind: 'json',
+    expected: gen.live_html5,
+    actual: byKey([...htmlentities.HTML5_ENTITIES]),
+  });
+  cases.push({
+    name: 'generated (J96-2): _codecs312 (what stdlib312.codec_module reads) is the port\'s registry, as a frozenset and a dict',
+    kind: 'json',
+    expected: {
+      modules: [...charsets.CODEC_MODULES].sort(),
+      aliases: byKey(Object.entries(charsets.CODEC_ALIASES)),
+      modules_type: 'frozenset',
+      aliases_type: 'dict',
+    },
+    actual: gen.product,
+  });
+  notes.push(
+    `generated (J96-2): ${genCases.length} exports of _generated/charsets.py and htmlentities.py against dist/, ` +
+      `reference CPython ${gen.version}`,
+  );
 
   // J96-1: every module the port lists, through the reader's charset decode on both sides.
   const sweep = j96CharsetCases(ctx, docread, [...charsets.CODEC_MODULES].sort());

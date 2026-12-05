@@ -3034,3 +3034,37 @@ generated module (`find_repo`, `rel_path`, `changed`, `save_turn`, `load_turn`,
 `last_session_line`). Without them the pure build read the rebinds and the compiled build did not
 (mypyc binds imports early): the compiled gate failed the reply-native non-UTF-8 test, the
 `via_enabled` seam test and the `after-a-lone-low-surrogate-row` pin, and passes with them.
+
+## J96-2 (#316 G8: `htmlentities.ts` and `charsets.ts` generated)
+
+`runtime-ts/src/htmlentities.ts` (the 2,231 HTML5 entities) and `runtime-ts/src/charsets.ts` (the
+CPython 3.12.13 codec registry: 121 modules, 326 aliases, 72 single-byte tables, 10 CJK
+single-byte rows) are compiled in the G1-G7 call, now G1-G8 (`_generated/htmlentities.py`,
+`_generated/charsets.py`). No emitter rule is new and no emitter rule changed; no runtime helper
+and no adapter row was added. Every other generated module recompiles byte for byte, the runtime
+and the adapters included. Neither module uses a bitwise operator, so the 32-bit lowering J96-1
+names (`<< 24` going negative, `^`, `>>>`, `&=` above 2**31) is left to the `docread` units.
+
+Two refusals, each closed by respelling the TypeScript (Node's value is unchanged: every export of
+`dist/charsets.js` and `dist/htmlentities.js` serialised before and after, entries in JS order,
+compared equal):
+- `charsets.ts` `CODEC_ALIASES`: 36 "unsupported integer-like property key" (`"1252": "cp1252"`, ...).
+  The generator (`runtime-ts/scripts/charsets-table.py`) now writes it as `Object.fromEntries` of
+  sorted `[name, module]` pairs (G1-18, `_js_object_from_entries`). The object is the same one:
+  `Object.keys` puts the integer-like names first in both spellings, and the generated dict is
+  enumerated through `_js_own_keys`, which does the same. Lifting the literal refusal instead would
+  be a new emitter rule; not needed here.
+- `htmlentities.ts` `HTML5_ENTITIES`: "unsupported call of a computed callee" (an arrow called in
+  place). Now a named function `entityMap()` called once; `FLAT` is untouched.
+
+Pinned by `--suite charsets` (seven `generated (J96-2)` cases: each of the five exports of the
+generated Python against `dist/`, entry for entry in JS order; `HTML5_ENTITIES` against the live
+`html.entities.html5`; `_codecs312` against the port's registry) and `--suite ts2py` / pytest
+`test_ts2py_fresh` (the two committed files, byte for byte). Red under a mutation of one table
+character, one alias, one entity, or the shim (J96-2 report).
+
+`bantamkit/_codecs312.py` is now a shim over the generated `CODEC_MODULES` / `CODEC_ALIASES` (a
+frozenset and a dict, the types `stdlib312.codec_module` reads); its hand-kept literal is retired.
+Decoding stays on CPython's C codecs (`stdlib312.codec_decode`): a Python loop over the generated
+`SINGLE_BYTE_TABLES` is 57-92x slower on 1 MiB (J96-2 report). The entity map has no Python caller
+yet (`docread.py`'s `html.unescape` reads `html.entities.html5`, equal to it on 3.11-3.14).

@@ -79,7 +79,7 @@ pytest and `--all` green with the mypyc extensions beside the `.py` files as wel
 build (`docs/porting.md`, *The generated Python compiled with mypyc*; the wheels:
 `docs/install.md`, *Compiled wheels and the pure fallback*).
 `tools/release/compiled-gate.sh --python <py>` runs that gate in one command and checks `build_identity`
-(`mypyc (48 compiled, 1 interpreted)` since G7; 23 at G4, 25 at G5, 36 at G6). A construct ts2py writes that mypyc miscompiles while pure
+(`mypyc (50 compiled, 1 interpreted)` since G8 J96-2; 23 at G4, 25 at G5, 36 at G6, 48 at G7). A construct ts2py writes that mypyc miscompiles while pure
 Python runs it right is fixed in the emitter, never by hand in `_generated/` (`tools/ts2py/RULES.md`,
 *J93-PF*); only the compiled build shows it.
 
