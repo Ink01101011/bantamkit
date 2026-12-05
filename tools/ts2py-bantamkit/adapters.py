@@ -360,10 +360,23 @@ def assets_root():
     return str(_assets_root())
 
 
+def _holds_surrogate(text):
+    # J95-P: strict UTF-8 refuses exactly the code points U+D800..U+DFFF, so an encode that
+    # succeeds proves none is there, at C speed (the per-character test cost every fs call a
+    # Python loop over its path).
+    if text.isascii():
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
 def _checked_path(path, what):
     if not isinstance(path, str):
         raise TypeError(f"ts2py: {what} of anything but a string path is outside the subset")
-    if "\0" in path or any(0xD800 <= ord(c) <= 0xDFFF for c in path):
+    if "\0" in path or _holds_surrogate(path):
         # Node refuses a NUL with its own TypeError and encodes a lone surrogate as U+FFFD; CPython
         # refuses the one and maps some of the other to bytes. Neither is modelled.
         raise TypeError(

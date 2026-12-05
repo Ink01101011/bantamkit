@@ -323,10 +323,20 @@ def assets_root():
     return str(_assets_root())
 
 
+def _holds_surrogate(text):
+    if text.isascii():
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
 def _checked_path(path, what):
     if not isinstance(path, str):
         raise TypeError(f"ts2py: {what} of anything but a string path is outside the subset")
-    if "\0" in path or any(0xD800 <= ord(c) <= 0xDFFF for c in path):
+    if "\0" in path or _holds_surrogate(path):
         raise TypeError(
             f"ts2py: {what} of a path holding NUL or a lone surrogate is outside the subset"
         )

@@ -1135,6 +1135,8 @@ def _js_m_sort(receiver, compare=_JS_UNDEFINED):
 
 
 def _js_json_quote(text):
+    if text.isascii() or _js_lacks_surrogate(text):
+        return _js_json_encode_basestring(text)
     out = ['"']
     for char in text:
         code = ord(char)
@@ -1228,9 +1230,13 @@ def _js_json_plain(values):
     return False
 
 
+_JS_JSON_ENCODER: _Final = _js_jsonlib.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
+_js_json_encode_basestring: _Final = _js_jsonlib.encoder.encode_basestring
+
+
 def _js_json_stringify(value):
     if type(value) is list and _js_json_plain(value):
-        text = _js_jsonlib.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        text = _JS_JSON_ENCODER.encode(value)
         try:
             text.encode("utf-8")
         except UnicodeEncodeError:

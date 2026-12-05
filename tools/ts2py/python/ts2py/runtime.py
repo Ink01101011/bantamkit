@@ -1371,6 +1371,12 @@ def _js_m_sort(receiver, compare=_JS_UNDEFINED):
 
 
 def _js_json_quote(text):
+    # J95-P: a text with no surrogate is quoted at C speed. `encode_basestring` escapes exactly
+    # what the loop below does for it (`"`, `\\`, the five short escapes, every other code below
+    # U+0020 as a lowercase `\\u00xx`) and nothing else; `_js_json_stringify`'s list fast path
+    # leans on the same equality. A lone surrogate (strict UTF-8 refuses it) takes the loop.
+    if text.isascii() or _js_lacks_surrogate(text):
+        return _js_json_encode_basestring(text)
     out = ['"']
     for char in text:
         code = ord(char)
@@ -1481,12 +1487,18 @@ def _js_json_plain(values):
     return False
 
 
+# J95-P: `json.dumps(value, ensure_ascii=False, separators=(",", ":"))` builds this same encoder
+# on every call (any non-default argument does); held once, the text is the same.
+_JS_JSON_ENCODER: _Final = _js_jsonlib.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
+_js_json_encode_basestring: _Final = _js_jsonlib.encoder.encode_basestring
+
+
 def _js_json_stringify(value):
     """`JSON.stringify(value)`, byte for byte, for JSON-shaped values (and `undefined`)."""
     # J90-PF: a list of plain values (`_js_json_plain`) at C speed; a text holding a lone
     # surrogate (which strict UTF-8 refuses) is `_js_json`'s, which escapes it as JS does.
     if type(value) is list and _js_json_plain(value):
-        text = _js_jsonlib.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        text = _JS_JSON_ENCODER.encode(value)
         try:
             text.encode("utf-8")
         except UnicodeEncodeError:
