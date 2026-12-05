@@ -147,7 +147,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bantamkit._generated import repomap as _g
-from bantamkit._generated._ts2py_runtime import _JsMap
+from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet
 
 __all__ = [
     "DAMPING",
@@ -196,8 +196,9 @@ MAX_FILE_BYTES: int = _g.MAX_FILE_BYTES
 #: Directory names the walk never descends into.
 SKIP_DIRS: tuple[str, ...] = tuple(_g.SKIP_DIRS)
 
-#: Suffix -> dialect. Two dialects only: `python` and `ecma`.
-LANGUAGES: dict[str, str] = dict(_g.LANGUAGES)
+#: Suffix -> dialect. Two dialects only: `python` and `ecma`. The generated module's own dict
+#: (J96-X): an entry a caller sets reaches `language_of`, as it reached the hand-written one.
+LANGUAGES: dict[str, str] = _g.LANGUAGES
 
 OMIT_UNKNOWN_LANGUAGE: str = _g.OMIT_UNKNOWN_LANGUAGE
 OMIT_UNREADABLE: str = _g.OMIT_UNREADABLE
@@ -333,26 +334,30 @@ def language_of(path: str) -> str | None:
     """The dialect for a path, or `None` when this scanner has no reader for it."""
     if not isinstance(path, str):
         path.rfind(".")  # type: ignore[attr-defined]
-    return _g.language_of(path)
+    _sync()
+    return _GENERATED["language_of"](path)
 
 
 def strip_noncode(text: str, language: str) -> list[str]:
     """The file's lines with comments and docstrings blanked, one output line per input
     line so line numbers survive (`repomap.ts`, `stripNoncode`)."""
     _not_text(text)
-    return list(_g.strip_noncode(text, language))
+    _sync()
+    return list(_GENERATED["strip_noncode"](text, language))
 
 
 def scan_definitions(text: str, language: str, path: str = "") -> tuple[Definition, ...]:
     """Every definition in `text`, in source order (`repomap.ts`, `scanDefinitions`)."""
     _not_text(text)
-    return tuple(_definition(d) for d in _g.scan_definitions(text, language, path))
+    _sync()
+    return tuple(_definition(d) for d in _GENERATED["scan_definitions"](text, language, path))
 
 
 def reference_names(text: str, language: str) -> set[str]:
     """Every identifier of at least `MIN_REFERENCE_LENGTH` characters outside a comment."""
     _not_text(text)
-    return set(_g.reference_names(text, language)._items)
+    _sync()
+    return set(_GENERATED["reference_names"](text, language)._items)
 
 
 def walk_sources(root: str | os.PathLike[str]) -> list[str]:
@@ -360,7 +365,8 @@ def walk_sources(root: str | os.PathLike[str]) -> list[str]:
     `walkSources`). Directory symlinks are NOT followed."""
     top = os.fspath(Path(root))
     _refuse_nul_root(top)
-    return list(_g.walk_sources(top))
+    _sync()
+    return list(_GENERATED["walk_sources"](top))
 
 
 def build_graph(
@@ -368,7 +374,8 @@ def build_graph(
     references: dict[str, set[str]],
 ) -> dict[str, dict[str, int]]:
     """`source -> {target: weight}` (`repomap.ts`, `buildGraph`)."""
-    edges = _g.build_graph(_definitions_js(definitions), _references_js(references))
+    _sync()
+    edges = _GENERATED["build_graph"](_definitions_js(definitions), _references_js(references))
     return {source: dict(row._entries) for source, row in edges._entries.items()}
 
 
@@ -384,7 +391,10 @@ def select_definitions(
             return definitions
         list(definitions)[:limit]
     held = [_definition_js(d) for d in definitions]
-    chosen = _g.select_definitions(held, _JsMap(list(map(list, references.items()))), limit)
+    _sync()
+    chosen = _GENERATED["select_definitions"](
+        held, _JsMap(list(map(list, references.items()))), limit
+    )
     if chosen is held:
         return definitions
     return tuple(_definition(d) for d in chosen)
@@ -420,7 +430,9 @@ def pagerank(
     rows = _JsMap([[source, _JsMap(list(map(list, row.items())))] for source, row in edges.items()])
     # A JS number the generated code holds as a Python int (an integral double) is the same
     # double; the hand-written function answered floats, so the shim does.
-    return [float(s) for s in _g.pagerank(nodes, rows, list(personal), damping, iterations)]
+    _sync()
+    ranks = _GENERATED["pagerank"](nodes, rows, list(personal), damping, iterations)
+    return [float(s) for s in ranks]
 
 
 def repo_map(
@@ -456,6 +468,7 @@ def repo_map(
     # exactly where the hand-written module raised, or is echoed where that module echoed it.
     numeric = (int, float)
     rounds = iterations if isinstance(iterations, int) else 0
+    _sync()
     out = _g.repo_map(
         top,
         {
@@ -501,3 +514,167 @@ def repo_map(
         files_rendered=out["filesRendered"],
         definitions_rendered=out["definitionsRendered"],
     )
+
+
+# --- what a caller may rebind (J96-X) -----------------------------------------------------
+#
+# Every module-level name of the hand-written module that one of its functions read at call
+# time reaches the generated module as it reached the hand-written one: `_sync` hands it each
+# constant (converted to the shape the generated code holds) and, for a function a caller has
+# rebound here, a bridge the generated code calls by that name (a `[[rebound]]` row each, so the
+# compiled module reads it too) that hands the caller's function what the hand-written module
+# handed it and converts the answer back. Measured at f32caa4a (`docs/porting.md`, "G8 as it
+# stands", J96-X).
+
+
+def _definitions_py(definitions: _JsMap) -> dict[str, tuple[Definition, ...]]:
+    return {
+        path: tuple(_definition(d) for d in found) for path, found in definitions._entries.items()
+    }
+
+
+def _references_py(references: _JsMap) -> dict[str, object]:
+    return {
+        path: set(names._items) if type(names) is _JsSet else names
+        for path, names in references._entries.items()
+    }
+
+
+def _language_of_bridge(path: object) -> object:
+    return language_of(path)  # type: ignore[arg-type]
+
+
+def _strip_noncode_bridge(text: object, language: object) -> object:
+    return list(strip_noncode(text, language))  # type: ignore[arg-type]
+
+
+def _scan_definitions_bridge(text: object, language: object, path: object = "") -> object:
+    return [_definition_js(d) for d in scan_definitions(text, language, path)]  # type: ignore[arg-type]
+
+
+def _reference_names_bridge(text: object, language: object) -> object:
+    return list(reference_names(text, language))  # type: ignore[arg-type]
+
+
+def _walk_sources_bridge(root: object) -> object:
+    # The hand-written `repo_map` walked `Path(root)`.
+    return list(walk_sources(Path(root)))  # type: ignore[arg-type]
+
+
+def _build_graph_bridge(definitions: _JsMap, references: _JsMap) -> object:
+    edges = build_graph(_definitions_py(definitions), _references_py(references))  # type: ignore[arg-type]
+    return _JsMap([[source, _JsMap(list(map(list, row.items())))] for source, row in edges.items()])
+
+
+def _pagerank_bridge(
+    nodes: object, edges: _JsMap, personal: object, damping: object, iterations: object
+) -> object:
+    rows = {source: dict(row._entries) for source, row in edges._entries.items()}
+    return list(pagerank(nodes, rows, personal, damping, iterations))  # type: ignore[arg-type]
+
+
+def _select_definitions_bridge(definitions: object, references: _JsMap, limit: object) -> object:
+    held = tuple(_definition(d) for d in definitions)  # type: ignore[attr-defined]
+    chosen = select_definitions(held, dict(references._entries), limit)  # type: ignore[arg-type]
+    return [_definition_js(d) for d in chosen]
+
+
+def _cmp_codepoint_bridge(a: object, b: object) -> int:
+    """`cmpCodepoint` as the order of a caller's `_by_code_point` key, which every sort of the
+    hand-written module keyed on."""
+    left, right = _by_code_point(a), _by_code_point(b)  # type: ignore[arg-type]
+    return -1 if left < right else 1 if left > right else 0
+
+
+# The generated module's own value of every name `_sync` may hand it something else for.
+_GENERATED = {
+    name: getattr(_g, name)
+    for name in (
+        "MAX_FILE_BYTES",
+        "MIN_REFERENCE_LENGTH",
+        "REFERENCE_DF_MAX_NUM",
+        "REFERENCE_DF_MAX_DEN",
+        "SCORE_SCALE",
+        "SKIP_DIRS",
+        "_SKIP_DIR_SET",
+        "LANGUAGES",
+        "OMIT_UNKNOWN_LANGUAGE",
+        "OMIT_UNREADABLE",
+        "OMIT_SIZE_CAP",
+        "OMIT_NO_DEFINITIONS",
+        "OMIT_UNREACHABLE",
+        "OMIT_PER_FILE_CAP",
+        "OMIT_BUDGET",
+        "OMISSION_ORDER",
+        "language_of",
+        "strip_noncode",
+        "scan_definitions",
+        "reference_names",
+        "walk_sources",
+        "build_graph",
+        "pagerank",
+        "select_definitions",
+        "cmp_codepoint",
+    )
+}
+
+
+def _same(value: object) -> object:
+    return value
+
+
+# `(name, convert)`: the generated module holds this module's value of `name`, converted.
+_SYNCED = (
+    ("MAX_FILE_BYTES", _same),
+    ("MIN_REFERENCE_LENGTH", _same),
+    ("REFERENCE_DF_MAX_NUM", _same),
+    ("REFERENCE_DF_MAX_DEN", _same),
+    ("SCORE_SCALE", _same),
+    ("LANGUAGES", _same),
+    ("OMIT_UNKNOWN_LANGUAGE", _same),
+    ("OMIT_UNREADABLE", _same),
+    ("OMIT_SIZE_CAP", _same),
+    ("OMIT_NO_DEFINITIONS", _same),
+    ("OMIT_UNREACHABLE", _same),
+    ("OMIT_PER_FILE_CAP", _same),
+    ("OMIT_BUDGET", _same),
+    ("OMISSION_ORDER", list),
+)
+
+# `(name here, generated name, bridge)`: while `name` is not this module's own, the generated
+# module calls `bridge` by its name.
+_BRIDGED = (
+    ("language_of", "language_of", _language_of_bridge),
+    ("strip_noncode", "strip_noncode", _strip_noncode_bridge),
+    ("scan_definitions", "scan_definitions", _scan_definitions_bridge),
+    ("reference_names", "reference_names", _reference_names_bridge),
+    ("walk_sources", "walk_sources", _walk_sources_bridge),
+    ("build_graph", "build_graph", _build_graph_bridge),
+    ("pagerank", "pagerank", _pagerank_bridge),
+    ("select_definitions", "select_definitions", _select_definitions_bridge),
+    ("_by_code_point", "cmp_codepoint", _cmp_codepoint_bridge),
+)
+
+_ORIGINAL = {
+    name: globals()[name]
+    for name in (*(n for n, _ in _SYNCED), "SKIP_DIRS", *(n for n, _, _ in _BRIDGED))
+}
+
+
+def _sync() -> None:
+    """Hand the generated module every name above a caller may have set here."""
+    names = globals()
+    original = _ORIGINAL
+    for name, convert in _SYNCED:
+        value = names[name]
+        setattr(_g, name, _GENERATED[name] if value is original[name] else convert(value))
+    skip = names["SKIP_DIRS"]
+    if skip is original["SKIP_DIRS"]:
+        _g.SKIP_DIRS = _GENERATED["SKIP_DIRS"]
+        _g._SKIP_DIR_SET = _GENERATED["_SKIP_DIR_SET"]
+    else:
+        # `d not in SKIP_DIRS`: the walk's one question of it, asked of the caller's value.
+        _g.SKIP_DIRS = list(skip)
+        _g._SKIP_DIR_SET = _JsSet(list(skip))
+    for name, target, bridge in _BRIDGED:
+        setattr(_g, target, _GENERATED[target] if names[name] is original[name] else bridge)

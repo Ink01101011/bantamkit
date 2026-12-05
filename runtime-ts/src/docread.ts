@@ -37,20 +37,23 @@
 import { DocumentReadError } from './docerror.js';
 import {
   BadZipFile,
+  binaryControl,
   XmlElement,
   XmlParseError,
   ZipReader,
   bytesRepr,
-  decodeBody,
+  decodeLeaf,
   decodeUtf8,
   errorMessage,
   fileSize,
+  hasBinaryControl,
   htmlHead,
   htmlRows,
   isDamagedMember,
   isOsError,
   isUnreadableOptional,
   mimeLeaves,
+  missingMember,
   normJoin,
   parseXml,
   posixDirname,
@@ -58,6 +61,7 @@ import {
   pySplitlines,
   readPrefix,
   readPythonOnly,
+  refusalFrom,
   paragraphRows,
   relsMemberOf,
   sharedStringTexts,
@@ -144,11 +148,6 @@ function namedOf(container: { readonly named: string }): string {
 /** `omission.count`. */
 function countOf(omission: { readonly count: number }): number {
   return omission.count;
-}
-
-/** `match.index`, the UTF-16 position `RegExp.exec` found the match at. */
-function indexOf(match: { readonly index: number }): number {
-  return match.index;
 }
 
 // J96-4: the seams (`docseams.ts`, not compiled: each an `[[adapter]]` row whose Python half is
@@ -463,19 +462,11 @@ const MIME_HEADER = /^[A-Za-z][A-Za-z0-9-]*:[ \t]/;
 // The C0 codes a plain-text document legitimately carries: tab, the newline family, and ESC.
 const TEXT_CONTROLS = new Set([0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1b]);
 
-// Not called by this module since J96-P (`textKind` tests `BINARY_CONTROL`); kept as the
-// per-code definition the class is held to (`test_docread.py` compares the two over every code).
+// Not called by this module since J96-P: the per-code definition the seams' class
+// (`hasBinaryControl`, `binaryControl` in `docseams.ts`, J96-X) is held to.
 function isBinaryControl(code: number): boolean {
   return code < 0x20 && !TEXT_CONTROLS.has(code);
 }
-
-/**
- * The Python regex character class for the same set, over a whole string: every C0 code but
- * `TEXT_CONTROLS` (0x09-0x0D and 0x1B). Spelled as the literal class since J96-4 (ts2py compiles
- * a literal, not a class built at run time): the same 26 codes, every UTF-16 unit checked against the built class.
- */
-// eslint-disable-next-line no-control-regex
-const BINARY_CONTROL = /[\x00-\x08\x0e-\x1a\x1c-\x1f]/;
 
 function startsWith(head: Uint8Array, magic: Uint8Array): boolean {
   if (head.length < magic.length) return false;
@@ -496,6 +487,7 @@ function zipKind(path: string, head: Uint8Array): [Container, ZipReader | null] 
   let names: string[];
   let mimetype = '';
   let zf: ZipReader | null = null;
+  let listed = false;
   try {
     zf = ZipReader.open(path);
     names = zf.namelist();
@@ -503,9 +495,8 @@ function zipKind(path: string, head: Uint8Array): [Container, ZipReader | null] 
     // that member, never "damaged" (review round 3 measured the latter on an .odt), and a
     // `DocumentReadError` it raises leaves this function the way `_zip_kind` lets `_read`'s.
     if (names.includes('mimetype')) mimetype = decodeUtf8(readMember(zf, 'mimetype', path));
+    listed = true;
   } catch (err) {
-    // `_zip_kind`'s `with` closed the archive on the way out of a failed read (J96-P).
-    if (zf !== null) zf.close();
     if (err instanceof BadZipFile || isOsError(err)) {
       return [
         new Container(
@@ -517,6 +508,11 @@ function zipKind(path: string, head: Uint8Array): [Container, ZipReader | null] 
       ];
     }
     throw err;
+  } finally {
+    // `_zip_kind`'s `with` closed the archive on EVERY way out of a failed read (J96-P, J96-X):
+    // a `finally`, because on Python a library error the `catch` does not hold (a member name
+    // that is not UTF-8 under flag 0x800 raises `UnicodeDecodeError`) never enters it.
+    if (!listed && zf !== null) zf.close();
   }
   const members = new Set(names);
   for (const [member, kind] of ZIP_MEMBERS) {
@@ -557,8 +553,9 @@ function textKind(head: Uint8Array, named: string): Container | null {
   }
   // One regex search, not a loop of `isBinaryControl` over the code points (J96-P): the class
   // is the same 26 codes, all below U+0020, so a UTF-16 unit matches it exactly where a code
-  // point does (a surrogate is never one of them).
-  if (!BINARY_CONTROL.test(text)) return new Container('text', 'plain text in no document container', named);
+  // point does (a surrogate is never one of them). A seam since J96-X (`hasBinaryControl`), so
+  // the Python half can read `_is_binary_control` where a caller rebound it.
+  if (!hasBinaryControl(text)) return new Container('text', 'plain text in no document container', named);
   return null;
 }
 
@@ -675,9 +672,12 @@ function openZip(path: string): ZipReader {
   } catch (err) {
     if (!(err instanceof BadZipFile)) throw err;
     const head = readPrefix(path, 8);
-    throw new DocumentReadError(
-      `${pyPathName(path)} is not a zip archive, so it is not an OOXML document; ` +
-        `it starts with ${bytesRepr(head)} (${fileSize(path)} bytes on disk)`,
+    throw refusalFrom(
+      err,
+      new DocumentReadError(
+        `${pyPathName(path)} is not a zip archive, so it is not an OOXML document; ` +
+          `it starts with ${bytesRepr(head)} (${fileSize(path)} bytes on disk)`,
+      ),
     );
   }
 }
@@ -696,8 +696,11 @@ function parsePart(data: Uint8Array, member: string, path: string): XmlElement {
     return parseXml(data);
   } catch (err) {
     if (!(err instanceof XmlParseError)) throw err;
-    throw new DocumentReadError(
-      `${pyPathName(path)} is a zip but its ${member} is not well-formed XML, so this reader cannot parse it`,
+    throw refusalFrom(
+      err,
+      new DocumentReadError(
+        `${pyPathName(path)} is a zip but its ${member} is not well-formed XML, so this reader cannot parse it`,
+      ),
     );
   }
 }
@@ -705,7 +708,11 @@ function parsePart(data: Uint8Array, member: string, path: string): XmlElement {
 function readMember(zf: ZipReader, name: string, path: string): Buffer {
   if (!zf.has(name)) {
     const sample = pySorted(zf.namelist()).slice(0, 8).join(', ') || '(empty archive)';
-    throw new DocumentReadError(`${pyPathName(path)} is a zip but has no ${name}; it contains: ${sample}`);
+    throw missingMember(
+      zf,
+      name,
+      new DocumentReadError(`${pyPathName(path)} is a zip but has no ${name}; it contains: ${sample}`),
+    );
   }
   // The fifth arm, and it is not zipfile's: a member that decompresses past
   // `ZIP_MEMBER_MAX_BYTES`. The gate is the UNCOMPRESSED SIZE the central directory declares,
@@ -732,17 +739,26 @@ function readMember(zf: ZipReader, name: string, path: string): Buffer {
     // pair crossed the wire as `isError` frames, on both sides.
     if (err instanceof ZipMemberUnreadable) {
       if (err.method !== undefined) {
-        throw new DocumentReadError(
-          `${pyPathName(path)} is a zip but its ${name} uses compression method ${err.method}, which this reader cannot decompress`,
+        throw refusalFrom(
+          err,
+          new DocumentReadError(
+            `${pyPathName(path)} is a zip but its ${name} uses compression method ${err.method}, which this reader cannot decompress`,
+          ),
         );
       }
-      throw new DocumentReadError(
-        `${pyPathName(path)} is a zip but its ${name} is encrypted, so this reader cannot read it without a password`,
+      throw refusalFrom(
+        err,
+        new DocumentReadError(
+          `${pyPathName(path)} is a zip but its ${name} is encrypted, so this reader cannot read it without a password`,
+        ),
       );
     }
     if (isDamagedMember(err)) {
-      throw new DocumentReadError(
-        `${pyPathName(path)} is a zip but its ${name} is damaged (${errorMessage(err)}), so this reader cannot read it`,
+      throw refusalFrom(
+        err,
+        new DocumentReadError(
+          `${pyPathName(path)} is a zip but its ${name} is damaged (${errorMessage(err)}), so this reader cannot read it`,
+        ),
       );
     }
     throw err;
@@ -1224,7 +1240,7 @@ export function extractMhtml(path: string, _opened: ZipReader | null = null): Do
       skippedBytes += payload ? payload.length : 0;
       continue;
     }
-    const body = decodeBody(leaf.payload, leaf.charset);
+    const body = decodeLeaf(leaf);
     if (pyStrip(body)) bodies.push([subtype, body]);
   }
   const parts: Part[] = [];
@@ -1326,11 +1342,13 @@ export function extractText(path: string, _opened: ZipReader | null = null): Doc
   if (decoded.invalidAt >= 0) {
     why = `byte ${decoded.invalidAt} begins a sequence that is not UTF-8 (${decoded.reason})`;
   }
-  const control = BINARY_CONTROL.exec(text);
+  // `binaryControl` (a seam since J96-X): the text before the first binary-framing code, and
+  // the code, so the Python half reads the `_BINARY_CONTROL` a caller may have rebound.
+  const control = binaryControl(text);
   if (control !== null) {
-    const at = utf8Length(text.slice(0, indexOf(control)));
-    why = `byte ${at} is control code 0x${control[0].charCodeAt(0).toString(16).padStart(2, '0')}, which is binary framing`;
-    text = text.slice(0, indexOf(control));
+    const [before, code] = control;
+    why = `byte ${utf8Length(before)} is control code 0x${code.toString(16).padStart(2, '0')}, which is binary framing`;
+    text = before;
   }
   if (why || capped) text = text.slice(0, text.lastIndexOf('\n') + 1);
   const dropped = size - utf8Length(text);

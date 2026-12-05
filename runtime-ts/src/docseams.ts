@@ -2384,6 +2384,65 @@ export function decodeBody(payload: Buffer | null, charset: string | null): stri
 }
 
 /**
+ * `decodeBody` of one leaf `mimeLeaves` answered (J96-X). The Python half is the hand-written
+ * `_decoded_body(part)` over the `email` part the leaf came from whenever a caller has rebound
+ * `bantamkit.docread._decoded_body` (the hand-written `extract_mhtml` called it by its module
+ * name); otherwise, as here, `decodeBody` of the leaf's payload and charset.
+ */
+export function decodeLeaf(leaf: MimeLeaf): string {
+  return decodeBody(leaf.payload, leaf.charset);
+}
+
+// The C0 codes that are binary framing in a sniffed head: every C0 code but tab, the newline
+// family and ESC (`docread.ts`'s `TEXT_CONTROLS`).
+// eslint-disable-next-line no-control-regex
+const HEAD_BINARY_CONTROL = /[\x00-\x08\x0e-\x1a\x1c-\x1f]/;
+
+/**
+ * Whether a sniffed head holds a C0 code that is binary framing (`textKind`, J96-X). The Python
+ * half is the hand-written `_text_kind`'s test, `any(_is_binary_control(ch) for ch in text)`,
+ * read through `bantamkit.docread` when a caller has rebound `_is_binary_control` or
+ * `_TEXT_CONTROLS` there, and one regex search over the same 26 codes otherwise.
+ */
+export function hasBinaryControl(text: string): boolean {
+  return HEAD_BINARY_CONTROL.test(text);
+}
+
+/**
+ * The first C0 code in `text` that is binary framing (`extractText`, J96-X): the text before it
+ * and its code, or `null` where there is none. The Python half is the hand-written
+ * `extract_text`'s `_BINARY_CONTROL.search(text)`, read through `bantamkit.docread` (so a caller
+ * that rebound `_BINARY_CONTROL` there is read), `text[:m.start()]` and `ord(m.group())`.
+ */
+export function binaryControl(text: string): [string, number] | null {
+  const found = HEAD_BINARY_CONTROL.exec(text);
+  if (found === null) return null;
+  return [text.slice(0, found.index), found[0].charCodeAt(0)];
+}
+
+/**
+ * The refusal a library error became, thrown by the caller (`throw refusalFrom(err, ...)`):
+ * here, `refusal` itself. The Python half raises it `from None` inside a handler of the library
+ * exception the adapter restated (`err.__context__`), as the hand-written `_open` / `_read` /
+ * `_parse` raised theirs, so `__context__` and `__suppress_context__` are what they were (J96-X).
+ */
+export function refusalFrom(err: unknown, refusal: DocumentReadError): DocumentReadError {
+  void err;
+  return refusal;
+}
+
+/**
+ * The refusal for a member the archive does not hold, thrown by the caller: here, `refusal`
+ * itself. The Python half raises it `from None` inside the handler of the `KeyError`
+ * `ZipFile.getinfo(name)` raises, the exception the hand-written `_read` caught (J96-X).
+ */
+export function missingMember(zf: ZipReader, name: string, refusal: DocumentReadError): DocumentReadError {
+  void zf;
+  void name;
+  return refusal;
+}
+
+/**
  * The kinds only the Python server reads (`pdf` through `pdfread`, `doc` and `rtf` through
  * `/usr/bin/textutil`): their `Document`, or `null` where this runtime has no reader for `kind`.
  * Always `null` on Node, so `extract` refuses them with the ruled sentence (docs/porting.md,

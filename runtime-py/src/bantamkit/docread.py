@@ -243,7 +243,10 @@ OMIT_UNPLACED_CELL = "unplaced-cell"
 OMIT_DUPLICATE_CELL = "duplicate-cell"
 
 # The generated refusal class (`runtime-ts/src/docerror.ts`): a `bantamkit.client.BantamError`.
+# Named as this module's (J96-X): the hand-written class was `bantamkit.docread.DocumentReadError`,
+# and that is what a traceback's last line, a pickle and `__module__` still say.
 DocumentReadError = _g.DocumentReadError
+DocumentReadError.__module__ = __name__
 
 
 @dataclass(frozen=True)
@@ -367,8 +370,10 @@ class Container:
 
 
 # The canonical suffixes of each sniffable container. Used ONLY to detect disagreement.
-SUFFIX_KINDS = dict(_g.SUFFIX_KINDS)
-_WHAT = dict(_g._WHAT)
+# The generated reader's own dicts (J96-X): an entry a caller sets in either reaches `sniff`, as it
+# reached the hand-written one; a dict a caller binds in their place reaches it through `_sync`.
+SUFFIX_KINDS = _g.SUFFIX_KINDS
+_WHAT = _g._WHAT
 
 # How many bytes `sniff` reads to cast its verdict. Tests set it (`monkeypatch.setattr`); every
 # call below hands the current value to the generated reader (`_sync`).
@@ -377,15 +382,22 @@ _HEAD_BYTES = int(_g.HEAD_BYTES)
 _HTML_HEAD = re.compile(r"<(?:!doctype\s+html|html\b|head\b|body\b)", re.IGNORECASE)
 
 # The C0 codes a plain-text document legitimately carries: tab, the newline family, and ESC.
-# Every other C0 code is binary framing. The generated reader holds the set and the pattern
-# (`_TEXT_CONTROLS`, `_BINARY_CONTROL`, `docread.ts`); these are those, for the test that holds
-# the two equal.
-_TEXT_CONTROLS = frozenset(int(code) for code in _g._TEXT_CONTROLS)
-_BINARY_CONTROL = _g._BINARY_CONTROL
+# Every other C0 code is binary framing. Read at call time, as the hand-written reader read them
+# (J96-X): `sniff`'s text test asks `_is_binary_control` (which reads `_TEXT_CONTROLS`) through
+# `hasBinaryControl`, and `extract_text` searches `_BINARY_CONTROL` through `binaryControl`
+# (`docseams.ts`); a caller that rebinds one of them here is read there.
+_TEXT_CONTROLS = frozenset({0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1B})
 
 
 def _is_binary_control(ch: str) -> bool:
-    return bool(_g._is_binary_control(ord(ch)))
+    code = ord(ch)
+    return code < 0x20 and code not in _TEXT_CONTROLS
+
+
+# The same set as a regex character class, so the scan runs in C rather than per character.
+_BINARY_CONTROL = re.compile(
+    "[" + "".join(re.escape(chr(code)) for code in range(0x20) if code not in _TEXT_CONTROLS) + "]"
+)
 
 
 # How much ONE MEMBER of a zip this reader will decompress and parse. The ceiling on the
@@ -467,16 +479,32 @@ del _name, _ours
 
 
 def _sync() -> None:
-    """Hand the generated reader this module's ceilings, which callers and tests may have set.
+    """Hand the generated reader every name of this module the hand-written reader read at call
+    time, which callers and tests may have set (`monkeypatch.setattr(docread, ...)`).
 
     The generated functions read their module's globals at call time (interpreted and compiled
-    alike, none of them is `Final`), so a value set on `bantamkit.docread` reaches them here.
+    alike, none of them is `Final`; a function the generated code calls by a name a caller can
+    rebind here is a `[[rebound]]` row, so the compiled module reads it too), so a value set on
+    `bantamkit.docread` reaches them here: each name in `_SYNCED`, converted to the shape the
+    generated code holds, and each function in `_BRIDGED` through a bridge that hands the caller's
+    function the arguments the hand-written reader handed it (J96-X). A name set back to this
+    module's own value hands the generated module its own value back.
     """
     _g.TEXT_MAX_BYTES = TEXT_MAX_BYTES
     _g.XLSX_MAX_TEXT_BYTES = XLSX_MAX_TEXT_BYTES
     _g.ZIP_MEMBER_MAX_BYTES = ZIP_MEMBER_MAX_BYTES
     _g.HEAD_BYTES = _HEAD_BYTES
     _g.TEXTUTIL = TEXTUTIL
+    names = globals()
+    original = _ORIGINAL
+    for name, convert in _SYNCED:
+        value = names[name]
+        setattr(_g, name, _GENERATED[name] if value is original[name] else convert(value))
+    for watched, target, bridge in _BRIDGED:
+        if all(names[name] is original[name] for name in watched):
+            setattr(_g, target, _GENERATED[target])
+        else:
+            setattr(_g, target, bridge)
 
 
 def _path(path: str | Path) -> str:
@@ -527,24 +555,40 @@ def _safe_int(value: object) -> bool:
     return type(value) is int and -_SAFE < value < _SAFE
 
 
-def _part_of(doc: Document, key: object) -> Part:
-    """`Document.part`: the generated one decides for a `str` key and a safe `int` key.
+# What the hand-written `Document.part` read as an index key.
+_INDEX_KEY = re.compile(r"-?[0-9]+")
 
-    Any other key (a `bool`, an `int` past JS's safe range, a float, `None`) never reached the
-    generated code's types; the hand-written reader answered it, and still does: an `int`
-    (`True` is 1) in range is an index, anything else is `no part <repr>`.
+
+def _part_of(doc: Document, key: object) -> Part:
+    """`Document.part`: the generated one decides for a `str` key or a safe `int` key over parts
+    whose names are all `str`, the only shapes a document this reader builds has.
+
+    Anything else (a `bool` key, an `int` past JS's safe range, a float, `None`; a hand-built
+    `Document` with a part named `None` or `0`) never reached the generated code's types; the
+    hand-written reader answered it, and still does, with its own loop (J96-X): a part whose
+    name `==` the key, then an `int` key or an index-shaped `str` in range, else `no part <repr>`.
     """
-    if isinstance(key, str) or _safe_int(key):
-        parts = [_g.Part(p.name, p.index, list(p.rows)) for p in doc.parts]
-        found = _g.Document(doc.kind, parts).part(str(key) if isinstance(key, str) else key)
-        for at, candidate in enumerate(parts):
+    parts = doc.parts
+    if (type(key) is str or _safe_int(key)) and all(type(p.name) is str for p in parts):
+        _sync()
+        held = [_g.Part(p.name, p.index, list(p.rows)) for p in parts]
+        found = _g.Document(doc.kind, held).part(key)
+        for at, candidate in enumerate(held):
             if candidate is found:
-                return doc.parts[at]
+                return parts[at]
         raise AssertionError("the generated Document.part answered a part it was not given")
-    if isinstance(key, int) and 0 <= key < len(doc.parts):
-        return doc.parts[key]
-    names = ", ".join(repr(p.name) for p in doc.parts)
-    raise DocumentReadError(f"no part {key!r}; this document has {len(doc.parts)}: {names}")
+    for p in parts:
+        if p.name == key:
+            return p
+    if isinstance(key, int) or (isinstance(key, str) and _INDEX_KEY.fullmatch(key)):
+        try:
+            index = int(key)
+        except ValueError:
+            index = -1
+        if 0 <= index < len(parts):
+            return parts[index]
+    names = ", ".join(repr(p.name) for p in parts)
+    raise DocumentReadError(f"no part {key!r}; this document has {len(parts)}: {names}")
 
 
 def sniff(path: str | Path) -> Container:
@@ -555,7 +599,7 @@ def sniff(path: str | Path) -> Container:
     """
     path = _path(path)
     _sync()
-    return _container(_g.sniff(path))
+    return _container(_GENERATED["sniff"](path))
 
 
 def _refuse(path: Path, container: Container, remedy: str) -> DocumentReadError:
@@ -574,13 +618,14 @@ def _refuse(path: Path, container: Container, remedy: str) -> DocumentReadError:
 
 def _column(ref: str | None, fallback: int) -> tuple[int, str]:
     """`columnIndex` (`docread.ts`): a cell's own reference decides its column."""
+    _sync()
     index, reason = _g.column_index(_g._JS_UNDEFINED if ref is None else ref, fallback)
     return _int(index), reason
 
 
 def _letter(index: int) -> str:
     """`columnLetter` (`docread.ts`): 0 -> `A`."""
-    return _g.column_letter(index)
+    return _GENERATED["column_letter"](index)
 
 
 def extract_xlsx(path: str | Path) -> Document:
@@ -1193,7 +1238,19 @@ def extract(path: str | Path) -> Document:
     """
     path = _path(path)
     _sync()
+    if sniff is not _ORIGINAL["sniff"] or _EXTRACTORS != _EXTRACTORS_AS_BUILT:
+        # A caller rebound `sniff`, or `_EXTRACTORS` or an entry of it (J96-X): the hand-written
+        # dispatch, which asked `sniff` and `_EXTRACTORS` by name.
+        return _extract_by_name(Path(path))
     return _document(_g.extract(path))
+
+
+def _extract_by_name(path: Path) -> Document:
+    container = sniff(path)
+    reader = _EXTRACTORS.get(container.kind)
+    if reader is not None:
+        return reader(path)
+    raise _refuse(path, container, _g._unsupported_remedy())
 
 
 def page(
@@ -1210,7 +1267,8 @@ def page(
     that single row is over the ceiling it is cut to fit and the shortfall is reported in
     `truncated_bytes`. The generated `page` (`docread.ts`) decides.
     """
-    target = _part_of(doc, part)
+    target = doc.part(part)
+    _sync()
     if not (_safe_int(offset) and _safe_int(limit) and (max_bytes is None or _safe_int(max_bytes))):
         return _page_by_python(target, offset, limit, max_bytes)
     got = _g.page(
@@ -1260,3 +1318,137 @@ def _page_by_python(target: Part, offset, limit, max_bytes) -> Page:  # type: ig
         next_offset=nxt if nxt < target.row_count else None,
         truncated_bytes=dropped,
     )
+
+
+# --------------------------------------------------------------- what a caller may rebind (J96-X)
+#
+# Every module-level name of the hand-written reader that one of its functions read at call
+# time, and that this module still defines, reaches the generated reader as it reached the
+# hand-written one (`_sync`). Measured at f32caa4a (`docs/porting.md`, "G8 as it stands", J96-X).
+
+
+def _sniff_bridge(path: object) -> object:
+    """`sniff` as the generated reader calls it, for a caller's `sniff`: a `Path` in, as the
+    hand-written `extract` and `extract_text` handed it, and the generated `Container` out."""
+    found = sniff(Path(path))  # type: ignore[arg-type]
+    return _g.Container(found.kind, found.what, found.named)
+
+
+def _refuse_bridge(path: object, container: object, remedy: object) -> object:
+    return _refuse(Path(path), _container(container), remedy)  # type: ignore[arg-type]
+
+
+def _nonempty_bridge(doc: object, path: object, why: object) -> object:
+    return _nonempty(_document(doc), Path(path), why)  # type: ignore[arg-type]
+
+
+def _plain_rows_bridge(text: object) -> object:
+    return list(_plain_rows(text))  # type: ignore[arg-type]
+
+
+def _letter_bridge(index: object) -> object:
+    return _letter(_int(index))
+
+
+# The hand-written dispatch table, as it was: `extract` reads it by name, so an entry a caller
+# sets (or a table it binds) is the reader for that kind. Each reader is the function as bound
+# when the module was imported, but doc / rtf ask `extract_textutil` by name.
+_EXTRACTORS = {
+    "text": extract_text,
+    "xlsx": extract_xlsx,
+    "docx": extract_docx,
+    "pdf": extract_pdf,
+    "mhtml": extract_mhtml,
+    "html": extract_html,
+    "doc": lambda path: extract_textutil(path, "doc"),
+    "rtf": lambda path: extract_textutil(path, "rtf"),
+}
+_EXTRACTORS_AS_BUILT = dict(_EXTRACTORS)
+# The generated dispatch reaches pdf through `readPythonOnly` (`doc_read_python_only`): this.
+_EXTRACT_PDF = extract_pdf
+
+# The generated module's own value of every name `_sync` may hand it something else for.
+_GENERATED = {
+    name: getattr(_g, name)
+    for name in (
+        "NS_S",
+        "NS_W",
+        "NS_R",
+        "SUPPORTED",
+        "TEXTUTIL_SUPPORTED",
+        "XLSX_MAX_COLUMNS",
+        "UNPLACED_SHAPE",
+        "UNPLACED_RANGE",
+        "DUPLICATE_CELL",
+        "OMIT_MEDIA",
+        "OMIT_BLANK_ROWS",
+        "OMIT_NUMBER_FORMAT",
+        "OMIT_UNREAD_PAGE",
+        "OMIT_UNMAPPED",
+        "OMIT_UNREAD_TAIL",
+        "OMIT_SIZE_CAP",
+        "OMIT_UNPLACED_CELL",
+        "OMIT_DUPLICATE_CELL",
+        "SUFFIX_KINDS",
+        "_WHAT",
+        "DocumentReadError",
+        "sniff",
+        "_refuse",
+        "_nonempty",
+        "_plain_rows",
+        "column_letter",
+    )
+}
+
+
+def _same(value: object) -> object:
+    return value
+
+
+# `(name, convert)`: the generated module holds this module's value of `name`, converted.
+_SYNCED = (
+    ("NS_S", _same),
+    ("NS_W", _same),
+    ("NS_R", _same),
+    ("SUPPORTED", list),
+    ("TEXTUTIL_SUPPORTED", list),
+    ("XLSX_MAX_COLUMNS", _same),
+    ("UNPLACED_SHAPE", _same),
+    ("UNPLACED_RANGE", _same),
+    ("DUPLICATE_CELL", _same),
+    ("OMIT_MEDIA", _same),
+    ("OMIT_BLANK_ROWS", _same),
+    ("OMIT_NUMBER_FORMAT", _same),
+    ("OMIT_UNREAD_PAGE", _same),
+    ("OMIT_UNMAPPED", _same),
+    ("OMIT_UNREAD_TAIL", _same),
+    ("OMIT_SIZE_CAP", _same),
+    ("OMIT_UNPLACED_CELL", _same),
+    ("OMIT_DUPLICATE_CELL", _same),
+    ("SUFFIX_KINDS", _same),
+    ("_WHAT", _same),
+    ("DocumentReadError", _same),
+)
+
+# `(names, generated name, bridge)`: while any of `names` is not this module's own, the
+# generated module calls `bridge` by that name (a `[[rebound]]` row each).
+_BRIDGED = (
+    (("sniff",), "sniff", _sniff_bridge),
+    (("_refuse",), "_refuse", _refuse_bridge),
+    (("_nonempty",), "_nonempty", _nonempty_bridge),
+    (("_plain_rows", "_clean"), "_plain_rows", _plain_rows_bridge),
+    (("_letter",), "column_letter", _letter_bridge),
+)
+
+# This module's own value of every name above, and of those the adapters read through it.
+_ORIGINAL = {
+    name: globals()[name]
+    for name in (
+        *(name for name, _ in _SYNCED),
+        *(name for watched, _, _ in _BRIDGED for name in watched),
+        "_column",
+        "_decoded_body",
+        "_is_binary_control",
+        "_TEXT_CONTROLS",
+    )
+}

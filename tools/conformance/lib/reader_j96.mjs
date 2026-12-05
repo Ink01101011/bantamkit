@@ -518,8 +518,38 @@ function unruledShapesJ96P() {
 }
 
 /** Every file this lib adds, as `{agree: {name: bytes}, unruled: {name: {bytes, why, unit}}}`. */
+/**
+ * J96-X: two Python halves no case could tell from a wrong one (J96-R's mutations M1 and M3).
+ *
+ * - `xlsx-budget-multibyte`: one workbook whose rendering crosses `XLSX_MAX_TEXT_BYTES` in
+ *   UTF-8 BYTES and not in characters: four rows each holding a shared string of 1,100,000
+ *   four-byte characters (4,400,000 bytes, 17,600,000 in all) and a fifth row `x`. Charged in
+ *   bytes, the fourth row lands past 16 MiB and the fifth is not rendered (`size-cap`, one row);
+ *   charged in characters (4,400,000 in all) every row is.
+ * - `docx-breaks-mid-paragraph`: `<w:cr/>`, `<w:br/>` and `<w:tab/>` between two runs of one
+ *   paragraph, each a space in the row (`a b`), where a reader that drops one joins the words.
+ */
+function j96xShapes() {
+  const astral = String.fromCodePoint(0x1f600).repeat(1_100_000);
+  const rows =
+    [1, 2, 3, 4].map((n) => `<row r="${n}"><c r="A${n}" t="s"><v>0</v></c></row>`).join('') +
+    '<row r="5"><c r="A5" t="inlineStr"><is><t>x</t></is></c></row>';
+  const shared = `<sst ${NS}><si><t>${astral}</t></si></sst>`;
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  const para = (between) => `<w:p><w:r><w:t>a</w:t>${between}<w:t>b</w:t></w:r></w:p>`;
+  const body = ['<w:cr/>', '<w:br/>', '<w:tab/>', '</w:r><w:r><w:cr/></w:r><w:r>'].map(para).join('');
+  return {
+    'xlsx-budget-multibyte.xlsx': xmlBook(sheet(rows), shared),
+    'docx-breaks-mid-paragraph.docx': rawZip([
+      member('[Content_Types].xml', CT),
+      member('word/document.xml', `<w:document ${W}><w:body>${body}</w:body></w:document>`),
+    ]),
+  };
+}
+
 export function j96Files() {
   const agree = {};
+  for (const [k, v] of Object.entries(j96xShapes())) agree[`j96x-${k}`] = v;
   for (const [k, v] of Object.entries(zipShapes())) agree[`j96-zip-${k}`] = v;
   for (const [k, v] of Object.entries(xmlShapes())) agree[`j96-xml-${k}.xlsx`] = xmlBook(v);
   for (const [k, v] of Object.entries(xmlEncodedShapes())) agree[`j96-${k}.xlsx`] = rawZip(book({}, v));

@@ -1975,6 +1975,18 @@ class DocZipMemberUnreadable(_JsError, RuntimeError):
 
 DocZipMemberUnreadable.__name__ = "ZipMemberUnreadable"
 
+# The classes that restate a library exception (raised `from None` in its handler, so the library
+# exception is their `__context__`): what `doc_refusal_from` chains a refusal to (J96-X).
+_DOC_RESTATED = (
+    DocBadZipFile,
+    DocXmlParseError,
+    DocZlibError,
+    DocZipKeyError,
+    DocZipMemberUnreadable,
+)
+# The library's own classes, for an error no `Doc*` class restated.
+_DOC_LIBRARY = (_zipfile.BadZipFile, _zlib.error, _ET.ParseError, KeyError, RuntimeError)
+
 
 class DocXmlElement(_JsObject):
     """`XmlElement` over an `ET.Element`: `tag`, `attrs`, `text` (the text before the first child,
@@ -2138,6 +2150,10 @@ def doc_utf8_prefix(buf, final, *_):
 
 
 def doc_utf8_length(text, *_):
+    if type(text) is not str and not isinstance(text, str):
+        # The hand-written `page` measured a row with `len(row.encode())`: a row that is not a
+        # `str` raised that call's AttributeError (J96-X), not `isascii`'s.
+        text.encode()
     return len(text) if text.isascii() else len(text.encode())
 
 
@@ -2202,16 +2218,85 @@ def doc_mime_leaves(raw, *_):
     for part in message.walk():
         if part.get_content_maintype() == "multipart":
             continue
-        out.append(
-            {
-                "maintype": part.get_content_maintype(),
-                "subtype": part.get_content_subtype(),
-                "type": part.get_content_type(),
-                "payload": part.get_payload(decode=True),
-                "charset": part.get_content_charset(),
-            }
+        leaf = _DocMimeLeaf(
+            maintype=part.get_content_maintype(),
+            subtype=part.get_content_subtype(),
+            type=part.get_content_type(),
+            payload=part.get_payload(decode=True),
+            charset=part.get_content_charset(),
         )
+        leaf.part = part
+        out.append(leaf)
     return out
+
+
+class _DocMimeLeaf(dict):
+    """A `mimeLeaves` leaf: the plain object Node answers, and (`part`, not a key) the `email`
+    part it was read off, for a rebound `_decoded_body` (J96-X, `doc_decode_leaf`)."""
+
+    __slots__ = ("part",)
+
+
+def doc_decode_leaf(leaf, *_):
+    docread = _docread_module()
+    decoded_body = docread._decoded_body
+    if decoded_body is docread._ORIGINAL["_decoded_body"]:
+        return doc_decode_body(leaf["payload"], leaf["charset"])
+    return decoded_body(leaf.part)
+
+
+# The 26 C0 codes that are binary framing, as the hand-written `_BINARY_CONTROL` spelled them.
+_DOC_TEXT_CONTROLS = (0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1B)
+_DOC_HEAD_BINARY = _re.compile(
+    "["
+    + "".join(_re.escape(chr(code)) for code in range(0x20) if code not in _DOC_TEXT_CONTROLS)
+    + "]"
+)
+
+
+def doc_binary_control(text, *_):
+    found = _docread_module()._BINARY_CONTROL.search(text)
+    if found is None:
+        return None
+    return [text[: found.start()], ord(found.group())]
+
+
+def doc_has_binary_control(text, *_):
+    docread = _docread_module()
+    original = docread._ORIGINAL
+    is_binary = docread._is_binary_control
+    if (
+        is_binary is original["_is_binary_control"]
+        and docread._TEXT_CONTROLS is original["_TEXT_CONTROLS"]
+    ):
+        return _DOC_HEAD_BINARY.search(text) is not None
+    return any(is_binary(ch) for ch in text)
+
+
+def doc_refusal_from(error, refusal, *_):
+    """Raise `refusal` as the hand-written reader raised its refusals: `from None`, inside the
+    handler of the library's own exception (the one a `Doc*` class restated, its `__context__`)."""
+    if isinstance(error, _DOC_RESTATED):
+        library = error.__context__
+    elif isinstance(error, _DOC_LIBRARY):
+        library = error
+    else:
+        library = None
+    if not isinstance(library, BaseException):
+        raise refusal
+    try:
+        raise library
+    except BaseException:  # noqa: BLE001 - re-raised at once, as the refusal's context
+        raise refusal from None
+
+
+def doc_missing_member(zf, name, refusal, *_):
+    """Raise `refusal` as `_read` did: `from None` in the handler of `getinfo`'s `KeyError`."""
+    try:
+        zf._zf.getinfo(name)
+    except KeyError:
+        raise refusal from None
+    raise refusal
 
 
 def doc_html_rows(markup, *_):
@@ -2308,6 +2393,11 @@ def doc_error_message(error, *_):
 
 # `sheetTally` (J96-P): the hand-written `_sheet_rows` loop, `_cell_text`, `_column` and `_clean`
 # over the `ET.Element` itself. The column fold is `_column`'s (`columnIndex`'s, without its memo).
+#
+# J96-X: what the hand-written loops read by their module's name at call time is read off
+# `bantamkit.docread` once per call (`_doc_names`): `NS_S` / `NS_W`, `XLSX_MAX_COLUMNS`,
+# `UNPLACED_SHAPE` / `UNPLACED_RANGE`, `DocumentReadError`, and `_clean` / `_column`, which are
+# called when a caller has rebound them and spelled inline here when they are the module's own.
 _DOC_SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _DOC_CELL_REF = _re.compile(r"([A-Za-z]+)[0-9]+", _re.ASCII)
 _DOC_UNPLACED_SHAPE = "the column of a cell whose reference is not letters then digits"
@@ -2332,11 +2422,59 @@ def _doc_column(ref, fallback):
     return index - 1, ""
 
 
-def _doc_cell_text(cell, kind, shared, error):
+def _doc_column_under(max_columns, shape, out_of_range):
+    """`_doc_column` under the ceiling and sentences a caller set on `bantamkit.docread`."""
+
+    def column(ref, fallback):
+        if not ref:
+            return fallback, ""
+        match = _DOC_CELL_REF.fullmatch(ref)
+        if match is None:
+            return fallback, shape
+        letters = match.group(1)
+        if len(letters) > 3:
+            return fallback, out_of_range
+        index = 0
+        for char in letters.upper():
+            index = index * 26 + (ord(char) - 64)
+        if index > max_columns:
+            return fallback, out_of_range
+        return index - 1, ""
+
+    return column
+
+
+def _doc_names():
+    """The `bantamkit.docread` names the hand-written loops read at call time (J96-X)."""
+    docread = _docread_module()
+    original = docread._ORIGINAL
+    clean = docread._clean
+    column = docread._column
+    if column is original["_column"]:
+        if (
+            docread.XLSX_MAX_COLUMNS == _DOC_MAX_COLUMNS
+            and type(docread.XLSX_MAX_COLUMNS) is int
+            and docread.UNPLACED_SHAPE is original["UNPLACED_SHAPE"]
+            and docread.UNPLACED_RANGE is original["UNPLACED_RANGE"]
+        ):
+            column = _doc_column
+        else:
+            column = _doc_column_under(
+                docread.XLSX_MAX_COLUMNS, docread.UNPLACED_SHAPE, docread.UNPLACED_RANGE
+            )
+    return (
+        docread,
+        None if clean is original["_clean"] else clean,
+        column,
+    )
+
+
+def _doc_cell_text(cell, kind, shared, error, tags):
+    is_tag, t_tag, v_tag = tags
     if kind == "inlineStr":
-        node = cell.find(_DOC_SHEET_NS + "is")
-        return "" if node is None else "".join(t.text or "" for t in node.iter(_DOC_SHEET_NS + "t"))
-    value = cell.find(_DOC_SHEET_NS + "v")
+        node = cell.find(is_tag)
+        return "" if node is None else "".join(t.text or "" for t in node.iter(t_tag))
+    value = cell.find(v_tag)
     raw = "" if value is None or value.text is None else value.text
     if kind == "s":
         try:
@@ -2353,7 +2491,8 @@ def _doc_cell_text(cell, kind, shared, error):
 
 def doc_shared_string_texts(root, *_):
     """`sharedStringTexts`: the hand-written `_shared_strings` loop (J96-P)."""
-    t_tag, r_tag = _DOC_SHEET_NS + "t", _DOC_SHEET_NS + "r"
+    ns = _docread_module().NS_S
+    t_tag, r_tag = ns + "t", ns + "r"
     out = []
     for si in root._element:
         runs = []
@@ -2371,8 +2510,10 @@ _DOC_WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 def doc_paragraph_rows(root, *_):
     """`paragraphRows`: the hand-written `extract_docx` loop (J96-P)."""
-    p_tag, t_tag = _DOC_WORD_NS + "p", _DOC_WORD_NS + "t"
-    breaks = (_DOC_WORD_NS + "tab", _DOC_WORD_NS + "br", _DOC_WORD_NS + "cr")
+    docread, clean, _ = _doc_names()
+    ns = docread.NS_W
+    p_tag, t_tag = ns + "p", ns + "t"
+    breaks = (ns + "tab", ns + "br", ns + "cr")
     rows = []
     for para in root._element.iter(p_tag):
         runs = []
@@ -2381,7 +2522,10 @@ def doc_paragraph_rows(root, *_):
                 runs.append(node.text or "")
             elif node.tag in breaks:
                 runs.append(" ")
-        text = "".join(runs).replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
+        if clean is None:
+            text = "".join(runs).replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
+        else:
+            text = clean("".join(runs)).strip()
         if text:  # blank paragraphs are dropped: real Word files are full of them
             rows.append(text)
     return rows
@@ -2404,9 +2548,11 @@ def _doc_js_map(counts):
 
 
 def doc_sheet_tally(root, shared, date_styles, budget, *_):
-    from .docerror import DocumentReadError
-
-    row_tag, cell_tag = _DOC_SHEET_NS + "row", _DOC_SHEET_NS + "c"
+    docread, clean, fold = _doc_names()
+    ns = docread.NS_S
+    error = docread.DocumentReadError
+    tags = (ns + "is", ns + "t", ns + "v")
+    row_tag, cell_tag = ns + "row", ns + "c"
     rows = []
     blank = 0
     dated = {}
@@ -2420,11 +2566,14 @@ def doc_sheet_tally(root, shared, date_styles, budget, *_):
         cells = {}
         for position, cell in enumerate(row.iter(cell_tag)):
             kind = cell.get("t")
-            text = _doc_cell_text(cell, kind, shared, DocumentReadError)
-            text = text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+            text = _doc_cell_text(cell, kind, shared, error, tags)
+            if clean is None:
+                text = text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+            else:
+                text = clean(text)
             if not text:
                 continue
-            column, unplaceable = _doc_column(cell.get("r"), position)
+            column, unplaceable = fold(cell.get("r"), position)
             if column in cells:
                 duplicated[column] = duplicated.get(column, 0) + 1
             cells[column] = text
@@ -2455,11 +2604,13 @@ def doc_sheet_tally(root, shared, date_styles, budget, *_):
 
 
 def doc_read_python_only(path, kind, *_):
+    # As the hand-written `_EXTRACTORS` dispatched (J96-X): `extract_pdf` as the module bound it
+    # at import (`_EXTRACT_PDF`), `extract_textutil` by its name at call time, each over a `Path`.
     docread = _docread_module()
     if kind == "pdf":
-        return docread.extract_pdf(path)
+        return docread._EXTRACT_PDF(docread.Path(path))
     if kind in ("doc", "rtf"):
-        return docread.extract_textutil(path, kind)
+        return docread.extract_textutil(docread.Path(path), kind)
     return None
 
 

@@ -325,6 +325,36 @@ export function languageOf(path: string): string | null {
  * machine. Both runtimes get that wrong identically, which is the requirement.
  */
 export function stripNoncode(text: string, language: string): string[] {
+  if (stripScanning && text === stripLastText && language === stripLastLanguage) {
+    // The second asker of one file in `scanTree` (`referenceNames` after `scanDefinitions`):
+    // the lines the first one stripped, handed over once (J96-X, below).
+    stripLastText = null;
+    return stripLastLines;
+  }
+  const lines = stripLines(text, language);
+  if (stripScanning) {
+    stripLastText = text;
+    stripLastLanguage = language;
+    stripLastLines = lines;
+  }
+  return lines;
+}
+
+/**
+ * The one strip `scanTree` makes per file (J96-X). `scanTree` asks `scanDefinitions` and then
+ * `referenceNames` of each file, as the hand-written `_scan_tree` asked `scan_definitions` and
+ * `reference_names` (so a caller that rebinds one of them, or `strip_noncode`, on the Python shim
+ * reaches the walk as it did), and each of those strips the same text. While a tree is scanned,
+ * the lines of the last text stripped are kept and handed to the next asker of the same text and
+ * language, once: the second strip J96-3 removed stays removed. Nothing outside `scanTree` is
+ * handed a kept array, and the lines are a pure function of the text and the language.
+ */
+let stripScanning = false;
+let stripLastText: string | null = null;
+let stripLastLanguage = '';
+let stripLastLines: string[] = [];
+
+function stripLines(text: string, language: string): string[] {
   // `String(...)` changes nothing on Node (a string is itself); it proves a `str` to ts2py, whose
   // `.replace` here is the general dispatch (a compiled class declares `replace`), so the split
   // and every line after it lower to `str` operations (#316 G8, J96-3).
@@ -655,43 +685,50 @@ function scanTree(root: string, candidates: readonly string[]): Scanned {
   let oversize = 0;
   let oversizeBytes = 0;
   let empty = 0;
-  for (const rel of candidates) {
-    const language = languageOf(rel);
-    const full = join(root, rel);
-    let size = 0;
-    try {
-      size = statSync(full).size;
-    } catch {
-      size = 0;
+  stripScanning = true;
+  try {
+    for (const rel of candidates) {
+      const language = languageOf(rel);
+      const full = join(root, rel);
+      let size = 0;
+      try {
+        size = statSync(full).size;
+      } catch {
+        size = 0;
+      }
+      if (language === null) {
+        unknown += 1;
+        unknownBytes += size;
+        continue;
+      }
+      if (size > MAX_FILE_BYTES) {
+        oversize += 1;
+        oversizeBytes += size;
+        continue;
+      }
+      let text: string;
+      try {
+        // `pyReadText` is `Path.read_text(encoding="utf-8")`: STRICT UTF-8 (node's own
+        // `readFileSync(p, 'utf8')` substitutes U+FFFD and would make an unreadable file
+        // scan clean) plus the universal-newline fold CPython's text mode applies.
+        text = pyReadText(full);
+      } catch {
+        unreadable += 1;
+        unreadableBytes += size;
+        continue;
+      }
+      // `scanDefinitions` then `referenceNames`, as `_scan_tree` asked them (J96-X); the one strip
+      // they share is `stripNoncode`'s to hand over (above).
+      const found = scanDefinitions(text, language, rel);
+      out.paths.push(rel);
+      out.definitions.set(rel, found);
+      out.references.set(rel, referenceNames(text, language));
+      if (found.length === 0) empty += 1;
     }
-    if (language === null) {
-      unknown += 1;
-      unknownBytes += size;
-      continue;
-    }
-    if (size > MAX_FILE_BYTES) {
-      oversize += 1;
-      oversizeBytes += size;
-      continue;
-    }
-    let text: string;
-    try {
-      // `pyReadText` is `Path.read_text(encoding="utf-8")`: STRICT UTF-8 (node's own
-      // `readFileSync(p, 'utf8')` substitutes U+FFFD and would make an unreadable file
-      // scan clean) plus the universal-newline fold CPython's text mode applies.
-      text = pyReadText(full);
-    } catch {
-      unreadable += 1;
-      unreadableBytes += size;
-      continue;
-    }
-    // One `stripNoncode` serves both scans (they each stripped the same text).
-    const lines = stripNoncode(text, language);
-    const found = definitionsIn(lines, language, rel);
-    out.paths.push(rel);
-    out.definitions.set(rel, found);
-    out.references.set(rel, namesIn(lines));
-    if (found.length === 0) empty += 1;
+  } finally {
+    stripScanning = false;
+    stripLastText = null;
+    stripLastLines = [];
   }
   if (unknown) out.omissions.push(omission(OMIT_UNKNOWN_LANGUAGE, unknown, unknownBytes));
   if (unreadable) out.omissions.push(omission(OMIT_UNREADABLE, unreadable, unreadableBytes));

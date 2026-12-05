@@ -321,6 +321,14 @@ def _sheet_cases() -> list:
             cases.append(["sheetTally", [_b(_sheet(rows)), _SHARED, _STYLES, dict(budget)]])
     zero = {"remaining": 0, "total": 0, "dropped": 0}
     cases.append(["sheetTally", [_b(_sheet([_CELLS])), [], [], zero]])
+    # J96-X (J96-R's M1): rows of non-ASCII text at the budget, where a budget charged in
+    # characters rather than UTF-8 bytes renders a different number of rows.
+    wide = [[f'r="A{n}" t="inlineStr"><is><t>{text}</t></is></c>'] for n, text in enumerate(
+        ["ééé", "€€", "😀", "ž" * 5, "x"], start=1
+    )]
+    for remaining in (1, 6, 7, 10, 12, 13, 17, 20, 27, 40):
+        budget = {"remaining": remaining, "total": 0, "dropped": 0}
+        cases.append(["sheetTally", [_b(_sheet(wide)), [], [], budget]])
     bad_budget = {"remaining": 9, "total": 0, "dropped": 0}
     for cell in _BAD_CELLS:
         cases.append(["sheetTally", [_b(_sheet([[cell]])), _SHARED, _STYLES, dict(bad_budget)]])
@@ -343,6 +351,14 @@ _DOCS = [
     "<w:p><w:r><w:t>nested</w:t></w:r></w:p></w:p></w:tc></w:tr></w:tbl></w:body></w:document>",
     f'<w:document xmlns:w="{_NS_W}"><w:body><w:p><w:t>\u3000x\u3000</w:t>'
     '<w:t>' + chr(0x1F600) + '</w:t></w:p></w:body></w:document>',
+    # J96-X (J96-R's M3): each break between two runs of one paragraph, where only the space it
+    # renders keeps the words apart.
+    f'<w:document xmlns:w="{_NS_W}"><w:body>'
+    + "".join(
+        f"<w:p><w:r><w:t>a</w:t>{brk}<w:t>b</w:t></w:r></w:p>"
+        for brk in ("<w:cr/>", "<w:br/>", "<w:tab/>", "</w:r><w:r><w:cr/></w:r><w:r>")
+    )
+    + "</w:body></w:document>",
 ]
 _TEXT_FILES = ["", "a", "a\n", "a\r\n", "a\r\nb\rc\n\n", "\n", "\r", "x\n\r\n", "😀\n\x85\u2028y"]
 
@@ -468,10 +484,50 @@ def _workbook(path: Path, sheet_target: str) -> Path:
     return path
 
 
-def _readers_left_open(tmp_path: Path, monkeypatch) -> tuple[list, list]:
-    """Every `ZipReader` the reader opens over a set of zips that read, refuse and raise, and
-    the readers still holding a file afterwards. The exceptions are KEPT (their tracebacks hold
-    the frames), so a reader only the collector would have closed is still open here."""
+def _bad_name_zip(path: Path, first: tuple[str, bytes]) -> Path:
+    """A zip whose FIRST member's local header sets flag 0x800 (UTF-8 name) over a name whose last
+    byte is 0xFF. The central directory is clean, so the archive opens and lists; reading that
+    member makes `zipfile` raise `UnicodeDecodeError`, an error no `catch` of the reader holds
+    (J96-R's finding 1: `zipKind` closed only inside its `catch`)."""
+    import struct
+
+    raw = bytearray(_zip([first], zipfile.ZIP_STORED))
+    at = raw.find(b"PK\x03\x04")
+    struct.pack_into("<H", raw, at + 6, struct.unpack_from("<H", raw, at + 6)[0] | 0x800)
+    raw[at + 30 + struct.unpack_from("<H", raw, at + 26)[0] - 1] = 0xFF
+    path.write_bytes(bytes(raw))
+    return path
+
+
+def _close_files(tmp_path: Path) -> list[Path]:
+    good = _workbook(tmp_path / "good.xlsx", "worksheets/sheet1.xml")
+    missing = _workbook(tmp_path / "missing.xlsx", "worksheets/nowhere.xml")
+    plain = tmp_path / "plain.zip"
+    plain.write_bytes(_zip([("a.txt", b"not a package")]))
+    files = [good, missing, plain] + sorted(DATA.glob("*.docx")) + sorted(DATA.glob("*.xlsx"))
+    files += [DATA / "encrypted-mimetype.odt"]
+    # Reads that raise what no `catch` holds: the mimetype `sniff` reads, the document part
+    # `extract_docx` reads, the workbook `extract_xlsx` reads.
+    files += [
+        _bad_name_zip(
+            tmp_path / "u-mimetype.odt", ("mimetype", b"application/vnd.oasis.opendocument.text")
+        ),
+        _bad_name_zip(tmp_path / "u-doc.docx", ("word/document.xml", b"<d/>")),
+        _bad_name_zip(tmp_path / "u-wb.xlsx", ("xl/workbook.xml", b"<w/>")),
+    ]  # fmt: skip
+    return files
+
+
+_CALLS = ("extract", "sniff", "extract_xlsx", "extract_docx")
+
+
+def _readers_left_open(
+    tmp_path: Path, monkeypatch, files: list[Path] | None = None
+) -> tuple[list, list, set]:
+    """Every `ZipReader` the reader opens over a set of zips that read, refuse and raise, the
+    readers still holding a file afterwards, and the exception classes the calls raised. The
+    exceptions are KEPT (their tracebacks hold the frames), so a reader only the collector would
+    have closed is still open here."""
     from bantamkit import docread
 
     opened: list = []
@@ -483,64 +539,309 @@ def _readers_left_open(tmp_path: Path, monkeypatch) -> tuple[list, list]:
         return reader
 
     monkeypatch.setattr(A.DocZipReader, "open", staticmethod(recording))
-    good = _workbook(tmp_path / "good.xlsx", "worksheets/sheet1.xml")
-    missing = _workbook(tmp_path / "missing.xlsx", "worksheets/nowhere.xml")
-    plain = tmp_path / "plain.zip"
-    plain.write_bytes(_zip([("a.txt", b"not a package")]))
-    files = [good, missing, plain] + sorted(DATA.glob("*.docx")) + sorted(DATA.glob("*.xlsx"))
-    files += [DATA / "encrypted-mimetype.odt"]
     held: list = []
-    for path in files:
-        for call in (docread.extract, docread.sniff, docread.extract_xlsx, docread.extract_docx):
+    raised: set = set()
+    for path in files if files is not None else _close_files(tmp_path):
+        for name in _CALLS:
             try:
-                held.append(call(path))
-            except docread.DocumentReadError as error:
+                held.append(getattr(docread, name)(path))
+            except Exception as error:  # noqa: BLE001 - every class the reader lets out is held
+                raised.add(type(error).__name__)
                 held.append(error)
-    return opened, [reader for reader in opened if reader._zf.fp is not None]
+    return opened, [reader for reader in opened if reader._zf.fp is not None], raised
 
 
 def test_the_reader_closes_every_zip_it_opens(tmp_path, monkeypatch):
     """J96-P: the hand-written reader opened every zip in a `with` block (`_zip_kind`,
     `extract_xlsx`, `extract_docx`); the generated one closes its `ZipReader` the same way
-    (`ZipReader.close`), on a read, a refusal and a raise alike."""
-    opened, left = _readers_left_open(tmp_path, monkeypatch)
+    (`ZipReader.close`), on a read, a refusal and a raise alike. J96-X: a raise that is not a
+    `DocumentReadError` included (`UnicodeDecodeError` out of `zipfile`, which `zipKind`'s
+    `catch` does not hold)."""
+    opened, left, raised = _readers_left_open(tmp_path, monkeypatch)
     assert len(opened) > 40
+    assert {"DocumentReadError", "UnicodeDecodeError"} <= raised
     assert left == []
+
+
+# Every class a member read can raise past the reader's own `catch`es (they hold `_JsError`s and
+# `OSError`), and two it does hold, injected at the one call every read goes through.
+_INJECTED = [
+    UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+    ValueError("injected"),
+    EOFError("injected"),
+    RuntimeError("injected"),
+    MemoryError("injected"),
+    RecursionError("injected"),
+    KeyboardInterrupt(),
+    OSError(5, "injected"),
+    zipfile.BadZipFile("injected"),
+]
+
+
+@pytest.mark.parametrize("error", _INJECTED, ids=lambda e: type(e).__name__)
+@pytest.mark.parametrize(
+    "member", ["mimetype", "word/document.xml", "xl/workbook.xml", "xl/worksheets/sheet1.xml"]
+)
+def test_a_read_that_raises_anything_closes_its_zip(tmp_path, monkeypatch, member, error):
+    """J96-X: whatever a member read raises, at whichever read (`zipKind`'s mimetype, the
+    document part, the workbook, a sheet), every reader `sniff` / `extract` / `extract_xlsx` /
+    `extract_docx` opened is closed when the exception leaves, while the caller still holds it."""
+    real = A._doc_zip_read
+
+    def failing(zf, name):
+        if name == member:
+            raise error
+        return real(zf, name)
+
+    monkeypatch.setattr(A, "_doc_zip_read", failing)
+    odt = tmp_path / "doc.odt"
+    odt.write_bytes(
+        _zip([("mimetype", b"application/vnd.oasis.opendocument.text"), ("content.xml", b"<c/>")])
+    )
+    docx = tmp_path / "doc.docx"
+    docx.write_bytes(_zip([("word/document.xml", f'<w:document xmlns:w="{_NS_W}"/>'.encode())]))
+    files = [odt, docx, _workbook(tmp_path / "book.xlsx", "worksheets/sheet1.xml")]
+    held: list = []
+    opened: list = []
+    real_open = A.DocZipReader.open
+
+    def recording(path, *rest):
+        reader = real_open(path, *rest)
+        opened.append(reader)
+        return reader
+
+    monkeypatch.setattr(A.DocZipReader, "open", staticmethod(recording))
+    from bantamkit import docread
+
+    hit = 0
+    for path in files:
+        for name in _CALLS:
+            try:
+                held.append(getattr(docread, name)(path))
+            except BaseException as caught:  # noqa: BLE001 - KeyboardInterrupt is one of them
+                hit += caught is error
+                held.append(caught)
+    # `zipKind`'s `catch` holds an `OSError` (a damaged zip, no raise); every other class leaves.
+    assert hit or (member == "mimetype" and isinstance(error, OSError)), member
+    assert [r for r in opened if r._zf.fp is not None] == []
 
 
 def test_the_close_check_sees_a_reader_left_open(tmp_path, monkeypatch):
     """Red proof: with `close` a no-op the same calls leave readers open, so the green is real."""
     monkeypatch.setattr(A.DocZipReader, "close", lambda self, *_: None)
-    _, left = _readers_left_open(tmp_path, monkeypatch)
+    _, left, _ = _readers_left_open(tmp_path, monkeypatch)
     assert left
 
 
-def test_no_resource_warning_under_w_error(tmp_path):
-    """The reads above under `-W error` in a child (a `ResourceWarning` would be an error)."""
+_FD_PROBE = """
+import gc, os, sys
+from bantamkit import docread
+gc.disable()
+fds = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+count = lambda: len(os.listdir(fds))
+if sys.argv[1] == "noop-close":
+    from bantamkit._generated import _ts2py_adapters as A
+    A.DocZipReader.close = lambda self, *_: None
+before = count()
+held = []
+for _ in range(5):
+    for p in sys.argv[2:]:
+        for call in (docread.extract, docread.sniff, docread.extract_xlsx, docread.extract_docx):
+            try:
+                held.append(call(p))
+            except Exception as error:
+                held.append(error)
+print(count() - before)
+"""
+
+
+def _fds_left(tmp_path: Path, mode: str) -> int:
+    import os
     import sys
 
-    good = _workbook(tmp_path / "good.xlsx", "worksheets/sheet1.xml")
-    missing = _workbook(tmp_path / "missing.xlsx", "worksheets/nowhere.xml")
-    script = (
-        "import gc, sys\n"
-        "from bantamkit import docread\n"
-        "held = []\n"
-        "for p in sys.argv[1:]:\n"
-        "    for call in (docread.extract, docread.sniff, docread.extract_xlsx):\n"
-        "        try:\n"
-        "            held.append(call(p))\n"
-        "        except docread.DocumentReadError as error:\n"
-        "            held.append(error)\n"
-        "del held\n"
-        "gc.collect()\n"
-        "print('ok')\n"
-    )
-    paths = [str(good), str(missing)]
-    paths += [str(DATA / "bad-crc.docx"), str(DATA / "encrypted-mimetype.odt")]
+    if not (os.path.isdir("/proc/self/fd") or os.path.isdir("/dev/fd")):
+        pytest.skip("no per-process fd directory on this host")
+    files = [str(p) for p in _close_files(tmp_path)]
     got = subprocess.run(
-        [sys.executable, "-W", "error", "-X", "dev", "-c", script, *paths],
+        [sys.executable, "-c", _FD_PROBE, mode, *files],
         capture_output=True,
         encoding="utf-8",
         timeout=120,
     )
-    assert got.returncode == 0 and got.stdout.strip() == "ok", got.stderr[-3000:]
+    assert got.returncode == 0, got.stderr[-3000:]
+    return int(got.stdout.strip())
+
+
+def test_no_file_descriptor_outlives_a_read(tmp_path):
+    """J96-X, replacing a `-W error` check that could not fail (`ZipFile.__del__` closes its file
+    without a `ResourceWarning`, so it stayed green with `close` a no-op): in a child with the
+    collector off, every outcome KEPT (documents and exceptions alike), the process holds no more
+    file descriptors after five rounds of reads than before them."""
+    assert _fds_left(tmp_path, "real") == 0
+
+
+def test_the_fd_count_sees_a_reader_left_open(tmp_path):
+    """Red proof: the same child with `ZipReader.close` a no-op ends holding descriptors."""
+    assert _fds_left(tmp_path, "noop-close") > 0
+
+
+# ------------------------------------------------- the refusal's identity (J96-X, item 4)
+
+
+def _patched_zip(path, member, *, method=None, flag=None, corrupt=False):
+    """A one-member-plus-types zip whose `member` header is patched as asked."""
+    import struct
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr(member, "<w:document>" + "x" * 400 + "</w:document>")
+    data = bytearray(buf.getvalue())
+    name = member.encode()
+    headers = ((b"PK\x03\x04", 6, 8, 26, 30), (b"PK\x01\x02", 8, 10, 28, 46))
+    for sig, flag_at, method_at, name_len_at, head in headers:
+        at = data.find(sig)
+        while at >= 0:
+            length = struct.unpack_from("<H", data, at + name_len_at)[0]
+            if bytes(data[at + head : at + head + length]) == name:
+                if method is not None:
+                    struct.pack_into("<H", data, at + method_at, method)
+                if flag is not None:
+                    struct.pack_into("<H", data, at + flag_at, flag)
+                if corrupt and sig == b"PK\x03\x04":
+                    extra = struct.unpack_from("<H", data, at + 28)[0]
+                    start = at + 30 + length + extra
+                    data[start : start + 8] = b"\xff" * 8
+            at = data.find(sig, at + 1)
+    path.write_bytes(bytes(data))
+    return path
+
+
+def _refusals(tmp_path):
+    (tmp_path / "notzip.docx").write_bytes(b"PK\x03\x04 not a zip at all")
+    with zipfile.ZipFile(tmp_path / "nodoc.docx", "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+    with zipfile.ZipFile(tmp_path / "badxml.docx", "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", "<w:document")
+    _patched_zip(tmp_path / "method.docx", "word/document.xml", method=99)
+    _patched_zip(tmp_path / "encrypted.docx", "word/document.xml", flag=0x1)
+    _patched_zip(tmp_path / "damaged.docx", "word/document.xml", corrupt=True)
+    return {
+        "notzip.docx": "zipfile.BadZipFile",
+        "nodoc.docx": "builtins.KeyError",
+        "badxml.docx": "xml.etree.ElementTree.ParseError",
+        "method.docx": "builtins.NotImplementedError",
+        "encrypted.docx": "builtins.RuntimeError",
+        "damaged.docx": "zlib.error",
+    }
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["notzip.docx", "nodoc.docx", "badxml.docx", "method.docx", "encrypted.docx", "damaged.docx"],
+)
+def test_a_refusal_is_raised_from_none_over_the_library_error(tmp_path, name):
+    """As the hand-written `_open` / `_read` / `_parse` raised it: `from None`, inside the
+    handler of the library's own exception, so `__suppress_context__` is True and
+    `__context__` is that exception (`refusalFrom` / `missingMember`, `docseams.ts`)."""
+    from bantamkit import docread
+
+    expected = _refusals(tmp_path)[name]
+    with pytest.raises(docread.DocumentReadError) as caught:
+        docread.extract_docx(tmp_path / name)
+    error = caught.value
+    context = error.__context__
+    assert error.__suppress_context__ is True
+    assert error.__cause__ is None
+    assert f"{type(context).__module__}.{type(context).__qualname__}" == expected
+
+
+def test_the_refusal_class_is_named_as_bantamkit_docread(tmp_path):
+    """`__module__`, a traceback's last line and a pickle say `bantamkit.docread`, as the
+    hand-written class did; a pickled refusal comes back the same class, message and args."""
+    import pickle
+    import traceback
+
+    from bantamkit import docread
+
+    _refusals(tmp_path)
+    assert docread.DocumentReadError.__module__ == "bantamkit.docread"
+    with pytest.raises(docread.DocumentReadError) as caught:
+        docread.extract(tmp_path / "nodoc.docx")
+    error = caught.value
+    last = traceback.format_exception_only(type(error), error)[-1]
+    assert last == f"bantamkit.docread.DocumentReadError: {error}\n"
+    assert repr(error) == f"DocumentReadError({str(error)!r})"
+    back = pickle.loads(pickle.dumps(error))
+    assert type(back) is docread.DocumentReadError
+    assert (str(back), back.args) == (str(error), error.args)
+
+
+# ------------------------------------- a hand-built Document the reader never builds (J96-X, 5)
+
+
+def _hand_built():
+    from bantamkit import docread
+
+    intname = docread.Document(
+        "xlsx",
+        (docread.Part("zero", 0, ("z",)), docread.Part(0, 1, ("a",)), docread.Part(1, 2, ("b",))),
+    )
+    nonename = docread.Document(
+        "xlsx", (docread.Part(None, 0, ("n",)), docread.Part("None", 1, ("s",)))
+    )
+    return intname, nonename
+
+
+def _answer(doc, key):
+    from bantamkit import docread
+
+    try:
+        found = doc.part(key)
+    except docread.DocumentReadError as exc:
+        return ("DocumentReadError", str(exc))
+    return (found.name, found.index)
+
+
+@pytest.mark.parametrize(
+    ("which", "key", "expected"),
+    [
+        ("intname", 0, (0, 1)),
+        ("intname", 1, (1, 2)),
+        ("intname", 2, (1, 2)),
+        ("intname", "1", (0, 1)),
+        ("intname", None, ("DocumentReadError", "no part None; this document has 3: 'zero', 0, 1")),
+        ("intname", True, (1, 2)),
+        ("nonename", 0, (None, 0)),
+        ("nonename", 1, ("None", 1)),
+        ("nonename", 2, ("DocumentReadError", "no part 2; this document has 2: None, 'None'")),
+        ("nonename", "1", ("None", 1)),
+        ("nonename", None, (None, 0)),
+        ("nonename", True, ("None", 1)),
+    ],
+)
+def test_a_hand_built_document_answers_part_as_the_hand_written_reader(which, key, expected):
+    """`Document.part` over parts named `None` or by an `int` (f32caa4a's answers, J96-R's
+    `partnames.txt`): a name `==` the key wins, then an index."""
+    intname, nonename = _hand_built()
+    assert _answer(intname if which == "intname" else nonename, key) == expected
+
+
+def test_page_asks_the_document_for_its_part_and_measures_rows_as_python_did():
+    """`page(None)` fails on `doc.part` (`'part'`, not `'parts'`); a row that is not a `str`
+    fails on `row.encode()` (`'encode'`, not `'isascii'`), as the hand-written `page` did."""
+    from bantamkit import docread
+
+    with pytest.raises(AttributeError, match="has no attribute 'part'"):
+        docread.page(None)
+    doc = docread.Document("text", (docread.Part("document", 0, (1, 2)),))
+    with pytest.raises(AttributeError, match="has no attribute 'encode'"):
+        docread.page(doc)
+
+    class Own(docread.Document):
+        def part(self, key):
+            return self.parts[-1]
+
+    own = Own("text", (docread.Part("a", 0, ("x",)), docread.Part("b", 1, ("y",))))
+    assert docread.page(own, "a").rows == ("y",)
