@@ -555,13 +555,19 @@ def run_summary(req: dict[str, Any]) -> dict[str, Any]:
 # #208 (job73 B2) adds `"probe": [[path, state_dir], ...]` -> `"probe": [[bool, text | null],
 # ...]` (`git_on_path(path, "", False, state_dir)`, then `<state_dir>/git-probe.json` as text)
 # and `"ids": [top, ...]` -> `"ids": [repo_id(top), ...]`. `bodies` answer "threw" when
-# `bound_body` raises.
+# `bound_body` raises. J95-4 (Q13): a probe step `["age", state_dir, seconds]` sets the probe
+# file's mtime that many seconds back and answers `[null, null]`.
 
 from bantamkit.touch.log import bound_body, fold_cutoff  # noqa: E402
 from bantamkit.touch.repo import GIT_PROBE_FILE, git_on_path, repo_id  # noqa: E402
 
 
-def _probe(p: str, state: str) -> list[Any]:
+def _probe(p: str, state: str, *age: float) -> list[Any]:
+    if p == "age":
+        f = Path(state) / GIT_PROBE_FILE
+        then = f.stat().st_mtime - age[0]
+        os.utime(f, (then, then))
+        return [None, None]
     ok = git_on_path(p, "", False, state)
     try:
         text = (Path(state) / GIT_PROBE_FILE).read_text(encoding="utf-8")
@@ -612,12 +618,175 @@ def run_bound(req: dict[str, Any]) -> dict[str, Any]:
         "beds": [_log_bed(bed) for bed in req.get("beds", [])],
         "bodies": [_body(b) for b in req.get("bodies", [])],
         "held": [_held_bed(bed) for bed in req.get("held", [])],
-        "probe": [_probe(p, st) for p, st in req.get("probe", [])],
+        "probe": [_probe(*step) for step in req.get("probe", [])],
         "ids": [repo_id(t) for t in req.get("ids", [])],
     }
 
 
 # -------------------------------------------------------------------------- dispatch
+
+# ------------------------------------------------------------------ J95-1B (#316 G7 prep)
+#
+# `{"suite": "j95b", "calls": [[fn, args], ...]}` -> `{"results": [{"ok": value} | {"threw": class}]}`.
+# Direct calls of the pure G7 functions no other section asks for (`cap_bytes`, `sha16_text`,
+# `AGENT_ID`, the statusline pieces, `replynative.frame`/`status_line`, the recallfile helpers), so
+# `lib/g7_j95b.mjs` can compare them per function and pin a refusal as a class name. `home` in
+# `rn.statusLine` is a scratch directory the harness wrote.
+
+
+def _j95b_call(fn: str, a: list[Any]) -> Any:
+    import bantamkit.statusline as sl
+    from bantamkit import replynative as rn
+    from bantamkit.touch import graph as tg
+    from bantamkit.touch import log as tl
+    from bantamkit.touch import recallfile as rf
+
+    if fn == "rn.frame":
+        return rn.frame(a[0])
+    if fn == "rn.classify":
+        return rn.classify(a[0])
+    if fn == "rn.statusLine":
+        return rn.status_line(a[0])
+    if fn == "sum.capBytes":
+        return tsum.cap_bytes(a[0], a[1])
+    if fn == "sum.capBytesNum":
+        return tsum.cap_bytes(a[0], float(a[1]))
+    if fn == "sum.ageTextNum":
+        return tsum.age_text(float(a[0]))
+    if fn == "ctx.windowPow":
+        from bantamkit.touch import context as tctx
+
+        rows = [
+            {"ts": "2026-11-01T00:00:00Z", "session": "s0", "seq": 2 ** a[0], "op": "edit", "path": "Src/a.ts"},
+            {"ts": "2026-11-01T00:00:00Z", "session": "s0", "seq": 2 ** a[0] - 1, "op": "edit", "path": "b"},
+        ]
+        return tctx.window(rows, 2 ** a[0])
+    if fn == "sum.lastSessionLine":
+        return tsum.last_session_line(a[0], a[1], lambda p: p, a[2], a[3])
+    if fn == "sum.compactLine":
+        return tsum.compact_line(a[0], a[1], lambda p: p)
+    if fn == "graph.sha16Text":
+        return tg.sha16_text(a[0])
+    if fn == "log.isAgentId":
+        return tl.AGENT_ID.fullmatch(a[0]) is not None
+    if fn == "log.boundBody":
+        return base64.b64encode(tl.bound_body(base64.b64decode(a[0]))).decode("ascii")
+    if fn == "log.tail":
+        log = tl.TouchLog(a[0], a[1])
+        rows = log.tail(a[2], a[3])
+        return [rows, log.skipped]
+    if fn == "log.currentSeq":
+        return tl.current_seq(a[0], a[1])
+    if fn == "sl.columns":
+        return sl.columns(a[0])
+    if fn == "sl.parse":
+        return [list(x) for x in sl.parse(base64.b64decode(a[0]))]
+    if fn == "sl.render":
+        return sl.render(sl.summarise(sl.parse(base64.b64decode(a[0]))))
+    if fn == "rf.normalizeFile":
+        return rf.normalize_file(a[0])
+    if fn == "rf.lastTouch":
+        got = rf.last_touch(a[0], a[1])
+        return None if got is None else list(got)
+    if fn == "rf.linkedNames":
+        return rf.linked_names(a[0], a[1], a[2])
+    if fn == "rf.historyLine":
+        from bantamkit.touch.repo import find_repo
+
+        return rf.history_line(find_repo(a[0]), a[1], a[2], a[3])
+    if fn == "rf.ambiguous":
+        from bantamkit.touch.refs import FileSet
+
+        return rf.ambiguous(a[0], a[1], FileSet(a[2]))
+    if fn == "repo.headPrint":
+        from bantamkit.touch.repo import find_repo, head_print
+
+        found = find_repo(a[0])
+        return None if found is None else head_print(found)
+    if fn == "repo.findAt":
+        from bantamkit.touch.repo import find_repo
+
+        found = find_repo(a[0] + a[1])
+        home = os.path.realpath(a[0])
+        if found is None:
+            return None
+        return "<HOME>" + found.top[len(home) :] if found.top.startswith(home) else found.top
+    if fn == "repo.relAt":
+        from bantamkit.touch.repo import find_repo, relpath
+
+        found = find_repo(a[0])
+        return "no repository" if found is None else relpath(found, a[0] + a[1])
+    if fn == "turn.changed":
+        from bantamkit.touch.bashturn import changed
+
+        return changed(a[0], a[1])
+    if fn == "turn.saveTurn":
+        from bantamkit.touch.bashturn import save_turn
+
+        save_turn(a[0], "s", a[1], a[2])
+        with open(os.path.join(a[0], "ledger-s.turn.json"), encoding="utf-8") as fh:
+            return fh.read()
+    if fn == "turn.loadTurn":
+        from bantamkit.touch.bashturn import load_turn
+
+        os.makedirs(a[0], exist_ok=True)
+        with open(os.path.join(a[0], "ledger-s.turn.json"), "w", encoding="utf-8") as fh:
+            fh.write(a[1])
+        got = load_turn(a[0], "s")
+        # As JSON text: a NaN the parser read is no JSON value to answer.
+        body = [got[0], [[k, v] for k, v in got[1].items()]] if got is not None else None
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+    if fn == "repo.gitLen":
+        from bantamkit.touch.repo import find_repo, git
+
+        found = find_repo(a[0])
+        out = None if found is None else git(found, a[1])
+        return None if out is None else len(out)
+    if fn == "hn.realDir":
+        from bantamkit.hookadapter import _real_dir
+
+        got = _real_dir(a[0] + a[1])
+        home = os.path.realpath(a[0])
+        return "<HOME>" + got[len(home) :] if got.startswith(home) else got
+    if fn == "hn.dirEnv":
+        from bantamkit.hookadapter import native_memory_dir
+
+        key = "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE"
+        before = os.environ.get(key)
+        if a[1] is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = a[1]
+        try:
+            got = native_memory_dir(a[0])
+        finally:
+            if before is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = before
+        if got is None:
+            return None
+        return "<HOME>" + got[len(a[0]) :] if got.startswith(a[0]) else got
+    if fn == "hn.factText":
+        from bantamkit.hookadapter import _native_fact_text
+
+        return _native_fact_text(a[0], a[1], a[2])
+    raise SystemExit(f"touch_ref: unknown j95b fn {fn!r}")
+
+
+def run_j95b(req: dict[str, Any]) -> dict[str, Any]:
+    out: list[Any] = []
+    for fn, args in req["calls"]:
+        try:
+            out.append({"ok": _j95b_call(fn, args)})
+        except Exception as e:  # noqa: BLE001 - the refusal's class is the compared answer
+            # J95-1C: a generated module's JS error answers its JS class name (`RangeError`, as
+            # Node's `e.name`), the way `ts2py_codec_ref._err` spells it; a Python exception its
+            # own class name.
+            name = getattr(type(e), "_js_name", None)
+            out.append({"threw": name if isinstance(name, str) else type(e).__name__})
+    return {"results": out}
+
 
 SUITES = {
     "touch-log": run_log,
@@ -627,6 +796,7 @@ SUITES = {
     "touch-context": run_context,
     "touch-summary": run_summary,
     "touch-bound": run_bound,
+    "j95b": run_j95b,
 }
 
 

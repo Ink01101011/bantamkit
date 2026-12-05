@@ -294,14 +294,29 @@ def test_the_line_is_never_empty_and_never_more_than_one_line(tmp_path):
 
 def test_status_line_is_total_even_when_probe_itself_falls_over(monkeypatch, tmp_path):
     """The outermost `except Exception` is the contract, so it is exercised rather than
-    trusted: a `probe` that raises a `RuntimeError` still renders."""
+    trusted: a `probe` that raises a `RuntimeError` still renders.
+
+    Since J95-2 (#316 G7) the line is the generated `statusLine`'s, so the generated `probe` is
+    the one replaced (a `[[rebound]]` row in ts2py.toml keeps it read at call time compiled too).
+    A `RuntimeError` is no JS error, so the generated catch lets it through and the shim's
+    `except Exception` renders it; a JS error is the generated catch's own (the second half).
+    """
+    import bantamkit._generated.statusline as generated
     import bantamkit.statusline as module
 
     def explode(*_args, **_kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(module, "probe", explode)
+    monkeypatch.setattr(generated, "probe", explode)
     assert module.status_line({}, store=str(tmp_path)) == f"{UNKNOWN}{SEP}{SURPRISE}"
+
+    from bantamkit._generated._ts2py_runtime import _JsError
+
+    def throw(*_args, **_kwargs):
+        raise _JsError("boom")
+
+    monkeypatch.setattr(generated, "probe", throw)
+    assert generated.status_line({}, str(tmp_path)) == f"{UNKNOWN}{SEP}{SURPRISE}"
 
 
 # --- 3. no server, no child ------------------------------------------------------------

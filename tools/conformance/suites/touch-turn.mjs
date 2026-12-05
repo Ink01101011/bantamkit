@@ -387,5 +387,12 @@ export async function run(ctx) {
     ...literalCases(views.py[2].final.names, views.node[2].final.names, 'LITERAL: a Stop with no open turn writes no touch log', null),
   );
   notes.push(`${HOOK_BEDS.length} hook beds; hook script ${hookScript('/R').filter((s) => typeof s === 'object').length} hook calls`);
+  // J95-4 (#316 G7: touch/bashturn.ts generated): the three-way sweep's findings in `changed`,
+  // `save_turn` and `load_turn`, pinned UNRULED beside agreeing neighbours until F2-F4 were ruled
+  // as Node and landed in J95-F; compared cases since (lib/g7_j95b.mjs).
+  // `--j95b-record=<file>` re-pins them.
+  const j95b = await (await import('../lib/g7_j95b.mjs')).j95bSuite(ctx, 'touch-turn');
+  cases.push(...j95b.cases);
+  notes.push(...j95b.notes);
   return { cases, notes };
 }

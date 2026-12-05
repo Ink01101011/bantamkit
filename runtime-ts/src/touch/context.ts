@@ -13,7 +13,7 @@
  */
 import { pyRound9 } from '../memory/retrieval.js';
 import { USAGE_HALF_LIFE_DAYS, parseTs } from '../memory/usage.js';
-import { cmpCodepoint } from '../pysem.js';
+import { cmpCodepoint, pyPow } from '../pysem.js';
 import { FileSet, shortestSuffix } from './refs.js';
 
 export const TOUCH_WINDOW = 20;
@@ -73,7 +73,7 @@ export function contextWeights(graph: ContextGraph, paths: readonly string[], no
         const t = typeof ts === 'string' ? parseTs(ts) : NaN;
         if (Number.isNaN(t)) continue; // not a ledger stamp: no use
         const age = Math.max(0.0, (tNow - t) / 1000 / 86400.0);
-        weak.set(fact, (weak.get(fact) ?? 0.0) + Math.pow(0.5, age / USAGE_HALF_LIFE_DAYS));
+        weak.set(fact, (weak.get(fact) ?? 0.0) + pyPow(0.5, age / USAGE_HALF_LIFE_DAYS));
       }
     }
   }

@@ -420,6 +420,118 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `"evidence": 5` (or `1.5`, `true`) raised `TypeError`; it now reads it as no evidence, as the
     npm package does, and goes on with the record's steps and keywords. The daily run was not
     affected: its miner drops such a record before the step.
+65. **A touch log row or seq counter whose `seq` is a whole number written as a float counts.**
+    `TouchLog.tail` dropped a row whose `seq` was written `1e20`; it now answers it, as the npm
+    package does (a `-0` was already kept). `touch.log.current_seq` over a counter file holding
+    `{"seq":3.0}` answered `0` (so the next touch row was seq 1); it now answers `3`, and
+    `{"seq":1e20}` answers `1e20`. bantamkit writes both as integers; only a hand-edited or foreign
+    file has such a `seq`.
+66. **Reply-native's status line and the touch summaries answer as the npm package.**
+    `bantamkit_status`'s reply-native line over a hand-edited `reply-native.json` record of another
+    shape (`lang: null` with `mode: fixed`, `parts` a string, `mode: null`, `rawLang: false`) now
+    reads `the last record is unreadable` instead of rendering `None` or `False`.
+    `touch.summary.cap_bytes`, `last_session_line` and `compact_line` no longer raise
+    UnicodeEncodeError on a lone surrogate (it counts as U+FFFD's three bytes); the SessionStart
+    hook still leaves such a line out. `last_session_line`'s ValueError for a `now` that is not a
+    ledger stamp quotes the stamp in double quotes.
+67. **The touch log names a repository and a file by their on-disk spelling, and git is bounded.**
+    On a case-insensitive disk, `touch.repo.find_repo` from a cwd spelled in another case answered
+    that spelling as the top and hashed it into the repo id; it now answers the on-disk spelling
+    and its id (a canonical cwd's id is unchanged), and `relpath` of a file spelled in another case
+    answers its path instead of None, so the hook records the touch. A linked worktree whose `.git`
+    file starts with a BOM is found. A file name holding a lone surrogate (high or low) gets no
+    touch row (a lone low one was recorded). `head_print` reads `.git/HEAD` raw, so a CR inside it
+    no longer reads as a line end. `git` answers None when git writes more than 64 MiB, and reads
+    no more than that. A `git --version` probe that times out is kept for a minute
+    (`git-probe.json` holds `{"key", "timeout": true}`), where 0.40 kept it as `ok: false` for ten
+    minutes (owner rulings of 2026-12-04, Q1, Q7, Q13, Q14, Q15).
+68. **The touch graph's hash takes a lone surrogate, and `memory_recall({file})` reads a hand-edited
+    graph as the npm package does.** `touch.graph.sha16_text("a\ud800b")` raised
+    UnicodeEncodeError; it now answers `05087813392efc16`, a lone surrogate (high or low) hashed as
+    U+FFFD, the npm package's answer (owner ruling of 2026-12-04, Q8). `memory_recall({file})` over a
+    graph cache file edited by hand so that a file's strong entry is not a list (`"a.ts": 5`) or its
+    weak entry not an object (`"a.ts": ["f1"]`), its prints left matching, raised TypeError or
+    AttributeError; it now reads no edge from that entry and answers, as the npm package did (ruled
+    2026-12-05, finding F6; since J95-F `touch.recallfile.linked_names` called directly answers too,
+    entry 73). The graph file's bytes do not change.
+69. **The hook compares directories as the disk spells them.** With `HOME` spelled in another
+    case than the disk holds (`homedir` for `HomeDir`), or NFC where the disk holds NFD, a hook
+    run whose cwd is that home read the profile store and the project store as two stores. 0.40:
+    with the payload's cwd spelled as the disk spells it, SessionStart exported the profile into
+    the host's native memory directory (`nativeExported: 1`) and Stop previewed a dream merging
+    the store into itself (`dream-preview`, `wouldMerge: 1`); with it spelled as `HOME` is,
+    SessionStart exported nothing. Now `_real_dir` answers the on-disk spelling, as the npm
+    package does: no export and `dream-skip` (`single-layer`) in the first case, the export in
+    the second (owner ruling of 2026-12-04, Q1, the `realDir` half).
+70. **The hook reads an odd payload as the npm package does.** Its dispatch is now generated
+    (`bantamkit/_generated/hookadapter.py`). A payload with no `hook_event_name` (empty stdin, a
+    top-level array) is logged as `{"action": "ignored"}`; 0.40 logged `"event": null` as well
+    (Q3). A Read whose `file_path` holds a NUL is a missing file and nothing is logged; 0.40
+    logged an `error` record, `ValueError: stat: embedded null character in path` (Q4). A
+    `cwd` that is not a string is treated as absent: the hook reads the process cwd, and the usage
+    event's `project` is `""`; 0.40 named a project from the value (`"x"` for `["x"]`) (Q5).
+71. **The hook answers four more odd inputs as the npm package does** (owner rulings of 2026-12-05,
+    H1-H4 and the lone-low-surrogate row). A payload holding `NaN` or `Infinity` is a parse error
+    (`{"event": "parse-error", ...}`, nothing dispatched); 0.40 dispatched it (the usage event was
+    written). A PostToolUse `tool_name` that is a list or an object logs the usage event (tool `?`)
+    and nothing else; 0.40 also logged `TypeError: unhashable type` as an `error` record. An
+    `OSError` out of the native mirror's save (a store whose `index.md` is a directory) is logged
+    `mirror-refused` with its reason; 0.40 logged an `error` record (`IsADirectoryError`). A
+    SessionStart after a touch row whose path holds a lone low surrogate (`Src/\udc80.ts`) injects
+    `[bantamkit touch] last session here (...): edited 1 file — Src/\udc80.ts` (450 bytes); 0.40
+    dropped the line (344 bytes), and an emitted lone surrogate is now escaped as `\udc80` where
+    0.40 raised UnicodeEncodeError.
+72. **A path or cwd holding a NUL is read as the npm package reads it** (F1). `touch.repo.find_repo`
+    of a cwd holding a NUL, or a lone surrogate the OS cannot encode (`/repo/a\0b`, `/repo/x\ud800`),
+    answers the repository above it; 0.40 answered None. `relpath(repo, "/repo/Src/a\0b.ts")` answers
+    `Src/a\u0000b.ts`; 0.40 answered None, so an Edit of such a path now writes that touch row.
+    The hook process answers a cwd holding a lone surrogate (high, `x\ud800y`, or low, `x\udc80y`)
+    as the npm package does on every event: PostToolUse writes its touch row and usage event,
+    UserPromptSubmit and Stop answer normally (a dream preview), and SessionStart injects with no
+    warning. 0.40 logged `UnicodeEncodeError` as `error` on PostToolUse and UserPromptSubmit (and on
+    Stop for the low one), dream-skipped Stop as `unresolved-store` for the high one, and warned on
+    SessionStart (`'utf-8' codec can't encode character '\ud800' …`) before injecting.
+73. **The turn snapshot and `linked_names` answer as the npm package does** (F2-F6).
+    `touch.bashturn.changed` compares entries as JSON text (`[..., true]` against `[..., 1]` is a
+    change; a `null` entry against none is a change); 0.40 compared with `!=`. `save_turn` writes
+    integer-like keys first (`{"2":…,"10":…,"a":…}`); 0.40 wrote `sort_keys` order (`"10"`
+    first). `load_turn` refuses a turn file holding `NaN` (None) and answers integer-like keys
+    first; 0.40 read the `NaN` and kept the file's order. `touch.recallfile.linked_names` with a
+    `now` that is not a ledger stamp answers (NaN weights) and over a mis-shaped graph entry answers
+    no edges; 0.40 raised ValueError, AttributeError or TypeError.
+74. **The host's auto-memory directory is read as the npm package reads it** (S1-S5).
+    `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE` and `autoMemoryDirectory` are trimmed as JavaScript trims:
+    a U+FEFF edge is trimmed, a U+0085 or U+001C-U+001F edge is kept (0.40: the reverse), and a
+    `~/.claude/settings.json` holding `NaN` or `Infinity` is not read. `bantamkit_status` follows:
+    with such a settings file `host data off` (0.40: `on`); with an override that is only U+FEFF
+    `off` (0.40: `on`), only U+0085 `on` (0.40: `off`). `hooknative._real_dir` of a dangling link
+    answers the link (0.40: its target) and of a path holding a NUL the path (0.40: ValueError);
+    `_native_fact_text` escapes a lone surrogate (`\udc80`; 0.40 wrote it raw).
+75. **On Windows, links are typed as Node types them** (W1-W3, win32 realpath; unmeasured on
+    Windows). A directory entry that is any reparse point (a cloud placeholder, a dedup file, an app
+    execution alias) is a link; `lstatSync` reports a reparse point as a link only where libuv reads
+    one (a symlink, a junction to a drive, an app execution alias) and follows a volume mount point;
+    `readlinkSync` of a junction answers `C:\t`, not `\\?\C:\t`; the hook's mirror check
+    resolves a path as Node's `realDir` does.
+76. **The `--statusline` line reads the event log as the npm package does** (accepted by the owner
+    on 2026-12-04). A log line that starts with a UTF-8 BOM is a record: a log of one such
+    `refused-budget` line reads `bantamkit Degraded 🟠 · 1 event · 1 problem · memory_save
+    refused-budget`; 0.40 read `event log empty`. A line holding `NaN` or `Infinity` is not a
+    record (that log reads `event log empty`; 0.40 counted it). A line nested deeper than Python's
+    recursion limit is skipped; 0.40 answered `bantamkit Unknown ⚪ · state unavailable` for the
+    whole line. A FIFO as the event log reads `event log empty`; 0.40 read `event log unreadable`.
+77. **On Windows, a directory junction is not walked through** (unmeasured on Windows). Retention
+    no longer enters a junction inside `.shiftwork/briefs-<job>` or `notes-<job>` when it archives
+    a closed job, so the files of the junction's target are neither bundled nor deleted; 0.40
+    walked into it. Replacing or rewriting a skill directory that is a junction is refused (`no
+    skill at …`); 0.40 swapped it as a skill directory. The skill catalogue's walks no longer enter
+    a junction, and on Python 3.11 the catalogue audit counts a junctioned skill as reached
+    through a link, as 0.40 already did on 3.12 and later.
+78. **On Windows, the hook's usage-event prune does not walk through a reparse point**
+    (unmeasured on Windows). Past the 4,000,000-byte cap, the prune's walk of
+    `~/.claude/projects` no longer enters a junction or another reparse-point directory, so a
+    transcript under one does not count as present and its session's lines are kept; 0.40 walked
+    into it.
 
 ### Changed (npm)
 
@@ -427,8 +539,10 @@ The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 ar
 moves to the Python package's answer (owner ruling of 2026-11-28, J93-4R); entries 2 to 8 move the npm
 package to the answer the Python package now gives, where 0.40's npm package read, threw or wrote.
 Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatter the Python package
-refused (owner ruling of 2026-11-29, #316 G6, J94-2). Each was measured on the 0.40.0 source and on
-this tree, Node v26.13.0, with the same input:
+refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply-native and the touch
+summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the touch repository facts
+(owner rulings of 2026-12-04, #316 G7, J95-4). Each was measured on the 0.40.0 source and on this tree,
+Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
    `clockOut` with a follow-up whose `brief_path` is `briefs/nosuch/../F1.md`, where `briefs/F1.md`
@@ -508,6 +622,26 @@ this tree, Node v26.13.0, with the same input:
     `yes: x` parsed in 0.40 (the key was ignored); it now raises `SKILL.md frontmatter is not a
     readable mapping`, as in Python, which reads the key as `True` and the frontmatter as no mapping
     of strings.
+13. **Reply-native keeps a quoted single character outside the BMP.** The prompt frame blanked a
+    single-quoted span of two or more UTF-16 units, so `x'😀'y` framed as `x y`; it now counts
+    characters, as the Python package does, and keeps `'😀'` (owner ruling of 2026-12-04, Q9).
+14. **Reply-native's status line reads a record of another shape as unreadable.** Over a
+    hand-edited `reply-native.json` with `mode: fixed` and `lang` missing or `null`, `mode: null`,
+    `rawLang: false`, or an invalid UTF-8 byte inside a value, the line rendered `undefined`,
+    `null`, `false` or U+FFFD; it now reads `the last record is unreadable`, as the Python package
+    does (Q11).
+15. **`lastSessionLine` refuses a `now` that is not a ledger stamp.** It answered `NaN d ago`; it
+    now throws `RangeError: not a ledger timestamp: "<now>"`, the Python package's refusal (Q10).
+    The hook passes the current time, always a ledger stamp.
+16. **A touch row's path is NFC.** `relPath` of a file under a directory created NFD (`cafe` and
+    U+0301) and named NFC answered the on-disk NFD bytes; it now answers NFC (`café/x.txt`), the
+    spelling `git ls-files` lists on macOS (Q1).
+17. **A file name holding a lone surrogate gets no touch row.** `relPath` of `Src/\ud800.ts` or
+    `Src/\udc80.ts` answered that path; it now answers null, and the hook records nothing (Q7).
+18. **A git probe that times out is kept for a minute.** `gitOnPath` kept a `git --version` that
+    ran past `GIT_TIMEOUT_MS` as `{"key", "ok": false}` for ten minutes; it now keeps it as
+    `{"key", "timeout": true}` for `GIT_PROBE_TIMEOUT_TTL_S` (60 s), then probes again (Q13). A
+    probe that could not spawn, or that a signal ended, is still not kept.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

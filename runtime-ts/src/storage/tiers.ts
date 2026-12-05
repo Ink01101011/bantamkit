@@ -17,7 +17,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { nativeMemoryDir } from '../hookadapter.js';
+import { nativeMemoryDir } from '../hooknative.js';
 import { hasBantamkitHooks } from '../hostinstall.js';
 import type { Memory } from '../memory/component.js';
 import type { MemoryStore } from '../memory/store.js';

@@ -455,6 +455,9 @@ const METHODS: &[(&str, usize, usize, Option<usize>, Ret)] = &[
     ("equals", 1, 1, None, Ret::Bool),
     // J93-3 (#316 G5: shiftworkcore): `Array.prototype.flatMap`, depth 1.
     ("flatMap", 1, 1, Some(0), Ret::List),
+    // J95-4 (#316 G7: touch/repo, G7-4): `String.prototype.normalize`, NFC only (the runtime
+    // refuses any other form); Node's answer where CPython's Unicode tables are older.
+    ("normalize", 0, 1, None, Ret::Str),
 ];
 
 /// J86-R finding 3: every method a builtin prototype the subset can reach carries (String, Array,
@@ -5579,6 +5582,18 @@ impl<'s> Lowerer<'s> {
                         // J90-P7: through `_js_instanceof`, which mypyc compiles as the builtin.
                         Py::boolean(format!("_js_instanceof({}, {class})", value.code), ATOM)
                     }
+                    // G7-2 (J95-1C): `x instanceof Map`, the builtin (not a compiled class or a
+                    // local of that name): every Map the subset makes is a `_JsMap` (`new Map`,
+                    // J91-1) and nothing else is one, so the test is `isinstance(x, _JsMap)`. A
+                    // plain object (a `dict`), a Set and an adapter's Python value answer false.
+                    None if matches!(strip(&b.right), Expression::Identifier(id)
+                        if id.name == "Map"
+                            && !self.is_local("Map")
+                            && !self.scopes.iter().any(|s| s.contains("Map"))
+                            && !self.classes.contains_key("Map")) =>
+                    {
+                        Py::boolean(format!("_js_instanceof({}, _JsMap)", value.code), ATOM)
+                    }
                     None => {
                         self.refuse(b.span, "instanceof anything but a compiled or Error class")
                     }
@@ -5999,7 +6014,14 @@ impl<'s> Lowerer<'s> {
                 names.len()
             );
         }
-        params.push("*_".to_string());
+        // G7-1 (J95-3): a parameter spelled `_` (`rows.map((_, i) => i)`) takes the name the
+        // extra arguments are caught in, so they go to `*_js_extra`; Python refuses a repeated
+        // parameter name, so `lambda _, i, *_:` would not even import.
+        if params.iter().any(|p| p == "_") {
+            params.push("*_js_extra".to_string());
+        } else {
+            params.push("*_".to_string());
+        }
         // J93-PF: after `*_`, keyword-only, so no element, index or array reaches them.
         params.extend(binds);
         Py::new(format!("lambda {}: {code}", params.join(", ")), LAMBDA)
@@ -8317,8 +8339,14 @@ impl<'s> Lowerer<'s> {
                 };
             let mut signature = vec!["self".to_string()];
             signature.extend(params.iter().map(|(_, py)| py.clone()));
-            // Extra constructor arguments are ignored in JS.
-            signature.push("*_".to_string());
+            // Extra constructor arguments are ignored in JS. G7-1 (J95-X): a parameter spelled `_`
+            // (`constructor(_: number, b: number)`) takes the name they are caught in, so they go to
+            // `*_js_extra`, as an arrow callback's do; `def __init__(self, _, b, *_)` would not import.
+            if params.iter().any(|(_, py)| py == "_") {
+                signature.push("*_js_extra".to_string());
+            } else {
+                signature.push("*_".to_string());
+            }
             if is_error && constructor.is_none() {
                 out.push("    def __init__(self, *args):".to_string());
                 out.push(format!("        {base}.__init__(self, *args)"));

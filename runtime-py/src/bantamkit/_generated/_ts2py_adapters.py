@@ -110,13 +110,11 @@ __all__ = [
     "dump_js_value",
     "dump_json",
     "encode_basestring_ascii",
-    "extract_refs",
     "cmp_codepoint",
     "create_hash",
     "ensure_bantamkit_gitignore",
     "exists_sync",
     "extra_of",
-    "fact_refs",
     "format_fact",
     "fstat_sync",
     "gunzip_sync",
@@ -187,8 +185,7 @@ __all__ = [
     "retentionFs",
     "skillreportDeps",
     "spawn_retention_child",
-    "touch_reducer",
-    "native_memory_dir",
+    "hook_message",
     "has_bantamkit_hooks",
     "process_cwd",
     "unlink_sync",
@@ -213,15 +210,11 @@ __all__ = [
     "py_slot_groups",
     "py_sub_spaces",
     "py_unresolved_terms",
-    "file_links",
-    "frame",
     "load_skill",
+    "load_lang",
     "path_resolve",
     "py_home",
     "py_lower",
-    "via_enabled",
-    "via_label",
-    "via_pick",
     "py_has_alnum",
     "py_is_alpha",
     "py_starts_with_space",
@@ -330,16 +323,6 @@ def assets_root():
     return str(_assets_root())
 
 
-def _checked_path(path, what):
-    if not isinstance(path, str):
-        raise TypeError(f"ts2py: {what} of anything but a string path is outside the subset")
-    if "\0" in path or any(0xD800 <= ord(c) <= 0xDFFF for c in path):
-        raise TypeError(
-            f"ts2py: {what} of a path holding NUL or a lone surrogate is outside the subset"
-        )
-    return path
-
-
 def exists_sync(path, *_):
     if path is None or path is _JS_UNDEFINED or isinstance(path, (bool, int, float)):
         return False
@@ -353,7 +336,7 @@ def read_file_sync(path, encoding=_JS_UNDEFINED, *_):
         return read_file_bytes(path)
     if encoding not in ("utf8", "utf-8"):
         raise TypeError("ts2py: fs.readFileSync with an encoding but 'utf8' is outside the subset")
-    with open(_checked_path(path, "fs.readFileSync"), "rb") as handle:
+    with open(_node_path(path, "fs.readFileSync"), "rb") as handle:
         data = handle.read()
     return data.decode("utf-8", "replace")
 
@@ -623,6 +606,25 @@ class BigIntStats(Stats):
         fields["ino"] = _JsBigInt(st.st_ino)
 
 
+class _NtStats(Stats):
+
+    def isDirectory(self, *_):
+        return False
+
+    def isFile(self, *_):
+        return False
+
+    def isSymbolicLink(self, *_):
+        return True
+
+
+class _NtBigIntStats(BigIntStats):
+
+    isDirectory = _NtStats.isDirectory
+    isFile = _NtStats.isFile
+    isSymbolicLink = _NtStats.isSymbolicLink
+
+
 def stat_sync(path, *rest):
     bigint = False
     if rest:
@@ -643,7 +645,21 @@ def lstat_sync(path, *rest):
         if not (only and "bigint" in options):
             raise TypeError("ts2py: fs.lstatSync options other than bigint are outside the subset")
         bigint = _js_truthy(options["bigint"])
-    st = _os.lstat(_node_path(path, "fs.lstatSync"))
+    p = _node_path(path, "fs.lstatSync")
+    st = _os.lstat(p)
+    if _os.name == "nt" and getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT:
+        point = _nt_reparse_point(p)
+        target = None if point is None else _nt_readlink_data(*point)
+        if target is None:
+            st = _os.stat(p)
+            return BigIntStats(st) if bigint else Stats(st)
+        link = _NtBigIntStats(st) if bigint else _NtStats(st)
+        if point[0] == _IO_REPARSE_TAG_LX_SYMLINK:
+            size = len(bytes(point[1]))
+        else:
+            size = len(target.encode("utf-8", "surrogatepass"))
+        link.__dict__["size"] = _JsBigInt(size) if bigint else size
+        return link
     return BigIntStats(st) if bigint else Stats(st)
 
 
@@ -723,6 +739,128 @@ def _nt_link(st):
     )
 
 
+_FILE_ATTRIBUTE_DEVICE = 0x40
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_IO_REPARSE_TAG_APPEXECLINK = 0x8000001B
+_IO_REPARSE_TAG_LX_SYMLINK = 0xA000001D
+
+
+def _nt_drive_form(w):
+    return (
+        len(w) >= 6
+        and w[:4] == "\\??\\"
+        and ("A" <= w[4] <= "Z" or "a" <= w[4] <= "z")
+        and w[5] == ":"
+        and (len(w) == 6 or w[6] == "\\")
+    )
+
+
+def _nt_readlink_data(tag, data):
+    if tag == _IO_REPARSE_TAG_SYMLINK:
+        w = data
+        if len(w) >= 4 and w[:4] == "\\??\\":
+            if _nt_drive_form(w):
+                w = w[4:]
+            elif len(w) >= 8 and w[4:7].upper() == "UNC" and w[7] == "\\":
+                w = "\\" + w[7:]
+        return w
+    if tag == _IO_REPARSE_TAG_LX_SYMLINK:
+        return bytes(data).decode("utf-8", "replace")
+    if tag == _IO_REPARSE_TAG_MOUNT_POINT:
+        return data[4:] if _nt_drive_form(data) else None
+    if tag == _IO_REPARSE_TAG_APPEXECLINK:
+        strings = list(data)
+        if len(strings) < 3 or strings[0] == "" or strings[1] == "" or strings[2] == "":
+            return None
+        w = strings[2]
+        ok = len(w) >= 3 and ("a" <= w[0] <= "z" or "A" <= w[0] <= "Z") and w[1:3] == ":\\"
+        return w if ok else None
+    return None
+
+
+_NT_KERNEL32 = []
+
+
+def _nt_kernel32():
+    if not _NT_KERNEL32:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.DeviceIoControl.argtypes = (
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        )
+        kernel32.DeviceIoControl.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        _NT_KERNEL32.append(kernel32)
+    return _NT_KERNEL32[0]
+
+
+def _nt_reparse_point(path):
+    import ctypes
+    import struct
+    from ctypes import wintypes
+
+    kernel32 = _nt_kernel32()
+    handle = kernel32.CreateFileW(path, 0, 0x7, None, 3, 0x00200000 | 0x02000000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    try:
+        buf = ctypes.create_string_buffer(16 * 1024)
+        got = wintypes.DWORD(0)
+        if not kernel32.DeviceIoControl(
+            handle, 0x000900A8, None, 0, buf, len(buf), ctypes.byref(got), None
+        ):
+            return None
+        raw = buf.raw[: got.value]
+    finally:
+        kernel32.CloseHandle(handle)
+    tag, length = struct.unpack_from("<IH", raw, 0)
+
+    def name(base, offset, size):
+        return raw[base + offset : base + offset + size].decode("utf-16-le", "surrogatepass")
+
+    if tag == _IO_REPARSE_TAG_SYMLINK:
+        offset, size = struct.unpack_from("<HH", raw, 8)
+        return tag, name(20, offset, size)
+    if tag == _IO_REPARSE_TAG_MOUNT_POINT:
+        offset, size = struct.unpack_from("<HH", raw, 8)
+        return tag, name(16, offset, size)
+    if tag == _IO_REPARSE_TAG_APPEXECLINK:
+        (count,) = struct.unpack_from("<I", raw, 8)
+        strings = raw[12:].decode("utf-16-le", "surrogatepass").split("\0")
+        return tag, (strings if count >= 3 else [])
+    if tag == _IO_REPARSE_TAG_LX_SYMLINK:
+        return tag, raw[12 : 8 + length]
+    return tag, None
+
+
+def _nt_readlink(path):
+    point = _nt_reparse_point(path)
+    return None if point is None else _nt_readlink_data(*point)
+
+
 def _remove_all(path):
     if _os.name == "nt":
         try:
@@ -793,7 +931,13 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
     except FileNotFoundError:
         return _JS_UNDEFINED
     if _stat.S_ISDIR(st.st_mode):
-        raise IsADirectoryError(_errno.EISDIR, _os.strerror(_errno.EISDIR), path)
+        if not (_os.name == "nt" and _nt_link(st)):
+            raise IsADirectoryError(_errno.EISDIR, _os.strerror(_errno.EISDIR), path)
+        try:
+            _os.rmdir(path)
+        except FileNotFoundError:
+            pass
+        return _JS_UNDEFINED
     try:
         _os.unlink(path)
     except FileNotFoundError:
@@ -894,9 +1038,12 @@ def read_sync(fd, buffer, offset, length, position, *_):
 
 
 def append_file_sync(path, data, *rest):
+    if not rest and isinstance(data, str):
+        data = _node_utf8(data)
     if rest or not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError(
-            "ts2py: fs.appendFileSync of anything but (path, buffer) is outside the subset"
+            "ts2py: fs.appendFileSync of anything but (path, buffer) or (path, string) is outside"
+            " the subset"
         )
     fd = _os.open(_node_path(path, "fs.appendFileSync"), _OPEN_FLAGS["a"] | _BINARY, 0o666)
     try:
@@ -1096,6 +1243,12 @@ def buffer_alloc(size, *rest):
     return bytearray(size)
 
 
+def buffer_alloc_unsafe(size, *rest):
+    if rest or isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise TypeError("ts2py: Buffer.allocUnsafe of anything but a count is outside the subset")
+    return bytearray(size)
+
+
 def process_env_all():
     return dict(_os.environ)
 
@@ -1245,10 +1398,13 @@ class Hash(_JsObject):
         if isinstance(data, (bytes, bytearray, memoryview)) and encoding is _JS_UNDEFINED:
             self._live().update(data)
             return self
-        if not isinstance(data, str) or encoding not in ("utf8", "utf-8"):
+        if isinstance(data, str) and encoding == "latin1":
+            self._live().update(_latin1(data))
+            return self
+        if not isinstance(data, str) or encoding not in (_JS_UNDEFINED, "utf8", "utf-8"):
             raise TypeError(
-                "ts2py: hash.update of anything but a 'utf8' string or a Buffer is outside the"
-                " subset"
+                "ts2py: hash.update of anything but a string ('utf8', the default, or 'latin1')"
+                " or a Buffer is outside the subset"
             )
         self._live().update(_hash_bytes(data))
         return self
@@ -1259,6 +1415,23 @@ class Hash(_JsObject):
         out = self._live().hexdigest()
         object.__setattr__(self, "_js_hash", None)
         return out
+
+
+def _latin1(text):
+    try:
+        return text.encode("latin-1")
+    except UnicodeEncodeError:
+        pass
+    out = bytearray()
+    for ch in text:
+        code = ord(ch)
+        if code > 0xFFFF:
+            code -= 0x10000
+            out.append((0xD800 + (code >> 10)) & 0xFF)
+            out.append((0xDC00 + (code & 0x3FF)) & 0xFF)
+        else:
+            out.append(code & 0xFF)
+    return bytes(out)
 
 
 def _hash_bytes(text):
@@ -1352,10 +1525,6 @@ def __getattr__(name):
         from .factfile import VALID_OUTCOMES as value
     elif name == "FactParseError":
         from .factfile import FactParseError as value
-    elif name in ("QUERY_IGNORED", "RECALL_NEEDS_QUERY_OR_FILE"):
-        from ..touch import recallfile as _recallfile
-
-        value = getattr(_recallfile, name)
     elif name == "AssetNotFound":
         value = _lazy_asset_not_found()
     elif name == "CANDIDATE_DIMENSIONS":
@@ -2056,16 +2225,33 @@ def _node_utf8(text):
 
 
 def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
+    flags = _OPEN_FLAGS["w"]
+    if (
+        not rest
+        and options is _JS_UNDEFINED
+        and isinstance(path, int)
+        and not isinstance(path, bool)
+        and isinstance(data, str)
+    ):
+        view = memoryview(_node_utf8(data))
+        while len(view):
+            view = view[_os.write(path, view) :]
+        return _JS_UNDEFINED
     if not rest and options is _JS_UNDEFINED and isinstance(data, (bytes, bytearray, memoryview)):
         payload = bytes(data)
+    elif not rest and options is _JS_UNDEFINED and isinstance(data, str):
+        payload = _node_utf8(data)
+    elif not rest and isinstance(data, str) and options == {"flag": "wx"}:
+        payload = _node_utf8(data)
+        flags = _OPEN_FLAGS["wx"]
     elif rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
         raise TypeError(
-            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8') or (path, buffer)"
-            " is outside the subset"
+            "ts2py: fs.writeFileSync of anything but (path, string[, 'utf8']), (path, string,"
+            " {flag: 'wx'}), (path, buffer) or (fd, string) is outside the subset"
         )
     else:
         payload = _node_utf8(data)
-    fd = _os.open(_node_path(path, "fs.writeFileSync"), _OPEN_FLAGS["w"] | _BINARY, 0o666)
+    fd = _os.open(_node_path(path, "fs.writeFileSync"), flags | _BINARY, 0o666)
     try:
         view = memoryview(payload)
         while len(view):
@@ -2171,8 +2357,82 @@ def py_stat_is_file(path, *_):
     return _stat.S_ISREG(mode)
 
 
+class _PyResolveRuntimeError(_JsError, RuntimeError):
+
+    _js_name = "RuntimeError"
+    name = "RuntimeError"
+
+
+_PyResolveRuntimeError.__module__ = "builtins"
+_PyResolveRuntimeError.__qualname__ = "RuntimeError"
+
+
+class _PyResolveValueError(_JsError, ValueError):
+
+    _js_name = "ValueError"
+    name = "ValueError"
+
+
+_PyResolveValueError.__module__ = "builtins"
+_PyResolveValueError.__qualname__ = "ValueError"
+
+
+def _posix_joinrealpath_node(path, rest, seen):
+    if rest.startswith("/"):
+        rest = rest[1:]
+        path = "/"
+    while rest:
+        name, _sep, rest = rest.partition("/")
+        if not name or name == ".":
+            continue
+        if name == "..":
+            if path:
+                path, name = _os.path.split(path)
+                if name == "..":
+                    path = _os.path.join(path, "..", "..")
+            else:
+                path = ".."
+            continue
+        newpath = _os.path.join(path, name)
+        try:
+            is_link = _stat.S_ISLNK(_os.lstat(_os_text(newpath)).st_mode)
+        except OSError:
+            is_link = False
+        if not is_link:
+            path = newpath
+            continue
+        if newpath in seen:
+            path = seen[newpath]
+            if path is not None:
+                continue
+            return _os.path.join(newpath, rest), False
+        seen[newpath] = None
+        path, ok = _posix_joinrealpath_node(path, _os.readlink(_os_text(newpath)), seen)
+        if not ok:
+            return _os.path.join(path, rest), False
+        seen[newpath] = path
+    return path, True
+
+
+def _posix_resolve_node(path):
+    resolved = _os.path.abspath(_posix_joinrealpath_node("", path, {})[0])
+    try:
+        _os.stat(_os_text(resolved))
+    except OSError as e:
+        if e.errno == _errno.ELOOP:
+            raise RuntimeError(f"Symlink loop from {resolved!r}") from None
+    return resolved
+
+
 def py_resolve(path, *_):
-    return str(_stdlib312().path_resolve(path))
+    try:
+        if _os.name != "nt" and isinstance(path, str) and _os_text(path) != path:
+            return _posix_resolve_node(path)
+        return str(_stdlib312().path_resolve(path))
+    except RuntimeError as error:
+        raise _PyResolveRuntimeError(str(error)) from None
+    except ValueError as error:
+        raise _PyResolveValueError(str(error)) from None
 
 
 def py_stat_is_dir(path, *_):
@@ -2432,73 +2692,22 @@ def py_lower(text, *_):
     return _js_m_toLowerCase(text)
 
 
-def frame(prompt, *_):
-    if not isinstance(prompt, str):
-        raise TypeError("ts2py: frame of anything but a string is outside the subset")
-    from ..replynative import frame as _frame
-
-    return str(_frame(prompt))
-
-
 def load_skill(name, *_):
     from ..assets import load_skill as _load
 
     return _load(name)
 
 
-def via_enabled(*_):
-    from ..touch import context as _context
+def load_lang(name, *_):
+    from ..assets import AssetNotFound as _AssetNotFound
+    from ..assets import load_lang as _load
 
-    return _context.via_enabled()
-
-
-def via_pick(graph, paths, exclude, weigh, *_):
-    from ..touch import context as _context
-
-    got = _context.via_pick(graph, list(paths), set(exclude), weigh)
-    return None if got is None else [got[0], got[1]]
-
-
-def via_label(path, graph, *_):
-    from ..touch import context as _context
-
-    return _context.via_label(path, graph)
-
-
-def file_links(file, layers, *_):
-    from ..memory.component import _python_layers
-    from ..memory.store import utc_now
-    from ..storage.tiers import current_cwd
-    from ..touch import recallfile as rf
-    from ..touch.graph import TouchGraph
-    from ..touch.log import TouchLog
-    from ..touch.refs import FileSet, shortest_suffix
-    from ..touch.repo import find_repo, ls_files
-
-    def ended(said):
-        return {"said": said, "history": "", "names": [], "none": ""}
-
-    cwd = current_cwd()
-    repo = None if cwd is None else find_repo(cwd)
-    if repo is None:
-        return ended(rf.FILE_NOT_IN_REPO)
-    home = _pathlib.Path.home()
-    graph = TouchGraph(home, repo).load(_python_layers(layers))
-    if graph is None:
-        graph = {"files": ls_files(repo) or [], "strong": {}, "weak": {}}
-    fs = FileSet([f for f in graph["files"] if isinstance(f, str)])
-    want = rf.normalize_file(file)
-    found = fs.matches(want)
-    if not found:
-        return ended(rf.FILE_UNKNOWN.format(file=want))
-    if len(found) > 1:
-        return ended(rf.ambiguous(want, found, fs))
-    path = found[0]
-    suffix = shortest_suffix(path, fs)
-    history = rf.history_line(repo, path, TouchLog(home, repo.id).read(), suffix)
-    names = rf.linked_names(graph, path, utc_now())
-    none = f"{history}\n\n{rf.FILE_NO_FACTS.format(suffix=suffix)}"
-    return {"said": None, "history": history, "names": list(names), "none": none}
+    try:
+        return _load(name)
+    except _AssetNotFound as error:
+        if isinstance(error, _JsError):
+            raise
+        raise _asset_not_found(error) from None
 
 
 
@@ -2603,18 +2812,6 @@ def dump_js_value(value, options=_JS_UNDEFINED, float_key=_JS_UNDEFINED, *_):
         ensure_ascii=opt("ensureAscii", True) is not False,
         separators=None if separators is None else (separators[0], separators[1]),
     )
-
-
-def extract_refs(text, *_):
-    from ..touch.refs import extract_refs as reference
-
-    return reference(text)
-
-
-def fact_refs(description, keywords, body, *_):
-    from ..touch.refs import fact_refs as reference
-
-    return reference(description, list(keywords), body)
 
 
 
@@ -2789,23 +2986,151 @@ def spawn_retention_child(cwd, home, *_):
         kwargs["start_new_session"] = True
     try:
         subprocess.Popen(
-            [sys.executable, "-m", "bantamkit.storage.retention", cwd, home], **kwargs
+            [sys.executable, "-m", "bantamkit.storage.retention", _os_text(cwd), _os_text(home)],
+            **kwargs,
         )
     except Exception:  # noqa: BLE001 - a spawn this cannot make is never a failed session
         return False
     return True
 
 
-def touch_reducer(rows, *_):
-    from ..touch.log import touch_reducer as _reducer
-
-    return _reducer(rows)
+def hook_message(error, *_):
+    return str(error) or error.__class__.__name__
 
 
-def native_memory_dir(home, *_):
-    from ..hookadapter import native_memory_dir as _resolve
 
-    return _resolve(home)
+
+
+def hook_write_stdout(text, *_):
+    import sys as _sys
+
+    _sys.stdout.buffer.write(text.encode("utf-8"))
+    _sys.stdout.buffer.flush()
+    return _JS_UNDEFINED
+
+
+def hook_set_env(name, value, *_):
+    _os.environ[name] = value
+    return _JS_UNDEFINED
+
+
+def hook_update_signal(home, warn, *_):
+    return {"line": None, "state": None, "probe": "node-only"}
+
+
+def _hook_decoded(raw):
+    if raw is None:
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", "replace")
+    return str(raw)
+
+
+def hook_compact_child(store_root, budget, reserve, *_):
+    import subprocess as _subprocess
+    import sys as _sys
+
+    command = [
+        _sys.executable,
+        "-m",
+        "bantamkit.memory",
+        "compact",
+        "--store",
+        str(store_root),
+        "--budget",
+        _js_str(budget),
+        "--reserve",
+        _js_str(reserve),
+    ]
+    try:
+        done = _subprocess.run(  # argv list, no shell, all values ours
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8.0,
+            check=False,
+        )
+        status = done.returncode
+        out = f"{done.stdout or ''}{done.stderr or ''}".strip()
+    except _subprocess.TimeoutExpired as e:
+        status = None
+        out = f"{_hook_decoded(e.stdout)}{_hook_decoded(e.stderr)}".strip()
+    except OSError as e:
+        status = None
+        out = str(e) or e.__class__.__name__
+    return {"status": status, "out": out}
+
+
+def hook_dream_child(cwd, *_):
+    import signal as _signal
+    import subprocess as _subprocess
+    import sys as _sys
+
+    from bantamkit.hookadapter import _DREAM_CHILD, _dream_timeout_ms
+
+    status = None
+    sig = None
+    timed_out = False
+    stdout = ""
+    stderr = ""
+    try:
+        done = _subprocess.run(  # argv list, no shell, the script is ours
+            [_sys.executable, "-c", _DREAM_CHILD, _os_text(cwd)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_dream_timeout_ms() / 1000.0,
+            check=False,
+        )
+        status = done.returncode
+        stdout, stderr = done.stdout or "", done.stderr or ""
+        if status is not None and status < 0:
+            try:
+                sig = _signal.Signals(-status).name
+            except ValueError:
+                sig = None
+    except _subprocess.TimeoutExpired as e:
+        timed_out = True
+        stdout, stderr = _hook_decoded(e.stdout), _hook_decoded(e.stderr)
+    except OSError as e:
+        stderr = str(e) or e.__class__.__name__
+    return {
+        "stdout": stdout,
+        "status": status,
+        "signal": sig,
+        "timedOut": timed_out,
+        "error": stderr.strip()[:400],
+    }
+
+
+def hook_context_weight(*_):
+    from bantamkit.memory import retrieval as _retrieval
+
+    return _retrieval.W_CONTEXT
+
+
+def hook_native_realpath(filename, *_):
+    if _os.name == "nt":
+        try:
+            return realpath_sync_native(filename)
+        except Exception:  # noqa: BLE001 - `realDir`'s bare catch
+            return path_resolve(filename)
+    return _os.path.realpath(filename)
+
+
+def hook_same_store(store, profile, *_):
+    return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
+
+
+def hook_cut_out(text, n, *_):
+    return text[: int(n)]
+
+
+def hook_prompt_chars(prompt, *_):
+    return len(prompt)
 
 
 def has_bantamkit_hooks(path, *_):
@@ -2997,36 +3322,209 @@ def py_os_error_at(error, path, *_):
     return str(OSError(error.errno, error.strerror, str(path)))
 
 
-def spawn_sync(command, options=_JS_UNDEFINED, *rest):
+def spawn_sync(command, args=_JS_UNDEFINED, options=_JS_UNDEFINED, *rest):
     import subprocess as _subprocess
 
-    keys = {"shell", "cwd", "stdio", "timeout", "killSignal"}
+    if options is _JS_UNDEFINED and isinstance(args, dict):
+        options = args
+        keys = {"shell", "cwd", "stdio", "timeout", "killSignal"}
+        if (
+            rest
+            or not isinstance(command, str)
+            or set(options) != keys
+            or options["shell"] is not True
+            or options["stdio"] != "ignore"
+            or options["killSignal"] != "SIGKILL"
+        ):
+            raise TypeError(
+                "ts2py: spawnSync of anything but a relay probe's call is outside the subset"
+            )
+        try:
+            done = _subprocess.run(
+                command,
+                shell=True,
+                cwd=options["cwd"],
+                stdin=_subprocess.DEVNULL,
+                stdout=_subprocess.DEVNULL,
+                stderr=_subprocess.DEVNULL,
+                timeout=options["timeout"] / 1000,
+                check=False,
+            )
+        except (OSError, _subprocess.SubprocessError) as error:
+            return {"status": None, "error": error}
+        return {"status": done.returncode}
     if (
         rest
         or not isinstance(command, str)
+        or not isinstance(args, list)
+        or not all(isinstance(a, str) for a in args)
         or not isinstance(options, dict)
-        or set(options) != keys
-        or options["shell"] is not True
-        or options["stdio"] != "ignore"
-        or options["killSignal"] != "SIGKILL"
+        or not isinstance(options.get("env"), dict)
+        or options.get("windowsHide") is not True
+        or type(options.get("timeout")) not in (int, float)
     ):
-        raise TypeError(
-            "ts2py: spawnSync of anything but a relay probe's call is outside the subset"
+        raise TypeError("ts2py: spawnSync of anything but git's calls is outside the subset")
+    env = {str(k): str(v) for k, v in options["env"].items()}
+    if set(options) == {"env", "timeout", "windowsHide", "stdio"} and options["stdio"] == "ignore":
+        return _spawn_quiet([command, *args], env, options["timeout"])
+    if (
+        set(options) == {"cwd", "env", "timeout", "windowsHide", "encoding", "maxBuffer"}
+        and options["encoding"] == "buffer"
+        and isinstance(options["cwd"], str)
+        and type(options["maxBuffer"]) in (int, float)
+    ):
+        return _spawn_capped(
+            [command, *args], options["cwd"], env, options["timeout"], options["maxBuffer"]
         )
+    raise TypeError("ts2py: spawnSync of anything but git's calls is outside the subset")
+
+
+_CREATE_NO_WINDOW = 0x08000000
+
+
+def _no_window():
+    import subprocess as _subprocess
+    import sys as _sys
+
+    if _sys.platform == "win32":
+        return {"creationflags": getattr(_subprocess, "CREATE_NO_WINDOW", _CREATE_NO_WINDOW)}
+    return {}
+
+
+def _spawn_error(code):
+    number = getattr(_errno, code)
+    return OSError(number, f"spawnSync {code}")
+
+
+def _signal_name(returncode):
+    import signal as _signal
+
+    if returncode >= 0:
+        return None
     try:
-        done = _subprocess.run(
-            command,
-            shell=True,
-            cwd=options["cwd"],
+        return _signal.Signals(-returncode).name
+    except ValueError:
+        return f"SIG{-returncode}"
+
+
+def _spawn_quiet(argv, env, timeout):
+    import subprocess as _subprocess
+
+    try:
+        done = _subprocess.run(  # argv list, no shell
+            argv,
             stdin=_subprocess.DEVNULL,
             stdout=_subprocess.DEVNULL,
             stderr=_subprocess.DEVNULL,
-            timeout=options["timeout"] / 1000,
+            timeout=timeout / 1000,
+            env=env,
             check=False,
+            **_no_window(),
         )
-    except (OSError, _subprocess.SubprocessError) as error:
-        return {"status": None, "error": error}
-    return {"status": done.returncode}
+    except _subprocess.TimeoutExpired:
+        return {"status": None, "signal": "SIGKILL", "error": _spawn_error("ETIMEDOUT")}
+    except OSError as error:
+        return {"status": None, "signal": None, "error": error}
+    signal = _signal_name(done.returncode)
+    return {"status": None if signal else done.returncode, "signal": signal}
+
+
+def _spawn_capped(argv, cwd, env, timeout, cap):
+    import subprocess as _subprocess
+    import threading as _threading
+
+    try:
+        child = _subprocess.Popen(  # argv list, no shell
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=_subprocess.DEVNULL,
+            stdout=_subprocess.PIPE,
+            stderr=_subprocess.PIPE,
+            **_no_window(),
+        )
+    except OSError as error:
+        return {"status": None, "signal": None, "error": error, "stdout": None}
+    over = _threading.Event()
+    held = [bytearray(), bytearray()]
+
+    def drain(stream, buf):
+        try:
+            while True:
+                chunk = stream.read1(65536)
+                if not chunk:
+                    return
+                buf += chunk
+                if len(buf) > cap:
+                    over.set()
+                    return
+        except (OSError, ValueError):
+            return
+
+    readers = [
+        _threading.Thread(target=drain, args=(child.stdout, held[0]), daemon=True),
+        _threading.Thread(target=drain, args=(child.stderr, held[1]), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    deadline = _time.monotonic() + timeout / 1000
+    timed_out = False
+    for reader in readers:
+        while reader.is_alive() and not over.is_set():
+            left = deadline - _time.monotonic()
+            if left <= 0:
+                timed_out = True
+                break
+            reader.join(min(left, 0.05))
+        if timed_out or over.is_set():
+            break
+    if not timed_out and not over.is_set():
+        try:
+            child.wait(max(deadline - _time.monotonic(), 0))
+        except _subprocess.TimeoutExpired:
+            timed_out = True
+    killed = timed_out or over.is_set()
+    if killed:
+        child.kill()
+    child.wait()
+    for reader in readers:
+        reader.join(0.2 if killed else None)
+    if not any(reader.is_alive() for reader in readers):
+        child.stdout.close()
+        child.stderr.close()
+    if over.is_set():
+        return {
+            "status": None,
+            "signal": None,
+            "error": _spawn_error("ENOBUFS"),
+            "stdout": bytes(held[0]),
+        }
+    if timed_out:
+        return {
+            "status": None,
+            "signal": "SIGKILL",
+            "error": _spawn_error("ETIMEDOUT"),
+            "stdout": bytes(held[0]),
+        }
+    signal = _signal_name(child.returncode)
+    return {
+        "status": None if signal else child.returncode,
+        "signal": signal,
+        "error": _JS_UNDEFINED,
+        "stdout": bytes(held[0]),
+    }
+
+
+def access_sync(path, mode=_JS_UNDEFINED, *rest):
+    if rest or isinstance(mode, bool) or mode not in (1, 4):
+        raise TypeError(
+            "ts2py: fs.accessSync with a mode other than X_OK or R_OK is outside the subset"
+        )
+    target = _node_path(path, "fs.accessSync")
+    _os.stat(target)
+    if not _os.access(target, _os.X_OK if mode == 1 else _os.R_OK):
+        raise OSError(_errno.EACCES, _os.strerror(_errno.EACCES), path)
+    return _JS_UNDEFINED
 
 
 def load_schema(name, *_):
@@ -3171,6 +3669,17 @@ class Dirent(_JsObject):
         return self._js_kind == "link"
 
 
+def _dirent_kind_nt(entry):
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    if attributes & _FILE_ATTRIBUTE_DEVICE:
+        return "other"
+    if attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+        return "link"
+    if attributes & _FILE_ATTRIBUTE_DIRECTORY:
+        return "dir"
+    return "file"
+
+
 def _dirent_kind(entry):
     if entry.is_symlink():
         return "link"
@@ -3182,8 +3691,9 @@ def _dirent_kind(entry):
 
 
 def _readdir_dirents(path):
+    kind = _dirent_kind_nt if _os.name == "nt" else _dirent_kind
     with _os.scandir(path) as it:
-        entries = [(entry.name, _dirent_kind(entry)) for entry in it]
+        entries = [(entry.name, kind(entry)) for entry in it]
     if "".join(name for name, _ in entries).isascii():
         return [Dirent(name, kind) for name, kind in entries]
     if _os.name == "nt":
@@ -3285,53 +3795,6 @@ def py_lstrip(s, *_):
     return s.lstrip()
 
 
-def is_agent_id(s, *_):
-    from bantamkit.touch.log import AGENT_ID
-
-    if type(s) is not str:
-        raise TypeError("ts2py: isAgentId of anything but a string is outside the subset")
-    return AGENT_ID.fullmatch(s) is not None
-
-
-def _repo_out(repo):
-    if repo is None:
-        return None
-    return {"top": repo.top, "gitdir": repo.gitdir, "id": repo.id}
-
-
-def find_repo(cwd, *_):
-    from bantamkit.touch.repo import find_repo as _find
-
-    if type(cwd) is not str:
-        raise TypeError("ts2py: findRepo of anything but a string is outside the subset")
-    return _repo_out(_find(cwd))
-
-
-def rel_path(repo, p, *_):
-    from bantamkit.touch.repo import Repo, relpath
-
-    if not isinstance(repo, dict) or type(p) is not str:
-        raise TypeError("ts2py: relPath of anything but a repo and a string is outside the subset")
-    return relpath(Repo(top=repo["top"], gitdir=repo["gitdir"], id=repo["id"]), p)
-
-
-class TouchLog(_JsObject):
-
-    _js_name = "TouchLog"
-    _js_own = frozenset({"read"})
-    _js_own_methods = frozenset({"read"})
-
-    def __init__(self, home=_JS_UNDEFINED, repo_id=_JS_UNDEFINED, *_):
-        from bantamkit.touch.log import TouchLog as _Log
-
-        if type(home) is not str or type(repo_id) is not str:
-            raise TypeError("ts2py: a TouchLog of anything but two strings is outside the subset")
-        object.__setattr__(self, "_js_log", _Log(home, repo_id))
-
-    def read(self, *_):
-        return self._js_log.read()
-
-
 def path_is_absolute(p, *_):
     if type(p) is not str:
         raise TypeError("ts2py: path.isAbsolute of anything but a string is outside the subset")
@@ -3364,7 +3827,11 @@ def readlink_sync(path, *rest):
         raise TypeError("ts2py: fs.readlinkSync options are outside the subset")
     p = _node_path(path, "fs.readlinkSync")
     if _os.name == "nt":
-        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in _os.readlink(p))
+        _os.lstat(p)  # a missing path fails as CPython words it
+        target = _nt_readlink(p)
+        if target is None:
+            raise OSError(_errno.EINVAL, "Invalid argument", p)
+        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in target)
     return _os.readlink(_os.fsencode(p)).decode("utf-8", "replace")
 
 
@@ -3374,3 +3841,12 @@ def is_os_error(e, *_):
     if isinstance(e, _JsError):
         return isinstance(e.__dict__.get("code"), str)
     return False
+
+
+def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
+    from bantamkit.mcpreport import resolve_event_log_path as _resolve
+
+    store = None if store is _JS_UNDEFINED else store
+    start = None if start is _JS_UNDEFINED else start
+    got = _resolve(env, store=store, start=start)
+    return None if got is None else str(got)

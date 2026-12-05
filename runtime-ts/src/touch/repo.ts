@@ -13,13 +13,28 @@
  * with its drive letter upper-cased, so the two runtimes name one repository the same on
  * Windows whatever case each one's realpath gives (#208).
  *
- * `realpath` is `os.path.realpath`: a path that does not exist (yet) resolves its parent and
- * keeps the rest, as the reference does, so a missing cwd or file is never a divergence.
+ * `realpath` is `fs.realpathSync.native`: the name a case-insensitive filesystem folds is answered
+ * as the filesystem spells it; a path that does not exist (yet) resolves its parent and keeps the
+ * rest, so a missing cwd or file is never a divergence.
+ *
+ * Owner rulings 2026-12-04 (#316 G7, J95-4; generated into the Python since then):
+ * - Q1, one path-spelling rule: `findRepo` and `relPath` answer the ON-DISK letter case (the
+ *   native realpath), `relPath`'s answer NFC-normalised, and a `.git` file's BOM is stripped
+ *   (`.trim()`), so a cwd or file spelled in another case or normalisation form names the
+ *   repository and the touch row the disk names.
+ * - Q7: a path that is not well-formed text (a lone surrogate, high or low) is outside every
+ *   repository: no touch row can name a file no filesystem can hold.
+ * - Q13 (#347 follow-up 1): a `git --version` probe that TIMES OUT is kept for
+ *   `GIT_PROBE_TIMEOUT_TTL_S`, in memory and in `git-probe.json` (`{"key","timeout":true}`), so a
+ *   hanging git costs `GIT_TIMEOUT_MS` once per TTL, not on every hook; a spawn failure or a
+ *   signal that is not the timeout is still not kept (#347), and a completed exit is kept as before.
+ * - Q14: `headPrint` reads `.git/HEAD` raw (a CR inside it is a CR).
+ * - Q15: `git` answers null above `GIT_MAX_BUFFER` bytes of output (`maxBuffer`).
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 import { pyStrip } from '../pysem.js';
 import { writeOver } from '../storage/logsegment.js';
@@ -28,6 +43,16 @@ export const GIT_TIMEOUT_MS = 2000;
 export const GIT_PATHEXT_DEFAULT = '.COM;.EXE;.BAT;.CMD'; // Windows' own default when PATHEXT is unset
 export const GIT_PROBE_TTL_S = 600; // how long a `git --version` answer kept on disk stays good
 export const GIT_PROBE_FILE = 'git-probe.json';
+// Q13: how long a probe that timed out is kept (memory and disk). A minute bounds a hanging git to
+// one `GIT_TIMEOUT_MS` (2 s, about 3% of the minute) however many hooks run, and a git that is
+// fixed (or a machine that was only busy) is probed again within the minute.
+export const GIT_PROBE_TIMEOUT_TTL_S = 60;
+// Q15: the most output `git` reads (Node's `maxBuffer`); more answers null on both runtimes.
+export const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+// `path.sep` is `\\` exactly where `process.platform` is `win32` (Node picks `path.win32` there).
+const IS_WIN = path.sep === '\\';
+// `fs.constants.X_OK` (1 on every POSIX, as `access(2)` defines it), spelled out: ts2py reads no `fs.constants`.
+const X_OK = 1;
 // A no-shell spawn runs only these on Windows: a `git.cmd` / `git.bat` needs `cmd.exe` (#208).
 const WIN_SPAWNABLE = ['.exe', '.com'];
 const GIT_ENV = { GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' };
@@ -87,7 +112,7 @@ const GIT_FOUND = new Map<string, boolean>();
  * Python's `os.path.join` did not, so the two wrote different keys for one git.
  */
 function entryJoin(d: string, n: string): string {
-  const ends = process.platform === 'win32' ? ['/', '\\'] : ['/'];
+  const ends = IS_WIN ? ['/', '\\'] : ['/'];
   return ends.some((e) => d.endsWith(e)) ? d + n : d + path.sep + n;
 }
 
@@ -105,7 +130,7 @@ function gitCandidate(pth: string, ext: string, win: boolean): string | null {
       const c = entryJoin(d, n);
       try {
         if (!fs.statSync(c).isFile()) continue;
-        if (!win) fs.accessSync(c, fs.constants.X_OK);
+        if (!win) fs.accessSync(c, X_OK);
         return c;
       } catch {
         continue;
@@ -124,16 +149,22 @@ function probeKey(cand: string): string | null {
   }
 }
 
-function probeCached(stateDir: string, key: string): boolean | null {
+/**
+ * The kept answer for `key`: `ok` while the file is under `GIT_PROBE_TTL_S` old, `'timeout'` for a
+ * timed-out probe while it is under `GIT_PROBE_TIMEOUT_TTL_S` old (Q13), else null.
+ */
+function probeCached(stateDir: string, key: string): boolean | 'timeout' | null {
   const f = path.join(stateDir, GIT_PROBE_FILE);
   try {
-    const age = (Date.now() - fs.statSync(f).mtimeMs) / 1000;
     // abs: a file written this millisecond can read as a hair in the future
-    if (!(Math.abs(age) < GIT_PROBE_TTL_S)) return null;
+    const age = Math.abs((Date.now() - fs.statSync(f).mtimeMs) / 1000);
+    if (!(age < GIT_PROBE_TTL_S)) return null;
     const v: unknown = JSON.parse(fs.readFileSync(f).toString('utf8'));
     if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
       const o = v as Record<string, unknown>;
-      if (o['key'] === key && typeof o['ok'] === 'boolean') return o['ok'];
+      if (o['key'] !== key) return null;
+      if (o['timeout'] === true) return age < GIT_PROBE_TIMEOUT_TTL_S ? 'timeout' : null;
+      if (typeof o['ok'] === 'boolean') return o['ok'];
     }
   } catch {
     /* no cache */
@@ -141,16 +172,33 @@ function probeCached(stateDir: string, key: string): boolean | null {
   return null;
 }
 
-/** Whether `<cand> --version` exits 0; null when no exit status was obtained. */
-function gitRuns(cand: string): boolean | null {
+/**
+ * Whether `<cand> --version` exits 0; `'timeout'` when it ran past `GIT_TIMEOUT_MS` (killed);
+ * null when no exit status was obtained otherwise (a spawn failure, a signal).
+ */
+function gitRuns(cand: string): boolean | 'timeout' | null {
   try {
     const r = spawnSync(cand, ['--version'], { env: { ...process.env, ...GIT_ENV }, timeout: GIT_TIMEOUT_MS, windowsHide: true, stdio: 'ignore' });
-    if (r.error || r.signal || r.status === null) return null;
+    if (r.error) return (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? 'timeout' : null;
+    if (r.signal || r.status === null) return null;
     return r.status === 0;
   } catch {
     return null;
   }
 }
+
+/** `<stateDir>/git-probe.json` holding `record`; a failure leaves no cache (the next call spawns). */
+function keepProbe(stateDir: string, record: Record<string, unknown>): void {
+  try {
+    fs.mkdirSync(stateDir, { recursive: true });
+    writeOver(path.join(stateDir, GIT_PROBE_FILE), Buffer.from(JSON.stringify(record), 'utf8'));
+  } catch {
+    /* no cache: the next call spawns again */
+  }
+}
+
+// Q13: `gitOnPath`'s per-process key -> when (`Date.now()`) its probe last timed out.
+const GIT_TIMED_OUT = new Map<string, number>();
 
 /**
  * Whether a `git` on PATH can run: found by a stat walk, then run once (#200 B2, #208). Port of
@@ -161,17 +209,22 @@ function gitRuns(cand: string): boolean | null {
  * `GIT_TIMEOUT_MS`. The answer is kept in `<stateDir>/git-probe.json` (`{"key","ok"}`, `key`
  * the sha256 of the candidate and its `mtime_ns:size`) while the file is under
  * `GIT_PROBE_TTL_S` old. A simulated platform never spawns. Cached per process, keyed by the
- * PATH and PATHEXT it read. A timeout or failed spawn answers false for this call without
- * caching it, so a later call can retry.
+ * PATH and PATHEXT it read. A probe that times out answers false and is kept for
+ * `GIT_PROBE_TIMEOUT_TTL_S` (Q13): in this process under its key, and on disk as
+ * `{"key","timeout":true}` (no `ok`, so a reader from before the ruling ignores it and probes);
+ * within the TTL no call spawns, after it the next call probes again. A failed spawn or a signal
+ * answers false for this call without caching it, so a later call can retry (#347).
  */
 export function gitOnPath(p: string | null = null, pathext: string | null = null, windows: boolean | null = null, stateDir: string | null = null): boolean {
-  const real = process.platform === 'win32';
+  const real = IS_WIN;
   const win = windows === null ? real : windows;
   const pth = p === null ? (process.env['PATH'] ?? '') : p;
   const ext = pathext === null ? (process.env['PATHEXT'] ?? '') : pathext;
   const key = JSON.stringify([pth, win ? ext : '', win]);
   const hit = GIT_FOUND.get(key);
   if (hit !== undefined) return hit;
+  const late = GIT_TIMED_OUT.get(key);
+  if (late !== undefined && Math.abs(Date.now() - late) / 1000 < GIT_PROBE_TIMEOUT_TTL_S) return false;
   const cand = gitCandidate(pth, ext, win);
   let found: boolean;
   if (cand === null || win !== real) {
@@ -179,20 +232,19 @@ export function gitOnPath(p: string | null = null, pathext: string | null = null
   } else {
     const pk = probeKey(cand);
     const cached = stateDir === null || pk === null ? null : probeCached(stateDir, pk);
+    if (cached === 'timeout') return false;
     if (cached !== null) {
       found = cached;
     } else {
       const result = gitRuns(cand);
+      if (result === 'timeout') {
+        GIT_TIMED_OUT.set(key, Date.now());
+        if (stateDir !== null && pk !== null) keepProbe(stateDir, { key: pk, timeout: true });
+        return false;
+      }
       if (result === null) return false;
       found = result;
-      if (stateDir !== null && pk !== null) {
-        try {
-          fs.mkdirSync(stateDir, { recursive: true });
-          writeOver(path.join(stateDir, GIT_PROBE_FILE), Buffer.from(JSON.stringify({ key: pk, ok: found }), 'utf8'));
-        } catch {
-          /* no cache: the next call spawns again */
-        }
-      }
+      if (stateDir !== null && pk !== null) keepProbe(stateDir, { key: pk, ok: found });
     }
   }
   GIT_FOUND.set(key, found);
@@ -228,7 +280,17 @@ export function findRepo(cwd: string): Repo | null {
   }
 }
 
+/** Whether `s` is well-formed text: no lone surrogate (UTF-8 would carry it as U+FFFD). */
+function wellFormedText(s: string): boolean {
+  return Buffer.from(s, 'utf8').toString('utf8') === s;
+}
+
+/**
+ * `p` relative to `repo.top` with `/` separators, NFC-normalised (Q1), or null outside the
+ * toplevel or for a path that is not well-formed text (Q7).
+ */
 export function relPath(repo: Repo, p: string): string | null {
+  if (!wellFormedText(p)) return null;
   let rel: string;
   try {
     rel = path.relative(repo.top, realpath(p));
@@ -236,7 +298,7 @@ export function relPath(repo: Repo, p: string): string | null {
     return null;
   }
   if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-  return rel.split(path.sep).join('/');
+  return rel.split(path.sep).join('/').normalize('NFC');
 }
 
 export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string | null {
@@ -247,7 +309,7 @@ export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_
       timeout: timeoutMs,
       windowsHide: true,
       encoding: 'buffer',
-      maxBuffer: 64 * 1024 * 1024,
+      maxBuffer: GIT_MAX_BUFFER,
     });
     if (r.error || r.signal || r.status !== 0) return null;
     return r.stdout.toString('utf8');
@@ -257,6 +319,16 @@ export function git(repo: Repo, args: string[], timeoutMs: number = GIT_TIMEOUT_
 }
 
 // ------------------------------------------------------- T200-2: files, renames, head print
+
+/**
+ * `path.join(base, ...parts)`, one part at a time (ts2py lowers no spread argument): `path.join`
+ * normalizes, and normalizing is idempotent, so the answer is the same string.
+ */
+export function joinParts(base: string, parts: readonly string[]): string {
+  let out = path.join(base);
+  for (const part of parts) out = path.join(out, part);
+  return out;
+}
 
 /** The tracked files, repo-relative (`git ls-files -z`); `null` when git fails. */
 export function lsFiles(repo: Repo): string[] | null {
@@ -291,7 +363,8 @@ export function renames(repo: Repo): Map<string, string> | null {
 /**
  * sha16 of `HEAD`'s text, the loose ref it names (or `packed-refs`' `mtime_ns:size`), and
  * `<gitdir>/index`'s `mtime_ns:size`, read from files, never a subprocess. A linked worktree's
- * refs live in the common dir its `commondir` names. `mtime_ns` is the exact bigint.
+ * refs live in the common dir its `commondir` names. `mtime_ns` is the exact bigint. Each file is
+ * read raw (Q14): a CR inside `HEAD` is kept, not turned into a line end.
  */
 export function headPrint(repo: Repo): string {
   const stat = (p: string): string => {
@@ -315,7 +388,7 @@ export function headPrint(repo: Repo): string {
   const head = read(path.join(repo.gitdir, 'HEAD'));
   let ref = '';
   if (head.startsWith('ref: ')) {
-    ref = read(path.join(common, ...head.slice(5).split('/')));
+    ref = read(joinParts(common, head.slice(5).split('/')));
     if (ref === '-') ref = `packed:${stat(path.join(common, 'packed-refs'))}`;
   }
   const key = [head, ref, stat(path.join(repo.gitdir, 'index'))].join('\0');

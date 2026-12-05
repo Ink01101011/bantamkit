@@ -145,7 +145,6 @@ def _adapters(request) -> dict:
             adapters.parse_json_js(text)
             for text in ('{"version": 1, "skills": {}}', '{"h": "1234567890123456", "n": 2}', "[1]")
         ],
-        "file_links": [adapters.file_links(str(fact), [])],
         "experiment_rank": [
             adapters.experiment_rank([{"id": "a", "score": "1", "sha": "0" * 40}], "minimize")
         ],
@@ -154,9 +153,38 @@ def _adapters(request) -> dict:
         "spawn_sync": [
             adapters.spawn_sync("exit 3", _probe_options(str(fact.parent))),
             adapters.spawn_sync("true", _probe_options(str(fact.parent / "no-such-dir"))),
+            # J95-4: `touch/repo.ts`'s two git spawns: the probe (`{status, signal}`, and a spawn
+            # that fails, `{status, signal, error}`) and `git()` (`{status, signal, stdout}`).
+            adapters.spawn_sync(
+                sys.executable,
+                ["-c", "pass"],
+                {"env": {}, "timeout": 20000, "windowsHide": True, "stdio": "ignore"},
+            ),
+            adapters.spawn_sync(
+                str(fact.parent / "no-such-git"),
+                ["--version"],
+                {"env": {}, "timeout": 20000, "windowsHide": True, "stdio": "ignore"},
+            ),
+            adapters.spawn_sync(
+                sys.executable,
+                ["-c", "print(1)"],
+                {
+                    "cwd": str(fact.parent),
+                    "env": {},
+                    "timeout": 20000,
+                    "windowsHide": True,
+                    "encoding": "buffer",
+                    "maxBuffer": 64,
+                },
+            ),
         ],
-        # J94-8: the repository this checkout is (`{top, gitdir, id}`).
-        "find_repo": [adapters.find_repo(str(Path(__file__).resolve().parents[3]))],
+        # J94-8's `find_repo` sample is gone: `findRepo` is generated since J95-4 (no adapter).
+        # J95-7B: the hook's two children, each over a scratch store / cwd (`hookio.ts`).
+        "hook_compact_child": [
+            adapters.hook_compact_child(str(fact.parent / "store"), 24000, 0),
+        ],
+        "hook_dream_child": [adapters.hook_dream_child(str(fact.parent))],
+        "hook_update_signal": [adapters.hook_update_signal(str(fact.parent), [])],
         "component._context_in": [
             component._context_in(
                 types.SimpleNamespace(weights={}, strong_window=["p"], graph=None)

@@ -408,7 +408,6 @@ Surprises worth keeping: `1e+17` is a **`str`**, not a float — PyYAML's float 
 | the update command `bantamkit_status` prints (job66, #171) | **each runtime names its own interpreter and entry point, because the command must run the install that answered.** The `available` sentence is byte-identical on both sides and carries `` `{command}` ``; the reference fills it with `"<sys.executable>" -m bantamkit.mcpserver --update` and the port with `"<process.execPath>" "<dist/cli.js>" --update`. WAS: the bare `bantamkit-mcp --update` on both sides, which a pip venv or an npm kept install puts on nobody's PATH, so it answered `command not found` from a GUI-launched host's shell (`PATH=/usr/bin:/bin`). Not a refusal, so no refusal-bit companion: the companions are the command PINNED PER SIDE to a literal built from the interpreter each side runs under, a per-side literal that it starts with a quoted absolute path, and the command RUN per side from `/bin/sh` with only `/usr/bin:/bin` on PATH (`-h` swapped for `--update`). Ruled in `tools/conformance/suites/updatecheck.mjs` — `updatecheck: the update command — each runtime names its own interpreter and entry`; every rendered line is compared with each side's own command masked to `<command>`. The hook's stale-install line (row below) prints `process.execPath` the same way. |
 | the hook's `nativeError` (job62) | **both refuse, and the sentence after the refusal is each standard library's own.** When `SessionStart` exports bantamkit's project fact descriptions into Claude Code's own auto-memory (see `docs/hooks.md`, *Exporting into the host's own auto-memory*), branch 1 of the resolver — `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE` — is taken UNVERIFIED, because it is the host's own top-precedence branch and bantamkit does not get to second-guess it. So an override naming a directory that is not there is the one shape in which the export's write fails. Both runtimes then export nothing, create nothing, record the failure in the `SessionStart` log line's `nativeError`, emit their one JSON object and exit 0. The sentence is the one each language spells for a single failed `open()`: CPython's `[Errno 2] No such file or directory: '<p>'` on the reference, libuv's `ENOENT: no such file or directory, open '<p>'` on the port. Neither can produce the other's without hand-rolling the other's `strerror` table, which is the same class as the three `open()` rows already in this table, and inventing a third wording would throw away the errno the reference gives a reader. The field is LOG-ONLY: it never reaches stdout, so nothing the model sees moves with it. Ruled in `tools/conformance/suites/hooks.mjs` as `native-missing-dir: nativeError carries each runtime’s own OS sentence`. **Because a ruling only proves the two sides still DIFFER and never that either still refuses**, beside it unruled: `native-missing-dir: the refusal BIT — both log an error, export nothing, exit 0, emit one object`; the same bit against a literal, per side (`{errorPresent: true, exported: 0, files: 0, indexLines: 0, bytes: 0, exit: 0, stdoutObjects: 1}`), because a differential over a bit is blind to both sides losing it at once; `native-missing-dir: every other native* field agrees, with the ruled sentence masked`; and `native-missing-dir: A created no directory`, per side, read before the bed is restored — `mkdir` is precisely what the export must never do, and a runtime that made the directory would turn this scenario into a successful export next session. That last pair is not decoration: J62-8 mutated the port to `mkdir` the missing directory and the refusal bit, its literal and the no-directory case went red while the RULING went MALFORMED rather than red. The ruling could not have caught it alone. |
 | the compact report's cut, at 600 and at 400 (job62 row 7) | **A DEFECT RECORDED SO IT CANNOT BE LOST — NOT a permitted difference, and the only row in this table that is asking to be deleted.** `out.slice(0, 600)` counts UTF-16 code units where `out[:600]` counts code points. It is the cut the `PostToolUse[memory_save]` hook arm puts on the compact child's report before embedding it in `additionalContext`, and again at 400 on the same text in the hook log's `out`. **The first draft of this row said “astral characters only, and the compact report has none”, so the divergence was latent. That half was wrong, and J62-8 measured it wrong**: the report prints the STORE PATH twice, and a project directory is a name the operator chose. MEASURED 2026-09-20, driven over a project directory holding eight emoji with `--index-budget 300` pinned in `.mcp.json`: `additionalContext` is **667 code points on the reference and 659 on the port**, the log record's `out` **400 against 392**, and the port's text is a strict PREFIX of the reference's — the two differ only in where they stop. Eight astral characters in the path, eight code points of the model's context silently dropped on the port, on stdout, today. The repair is one line per runtime (`[...out].slice(0, 600).join('')` on the port, or the mirror on the reference) and under CLAUDE.md it lands in BOTH or in NEITHER; when it lands, the two rulings below go STALE and redden and the four per-side literals redden with them, and **that pair of failures is the design, not a regression**. Ruled twice in `tools/conformance/suites/hooks.mjs`: `row7: the compact report cut into additionalContext — 600 code points against 600 UTF-16 units` and ``row7: the same cut in the log record’s `out`, at 400``. Unruled beside them: `row7: the divergence is a cut point and nothing else — the port’s text is a prefix of the reference’s` (`{prefix: true, shorterByCodePoints: 8}`); four per-side literals over what survived each cut (600 against 592, 400 against 392); a per-side precondition asserting eight astral characters in front of both cuts and both cuts fired; and ``row7: every other field of the auto-compact record agrees, with the ruled `out` masked``. The bed is built so the cut lands INSIDE the archived-names block, before the `restore one with:` line, which keeps the memory CLI's already-ruled `prog` divergence (the row above, *the memory CLI's `prog`*) out of the compared bytes entirely; a later unit that widens the bed inherits that substitution. One trap recorded with it, because it cost a wrong conclusion: `String.prototype.length` counts UTF-16 code units, so a draft of these literals measured the reference's 400-code-point cut as 408 and concluded the REFERENCE was wrong. The suite now counts with `[...s].length` through a named helper carrying that incident in its docstring — a suite about a code-unit/code-point divergence must not itself count in code units. |
-| the `.shiftwork` scan's filename tie-break (job62 row 8) | **A DEFECT RECORDED, NOT a permitted difference — and this one steers the two runtimes at two different jobs.** `candidates.sort(… \|\| a.file.localeCompare(b.file))` on the port is ICU collation; the reference sorts the same filenames by code point. It is reached only when two OPEN checkpoints in one `.shiftwork` directory share an mtime to the millisecond. MEASURED 2026-09-20 over exactly that bed: the reference steers the summariser at **`checkpoint-Banana.json`** (`'B'` is 0x42, below `'a'` at 0x61) and the port at **`checkpoint-apple.json`** (ICU: apple sorts before Banana). It is not a log field — it surfaces on STDOUT, in `PreCompact`'s steering line `Open shiftwork checkpoint: <file>, cursor …`, and in the hook log's `checkpoint`. Two runtimes handing one summariser two different jobs, with nothing saying so. The repair is one line per runtime and lands in both or in neither; when it lands the ruling goes STALE and reddens with its per-side literal, by design. Ruled in `tools/conformance/suites/hooks.mjs` as `row8: which checkpoint wins a tie — ICU collation against a code-point sort`, with three unruled cases beside it: `row8: precondition — two checkpoints, one mtime, in one directory both runtimes read`, `row8: PINNED PER SIDE: which file each runtime actually chose, against this file`, and `row8: the scan itself agrees — same cursor, same files read, same files skipped`. **And a CONTROL**, `row8-control`, for the `tests-that-pick-the-input-that-cannot-fail` shape: the ruled case alone would be satisfied by two runtimes that disagree about the scan for ANY reason, so the control gives the same two filenames two DIFFERENT mtimes, never reaches the tie-break, and demands byte-identical stdout. J62-8 proved the split by mutating the port to scan oldest-first: the control went red and the ruling stayed green. A measured trap beside it: **a case-only pair cannot be built on this machine.** The first bed used `checkpoint-Alpha.json` and `checkpoint-alpha.json`, APFS is case-insensitive, the second write replaced the first, and the directory held ONE file and a tie-break that was never reached. The bed now differs in more than case, and the precondition asserts two files and one mtime so it cannot silently collapse again. |
 | the hook's stale-install line, and the probe that feeds it (job62) | **the port emits one line at `SessionStart` that the reference cannot, and the reference does not pretend to.** `docs/hooks.md`, *The stale-install signal*: when the kept npm install under `~/.bantamkit/mcp` is behind the package index, the port appends one line to `additionalContext` naming that install and `"<process.execPath>" "<kept cli.js>" --update` (job66/#171; it named the bare `bantamkit-mcp --update` until 2026-09-26 and the bare `node` until job66). The reference appends nothing, because the line is decided through `updatecheck`'s reading of the kept install that `npminstall.ts` makes, and there is no Python counterpart to that under the pure-node-install ruling (`public-install-is-pure-node-by-ruling`); the detached writer, `tools/hooks/update-probe.mjs`, ships in neither artifact. MEASURED 2026-09-20 in a throwaway `HOME` seeded with a kept install at 0.35.1 and an `~/.bantamkit/update-check.json` naming 0.36.0: the port's `additionalContext` carries the toolbox line plus the stale-install line and logs `{updateState: "available", updateProbe: "fresh", updateBytes: 262}`; the reference's carries the toolbox line alone and logs `{updateState: null, updateProbe: "node-only", updateBytes: 0}`. This is a REFUSAL and not a spelling, and it is a difference the model can see, so under CLAUDE.md it owes a `ruling:` case AND a second non-ruled case comparing the “did it emit an update line at all” bit. **NEITHER EXISTS. That is stated here rather than hidden: this row is currently held by a sentence, not by a rerunnable gate, and the numbers above are a hand probe rather than a case.** It is the one row job62 added that `node tools/conformance/run.mjs --all` does not hold; the two cases belong to whichever unit next touches `hooks.mjs`. **AMENDED 2026-09-20 (job62, J62-10, review): the debt above is DISCHARGED — this unit was the unit that next touched `hooks.mjs`, so it wrote the cases rather than passing the row on again.** `tools/conformance/suites/hooks.mjs` now carries a `stale-install` scenario: a bed seeding, into each side's own throwaway `HOME`, a kept install at 0.35.1 and an `~/.bantamkit/update-check.json` naming 0.36.0 with `checked_at` stamped NOW — inside the 24 h TTL on purpose, so the probe reports `fresh` and the adapter spawns no detached child on the machine running the gate. Four cases: the injected `SessionStart` block, **ruled**; the same block with the update line removed, compared **unruled**, which is the half the ruling does not license; and the bit PINNED PER SIDE, `{updateState: null, updateProbe: "node-only", emitsUpdateLine: false, updateBytes: 0}` on the reference against `{updateState: "available", updateProbe: "fresh", emitsUpdateLine: true, spawnedNothing: true}` on the port. **The companion shape is NOT `nativeError`'s, and the row is the reason why:** there both sides refuse, so the refusal bit is the SAME on both and a differential over it is the companion; here exactly ONE side emits, so a differential over the bit could only ever be red and the honest companion is the bit pinned per side. `updateBytes` is pinned only on the reference, where it is 0; on the port it counts a line carrying an absolute path and is therefore a function of where the scratch directory landed. A precondition case stops the suite with *"stale-install bed did not arm"* if the port ever emits nothing, so the bed cannot silently become one where the two agree for the wrong reason. Red shapes run before committing: the port stopping emitting fires the precondition; a port that rewords the toolbox line reddens the unruled companion while the ruling stays green; the reference renaming `node-only` reddens its own per-side literal. |
 | a prerelease version's spelling (job68 J68-12) | **one version, two registry spellings, and each runtime reports its own registry's.** PyPI requires PEP 440 and npm requires semver, so a prerelease cannot be one string on both: `runtime-py/src/bantamkit/__init__.py` declares `0.37.0b1` and `runtime-ts/package.json` declares `0.37.0-beta.1`. Each runtime reports the spelling of the registry it was published to — in `serverInfo.version` and in `build_identity`'s `version` — because a client that compares that number with its own registry (`pip index versions`, `npm view`) must find it there. Rewriting either side to the other's spelling would make one runtime report a version its own registry cannot carry. The two are ONE version after `tools/release/publish.sh`'s `map_pep440_to_semver` (`aN` → `-alpha.N`, `bN` → `-beta.N`, `rcN` → `-rc.N`), and a STABLE version is still byte-identical. User ruling 2026-10-15. Gated by `tools/conformance/suites/version.mjs` over fixture trees (no manifest is bumped): the prerelease `ruling:` cases pin that the two spellings DIFFER, a non-ruled case beside each pins that the reference's answer mapped through `publish.sh`'s mapping is byte-identical to the port's, per-side literals pin each spelling, a stable `0.36.0` is compared byte for byte, and `pep440ToSemver` is checked against the script's own function. `test_version_agreement.py` and `packaging.test.mjs`'s `the two version declarations agree` compare the declarations the same way, `wire`'s `build_identity: version agrees` and `cli`'s four `…/handshake` frame comparisons map the reference's `version` before comparing, and `server.test.mjs`'s status-report line compares against `package.json`'s own version instead of a stable-only `\d+\.\d+\.\d+` shape. |
 | a rotated log segment's raw `.gz` bytes (job69 J69-1, #204) | **two zlib builds, one decompressed stream.** `LogSegment.rotate` gzips the live file on both runtimes with a zero header mtime, but CPython's `gzip.compress` writes XFL 2 / OS 255 at level 9 and Node's `zlib.gzipSync` XFL 0 / OS 3 at level 6, so the deflate streams and two header bytes differ. Either runtime reads the other's segment, because both read through a full gunzip. `storage-log` carries one `ruling:` case on the raw bytes and compares every segment's DECOMPRESSED bytes as non-ruled cases beside it; a per-side literal pins `1f 8b 08 00` and the zero mtime, so neither side can satisfy the ruling by writing something that is not gzip. Pinning the bytes would mean shipping a deflate implementation in one runtime. |
@@ -1040,7 +1039,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1061,7 +1060,12 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/skillfile.ts runtime-ts/src/skillhost.ts runtime-ts/src/skillaudit.ts \
   runtime-ts/src/memory/skills.ts runtime-ts/src/skilldraftcore.ts \
   runtime-ts/src/skillinstallcore.ts runtime-ts/src/skillminecore.ts runtime-ts/src/skillpromote.ts \
-  runtime-ts/src/skillreport.ts runtime-ts/src/skillproposecore.ts \
+  runtime-ts/src/skillreport.ts runtime-ts/src/skillproposecore.ts runtime-ts/src/statusline.ts \
+  runtime-ts/src/touch/log.ts runtime-ts/src/touch/context.ts \
+  runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts \
+  runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts \
+  runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts runtime-ts/src/hooknative.ts \
+  runtime-ts/src/hookadapter.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -4261,7 +4265,8 @@ With `_ts2py_adapters`, which is never compiled, `_generated/` holds 37 modules 
 (the compiled gate's probe at 3e164ecb and at 4fd20617: `36 of 36 compile-set modules from
 extensions`) and `none (0 compiled, 37 interpreted)` on the pure wheel or a checkout (run on this
 tree). The platform wheel carries 37 extension files: one per compiled module and mypyc's group
-library. The G5 numbers above (25 and 26) were true at G5.
+library. The G5 numbers above (25 and 26) were true at G5, and these at G6; G7's twelve modules
+make them 48, 49 and 49 (*G7 as it stands*, below).
 
 **Emitter rules.** G6 added eighteen, `RULES.md` G6-1 to G6-18, each pinned in
 `tools/ts2py-bantamkit/tests/`: G6-1 and G6-2 (J94-4), G6-3 to G6-10 (J94-4P), G6-11 (J94-5), G6-12 and G6-13 (J94-5P),
@@ -4377,12 +4382,14 @@ ruled by the owner on 2026-12-04.** Findings 4 and 12 are fixed by J94-OF; findi
   the improve step`; the number, float and `true` cases are red on the old Python. A seeded sweep
   of 1,712 malformed records, state entries and sources through `improve_step` found no other
   disagreement (J94-OF's report). Migration entry 64.
-- Finding 5, RULED, lands with G7 (#316 G7, job95): `find_repo` on a cwd spelled in another case on
-  a case-insensitive disk (predates G6). Python keeps the spelling given (`os.path.realpath`), Node
-  answers the on-disk spelling (`realpathSync.native`), so the repo top and the repo id differ.
-  Ruling: both runtimes record the on-disk spelling, NFC-normalised. Reproduce (macOS, APFS):
-  `git init <d>/Repo`, then `find_repo("<d>/repo")` answers top `<d>/repo`, id `00cae02f0d350f79`
-  in Python and `findRepo` top `<d>/Repo`, id `066cd0e371f1b98f` in Node (J94-RF, one run).
+- Finding 5, RULED, landed in J95-4 (#316 G7, job95; *G7: the repository rulings*, below):
+  `find_repo` on a cwd spelled in another case on a case-insensitive disk (predates G6). Python
+  kept the spelling given (`os.path.realpath`), Node answers the on-disk spelling
+  (`realpathSync.native`), so the repo top and the repo id differed. Ruling: both runtimes record
+  the on-disk spelling, NFC-normalised. Reproduce (macOS, APFS): `git init <d>/Repo`, then
+  `find_repo("<d>/repo")` answered top `<d>/repo`, id `00cae02f0d350f79` in Python and `findRepo`
+  top `<d>/Repo`, id `066cd0e371f1b98f` in Node (J94-RF, one run); since J95-4 both answer
+  `<d>/Repo` and `066cd0e371f1b98f`.
 - Finding 12, FIXED (J94-OF), unmeasured on Windows: the Windows branch of the `fs.rmSync` adapter's
   `_remove_all` (`_ts2py_adapters.py`) decided directory-or-not from `os.lstat`'s mode, which is
   `S_IFDIR` for a directory junction, and recursed into it, so the junction's TARGET's contents
@@ -4393,6 +4400,17 @@ ruled by the owner on 2026-12-04.** Findings 4 and 12 are fixed by J94-OF; findi
   faked `lstat` results (`runtime-py/tests/test_ts2py_rm_sync_windows.py`, red on the old walk);
   the real junction is `test_remove_all_a_real_junction_keeps_its_target`, skipped unless
   `os.name == "nt"`, so it is measured when the Windows CI job runs it.
+- The same root cause in three more adapters, FIXED (J95-J, owner ruling 2026-12-04: fix before
+  1.0.0), unmeasured on Windows: `Stats` from `lstatSync` answered a junction `isDirectory()` true
+  (and `isSymbolicLink()` true), the `Dirent` of `readdirSync(p, {withFileTypes: true})` typed it a
+  directory, and `rmSync(junction, {force: true})` raised IsADirectoryError. Node (libuv) calls a
+  junction a symbolic link in all three. Now each tests `_nt_link` (`RULES.md`, the `Stats`,
+  `Dirent` and `rmSync` rows); POSIX code paths are unchanged. Measured only with faked Windows
+  results (`test_ts2py_rm_sync_windows.py`, red on the old code); the real junction is
+  `test_a_real_junction_is_a_link_to_lstat_and_readdir`, skipped unless `os.name == "nt"`. On
+  Windows this moves the generated `retention` walk and job scan, `skillfile`'s
+  `replaceDirAtomic` / `rewriteDirAtomic` guard, `skillhost`'s and `skillaudit`'s walks off a
+  junction, to Node's answer (none of them followed a junction on purpose in v0.40.0).
 
 **Speed.** Each generating unit had a speed unit (J94-3P to J94-9P) that measured the generated
 module against the hand-written one, interleaved, best of 7, pure and compiled with mypyc, and
@@ -4404,6 +4422,528 @@ not re-run by this pass): `similarity` (40x40) 6.37x / 2.16x, `commit_subject` 3
 `evidence_markdown` 1.39x / 0.82x and `keywords_of` 1.35x / 1.20x (`RULES.md`, *J94-6P*, *J94-8P*,
 *J94-9P*), and `skillfile.validate` 1.64x / 1.31x (J94-4P's report). The owner accepted them for
 1.0.0 on 2026-12-04; they are tracked after it in #357.
+
+### G7: the status line answers accepted (#316 G7, J95-2)
+
+`statusline.ts` is generated (`tools/ts2py/RULES.md`, *J95-2*); `bantamkit/statusline.py` is the
+shim. Generation moved three answers of the hand-written Python to Node's, which J95-2 pinned as
+compared cases (`--suite statusline`, the `(J95-2)` specs of `lib/g7_j95b.mjs`) without a ruling;
+**the owner accepted all three as Node on 2026-12-04** (`.shiftwork/briefs-job95/J95-D.md`, item
+1), so none is a row in the divergence table. No Node answer moved (the TypeScript is unchanged).
+Each answer below was measured by J95-D on v0.40.0's Python (a worktree at the tag), on this tree
+and through `status_line` over a scratch event log; red proof: v0.40.0's `statusline.py` loaded
+in place of the shim answers each of the three cases apart from its pin
+(`parse/a UTF-8 BOM before a record (J95-2)`, `parse/NaN and Infinity in a record (J95-2)`,
+`render/a line nested 100,000 deep (J95-2)`), and this tree's shim answers each as pinned.
+
+| Input (a line of the event log) | v0.40.0 Python | Python now (as Node) |
+|---|---|---|
+| a record line starting with a UTF-8 BOM | not a record (`bytes.decode` kept the BOM, `json.loads` refused the line): `parse` `[["b","ok"]]`; a log of that one line read `event log empty` | a record (`TextDecoder` drops the BOM): `[["memory_save","saved"],["b","ok"]]`; that log reads `Degraded 🟠 · 1 event · 1 problem · memory_save refused-budget` |
+| `NaN`, `-Infinity` in a record | a record (`json.loads` reads them): `[["a","ok"],["b","ok"],["c","ok"]]`; a log of one such `refused-budget` line read `Degraded 🟠 · 1 event · 1 problem` | not a record (`JSON.parse` refuses them; `1e400` is still read): `[["c","ok"]]`; that log reads `event log empty` |
+| a line nested past CPython's recursion limit (100,000 `[`) before a record | `RecursionError` out of `parse`, so the whole line was `bantamkit Unknown ⚪ · state unavailable` | that line is dropped: `bantamkit Degraded 🟠 · 1 event · 1 problem · memory_recall raised` |
+
+Also moved, not a supported setup and not a case: `readTail` reads the size `fstat` reports, as
+Node, not to EOF, so a FIFO as the event log reads `event log empty` (v0.40.0: `event log
+unreadable`, measured with a writer on the FIFO) and `/dev/zero` `event log empty` (v0.40.0 read
+it without end; J95-2's commit message, not re-measured). The Python answers that moved against v0.40.0 are row 76 of
+`docs/python-1.0.0-migration.md`.
+
+### G7: the touch log rulings (#316 G7, J95-3)
+
+`touch/log.ts` and `touch/context.ts` are generated (`tools/ts2py/RULES.md`, *J95-3*). J95-3's
+three-way sweep (the hand-written Python, the generated Python, Node) found three answers where the
+hand-written `touch/log.py` stood apart from Node; the owner ruled all three Python as Node on
+2026-12-04 (Q17-Q19), so none is a row in the divergence table. Each is a compared case in
+`--suite touch-log` (the `(J95-3)` specs of `lib/g7_j95b.mjs`), red with the hand-written module
+back:
+
+- Q17, the bound's cut: a bounding fold compares a row's `ts` with the cut by code point. The
+  hand-written `bound_body` had gone through `storage.logsegment._is_old`, generated since J88-2
+  and so by UTF-16 unit; the two part only when one `ts` holds a character above U+FFFF and the
+  other one in U+E000-U+FFFF. 0.40.0 compared by code point, so against the release no byte moves.
+- Q18, `tail`: a row whose `seq` the parser reads as an integral float (`1e20`, `-0`) is kept.
+- Q19, `current_seq`: a counter file `{"seq":3.0}` answers 3 and `{"seq":1e20}` answers 1e20, not 0.
+
+Q18 and Q19 moved Python answers against 0.40.0 (`python-1.0.0-migration.md`, row 65); no Node
+answer moved.
+
+### G7: the reply-native and touch-summary rulings (#316 G7, J95-1C)
+
+`touch/refs.ts`, `replynative.ts` and `touch/summary.ts` are generated (`tools/ts2py/RULES.md`,
+*J95-1C*). J95-1B's sweep pinned four of their differences UNRULED; the owner ruled all four on
+2026-12-04, so none is a row in the divergence table. Each is a compared case in
+`--suite reply-native` / `--suite touch-summary` (the specs of `lib/g7_j95b.mjs` under the J95-1C
+comments), red with the hand-written module back on the side that moved:
+
+- Q9, `frame`'s single-quote rule: a quoted span of two or more CODE POINTS is blanked, so `'😀'`
+  (one character) stays. Python's answer; Node moved (it counted UTF-16 units and blanked it).
+- Q11, `statusLine`: a `reply-native.json` record not of the written shape, or not strict UTF-8,
+  reads `reply-native: the last record is unreadable` on both. Python moved on `lang: null` with
+  `mode: fixed`, `parts` a string, `mode: null` and `rawLang: false` (it rendered `None` /
+  `False`); Node moved on those but `parts` a string, and on a missing `lang` with `fixed` and on
+  an invalid UTF-8 byte inside a value (it rendered `undefined` / U+FFFD).
+- Q8, the `capBytes` half: `capBytes` never refuses a lone surrogate; it counts as U+FFFD's three
+  bytes, so `lastSessionLine` / `compactLine` naming such a path answer a line on both. Python
+  moved (it raised UnicodeEncodeError). The SessionStart hook process kept dropping that line on
+  Python until J95-F (`session-start/after-a-lone-low-surrogate-row`, ruled 2026-12-05 as Node and
+  landed there: *G7: the owner rulings of 2026-12-05 landed*).
+- Q10, `lastSessionLine` with a `now` that is not a ledger stamp: both throw
+  `RangeError: not a ledger timestamp: "<now>"` (in Python a ValueError subclass). Node moved (it
+  answered `NaN d ago`); Python's sentence moved from single to double quotes around the stamp.
+
+The J95-1C three-way sweep (0.40.0's hand-written Python at 015f1862, the generated Python, Node;
+three seeds of 400 calls per function over `rn.*`, `refs.*`, `sum.*`) found no difference between
+the generated Python and Node but `rn.mode` given a lone surrogate directly (the shim's S7
+replacement; Node's env never holds one), and every generated-vs-hand-written difference in one
+of the rulings above.
+
+### G7: the repository rulings (#316 G7, J95-4)
+
+`touch/repo.ts` and `touch/bashturn.ts` are generated (`tools/ts2py/RULES.md`, *J95-4*);
+`touch/repo.py` and `touch/bashturn.py` are shims that keep the Python surface (`Repo` the frozen
+dataclass, a snapshot a `dict`). The owner's rulings of 2026-12-04 that landed with them, each a
+compared case with a literal per side, red with the old answer back on the side that moved:
+
+- Q1, the spelling: `findRepo` / `find_repo` and `relPath` / `relpath` answer the on-disk letter
+  case (Python's realpath is the `realpathSync.native` adapter, realpath(3)), `relPath`'s answer is
+  NFC-normalised, and a `.git` file's BOM is stripped (the generated `trim`). `--suite hooks`
+  `post-edit/file-path-in-another-case`, `cwd-in-another-case`, `gitfile-with-a-bom` (Python
+  moved) and `nfd-name-on-disk-given-nfc` (Node moved). Data: a canonical cwd's repo id is
+  unchanged (65 checkouts under `~/Documents`, the hand-written id against the generated one: 0
+  moved); of the 39 real touch logs (copies), 23 are the id of a canonical top and 0 the id of a
+  case variant of one (J95-4, re-measured). A user who opened a session from a case-variant cwd
+  before 1.0.0 has that history under the variant's id; it is not migrated. Linux (a
+  case-sensitive disk: the variant spelling does not exist, so nothing moves) and Windows (NTFS is
+  case-insensitive; `realpathSync.native` there is `GetFinalPathNameByHandleW`, which the adapter
+  does not call: `repo_id` upper-cases the drive letter, the rest of the path is unmeasured) are
+  unmeasured.
+- Q7, a lone surrogate: `relPath` answers null for a file name holding a lone surrogate, high or
+  low, so no touch row is written (`post-edit/name-lone-high-surrogate`: Node moved;
+  `post-edit/name-lone-low-surrogate`: both moved, the sides still agree). A row already in a log
+  is still read back: `session-start/after-a-lone-low-surrogate-row` was UNRULED; ruled 2026-12-05 as
+  Node and landed in J95-F (Python injects the touch line, as Node does).
+- Q13 policy (a), a probe that times out: `git --version` running past `GIT_TIMEOUT_MS` answers
+  false and is kept `GIT_PROBE_TIMEOUT_TTL_S` (60 s), in memory and in `git-probe.json` as
+  `{"key", "timeout": true}` (no `ok`: a reader from before the ruling ignores it). A spawn error
+  or a signal is still never kept (#347). `--suite touch-probe-retry` (both moved: each retried at
+  once before).
+- Q14, `headPrint` reads `.git/HEAD` raw: a CR inside it is a byte of the ref name (Python moved;
+  it read with universal newlines). `--suite touch-refs` `headPrint/HEAD with a CR inside`.
+- Q15, `git()` answers null above 64 MiB (`GIT_MAX_BUFFER`, Node's `maxBuffer`) on both; Python
+  reads at most the cap from each stream, then kills and reaps the child (Python moved: it read
+  any size). `--suite touch-refs` `git/output over 64 MiB`.
+
+The J95-4 three-way sweep (0.40.0's hand-written Python at 015f1862, the generated Python, Node;
+three seeds of 400 calls each of `find_repo`, `relpath`, `git`, `head_print`, `snapshot`,
+`changed`, `load_turn`, `save_turn` over case variants, NFD/NFC, a BOM'd worktree, a linked
+worktree, a symlinked top, a bare repo, lone surrogates and NULs) found every generated-vs-hand-
+written difference in Q1, Q7 or Q14 but four, which the shims keep as the hand-written module
+answered and which are pinned UNRULED (`lib/g7_j95b.mjs`, the `(J95-4)` specs; owner questions):
+F1 a cwd or path holding a NUL, or a cwd the OS cannot encode, is no repository in Python
+(`touch-refs`); F2 `changed` compares entries with Python `!=` (`true` equals `1`, a `null` entry
+an absent one), F3 `save_turn` writes integer-like keys in code-point order, F4 `load_turn` reads
+`NaN` and keeps the file's key order (`touch-turn`). No hook answer moves on F3 or F4 (`changed`
+sorts its paths). **Ruled 2026-12-05 as Node (F1-F4), landed in J95-F**: the shims' holds are gone
+(*G7: the owner rulings of 2026-12-05 landed*).
+
+### G7: the touch graph rulings (#316 G7, J95-5)
+
+`touch/graph.ts` and `touch/recallfile.ts` are generated (`tools/ts2py/RULES.md`, *J95-5*);
+`touch/graph.py` and `touch/recallfile.py` are shims that keep the Python surface (`TouchGraph`
+over a `Repo`, `build_strong` / `build_weak` answering `dict`s, `last_touch` a tuple). The adapter
+rows `fileLinks`, `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` are gone: the generated memory
+component calls the generated `file_links`. `touch/index.ts` stays the hand-written
+`touch/__init__.py` (its stem clashes with `storage/index.ts` in the one ts2py call; a barrel
+holds no behaviour).
+
+- Q8, the `sha16Text` half (owner ruling of 2026-12-04; J95-1C landed `capBytes`): `sha16Text`
+  never refuses a lone surrogate, high or low; it hashes as U+FFFD (EF BF BD). Python moved (the
+  hand-written `sha16_text` raised UnicodeEncodeError, as 0.40.0's does); Node did not (0.40.0's
+  `update(text, 'utf8')` and this tree's `update(Buffer.from(text, 'utf8'))` write the same
+  bytes). `--suite touch-graph` `sha16Text/a lone surrogate` and `sha16Text/a lone low surrogate
+  U+DC80 (J95-5)`. Its one caller is `strongPrint` (`dumpIndex` of the graph version,
+  `headPrint`, read as UTF-8 since Q14, and each layer's index print); whether an index print can
+  hold a lone surrogate was not measured. On the real graph files below no print moved.
+
+The graph cache is unchanged: on copies of the 34 real `~/.bantamkit/graph/<id>.json` files and
+their 78 touch logs (J95-5 scratch `real/`), 0.40.0's hand-written Python (at 015f1862 and at
+494d1221), the generated Python and Node read every file as shaped, re-dump it to its own bytes,
+build the same weak half and weak print; for the one whose repository is on this machine (2,315
+files, 134 strong edges, 1,851 touch rows), `load` cached, again, from nothing and again gives
+the same data, file bytes (the strong print masked: it hashes the hot index's directory, which is
+per side), rewrite decisions and prints on all four. 4,190 direct calls over the same logs
+(`buildWeak`, `lastTouch`, `linkedNames`) answered alike on all four.
+
+The J95-5 three-way sweep (seeds 101, 202, 303; 1,000 calls of each of `sha16Text`, `buildWeak`,
+`buildStrong`, `normalizeFile`, `lastTouch`, `linkedNames`, `ambiguous`, `historyLine`) found the
+generated Python equal to Node on every call, and the hand-written Python apart in Q8 and in two
+`linkedNames` findings, which the shim keeps and `lib/g7_j95b.mjs` pins UNRULED (the `(J95-5)`
+specs in `touch-graph`; owner questions): F5 a `now` that is not a ledger stamp raises ValueError
+in Python, Node answers with every weak weight NaN; F6 a graph whose `strong` / `weak` is not a
+mapping, whose strong entry for the path is not iterable, or whose weak entry is a non-empty
+non-mapping raises in Python (AttributeError, TypeError), Node reads no edge from it. F5 cannot
+reach a tool (`fileLinks` passes the current time). F6 can: a hand-edited cache file whose prints
+still match (`shaped` checks only that `strong` and `weak` are objects) with `"strong":
+{"a.ts": 5}` or `"weak": {"a.ts": ["f1"]}` made 0.40.0's and the pre-J95-5 Python
+`memory_recall({file: "a.ts"})` raise (TypeError, AttributeError) where Node answered `No memory
+is linked to a.ts.`; through the generated `file_links` Python now answers as Node. **Ruled
+2026-12-05 as Node (F5, F6), landed in J95-F**: the direct-call refusals are gone too.
+
+### G7: the native resolver split (#316 G7, J95-6)
+
+`hooknative.ts` is split out of `hookadapter.ts` and generated (`tools/ts2py/RULES.md`, *J95-6*):
+`realDir`, the native resolver (`resolveNativeMemory`, `nativeMemoryDir`, `readableFile`) and A's
+export into the host's native memory. `storage/tiers.ts` imports `nativeMemoryDir` from it, so the
+capability tiers no longer import the hook dispatcher and no G7 module is in an import cycle (the
+14-module component `hookadapter` / `storage/tiers` / the skill modules is gone). The adapter row
+`nativeMemoryDir` is gone; `message` (`hookmessage.ts`, not compiled) is a row, so the ruled
+`nativeError` sentence stays per side. `bantamkit/hooknative.py` is the shim; every moved name stays
+importable from `bantamkit.hookadapter`. The mirror stays in `hookadapter` (J95-7).
+
+- Q1, the `realDir` half (owner ruling of 2026-12-04; J95-4 landed `findRepo` / `relPath`):
+  `realDir` answers the directory as the disk spells it (realpath(3)). Python moved (0.40.0's
+  `_real_dir` was `os.path.realpath`, the spelling given); Node did not. At a cwd = HOME spelled in
+  another case, or NFC where the disk holds NFD, the hook now reads the profile store and the
+  project store as one, as Node does (migration row 69). An absolute directory is not
+  NFC-normalised: Node's profile root comes from HOME as given, so normalising would split the
+  store from itself on Node.
+
+The J95-6 three-way sweep (0.40.0's hand-written Python at 015f1862, the generated Python through
+the shim, Node; seeds 101, 202, 303, 404; 1,200 calls of each of `realDir`, `readableFile`,
+`resolveNativeMemory`, `nativeMemoryDir`, `collapseWhitespace`, the fact text, the index line and
+`exportToNative` over a bed of case and NFD variants, links, a dangling link, an unreadable
+`MEMORY.md`, `settings.json` variants and the override) found the shim apart from the hand-written
+Python only in Q1 (263 `realDir` calls, each a case or normalisation variant of an existing
+directory). Where the generated code alone would have moved a Python answer to Node's without a
+ruling, the shim kept the hand-written one, pinned UNRULED until the owner ruled S1-S5 as Node on
+2026-12-05 (landed in J95-F; `lib/g7_j95b.mjs`, the `(J95-6)` specs in `storage-tiers`): S1 `realDir` of a path that does not resolve (a dangling link
+answers its target in Python, the link in Node; 180 calls with S2); S2 a NUL or an unencodable lone
+surrogate (Python ValueError / UnicodeEncodeError, Node the path); S3 the override or
+`autoMemoryDirectory` edged with U+0085 / U+001C-U+001F (Python strips) or U+FEFF (Node trims); S4
+a `settings.json` holding `NaN` / `Infinity` (Python reads it, `JSON.parse` refuses it; S3 and S4
+are 534 `resolveNativeMemory` and 409 `nativeMemoryDir` calls, and reach `bantamkit_status`'s host
+tier); S5 the fact text of a description holding a lone surrogate (written raw in Python, escaped by
+`JSON.stringify`; 383 direct calls, unreachable through the export). `exportToNative` answered as
+before on every call; it differs from Node only in the ruled `nativeError` sentence and the ruled
+YAML flow scalars.
+
+### G7: the hook dispatch rulings (#316 G7, J95-7)
+
+The owner's rulings of 2026-12-04 that land with the hook dispatch (`hookadapter.ts`), each on both
+runtimes, each a compared case now (`--suite hooks`, the `J95-1` hook-process block and row 8):
+
+- Q2 (D3): stdin is collected whole and decoded once. Node moved: it decoded each 64 KiB pipe chunk
+  on its own (`raw += chunk`), so a UTF-8 character the pipe cut became U+FFFD pieces (a parse-error
+  record 9 bytes over its input, a 108,000-code-point Thai prompt logged as 108,002). Python did not
+  move. `stdin/multibyte-split-across-64k-pipe-chunks`,
+  `stdin/big-non-ascii-prompt-split-across-64k-pipe-chunks`.
+- Q3 (D4, D9): no `hook_event_name` at all (empty stdin, `null`, an array): the `ignored` record
+  omits `event`. Python moved (it logged `"event": null`); an explicit `null` is still logged as
+  `null` on both. `stdin/empty`, `stdin/top-level-array`, `stdin/event-null`.
+- Q4 (D5): a NUL in a PreToolUse[Read] `file_path` is a missing file, nothing logged. Python moved
+  (`os.stat` raised ValueError past the arm: an `error` record). `pre-read/nul-in-file-path`.
+- Q5 (D6): a non-string `cwd` is absent: every arm reads the process cwd, and the usage event's
+  `project` is `''`. Both moved (Python's `str(['/x'])` was a relative path and its usage event named
+  `/x`; Node's `String(['/x'])` was `/x` and the store pin then threw). `post-edit/cwd-is-an-array`.
+- Q6 (D10): a non-string `tool_name` on PostToolUse logs the usage event with tool `?`, and the arms
+  after it run. Node moved (`tool.startsWith` threw: an `error` record, no usage event).
+  `usage-event/tool-name-a-number`.
+- Q12 (ruled row 8 of `hooks`, retired): the `.shiftwork` scan breaks an mtime tie by code point
+  (`cmpCodepoint`). Node moved: `localeCompare` (ICU collation) steered the summariser at
+  `checkpoint-apple.json` where Python steered it at `checkpoint-Banana.json`; both answer
+  `checkpoint-Banana.json`. `row8: which checkpoint wins a tie — code point on both sides (Q12)` and
+  its per-side literal; the divergence-table row is gone.
+
+### G7: the hook dispatch generated (#316 G7, J95-7B)
+
+`hookadapter.ts`'s sync core (`hookInput`, `dispatchHook` and every arm) is compiled in the G1-G7
+call (`_generated/hookadapter.py`). Its process steps (stdout, the auto-compact and dream children,
+the node-only update probe) are `hookio.ts` adapter rows, and the stdin shells stay hand-written in
+both runtimes (`hookshell.ts`; `bantamkit/hookadapter.py`, owner ruling Q2). The shim converts its
+snake_case `HookRun` at the crossing, keeps the names tests and modules import (`_log`,
+`_ledger_path`, `_write_ledger`, `_js_or`, `_js_str`, the constants, the `secrets.token_hex` and
+`via_enabled` seams), and rebinds on the generated module the names a Python shim holds
+(`touch.repo` F1, `touch.bashturn` F2-F4, `hooknative` S1-S4, the S2 touch summary line), so the
+dispatch reads what the hand-written arms read. Two `hookio.ts` rows keep a runtime's own answer:
+`promptChars` (the ruled `promptFingerprint.chars`) and `mirrorRefusal` (H3 below; removed by
+J95-F, as every hold and rebind named in this paragraph but the seams).
+
+Held for J95-F, and deleted there (owner ruling of 2026-12-05: H1-H5 "as Node"; the shim kept
+v0.40.0's Python answer until J95-F): H1 a payload holding `NaN` / `Infinity` is dispatched (Node:
+`parse-error`); H2 a PostToolUse `tool_name` that is a list or an object logs a `TypeError`
+`error` after the touch and usage arms; H3 an `OSError` out of the mirror's save propagates (Node:
+`mirror-refused`); H4 an emitted object holding a lone surrogate raises `UnicodeEncodeError` (Node
+escapes it). H5 needs no hold: the generated `log` writes Node's key order, and the sweep below
+found the hand-written order equal to it. On Windows the usage-event prune walk now reads `Dirent`
+as Node does (a junctioned `~/.claude/projects/<slug>` is not entered; ruling W1); the hand-written
+`is_dir(follow_symlinks=False)` entered it. Windows is unmeasured.
+
+The J95-7B sweep: the 50 hook-process specs of `lib/hooks_j95.mjs` recorded on the hand-written
+Python (8102310e) and on this tree answer identically on every spec (exit code, stdout, the
+hook-log records with their key order, every file under `~/.bantamkit` and `~/.claude`), and differ
+from Node only in the then UNRULED `session-start/after-a-lone-low-surrogate-row` (landed as Node
+in J95-F); eleven events
+(SessionStart, UserPromptSubmit, two PreToolUse[Read], PostToolUse Edit and a mirrored Write,
+PreCompact, Stop, a truncated object, an unknown event, SessionEnd) log records whose keys come in
+the same order on the hand-written Python, the generated Python and Node. Red proof: two answers
+mutated in `_generated/hookadapter.py` turn 9 `test_hookadapter.py` tests and 7 `--suite hooks`
+cases red.
+
+Perf (J95-7B, macOS arm64, CPython 3.12.13, Node v26.13.0; a `--hook` process, best of 7,
+the five sides interleaved, ms; before = 8102310e pure and c6e0ecd8 compiled, after = bfc0436d):
+
+| event | before pure | before compiled | after pure | after compiled | Node |
+|---|---|---|---|---|---|
+| floor (`{}`) | 370.5 | 378.1 | 369.4 | 371.8 | 46.0 |
+| SessionStart | 422.8 | 425.2 | 422.0 | 434.0 | 94.6 |
+| UserPromptSubmit | 391.6 | 398.2 | 386.5 | 390.7 | 65.5 |
+| PreToolUse[Read] | 369.6 | 372.4 | 370.8 | 372.5 | 46.9 |
+| PostToolUse[Edit] | 368.5 | 376.8 | 369.6 | 376.1 | 47.6 |
+| Stop | 394.9 | 392.1 | 390.5 | 394.4 | 62.1 |
+
+In process (the dispatch alone, best of 3 x 5 runs, ms, before / after): PreToolUse[Read] pure
+0.385 / 0.480, compiled 0.389 / 0.462; PostToolUse[Edit] pure 0.472 / 0.502, compiled
+0.436 / 0.464; floor pure 0.155 / 0.176; SessionStart, UserPromptSubmit and Stop within 1 ms
+either way. The process rows move within the run-to-run spread except compiled SessionStart
+(+8.8 ms, one run; not repeated); a `--hook` process imports 117 bantamkit modules on every event
+measured, 116 before (the one more is `_generated.hookadapter`).
+
+### G7: the owner rulings of 2026-12-05 landed (#316 G7, J95-F)
+
+The owner ruled every G7 hold "as Node" on 2026-12-05 (`.shiftwork/briefs-job95/RULINGS.md`: F1-F6
+and S1-S5 at 08:00, H1-H5 and W1-W3 at 09:10, sameStore / win32 realpath / Q1 realDir / Q10 at
+09:20, the lone-low-surrogate SessionStart pin at 09:25). J95-F deleted the hand-written halves
+that held Python's answer, so the generated modules answer; every UNRULED pin of those items is an
+ordinary compared case with a literal per side, each red on the old Python answer. The Python
+answers that moved against v0.40.0 are rows 71-75 of `docs/python-1.0.0-migration.md`. No Node
+answer moved.
+
+| Item | Held by (removed) | Python now (as Node) | Cases |
+|---|---|---|---|
+| lone-low-surrogate row | `compact_line` / `last_session_line` wrappers in `hookadapter.py` | SessionStart injects the touch line (450 bytes, `touchBytes: 104`; was 344 / 0) | `hooks` `J95-1 session-start/after-a-lone-low-surrogate-row` |
+| H1 | stdlib-`json`-first parse in `run_hook` | a `NaN` / `Infinity` payload is `parse-error` (was dispatched) | `hooks` `stdin/nan-in-the-payload`, `stdin/infinity-in-the-payload` |
+| H2 | the post-dispatch `in MIRROR_TOOLS` | a list / object `tool_name`: usage event only (was a `TypeError` `error` record) | `usage-event/tool-name-a-list`, `-an-object` |
+| H3 | the `mirrorRefusal` adapter row (and its TS call) | an `OSError` out of the mirror's save is `mirror-refused` (was `error`) | `mirror/an-oserror-out-of-the-save` |
+| H4 | the `hook_write_stdout` rebind | an emitted lone surrogate is escaped (was `UnicodeEncodeError`, nothing written) | the lone-low-surrogate row above |
+| H5 | nothing (key order already Node's) | | |
+| F1 | `touch.repo` `_unspellable`; the `find_repo` / `rel_path` rebinds | a NUL / unencodable cwd answers the repository above; `relpath` `Src/a\u0000b.ts` | `touch-refs` (3); `hooks` `f1/*` (6 agreeing) |
+| F2-F4 | `touch.bashturn` hand-written `changed` / `save_turn` / `load_turn`; their rebinds | `JSON.stringify` compare; integer-like keys first; `NaN` refused | `touch-turn` (5) |
+| F5, F6 | `touch.recallfile._hand_written_refusals` | NaN weights; a mis-shaped entry is no edges | `touch-graph` (4) |
+| S1-S5 | `hooknative` hand-written resolver, `_real_dir` fallback, fact text; the resolver / `real_dir` / `native_memory_dir` rebinds (hook and tiers) | a dangling link answers the link; a NUL path the path; JS `trim`; `NaN` settings unread; a lone surrogate escaped | `storage-tiers` (6) |
+| Q1 realDir | (accepted as it stands) | an absolute directory is not NFC-normalised, on disk or not, on both | `storage-tiers` `realDir/an NFD directory given as NFD stays NFD`, `…/a missing NFD directory stays NFD` |
+| W1-W3, win32 realpath | J95-J's `_nt_link` tests | libuv 1.52.1 `src/win/fs.c` exactly (see `tools/ts2py/RULES.md`) | faked results in `test_ts2py_rm_sync_windows.py` (15 red on J95-J's code); an nt-only real-junction test. **Unmeasured on Windows** |
+
+Twelve `[[rebound]]` rows went with the holds (`hook_write_stdout`, `compact_line`,
+`last_session_line`, `find_repo`, `rel_path`, `changed`, `save_turn`, `load_turn`,
+`resolve_native_memory`, `real_dir`, `native_memory_dir` on `hookadapter.ts`, and
+`native_memory_dir` on `storage/tiers.ts`), and the `mirrorRefusal` adapter row; `hookadapter.py`,
+`tiers.py`, `hooknative.py` and `_ts2py_adapters.py` were regenerated.
+
+**A NUL in a path (F1, S2).** Every file-system adapter takes its path through `_node_path`, which
+raises Node's `ERR_INVALID_ARG_VALUE` TypeError for a NUL before any `os` call (a generated `catch`
+takes it as Node's); `fs.existsSync` answers false; the store's `pyfs` calls raise the `OSError`
+(errno 0) `asPyOSError` makes (J89-4b). `readFileSync` was the one exception: it refused a NUL with
+a ts2py `TypeError` no generated `catch` takes, so the generated dispatch logged `error` for every
+hook event at a NUL cwd (its first read is `<cwd-repo>/.mcp.json`), where v0.40.0's Python and
+Node answered. J95-F routes it through `_node_path` too. No call can read or write outside what
+Node would: a NUL never reaches the OS on either side (CPython's `os` functions refuse it in the
+argument conversion, before any system call, as Node's `getValidatedPath` does). `realDir` of a
+NUL path falls back to `path.resolve`, which is lexical. **One divergence remains, NEW and pinned
+UNRULED** (`hooks` `f1/session-start|user-prompt|stop/cwd-holding-a-nul`): those three arms reach
+the store's `pyResolve` (`Path.resolve`), where CPython's `realpath` raises ValueError and Node's
+port treats the failed `lstat` as "not a link" and answers the path; the next `pyfs` call then
+raises the errno-0 `OSError` the arms catch. Python logs `error`; Node warns (SessionStart),
+logs `error` with the OSError text (UserPromptSubmit) or `dream-skip` (Stop). v0.40.0's Python
+warned / dream-skipped with the ValueError's text, so the generated dispatch (J95-7B) moved
+SessionStart and Stop; an owner question.
+
+**sameStore: not landed (stopped, unsafe).** Node's `path.resolve` compare calls a project store
+that is a symlink to the profile store a second store. Measured (J95-F scratch `hp/ss-seed.sh`):
+with `<proj>/.bantamkit/memory` a link to `~/.bantamkit/memory` holding one profile fact and a
+configured native directory, Node's SessionStart exports the PROFILE fact into the host's
+auto-memory directory (`nativeExported: 1`, `prof-fact.md` and an index line), the cross-project
+collision this arm's comment says it must not cause (J50-2A); Python (this tree and v0.40.0,
+`os.path.realpath`) treats it as one store and writes nothing. The `hook_same_store` row stays
+as each runtime had it until the owner rules again. Pinned UNRULED since J95-D
+(`hooks` `same-store/project-store-a-link-to-the-profile-store`; *G7 as it stands*, below).
+
+**W2 and the ruling's wording.** RULINGS.md says a WSL `LX_SYMLINK` "is followed"; libuv 1.52.1's
+`fs__readlink_handle` reads `IO_REPARSE_TAG_LX_SYMLINK` ("Real (Linux) symlink") and returns 0, so
+Node's `lstat` reports it a link. The adapter follows libuv (as J95-J already answered); reported.
+
+### G7: what the generated modules cost, measured (#316 G7, J95-P)
+
+macOS arm64 (Darwin 27.2), CPython 3.12.13, Node v26.13.0. Four sides, interleaved, one process
+per side per round: v0.40.0 (865538b9, the hand-written Python; 0.40.0 shipped no compiled
+build, mypyc arrived with G4), G7 pure (fc6d335e), G7 compiled (the compiled gate's build of
+fc6d335e, 48 of 48 modules from extensions) and Node (the same tree's `dist`). In process: 7
+rounds, each the best of 5 inside one process, the best round kept. A process: best of 9, the
+four sides interleaved. The harness and both rounds (before and after the fix below) are J95-P's
+scratch notes; each row there was measured again here, not copied from the unit that reported it.
+
+| a `--hook` / `--statusline` process, ms | v0.40.0 | G7 pure | G7 compiled | Node |
+|---|---|---|---|---|
+| floor (`{}`) | 359.2 | 375.9 | 380.7 | 46.3 |
+| SessionStart | 411.8 | 429.3 | 439.9 | 98.8 |
+| UserPromptSubmit | 379.3 | 393.7 | 400.8 | 65.7 |
+| PreToolUse[Read] | 358.4 | 375.9 | 380.7 | 47.4 |
+| PostToolUse[Edit] | 360.0 | 378.5 | 381.8 | 48.9 |
+| Stop | 377.4 | 395.9 | 402.9 | 63.4 |
+| `--statusline` | 357.2 | 375.8 | 381.7 | 46.0 |
+
+Of the ~17 ms a process gained since v0.40.0, G7's share is small: against the pre-G7 base
+(4d7aad6f, pure, same harness) the G7 pure process is +2.5 ms at the floor, +9.3 SessionStart,
++4.5 UserPromptSubmit, +4.9 PreToolUse[Read], +2.2 PostToolUse[Edit], +1.7 Stop, +7.7
+`--statusline` (one run of 9; the spread between runs is about 5 ms). A `--hook` process imports
+117 bantamkit modules on every event measured (v0.40.0: 66; pre-G7 base: 104). `-X importtime`
+puts the 16 modules G7 added at 5.2 ms of import time, 1.0 ms of it `ctypes` (the libc
+`realpath` adapter `realpathSync.native` needs, reached on every event); the rest of the gap
+since v0.40.0 is G4-G6's generated modules and the server module every `--hook` process imports
+whole. The generated dispatch imports `bashturn`, `graph`, `refs`, `replynative`, `summary`,
+`log`, `repo`, `context` and `hooknative` at its top, so only an emitter change (lazy imports in
+generated code) could keep them out of a hook process; the one hand-written import a hook does
+not need is `mcpserver`'s `statusline` (0.1 ms of import), left as it is, inside the noise.
+
+| in process, ms | v0.40.0 | G7 pure | G7 compiled | Node |
+|---|---|---|---|---|
+| hook PreToolUse[Read] (was 0.452 / 0.423 before J95-P) | 0.349 | 0.399 | 0.354 | 0.330 |
+| hook PostToolUse[Edit] (was 0.472 / 0.427) | 0.403 | 0.461 | 0.405 | 0.420 |
+| hook SessionStart | 46.25 | 46.16 | 44.36 | 29.40 |
+| hook UserPromptSubmit | 12.57 | 13.22 | 12.86 | 11.03 |
+| hook Stop | 13.15 | 14.07 | 13.63 | 12.00 |
+| statusline parse+summarise+render, 400 records | 0.351 | 1.019 | 0.642 | 0.161 |
+| `replynative.status_line` | 0.0215 | 0.0203 | 0.0178 | 0.0128 |
+| `TouchLog.tail` | 0.414 | 0.378 | 0.295 | 0.121 |
+| `summary.compact_line`, real rows | 3.729 | 2.200 | 0.491 | 0.090 |
+| `refs.extract_refs`, 2 KB | 0.091 | 0.340 | 0.235 | 0.028 |
+| `refs.fact_refs` | 0.104 | 0.356 | 0.243 | 0.030 |
+| `refs.resolve_ref`, 800 files | 0.061 | 0.147 | 0.069 | 0.011 |
+| `git_on_path`, in-memory hit | 0.0009 | 0.0039 | 0.0035 | 0.0007 |
+| `head_print` | 0.031 | 0.041 | 0.037 | 0.032 |
+| `bashturn.changed`, 200 paths (was 0.560 / 0.499) | 0.010 | 0.431 | 0.369 | 0.021 |
+| `build_weak`, 4,299 rows | 1.230 | 4.402 | 1.357 | 0.071 |
+| `TouchGraph.load` from nothing | 25.16 | 26.82 | 22.93 | 15.92 |
+| `Memory.recall` (a query) | 0.567 | 0.651 | 0.499 | 0.333 |
+| `Memory.recall_file` (`f7.ts`) | 16.41 | 15.16 | 13.86 | 8.62 |
+
+What a user gets: the compiled column on macOS arm64 and manylinux x86_64 / aarch64 for the
+CPython versions the wheels are built for; the pure column everywhere else (Windows, Intel macOS,
+musl, any other interpreter). `_ts2py_adapters.py` is interpreted in both builds. Measured on
+this Mac only: Linux and Windows are unmeasured.
+
+**Taken back (fc6d335e).** cProfile put PreToolUse[Read]'s +0.115 ms in two helpers: the JSON
+quoting of every string the dispatch logs (`_js_json_quote`, a Python loop per character, 22
+strings a call) and the adapters' path check (`_checked_path`, a per-character test for a lone
+surrogate on every fs call). The quote now goes through `json`'s `encode_basestring` for a text
+with no surrogate (the same escapes; fuzzed against the loop over every code point and 300,000
+random strings), `_js_json_stringify` holds its `JSONEncoder` (`json.dumps` with arguments built
+one per call), and the path check is a strict UTF-8 encode. PreToolUse[Read] compiled went from
+1.26x to 1.01x of v0.40.0, pure from 1.34x to 1.14x; `bashturn.changed` lost a quarter.
+
+**Left, for #357** (each diffuse or an emitter change, none small):
+- the statusline parse (2.9x pure, 1.8x compiled, +0.4 to +0.7 ms a redraw): per line
+  `_js_m_subarray`, `_js_invoke(utf8, "decode")`, `_js_json_parse` and `_js_m_test`; a lowering
+  of `TextDecoder.decode` on a known adapter class and of `Buffer.subarray` on a known buffer
+  would remove most of it (emitter work with its own pins, about a unit);
+- `extract_refs` / `fact_refs` (3.4-3.8x pure, 2.3-2.6x compiled, +0.15 to +0.25 ms a prompt):
+  `_js_split_regex`, `_js_m_replace` through `_js_dispatch`, `_js_from_units`; a typed `str`
+  lowering of `split` / `replace` (the same family as #355's `_js_get` items);
+- `bashturn.changed` (41x pure, 0.43 ms for 200 dirty paths, once a Bash turn): `same` is
+  `JSON.stringify` of both entries, as the TS writes it; an emitter rule for a `JSON.stringify`
+  equality of plain arrays, or a TS respelling, would close it;
+- `build_weak` pure 3.6x (compiled 1.1x; +3 ms once per HEAD, inside a 27 ms load);
+  `git_on_path` and `cap_bytes` are microseconds; the hook process floor is the server import, not G7.
+
+### G7 as it stands: the counts, and what is still UNRULED (#316 G7, J95-D)
+
+**The generated modules.** G7 generated twelve: `statusline`, `touch/log`, `touch/context`,
+`touch/refs`, `replynative`, `touch/summary`, `touch/repo`, `touch/bashturn`, `touch/graph`,
+`touch/recallfile`, `hooknative` and `hookadapter` (the regenerate call under *Generated modules*
+names all 47). `touch/index.ts` stays the hand-written `touch/__init__.py` (*G7: the touch graph
+rulings*), and the hook's stdin shells and process steps (`hookshell.ts`, `hookio.ts`,
+`bantamkit/hookadapter.py`) stay hand-written (owner ruling Q2).
+
+**The compiled build counts.** The mypyc compile set is 48 modules: the 47 generated modules and
+`_ts2py_runtime` (`hatch_build.compile_set` run on this tree). With `_ts2py_adapters`, never
+compiled, `_generated/` holds 49 modules besides `__init__`, so `build_identity` answers `none (0
+compiled, 49 interpreted)` on a checkout (run on this tree) and `mypyc (48 compiled, 1
+interpreted)` on the platform wheel (the compiled gate at fc6d335e: `48 of 48 compile-set modules
+from extensions`). That build holds 49 extension files: one per compiled module and mypyc's group
+library (counted in J95-P's compiled-gate tree at fc6d335e).
+
+**Emitter rules.** G7 added four, `RULES.md` G7-1 to G7-4, each once, each with its test:
+`tools/ts2py/tests/g7_1.rs` (G7-1), `g7_2.rs` (G7-2 and the G7-3 check), `g7_4.rs` (G7-4).
+
+**Still UNRULED.** Two matters, both with the owner since 2026-12-05; each runtime keeps its own
+answer and nothing here rules them. Every case is in `--suite hooks` (`lib/hooks_j95.mjs`, a
+`ruling: UNRULED DIVERGENCE` case beside a literal per side); the v0.40.0 column was measured by
+J95-D on v0.40.0's Python (`python -m bantamkit.mcpserver --hook`, a worktree at the tag, a
+scratch HOME) and again by J95-X for the NUL rows.
+
+| Case (`hooks`, `J95-1 …`) | Python (this tree) | Node | v0.40.0 Python | Reached by |
+|---|---|---|---|---|
+| `same-store/project-store-a-link-to-the-profile-store` (sameStore; the `hook_same_store` adapter row) | one store (`os.path.realpath` of both): nothing exported, the native directory keeps only `MEMORY.md` | two stores (`path.resolve` of both): SessionStart exports the profile fact (`nativeExported: 1`, `prof-fact.md` and an index line) | as Python now | the hook process: SessionStart at a project whose `.bantamkit/memory` is a symlink to `~/.bantamkit/memory`, with a native directory configured. The owner ruled "as Node" at 09:20; J95-F found it unsafe (*G7: the owner rulings of 2026-12-05 landed*) and it went back to the owner |
+| `f1/session-start/cwd-holding-a-nul` | warns twice (`lstat: embedded null character in path`, then `queries: …`) and injects (344 bytes) | warns twice (`[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be …`, then `queries: …`) and injects (344 bytes) | as Python now | the hook process only: a payload whose `cwd` holds a NUL (no host sends one); found by J95-F. Only the warning text differs |
+| `f1/user-prompt/cwd-holding-a-nul` | `error` (`ValueError: lstat: …`) | `error` (`OSError: [Errno 0] ERR_INVALID_ARG_VALUE: …`) | as Python now | as above; only the error line differs |
+| `f1/stop/cwd-holding-a-nul` | `dream-skip`, `unresolved-store`, the ValueError text | `dream-skip`, `unresolved-store`, the OSError text | as Python now | as above; only the `error` text differs |
+
+At a NUL cwd no Python answer differs from v0.40.0 any more: J95-7B had moved SessionStart and Stop
+to `error` (the generated catch took JS errors and `OSError` only), and J95-X restored them (the
+`py_resolve` adapter raises CPython's `RuntimeError` / `ValueError` as a subclass that is also a JS
+Error, `_PyResolveRuntimeError` / `_PyResolveValueError`, which the generated catch holds as
+v0.40.0's `except Exception` did; a traceback still names `RuntimeError` / `ValueError`). What
+remains for the owner is the text each side logs, and on UserPromptSubmit the class.
+
+**Moved to Node's answer in G7, awaiting the owner (J95-X, from J95-R's findings C and D).** No
+ruling covers these: J95-R found them, J95-X found the commit that moved each (the probe run on the
+source of each G7 commit and its parent) and searched Q1-Q19, F1-F6, S1-S5, H1-H5, W1-W3 and the
+09:20 rulings without a match (S1 is the native resolver's dangling link, not `touch/repo`; Q8 is a
+lone surrogate in `capBytes`, not its cap; Q10 is `lastSessionLine`'s `now`, not `ageText`). The code
+is left as it is; each is held by an agreeing case with a literal (`lib/g7_j95b.mjs`, `(J95-X,
+unruled move)`) so it cannot move again unseen, and gets a migration row only when the owner rules.
+Measured by J95-X on v0.40.0's source, this tree's Python and Node (`runtime-ts/dist`).
+
+| Call | v0.40.0 Python | Python now | Node | Moved by | Reached by a tool |
+|---|---|---|---|---|---|
+| C: `touch.repo.relpath(find_repo(top), top + "/dangle")`, `dangle` a dangling symlink in the repository | `None` (a PostToolUse Edit of it writes no touch row) | `'dangle'` (the Edit writes the row) | `'dangle'` | J95-4, 43b46fa6 | yes: PostToolUse Edit / Write of such a path (J95-R `repro3`); `touch-refs` `J95-1B relPath/a dangling symlink in the repository (J95-X, unruled move)` |
+| D: `touch.context.window([seq 2**60, seq 2**60 - 1], 2**60)` | `['Src/a.ts', 'b']` | `[]` | `[]` (2**60 - 1 is 2**60 as a double) | J95-3, c1194768 | no: direct calls only (Python ints past 2**53); `touch-summary` `J95-1B window/seq 2**60 and 2**60 - 1 (J95-X, unruled move)` |
+| D: `touch.summary.age_text(nan)` | `'just now'` | `'NaN d ago'` | `'NaN d ago'` | J95-1C, 4c151db2 | no: its one caller, `lastSessionLine`, dates only stamped rows and refuses a `now` that is not a stamp (Q10), so the age is finite; `touch-summary` `J95-1B ageText/NaN seconds (J95-X, unruled move)` |
+| D: `touch.summary.age_text(inf)` | `ValueError: cannot convert float NaN to integer` | `'Infinity d ago'` | `'Infinity d ago'` | J95-1C, 4c151db2 | no (as above); `… ageText/Infinity seconds (J95-X, unruled move)` |
+| D: `touch.summary.cap_bytes('abc', nan)` | `TypeError: slice indices must be integers or None or have an __index__ method` | `''` | `''` | J95-1C, 4c151db2 | no: every caller passes a named constant cap (`SUMMARY_MAX`, `SUMMARY_SUBJECT_MAX`, `CHECKPOINT_LINE_MAX`, …); `… capBytes/a NaN cap (J95-X, unruled move)` |
+
+**J95-X (J95-R's findings A, B and E).** A: at a cwd holding a lone surrogate every hook event logged
+a ts2py refusal as `error` on Python: `read_file_sync` still sent such a path to a path check that
+refused it (J95-F had fixed only its NUL branch), and the generated dispatch reads `<cwd>/.mcp.json`
+on every event. It now opens the path as every other fs adapter does (`_node_path`), and the check
+is gone. Behind it, for an unencodable U+D800, CPython's own encode raised `UnicodeEncodeError`
+out of `py_resolve` (now `_posix_resolve_node`: 3.12's walk with each `lstat` / `readlink` handed the
+name as Node's fs writes it and the caller's characters kept, as `pyResolve` answers), `sameStore`'s
+`realpath` and the dream and retention children's argv (each now `_os_text`, as Node's spawn writes
+an argv string). Pinned by the twelve `hooks` `f1/<event>/cwd-holding-a-lone-{high,low}-surrogate`
+specs (red on 019592f6's adapters, all twelve) and three tests in `test_hookadapter.py`; migration
+row 72 says what moved against v0.40.0. B: the three `hooks` `b/<event>/cwd-in-a-symlink-loop`
+specs (SessionStart and Stop red on 019592f6; UserPromptSubmit pins the error line). E: G7-1 now
+covers a class constructor (`RULES.md`); a WSL symlink's `lstat` size is its target's byte length
+and the kernel32 calls are declared (both unmeasured on Windows; faked in
+`test_ts2py_rm_sync_windows.py`).
+
+**Everything else G7 pinned is ruled and landed** (apart from the five moves above), and no case in the suites still carries a
+`ruling: UNRULED` for it (`lib/g7_j95b.pins.json`: 108 pins at J95-D, every one a single `pin` both sides
+pass; `lib/hooks_j95.mjs`: 76 agreeing specs and the 4 above, J95-X's 15 among them; `lib/g7_j95b.pins.json` holds 113 since J95-X, its five `unruled move` pins agreeing):
+
+| Item | Ruled | Landed by | Recorded in |
+|---|---|---|---|
+| Q1-Q16 (J95-1, J95-1B divergences) | 2026-12-04 | J95-1C, J95-4, J95-5, J95-6, J95-7 | the G7 sections above; rows 66-70 |
+| Q17-Q19 (touch log) | 2026-12-04 17:52 | J95-3 | *G7: the touch log rulings*; row 65 |
+| the three status line answers | accepted 2026-12-04 | J95-2 | *G7: the status line answers accepted*; row 76 |
+| F1-F6, S1-S5 | 2026-12-05 08:00 | J95-F | *G7: the owner rulings of 2026-12-05 landed*; rows 72-74 |
+| H1-H5, W1-W3 | 2026-12-05 09:10 | J95-F (W2 follows libuv; see there) | the same; rows 71, 75, 77, 78 |
+| win32 realpath, Q1 realDir, Q10 wording | 2026-12-05 09:20 | J95-F (Q10: no work, row 66 stands) | the same; row 75 |
+| `session-start/after-a-lone-low-surrogate-row` | 2026-12-05 09:25 | J95-F | the same; row 71 |
+| J95-J (a junction is a link to `lstatSync`, `Dirent`, `rmSync`) | 2026-12-04 (fix before 1.0.0) | J95-J | *Generated modules*, beside Finding 12; row 77 |
+| `memory_recall({file})` over a mis-shaped cache file (J95-5) | 2026-12-05 (F6) | J95-5 (the tool path), J95-F (direct calls) | *G7: the touch graph rulings*; row 68 |
+
+J95-P added no pin. J95-7B's holds were all J95-F's.
 
 ## Concurrency
 

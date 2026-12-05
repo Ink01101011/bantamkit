@@ -276,6 +276,8 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
         "runtime-ts/src/storage/coldindex.ts",
+        // J95-1C (#316 G7): the hot index imports the compiled touch refs (no adapter row since).
+        "runtime-ts/src/touch/refs.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -826,7 +828,17 @@ fn j89_5c_split_with_a_limit_is_refused() {
 /// modules it calls only through adapter rows. J94-6 (#316 G6): the skill layer is compiled in the
 /// call now (`memory/skills.ts`, with what it imports: `skilllabel`, `skillfile`, and the retention
 /// and tiers `skillfile` reaches), so the component imports it from `.skills` and its six G3 rows
-/// are gone; `replynative.frame` is the skill layer's one row.
+/// are gone; `replynative.frame` is the skill layer's one row. J95-3 (#316 G7): the touch log and
+/// touch context are compiled in the call too (`touch/log.ts`, `touch/context.ts`), so the
+/// component imports `viaEnabled`/`viaPick`/`viaLabel` from `.context` and their rows are gone.
+/// J95-1C (#316 G7): `touch/refs.ts` and `replynative.ts` are compiled in the call, so `context`
+/// imports `FileSet`/`shortestSuffix` from `.refs` and the skill layer `frame` from
+/// `.replynative`; those three rows are gone. J95-5 (#316 G7): the touch graph and
+/// `memory_recall file=` are compiled in the call (`touch/graph.ts`, `touch/recallfile.ts`, with
+/// the repository facts they read, `touch/repo.ts`), so the component imports `fileLinks` and the
+/// two sentences from `.recallfile`; those three rows are gone. J95-6 (#316 G7): the tiers
+/// import `nativeMemoryDir` from `hooknative.ts`, split out of `hookadapter.ts` and compiled in
+/// the call, so the tiers import it from `.hooknative` and its row is gone.
 #[test]
 fn j89_6_component_compiles_with_the_g3_call() {
     let root = repo_root();
@@ -852,6 +864,14 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/skilllabel.ts",
         "runtime-ts/src/skillfile.ts",
         "runtime-ts/src/memory/skills.ts",
+        "runtime-ts/src/touch/log.ts",
+        "runtime-ts/src/touch/context.ts",
+        "runtime-ts/src/touch/refs.ts",
+        "runtime-ts/src/replynative.ts",
+        "runtime-ts/src/touch/repo.ts",
+        "runtime-ts/src/touch/graph.ts",
+        "runtime-ts/src/touch/recallfile.ts",
+        "runtime-ts/src/hooknative.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -872,7 +892,7 @@ fn j89_6_component_compiles_with_the_g3_call() {
         component.contains("class Memory(_JsObject):"),
         "{component}"
     );
-    for adapter in ["file_links", "py_lower", "path_resolve"] {
+    for adapter in ["py_lower", "path_resolve"] {
         assert!(
             component.contains(adapter),
             "{adapter} missing in:\n{component}"
@@ -884,6 +904,16 @@ fn j89_6_component_compiles_with_the_g3_call() {
         ),
         "the skill layer is not imported from the compiled module:\n{component}"
     );
+    assert!(
+        component.contains("from .context import via_enabled, via_label, via_pick"),
+        "the via functions are not imported from the compiled module:\n{component}"
+    );
+    assert!(
+        component.contains(
+            "from .recallfile import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, file_links"
+        ),
+        "the recall-file half is not imported from the compiled module:\n{component}"
+    );
     let skills = &modules
         .iter()
         .find(|m| m.py_module == "skills")
@@ -891,8 +921,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         .code;
     assert!(skills.contains("class SkillStore(_JsObject):"), "{skills}");
     assert!(
-        skills.contains(" frame,"),
-        "the frame row is not imported:\n{skills}"
+        skills.contains("from .replynative import frame"),
+        "frame is not imported from the compiled module:\n{skills}"
     );
 }
 
