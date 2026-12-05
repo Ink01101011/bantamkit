@@ -1,0 +1,542 @@
+/**
+ * J96-1 (#316 G8 prep): the reader shapes the `docread` suite did not compare, and the
+ * divergences a differential of the hand-written `docread.py` against `docread.ts` found.
+ *
+ * Two sets of files, both built here from bytes spelled here (no real document is copied in):
+ *
+ *   - `agree`: shapes both runtimes answer alike today and no case compared — zip streams that
+ *     end oddly, central directories that lie in new ways, relationship targets that need
+ *     normalising, XML the hand-written parser and expat both have to refuse or accept, HTML
+ *     the tokenizer port has to chunk the way `HTMLParser` does, plain text at the edges of
+ *     the strict UTF-8 decode, MIME `charset` parameters spelled oddly. The suite folds them
+ *     into its own `extra` map, so each one is compared by the generic loop (sniff, rows,
+ *     omissions, refusal sentence) and nothing here re-states that loop.
+ *   - `unruled`: the sides differ today. Each one becomes a `ruling: UNRULED DIVERGENCE
+ *     (J96-1)` case (required to differ: STALE the day they agree) and a literal per side
+ *     (`reader_j96.pins.json`), so a change on either side is red even while the two still
+ *     differ. Not ruled in docs/porting.md and not fixed: the owner rules each one. They go
+ *     through the reference's `summaries` route (rows by digest), because one of them renders
+ *     a 10,000,000-byte row on the port.
+ *
+ * `BANTAMKIT_J96_RECORD=<file>` makes the suite write the observed per-side answers as a pins
+ * file instead of comparing them (the J95 `--j95b-record` idea, as an environment variable
+ * because this suite takes no runner option).
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { deflateRawSync, crc32 as zlibCrc32 } from 'node:zlib';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PINS = join(HERE, 'reader_j96.pins.json');
+export const UNRULED_J96 = 'UNRULED DIVERGENCE (J96-1): not ruled in docs/porting.md and not fixed; ';
+
+// ------------------------------------------------------------------ a raw zip writer
+//
+// `docread-fixtures.mjs`'s `zipBytes` always writes the same name in the local and the central
+// header and always sets the UTF-8 flag; three of the shapes below need those to differ.
+
+const crc = (b) => (typeof zlibCrc32 === 'function' ? zlibCrc32(b) : crc32js(b));
+function crc32js(buf) {
+  let c = ~0;
+  for (const b of buf) {
+    c ^= b;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  return ~c >>> 0;
+}
+const asBuf = (x) => (Buffer.isBuffer(x) ? x : Buffer.from(x, 'utf8'));
+
+/**
+ * One member: `name` (Buffer or str), its plain `data`, and overrides — `raw` (the stored
+ * bytes), `method`, `crc`, `usize`, `flags`, `lname` (the LOCAL header's name), `offset` (point
+ * the central entry at an earlier member's local header).
+ */
+function member(name, data, over = {}) {
+  const plain = asBuf(data);
+  const method = over.method ?? 8;
+  const raw = over.raw ?? (method === 8 ? deflateRawSync(plain) : plain);
+  return {
+    cname: asBuf(name),
+    lname: over.lname === undefined ? asBuf(name) : asBuf(over.lname),
+    method,
+    crc: over.crc ?? crc(plain),
+    csize: raw.length,
+    usize: over.usize ?? plain.length,
+    raw,
+    flags: over.flags ?? 0,
+    offset: over.offset,
+  };
+}
+
+function rawZip(members, comment = Buffer.alloc(0)) {
+  const out = [];
+  const central = [];
+  let at = 0;
+  const offsets = [];
+  for (const m of members) {
+    if (m.offset !== undefined) {
+      offsets.push(offsets[m.offset]);
+      continue;
+    }
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(m.flags, 6);
+    local.writeUInt16LE(m.method, 8);
+    local.writeUInt32LE(m.crc, 14);
+    local.writeUInt32LE(m.csize, 18);
+    local.writeUInt32LE(m.usize, 22);
+    local.writeUInt16LE(m.lname.length, 26);
+    offsets.push(at);
+    out.push(local, m.lname, m.raw);
+    at += 30 + m.lname.length + m.raw.length;
+  }
+  members.forEach((m, i) => {
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt16LE(20, 4);
+    c.writeUInt16LE(20, 6);
+    c.writeUInt16LE(m.flags, 8);
+    c.writeUInt16LE(m.method, 10);
+    c.writeUInt32LE(m.crc, 16);
+    c.writeUInt32LE(m.csize, 20);
+    c.writeUInt32LE(m.usize, 24);
+    c.writeUInt16LE(m.cname.length, 28);
+    c.writeUInt32LE(offsets[i], 42);
+    central.push(c, m.cname);
+  });
+  const cd = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(members.length, 8);
+  eocd.writeUInt16LE(members.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(at, 16);
+  eocd.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...out, cd, eocd, comment]);
+}
+
+const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
+const RNS = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const CT = '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>';
+const WB = `<workbook ${NS} ${RNS}><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`;
+const wbRels = (target) =>
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${target}"/></Relationships>`;
+const SH = 'xl/worksheets/sheet1.xml';
+const cellRow = (t) => `<row r="1"><c r="A1" t="inlineStr"><is><t>${t}</t></is></c></row>`;
+const sheet = (rows, pre = '') => `${pre}<worksheet ${NS}><sheetData>${rows}</sheetData></worksheet>`;
+const SHEET = Buffer.from(sheet(cellRow('hello')), 'utf8');
+/** The four members of a one-sheet workbook, the sheet's overrides in `over`. */
+const book = (over = {}, sheetBytes = SHEET, target = 'worksheets/sheet1.xml') => [
+  member('[Content_Types].xml', CT),
+  member('xl/workbook.xml', WB),
+  member('xl/_rels/workbook.xml.rels', wbRels(target)),
+  member(over.cname ?? SH, sheetBytes, over),
+];
+/** A one-sheet workbook whose sheet XML is `xml` (bytes or str), deflated. */
+const xmlBook = (xml, shared = null) =>
+  rawZip([...book({}, asBuf(xml)), ...(shared === null ? [] : [member('xl/sharedStrings.xml', shared)])]);
+
+/** A `^N` entity chain: `a` is ten `a`s and each next letter is ten of the one before. */
+const laughs = (depth) =>
+  '<!DOCTYPE worksheet [<!ENTITY a "aaaaaaaaaa">' +
+  Array.from({ length: depth }, (_, i) => `<!ENTITY ${String.fromCharCode(98 + i)} "${`&${String.fromCharCode(97 + i)};`.repeat(10)}">`).join('') +
+  ']>';
+const mime = (params, body, cte = 'quoted-printable', type = 'text/plain') =>
+  Buffer.from(`MIME-Version: 1.0\nContent-Type: ${type}; ${params}\nContent-Transfer-Encoding: ${cte}\n\n${body}\n`, 'latin1');
+const latin = (s) => Buffer.from(s, 'latin1');
+
+// ------------------------------------------------------------------------ the shapes
+
+/** The XML shapes both readers answer alike (`agree`), as sheet XML. */
+function xmlShapes() {
+  const s = (rows, pre) => sheet(rows, pre);
+  return {
+    'attr-tab-newline': s('<row r="1"><c r="A1" t="inlineStr"><is><t>x</t></is></c><c r="\tB\n1" t="inlineStr"><is><t>y</t></is></c></row>'),
+    'attr-charref-tab': s('<row r="1"><c r="A&#9;1" t="inlineStr"><is><t>y</t></is></c></row>'),
+    'crlf-text': s(cellRow('a\r\nb\rc\nd')),
+    'charref-cr': s(cellRow('a&#13;b&#xD;&#10;c')),
+    'nul-charref': s(cellRow('a&#0;b')),
+    'control-char': s(cellRow('a\x01b')),
+    'fffe-char': s(cellRow('a￾b')),
+    'astral': s(cellRow('a\u{1F600}b&#x1F601;')),
+    'lone-surrogate-ref': s(cellRow('a&#xD800;b')),
+    'cdata': s(cellRow('<![CDATA[<b>&amp;</b>]]>')),
+    'cdata-split': s(cellRow('x<![CDATA[]]>y<![CDATA[z]]>')),
+    'comment-in-text': s(cellRow('a<!-- c -->b')),
+    'pi-in-text': s(cellRow('a<?p x?>b')),
+    'unbound-prefix': s('<row r="1"><x:c r="A1"/></row>'),
+    'dup-attr': s('<row r="1" r="2"><c r="A1" t="inlineStr"><is><t>x</t></is></c></row>'),
+    'dup-attr-ns': `<worksheet ${NS} xmlns:a="u" xmlns:b="u"><sheetData><row a:x="1" b:x="2" r="1"><c r="A1" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>`,
+    'entity-in-attr-lt': s('<row r="1"><c r="A1" t="inlineStr"><is><t a="&e;">x</t></is></c></row>', '<!DOCTYPE worksheet [<!ENTITY e "a&lt;b">]>'),
+    'entity-markup': s('<row r="1"><c r="A1" t="inlineStr"><is>&e;</is></c></row>', '<!DOCTYPE worksheet [<!ENTITY e "<t>inner</t>">]>'),
+    'external-entity': s(cellRow('&e;'), '<!DOCTYPE worksheet [<!ENTITY e SYSTEM "file:///etc/passwd">]>'),
+    'param-entity': s(cellRow('y'), '<!DOCTYPE worksheet [<!ENTITY % p "x"> %p;]>'),
+    'undefined-entity': s(cellRow('&nbsp;')),
+    'predefined-entities': s(cellRow('&amp;&lt;&gt;&quot;&apos;')),
+    'bare-amp': s(cellRow('a & b')),
+    'gt-in-attr': s('<row r="1"><c r="A1" t="inlineStr" x="a>b"><is><t>x</t></is></c></row>'),
+    'lt-in-attr': s('<row r="1"><c r="A1" t="inlineStr" x="a<b"><is><t>x</t></is></c></row>'),
+    'trailing-junk': `${s(cellRow('x'))}junk`,
+    'trailing-element': `${s(cellRow('x'))}<x/>`,
+    'trailing-ws-comment-pi': `${s(cellRow('x'))} \n<!-- c -->\n<?pi?>`,
+    'mismatched-tag': s('<row r="1"><c r="A1" t="inlineStr"><is><t>x</is></t></c></row>'),
+    'unclosed': s(cellRow('x')).slice(0, -12),
+    'many-attrs': s(`<row r="1" ${Array.from({ length: 3000 }, (_, i) => `a${i}="${i}"`).join(' ')}><c r="A1" t="inlineStr"><is><t>x</t></is></c></row>`),
+    'colon-name': s('<row r="1"><c r="A1" t="inlineStr" a:b:c="1"><is><t>x</t></is></c></row>'),
+    'xmlns-empty-default': `<worksheet ${NS}><sheetData><row r="1" xmlns=""><c r="A1" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>`,
+    'xml-space-prefix': s('<row r="1" xml:space="preserve"><c r="A1" t="inlineStr"><is><t xml:space="preserve">  x  </t></is></c></row>'),
+    'nonascii-attr-name': s('<row r="1"><c r="A1" t="inlineStr" ไทย="1"><is><t>x</t></is></c></row>'),
+    'name-starts-digit': s('<row r="1"><1c r="A1"/></row>'),
+    'whitespace-in-endtag': s('<row r="1"><c r="A1" t="inlineStr"><is><t>x</t ></is></c ></row>'),
+    'doctype-after-root': `${s(cellRow('x'))}<!DOCTYPE x>`,
+    'two-doctypes': `<!DOCTYPE a><!DOCTYPE b>${s(cellRow('x'))}`,
+    'pi-xml-stylesheet': `<?xml-stylesheet href='a'?>${s(cellRow('x'))}`,
+    'xml-decl-single-quotes': `<?xml version='1.0' encoding='utf-8' standalone='yes'?>${s(cellRow('x'))}`,
+    'xml-decl-late': ` <?xml version='1.0'?>${s(cellRow('x'))}`,
+    'xml-decl-bogus-encoding': `<?xml version="1.0" encoding="bogus-enc"?>${s(cellRow('x'))}`,
+    'u2028-in-text': s(cellRow('a b\u0085c')),
+    'laughs-3': s(cellRow('&d;'), laughs(8)),
+    'deep-nesting-1000': s(cellRow('x')).replace('<sheetData>', `<sheetData>${'<d>'.repeat(1000)}`).replace('</sheetData>', `${'</d>'.repeat(1000)}</sheetData>`),
+  };
+}
+
+/** XML shapes whose BYTES are not UTF-8 text, built from a codec. */
+function xmlEncodedShapes() {
+  const decl = (enc, body) => `<?xml version="1.0" encoding="${enc}"?>${sheet(cellRow(body))}`;
+  return {
+    'xml-decl-latin1': latin(decl('ISO-8859-1', 'caf\xe9')),
+    'xml-decl-cp1252-undefined-byte': Buffer.from(latin(decl('windows-1252', 'a')).toString('latin1').replace('>a<', '>\x81<'), 'latin1'),
+    'xml-decl-utf16-nobom': Buffer.from(decl('UTF-16', 'x'), 'utf16le'),
+    'xml-decl-utf16-bom': Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(decl('UTF-16', 'x'), 'utf16le')]),
+    'xml-utf16be-bom': Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(sheet(cellRow('x')), 'utf16le').swap16()]),
+    'xml-bom-then-latin1-decl': Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), latin(decl('ISO-8859-1', 'caf\xe9'))]),
+    'xml-utf8-invalid': Buffer.from(sheet(cellRow('caf\x00')).replace('caf\x00', 'café'), 'latin1'),
+    'xml-utf8-overlong': Buffer.concat([Buffer.from(sheet(cellRow('@@')).split('@@')[0]), Buffer.from([0xc0, 0xaf]), Buffer.from(sheet(cellRow('@@')).split('@@')[1])]),
+    'xml-utf8-cesu': Buffer.concat([Buffer.from(sheet(cellRow('@@')).split('@@')[0]), Buffer.from([0xed, 0xa0, 0x80]), Buffer.from(sheet(cellRow('@@')).split('@@')[1])]),
+    'xml-empty': Buffer.alloc(0),
+    'xml-only-bom': Buffer.from([0xef, 0xbb, 0xbf]),
+    'xml-whitespace-only': Buffer.from('  \n'),
+  };
+}
+
+/** HTML both readers chunk alike: the `HTMLParser` states the port copies, at their edges. */
+function htmlShapes() {
+  const H = '<html><body>';
+  return {
+    'script-unclosed': `${H}<p>a</p><script>var x = '<p>b</p>';`,
+    'script-endtag-space': `${H}<p>a</p><script>x</script >y</p><p>z</p>`,
+    'script-endtag-attr': `${H}<script>x</script foo>y<p>z</p>`,
+    'script-nested-comment': `${H}<script><!-- <script> </script> --></script><p>after</p>`,
+    'script-upper': `${H}<SCRIPT>x</SCRIPT><p>after</p>`,
+    'style-lt': `${H}<style>a<b{}</style><p>after</p>`,
+    'title-rcdata': '<html><head><title>a &amp; <b>b</b></title></head><body><p>x</p>',
+    'textarea-rcdata': `${H}<textarea>a &lt; <p>b</p></textarea><p>after</p>`,
+    'plaintext': `${H}<p>a</p><plaintext><p>b</p></plaintext>c`,
+    'xmp': `${H}<xmp><p>a &amp;</p></xmp><p>b</p>`,
+    'iframe': `${H}<iframe><p>a</p></iframe><p>b</p>`,
+    'noscript': `${H}<noscript><p>a</p></noscript><p>b</p>`,
+    'template': `${H}<template><p>a</p></template><p>b</p>`,
+    // CPython 3.13 and 3.14 changed `HTMLParser`'s abrupt comment (`<!-->`): measured by J96-1,
+    // their hand-written reader answers 3 rows here where 3.12.13 and the port answer 2. A
+    // `--python <3.13 venv>` run of this suite goes red on this file, which is the point.
+    'comment-abrupt': `${H}<p>a</p><!--><p>b</p><!---><p>c</p>`,
+    'comment-bang-close': `${H}<p>a</p><!-- x --!><p>b</p>`,
+    'comment-unclosed': `${H}<p>a</p><!-- x <p>b</p>`,
+    'comment-dashes': `${H}<p>a</p><!-- x -- y ---><p>b</p>`,
+    'bogus-comment-endtag': `${H}<p>a</p></ x><p>b</p></>c`,
+    'bogus-comment-qmark': `${H}<p>a</p><?php echo 1 ?><p>b</p>`,
+    'cdata-section': `${H}<p>a<![CDATA[x<y]]>b</p>`,
+    'cdata-unclosed': `${H}<p>a<![CDATA[x<y</p>`,
+    'decl-doctype-late': `${H}<p>a</p><!DOCTYPE html><p>b</p>`,
+    'decl-bogus': `${H}<p>a</p><!foo><p>b</p><!>c`,
+    'charref-out-of-range': `${H}<p>&#x110000;&#1114112;&#0;&#128;&#x80;&#x9F;&#xD800;&#xFFFE;</p>`,
+    'charref-no-semicolon': `${H}<p>&#65&#x42 &#x43x</p>`,
+    'entity-no-semicolon': `${H}<p>&amp &ampx &notit; &notin; &copy2 &AMP</p>`,
+    'entity-in-attr': `${H}<p title="&amp &notit;">x</p><a href="?a=1&copy=2">y</a>`,
+    'entity-unknown': `${H}<p>&bogus; &#xZZ; & ; &#; &#x;</p>`,
+    'entity-long-prefix': `${H}<p>&CounterClockwiseContourIntegralx;</p>`,
+    'lt-alone': `${H}<p>a < b <3 <> <= </p>`,
+    'lt-at-eof': `${H}<p>a</p><`,
+    'lt-slash-at-eof': `${H}<p>a</p></`,
+    'amp-at-eof': `${H}<p>a &`,
+    'amp-hash-at-eof': `${H}<p>a &#`,
+    'amp-name-at-eof': `${H}<p>a &am`,
+    'tag-unclosed-attr': `${H}<p class="x>a</p><p>b</p>`,
+    'tag-unclosed-at-eof': `${H}<p>a</p><div class`,
+    'attr-unquoted-gt': `${H}<p a=b>c>d</p>`,
+    'tag-slash-attrs': `${H}<p/a/b/>x</p><br/><br />y`,
+    'upper-block-tags': `${H}<P>a<BR>b<DIV>c</DIV></P>`,
+    'td-th': `${H}<table><tr><td>a</td><td>b</td><th>c</th></tr><tr><td></td><td>e</td></tr></table>`,
+    'nested-tables': `${H}<table><tr><td><table><tr><td>a</td></tr></table></td><td>b</td></tr></table>`,
+    'pre-whitespace': `${H}<pre>  a\n\n   b\t c  </pre>`,
+    'unicode-spaces': `${H}<p>a  b c　d​e</p>`,
+    'crlf': `${H}<p>a\r\nb\rc</p>`,
+    'nul': `${H}<p>a\x00b</p>`,
+    'controls': `${H}<p>a\x0bb\x0cc\x1cd\x85e f</p>`,
+    'astral': `${H}<p>a\u{1F600}b &#x1F601; &#128512;</p>`,
+    'surrogate-pair-refs': `${H}<p>&#xD83D;&#xDE00;</p>`,
+    'bom': `﻿${H}<p>a</p>`,
+    'huge-attr': `${H}<p title='${'x'.repeat(200000)}'>a</p>`,
+    'many-tags': `${H}${'<p>a</p>'.repeat(20000)}`,
+    'deep-divs': `${H}${'<div>'.repeat(20000)}x${'</div>'.repeat(20000)}`,
+    'unicode-tag-name': `${H}<ไทย>a</ไทย><p>b</p>`,
+    'endtag-in-attr': `${H}<p onclick="</script>">a</p>`,
+    'stray-end-tags': `${H}</p></div></body>a</html>b`,
+  };
+}
+
+/** Plain text at the edges of the strict UTF-8 decode, and file names that are not ASCII. */
+function textShapes() {
+  return {
+    'utf8-bom.txt': Buffer.from('﻿hello\n', 'utf8'),
+    'utf16le-bom.txt': Buffer.from('﻿hello\n', 'utf16le'),
+    'utf16be-bom.txt': Buffer.from('﻿hello\n', 'utf16le').swap16(),
+    'cesu-surrogate.txt': latin('a\xed\xa0\x80b\n'),
+    'overlong.txt': latin('a\xc0\xafb\n'),
+    'nul-mid.txt': latin('abc\x00def\n'),
+    'controls.txt': latin('a\x01b\x7fc\n'),
+    'ansi-escape.txt': latin('a\x1b[31mred\x1b[0m\n'),
+    'mixed-newlines.txt': latin('a\r\nb\rc\nd'),
+    'unicode-newlines.txt': Buffer.from('a b c\u0085d\x1ce\n', 'utf8'),
+    'ff-vt.txt': latin('a\x0cb\x0bc\n'),
+    'cut-utf8-tail.txt': Buffer.from('abcไ', 'utf8').subarray(0, -1),
+    'cut-utf8-at-4096.txt': Buffer.concat([Buffer.alloc(4095, 0x61), Buffer.from('ไ', 'utf8')]),
+    'invalid-at-5000.txt': Buffer.concat([Buffer.alloc(5000, 0x61), Buffer.from([0xff])]),
+    'only-whitespace.txt': latin(' \n\t\n'),
+    'long-line.txt': Buffer.alloc(100000, 0x78),
+    'astral.txt': Buffer.from('ab\u{1F600}cd\nไทยภาษา\n\u{1F600}\u{1F600}\u{1F600}\nx\n', 'utf8'),
+    'mime-looking.txt': latin('From: x\nSubject: y\n\nbody\n'),
+    'html-looking.txt': latin('<!doctype html><p>x</p>'),
+    'café.txt': latin('nfc name\n'),
+    'café-nfd.txt': latin('nfd name\n'),
+    'ไทย.txt': latin('thai name\n'),
+    '日本語.md': latin('cjk name\n'),
+    'emoji\u{1F600}.txt': latin('astral name\n'),
+    ' lead-space.txt': latin('leading space\n'),
+    'trail-dot.txt.': latin('trailing dot\n'),
+    'noext': latin('no suffix\n'),
+    '.hidden': latin('dot file\n'),
+    'a b.TXT': latin('upper suffix\n'),
+    'UPPER.XLSX': latin('a text file named like a workbook\n'),
+    'back\\slash.txt': latin('a backslash in the name\n'),
+    'new\nline.txt': latin('a newline in the name\n'),
+    'tab\tname.txt': latin('a tab in the name\n'),
+  };
+}
+
+/** Zip shapes both readers answer alike. */
+function zipShapes() {
+  const plain = SHEET;
+  const half = Math.floor(plain.length / 2);
+  const first = plain.subarray(0, half);
+  const syncFlushed = deflateRawSync(plain, { finishFlush: 2 /* Z_SYNC_FLUSH */ });
+  const stream17 = Buffer.from(sheet(cellRow('a'.repeat(17 * 1024 * 1024))), 'utf8');
+  const sheet2 = (target) => [
+    member('[Content_Types].xml', CT),
+    member('xl/workbook.xml', WB),
+    member('xl/_rels/workbook.xml.rels', wbRels(target)),
+    member(SH, plain),
+  ];
+  const out = {
+    'deflate-trailing-garbage.xlsx': rawZip(book({ raw: Buffer.concat([deflateRawSync(plain), Buffer.from('GARBAGE!')]) })),
+    'deflate-two-streams-whole-crc.xlsx': rawZip(book({ raw: Buffer.concat([deflateRawSync(plain.subarray(0, half)), deflateRawSync(plain.subarray(half))]) })),
+    'deflate-two-streams-first-crc.xlsx': rawZip(book({ raw: Buffer.concat([deflateRawSync(first), deflateRawSync(plain.subarray(half))]) }, first)),
+    'deflate-sync-flush-no-final-block.xlsx': rawZip(book({ raw: syncFlushed })),
+    'deflate-stored-block-bad-length.xlsx': rawZip(book({ raw: Buffer.from([0x01, 0x05, 0x00, 0x00, 0x00, 0x68, 0x65, 0x6c, 0x6c, 0x6f]) })),
+    'declares-more-than-it-holds.xlsx': rawZip(book({ usize: plain.length + 100 })),
+    'declares-the-ceiling-over-a-longer-stream.xlsx': rawZip(book({ usize: 16 * 1024 * 1024 }, stream17)),
+    'two-entries-one-local-header.xlsx': rawZip([...book(), { ...member('xl/worksheets/sheet2.xml', plain), offset: 3 }]),
+    'data-descriptor-flag.xlsx': rawZip(book().map((m) => ({ ...m, flags: 8 }))),
+    'comment-holds-a-fake-eocd.xlsx': rawZip(book(), Buffer.concat([Buffer.from('PK\x05\x06', 'latin1'), Buffer.alloc(18)])),
+    'name-cp437-high-bytes.xlsx': rawZip([...book(), member(latin('xl/media/\x80\x81\xe9.png'), 'x')]),
+    'name-backslash.xlsx': rawZip([member('[Content_Types].xml', CT), member('xl/workbook.xml', WB), member('xl/_rels/workbook.xml.rels', wbRels('worksheets\\sheet1.xml')), member('xl/worksheets\\sheet1.xml', plain)]),
+    'method-99.xlsx': rawZip(book({ method: 99, raw: deflateRawSync(plain) })),
+  };
+  // `posix.normalize` against `posixpath.normpath` on what a relationship target can say.
+  // Every one of these agrees; the trailing slash does not, and is in `unruled` below.
+  const targets = {
+    'dotdot-above-root': '../../../xl/worksheets/sheet1.xml',
+    'absolute': '/xl/worksheets/sheet1.xml',
+    'double-slash-absolute': '//xl/worksheets/sheet1.xml',
+    'triple-slash-absolute': '///xl/worksheets/sheet1.xml',
+    'double-slash': 'worksheets//sheet1.xml',
+    'dot-segments': './worksheets/./sheet1.xml',
+    'dotdot-back-in': 'worksheets/../worksheets/sheet1.xml',
+    'empty': '',
+    'dot': '.',
+    'percent-escape': 'worksheets/sheet%31.xml',
+    'backslash-dotdot': '..\\xl\\worksheets\\sheet1.xml',
+  };
+  for (const [tag, target] of Object.entries(targets)) out[`rel-${tag}.xlsx`] = rawZip(sheet2(target));
+  return out;
+}
+
+/** MIME `charset` parameters both readers parse alike. */
+function mimeShapes() {
+  return {
+    'charset-unquoted.mht': mime('charset=cp1252', 'caf=E9'),
+    'charset-spaced.mht': mime('CHARSET = "cp1252" ; format=flowed', 'caf=E9'),
+    'charset-duplicate.mht': mime('charset="cp1252"; charset="utf-8"', 'caf=E9'),
+    'charset-folded.mht': Buffer.from('MIME-Version: 1.0\nContent-Type: text/plain;\n charset="cp1252"\nContent-Transfer-Encoding: quoted-printable\n\ncaf=E9\n', 'latin1'),
+    'charset-unterminated-quote.mht': mime('charset="cp1252', 'caf=E9'),
+  };
+}
+
+/**
+ * The shapes the two runtimes answer DIFFERENTLY today, each with the one-line why. Measured
+ * by J96-1 on CPython 3.12.13 against Node v26.13.0 (and on 3.11.15, 3.13.18, 3.14.10: same
+ * difference unless the why says otherwise).
+ */
+function unruledShapes() {
+  const plain = SHEET;
+  const decl = (enc, text, codec) => codec(`<?xml version="1.0" encoding="${enc}"?>${sheet(cellRow(text))}`);
+  const sjis = (s) => Buffer.concat([Buffer.from(s.split('日本')[0], 'latin1'), Buffer.from([0x93, 0xfa, 0x96, 0x7b]), Buffer.from(s.split('日本')[1], 'latin1')]);
+  const eucjp = (s) => Buffer.concat([Buffer.from(s.split('日本')[0], 'latin1'), Buffer.from([0xc6, 0xfc, 0xcb, 0xdc]), Buffer.from(s.split('日本')[1], 'latin1')]);
+  const gbk = (s) => Buffer.concat([Buffer.from(s.split('中文')[0], 'latin1'), Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from(s.split('中文')[1], 'latin1')]);
+  const big5 = (s) => Buffer.concat([Buffer.from(s.split('中文')[0], 'latin1'), Buffer.from([0xa4, 0xa4, 0xa4, 0xe5]), Buffer.from(s.split('中文')[1], 'latin1')]);
+  const cp874 = (s) => Buffer.concat([Buffer.from(s.split('ไทย')[0], 'latin1'), Buffer.from([0xe4, 0xb7, 0xc2]), Buffer.from(s.split('ไทย')[1], 'latin1')]);
+  return {
+    // ---- zip
+    'local-name-differs.xlsx': {
+      bytes: rawZip([...book().slice(0, 3), member(SH, plain, { lname: 'xl/worksheets/OTHER.xml' })]),
+      why: 'a member whose LOCAL header names another file than its central entry: CPython\'s zipfile refuses it (`File name in directory ... and header ... differ.`, the reader\'s "is damaged" sentence) and the port\'s ZipReader never reads the local name, so it renders the sheet. J96-1 recommends the reference (the check is one comparison).',
+    },
+    'name-holds-a-nul.xlsx': {
+      bytes: rawZip([...book(), member(latin('xl/media/a\x00b.png'), 'x')]),
+      why: 'a member name holding a NUL: CPython\'s ZipInfo cuts the name at the NUL (`xl/media/a`, so the media omission reads `what: "?"`); the port keeps it whole (`what: "png"`). J96-1 recommends the reference.',
+    },
+    'name-utf8-flag-invalid-bytes.xlsx': {
+      bytes: rawZip([...book(), member(latin('bad\xff\xfename.xml'), 'x', { flags: 0x800 })]),
+      why: 'a member whose name is flagged UTF-8 (bit 11) and is not: CPython decodes it strictly and `UnicodeDecodeError` escapes BOTH `sniff` and `extract` (no DocumentReadError, no container named); the port decodes with U+FFFD and reads the workbook. J96-1 recommends neither as it stands: refuse in the reader\'s words, or read as the port does.',
+    },
+    'rel-target-trailing-slash.xlsx': {
+      bytes: rawZip([member('[Content_Types].xml', CT), member('xl/workbook.xml', WB), member('xl/_rels/workbook.xml.rels', wbRels('worksheets/sheet1.xml/')), member(SH, plain)]),
+      why: 'a relationship Target ending in `/`: `posixpath.normpath` drops the slash and the reference reads the sheet; `path.posix.normalize` keeps it and the port refuses `has no xl/worksheets/sheet1.xml/`. The one input on which the `path.normalize` adapter is not exact. J96-1 recommends the reference.',
+    },
+    // ---- xml
+    'entity-amplification-sheet.xlsx': {
+      bytes: xmlBook(sheet(cellRow('&g;'), laughs(8))),
+      why: 'an internal-subset entity chain that expands to 10,000,000 characters from a 0.4 KB sheet: expat\'s amplification guard refuses it (the reader\'s "not well-formed XML" sentence); the port expands it and renders a 10,000,000-byte row. At 10^9 the port spends 8.2 s and 2.7 GB and throws `RangeError: Invalid string length` (measured, not pinned). J96-1 recommends the reference.',
+    },
+    'entity-amplification-shared-strings.xlsx': {
+      bytes: xmlBook(sheet('<row r="1"><c r="A1" t="s"><v>0</v></c></row>'), `${laughs(8)}<sst ${NS}><si><t>&g;</t></si></sst>`),
+      why: 'the same entity chain in `xl/sharedStrings.xml`: the reference refuses the shared strings as not well-formed; the port renders the 10,000,000-character string. J96-1 recommends the reference.',
+    },
+    'element-nesting-20000.xlsx': {
+      bytes: xmlBook(sheet(cellRow('x')).replace('<sheetData>', `<sheetData>${'<d>'.repeat(20000)}`).replace('</sheetData>', `${'</d>'.repeat(20000)}</sheetData>`)),
+      why: 'a sheet nested 20,000 elements deep: expat and ElementTree read it; the port throws `RangeError: Maximum call stack size exceeded` out of `extract` (the overflow starts near 5,000 levels on Node v26.13.0). J96-1 recommends the reference (an iterative walk).',
+    },
+    'comment-holds-double-dash.xlsx': {
+      bytes: xmlBook(sheet(cellRow('a<!-- c -- d -->b'))),
+      why: '`--` inside an XML comment: expat refuses it (not well-formed, XML 1.0 production 15); the port reads `ab`. J96-1 recommends the reference.',
+    },
+    'pi-target-XML.xlsx': {
+      bytes: xmlBook(`<?XML x?>${sheet(cellRow('x'))}`),
+      why: 'a processing instruction whose target is `XML` (reserved, any case): expat refuses it; the port reads the sheet. J96-1 recommends the reference.',
+    },
+    'xml-decl-shift_jis.xlsx': {
+      bytes: rawZip(book({}, decl('Shift_JIS', '日本', sjis))),
+      why: 'an XML declaration naming a multi-byte codec: pyexpat raises `ValueError: multi-byte encodings are not supported`, which escapes `extract` as a bare ValueError; the port decodes through TextDecoder and reads `日本`. Same for EUC-JP, GBK and Big5 below. J96-1 recommends the port\'s reading, or a DocumentReadError on both.',
+    },
+    'xml-decl-euc-jp.xlsx': { bytes: rawZip(book({}, decl('EUC-JP', '日本', eucjp))), why: 'as xml-decl-shift_jis.xlsx, for EUC-JP.' },
+    'xml-decl-gbk.xlsx': { bytes: rawZip(book({}, decl('GBK', '中文', gbk))), why: 'as xml-decl-shift_jis.xlsx, for GBK.' },
+    'xml-decl-big5.xlsx': { bytes: rawZip(book({}, decl('Big5', '中文', big5))), why: 'as xml-decl-shift_jis.xlsx, for Big5.' },
+    'xml-decl-utf-7.xlsx': {
+      bytes: rawZip(book({}, Buffer.from(`<?xml version="1.0" encoding="UTF-7"?>${sheet(cellRow('x'))}`))),
+      why: 'an XML declaration naming UTF-7: pyexpat raises `ValueError: multi-byte encodings are not supported`; the port raises `LookupError: unknown encoding: utf-7`. Both escape `extract`, as different classes. J96-1 recommends one DocumentReadError on both.',
+    },
+    'xml-decl-windows-874.xlsx': {
+      bytes: rawZip(book({}, decl('windows-874', 'ไทย', cp874))),
+      why: 'an XML declaration naming `windows-874`: CPython 3.11-3.13 have no such label and `LookupError: unknown encoding` escapes `extract`; CPython 3.14 added the alias and reads `ไทย`; the port reads `ไทย` (TextDecoder). The reference\'s answer moves with the interpreter. J96-1 recommends the port.',
+    },
+    'xml-decl-version-2.0.xlsx': {
+      bytes: xmlBook(`<?xml version="2.0"?>${sheet(cellRow('x'))}`),
+      why: 'an XML declaration with `version="2.0"`: expat accepts any version string and the reference reads `x`; the port accepts `1.x` only and refuses the sheet as not well-formed. J96-1 recommends the reference.',
+    },
+    // ---- MIME charset parameters
+    'charset-backslash-escape.mht': {
+      bytes: mime('charset="c\\p1252"', 'caf=E9'),
+      why: 'a quoted `charset` holding a backslash escape: `email.policy.default` unquotes `c\\p1252` to `cp1252` and the reference reads `café`; the port keeps the backslash, finds no codec and reads `caf�`. J96-1 recommends the reference.',
+    },
+    'charset-trailing-comment.mht': {
+      bytes: mime('charset=cp1252 (comment)', 'caf=E9'),
+      why: 'an RFC 822 comment after the `charset` value: the reference drops it and reads `café`; the port keeps `cp1252 (comment)`, finds no codec and reads `caf�`. J96-1 recommends the reference.',
+    },
+    'charset-single-quotes.mht': {
+      bytes: mime("charset='cp1252'", 'caf=E9'),
+      why: "`charset='cp1252'` (single quotes are not MIME quoting): the reference keeps the quotes, finds no codec and reads `caf�`; the port strips them and reads `café`. J96-1 recommends the reference.",
+    },
+    'charset-doubled-quotes.mht': {
+      bytes: mime('charset=""cp1252""', 'caf=E9'),
+      why: '`charset=""cp1252""`: the reference parses an empty quoted string and reads `caf�`; the port strips both pairs and reads `café`. J96-1 recommends the reference.',
+    },
+    'charset-unicode-escape-lone-surrogate.mht': {
+      bytes: mime('charset="unicode_escape"', 'A\\ud800B', '7bit'),
+      why: 'a part labelled `unicode_escape` whose body escapes a lone surrogate: the reference decodes it to U+D800 and then `UnicodeEncodeError` escapes `extract` when the row is measured; the port has no decoder for the label and reads the bytes as UTF-8 (`A\\ud800B`). J96-1 recommends that neither side raises.',
+    },
+  };
+}
+
+/** Every file this lib adds, as `{agree: {name: bytes}, unruled: {name: {bytes, why}}}`. */
+export function j96Files() {
+  const agree = {};
+  for (const [k, v] of Object.entries(zipShapes())) agree[`j96-zip-${k}`] = v;
+  for (const [k, v] of Object.entries(xmlShapes())) agree[`j96-xml-${k}.xlsx`] = xmlBook(v);
+  for (const [k, v] of Object.entries(xmlEncodedShapes())) agree[`j96-${k}.xlsx`] = rawZip(book({}, v));
+  for (const [k, v] of Object.entries(htmlShapes())) agree[`j96-html-${k}.html`] = Buffer.from(v, 'utf8');
+  agree['j96-html-invalid-utf8.html'] = latin('<html><body><p>caf\xe9 \xff\xfe \xc3</p>');
+  agree['j96-html-utf16le-bom.html'] = Buffer.from('﻿<html><body><p>a</p>', 'utf16le');
+  agree['j96-html-latin1-meta.html'] = latin('<html><head><meta charset="iso-8859-1"></head><body><p>caf\xe9</p>');
+  for (const [k, v] of Object.entries(textShapes())) agree[`j96-text-${k}`] = v;
+  for (const [k, v] of Object.entries(mimeShapes())) agree[`j96-mime-${k}`] = v;
+  const unruled = {};
+  for (const [k, v] of Object.entries(unruledShapes())) unruled[`j96-${k}`] = v;
+  return { agree, unruled };
+}
+
+/**
+ * The page windows over `j96-text-astral.txt`: a row of astral and Thai characters cut at
+ * every byte ceiling from 1 to 14, from three offsets. `page()`'s cut must land on a code
+ * point on both sides — UTF-16 units against code points is the trap — and no case cut a row
+ * that was not ASCII before J96-1.
+ */
+export function j96Pages(path) {
+  const out = [];
+  for (let maxBytes = 1; maxBytes <= 14; maxBytes += 1) {
+    for (const offset of [0, 1, 2]) {
+      out.push({ name: `j96 astral row cut at ${maxBytes} bytes from row ${offset}`, path, part: 'document', offset, limit: 3, max_bytes: maxBytes });
+    }
+  }
+  return out;
+}
+
+// -------------------------------------------------------------------- the pins
+
+/** One side's answer, compact: what was refused and why, or what was read, by digest. */
+export function j96Brief(answer) {
+  const side = (x) => {
+    if (x === undefined) return 'absent';
+    if (x.error) return `ERR ${x.error.type}: ${x.error.message}`;
+    if (x.kind !== undefined && x.parts === undefined) return `${x.kind}: ${x.what}`;
+    return `${x.kind} parts=${x.parts.length} text_bytes=${x.text_bytes} rows=${x.parts.map((p) => `${p.rows}:${p.rows_sha256.slice(0, 16)}`).join(',')} omissions=${JSON.stringify([...x.omissions, ...x.parts.flatMap((p) => p.omissions)])}`;
+  };
+  return { sniff: side(answer.sniff), extract: side(answer.extract) };
+}
+
+export function j96Pins() {
+  return existsSync(PINS) ? JSON.parse(readFileSync(PINS, 'utf8')) : {};
+}
+
+/** Writes the pins file when `BANTAMKIT_J96_RECORD` names one; answers whether it did. */
+export function j96Record(observed) {
+  const target = process.env.BANTAMKIT_J96_RECORD;
+  if (!target) return false;
+  writeFileSync(target === '1' ? PINS : target, `${JSON.stringify(observed, null, 1)}\n`);
+  return true;
+}
+
+export const j96Digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);

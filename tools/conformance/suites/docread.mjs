@@ -47,6 +47,8 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { j96Brief, j96Files, j96Pages, j96Pins, j96Record, UNRULED_J96 } from '../lib/reader_j96.mjs';
+
 export const name = 'docread';
 export const summary = 'the reader: sniff, rows, omissions and refusals over the same files, and the pdf/doc/rtf rulings';
 
@@ -472,6 +474,14 @@ export async function run(ctx) {
       { extra: { 'xl/styles.xml': fixtures.styles(['yyyy-mm-dd'], [0, 164]) } },
     ),
   };
+  // J96-1 (#316 G8 prep): the zip, XML, HTML, text and MIME shapes no case compared, built in
+  // `lib/reader_j96.mjs` and folded in here so the generic loop below compares each one. A name
+  // Windows cannot hold (a newline, a tab, a backslash, a trailing dot) is skipped there.
+  const j96 = j96Files();
+  for (const [file, bytes] of Object.entries(j96.agree)) {
+    if (process.platform === 'win32' && /[\n\t\\]|\.$/.test(file)) continue;
+    extra[file] = bytes;
+  }
   for (const [file, bytes] of Object.entries(extra)) {
     writeFileSync(join(bed, file), bytes);
     paths[file] = join(bed, file);
@@ -878,6 +888,8 @@ export async function run(ctx) {
     // library answers an empty window and `next_offset: null` on both sides; the schema
     // refusal for the same number on the wire is the `read-edges` session in wire.mjs.
     { name: 'offset 2**53 at the library is an empty window on both sides, not a refusal', path: p, part: 'data', offset: 2 ** 53, limit: 50 },
+    // J96-1: a row of astral and Thai characters cut at every byte ceiling from 1 to 14.
+    ...j96Pages(paths['j96-text-astral.txt']),
   ];
 
   // ------------------------------------------------------------------- the two sides
@@ -1636,6 +1648,40 @@ export async function run(ctx) {
       cases.push({ name: `page: ${spec.name}: rows`, kind: 'bytes', expected: py.page.rows.join('\n'), actual: nd.page.rows.join('\n') });
     }
   });
+
+  // ------------------------------------------- J96-1: the divergences, UNRULED and pinned
+  //
+  // Each file the two runtimes answer differently today: one `ruling:` case that is REQUIRED to
+  // differ (STALE the day the two agree, so a fix on either side is noticed), and one literal
+  // per side from `lib/reader_j96.pins.json`, so either side moving is red while they still
+  // differ. Through the reference's `summaries` route, because the entity-amplification files
+  // render a 10,000,000-byte row on the port. Not ruled in docs/porting.md and not fixed: the
+  // owner rules each one.
+  const j96Names = Object.keys(j96.unruled).sort();
+  for (const n of j96Names) writeFileSync(join(bed, n), j96.unruled[n].bytes);
+  const j96Py = ctx.runPython(REF, { paths: [], summaries: j96Names.map((n) => join(bed, n)), pages: [] }).summaries;
+  const j96Node = j96Names.map((n) => ({
+    sniff: attempt(() => container(docread.sniff(join(bed, n)))),
+    extract: attempt(() => summary(docread.extract(join(bed, n)))),
+  }));
+  const j96Observed = {};
+  j96Names.forEach((n, i) => {
+    j96Observed[n] = { python: j96Brief(j96Py[i]), node: j96Brief(j96Node[i]) };
+  });
+  if (j96Record(j96Observed)) notes.push(`J96-1: pins RECORDED for ${j96Names.length} unruled files, nothing compared`);
+  const j96Pinned = j96Pins();
+  j96Names.forEach((n, i) => {
+    cases.push({ name: `ruling: ${n}`, kind: 'json', expected: j96Py[i], actual: j96Node[i], ruling: UNRULED_J96 + j96.unruled[n].why });
+    for (const side of ['python', 'node']) {
+      cases.push({
+        name: `${n}: the ${side === 'python' ? 'reference' : 'port'} answers as pinned (J96-1)`,
+        kind: 'json',
+        expected: j96Pinned[n]?.[side] ?? '<no pin recorded>',
+        actual: j96Observed[n][side],
+      });
+    }
+  });
+  notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length} UNRULED DIVERGENCE files pinned per side`);
 
   notes.push(
     `${names.length} files: ${readBoth} read on both sides, ${refusedBoth} refused on both, ${ruled} ruled ` +
