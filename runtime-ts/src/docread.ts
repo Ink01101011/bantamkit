@@ -365,8 +365,11 @@ export class Page {
 
 /** One rendered row is one line: no embedded newline or tab may survive a cell value. */
 function clean(text: string): string {
-  return text.replace(/\t/g, ' ').replace(/\r/g, ' ').replace(/\n/g, ' ');
+  // One pass, and none for a text with nothing to replace: the same string as three replaces.
+  return ROW_BREAKS.test(text) ? String(text).replace(ROW_BREAKS_ALL, ' ') : text;
 }
+const ROW_BREAKS = /[\t\r\n]/;
+const ROW_BREAKS_ALL = /[\t\r\n]/g;
 
 // --------------------------------------------------------------- what a file IS, from bytes
 
@@ -967,11 +970,18 @@ export function columnIndex(ref: string | undefined, fallback: number): [number,
   if (match === null) return [fallback, UNPLACED_SHAPE];
   const letters = match[1] as string;
   if (letters.length > MAX_COLUMN_LETTERS) return [fallback, UNPLACED_RANGE];
-  let index = 0;
-  for (const ch of letters.toUpperCase()) index = index * 26 + (ch.charCodeAt(0) - 64);
+  let index = COLUMN_OF.get(letters);
+  if (index === undefined) {
+    index = 0;
+    for (const ch of letters.toUpperCase()) index = index * 26 + (ch.charCodeAt(0) - 64);
+    COLUMN_OF.set(letters, index);
+  }
   if (index > XLSX_MAX_COLUMNS) return [fallback, UNPLACED_RANGE];
   return [index - 1, ''];
 }
+
+/** The letters-to-number fold, once per spelling: three letters of either case, 140,608 keys at most. */
+const COLUMN_OF = new Map<string, number>();
 
 function sharedStrings(zf: ZipReader, path: string): string[] {
   if (!zf.has('xl/sharedStrings.xml')) return [];
@@ -993,8 +1003,7 @@ function sharedStrings(zf: ZipReader, path: string): string[] {
   return out;
 }
 
-function cellText(cell: XmlElement, shared: readonly string[]): string {
-  const kind = cell.get('t');
+function cellText(cell: XmlElement, kind: string | undefined, shared: readonly string[]): string {
   if (kind === 'inlineStr') {
     const node = cell.first(NS_S + 'is');
     if (node === undefined) return '';
@@ -1063,7 +1072,8 @@ function sheetRows(
     const cells = new Map<number, string>();
     let position = 0;
     for (const cell of row.iter(NS_S + 'c')) {
-      const text = clean(cellText(cell, shared));
+      const t = cell.get('t');
+      const text = clean(cellText(cell, t, shared));
       const at = position;
       position += 1;
       if (!text) continue;
@@ -1078,7 +1088,6 @@ function sheetRows(
         }
         seen.set(column, (seen.get(column) ?? 0) + 1);
       }
-      const t = cell.get('t');
       if (t === undefined || t === 'n') {
         const style = pyInt(cell.get('s') || '0');
         const code = style === null ? '' : (pyIndex(dateStyles, style) ?? '');
