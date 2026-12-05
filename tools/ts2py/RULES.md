@@ -3063,8 +3063,11 @@ generated Python against `dist/`, entry for entry in JS order; `HTML5_ENTITIES` 
 `test_ts2py_fresh` (the two committed files, byte for byte). Red under a mutation of one table
 character, one alias, one entity, or the shim (J96-2 report).
 
-`bantamkit/_codecs312.py` is now a shim over the generated `CODEC_MODULES` / `CODEC_ALIASES` (a
-frozenset and a dict, the types `stdlib312.codec_module` reads); its hand-kept literal is retired.
-Decoding stays on CPython's C codecs (`stdlib312.codec_decode`): a Python loop over the generated
+No Python caller reads the generated modules yet. `bantamkit/_codecs312.py` keeps its literal of the
+same registry (held equal to the generated `CODEC_MODULES` / `CODEC_ALIASES` by `--suite charsets`):
+reading it from the generated module was tried and measured, and the import costs once per process
+what the literal does not (first `codec_module` call, best of 7: 0.114 -> 0.292 ms pure, 0.113 ->
+0.586 ms compiled; the reader's small MHTML row 1.436 -> 1.628 / 1.353 -> 1.746 ms); a module holding
+the registry alone still imported in 0.19-0.21 ms. Decoding stays on CPython's C codecs (`stdlib312.codec_decode`): a Python loop over the generated
 `SINGLE_BYTE_TABLES` is 57-92x slower on 1 MiB (J96-2 report). The entity map has no Python caller
-yet (`docread.py`'s `html.unescape` reads `html.entities.html5`, equal to it on 3.11-3.14).
+either (`docread.py`'s `html.unescape` reads `html.entities.html5`, equal to it on 3.11-3.14).

@@ -533,10 +533,10 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     transcript under one does not count as present and its session's lines are kept; 0.40 walked
     into it.
 
-The codec registry the document reader resolves a MIME `charset` label through (`_codecs312`) is
-generated from `runtime-ts/src/charsets.ts` as well, and the HTML5 entity table from
-`htmlentities.ts` (#316 G8, J96-2); no answer changes with them, and decoding still runs on
-CPython's codecs.
+The codec registry and the HTML5 entity table the document reader's port uses
+(`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
+(#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
+through; no answer changes, and decoding still runs on CPython's codecs.
 
 ### Changed (npm)
 

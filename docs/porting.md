@@ -4945,6 +4945,48 @@ pass; `lib/hooks_j95.mjs`: 76 agreeing specs and the 4 above, J95-X's 15 among t
 
 J95-P added no pin. J95-7B's holds were all J95-F's.
 
+### G8 as it stands (#316 G8)
+
+**J96-2: `htmlentities` and `charsets` generated.** `runtime-ts/src/htmlentities.ts` and
+`runtime-ts/src/charsets.ts` are compiled in the G1-G8 call (the regenerate commands under
+*Generated modules*) to `_generated/htmlentities.py` and `_generated/charsets.py`: data only, no
+emitter rule, runtime helper or adapter row new (`tools/ts2py/RULES.md`, *J96-2*). Two refusals were
+closed by respelling the TypeScript with Node's value unchanged (every export serialised in JS order
+before and after, equal): `CODEC_ALIASES` is written by `runtime-ts/scripts/charsets-table.py` as
+`Object.fromEntries` of sorted pairs (36 names such as `"1252"` are integer-like keys, refused in a
+literal), and `HTML5_ENTITIES` is built by a named function instead of an arrow called in place.
+
+What "generated" means here, measured: the modules exist, are fresh-gated (`test_ts2py_fresh`,
+`--suite ts2py`) and are held to Node entry for entry in JS order by seven `generated (J96-2)` cases
+in `--suite charsets` (Node's tables are held to CPython there already, every byte of every table);
+the entity map is held to `html.entities.html5` (2,231 entries, the same table on CPython 3.11-3.14).
+No Python caller reads them yet, and no Python answer moves:
+
+- Decoding stays on CPython's C codecs (`stdlib312.codec_decode`). A Python loop over the
+  generated `SINGLE_BYTE_TABLES` (the shape of `docread.ts`'s single-byte decode) took 16.2 /
+  26.0 / 25.7 ms for 1 MiB of cp1252 / koi8_r / tis_620 against CPython's 0.284 / 0.283 / 0.282 ms
+  (best of 7, `.venv` CPython 3.12.13): 57-92x. The `docread` units should keep the C codec behind
+  an adapter row; every table is already proven equal to it.
+- `bantamkit/_codecs312.py` keeps its literal of the registry, held equal to the generated
+  `CODEC_MODULES` / `CODEC_ALIASES` by `--suite charsets`. Reading it from the generated module was
+  measured first: the first `codec_module` call of a process went 0.114 -> 0.292 ms (pure) and
+  0.113 -> 0.586 ms (compiled), and the reader's small MHTML row 1.436 -> 1.628 / 1.353 -> 1.746 ms;
+  per call it was unchanged (1.04-1.05 us). A module with the registry alone imported in 0.19-0.21
+  ms, so a split does not close it. When `docread` is generated it imports `charsets` anyway.
+- `docread.py`'s HTML text still unescapes through `html.unescape` (`html.entities.html5`).
+
+The sweep: `stdlib312.codec_module` and `codec_decode` (18 byte strings, `errors="replace"`) over
+2,842 labels (every alias, module and their case, separator and space variants, the 3.13/3.14-only
+aliases and odd names) answered identically on the branch base and with `_codecs312` drawn from the
+generated module, on CPython 3.11, 3.12, 3.13 and 3.14. Against Node's `pyCodecModule` the same
+20 labels differ before and after (`mbcs`, `oem` and their aliases resolve to nothing off Windows on
+Python, to the module on Node; the reader's answers for them agree in the J96-1 sweep).
+
+**The compiled build counts.** The compile set is 50 modules (the 49 generated modules and
+`_ts2py_runtime`); `build_identity` answers `none (0 compiled, 51 interpreted)` on a checkout and
+`mypyc (50 compiled, 1 interpreted)` on the platform wheel (the compiled gate at 5347c655: `50 of 50
+compile-set modules from extensions`), which holds 51 extension files (50 and the group library).
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**

@@ -551,8 +551,8 @@ export async function run(ctx) {
   // J96-2 (#316 G8): the generated Python tables. `charsets.ts` and `htmlentities.ts` are compiled
   // by ts2py to `bantamkit/_generated/`; each export there must be the port's, entry for entry in
   // the order JS enumerates it (comparisons 1-3 above hold the port to CPython, so these hold the
-  // generated Python to CPython too). The product reads the registry through `_codecs312`, whose
-  // two names are now the generated ones; and the entity map is held to `html.entities.html5`,
+  // generated Python to CPython too). The product reads the registry through `_codecs312`, a
+  // literal kept for its import cost (J96-2) and held equal to the generated one here; and the entity map is held to `html.entities.html5`,
   // the table CPython's `html.unescape` reads (the same 2231 entries on 3.11-3.14, measured).
   const htmlentities = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'htmlentities.js')).href);
   const gen = ctx.runPython(GENERATED_REF, {});

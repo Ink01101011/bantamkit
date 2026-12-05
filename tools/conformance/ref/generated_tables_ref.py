@@ -4,7 +4,7 @@
 `bantamkit/_generated/charsets.py` and `htmlentities.py`. The `charsets` suite compares each export
 here with the same export of the port's `dist/`, in the order JS enumerates it, so a generated
 table that lost, gained, reordered or changed one entry is red. It also hands back what the
-product reads (`_codecs312`'s two names, now drawn from the generated module) and the live
+product reads (`_codecs312`'s two names, a literal held equal to the generated module) and the live
 `html.entities.html5`, the table CPython's `html.unescape` reads, for the entity map.
 
 Protocol: one JSON request on stdin (ignored), one JSON response on stdout.
