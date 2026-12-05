@@ -211,6 +211,25 @@ def _adapters(request) -> dict:
             )
         ],
         "DocZipReader.infolist": [_zip_infolist(adapters)],
+        # J96-P: a clean decode, an invalid sequence, an incomplete tail held back; one sheet's
+        # tally (a dated, an unplaced and a duplicated cell, a blank row).
+        "doc_utf8_prefix": [
+            adapters.doc_utf8_prefix(b"ab", True),
+            adapters.doc_utf8_prefix(b"a\xff", True),
+            adapters.doc_utf8_prefix(b"a\xe2\x82", False),
+        ],
+        "doc_sheet_tally": [
+            adapters.doc_sheet_tally(
+                adapters.doc_parse_xml(
+                    b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                    b'<sheetData><row><c r="A1" s="1"><v>1</v></c><c r="A1"><v>2</v></c>'
+                    b'<c r="1"><v>3</v></c></row><row/></sheetData></worksheet>'
+                ),
+                [],
+                ["", "mm-dd-yy"],
+                {"remaining": 1 << 24, "total": 0, "dropped": 0},
+            )
+        ],
         "component._context_in": [
             component._context_in(
                 types.SimpleNamespace(weights={}, strong_window=["p"], graph=None)

@@ -33,7 +33,7 @@ import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
 
 import { CODEC_ALIASES, CODEC_MODULES, MULTI_BYTE_SINGLES, SINGLE_BYTE_TABLES } from './charsets.js';
 import { DocumentReadError } from './docerror.js';
-import type { Document } from './docread.js';
+import { columnIndex, type Document } from './docread.js';
 import { HTML5_ENTITIES } from './htmlentities.js';
 import { PyOSError, pyJoin, pyName } from './memory/pyfs.js';
 import { PY_WS_CLASS, pyRepr, pyStrip } from './pysem.js';
@@ -248,6 +248,27 @@ export function utf8Scan(buf: Uint8Array, final: boolean): Utf8Scan {
 
 export function decodeUtf8(buf: Uint8Array): string {
   return Buffer.from(buf.buffer, buf.byteOffset, buf.length).toString('utf8');
+}
+
+/** What `utf8Prefix` answers: the decoded text and, as `utf8Scan` reports it, where it stopped. */
+export interface Utf8Prefix {
+  /** Bytes `[0, end)` decoded: up to the first invalid sequence, or a held-back final character. */
+  text: string;
+  /** Where the first sequence no continuation could complete begins, or -1. */
+  invalidAt: number;
+  /** CPython's `UnicodeDecodeError.reason` for that sequence. */
+  reason: string;
+}
+
+/**
+ * `utf8Scan` then `decodeUtf8` of the prefix it vouched for, in one call (J96-P): the Python half
+ * is ONE incremental decode, where the two seams decoded every byte twice. `final` is
+ * `utf8Scan`'s; the text is the bytes before `invalidAt`, or before the held-back tail.
+ */
+export function utf8Prefix(buf: Uint8Array, final: boolean): Utf8Prefix {
+  const scan = utf8Scan(buf, final);
+  const end = scan.invalidAt >= 0 ? scan.invalidAt : scan.end;
+  return { text: decodeUtf8(buf.subarray(0, end)), invalidAt: scan.invalidAt, reason: scan.reason };
 }
 
 /**
@@ -664,6 +685,15 @@ export class ZipReader {
 
   static open(path: string): ZipReader {
     return ZipReader.from(readFileSync(pyPathStr(path)), pyPathName(path));
+  }
+
+  /**
+   * `ZipFile.close()` (J96-P): the hand-written reader opened every zip in a `with` block. Nothing
+   * to release here (the archive is one `readFileSync`); the Python half closes the file the
+   * `ZipFile` holds, so a handle no longer waits for the reader to be collected.
+   */
+  close(): void {
+    // A Buffer, not a file descriptor: nothing is open.
   }
 
   static from(data: Buffer, pathName = ''): ZipReader {
@@ -2364,4 +2394,186 @@ export function readPythonOnly(path: string, kind: string): Document | null {
   void path;
   void kind;
   return null;
+}
+
+// ------------------------------------------------------------------ one worksheet's cells
+
+/** `NS_S` (`docread.ts`), the spreadsheetml namespace a cell's tags are expanded with. */
+const SHEET_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}';
+
+/** `seq[index]` for a Python list: a negative index counts from the end (a copy of `docread.ts`'s). */
+function pyIndex<T>(list: readonly T[], index: number): T | undefined {
+  const i = index < 0 ? list.length + index : index;
+  return i >= 0 && i < list.length ? list[i] : undefined;
+}
+
+function cellText(cell: XmlElement, kind: string | undefined, shared: readonly string[]): string {
+  if (kind === 'inlineStr') {
+    const node = cell.first(SHEET_NS + 'is');
+    if (node === undefined) return '';
+    let out = '';
+    for (const t of node.iter(SHEET_NS + 't')) out += t.text;
+    return out;
+  }
+  const value = cell.first(SHEET_NS + 'v');
+  const raw = value === undefined ? '' : value.text;
+  if (kind === 's') {
+    const index = pyInt(raw);
+    const hit = index === null ? undefined : pyIndex(shared, index);
+    if (hit === undefined) {
+      throw new DocumentReadError(
+        `cell ${cell.get('r') ?? 'None'} indexes shared string ${pyRepr(raw)}, ` +
+          `but the table has ${shared.length} entries`,
+      );
+    }
+    return hit;
+  }
+  if (kind === 'b') return raw === '1' ? 'TRUE' : 'FALSE';
+  return raw;
+}
+
+/**
+ * The text of each `<si>` of a shared-string table, in order (`sharedStrings`'s walk, moved here
+ * unchanged, J96-P): its direct `<t>`, or the `<t>` of each `<r>` run, joined; `<rPh>` phonetics
+ * are skipped. The Python half is the hand-written `_shared_strings` loop over the `ET.Element`.
+ */
+export function sharedStringTexts(root: XmlElement): string[] {
+  const out: string[] = [];
+  for (const si of root.children) {
+    const runs: string[] = [];
+    for (const child of si.children) {
+      if (child.tag === SHEET_NS + 't') runs.push(child.text);
+      else if (child.tag === SHEET_NS + 'r') {
+        for (const sub of child.children) if (sub.tag === SHEET_NS + 't') runs.push(sub.text);
+      }
+    }
+    out.push(runs.join(''));
+  }
+  return out;
+}
+
+/** What `sheetTally` hands `sheetRows`: the rendered rows and the counts the omissions are made of. */
+export interface SheetTally {
+  rows: string[];
+  /** Rows that rendered as an empty line. */
+  blank: number;
+  /** Per date format code, per column: the stored numbers it formats. */
+  dated: Map<string, Map<number, number>>;
+  /** Per reason `columnIndex` gave, per column: the cells it could not place. */
+  unplaced: Map<string, Map<number, number>>;
+  /** Per column: the cells a later cell in the same row replaced. */
+  duplicated: Map<number, number>;
+}
+
+/**
+ * The per-cell walk of `sheetRows` (`docread.ts`), moved here unchanged (J96-P): every `<row>`
+ * under `root`, each cell's text placed in its column, one tab-joined line per row, the workbook
+ * budget charged per row, and the counts the omissions are made of. `sheetRows` still builds the
+ * omissions from them, in the order it always did.
+ *
+ * A seam because of speed and nothing else: the Python half is the hand-written `_sheet_rows`
+ * loop (`_cell_text`, `_column`, `_clean`) over the `ET.Element` itself, which ran a 300,000-cell
+ * sheet in a third of the time the generated loop took through the `XmlElement` adapter. It
+ * answers what this one does: `test_docread_seams.py` asks both halves the same sheets, and the
+ * J96-P sweep held every `extract` and `page` answer of the corpus.
+ */
+export function sheetTally(
+  root: XmlElement,
+  shared: readonly string[],
+  dateStyles: readonly string[],
+  budget: { remaining: number; total: number; dropped: number },
+): SheetTally {
+  const rows: string[] = [];
+  let blank = 0;
+  const dated = new Map<string, Map<number, number>>();
+  const unplaced = new Map<string, Map<number, number>>();
+  const duplicated = new Map<number, number>();
+  for (const row of root.iter(SHEET_NS + 'row')) {
+    budget.total += 1;
+    if (budget.remaining <= 0) {
+      budget.dropped += 1;
+      continue;
+    }
+    const cells = new Map<number, string>();
+    let position = 0;
+    for (const cell of row.iter(SHEET_NS + 'c')) {
+      const t = cell.get('t');
+      const text = clean(cellText(cell, t, shared));
+      const at = position;
+      position += 1;
+      if (!text) continue;
+      const [column, unplaceable] = columnIndex(cell.get('r'), at);
+      if (cells.has(column)) duplicated.set(column, (duplicated.get(column) ?? 0) + 1);
+      cells.set(column, text);
+      if (unplaceable) {
+        let seen = unplaced.get(unplaceable);
+        if (seen === undefined) {
+          seen = new Map();
+          unplaced.set(unplaceable, seen);
+        }
+        seen.set(column, (seen.get(column) ?? 0) + 1);
+      }
+      if (t === undefined || t === 'n') {
+        const style = pyInt(cell.get('s') || '0');
+        const code = style === null ? '' : (pyIndex(dateStyles, style) ?? '');
+        if (code) {
+          let columns = dated.get(code);
+          if (columns === undefined) {
+            columns = new Map();
+            dated.set(code, columns);
+          }
+          columns.set(column, (columns.get(column) ?? 0) + 1);
+        }
+      }
+    }
+    // A loop, not `Math.max(...cells.keys())`: spreading 300k keys into one call is a
+    // `RangeError: Maximum call stack size exceeded` (measured, review round 3).
+    let width = 0;
+    for (const column of cells.keys()) if (column + 1 > width) width = column + 1;
+    const fields: string[] = [];
+    for (let k = 0; k < width; k += 1) fields.push(cells.get(k) ?? '');
+    const line = fields.join('\t');
+    budget.remaining -= utf8Length(line);
+    if (!line) blank += 1;
+    rows.push(line);
+  }
+  return { rows, blank, dated, unplaced, duplicated };
+}
+
+// ------------------------------------------------------------------ a document's paragraphs
+
+/** `NS_W` (`docread.ts`), the wordprocessingml namespace. */
+const WORD_NS = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}';
+
+/**
+ * The rows of a `word/document.xml` (`extractDocx`'s walk, moved here unchanged, J96-P): one per
+ * `<w:p>` in document order whose text is not blank, its `<w:t>` runs joined, `<w:tab>`, `<w:br>`
+ * and `<w:cr>` read as a space, a tab or line break in a run flattened (`clean`), the row
+ * stripped. The Python half is the hand-written `extract_docx` loop over the `ET.Element`.
+ */
+export function paragraphRows(root: XmlElement): string[] {
+  const rows: string[] = [];
+  for (const para of root.iter(WORD_NS + 'p')) {
+    const runs: string[] = [];
+    for (const node of para.iter()) {
+      if (node.tag === WORD_NS + 't') runs.push(node.text);
+      else if (node.tag === WORD_NS + 'tab' || node.tag === WORD_NS + 'br' || node.tag === WORD_NS + 'cr') runs.push(' ');
+    }
+    const text = pyStrip(clean(runs.join('')));
+    if (text) rows.push(text);
+  }
+  return rows;
+}
+
+// ------------------------------------------------------------------ a plain text file's lines
+
+/**
+ * One LINE of the file is one row, verbatim (`extractText`'s, moved here unchanged, J96-P): a final
+ * line break ends the last row rather than opening another, and a CRLF's `\r` goes with its `\n`.
+ * The Python half is the hand-written `_text_rows` (`str.split`, no per-line check of the text).
+ */
+export function textRows(text: string): string[] {
+  if (!text) return [];
+  if (text.endsWith('\n')) text = text.slice(0, -1);
+  return text.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
 }

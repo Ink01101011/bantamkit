@@ -58,11 +58,15 @@ import {
   pySplitlines,
   readPrefix,
   readPythonOnly,
+  paragraphRows,
   relsMemberOf,
+  sharedStringTexts,
+  sheetTally,
+  textRows,
   statPath,
   utf8Cut,
   utf8Length,
-  utf8Scan,
+  utf8Prefix,
   ZipMemberUnreadable,
 } from './docseams.js';
 import { pyJoin, pyName, pySuffix } from './memory/pyfs.js';
@@ -183,11 +187,6 @@ function pyLstripChars(s: string, chars: string): string {
 }
 
 /** Python list indexing: negative counts from the end, out of range is `undefined`. */
-function pyIndex<T>(list: readonly T[], index: number): T | undefined {
-  const i = index < 0 ? list.length + index : index;
-  return i >= 0 && i < list.length ? list[i] : undefined;
-}
-
 function pySorted(items: Iterable<string>): string[] {
   return [...items].sort(cmpCodepoint);
 }
@@ -464,6 +463,8 @@ const MIME_HEADER = /^[A-Za-z][A-Za-z0-9-]*:[ \t]/;
 // The C0 codes a plain-text document legitimately carries: tab, the newline family, and ESC.
 const TEXT_CONTROLS = new Set([0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1b]);
 
+// Not called by this module since J96-P (`textKind` tests `BINARY_CONTROL`); kept as the
+// per-code definition the class is held to (`test_docread.py` compares the two over every code).
 function isBinaryControl(code: number): boolean {
   return code < 0x20 && !TEXT_CONTROLS.has(code);
 }
@@ -494,7 +495,7 @@ function zipKind(path: string, head: Uint8Array): [Container, ZipReader | null] 
   const named = pySuffix(path).toLowerCase().replace(/^\.+/, '');
   let names: string[];
   let mimetype = '';
-  let zf: ZipReader;
+  let zf: ZipReader | null = null;
   try {
     zf = ZipReader.open(path);
     names = zf.namelist();
@@ -503,6 +504,8 @@ function zipKind(path: string, head: Uint8Array): [Container, ZipReader | null] 
     // `DocumentReadError` it raises leaves this function the way `_zip_kind` lets `_read`'s.
     if (names.includes('mimetype')) mimetype = decodeUtf8(readMember(zf, 'mimetype', path));
   } catch (err) {
+    // `_zip_kind`'s `with` closed the archive on the way out of a failed read (J96-P).
+    if (zf !== null) zf.close();
     if (err instanceof BadZipFile || isOsError(err)) {
       return [
         new Container(
@@ -533,9 +536,9 @@ function lookup<T>(rec: Readonly<Record<string, T>>, key: string): T | undefined
 
 /** Decode a TRUNCATED sample, tolerating a character the sample cut in half. */
 function decodeHead(head: Uint8Array): string | null {
-  const scan = utf8Scan(head, head.length < HEAD_BYTES);
-  if (scan.invalidAt >= 0) return null;
-  return decodeUtf8(head.subarray(0, scan.end));
+  const decoded = utf8Prefix(head, head.length < HEAD_BYTES);
+  if (decoded.invalidAt >= 0) return null;
+  return decoded.text;
 }
 
 function textKind(head: Uint8Array, named: string): Container | null {
@@ -552,20 +555,19 @@ function textKind(head: Uint8Array, named: string): Container | null {
   if (htmlHead(stripped)) {
     return new Container('html', 'an HTML document', named);
   }
-  let binary = false;
-  for (const ch of text) {
-    if (isBinaryControl(ch.codePointAt(0) as number)) {
-      binary = true;
-      break;
-    }
-  }
-  if (!binary) return new Container('text', 'plain text in no document container', named);
+  // One regex search, not a loop of `isBinaryControl` over the code points (J96-P): the class
+  // is the same 26 codes, all below U+0020, so a UTF-16 unit matches it exactly where a code
+  // point does (a surrogate is never one of them).
+  if (!BINARY_CONTROL.test(text)) return new Container('text', 'plain text in no document container', named);
   return null;
 }
 
 /** What `path` IS. Magic bytes, then a zip's member list. The suffix is never consulted. */
 export function sniff(path: string): Container {
-  return sniffOpen(path)[0];
+  const [container, opened] = sniffOpen(path);
+  // The hand-written `sniff` read a zip inside a `with`; the reader it does not hand on is closed.
+  if (opened !== null) opened.close();
+  return container;
 }
 
 /**
@@ -985,47 +987,12 @@ const COLUMN_OF = new Map<string, number>();
 
 function sharedStrings(zf: ZipReader, path: string): string[] {
   if (!zf.has('xl/sharedStrings.xml')) return [];
-  const out: string[] = [];
   // `readMember` and not `zf.read`, as `_shared_strings` calls `_read` and not `zf.read`: the
   // string table is a part this reader cannot do without, so a damaged or encrypted one owes
   // the reader's own sentence — and it is the member ceiling's door one call before any
-  // worksheet reaches it, which is where a workbook's biggest part actually is.
-  for (const si of parsePart(readMember(zf, 'xl/sharedStrings.xml', path), 'xl/sharedStrings.xml', path).children) {
-    const runs: string[] = [];
-    for (const child of si.children) {
-      if (child.tag === NS_S + 't') runs.push(child.text);
-      else if (child.tag === NS_S + 'r') {
-        for (const sub of child.children) if (sub.tag === NS_S + 't') runs.push(sub.text);
-      }
-    }
-    out.push(runs.join(''));
-  }
-  return out;
-}
-
-function cellText(cell: XmlElement, kind: string | undefined, shared: readonly string[]): string {
-  if (kind === 'inlineStr') {
-    const node = cell.first(NS_S + 'is');
-    if (node === undefined) return '';
-    let out = '';
-    for (const t of node.iter(NS_S + 't')) out += t.text;
-    return out;
-  }
-  const value = cell.first(NS_S + 'v');
-  const raw = value === undefined ? '' : value.text;
-  if (kind === 's') {
-    const index = pyInt(raw);
-    const hit = index === null ? undefined : pyIndex(shared, index);
-    if (hit === undefined) {
-      throw new DocumentReadError(
-        `cell ${cell.get('r') ?? 'None'} indexes shared string ${pyRepr(raw)}, ` +
-          `but the table has ${shared.length} entries`,
-      );
-    }
-    return hit;
-  }
-  if (kind === 'b') return raw === '1' ? 'TRUE' : 'FALSE';
-  return raw;
+  // worksheet reaches it, which is where a workbook's biggest part actually is. The walk of its
+  // `<si>` entries is the `sharedStringTexts` seam (J96-P, `docseams.ts`).
+  return sharedStringTexts(parsePart(readMember(zf, 'xl/sharedStrings.xml', path), 'xl/sharedStrings.xml', path));
 }
 
 /**
@@ -1058,60 +1025,13 @@ function sheetRows(
   dateStyles: readonly string[] = [],
   budget: TextBudget = { remaining: XLSX_MAX_TEXT_BYTES, total: 0, dropped: 0 },
 ): [string[], Omission[]] {
-  const rows: string[] = [];
-  let blank = 0;
-  const dated = new Map<string, Map<number, number>>();
-  const unplaced = new Map<string, Map<number, number>>();
-  const duplicated = new Map<number, number>();
-  for (const row of root.iter(NS_S + 'row')) {
-    budget.total += 1;
-    if (budget.remaining <= 0) {
-      budget.dropped += 1;
-      continue;
-    }
-    const cells = new Map<number, string>();
-    let position = 0;
-    for (const cell of row.iter(NS_S + 'c')) {
-      const t = cell.get('t');
-      const text = clean(cellText(cell, t, shared));
-      const at = position;
-      position += 1;
-      if (!text) continue;
-      const [column, unplaceable] = columnIndex(cell.get('r'), at);
-      if (cells.has(column)) duplicated.set(column, (duplicated.get(column) ?? 0) + 1);
-      cells.set(column, text);
-      if (unplaceable) {
-        let seen = unplaced.get(unplaceable);
-        if (seen === undefined) {
-          seen = new Map();
-          unplaced.set(unplaceable, seen);
-        }
-        seen.set(column, (seen.get(column) ?? 0) + 1);
-      }
-      if (t === undefined || t === 'n') {
-        const style = pyInt(cell.get('s') || '0');
-        const code = style === null ? '' : (pyIndex(dateStyles, style) ?? '');
-        if (code) {
-          let columns = dated.get(code);
-          if (columns === undefined) {
-            columns = new Map();
-            dated.set(code, columns);
-          }
-          columns.set(column, (columns.get(column) ?? 0) + 1);
-        }
-      }
-    }
-    // A loop, not `Math.max(...cells.keys())`: spreading 300k keys into one call is a
-    // `RangeError: Maximum call stack size exceeded` (measured, review round 3).
-    let width = 0;
-    for (const column of cells.keys()) if (column + 1 > width) width = column + 1;
-    const fields: string[] = [];
-    for (let k = 0; k < width; k += 1) fields.push(cells.get(k) ?? '');
-    const line = fields.join('\t');
-    budget.remaining -= utf8Length(line);
-    if (!line) blank += 1;
-    rows.push(line);
-  }
+  // The per-cell walk is the `sheetTally` seam (J96-P, `docseams.ts`): the counts it hands back
+  // are the ones the loop that stood here kept, and the omissions are still built here.
+  const tally = sheetTally(root, shared, dateStyles, budget);
+  const blank = tally.blank;
+  const dated = tally.dated;
+  const unplaced = tally.unplaced;
+  const duplicated = tally.duplicated;
   const omissions: Omission[] = [];
   if (blank) omissions.push(new Omission(OMIT_BLANK_ROWS, blank));
   for (const code of pySorted(dated.keys())) {
@@ -1158,7 +1078,7 @@ function sheetRows(
       ),
     );
   }
-  return [rows, omissions];
+  return [tally.rows, omissions];
 }
 
 function worksheetTargets(zf: ZipReader, path: string): [string, string | undefined][] {
@@ -1208,54 +1128,58 @@ function mediaOmission(media: Map<string, number>): Omission[] {
  */
 export function extractXlsx(path: string, opened: ZipReader | null = null): Document {
   const zf = opened ?? openZip(path);
-  const budget: TextBudget = { remaining: XLSX_MAX_TEXT_BYTES, total: 0, dropped: 0 };
-  const shared = sharedStrings(zf, path);
-  const dateStyles = dateFormats(zf);
-  const media = mediaIndex(zf);
-  const parts: Part[] = [];
-  let index = 0;
-  for (const [name, target] of worksheetTargets(zf, path)) {
-    if (target === undefined) {
-      throw new DocumentReadError(`sheet ${pyRepr(name)} has no resolvable worksheet part`);
+  // A reader this call opened is closed on the way out, as `extract_xlsx`'s `with` closed it
+  // (J96-P); one `extract` handed in is `extract`'s to close.
+  try {
+    const budget: TextBudget = { remaining: XLSX_MAX_TEXT_BYTES, total: 0, dropped: 0 };
+    const shared = sharedStrings(zf, path);
+    const dateStyles = dateFormats(zf);
+    const media = mediaIndex(zf);
+    const parts: Part[] = [];
+    let index = 0;
+    for (const [name, target] of worksheetTargets(zf, path)) {
+      if (target === undefined) {
+        throw new DocumentReadError(`sheet ${pyRepr(name)} has no resolvable worksheet part`);
+      }
+      const sheet = parsePart(readMember(zf, target, path), target, path);
+      const [rows, sheetOmissions] = sheetRows(sheet, shared, dateStyles, budget);
+      const omissions = [...mediaOmission(anchoredMedia(zf, target, media)), ...sheetOmissions];
+      parts.push(new Part(name, index, rows, omissions));
+      index += 1;
     }
-    const sheet = parsePart(readMember(zf, target, path), target, path);
-    const [rows, sheetOmissions] = sheetRows(sheet, shared, dateStyles, budget);
-    const omissions = [...mediaOmission(anchoredMedia(zf, target, media)), ...sheetOmissions];
-    parts.push(new Part(name, index, rows, omissions));
-    index += 1;
+    const capped: Omission[] = [];
+    if (budget.dropped) {
+      capped.push(
+        new Omission(
+          OMIT_SIZE_CAP,
+          budget.dropped,
+          0,
+          [],
+          `${budget.total} rows in this workbook; this reader renders ${XLSX_MAX_TEXT_BYTES} bytes of cell text`,
+        ),
+      );
+    }
+    return new Document('xlsx', parts, [...capped, ...mediaOmission(media)]);
+  } finally {
+    if (opened === null) zf.close();
   }
-  const capped: Omission[] = [];
-  if (budget.dropped) {
-    capped.push(
-      new Omission(
-        OMIT_SIZE_CAP,
-        budget.dropped,
-        0,
-        [],
-        `${budget.total} rows in this workbook; this reader renders ${XLSX_MAX_TEXT_BYTES} bytes of cell text`,
-      ),
-    );
-  }
-  return new Document('xlsx', parts, [...capped, ...mediaOmission(media)]);
 }
 
 export function extractDocx(path: string, opened: ZipReader | null = null): Document {
   const zf = opened ?? openZip(path);
-  const root = parsePart(readMember(zf, 'word/document.xml', path), 'word/document.xml', path);
-  const media = mediaIndex(zf);
-  const anchored = mediaOmission(anchoredMedia(zf, 'word/document.xml', media));
-  const rows: string[] = [];
-  for (const para of root.iter(NS_W + 'p')) {
-    const runs: string[] = [];
-    for (const node of para.iter()) {
-      if (node.tag === NS_W + 't') runs.push(node.text);
-      else if (node.tag === NS_W + 'tab' || node.tag === NS_W + 'br' || node.tag === NS_W + 'cr') runs.push(' ');
-    }
-    const text = pyStrip(clean(runs.join('')));
-    if (text) rows.push(text);
+  // Closed as `extractXlsx` closes it (J96-P).
+  try {
+    const root = parsePart(readMember(zf, 'word/document.xml', path), 'word/document.xml', path);
+    const media = mediaIndex(zf);
+    const anchored = mediaOmission(anchoredMedia(zf, 'word/document.xml', media));
+    // The paragraph walk is the `paragraphRows` seam (J96-P, `docseams.ts`): one row per `<w:p>`
+    // with text, its `<w:t>` runs joined and `<w:tab>` / `<w:br>` / `<w:cr>` read as a space.
+    const rows = paragraphRows(root);
+    const body = new Part('document', 0, rows, anchored);
+    return new Document('docx', [body], mediaOmission(media));
+  } finally {
+    if (opened === null) zf.close();
   }
-  const body = new Part('document', 0, rows, anchored);
-  return new Document('docx', [body], mediaOmission(media));
 }
 
 /**
@@ -1385,11 +1309,7 @@ function nonempty(doc: Document, path: string, why: string): Document {
 
 // --------------------------------------------------------------- plain text, in no container
 
-function textRows(text: string): string[] {
-  if (!text) return [];
-  if (text.endsWith('\n')) text = text.slice(0, -1);
-  return text.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
-}
+// One line of the file is one row (`textRows`, a seam since J96-P: `docseams.ts`).
 
 // `_opened` is never read: `extract` hands every reader the zip it opened (`EXTRACTORS`), and a
 // compiled function refuses an argument it does not declare where JS drops it.
@@ -1398,14 +1318,13 @@ export function extractText(path: string, _opened: ZipReader | null = null): Doc
   let raw = readPrefix(path, TEXT_MAX_BYTES + 1);
   const capped = raw.length > TEXT_MAX_BYTES;
   if (capped) raw = raw.subarray(0, TEXT_MAX_BYTES);
-  const scan = utf8Scan(raw, !capped);
+  // One decode (`utf8Prefix`, J96-P): the text up to the first invalid sequence, or up to a
+  // final character the cap cut in half.
+  const decoded = utf8Prefix(raw, !capped);
   let why = '';
-  let text: string;
-  if (scan.invalidAt >= 0) {
-    text = decodeUtf8(raw.subarray(0, scan.invalidAt));
-    why = `byte ${scan.invalidAt} begins a sequence that is not UTF-8 (${scan.reason})`;
-  } else {
-    text = decodeUtf8(raw.subarray(0, scan.end));
+  let text = decoded.text;
+  if (decoded.invalidAt >= 0) {
+    why = `byte ${decoded.invalidAt} begins a sequence that is not UTF-8 (${decoded.reason})`;
   }
   const control = BINARY_CONTROL.exec(text);
   if (control !== null) {
@@ -1456,14 +1375,20 @@ export function extract(path: string): Document {
   // kind is known, and handing it to the extractor is the whole of entries (a)/(j). It goes no
   // further than this call.
   const [container, opened] = sniffOpen(path);
-  const reader = lookup(EXTRACTORS, container.kind);
-  if (reader !== undefined) return reader(path, opened);
-  // The Python server's own readers for pdf, doc and rtf (`readPythonOnly`, `docseams.ts`):
-  // `null` on Node, which refuses those three by name below.
-  const own = readPythonOnly(path, container.kind);
-  if (own !== null) return own;
-  if (NODE_REFUSED.has(container.kind)) throw refuse(path, container, nodeRefusal(container.kind));
-  throw refuse(path, container, unsupportedRemedy());
+  // It is closed here whatever the extractor did (J96-P): the hand-written reader read every zip
+  // inside a `with`, so no handle outlived the call, a refusal included.
+  try {
+    const reader = lookup(EXTRACTORS, container.kind);
+    if (reader !== undefined) return reader(path, opened);
+    // The Python server's own readers for pdf, doc and rtf (`readPythonOnly`, `docseams.ts`):
+    // `null` on Node, which refuses those three by name below.
+    const own = readPythonOnly(path, container.kind);
+    if (own !== null) return own;
+    if (NODE_REFUSED.has(container.kind)) throw refuse(path, container, nodeRefusal(container.kind));
+    throw refuse(path, container, unsupportedRemedy());
+  } finally {
+    if (opened !== null) opened.close();
+  }
 }
 
 /** Slice `limit` rows from `part` starting at `offset`, optionally under a byte ceiling. */

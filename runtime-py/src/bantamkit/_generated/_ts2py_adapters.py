@@ -112,6 +112,7 @@ __all__ = [
     "doc_is_unreadable_optional",
     "doc_mime_leaves",
     "doc_norm_join",
+    "doc_paragraph_rows",
     "doc_parse_xml",
     "doc_posix_dirname",
     "doc_py_codec_module",
@@ -122,10 +123,14 @@ __all__ = [
     "doc_read_prefix",
     "doc_read_python_only",
     "doc_rels_member_of",
+    "doc_shared_string_texts",
+    "doc_sheet_tally",
     "doc_stat_path",
+    "doc_text_rows",
     "doc_unescape",
     "doc_utf8_cut",
     "doc_utf8_length",
+    "doc_utf8_prefix",
     "doc_utf8_scan",
     "BigIntStats",
     "CountsView",
@@ -1681,8 +1686,8 @@ def _doc_zip_read(zf, name):
 class DocZipReader(_JsObject):
 
     _js_name = "ZipReader"
-    _js_own = frozenset({"namelist", "infolist", "has", "declaredSize", "read"})
-    _js_own_methods = frozenset({"namelist", "infolist", "has", "declaredSize", "read"})
+    _js_own = frozenset({"namelist", "infolist", "has", "declaredSize", "read", "close"})
+    _js_own_methods = frozenset({"namelist", "infolist", "has", "declaredSize", "read", "close"})
 
     def __init__(self, zf=None, *_):
         object.__setattr__(self, "_zf", zf)
@@ -1728,6 +1733,9 @@ class DocZipReader(_JsObject):
     def read(self, name, *_):
         return _doc_zip_read(self._zf, name)
 
+    def close(self, *_):
+        self._zf.close()
+
 
 setattr(DocZipReader, "from", DocZipReader._from)
 DocZipReader.__name__ = "ZipReader"
@@ -1753,6 +1761,19 @@ def doc_utf8_scan(buf, final, *_):
 
 def doc_decode_utf8(buf, *_):
     return bytes(buf).decode("utf-8", "replace")
+
+
+def doc_utf8_prefix(buf, final, *_):
+    import codecs
+
+    data = bytes(buf)
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        text = decoder.decode(data, final=bool(final))
+    except UnicodeDecodeError as error:
+        at = error.start
+        return {"text": data[:at].decode("utf-8"), "invalidAt": at, "reason": error.reason}
+    return {"text": text, "invalidAt": -1, "reason": ""}
 
 
 def doc_utf8_length(text, *_):
@@ -1919,6 +1940,149 @@ def doc_is_unreadable_optional(error, *_):
 
 def doc_error_message(error, *_):
     return str(error)
+
+
+_DOC_SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_DOC_CELL_REF = _re.compile(r"([A-Za-z]+)[0-9]+", _re.ASCII)
+_DOC_UNPLACED_SHAPE = "the column of a cell whose reference is not letters then digits"
+_DOC_UNPLACED_RANGE = "the column of a cell past XFD, the last column the format has"
+_DOC_MAX_COLUMNS = 16384
+
+
+def _doc_column(ref, fallback):
+    if not ref:
+        return fallback, ""
+    match = _DOC_CELL_REF.fullmatch(ref)
+    if match is None:
+        return fallback, _DOC_UNPLACED_SHAPE
+    letters = match.group(1)
+    if len(letters) > 3:
+        return fallback, _DOC_UNPLACED_RANGE
+    index = 0
+    for char in letters.upper():
+        index = index * 26 + (ord(char) - 64)
+    if index > _DOC_MAX_COLUMNS:
+        return fallback, _DOC_UNPLACED_RANGE
+    return index - 1, ""
+
+
+def _doc_cell_text(cell, kind, shared, error):
+    if kind == "inlineStr":
+        node = cell.find(_DOC_SHEET_NS + "is")
+        return "" if node is None else "".join(t.text or "" for t in node.iter(_DOC_SHEET_NS + "t"))
+    value = cell.find(_DOC_SHEET_NS + "v")
+    raw = "" if value is None or value.text is None else value.text
+    if kind == "s":
+        try:
+            return shared[int(raw)]
+        except (ValueError, IndexError):
+            raise error(
+                f"cell {cell.get('r')} indexes shared string {raw!r}, "
+                f"but the table has {len(shared)} entries"
+            ) from None
+    if kind == "b":
+        return "TRUE" if raw == "1" else "FALSE"
+    return raw
+
+
+def doc_shared_string_texts(root, *_):
+    t_tag, r_tag = _DOC_SHEET_NS + "t", _DOC_SHEET_NS + "r"
+    out = []
+    for si in root._element:
+        runs = []
+        for child in si:  # direct <t>, or <r><t> runs. <rPh> phonetics are skipped.
+            if child.tag == t_tag:
+                runs.append(child.text or "")
+            elif child.tag == r_tag:
+                runs.extend(sub.text or "" for sub in child if sub.tag == t_tag)
+        out.append("".join(runs))
+    return out
+
+
+_DOC_WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def doc_paragraph_rows(root, *_):
+    p_tag, t_tag = _DOC_WORD_NS + "p", _DOC_WORD_NS + "t"
+    breaks = (_DOC_WORD_NS + "tab", _DOC_WORD_NS + "br", _DOC_WORD_NS + "cr")
+    rows = []
+    for para in root._element.iter(p_tag):
+        runs = []
+        for node in para.iter():
+            if node.tag == t_tag:
+                runs.append(node.text or "")
+            elif node.tag in breaks:
+                runs.append(" ")
+        text = "".join(runs).replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
+        if text:  # blank paragraphs are dropped: real Word files are full of them
+            rows.append(text)
+    return rows
+
+
+def doc_text_rows(text, *_):
+    if not text:
+        return []
+    if text.endswith("\n"):
+        text = text[:-1]
+    return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+
+
+def _doc_js_map(counts):
+    out = _JsMap()
+    for key, value in counts.items():
+        out.set(key, _doc_js_map(value) if isinstance(value, dict) else value)
+    return out
+
+
+def doc_sheet_tally(root, shared, date_styles, budget, *_):
+    from .docerror import DocumentReadError
+
+    row_tag, cell_tag = _DOC_SHEET_NS + "row", _DOC_SHEET_NS + "c"
+    rows = []
+    blank = 0
+    dated = {}
+    unplaced = {}
+    duplicated = {}
+    for row in root._element.iter(row_tag):
+        budget["total"] += 1
+        if budget["remaining"] <= 0:
+            budget["dropped"] += 1
+            continue
+        cells = {}
+        for position, cell in enumerate(row.iter(cell_tag)):
+            kind = cell.get("t")
+            text = _doc_cell_text(cell, kind, shared, DocumentReadError)
+            text = text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+            if not text:
+                continue
+            column, unplaceable = _doc_column(cell.get("r"), position)
+            if column in cells:
+                duplicated[column] = duplicated.get(column, 0) + 1
+            cells[column] = text
+            if unplaceable:
+                seen = unplaced.setdefault(unplaceable, {})
+                seen[column] = seen.get(column, 0) + 1
+            if kind is None or kind == "n":  # a stored number; anything else is not a serial
+                try:
+                    code = date_styles[int(cell.get("s") or 0)]
+                except (ValueError, IndexError):
+                    code = ""
+                if code:
+                    columns = dated.setdefault(code, {})
+                    columns[column] = columns.get(column, 0) + 1
+        width = max(cells) + 1 if cells else 0
+        line = "\t".join(cells.get(i, "") for i in range(width))
+        budget["remaining"] -= len(line) if line.isascii() else len(line.encode())
+        if not line:
+            blank += 1
+        rows.append(line)
+    return {
+        "rows": rows,
+        "blank": blank,
+        "dated": _doc_js_map(dated),
+        "unplaced": _doc_js_map(unplaced),
+        "duplicated": _doc_js_map(duplicated),
+    }
 
 
 def doc_read_python_only(path, kind, *_):

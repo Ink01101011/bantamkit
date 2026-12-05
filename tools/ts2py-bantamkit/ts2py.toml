@@ -1545,6 +1545,41 @@ why = "Node builtin `Buffer.toString('utf8')`: WHATWG UTF-8 decode, one U+FFFD p
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
+name = "utf8Prefix"
+py_name = "doc_utf8_prefix"
+kind = "function"
+why = "Python is the reference (J96-P): `utf8Scan` and `decodeUtf8` of the prefix it vouched for, in one call; the Python half is the ONE `codecs.getincrementaldecoder('utf-8')().decode(buf, final)` the hand-written `extract_text` and `_decode_head` made, keeping its text (and `raw[:start].decode()` past an invalid sequence), where the two rows decoded every byte twice. The same `start` / `reason` as `utf8Scan`'s row."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "sheetTally"
+py_name = "doc_sheet_tally"
+kind = "function"
+why = "Python is the reference (J96-P): the per-cell walk of one worksheet, the hand-written `_sheet_rows` loop (`_cell_text`, `_column`, `_clean`, `len(line.encode())`, the workbook budget charged per row) over the `ET.Element` the `XmlElement` row wraps, answering the rows and the counts `sheetRows` builds its omissions from (`_JsMap`s, as the TypeScript's `Map`s). A seam for speed only: the generated loop took 3.5x the hand-written one on a 300,000-cell sheet. Its errors are the generated `DocumentReadError`, the class the generated loop raised."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "sharedStringTexts"
+py_name = "doc_shared_string_texts"
+kind = "function"
+why = "Python is the reference (J96-P): the walk of a shared-string table, the hand-written `_shared_strings` loop over the `ET.Element` (each `<si>`'s direct `<t>` text or its `<r><t>` runs, `text or ''`, joined). A seam for speed only: through the `XmlElement` row every `<si>` and child was a wrapper and three field reads."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "paragraphRows"
+py_name = "doc_paragraph_rows"
+kind = "function"
+why = "Python is the reference (J96-P): the paragraph walk of `word/document.xml`, the hand-written `extract_docx` loop over the `ET.Element` (`<w:t>` text, `<w:tab>` / `<w:br>` / `<w:cr>` as a space, `_clean(...).strip()`, blank paragraphs dropped). A seam for speed only: the generated walk took 1.6x the hand-written reader's whole `extract` on a 2,000-node document."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "textRows"
+py_name = "doc_text_rows"
+kind = "function"
+why = "Python is the reference (J96-P): the hand-written `_text_rows` (one row per `\\n`-separated line, a final line break ending the last row, a trailing `\\r` dropped), as a list. A seam for speed only: the text is decoded UTF-8, so CPython's `str.split` answers the units JS splits, and the runtime's `split` re-encoded a 13 MB text to prove it."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
 name = "utf8Length"
 py_name = "doc_utf8_length"
 kind = "function"
@@ -1751,8 +1786,8 @@ module = "runtime-ts/src/docseams.ts"
 name = "ZipReader"
 py_name = "DocZipReader"
 kind = "imported-class"
-methods = ["open", "from", "namelist", "infolist", "has", "declaredSize", "read"]
-why = "Python is the reference: `ZipReader` is `zipfile.ZipFile` read-only (its doc comment); the adapter IS a `ZipFile` over the file's bytes, `read` / `getinfo(name).file_size` / `namelist()` / `infolist()` as the hand-written `_read`, `_media_index` and `_zip_kind` call them, and `zipfile`'s errors restated as the classes below so a compiled `catch` sees them (`BadZipFile`, `zlib.error` -> `ZlibError` named `error`, `RuntimeError` / `NotImplementedError` -> `ZipMemberUnreadable`, `KeyError` -> a `RangeError`). DZ1-DZ3 unruled: zipfile's checks stay."
+methods = ["open", "from", "namelist", "infolist", "has", "declaredSize", "read", "close"]
+why = "Python is the reference: `ZipReader` is `zipfile.ZipFile` read-only (its doc comment); the adapter IS a `ZipFile` over the file's bytes, `read` / `getinfo(name).file_size` / `namelist()` / `infolist()` as the hand-written `_read`, `_media_index` and `_zip_kind` call them, and `zipfile`'s errors restated as the classes below so a compiled `catch` sees them (`BadZipFile`, `zlib.error` -> `ZlibError` named `error`, `RuntimeError` / `NotImplementedError` -> `ZipMemberUnreadable`, `KeyError` -> a `RangeError`). DZ1-DZ3 unruled: zipfile's checks stay. `close` (J96-P) is `ZipFile.close()`, which the hand-written reader's `with` blocks made; a no-op on Node, whose reader holds a Buffer and no file."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"

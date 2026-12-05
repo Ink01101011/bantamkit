@@ -68,6 +68,10 @@ const DICTS = [
   { file: 'src/docseams.ts', type: 'Utf8Scan', provider: 'doc_utf8_scan' },
   { file: 'src/docseams.ts', type: 'MimeLeaf', provider: 'doc_mime_leaves' },
   { file: 'src/docseams.ts', type: '{ filename: string; fileSize: number; isDir: boolean; }', provider: 'DocZipReader.infolist' },
+  // J96-P: `utf8Prefix`'s `{text, invalidAt, reason}` and a worksheet's `sheetTally`
+  // `{rows, blank, dated, unplaced, duplicated}`.
+  { file: 'src/docseams.ts', type: 'Utf8Prefix', provider: 'doc_utf8_prefix' },
+  { file: 'src/docseams.ts', type: 'SheetTally', provider: 'doc_sheet_tally' },
 ];
 
 /**

@@ -62,6 +62,7 @@ const tree = (e) => ({
 });
 const shape = (v) => {
   if (v instanceof Uint8Array) return { b: Buffer.from(v).toString('base64') };
+  if (v instanceof Map) return { map: [...v.entries()].map(([k, x]) => [k, shape(x)]) };
   if (v instanceof s.XmlElement) return tree(v);
   if (Array.isArray(v)) return v.map(shape);
   if (v && typeof v === 'object') {
@@ -74,6 +75,7 @@ const zipCall = (data, method, ...rest) => {
   if (method === 'namelist') return zr.namelist();
   if (method === 'infolist') return zr.infolist();
   if (method === 'has') return zr.has(rest[0]);
+  if (method === 'close') return [zr.close(), zr.namelist()];
   return method === 'declaredSize' ? zr.declaredSize(rest[0]) : zr.read(rest[0]);
 };
 const out = cases.map(([seam, args]) => {
@@ -81,8 +83,19 @@ const out = cases.map(([seam, args]) => {
     const a = args.map(arg);
     if (seam === 'zip') return shape(zipCall(...a));
     if (seam === 'relTarget') return s.normJoin(s.posixDirname(a[0]), a[1]);
+    if (seam === 'sheetTally') {
+      const budget = a[3];
+      return shape({ tally: s.sheetTally(s.parseXml(a[0]), a[1], a[2], budget), budget });
+    }
+    if (seam === 'sharedStringTexts' || seam === 'paragraphRows') {
+      return shape(s[seam](s.parseXml(a[0])));
+    }
     return shape(s[seam](...a));
   } catch (err) {
+    // The reader's own refusal is compared by its sentence; any other raise by the fact of it.
+    if (seam === 'sheetTally' && err instanceof Error && err.name === 'DocumentReadError') {
+      return { raised: err.message };
+    }
     return { raised: true };
   }
 });
@@ -92,6 +105,8 @@ process.stdout.write(JSON.stringify(out));
 _PY = {
     "bytesRepr": A.doc_bytes_repr,
     "utf8Scan": A.doc_utf8_scan,
+    "utf8Prefix": A.doc_utf8_prefix,
+    "textRows": A.doc_text_rows,
     "decodeUtf8": A.doc_decode_utf8,
     "utf8Length": A.doc_utf8_length,
     "utf8Cut": A.doc_utf8_cut,
@@ -131,6 +146,8 @@ def _py_shape(value):
         return [_py_shape(v) for v in value]
     if isinstance(value, dict):
         return {k: _py_shape(v) for k, v in value.items()}
+    if isinstance(value, A._JsMap):
+        return {"map": [[k, _py_shape(v)] for k, v in value]}
     if value is A._JS_UNDEFINED:
         return None
     return value
@@ -138,6 +155,10 @@ def _py_shape(value):
 
 def _py_zip(data: bytes, method: str, *rest):
     zr = getattr(A.DocZipReader, "from")(data)
+    if method == "close":
+        # `close()` answers nothing on both sides; the reader still answers `namelist` (Node's
+        # holds its Buffer; `ZipFile.namelist()` reads the directory already loaded).
+        return [zr.close(), zr.namelist()]
     return getattr(zr, method)(*rest)
 
 
@@ -150,10 +171,22 @@ def _python(cases: list) -> list:
                 value = _py_zip(*real)
             elif seam == "relTarget":
                 value = A.doc_norm_join(A.doc_posix_dirname(real[0]), real[1])
+            elif seam == "sheetTally":
+                budget = real[3]
+                tally = A.doc_sheet_tally(A.doc_parse_xml(real[0]), real[1], real[2], budget)
+                value = {"tally": tally, "budget": budget}
+            elif seam in ("sharedStringTexts", "paragraphRows"):
+                walk = A.doc_paragraph_rows
+                if seam == "sharedStringTexts":
+                    walk = A.doc_shared_string_texts
+                value = walk(A.doc_parse_xml(real[0]))
             else:
                 value = _PY[seam](*real)
             out.append(_py_shape(value))
-        except Exception:  # noqa: BLE001 - a raise on either side is the answer compared
+        except Exception as error:  # noqa: BLE001 - a raise on either side is the answer compared
+            if seam == "sheetTally" and type(error).__name__ == "DocumentReadError":
+                out.append({"raised": str(error)})
+                continue
             out.append({"raised": True})
     return out
 
@@ -238,11 +271,92 @@ _ODD_MEMBERS = ["xl/./worksheets/sheet1.xml", "xl//a.xml", "xl/../xl/a.xml", "a.
 _TARGETS = ["media/i.png", "../media/i.png", ".", "./x.xml", "a/../../b"]
 
 
+_NS_S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+
+def _sheet(rows: list[list[str]]) -> bytes:
+    """A worksheet whose rows hold these `<c>` bodies (attributes and children, as written)."""
+    body = "".join("<row>" + "".join(f"<c {c}" for c in row) + "</row>" for row in rows)
+    return f'<worksheet xmlns="{_NS_S}"><sheetData>{body}</sheetData></worksheet>'.encode()
+
+
+# Cells as `<c ` continues them: every `t` kind, every reference shape `columnIndex` places or
+# refuses, shared-string indexes in and out of range, styles in and out of the date table, text
+# carrying a tab / CR / LF, astral text, a duplicate column, and cells with nothing in them.
+_CELLS = [
+    'r="A1"><v>1</v></c>', 'r="B1" t="s"><v>0</v></c>', 'r="C1" t="s"><v>-1</v></c>',
+    'r="D1" t="inlineStr"><is><t>in</t><r><t>line</t></r></is></c>', 'r="E1" t="b"><v>1</v></c>',
+    'r="F1" t="b"><v>0</v></c>',
+    'r="G1" t="str"><v>a\tb\rc\nd</v></c>', 'r="H1" t="e"><v>#N/A</v></c>',
+    'r="I1" s="1"><v>45000</v></c>',
+    'r="J1" s="2" t="n"><v>1.5</v></c>', 'r="K1" s="-1"><v>2</v></c>',
+    'r="L1" s="99"><v>3</v></c>', 'r="M1" s="x"><v>4</v></c>', 'r="N1" s=""><v>5</v></c>',
+    'r="ß1"><v>6</v></c>', 'r="AAAA1"><v>7</v></c>',
+    'r="XFE1"><v>8</v></c>', 'r="XFD1"><v>9</v></c>',
+    'r="B7 "><v>10</v></c>', 'r="1"><v>11</v></c>', 'r="a1"><v>12</v></c>', 'r=""><v>13</v></c>',
+    '><v>14</v></c>', 'r="A1"><v>dup</v></c>', 'r="Z1"/>', 'r="Y1"><v></v></c>',
+    'r="X1" t="inlineStr"/>', 'r="W1"><v>😀ž</v></c>', 'r="V1" t="s"><v> 1 </v></c>',
+    'r="U1" t="s"><v>1_0</v></c>',
+]
+_SHARED = ["zero", "one\tTAB", "", "😀"] + [f"s{i}" for i in range(7)]
+_STYLES = ["", "mm-dd-yy", "[h]:mm:ss"]
+_BAD_CELLS = [
+    'r="A1" t="s"><v>99</v></c>', 'r="A1" t="s"><v>x</v></c>', 't="s"><v>1.0</v></c>',
+    'r="A1" t="s"/>', 'r="A1" t="s"><v>' + "9" * 4400 + "</v></c>",
+]
+
+
+def _sheet_cases() -> list:
+    rnd = __import__("random").Random(9601)
+    sheets = [[], [[]], [[], []], [_CELLS], [[c] for c in _CELLS], [_CELLS[:5], [], _CELLS[5:]]]
+    for _ in range(40):
+        sheets.append([rnd.sample(_CELLS, rnd.randrange(0, 8)) for _ in range(rnd.randrange(1, 6))])
+    cases = []
+    for rows in sheets:
+        for budget in (
+            {"remaining": 1 << 24, "total": 0, "dropped": 0},
+            {"remaining": 9, "total": 2, "dropped": 1},
+        ):
+            cases.append(["sheetTally", [_b(_sheet(rows)), _SHARED, _STYLES, dict(budget)]])
+    zero = {"remaining": 0, "total": 0, "dropped": 0}
+    cases.append(["sheetTally", [_b(_sheet([_CELLS])), [], [], zero]])
+    bad_budget = {"remaining": 9, "total": 0, "dropped": 0}
+    for cell in _BAD_CELLS:
+        cases.append(["sheetTally", [_b(_sheet([[cell]])), _SHARED, _STYLES, dict(bad_budget)]])
+    return cases
+
+
+_SST = [
+    f'<sst xmlns="{_NS_S}"/>',
+    f'<sst xmlns="{_NS_S}"><si><t>a</t></si><si><r><t>b</t></r><r><t>c</t></r></si></sst>',
+    f'<sst xmlns="{_NS_S}"><si><t>x</t><rPh><t>phonetic</t></rPh></si><si/><si><t/></si></sst>',
+    f'<sst xmlns="{_NS_S}"><si><r><rPr/><t xml:space="preserve"> sp </t></r><t>tail</t></si></sst>',
+    f'<sst xmlns="{_NS_S}"><si><t>😀\t</t></si><other><t>no</t></other></sst>',
+]
+_DOCS = [
+    f'<w:document xmlns:w="{_NS_W}"><w:body/></w:document>',
+    f'<w:document xmlns:w="{_NS_W}"><w:body><w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t></w:r></w:p>'
+    f'<w:p/><w:p><w:r><w:t>  </w:t></w:r></w:p><w:p><w:r><w:br/><w:t>c\td</w:t><w:cr/></w:r></w:p>'
+    "</w:body></w:document>",
+    f'<w:document xmlns:w="{_NS_W}"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r>'
+    "<w:p><w:r><w:t>nested</w:t></w:r></w:p></w:p></w:tc></w:tr></w:tbl></w:body></w:document>",
+    f'<w:document xmlns:w="{_NS_W}"><w:body><w:p><w:t>\u3000x\u3000</w:t>'
+    '<w:t>' + chr(0x1F600) + '</w:t></w:p></w:body></w:document>',
+]
+_TEXT_FILES = ["", "a", "a\n", "a\r\n", "a\r\nb\rc\n\n", "\n", "\r", "x\n\r\n", "😀\n\x85\u2028y"]
+
+
 def _cases() -> list:
     cases: list = []
     cases += [["bytesRepr", [_b(b)]] for b in _BYTES]
     cases += [["utf8Scan", [_b(b), final]] for b in _UTF8 for final in (True, False)]
     cases += [["decodeUtf8", [_b(b)]] for b in _UTF8 if b.decode("utf-8", "ignore").encode() == b]
+    cases += [["utf8Prefix", [_b(b), final]] for b in _UTF8 for final in (True, False)]
+    cases += [["textRows", [t]] for t in _TEXT_FILES]
+    cases += _sheet_cases()
+    cases += [["sharedStringTexts", [_b(x.encode())]] for x in _SST]
+    cases += [["paragraphRows", [_b(x.encode())]] for x in _DOCS]
     cases += [["utf8Length", [s]] for s in _STRINGS]
     cases += [
         ["utf8Cut", [s, n]] for s in _STRINGS[:7] for n in range(len(s.encode()) + 2)
@@ -276,6 +390,7 @@ def _cases() -> list:
     cases += [["zip", [_b(good), "declaredSize", n]] for n in ("x.bin", "nope")]
     cases += [["zip", [_b(good), "read", n]] for n in ("d/a.xml", "x.bin", "nope")]
     cases += [["zip", [_b(stored), "read", "s.txt"]], ["zip", [_b(b"not a zip"), "namelist"]]]
+    cases += [["zip", [_b(good), "close"]]]
     return cases
 
 
@@ -322,3 +437,110 @@ def test_the_generated_reader_reaches_every_seam_through_its_row():
         assert getattr(generated, name) is getattr(A, name)
     for fn in _PY.values():
         assert getattr(generated, fn.__name__, fn) is fn
+
+
+def test_the_probe_sees_a_walk_that_answers_differently(monkeypatch):
+    """Red proof for the J96-P walks: a column fold off by one in the Python half is caught."""
+    monkeypatch.setattr(A, "_doc_column", lambda ref, fallback: (fallback + 1, ""))
+    differ = _compare(_sheet_cases()[:20])
+    assert differ and all(d.startswith("sheetTally") for d in differ)
+
+
+# --------------------------------------------------------------- the reader closes its zips
+
+DATA = REPO / "runtime-py" / "tests" / "data" / "docread"
+
+
+def _workbook(path: Path, sheet_target: str) -> Path:
+    workbook = (
+        f'<workbook xmlns="{_NS_S}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/'
+        '2006/relationships"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>'
+    )
+    rels = (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rId1" Target="{sheet_target}"/></Relationships>'
+    )
+    sheet = _sheet([['r="A1" t="inlineStr"><is><t>hello</t></is></c>']])
+    path.write_bytes(
+        _zip([("xl/workbook.xml", workbook.encode()), ("xl/_rels/workbook.xml.rels", rels.encode()),
+              ("xl/worksheets/sheet1.xml", sheet)])
+    )  # fmt: skip
+    return path
+
+
+def _readers_left_open(tmp_path: Path, monkeypatch) -> tuple[list, list]:
+    """Every `ZipReader` the reader opens over a set of zips that read, refuse and raise, and
+    the readers still holding a file afterwards. The exceptions are KEPT (their tracebacks hold
+    the frames), so a reader only the collector would have closed is still open here."""
+    from bantamkit import docread
+
+    opened: list = []
+    real = A.DocZipReader.open
+
+    def recording(path, *rest):
+        reader = real(path, *rest)
+        opened.append(reader)
+        return reader
+
+    monkeypatch.setattr(A.DocZipReader, "open", staticmethod(recording))
+    good = _workbook(tmp_path / "good.xlsx", "worksheets/sheet1.xml")
+    missing = _workbook(tmp_path / "missing.xlsx", "worksheets/nowhere.xml")
+    plain = tmp_path / "plain.zip"
+    plain.write_bytes(_zip([("a.txt", b"not a package")]))
+    files = [good, missing, plain] + sorted(DATA.glob("*.docx")) + sorted(DATA.glob("*.xlsx"))
+    files += [DATA / "encrypted-mimetype.odt"]
+    held: list = []
+    for path in files:
+        for call in (docread.extract, docread.sniff, docread.extract_xlsx, docread.extract_docx):
+            try:
+                held.append(call(path))
+            except docread.DocumentReadError as error:
+                held.append(error)
+    return opened, [reader for reader in opened if reader._zf.fp is not None]
+
+
+def test_the_reader_closes_every_zip_it_opens(tmp_path, monkeypatch):
+    """J96-P: the hand-written reader opened every zip in a `with` block (`_zip_kind`,
+    `extract_xlsx`, `extract_docx`); the generated one closes its `ZipReader` the same way
+    (`ZipReader.close`), on a read, a refusal and a raise alike."""
+    opened, left = _readers_left_open(tmp_path, monkeypatch)
+    assert len(opened) > 40
+    assert left == []
+
+
+def test_the_close_check_sees_a_reader_left_open(tmp_path, monkeypatch):
+    """Red proof: with `close` a no-op the same calls leave readers open, so the green is real."""
+    monkeypatch.setattr(A.DocZipReader, "close", lambda self, *_: None)
+    _, left = _readers_left_open(tmp_path, monkeypatch)
+    assert left
+
+
+def test_no_resource_warning_under_w_error(tmp_path):
+    """The reads above under `-W error` in a child (a `ResourceWarning` would be an error)."""
+    import sys
+
+    good = _workbook(tmp_path / "good.xlsx", "worksheets/sheet1.xml")
+    missing = _workbook(tmp_path / "missing.xlsx", "worksheets/nowhere.xml")
+    script = (
+        "import gc, sys\n"
+        "from bantamkit import docread\n"
+        "held = []\n"
+        "for p in sys.argv[1:]:\n"
+        "    for call in (docread.extract, docread.sniff, docread.extract_xlsx):\n"
+        "        try:\n"
+        "            held.append(call(p))\n"
+        "        except docread.DocumentReadError as error:\n"
+        "            held.append(error)\n"
+        "del held\n"
+        "gc.collect()\n"
+        "print('ok')\n"
+    )
+    paths = [str(good), str(missing)]
+    paths += [str(DATA / "bad-crc.docx"), str(DATA / "encrypted-mimetype.odt")]
+    got = subprocess.run(
+        [sys.executable, "-W", "error", "-X", "dev", "-c", script, *paths],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert got.returncode == 0 and got.stdout.strip() == "ok", got.stderr[-3000:]
