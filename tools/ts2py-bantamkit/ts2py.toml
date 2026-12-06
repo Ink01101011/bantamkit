@@ -393,6 +393,21 @@ name = "_without_markers"
 why = "J97-4: the hand-written hostinstall module's `install_hooks` read `_without_markers` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
 
 [[rebound]]
+module = "hostinstall.ts"
+name = "_refusal"
+why = "J97-4: the hand-written hostinstall module's every `raise InstallError(...)` built `InstallError` by its module name at call time, so a caller that rebound the class on `bantamkit.hostinstall` got its own class raised; a compiled module builds a class it defines without reading the name, so the shim hands such a rebinding to the generated module as this builder, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_declined"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` and `remove_hooks`' `raise HookDeclined(...)` built `HookDeclined` by its module name at call time, so a caller that rebound the class on `bantamkit.hostinstall` got its own class raised; a compiled module builds a class it defines without reading the name, so the shim hands such a rebinding to the generated module as this builder, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_unavailable"
+why = "J97-4: the hand-written hostinstall module's `_consent_unavailable`'s `HookConsentUnavailable(...)` built `HookConsentUnavailable` by its module name at call time, so a caller that rebound the class on `bantamkit.hostinstall` got its own class raised; a compiled module builds a class it defines without reading the name, so the shim hands such a rebinding to the generated module as this builder, and this row makes the compiled module read it."
+
+[[rebound]]
 module = "storage/tiers.ts"
 name = "has_bantamkit_hooks"
 why = "J97-4: the retired `hasBantamkitHooks` adapter row read `bantamkit.hostinstall.has_bantamkit_hooks` at call time, so a caller that rebound it there reached the hook tier; the shim hands such a rebinding to the generated tiers module, and this row makes the compiled module read it."

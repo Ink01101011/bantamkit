@@ -80,6 +80,15 @@ export const ENTRY = 'bantamkit';
 export class InstallError extends Error {}
 
 /**
+ * Each refusal is built here, by its class's name at call time (J97-4): the Python shim lets a
+ * caller rebind `InstallError`, `HookDeclined` and `HookConsentUnavailable`, and a compiled
+ * module builds a class it defines without reading the name, so the shim rebinds these instead.
+ */
+function refusal(message: string): InstallError {
+  return new InstallError(message);
+}
+
+/**
  * THE HOST FILE IS HELD AS THE REFERENCE HOLDS IT (#118): a tagged `PyValue` (`readConfig`, in
  * `hostinstallseams.ts`, says why), so the int/float split, the arbitrary precision and the key
  * order the file had survive to the write.
@@ -115,7 +124,7 @@ export function entryFor(host: Host, command: string, args: string[]): Record<st
 /** Register this server with `host`. Returns the report to print; throws `InstallError`. */
 export function install(host: Host, command: string, args: string[], force = false): string {
   if (!(HOSTS as readonly string[]).includes(host)) {
-    throw new InstallError(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
+    throw refusal(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
   }
 
   if (host === 'claude') {
@@ -129,7 +138,7 @@ export function install(host: Host, command: string, args: string[], force = fal
   const data = readConfig(path);
   const raw = data.v.get(key);
   if (raw !== undefined && !noServers(raw) && raw.t !== 'dict') {
-    throw new InstallError(`${path} has a ${quoted(key)} that is not an object; refusing to touch it`);
+    throw refusal(`${path} has a ${quoted(key)} that is not an object; refusing to touch it`);
   }
   const servers: PyDict = raw === undefined || raw.t !== 'dict' ? pyDict() : (raw as PyDict);
 
@@ -139,7 +148,7 @@ export function install(host: Host, command: string, args: string[], force = fal
     return `bantamkit is already installed in ${host} and matches\n  file   : ${path}`;
   }
   if (existing !== undefined && !truthy(force)) {
-    throw new InstallError(
+    throw refusal(
       `${host} already has a bantamkit entry with different settings\n` +
         `  file    : ${path}\n` +
         `  current : ${entryText(existing)}\n` +
@@ -190,7 +199,7 @@ export function thisCommand(options: CommandOptions = {}): { command: string; ar
  */
 export function installSelf(host: Host, force = false, options: CommandOptions = {}): string {
   if (!(HOSTS as readonly string[]).includes(host)) {
-    throw new InstallError(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
+    throw refusal(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
   }
   const { command, args } = thisCommand(options);
   return install(host, command, args, force);
@@ -280,6 +289,14 @@ export class HookConsentUnavailable extends Error {}
 /** The person was asked and did not say yes. Exit 1, and nothing was written. */
 export class HookDeclined extends Error {}
 
+/** `refusal`'s twins for the two hook refusals (J97-4). */
+function declined(message: string): HookDeclined {
+  return new HookDeclined(message);
+}
+function unavailable(message: string): HookConsentUnavailable {
+  return new HookConsentUnavailable(message);
+}
+
 /**
  * THE REFUSAL, FOR BOTH FLAGS, FROM ONE TEMPLATE.
  *
@@ -289,7 +306,7 @@ export class HookDeclined extends Error {}
  * is byte-identical to the one that shipped before `--remove-hooks` joined it.
  */
 function consentUnavailable(flag: string, verb: string): HookConsentUnavailable {
-  return new HookConsentUnavailable(
+  return unavailable(
     `${flag} ${verb} your ~/.claude/settings.json and needs a terminal to ask.\n` +
       'There is no terminal here, so nothing was written. Re-run it at a prompt, or pass\n' +
       '--yes to say yes in advance.',
@@ -474,12 +491,12 @@ function readHooks(path: string, data: PyDict): HookTable {
   const raw = data.v.get('hooks');
   if (raw === undefined) return new Map();
   if (raw.t !== 'dict') {
-    throw new InstallError(`${path} has a 'hooks' that is not an object; refusing to touch it`);
+    throw refusal(`${path} has a 'hooks' that is not an object; refusing to touch it`);
   }
   const hooks: HookTable = new Map();
   for (const [event, entries] of raw.v) {
     if (entries.t !== 'list') {
-      throw new InstallError(`${path} has a 'hooks.${event}' that is not a list; refusing to touch it`);
+      throw refusal(`${path} has a 'hooks.${event}' that is not a list; refusing to touch it`);
     }
     hooks.set(event, [...entries.v]);
   }
@@ -672,7 +689,7 @@ export function installHooks(options: HookOptions = {}): string {
       throw consentUnavailable('--install-hooks', 'writes');
     }
     tell(hookPlan(path, rendered));
-    if (!truthy(ask())) throw new HookDeclined('no hooks were written');
+    if (!truthy(ask())) throw declined('no hooks were written');
   } else {
     tell(hookPlan(path, rendered));
   }
@@ -741,7 +758,7 @@ export function removeHooks(options: HookOptions = {}): string {
       throw consentUnavailable('--remove-hooks', 'rewrites');
     }
     tell(removalPlan(path, touched, entries));
-    if (!truthy(ask())) throw new HookDeclined('no hooks were removed');
+    if (!truthy(ask())) throw declined('no hooks were removed');
   } else {
     tell(removalPlan(path, touched, entries));
   }

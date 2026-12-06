@@ -1021,6 +1021,18 @@ def _bridge_without_markers(table: _Any) -> _Any:
     return _tag(_module._without_markers(_untag_table(table, {})), {})
 
 
+def _bridge_refusal(message: _Any) -> _Any:
+    return _module.InstallError(message)
+
+
+def _bridge_declined(message: _Any) -> _Any:
+    return _module.HookDeclined(message)
+
+
+def _bridge_unavailable(message: _Any) -> _Any:
+    return _module.HookConsentUnavailable(message)
+
+
 def _bridge_has_bantamkit_hooks(path: _Any) -> _Any:
     return bool(_module.has_bantamkit_hooks(Path(path)))
 
@@ -1057,6 +1069,11 @@ _BRIDGED = (
     ("_hook_plan", "_hook_plan", _bridge_hook_plan),
     ("_removal_plan", "_removal_plan", _bridge_removal_plan),
     ("_without_markers", "_without_markers", _bridge_without_markers),
+    # A rebound refusal class is built through its builder (a compiled module builds a class it
+    # defines without reading the name).
+    ("InstallError", "_refusal", _bridge_refusal),
+    ("HookDeclined", "_declined", _bridge_declined),
+    ("HookConsentUnavailable", "_unavailable", _bridge_unavailable),
 )
 
 _module = sys.modules[__name__]

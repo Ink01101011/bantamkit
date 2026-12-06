@@ -29,10 +29,18 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from bantamkit import hostinstall as M
 from bantamkit.storage import tiers as T
 
 RECORD = Path(__file__).parent / "data" / "rebinds" / "82fc1f3c-hostinstall.json"
+
+# The record is macOS's answers (the host paths under `Library/Application Support`, a `#!/bin/sh`
+# stub `claude`, POSIX modes in the scratch HOME), so the comparison runs where it was recorded.
+pytestmark = pytest.mark.skipif(
+    sys.platform != "darwin", reason="the record holds macOS's host paths, stub and modes"
+)
 
 HOOKED = {
     "hooks": {
