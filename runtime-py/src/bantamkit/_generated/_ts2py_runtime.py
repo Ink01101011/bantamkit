@@ -653,7 +653,7 @@ class _JsMap:
             if set(map(type, keys)) == _JS_STR_ONLY:
                 self._entries = dict(zip(keys, map(_js_item1, entries), strict=False))
                 return
-        if entries is not None:
+        if entries is not None and entries is not _JS_UNDEFINED:
             held = self._entries
             for entry in entries:
                 if type(entry) is list and len(entry) >= 2 and type(entry[0]) is str:
@@ -722,7 +722,7 @@ class _JsSet:
         if type(items) is list and set(map(type, items)) <= _JS_STR_ONLY:
             self._items = dict(zip(items, items, strict=True))
             return
-        if items is not None:
+        if items is not None and items is not _JS_UNDEFINED:
             for item in items:
                 self.add(item)
 

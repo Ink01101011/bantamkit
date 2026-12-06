@@ -31,30 +31,41 @@
  * `.bin/bantamkit-mcp` shim exits 127 (`env: node: No such file or directory`). The user ruled
  * (2026-09-15): `--install` makes a one-time kept install under `~/.bantamkit`, and the host
  * launches it without the network. See `thisCommand`.
+ *
+ * GENERATED TO PYTHON (#316 G9, J97-4). This file is compiled by ts2py to
+ * `runtime-py/src/bantamkit/_generated/hostinstall.py`, and `bantamkit/hostinstall.py` is its shim.
+ * Every piece where the two runtimes answer from their own library or their own launcher — the
+ * paths, the read, the write, the backup, the `claude` spawn, the recorded command, the kept install
+ * — is a seam of `hostinstallseams.ts` (not compiled), whose Python half is the hand-written code,
+ * so no Python answer moved: D1-D5 and D7-D14 of J97-1 are UNRULED and each side keeps its own
+ * (docs/porting.md, "G9 as it stands"). What is here is what the two runtimes share: the hosts, the
+ * entry, the merge and its refusals, the hook plan, ownership, the gate and every report line.
  */
-import { spawnSync } from 'node:child_process';
+import { keptCli, keptPrefix } from './npminstall.js';
+import { dumpJson, type PyValue } from './pyjson.js';
 import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-import { currentInstall, Undetermined } from './mcp/identity.js';
-import { bantamkitDirFor, ensureBantamkitGitignore } from './memory/store.js';
-import { compareVersions, keptCli, keptManifest, keptPrefix, PACKAGE, runInstaller, shlexJoin } from './npminstall.js';
-import { dumpJson, fromJs, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
+  backup,
+  backupTarget,
+  claudeAdd,
+  commandLine,
+  configPath,
+  entryText,
+  hookLine,
+  keepsEntry,
+  lift,
+  noServers,
+  ownCommand,
+  ownHookCommand,
+  pathExists,
+  probeSettings,
+  quoted,
+  readConfig,
+  sameEntry,
+  settingsPath,
+  truthy,
+  wantedText,
+  writeConfig,
+} from './hostinstallseams.js';
 
 export { keptCli, keptPrefix };
 
@@ -68,23 +79,17 @@ export const ENTRY = 'bantamkit';
 /** A refusal, carrying the sentence the operator should read. Never a stack. */
 export class InstallError extends Error {}
 
-const dumps = (value: unknown, indent: number | null = null, sortKeys = false): string =>
-  dumpJson(fromJs(value), { indent, sortKeys });
-
 /**
- * THE HOST FILE IS HELD AS THE REFERENCE HOLDS IT (#118): a tagged `PyValue` from
- * `parseJson`, never a `JSON.parse` object. The difference is the user's own data: through a
- * JS number `12345678901234567890` becomes `1.2345678901234567e+19`, `1.0` becomes `1`, and
- * `1e400` becomes `Infinity` and is written back as that bare word, which no JSON parser —
- * Cursor's included — will read. Through a JS object an integer-like key such as `"9"` moves
- * to the front. A `Map` of `PyValue`s keeps the int/float split, the arbitrary precision and
- * the key order the file had, so `dumpJson` writes back the bytes `json.dumps` writes.
+ * THE HOST FILE IS HELD AS THE REFERENCE HOLDS IT (#118): a tagged `PyValue` (`readConfig`, in
+ * `hostinstallseams.ts`, says why), so the int/float split, the arbitrary precision and the key
+ * order the file had survive to the write.
  */
-type PyDict = { readonly t: 'dict'; readonly v: Map<string, PyValue> };
+/** A host file's object as pyjson holds it; exported for the seams (`hostinstallseams.ts`). */
+export type PyDict = { readonly t: 'dict'; readonly v: Map<string, PyValue> };
 const pyDict = (entries?: Iterable<readonly [string, PyValue]>): PyDict => ({ t: 'dict', v: new Map(entries) });
 
 /**
- * The file `--install <host>` would write, on THIS platform.
+ * The file `--install <host>` would write, on THIS platform (`configPath`).
  *
  * Resolved from `homedir()` and `APPDATA` and nothing else — point `HOME`/`USERPROFILE` at a
  * temporary directory and every path moves with it, which is what makes the tests possible.
@@ -92,25 +97,7 @@ const pyDict = (entries?: Iterable<readonly [string, PyValue]>): PyDict => ({ t:
  * `claude` has no entry here: its arm shells out to `claude mcp add` and never names a path.
  */
 export function hostConfigPath(host: Host): string {
-  const home = homedir();
-  const appdata = process.env.APPDATA;
-  const roaming = appdata !== undefined && appdata !== '' ? appdata : join(home, 'AppData', 'Roaming');
-  if (host === 'claude-desktop') {
-    if (process.platform === 'darwin') {
-      return join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
-    }
-    if (process.platform === 'win32') return join(roaming, 'Claude', 'claude_desktop_config.json');
-    return join(home, '.config', 'Claude', 'claude_desktop_config.json');
-  }
-  if (host === 'copilot') {
-    if (process.platform === 'darwin') {
-      return join(home, 'Library', 'Application Support', 'Code', 'User', 'mcp.json');
-    }
-    if (process.platform === 'win32') return join(roaming, 'Code', 'User', 'mcp.json');
-    return join(home, '.config', 'Code', 'User', 'mcp.json');
-  }
-  if (host === 'cursor') return join(home, '.cursor', 'mcp.json');
-  throw new InstallError(`no configuration file is written for ${host}`);
+  return configPath(host);
 }
 
 /** `servers` in VS Code, `mcpServers` everywhere else — the word that silently loses entries. */
@@ -125,314 +112,14 @@ export function entryFor(host: Host, command: string, args: string[]): Record<st
     : { command, args: [...args] };
 }
 
-/**
- * `type(x).__name__` for the values `json.loads` can return.
- *
- * The reference prints CPython's type name and this sentence is compared byte for byte, so
- * `typeof` is wrong in five of the six cases: `string`/`str`, `number`/`int`, `boolean`/`bool`.
- * The first version of this translated only `list` and `NoneType` — and both unit tests used
- * `[1, 2, 3]`, the ONE input where the two vocabularies happen to agree, so neither suite
- * could see it. Review measured `"hello"` and `5`.
- *
- * Since #118 the value is tagged by the same split `json` makes — a JSON number with no
- * fraction and no exponent is `int`, everything else `float` — so the tag IS the name.
- */
-function pyTypeName(value: PyValue): string {
-  switch (value.t) {
-    case 'null':
-      return 'NoneType';
-    case 'bool':
-      return 'bool';
-    case 'int':
-      return 'int';
-    case 'float':
-      return 'float';
-    case 'str':
-      return 'str';
-    case 'list':
-      return 'list';
-    case 'dict':
-      return 'dict';
-  }
-}
-
-/**
- * The first non-finite float in `value`, with where it sits, or `null`. Depth-first, in
- * document order, so both runtimes name the same number when a file holds two.
- */
-function nonFiniteIn(value: PyValue, trail: readonly (string | number)[]): { where: string; value: number } | null {
-  if (value.t === 'float' && !Number.isFinite(value.v)) return { where: whereIs(trail), value: value.v };
-  if (value.t === 'dict') {
-    for (const [key, item] of value.v) {
-      const found = nonFiniteIn(item, [...trail, key]);
-      if (found !== null) return found;
-    }
-  } else if (value.t === 'list') {
-    for (const [index, item] of value.v.entries()) {
-      const found = nonFiniteIn(item, [...trail, index]);
-      if (found !== null) return found;
-    }
-  }
-  return null;
-}
-
-/** `mcpServers.other.huge`, `servers.list[2]`: keys joined by `.`, indexes in brackets. */
-function whereIs(trail: readonly (string | number)[]): string {
-  let out = '';
-  for (const segment of trail) {
-    if (typeof segment === 'number') out += `[${segment}]`;
-    else out += out === '' ? segment : `.${segment}`;
-  }
-  return out === '' ? 'the top level' : out;
-}
-
-function readConfig(path: string): PyDict {
-  if (!existsSync(path)) return pyDict();
-  let text: string;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch (e) {
-    throw new InstallError(`cannot read ${path}: ${(e as Error).message}`);
-  }
-  if (text.trim() === '') return pyDict();
-  let loaded: PyValue;
-  try {
-    loaded = parseJson(text);
-  } catch (e) {
-    if (!(e instanceof PyJSONDecodeError)) throw e;
-    // The reference reports CPython's message, line and column, and so does this parser —
-    // the ruling that once covered V8's `Unexpected token …` wording retired with #118.
-    throw new InstallError(
-      `${path} is not valid JSON, so this refuses to touch it: ${e.msg} (line ${e.lineno}, column ${e.colno})`,
-    );
-  }
-  if (loaded.t !== 'dict') {
-    throw new InstallError(`${path} holds ${pyTypeName(loaded)}, not an object; refusing to touch it`);
-  }
-  // A NUMBER JSON CANNOT CARRY IS REFUSED HERE, before anything is planned (#118). `1e400`
-  // decodes to `Infinity` and `dumpJson` — faithful to `json.dumps` — would write it back as
-  // that bare word, which no JSON parser accepts: the host then cannot read ANY of its
-  // servers, and the next run of this very command refuses its own output. The literals
-  // `NaN`/`Infinity` that CPython's decoder tolerates take the same door.
-  const found = nonFiniteIn(loaded, []);
-  if (found !== null) {
-    const spelled = dumpJson({ t: 'float', v: found.value });
-    throw new InstallError(`${path} has a number at ${found.where} that JSON cannot carry (${spelled}); refusing to touch it`);
-  }
-  return loaded;
-}
-
-/**
- * Where the bytes land: the file ITSELF, through any symlink (#136).
- *
- * A dotfiles user keeps `~/.cursor/mcp.json` as a link into a repository. Writing a temp file
- * beside the LINK and renaming it onto the link's name replaces the link with a detached
- * regular file: the repository copy never gets the entry and the next sync reverts it without
- * a word. `realpathSync` wants the target to exist; a link whose target is not there yet is
- * followed by hand (the reference's `os.path.realpath` is non-strict), so the write creates
- * the target and the link stays a link either way.
- */
-function writeTarget(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    // ENOENT: a fresh file, or a link whose target does not exist yet.
-  }
-  let at = path;
-  for (let hops = 0; hops < 40; hops += 1) {
-    let link: string;
-    try {
-      if (!lstatSync(at).isSymbolicLink()) return at;
-      link = readlinkSync(at);
-    } catch {
-      return at;
-    }
-    at = resolve(dirname(at), link);
-  }
-  return at;
-}
-
-/**
- * Write the whole document, atomically, leaving no half-file behind on a crash — and atomic
- * ONTO THE REAL FILE: the temp file is made beside `writeTarget(path)` and renamed onto it, so
- * a symlinked config is written through rather than swapped for a regular file.
- */
-function writeConfig(path: string, data: PyValue): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const target = writeTarget(path);
-  if (target !== path) mkdirSync(dirname(target), { recursive: true });
-  const tmp = `${target}.bantamkit-tmp`;
-  // The mode of the file being replaced, carried onto its replacement. A host config holds
-  // API keys in per-server `env` blocks, and a user who chmod'ed theirs to 0600 had it come
-  // back 0644, because a fresh temp file gets the process umask. Measured on both runtimes
-  // before this line existed.
-  const mode = existsSync(target) ? statSync(target).mode & 0o7777 : null;
-  try {
-    writeFileSync(tmp, `${hostJsonText(data, detectedIndent(target))}\n`, 'utf8');
-    if (mode !== null) chmodSync(tmp, mode);
-    renameSync(tmp, target);
-  } catch (e) {
-    rmSync(tmp, { force: true });
-    throw new InstallError(`cannot write ${path}: ${(e as Error).message}`);
-  }
-}
-
-/**
- * The indent unit the file already uses: a tab, or N spaces; two for a new file (#118).
- *
- * Read off the FIRST line that starts with whitespace and has something after it. A JSON
- * string cannot hold a raw newline, so every line start is structural and that line is a
- * depth-one member. A file with no such line (absent, empty, all on one line) gets two
- * spaces, which is what this writer always used. The reference's `_detected_indent` applies
- * the same rule to the same text.
- *
- * Lines break where Python's universal newlines break them — `\r\n`, a bare `\r`, or `\n` —
- * because the reference reads through `Path.read_text`, which translates all three. Splitting
- * on `\n` alone saw a classic-Mac (CR-only) file as one line, fell back to two spaces, and so
- * wrote different bytes from the reference and lost the file's indent (#118, review J66-12 B1).
- */
-function detectedIndent(path: string): string {
-  let text: string;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch {
-    return '  ';
-  }
-  for (const line of text.split(/\r\n|\r|\n/)) {
-    if ((line[0] !== ' ' && line[0] !== '\t') || !/[^ \t\r]/.test(line)) continue;
-    if (line[0] === '\t') return '\t';
-    return ' '.repeat(line.length - line.replace(/^ +/, '').length);
-  }
-  return '  ';
-}
-
-/**
- * The host file's text: the user's indent unit, non-ASCII as literal UTF-8 (#118) — the
- * bytes the reference's `json.dumps(data, indent=<unit>, ensure_ascii=False)` writes.
- *
- * Built from `dumpJson`'s `ensure_ascii` output at indent 2, which is already CPython's in
- * every other respect, by two rewrites that cannot touch a string's meaning:
- *   - indentation: every line start in that output is structural (a string holds no raw
- *     newline), and its leading spaces are exactly 2 × depth, so they become unit × depth;
- *   - escapes: each `\uXXXX` at 0x7f or above goes back to the character itself — a valid
- *     surrogate PAIR as one astral character — which is what `ensure_ascii=False` writes
- *     (it escapes only `"`, `\` and C0). A LONE surrogate stays escaped: UTF-8 cannot carry
- *     it, and the reference writes it back the same way. A `\\` pair is consumed first, so
- *     the text `ก` inside a string (an escaped backslash) is never mistaken for one.
- */
-function hostJsonText(data: PyValue, indent: string): string {
-  const ascii = dumpJson(data, { indent: 2 });
-  const unescaped = ascii.replace(
-    /\\u(d[89ab][0-9a-f]{2})\\u(d[c-f][0-9a-f]{2})|\\u([0-9a-f]{4})|\\[^u]/g,
-    (whole, high?: string, low?: string, single?: string) => {
-      if (high !== undefined && low !== undefined) {
-        return String.fromCharCode(parseInt(high, 16), parseInt(low, 16));
-      }
-      if (single === undefined) return whole;
-      const unit = parseInt(single, 16);
-      if (unit < 0x7f || (unit >= 0xd800 && unit <= 0xdfff)) return whole;
-      return String.fromCharCode(unit);
-    },
-  );
-  if (indent === '  ') return unescaped;
-  return unescaped.replace(/^((?: {2})+)/gm, (lead: string) => indent.repeat(lead.length / 2));
-}
-
-/** `date.today().isoformat()` — the LOCAL date, which is what the reference takes. */
-function today(): string {
-  const now = new Date();
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
-/** `os.path.lexists`: there is SOMETHING at this name, a dangling link included. */
-function lexists(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The name the next backup of `path` gets: the first one that is not taken.
- *
- * `<name>.backup-<date>` when nothing holds that name, then `<name>.backup-<date>.1`, `.2`,
- * ... on the same day. The plan lines print this same name before the write, so what the
- * plan says and what the write does are one computation.
- */
-function backupTarget(path: string): string {
-  const stamp = today();
-  let candidate = `${path}.backup-${stamp}`;
-  for (let n = 1; lexists(candidate); n += 1) candidate = `${path}.backup-${stamp}.${n}`;
-  return candidate;
-}
-
-/**
- * Copy the file aside before changing it. Returns the copy, or `null` if there was none.
- *
- * Dated, so a person looking at their own config directory a week later can tell when it
- * happened — and NEVER OVERWRITTEN (#138). Until job65 a second run on the same day wrote the
- * same `<name>.backup-<date>` on purpose, "rather than growing a pile nobody prunes"; the
- * README's undo promise is that the backup restores the file as it was BEFORE bantamkit
- * touched it, and the second run was overwriting exactly that copy with the first run's
- * output. A pile of dated copies is the price of an undo that works; the counter suffix is
- * the price of keeping the documented name for the first one.
- *
- * `copyFileSync` follows a symlink on the source, so the copy holds the REAL file's bytes and
- * sits beside the path the report names.
- */
-function backup(path: string): string | null {
-  if (!existsSync(path)) return null;
-  const target = backupTarget(path);
-  try {
-    copyFileSync(path, target);
-  } catch (e) {
-    throw new InstallError(`cannot back up ${path}: ${(e as Error).message}`);
-  }
-  return target;
-}
-
-function installViaClaudeCli(command: string, args: string[]): string[] {
-  const argv = ['mcp', 'add', ENTRY, '-s', 'user', '--', command, ...args];
-  // `shell: true` ON WINDOWS ONLY. An npm-installed `claude` is a `claude.cmd` shim, and
-  // `spawnSync` refuses to launch a batch file without a shell — it returns ENOENT, which
-  // this function would report as "not on PATH", the one message guaranteed to send someone
-  // looking in the wrong place. The reference has no such problem: `shutil.which` honours
-  // PATHEXT and `CreateProcess` runs the shim. Arguments are quoted because `shell: true`
-  // hands the string to `cmd.exe`, and a path with a space is the normal case on Windows.
-  const win = process.platform === 'win32';
-  const quoted = win ? argv.map((a) => (/[\s"^&|<>]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)) : argv;
-  const done = spawnSync('claude', quoted, { encoding: 'utf8', shell: win });
-  if (done.error) {
-    const code = (done.error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') {
-      throw new InstallError(
-        'the `claude` command is not on PATH, so this cannot register with Claude Code. ' +
-          'Install Claude Code, or add the entry by hand — `docs/install.md` gives the shape.',
-      );
-    }
-    throw new InstallError(`could not run claude: ${done.error.message}`);
-  }
-  if (done.status !== 0) {
-    const detail = (done.stderr || done.stdout || '').trim();
-    throw new InstallError(
-      `\`claude mcp add\` failed (exit ${done.status})${detail ? `\n${detail}` : ''}`,
-    );
-  }
-  return argv;
-}
-
 /** Register this server with `host`. Returns the report to print; throws `InstallError`. */
 export function install(host: Host, command: string, args: string[], force = false): string {
   if (!(HOSTS as readonly string[]).includes(host)) {
-    throw new InstallError(`unknown host '${host}'; choose one of: ${HOSTS.join(', ')}`);
+    throw new InstallError(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
   }
 
   if (host === 'claude') {
-    const argv = installViaClaudeCli(command, args);
-    return `installed bantamkit into claude\n  ran    : claude ${argv.join(' ')}`;
+    return `installed bantamkit into claude\n  ran    : ${claudeAdd(command, args)}`;
   }
 
   const path = hostConfigPath(host);
@@ -441,28 +128,28 @@ export function install(host: Host, command: string, args: string[], force = fal
 
   const data = readConfig(path);
   const raw = data.v.get(key);
-  if (raw !== undefined && raw.t !== 'dict') {
-    throw new InstallError(`${path} has a '${key}' that is not an object; refusing to touch it`);
+  if (raw !== undefined && !noServers(raw) && raw.t !== 'dict') {
+    throw new InstallError(`${path} has a ${quoted(key)} that is not an object; refusing to touch it`);
   }
-  const servers: PyDict = raw ?? pyDict();
+  const servers: PyDict = raw === undefined || raw.t !== 'dict' ? pyDict() : (raw as PyDict);
 
   // MEMBERSHIP, not a null test: `"bantamkit": null` is an entry (`PY_NONE`, not `undefined`).
   const existing = servers.v.get(ENTRY);
-  if (existing !== undefined && dumpJson(existing, { sortKeys: true }) === dumps(wanted, null, true)) {
+  if (existing !== undefined && sameEntry(existing, wanted)) {
     return `bantamkit is already installed in ${host} and matches\n  file   : ${path}`;
   }
-  if (existing !== undefined && !force) {
+  if (existing !== undefined && !truthy(force)) {
     throw new InstallError(
       `${host} already has a bantamkit entry with different settings\n` +
         `  file    : ${path}\n` +
-        `  current : ${dumpJson(existing, { sortKeys: true })}\n` +
-        `  proposed: ${dumps(wanted, null, true)}\n` +
+        `  current : ${entryText(existing)}\n` +
+        `  proposed: ${wantedText(wanted)}\n` +
         '  re-run with --force to replace it',
     );
   }
 
   const copied = backup(path);
-  servers.v.set(ENTRY, fromJs(wanted));
+  servers.v.set(ENTRY, lift(wanted));
   data.v.set(key, servers);
   writeConfig(path, data);
 
@@ -470,7 +157,7 @@ export function install(host: Host, command: string, args: string[], force = fal
     `installed bantamkit into ${host}`,
     `  file   : ${path}`,
     `  key    : ${key}`,
-    `  command: ${command} ${args.join(' ')}`.replace(/\s+$/, ''),
+    commandLine(command, args),
   ];
   if (copied !== null) lines.push(`  backup : ${copied}`);
   return lines.join('\n');
@@ -486,107 +173,14 @@ export interface CommandOptions {
   readonly version?: string;
 }
 
-function ownVersion(): string {
-  return (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string })
-    .version;
-}
-
-/** The kept install's version, or `null` when there is no readable manifest with one. */
-function keptVersion(prefix: string): string | null {
-  try {
-    const manifest = JSON.parse(readFileSync(keptManifest(prefix), 'utf8')) as { version?: unknown };
-    return typeof manifest.version === 'string' ? manifest.version : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The installer's last non-blank line — stderr's, when npm wrote any, since it is appended last. */
-function lastLine(output: string): string {
-  const lines = output.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '');
-  return lines.length === 0 ? 'it printed nothing' : (lines[lines.length - 1] ?? '');
-}
-
 /**
- * What a host should run to get THIS server: `<absolute node> <absolute dist/cli.js>`.
- *
- * NOT `npx -y bantamkit-mcp` ANY MORE — see the module header for the measurement: with a warm
- * cache and no network that command hangs silently, so a host that launches it offline sees a
- * handshake timeout. Not a bare `node` either, because a GUI host's PATH need not have one, and
- * not a `.bin` shim, whose `#!/usr/bin/env node` fails the same way (measured: exit 127).
- * `process.execPath` is the node binary running THIS process, which is known to work.
- *
- * WHICH `cli.js` DEPENDS ON THE INSTALL SHAPE, and the shape is `currentInstall()`'s answer:
- *
- *   - `ephemeral` (an `npx` cache): this process's own `cli.js` lives in a cache npm may discard,
- *     so the recorded one is the KEPT install at `keptPrefix()`. If its manifest already reports
- *     this version OR A NEWER ONE and its `cli.js` is there, nothing runs — a second `--install`
- *     for another host works offline, and a stale `npx` cache never moves a kept install that
- *     `--update` took further back to its own version (J51-9a). Otherwise `npm install --prefix <kept> bantamkit-mcp@<this version>`
- *     runs once, through the same spawner `--update` uses, and the `cli.js` is confirmed after.
- *     npm creates a missing prefix directory itself (measured, npm 11.6.2), so nothing is made
- *     here first and a failed install leaves no empty directory of this module's making.
- *   - every other shape (`registry`, `local-file`, `linked`, `checkout`) is already kept, so it
- *     is this process's own `dist/cli.js`.
- *
- * Every failure is an `InstallError` thrown BEFORE any host configuration is read or written.
+ * What a host should run to get THIS server: `<absolute node> <absolute dist/cli.js>`, the KEPT
+ * install's when this is an `npx` cache (`ownCommand` in `hostinstallseams.ts` holds the whole
+ * of it, and why). Every failure is an `InstallError` thrown BEFORE any host configuration is
+ * read or written.
  */
 export function thisCommand(options: CommandOptions = {}): { command: string; args: string[] } {
-  let shape: string;
-  try {
-    shape = (options.shape ?? ((): string => currentInstall().shape))();
-  } catch (e) {
-    if (!(e instanceof Undetermined)) throw e;
-    throw new InstallError(
-      `--install could not tell how this install was made, so it will not guess which copy a host should launch: ${e.message}`,
-    );
-  }
-  const node = process.execPath;
-  if (shape !== 'ephemeral') {
-    return { command: node, args: [fileURLToPath(new URL('./cli.js', import.meta.url))] };
-  }
-
-  const version = options.version ?? ownVersion();
-  const prefix = keptPrefix();
-  const cli = keptCli(prefix);
-  const kept = keptVersion(prefix);
-  // NEVER LOWER THE KEPT INSTALL (J51-9a). An `npx` cache can be older than the kept install —
-  // `--update` moved the kept install on, and this cache was filled weeks ago — and every host
-  // already launches the kept one, so installing THIS version over it would move them all back.
-  // A kept version at or above this one is recorded as it is. `compareVersions` is total: a
-  // component that is not all digits sorts after every number, so a version it cannot read as
-  // numbers counts as newer and is left alone rather than overwritten. A blank one is no version.
-  if (kept !== null && kept.trim() !== '' && compareVersions(kept, version) >= 0 && existsSync(cli)) {
-    return { command: node, args: [cli] };
-  }
-
-  const command = ['npm', 'install', '--prefix', prefix, `${PACKAGE}@${version}`];
-  const rendered = shlexJoin(command);
-  // THE THIRD `.bantamkit` CREATOR (J54-3), and the one that creates the most of it: npm makes
-  // a missing `--prefix` itself, so this line — not `MemoryStore`, not `EventLog` — is what
-  // brings `<homedir>/.bantamkit` into existence on a machine that has never saved a memory.
-  // Measured on the machine this was found on: 28 MB of install tree under a `~/.bantamkit`
-  // with no `.gitignore`, every byte of it untracked in a `$HOME` that is a git repository.
-  //
-  // Checked BEFORE npm runs, per user ruling #2, for the reason both other creators check it
-  // before their own mkdir: afterwards the directory exists either way and the question
-  // "did THIS call create it" is unanswerable. A `~/.bantamkit` that was already there —
-  // holding an older kept install, a memory store, or an ignore file the operator deleted on
-  // purpose — is left exactly as it is.
-  const bantamkitDir = bantamkitDirFor(prefix);
-  const bantamkitDirExistedBefore = bantamkitDir !== null && existsSync(bantamkitDir);
-  const [code, output] = (options.installer ?? runInstaller)(command);
-  // BEFORE THE REFUSALS, AND THAT ORDER IS MEASURED, not tidy. A `npm install --prefix` that
-  // FAILS still leaves the prefix behind: measured 2026-09-18 with `npm_config_offline=true`
-  // against an empty cache — exit 1, and `<home>/.bantamkit/mcp` there afterwards. A refusal
-  // that returned first would leave exactly the directory this closes over: made by bantamkit's
-  // own command, holding nothing anybody asked for, and visible to git. The helper never
-  // creates `bantamkitDir` itself, so an installer that made nothing writes nothing here.
-  if (bantamkitDir !== null) ensureBantamkitGitignore(bantamkitDir, !bantamkitDirExistedBefore);
-  const refused = `could not make the kept install at ${prefix}, so no host configuration was changed: ${rendered} exited ${code}`;
-  if (code !== 0) throw new InstallError(`${refused}: ${lastLine(output)}`);
-  if (!existsSync(cli)) throw new InstallError(`${refused} but left no ${cli}`);
-  return { command: node, args: [cli] };
+  return ownCommand(options);
 }
 
 /**
@@ -596,7 +190,7 @@ export function thisCommand(options: CommandOptions = {}): { command: string; ar
  */
 export function installSelf(host: Host, force = false, options: CommandOptions = {}): string {
   if (!(HOSTS as readonly string[]).includes(host)) {
-    throw new InstallError(`unknown host '${host}'; choose one of: ${HOSTS.join(', ')}`);
+    throw new InstallError(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
   }
   const { command, args } = thisCommand(options);
   return install(host, command, args, force);
@@ -672,12 +266,12 @@ export const HOOK_TIMEOUT = 10;
  * pointing `HOME` at a scratch directory moves it, which is what makes the tests possible.
  */
 export function claudeSettingsPath(): string {
-  return join(homedir(), '.claude', 'settings.json');
+  return settingsPath();
 }
 
 /** The one command all seven entries run. The event arrives on stdin, never in argv. */
 export function hookCommand(command: string, args: readonly string[]): string {
-  return shlexJoin([command, ...args, '--hook']);
+  return hookLine(command, args);
 }
 
 /** There is no terminal to ask at and `--yes` was not given. Exit 2, and nothing was written. */
@@ -748,9 +342,9 @@ export const HOOK_MARKER_VALUE = 'hook';
 function hookEntry(matcher: string | null, command: string): Record<string, unknown> {
   const entry: Record<string, unknown> = {};
   if (matcher !== null) entry['matcher'] = matcher;
-  entry['hooks'] = [
-    { type: 'command', command, timeout: HOOK_TIMEOUT, [HOOK_MARKER_KEY]: HOOK_MARKER_VALUE },
-  ];
+  const hook: Record<string, unknown> = { type: 'command', command, timeout: HOOK_TIMEOUT };
+  hook[HOOK_MARKER_KEY] = HOOK_MARKER_VALUE;
+  entry['hooks'] = [hook];
   return entry;
 }
 
@@ -758,8 +352,11 @@ function hookEntry(matcher: string | null, command: string): Record<string, unkn
 type HookTable = Map<string, PyValue[]>;
 
 /** `{"event": [...]}` as a `PyValue`, for the one comparison and the one write that need it. */
-const asPyValue = (table: HookTable): PyValue =>
-  ({ t: 'dict', v: new Map([...table].map(([event, entries]) => [event, { t: 'list', v: entries }])) });
+function asPyValue(table: HookTable): PyValue {
+  const out = new Map<string, PyValue>();
+  for (const [event, entries] of table) out.set(event, { t: 'list', v: entries });
+  return { t: 'dict', v: out };
+}
 
 /** The `str` behind a key, or `undefined` when the key is absent or holds something else. */
 const strAt = (dict: PyDict, key: string): string | undefined => {
@@ -817,26 +414,6 @@ function isLegacyOurs(hook: PyDict): boolean {
  */
 function isExactlyOurs(hook: PyDict, own: string | null): boolean {
   return own !== null && strAt(hook, 'type') === 'command' && strAt(hook, 'command') === own;
-}
-
-/**
- * The command this install writes, for `--remove-hooks`' ownership test; `null` on any failure.
- *
- * Removal still does not need to know what a host should launch. It reads this only to
- * recognise an entry the host has stripped ({@link isExactlyOurs}), and NOTHING HERE RUNS npm:
- * on an `npx` cache the answer is `null`, because the kept install `thisCommand` would make
- * lives under `node_modules/bantamkit-mcp` and its entries name us already. A shape that cannot
- * be determined is `null` too. A failure here must never stand between an operator and the
- * ability to undo, so the removal goes on with the entry-local tests alone.
- */
-function ownHookCommand(options: CommandOptions): string | null {
-  try {
-    const shape = (options.shape ?? ((): string => currentInstall().shape))();
-    if (shape === 'ephemeral') return null;
-    return hookCommand(process.execPath, [fileURLToPath(new URL('./cli.js', import.meta.url))]);
-  } catch {
-    return null;
-  }
 }
 
 /** ONE inner hook object: ours by marker, by a legacy spelling, or by its exact command. */
@@ -939,13 +516,13 @@ function plannedHooks(
     for (const entry of before) {
       const [trimmed, count] = withoutOurs(entry, own);
       removedHere += count;
-      if (trimmed !== null) kept.push(trimmed);
+      if (keepsEntry(trimmed)) kept.push(trimmed as PyValue);
     }
     removed += removedHere;
     if (remove) {
       if (removedHere > 0) touched.push(event);
     } else {
-      kept.push(fromJs(hookEntry(matcher, command)));
+      kept.push(lift(hookEntry(matcher, command)));
       touched.push(event);
     }
     if (kept.length > 0) hooks.set(event, kept);
@@ -974,30 +551,40 @@ function plannedHooks(
  * and an entry with no marker is claimed only through {@link isLegacyOurs}.
  */
 function withoutMarkers(table: HookTable): PyValue {
-  const bare = (hook: PyValue): PyValue => {
-    if (hook.t !== 'dict' || !hook.v.has(HOOK_MARKER_KEY)) return hook;
-    const copy = pyDict(hook.v);
-    copy.v.delete(HOOK_MARKER_KEY);
-    return copy;
-  };
   const stripped: HookTable = new Map();
   for (const [event, entries] of table) {
-    stripped.set(
-      event,
-      entries.map((entry) => {
-        if (entry.t !== 'dict') return entry;
-        const hooks = entry.v.get('hooks');
-        if (hooks === undefined || hooks.t !== 'list') return entry;
-        const copy = pyDict(entry.v);
-        copy.v.set('hooks', { t: 'list', v: hooks.v.map(bare) });
-        return copy;
-      }),
-    );
+    const bare: PyValue[] = [];
+    for (const entry of entries) bare.push(entryWithoutMarkers(entry));
+    stripped.set(event, bare);
   }
   return asPyValue(stripped);
 }
 
-const EVENT_NAMES = HOOK_EVENTS.map(([event]) => event).join(' ');
+/** One matcher block with the marker taken off each of its hook objects (`withoutMarkers`). */
+function entryWithoutMarkers(entry: PyValue): PyValue {
+  if (entry.t !== 'dict') return entry;
+  const hooks = entry.v.get('hooks');
+  if (hooks === undefined || hooks.t !== 'list') return entry;
+  const copy = pyDict(entry.v);
+  copy.v.set('hooks', { t: 'list', v: hooks.v.map((hook) => hookWithoutMarker(hook)) });
+  return copy;
+}
+
+/** One hook object without the ownership marker (`withoutMarkers`). */
+function hookWithoutMarker(hook: PyValue): PyValue {
+  if (hook.t !== 'dict' || !hook.v.has(HOOK_MARKER_KEY)) return hook;
+  const copy = pyDict(hook.v);
+  copy.v.delete(HOOK_MARKER_KEY);
+  return copy;
+}
+
+function eventNames(): string {
+  const names: string[] = [];
+  for (const [event] of HOOK_EVENTS) names.push(event);
+  return names.join(' ');
+}
+
+const EVENT_NAMES = eventNames();
 
 /**
  * RULING Q3.4's plan, printed before any question and before any write.
@@ -1013,7 +600,7 @@ function hookPlan(path: string, command: string): string {
     `  events : ${EVENT_NAMES}`,
     `  command: ${command}`,
   ];
-  if (existsSync(path)) lines.push(`  backup : ${backupTarget(path)}`);
+  if (pathExists(path)) lines.push(`  backup : ${backupTarget(path)}`);
   lines.push("Existing hooks are left byte-for-byte; only bantamkit's own entries are replaced.");
   return `${lines.join('\n')}\n`;
 }
@@ -1078,14 +665,14 @@ export function installHooks(options: HookOptions = {}): string {
   const tell = options.tell ?? ((): void => {});
   const yes = options.yes ?? false;
   const ask = options.ask ?? null;
-  if (!yes) {
+  if (!truthy(yes)) {
     if (ask === null) {
       // NOTHING IS PRINTED HERE. The plan describes a write that is not going to happen, and
       // the refusal is the whole message.
       throw consentUnavailable('--install-hooks', 'writes');
     }
     tell(hookPlan(path, rendered));
-    if (!ask()) throw new HookDeclined('no hooks were written');
+    if (!truthy(ask())) throw new HookDeclined('no hooks were written');
   } else {
     tell(hookPlan(path, rendered));
   }
@@ -1147,14 +734,14 @@ export function removeHooks(options: HookOptions = {}): string {
   const tell = options.tell ?? ((): void => {});
   const yes = options.yes ?? false;
   const ask = options.ask ?? null;
-  if (!yes) {
+  if (!truthy(yes)) {
     if (ask === null) {
       // NOTHING IS PRINTED HERE, the same as install: the plan describes a write that is not
       // going to happen, and the refusal is the whole message.
       throw consentUnavailable('--remove-hooks', 'rewrites');
     }
     tell(removalPlan(path, touched, entries));
-    if (!ask()) throw new HookDeclined('no hooks were removed');
+    if (!truthy(ask())) throw new HookDeclined('no hooks were removed');
   } else {
     tell(removalPlan(path, touched, entries));
   }
@@ -1185,12 +772,16 @@ export function removeHooks(options: HookOptions = {}): string {
  */
 export function hasBantamkitHooks(path: string): boolean {
   const own = ownHookCommand({});
+  const data = probeSettings(path);
+  if (data === null) return false;
+  let hooks: HookTable;
   try {
-    if (existsSync(path)) new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
-    const hooks = readHooks(path, readConfig(path));
-    for (const entries of hooks.values()) if (entries.some((entry) => isOurs(entry, own))) return true;
-    return false;
+    hooks = readHooks(path, data);
   } catch {
     return false;
   }
+  for (const entries of hooks.values()) {
+    for (const entry of entries) if (isOurs(entry, own)) return true;
+  }
+  return false;
 }

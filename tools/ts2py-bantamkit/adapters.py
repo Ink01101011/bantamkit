@@ -15,6 +15,7 @@ import pathlib as _pathlib
 import re as _re
 import secrets as _secrets
 import stat as _stat
+import sys as _sys
 import time as _time
 import typing as _typing
 import unicodedata as _unicodedata
@@ -255,7 +256,6 @@ __all__ = [
     "skillreportDeps",
     "spawn_retention_child",
     "hook_message",
-    "has_bantamkit_hooks",
     "process_cwd",
     "unlink_sync",
     "path_relative",
@@ -4648,14 +4648,6 @@ def hook_prompt_chars(prompt, *_):
     return len(prompt)
 
 
-def has_bantamkit_hooks(path, *_):
-    """`hasBantamkitHooks` (runtime-ts/src/hostinstall.ts): `bantamkit.hostinstall.
-    has_bantamkit_hooks` of the path, which it ports (#204, S2)."""
-    from ..hostinstall import has_bantamkit_hooks as _probe
-
-    return bool(_probe(_pathlib.Path(path)))
-
-
 def process_cwd(*_):
     """`process.cwd()`: `os.getcwd()`, the reference's `current_cwd`; a deleted directory raises
     CPython's FileNotFoundError, which a compiled `catch` sees as Node's ENOENT."""
@@ -5760,3 +5752,210 @@ def mr_host_platform(*_):
 
     return _sys.platform
 
+
+
+# J97-4 (#316 G9): hostinstall's seams (`runtime-ts/src/hostinstallseams.ts`, not compiled).
+# Python is the reference: each is the hand-written `bantamkit/hostinstall.py` code, which the shim
+# keeps, read from that module at call time, so a name a caller rebinds there is the one asked.
+# D1-D5 and D7-D14 (J97-1) are unruled.
+
+_HOSTINSTALL = None
+
+
+def _hostinstall():
+    """`bantamkit.hostinstall`, the shim that holds the hand-written halves (looked up once)."""
+    global _HOSTINSTALL
+    if _HOSTINSTALL is None:
+        try:
+            from .. import hostinstall as module
+        except ImportError:
+            import bantamkit.hostinstall as module
+        _HOSTINSTALL = module
+    return _HOSTINSTALL
+
+
+def _hi_level(call, *args):
+    """`call(*args)` at the recursion depth the hand-written module called it at.
+
+    The hand-written `install`, `install_hooks`, `remove_hooks` and `has_bantamkit_hooks` called
+    `_read_config` / `_write_config` / `==` / `json.dumps` themselves; the shim's function now
+    calls the generated one, which calls the seam, and each of those interpreted frames moved the
+    depth at which a host file nested ~990 deep stops being read or written (a `RecursionError`
+    two levels sooner: `--install cursor` wrote 987 levels at 82fc1f3c and 985 without this).
+    So the frames between the shim's entry and the call (the generated module's and this module's,
+    this function's own included; none where they are compiled) are given back to the limit for the call, and taken
+    away after it. Outside such an entry (the generated tiers' path, which had the same frames
+    before) the call is as it is."""
+    module = _hostinstall()
+    entries = module._ENTRY_CODES
+    between = 0
+    frame = _sys._getframe(0)
+    while frame is not None:
+        code = frame.f_code
+        if code in entries:
+            break
+        if code.co_filename not in module._BETWEEN_FILES:
+            between = 0
+            break
+        between += 1
+        frame = frame.f_back
+    else:
+        between = 0
+    if not between:
+        return call(*args)
+    limit = _sys.getrecursionlimit()
+    _sys.setrecursionlimit(limit + between)
+    try:
+        return call(*args)
+    finally:
+        _sys.setrecursionlimit(limit)
+
+
+def hi_config_path(host, *_):
+    """`configPath(host)`: the hand-written `host_config_path(host)`, as a `str`."""
+    return str(_hostinstall().host_config_path(host))
+
+
+def hi_settings_path(*_):
+    """`settingsPath()`: the hand-written `claude_settings_path()`, as a `str`."""
+    return str(_hostinstall().claude_settings_path())
+
+
+def hi_read_config(path, *_):
+    """`readConfig(path)`: the hand-written `_read_config(Path(path))` (D2-D5, D7, D11, D12 as it
+    answered them), its dict tagged."""
+    return _tagged(_hi_level(_hostinstall()._read_config, _pathlib.Path(path)))
+
+
+def hi_write_config(path, data, *_):
+    """`writeConfig(path, data)`: the hand-written `_write_config(Path(path), data)` over the value
+    untagged (D8, D13, D14 as it answered them)."""
+    _hi_level(_hostinstall()._write_config, _pathlib.Path(path), _untagged(data))
+    return _JS_UNDEFINED
+
+
+def hi_backup_target(path, *_):
+    """`backupTarget(path)`: the hand-written `_backup_target(Path(path))`, as a `str`."""
+    return str(_hostinstall()._backup_target(_pathlib.Path(path)))
+
+
+def hi_backup(path, *_):
+    """`backup(path)`: the hand-written `_backup(Path(path))` (`shutil.copy2`; D14), its name as a
+    `str`, or `None`."""
+    copied = _hostinstall()._backup(_pathlib.Path(path))
+    return None if copied is None else str(copied)
+
+
+def hi_path_exists(path, *_):
+    """`pathExists(path)`: `stdlib312.path_exists(Path(path))`, the hand-written `_hook_plan`'s test
+    (D11: 3.12 re-raises EACCES)."""
+    return bool(_stdlib312().path_exists(_pathlib.Path(path)))
+
+
+def hi_claude_add(command, args, *_):
+    """`claudeAdd(command, args)`: the hand-written `_install_via_claude_cli(command, args)` (D10),
+    and the report's `claude <argv[1:]>`."""
+    argv = _hostinstall()._install_via_claude_cli(command, args)
+    return f"claude {' '.join(argv[1:])}"
+
+
+def hi_own_command(*_):
+    """`ownCommand(options)`: the hand-written `this_command()` (the name tests patch), as
+    `{command, args}`. Ruled per runtime; Node's options are its own."""
+    command, extra = _hostinstall().this_command()
+    return {"command": command, "args": extra}
+
+
+def hi_own_hook_command(*_):
+    """`ownHookCommand(options)`: the hand-written `_own_hook_command()`."""
+    return _hostinstall()._own_hook_command()
+
+
+def hi_hook_line(command, args, *_):
+    """`hookLine(command, args)`: the hand-written `hook_command(command, args)`, `shlex.join`."""
+    return _hostinstall().hook_command(command, args)
+
+
+def hi_quoted(text, *_):
+    """`quoted(text)`: `repr(text)`, the hand-written `{host!r}` / `{key!r}`."""
+    return repr(text)
+
+
+def hi_command_line(command, args, *_):
+    """`commandLine(command, args)`: the hand-written report line, `str.rstrip` and all."""
+    return f"  command: {command} {' '.join(args)}".rstrip()
+
+
+def hi_no_servers(raw, *_):
+    """`noServers(raw)`: a JSON `null` under the server key is `None` to `data.get(key)`, which the
+    hand-written `install` took for no table (D1)."""
+    return raw["t"] == "null"
+
+
+def hi_keeps_entry(trimmed, *_):
+    """`keepsEntry(trimmed)`: the hand-written `trimmed is not None`, where a JSON `null` entry is
+    `None` (D9)."""
+    return trimmed is not None and trimmed["t"] != "null"
+
+
+def hi_same_entry(existing, wanted, *_):
+    """`sameEntry(existing, wanted)`: the hand-written `existing == wanted`."""
+    return bool(_hi_level(_operator_eq, _untagged(existing), wanted))
+
+
+def hi_entry_text(existing, *_):
+    """`entryText(existing)`: `json.dumps(existing, sort_keys=True)`."""
+    return _hi_level(_hi_sorted_text, _untagged(existing))
+
+
+def hi_wanted_text(wanted, *_):
+    """`wantedText(wanted)`: `json.dumps(wanted, sort_keys=True)`."""
+    return _hi_level(_hi_sorted_text, wanted)
+
+
+def _hi_sorted_text(value):
+    return _json.dumps(value, sort_keys=True)
+
+
+def _operator_eq(a, b):
+    return a == b
+
+
+def hi_lift(value, *_):
+    """`lift(value)`: the dict itself, as the file's value (tagged as `json.loads` types it)."""
+    return _tagged(value)
+
+
+def hi_truthy(value, *_):
+    """`truthy(value)`: `bool(value)`, Python's truthiness."""
+    return bool(value)
+
+
+def hi_probe_settings(path, *_):
+    """`probeSettings(path)`: the hand-written `has_bantamkit_hooks`' read, `_read_config(path)`
+    tagged, `None` where it raised `InstallError`, `OSError`, `ValueError` or `RecursionError`. A
+    `str` is the `Path` the retired adapter row made of it (the generated tiers pass one); behind
+    the shim's `_Given` is the caller's own object, handed on as given, as the hand-written
+    function took it."""
+    module = _hostinstall()
+    if type(path) is module._Given:
+        target = path.given
+    elif type(path) is str:
+        target = _pathlib.Path(path)
+    else:
+        target = path
+    try:
+        return _tagged(_hi_level(module._read_config, target))
+    except (module.InstallError, OSError, ValueError, RecursionError):
+        return None
+
+
+def hi_kept_prefix(home=_JS_UNDEFINED, *_):
+    """`keptPrefix(home?)`: Node-only (no Python kept install); `<home>/.bantamkit/mcp`."""
+    return _os.path.join(homedir() if home is _JS_UNDEFINED else home, ".bantamkit", "mcp")
+
+
+def hi_kept_cli(prefix=_JS_UNDEFINED, *_):
+    """`keptCli(prefix?)`: Node-only; `<prefix>/node_modules/bantamkit-mcp/dist/cli.js`."""
+    root = hi_kept_prefix() if prefix is _JS_UNDEFINED else prefix
+    return _os.path.join(root, "node_modules", "bantamkit-mcp", "dist", "cli.js")

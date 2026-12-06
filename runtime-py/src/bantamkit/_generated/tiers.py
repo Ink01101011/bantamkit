@@ -34,11 +34,13 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsAny,
     _JsMap,
 )
-from ._ts2py_adapters import has_bantamkit_hooks, parse_json, path_join, process_cwd, read_file_sync, readdir_sync, stat_sync, TextDecoder
+from ._ts2py_adapters import parse_json, path_join, process_cwd, read_file_sync, readdir_sync, stat_sync, TextDecoder
 from .hooknative import native_memory_dir
+from .hostinstall import has_bantamkit_hooks as _js_bound_has_bantamkit_hooks
 from .hotindex import FAMILIES, SHARDS
 from .logsegment import LogSegment
 from .retention import enabled, state_path
+has_bantamkit_hooks: _JsAny = _js_bound_has_bantamkit_hooks
 
 __all__ = ["current_cwd", "hook_tier", "host_data_tier", "index_lines", "log_lines", "retention_line", "settings_paths", "status_lines", "tier_line", "tiers", "touch_line"]
 
@@ -75,13 +77,13 @@ def current_cwd():
 
 
 def _hook_tier__typed(home, cwd):
-    return any(_js_truthy(has_bantamkit_hooks(p)) for p in _settings_paths__typed(home, cwd))
+    return any(has_bantamkit_hooks(p) for p in _settings_paths__typed(home, cwd))
 
 
 def hook_tier(home, cwd):
     if type(home) is str:
         return _hook_tier__typed(home, cwd)
-    return any(_js_truthy(has_bantamkit_hooks(p)) for p in settings_paths(home, cwd))
+    return any(has_bantamkit_hooks(p) for p in settings_paths(home, cwd))
 
 
 def host_data_tier(home):

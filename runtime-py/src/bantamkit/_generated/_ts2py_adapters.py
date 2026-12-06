@@ -16,6 +16,7 @@ import pathlib as _pathlib
 import re as _re
 import secrets as _secrets
 import stat as _stat
+import sys as _sys
 import time as _time
 import typing as _typing
 import unicodedata as _unicodedata
@@ -239,7 +240,6 @@ __all__ = [
     "skillreportDeps",
     "spawn_retention_child",
     "hook_message",
-    "has_bantamkit_hooks",
     "process_cwd",
     "unlink_sync",
     "path_relative",
@@ -3852,12 +3852,6 @@ def hook_prompt_chars(prompt, *_):
     return len(prompt)
 
 
-def has_bantamkit_hooks(path, *_):
-    from ..hostinstall import has_bantamkit_hooks as _probe
-
-    return bool(_probe(_pathlib.Path(path)))
-
-
 def process_cwd(*_):
     return _os.getcwd()
 
@@ -4709,3 +4703,159 @@ def mr_host_platform(*_):
 
     return _sys.platform
 
+
+
+
+_HOSTINSTALL = None
+
+
+def _hostinstall():
+    global _HOSTINSTALL
+    if _HOSTINSTALL is None:
+        try:
+            from .. import hostinstall as module
+        except ImportError:
+            import bantamkit.hostinstall as module
+        _HOSTINSTALL = module
+    return _HOSTINSTALL
+
+
+def _hi_level(call, *args):
+    module = _hostinstall()
+    entries = module._ENTRY_CODES
+    between = 0
+    frame = _sys._getframe(0)
+    while frame is not None:
+        code = frame.f_code
+        if code in entries:
+            break
+        if code.co_filename not in module._BETWEEN_FILES:
+            between = 0
+            break
+        between += 1
+        frame = frame.f_back
+    else:
+        between = 0
+    if not between:
+        return call(*args)
+    limit = _sys.getrecursionlimit()
+    _sys.setrecursionlimit(limit + between)
+    try:
+        return call(*args)
+    finally:
+        _sys.setrecursionlimit(limit)
+
+
+def hi_config_path(host, *_):
+    return str(_hostinstall().host_config_path(host))
+
+
+def hi_settings_path(*_):
+    return str(_hostinstall().claude_settings_path())
+
+
+def hi_read_config(path, *_):
+    return _tagged(_hi_level(_hostinstall()._read_config, _pathlib.Path(path)))
+
+
+def hi_write_config(path, data, *_):
+    _hi_level(_hostinstall()._write_config, _pathlib.Path(path), _untagged(data))
+    return _JS_UNDEFINED
+
+
+def hi_backup_target(path, *_):
+    return str(_hostinstall()._backup_target(_pathlib.Path(path)))
+
+
+def hi_backup(path, *_):
+    copied = _hostinstall()._backup(_pathlib.Path(path))
+    return None if copied is None else str(copied)
+
+
+def hi_path_exists(path, *_):
+    return bool(_stdlib312().path_exists(_pathlib.Path(path)))
+
+
+def hi_claude_add(command, args, *_):
+    argv = _hostinstall()._install_via_claude_cli(command, args)
+    return f"claude {' '.join(argv[1:])}"
+
+
+def hi_own_command(*_):
+    command, extra = _hostinstall().this_command()
+    return {"command": command, "args": extra}
+
+
+def hi_own_hook_command(*_):
+    return _hostinstall()._own_hook_command()
+
+
+def hi_hook_line(command, args, *_):
+    return _hostinstall().hook_command(command, args)
+
+
+def hi_quoted(text, *_):
+    return repr(text)
+
+
+def hi_command_line(command, args, *_):
+    return f"  command: {command} {' '.join(args)}".rstrip()
+
+
+def hi_no_servers(raw, *_):
+    return raw["t"] == "null"
+
+
+def hi_keeps_entry(trimmed, *_):
+    return trimmed is not None and trimmed["t"] != "null"
+
+
+def hi_same_entry(existing, wanted, *_):
+    return bool(_hi_level(_operator_eq, _untagged(existing), wanted))
+
+
+def hi_entry_text(existing, *_):
+    return _hi_level(_hi_sorted_text, _untagged(existing))
+
+
+def hi_wanted_text(wanted, *_):
+    return _hi_level(_hi_sorted_text, wanted)
+
+
+def _hi_sorted_text(value):
+    return _json.dumps(value, sort_keys=True)
+
+
+def _operator_eq(a, b):
+    return a == b
+
+
+def hi_lift(value, *_):
+    return _tagged(value)
+
+
+def hi_truthy(value, *_):
+    return bool(value)
+
+
+def hi_probe_settings(path, *_):
+    module = _hostinstall()
+    if type(path) is module._Given:
+        target = path.given
+    elif type(path) is str:
+        target = _pathlib.Path(path)
+    else:
+        target = path
+    try:
+        return _tagged(_hi_level(module._read_config, target))
+    except (module.InstallError, OSError, ValueError, RecursionError):
+        return None
+
+
+def hi_kept_prefix(home=_JS_UNDEFINED, *_):
+    return _os.path.join(homedir() if home is _JS_UNDEFINED else home, ".bantamkit", "mcp")
+
+
+def hi_kept_cli(prefix=_JS_UNDEFINED, *_):
+    root = hi_kept_prefix() if prefix is _JS_UNDEFINED else prefix
+    return _os.path.join(root, "node_modules", "bantamkit-mcp", "dist", "cli.js")

@@ -272,6 +272,131 @@ module = "mcpreport.ts"
 name = "render"
 why = "J97-3: the hand-written mcpreport module's `build_report` read `render` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
 
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOSTS"
+why = "J97-4: the hand-written hostinstall module's `install`'s host test and its refusal read `HOSTS` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "ENTRY"
+why = "J97-4: the hand-written hostinstall module's `install`'s membership test and write read `ENTRY` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "InstallError"
+why = "J97-4: the hand-written hostinstall module's every refusal it raised read `InstallError` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "config_key"
+why = "J97-4: the hand-written hostinstall module's `install` read `config_key` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "entry_for"
+why = "J97-4: the hand-written hostinstall module's `install` read `entry_for` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOOK_EVENTS"
+why = "J97-4: the hand-written hostinstall module's `_planned_hooks` and `_hook_plan` read `HOOK_EVENTS` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOOK_TIMEOUT"
+why = "J97-4: the hand-written hostinstall module's `_hook_entry` read `HOOK_TIMEOUT` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_EVENT_NAMES"
+why = "J97-4: the hand-written hostinstall module's `_hook_plan` and `install_hooks`' report read `_EVENT_NAMES` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HookConsentUnavailable"
+why = "J97-4: the hand-written hostinstall module's `_consent_unavailable` read `HookConsentUnavailable` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HookDeclined"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` and `remove_hooks` read `HookDeclined` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_consent_unavailable"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` and `remove_hooks` read `_consent_unavailable` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOOK_MARKER_KEY"
+why = "J97-4: the hand-written hostinstall module's `_hook_entry`, `_is_our_hook` and `_without_markers` read `HOOK_MARKER_KEY` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOOK_MARKER_VALUE"
+why = "J97-4: the hand-written hostinstall module's `_hook_entry` read `HOOK_MARKER_VALUE` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_hook_entry"
+why = "J97-4: the hand-written hostinstall module's `_planned_hooks` read `_hook_entry` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_is_legacy_ours"
+why = "J97-4: the hand-written hostinstall module's `_is_our_hook` read `_is_legacy_ours` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_is_exactly_ours"
+why = "J97-4: the hand-written hostinstall module's `_is_our_hook` read `_is_exactly_ours` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_is_our_hook"
+why = "J97-4: the hand-written hostinstall module's `_is_ours` and `_without_ours` read `_is_our_hook` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_is_ours"
+why = "J97-4: the hand-written hostinstall module's `_without_ours` and `has_bantamkit_hooks` read `_is_ours` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_without_ours"
+why = "J97-4: the hand-written hostinstall module's `_planned_hooks` read `_without_ours` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_read_hooks"
+why = "J97-4: the hand-written hostinstall module's `install_hooks`, `remove_hooks` and `has_bantamkit_hooks` read `_read_hooks` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_planned_hooks"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` and `remove_hooks` read `_planned_hooks` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_hook_plan"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` read `_hook_plan` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_removal_plan"
+why = "J97-4: the hand-written hostinstall module's `remove_hooks` read `_removal_plan` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_without_markers"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` read `_without_markers` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "storage/tiers.ts"
+name = "has_bantamkit_hooks"
+why = "J97-4: the retired `hasBantamkitHooks` adapter row read `bantamkit.hostinstall.has_bantamkit_hooks` at call time, so a caller that rebound it there reached the hook tier; the shim hands such a rebinding to the generated tiers module, and this row makes the compiled module read it."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
@@ -1348,13 +1473,6 @@ kind = "function"
 why = "J95-6: the text a hook arm logs for a caught error, `String(e.message || e)` on Node, `str(e) or e.__class__.__name__` on the reference (the hand-written hook's `_message`). A caught fs error is CPython's OSError in the compiled code and libuv's Error in Node, so each runtime keeps its own standard library's sentence: the ruled `nativeError` row of docs/porting.md (job62), `--suite hooks` `native-missing-dir: nativeError carries each runtime's own OS sentence` and its refusal-bit companions."
 
 [[adapter]]
-module = "runtime-ts/src/hostinstall.ts"
-name = "hasBantamkitHooks"
-py_name = "has_bantamkit_hooks"
-kind = "function"
-why = "Python is the reference: hostinstall.ts ports `bantamkit.hostinstall` (#204, S2), so the adapter is `hostinstall.has_bantamkit_hooks` of the path, the probe the reference's `hook_tier` asked; `--suite storage-tiers` and `--suite install` compare the two."
-
-[[adapter]]
 name = "process.cwd"
 py_name = "process_cwd"
 kind = "function"
@@ -2208,3 +2326,178 @@ py_name = "mr_host_platform"
 kind = "function"
 contract = "str"
 why = "Per runtime by definition: `sys.platform`, the hand-written default for `platform`; Node's `process.platform`. Both spell macOS `darwin`, the one platform the default root is measured on. `--suite mcpreport`."
+
+# J97-4 (#316 G9): hostinstall's seams (`hostinstallseams.ts`, not compiled). Each Python half is
+# the hand-written `bantamkit/hostinstall.py` code, read from that module at call time (the shim
+# keeps it), so no Python answer moves and a name a caller rebinds there is the one asked; D1-D5
+# and D7-D14 (J97-1) are UNRULED. docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "configPath"
+py_name = "hi_config_path"
+kind = "function"
+why = "Python is the reference: the hand-written `host_config_path(host)` read at call time (`Path.home()` through `_home`, `platform.system()`, pathlib's joining), as a `str`; Node joins `homedir()` with `path.join`, which folds a `..` in HOME that pathlib keeps. `--suite install` (every host file), `runtime-py/tests/test_hostinstall.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "settingsPath"
+py_name = "hi_settings_path"
+kind = "function"
+why = "Python is the reference: the hand-written `claude_settings_path()` read at call time (`_home() / '.claude' / 'settings.json'`), as a `str`. `--suite hooks`, `runtime-py/tests/test_hostinstall_hooks.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "readConfig"
+py_name = "hi_read_config"
+kind = "function"
+why = "Python is the reference: the hand-written `_read_config(path)` read at call time (`stdlib312.path_exists`, `read_text` with universal newlines, `strip()`, `stdlib312.json_loads`, the type and non-finite refusals), its dict tagged as the `PyValue` the TypeScript holds. D2/D3 (an uncaught `UnicodeDecodeError`), D4/D5 (`strip()` against `trim()`), D7 (the refusal's line and column), D11/D12 (the crashes) keep Python's answers; unruled. `--suite install`, `--suite hooks`, J97-1's pins."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "writeConfig"
+py_name = "hi_write_config"
+kind = "function"
+why = "Python is the reference: the hand-written `_write_config(path, data)` read at call time (mkdir, `os.path.realpath`, the temp name, the carried mode, `_detected_indent`, `json.dumps(indent=<unit>, ensure_ascii=False)` with lone surrogates escaped, `os.replace`), over the value untagged. D8 (Node's re-indent after U+2028), D13 and D14 keep Python's answers; unruled. `--suite install` compares the bytes, mode and link of every file written."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "backupTarget"
+py_name = "hi_backup_target"
+kind = "function"
+why = "Python is the reference: the hand-written `_backup_target(path)` read at call time (`date.today()`, `os.path.lexists`), as a `str`; the same name on both sides. `--suite install`, `--suite hooks` (masked dates)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "backup"
+py_name = "hi_backup"
+kind = "function"
+why = "Python is the reference: the hand-written `_backup(path)` read at call time (`shutil.copy2`, which also copies mtime and flags where libuv copies content and mode; the refusal quotes CPython's OSError, D14, unruled), the copy's name as a `str` or `None`. `--suite install` compares every backup's bytes and mode."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "pathExists"
+py_name = "hi_path_exists"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `stdlib312.path_exists`, the hand-written `_hook_plan`'s test (3.12 re-raises a PermissionError where `existsSync` answers false: D11, unruled). `--suite hooks`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "claudeAdd"
+py_name = "hi_claude_add"
+kind = "function"
+why = "Python is the reference: the hand-written `_install_via_claude_cli(command, args)` read at call time (`shutil.which`, `subprocess.run` with utf-8/replace) and the report's `claude <argv[1:]>`; Node spawns `claude` (a shell on win32). D10 (a non-executable `claude`) keeps Python's answer; unruled. `--suite install` against a stub `claude`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "ownCommand"
+py_name = "hi_own_command"
+kind = "function"
+why = "Ruled per runtime (docs/porting.md, `--install`'s recorded command; the kept install from an `npx` cache is Node's only): the hand-written `this_command()` read at call time (the name tests patch), as `{command, args}`; Node's `process.execPath` and its own or the kept install's `cli.js`. `--suite install`, `--suite hooks` (masked), `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "ownHookCommand"
+py_name = "hi_own_hook_command"
+kind = "function"
+why = "Ruled per runtime, as `ownCommand`: the hand-written `_own_hook_command()` read at call time (`hook_command(*this_command())`, `None` on any exception); Node's is `null` on an `npx` cache. `--suite hooks` (the stripped-marker cases)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "hookLine"
+py_name = "hi_hook_line"
+kind = "function"
+why = "Python is the reference: the hand-written `hook_command(command, args)` read at call time, `shlex.join([command, *args, '--hook'])`; Node's `shlexJoin` transcribes `shlex.quote`. `--suite hooks`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "quoted"
+py_name = "hi_quoted"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `repr`, the hand-written `{host!r}` / `{key!r}`; Node wraps the text in single quotes, which agrees on every host the CLI accepts and on both keys. `runtime-py/tests/test_hostinstall.py` (`unknown host`)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "commandLine"
+py_name = "hi_command_line"
+kind = "function"
+contract = "str"
+why = "Python is the reference: the hand-written report line, `f\"  command: {command} {' '.join(args)}\".rstrip()` (`str.rstrip` strips U+001C-U+001F and U+0085, JS `\\s` U+FEFF: no launcher path ends in either). `--suite install`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "noServers"
+py_name = "hi_no_servers"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: the hand-written `install` read the server table with `data.get(key)` and took `None` for none, so a JSON `null` there is a new table (D1, unruled: Node refuses it). `--suite install` (D1's pins)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "keepsEntry"
+py_name = "hi_keeps_entry"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: the hand-written `_planned_hooks` kept what `_without_ours` gave back only when it `is not None`, and a JSON `null` entry IS `None` there, so it leaves the list (D9, unruled: Node keeps it). `--suite install` (D9's pin)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "sameEntry"
+py_name = "hi_same_entry"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: the hand-written `existing == wanted` over Python's values (the entry untagged); Node compares the two sorted JSON texts, which agree on every entry a file and a launcher can hold. `--suite install` (`existing-same`, `existing-different`)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "entryText"
+py_name = "hi_entry_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `json.dumps(existing, sort_keys=True)`, the hand-written conflict message, over the entry untagged. `--suite install` (`existing-different`, `dup-entry`)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "wantedText"
+py_name = "hi_wanted_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `json.dumps(wanted, sort_keys=True)`, the hand-written conflict message, over the dict `entryFor` built. `--suite install`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "lift"
+py_name = "hi_lift"
+kind = "function"
+why = "Python is the reference: the hand-written module put the dict itself into the file's value (`servers[ENTRY] = wanted`, `kept.append(_hook_entry(...))`), which `json.dumps` wrote; the adapter tags that dict as `json.loads` would type it (`int` an int, `float` a float), where `fromJs` reads a JS number. `--suite install`, `--suite hooks`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "truthy"
+py_name = "hi_truthy"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `bool`, the truthiness the hand-written `not force`, `not yes` and `not ask()` asked; JS truthiness agrees on every value the CLI passes (`True`, `False`, `None`). `runtime-py/tests/test_hostinstall_hooks.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "probeSettings"
+py_name = "hi_probe_settings"
+kind = "function"
+why = "Python is the reference: the read of the hand-written `has_bantamkit_hooks`, `_read_config(path)` with `(InstallError, OSError, ValueError, RecursionError)` answered `None` (no hooks); a `str` path is the `Path` the retired `hasBantamkitHooks` adapter row made of it. `--suite storage-tiers`, `--suite hooks` (`hasBantamkitHooks` cases)."
+
+[[adapter]]
+module = "runtime-ts/src/npminstall.ts"
+name = "keptPrefix"
+py_name = "hi_kept_prefix"
+kind = "function"
+why = "Node-only by ruling (docs/porting.md, `--install` from an `npx` cache: Python has no kept install). Re-exported by hostinstall.ts for Node's callers; no Python code calls it. The adapter is the same path, `<home>/.bantamkit/mcp`, `os.path.join` over `homedir()`."
+
+[[adapter]]
+module = "runtime-ts/src/npminstall.ts"
+name = "keptCli"
+py_name = "hi_kept_cli"
+kind = "function"
+why = "Node-only by ruling, as `keptPrefix`: `<prefix>/node_modules/bantamkit-mcp/dist/cli.js`, `os.path.join`; re-exported by hostinstall.ts for Node's callers, never called from Python."

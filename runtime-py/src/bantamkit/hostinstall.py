@@ -32,6 +32,26 @@ is watching.
 Layer 5 (Composition): this module reads and writes host files and shells out. Nothing in
 the runtime imports it; `mcpserver.py` calls it from the flag and returns before a store or
 a transport exists, the same shape `--assets-root` uses.
+
+## Generated (#316 G9, J97-4)
+
+The installer is `runtime-ts/src/hostinstall.ts` compiled by ts2py (`_generated/hostinstall.py`);
+this module is its shim. What the two runtimes share is generated: the hosts, the entry, the merge
+and its refusals, the hook plan, ownership (`_is_ours` and the rest), the gate and every report
+line. What each runtime answers from its own library or its own launcher is a seam of
+`runtime-ts/src/hostinstallseams.ts`, and its Python half is the code below, kept as it was written
+and read from this module at call time: the paths (`_home`, `host_config_path`,
+`claude_settings_path`), the read (`_read_config`), the write (`_write_config` and its helpers), the
+backup, the `claude` spawn, `this_command`, `hook_command` and `_own_hook_command`. So no answer
+moved: D1-D5 and D7-D14 of J97-1 are UNRULED and Python keeps its own (`docs/porting.md`, "G9 as it
+stands").
+
+Every name of the hand-written module is still here with its signature. A name a caller rebinds
+here reaches the installer as it reached the hand-written one: the seams read this module, and
+`_resync` hands the generated module every other rebound name (a constant, a class, or a bridge
+that converts between Python's values and the tagged values the generated code holds; a
+`[[rebound]]` row each). `runtime-py/tests/test_shim_rebinds_hostinstall.py` holds them to
+82fc1f3c's answers.
 """
 
 from __future__ import annotations
@@ -48,8 +68,11 @@ import sys
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
+from typing import Any as _Any
 
 from . import stdlib312 as _stdlib312
+from ._generated import hostinstall as _g
+from ._generated._ts2py_runtime import _JsBigInt, _JsMap
 
 # The four hosts, in the order they print in `--help`. `claude` first because it is the one
 # with its own installer and therefore the one whose arm is different.
@@ -57,12 +80,16 @@ HOSTS = ("claude", "claude-desktop", "copilot", "cursor")
 
 # The entry name written into every host. One word, so a person reading their own config
 # can see where it came from, and so a second run can find what the first one wrote.
-ENTRY = "bantamkit"
+ENTRY = _g.ENTRY
 
-
-class InstallError(Exception):
-    """A refusal, carrying the sentence the operator should read. Never a traceback."""
-
+# The generated refusal classes, named as this module's: the hand-written classes were
+# `bantamkit.hostinstall.InstallError` and the two hook refusals, and that is what a traceback's
+# last line, a pickle and `__module__` still say.
+InstallError = _g.InstallError
+InstallError.__module__ = __name__
+InstallError.__doc__ = (
+    "A refusal, carrying the sentence the operator should read. Never a traceback."
+)
 
 def _home() -> Path:
     return Path.home()
@@ -109,7 +136,7 @@ def config_key(host: str) -> str:
     a correct entry under the wrong key is silently ignored, and the reader has no error to
     search for.
     """
-    return "servers" if host == "copilot" else "mcpServers"
+    return _G_CONFIG_KEY(host)
 
 
 def entry_for(host: str, command: str, args: list[str]) -> dict:
@@ -119,10 +146,7 @@ def entry_for(host: str, command: str, args: list[str]) -> dict:
     field is written only where the host's own documentation shows it, because a key a host
     does not read is a key a reader has to wonder about.
     """
-    entry: dict = {"command": command, "args": list(args)}
-    if host == "copilot":
-        entry = {"type": "stdio", **entry}
-    return entry
+    return _G_ENTRY_FOR(host, command, list(args))
 
 
 def _read_config(path: Path) -> dict:
@@ -348,60 +372,7 @@ def install(host: str, command: str, args: list[str], force: bool = False) -> st
     comparison is against the entry this run WOULD write, so a second run with the same
     command is a no-op that says so rather than a rewrite that looks like work.
     """
-    if host not in HOSTS:
-        raise InstallError(f"unknown host {host!r}; choose one of: {', '.join(HOSTS)}")
-
-    if host == "claude":
-        argv = _install_via_claude_cli(command, args)
-        # `claude`, not the resolved binary: `shutil.which` gives an absolute path and the
-        # port has no such path to print, so printing it would be a divergence with nothing
-        # behind it. And `argv[1:]` ALONE dropped the verb — the line read
-        # `mcp add bantamkit ...`, which is not a command anyone can copy. Found by review.
-        return f"installed bantamkit into claude\n  ran    : claude {' '.join(argv[1:])}"
-
-    path = host_config_path(host)
-    key = config_key(host)
-    wanted = entry_for(host, command, args)
-
-    data = _read_config(path)
-    servers = data.get(key)
-    if servers is None:
-        servers = {}
-    elif not isinstance(servers, dict):
-        raise InstallError(f"{path} has a {key!r} that is not an object; refusing to touch it")
-
-    # MEMBERSHIP, not `is not None`: a config holding `"bantamkit": null` has an entry, and
-    # `.get()` cannot tell that from having none. Reviewed after the two runtimes were
-    # measured disagreeing on exactly that file — this side rewrote it without `--force`
-    # while the port refused, so the guarantee "an entry that differs is never replaced
-    # silently" was false here and nowhere else.
-    present = ENTRY in servers
-    existing = servers.get(ENTRY)
-    if present and existing == wanted:
-        return f"bantamkit is already installed in {host} and matches\n  file   : {path}"
-    if present and not force:
-        raise InstallError(
-            f"{host} already has a bantamkit entry with different settings\n"
-            f"  file    : {path}\n"
-            f"  current : {json.dumps(existing, sort_keys=True)}\n"
-            f"  proposed: {json.dumps(wanted, sort_keys=True)}\n"
-            "  re-run with --force to replace it"
-        )
-
-    backup = _backup(path)
-    servers[ENTRY] = wanted
-    data[key] = servers
-    _write_config(path, data)
-
-    lines = [
-        f"installed bantamkit into {host}",
-        f"  file   : {path}",
-        f"  key    : {key}",
-        f"  command: {command} {' '.join(args)}".rstrip(),
-    ]
-    if backup is not None:
-        lines.append(f"  backup : {backup}")
-    return "\n".join(lines)
+    return _G_INSTALL(host, command, args, force)
 
 
 def this_command() -> tuple[str, list[str]]:
@@ -483,13 +454,15 @@ HOOK_TIMEOUT = 10
 
 _EVENT_NAMES = " ".join(event for event, _ in HOOK_EVENTS)
 
+HookConsentUnavailable = _g.HookConsentUnavailable
+HookConsentUnavailable.__module__ = __name__
+HookConsentUnavailable.__doc__ = (
+    "There is no terminal to ask at and `--yes` was not given. Exit 2, nothing written."
+)
 
-class HookConsentUnavailable(Exception):
-    """There is no terminal to ask at and `--yes` was not given. Exit 2, nothing written."""
-
-
-class HookDeclined(Exception):
-    """The person was asked and did not say yes. Exit 1, and nothing was written."""
+HookDeclined = _g.HookDeclined
+HookDeclined.__module__ = __name__
+HookDeclined.__doc__ = "The person was asked and did not say yes. Exit 1, and nothing was written."
 
 
 def _consent_unavailable(flag: str, verb: str) -> HookConsentUnavailable:
@@ -500,11 +473,7 @@ def _consent_unavailable(flag: str, verb: str) -> HookConsentUnavailable:
     the verb for what it is about to do to the file. The `--install-hooks` string this produces
     is byte-identical to the one that shipped before `--remove-hooks` joined it.
     """
-    return HookConsentUnavailable(
-        f"{flag} {verb} your ~/.claude/settings.json and needs a terminal to ask.\n"
-        "There is no terminal here, so nothing was written. Re-run it at a prompt, or pass\n"
-        "--yes to say yes in advance."
-    )
+    return _G_CONSENT_UNAVAILABLE(flag, verb)
 
 
 def claude_settings_path() -> Path:
@@ -554,25 +523,14 @@ def hook_command(command: str, args: list[str]) -> str:
 # PRESENCE IS THE TEST AND THE VALUE IS NEVER READ. A future release may want to write a
 # different value here; if the value were part of the test, that release would orphan every
 # entry the previous one wrote -- which is the exact bug this marker exists to end.
-HOOK_MARKER_KEY = "bantamkit"
+HOOK_MARKER_KEY = _g.HOOK_MARKER_KEY
 # What we write today. Informational only -- HOOK_MARKER_KEY's PRESENCE decides ownership.
-HOOK_MARKER_VALUE = "hook"
+HOOK_MARKER_VALUE = _g.HOOK_MARKER_VALUE
 
 
 def _hook_entry(matcher: str | None, command: str) -> dict:
     """One entry, in the shape Claude Code reads. `matcher` first, and only where there is one."""
-    entry: dict = {}
-    if matcher is not None:
-        entry["matcher"] = matcher
-    entry["hooks"] = [
-        {
-            "type": "command",
-            "command": command,
-            "timeout": HOOK_TIMEOUT,
-            HOOK_MARKER_KEY: HOOK_MARKER_VALUE,
-        }
-    ]
-    return entry
+    return _G_HOOK_ENTRY(matcher, command)
 
 
 def _is_legacy_ours(hook: dict) -> bool:
@@ -592,12 +550,7 @@ def _is_legacy_ours(hook: dict) -> bool:
     the entry's JSON happened to contain `bantamkit` anywhere, so a matcher, a `statusMessage`
     or a third-party script with the word in its filename was claimed as ours and deleted.
     """
-    if hook.get("type") != "command":
-        return False
-    command = hook.get("command")
-    if not isinstance(command, str) or "bantamkit" not in command:
-        return False
-    return "bantamkit-hook" in command or command == "--hook" or command.endswith(" --hook")
+    return _G_IS_LEGACY_OURS(_tag(hook, {}))
 
 
 def _is_exactly_ours(hook: dict, own: str | None) -> bool:
@@ -623,7 +576,7 @@ def _is_exactly_ours(hook: dict, own: str | None) -> bool:
     WHAT IT CANNOT RESCUE: a stripped entry at a neutral path whose install has since MOVED.
     Nothing in such an entry names us and its command is no longer ours. `docs/hooks.md` says so.
     """
-    return own is not None and hook.get("type") == "command" and hook.get("command") == own
+    return _G_IS_EXACTLY_OURS(_tag(hook, {}), own)
 
 
 def _own_hook_command() -> str | None:
@@ -659,19 +612,12 @@ def _is_ours(entry: object, own: str | None = None) -> bool:
     AMENDED 0.40.1: one arm does consult it. With `own` given, an entry whose command equals it
     exactly is ours too (`_is_exactly_ours`), because the host removes the marker.
     """
-    if not isinstance(entry, dict):
-        return False
-    hooks = entry.get("hooks")
-    if not isinstance(hooks, list):
-        return False
-    return any(_is_our_hook(hook, own) for hook in hooks)
+    return _G_IS_OURS(_tag(entry, {}), own)
 
 
 def _is_our_hook(hook: object, own: str | None = None) -> bool:
     """ONE inner hook object: ours by marker, by a legacy spelling, or by its exact command."""
-    return isinstance(hook, dict) and (
-        HOOK_MARKER_KEY in hook or _is_legacy_ours(hook) or _is_exactly_ours(hook, own)
-    )
+    return _G_IS_OUR_HOOK(_tag(hook, {}), own)
 
 
 def _without_ours(entry: object, own: str | None = None) -> tuple[object | None, int]:
@@ -685,34 +631,15 @@ def _without_ours(entry: object, own: str | None = None) -> tuple[object | None,
     objects and keeps every other key it had; and a block left with no hooks at all is
     `None`, because `{"matcher": ..., "hooks": []}` is an artefact nobody wrote.
     """
-    if not _is_ours(entry, own):
-        return entry, 0
-    assert isinstance(entry, dict)
-    hooks = entry["hooks"]
-    kept = [hook for hook in hooks if not _is_our_hook(hook, own)]
-    removed = len(hooks) - len(kept)
-    if not kept:
-        return None, removed
-    trimmed = dict(entry)
-    trimmed["hooks"] = kept
-    return trimmed, removed
+    memo: dict[int, _Any] = {}
+    trimmed, removed = _G_WITHOUT_OURS(_tag(entry, memo), own)
+    return (None if trimmed is None else _untag(trimmed, memo)), removed
 
 
 def _read_hooks(path: Path, data: dict) -> dict[str, list]:
     """The `hooks` object, validated. Refuses by name rather than crashing on somebody's file."""
-    raw = data.get("hooks")
-    if raw is None and "hooks" not in data:
-        return {}
-    if not isinstance(raw, dict):
-        raise InstallError(f"{path} has a 'hooks' that is not an object; refusing to touch it")
-    hooks: dict[str, list] = {}
-    for event, entries in raw.items():
-        if not isinstance(entries, list):
-            raise InstallError(
-                f"{path} has a 'hooks.{event}' that is not a list; refusing to touch it"
-            )
-        hooks[event] = list(entries)
-    return hooks
+    memo: dict[int, _Any] = {}
+    return _untag_table(_G_READ_HOOKS(_given(path), _tag(data, memo)), memo)
 
 
 def _planned_hooks(
@@ -732,30 +659,9 @@ def _planned_hooks(
 
     `own` is this install's command for `_is_exactly_ours`, or `None` to leave that arm off.
     """
-    hooks = dict(current)
-    touched: list[str] = []
-    removed = 0
-    for event, matcher in HOOK_EVENTS:
-        before = hooks.get(event, [])
-        kept: list = []
-        removed_here = 0
-        for entry in before:
-            trimmed, count = _without_ours(entry, own)
-            removed_here += count
-            if trimmed is not None:
-                kept.append(trimmed)
-        removed += removed_here
-        if remove:
-            if removed_here:
-                touched.append(event)
-        else:
-            kept.append(_hook_entry(matcher, command))
-            touched.append(event)
-        if kept:
-            hooks[event] = kept
-        else:
-            hooks.pop(event, None)
-    return hooks, touched, removed
+    memo: dict[int, _Any] = {}
+    planned = _G_PLANNED_HOOKS(_tag_table(current, memo), command, remove, own)
+    return _untag_table(planned["hooks"], memo), planned["touched"], planned["removed"]
 
 
 def _hook_plan(path: Path, command: str) -> str:
@@ -766,17 +672,7 @@ def _hook_plan(path: Path, command: str) -> str:
     template shows the line because the ordinary case has a file; printing a backup path for a
     file that does not exist would be the plan stating something the write will not do.
     """
-    lines = [
-        f"bantamkit would add {len(HOOK_EVENTS)} hook entries to {path}",
-        f"  events : {_EVENT_NAMES}",
-        f"  command: {command}",
-    ]
-    if _stdlib312.path_exists(path):
-        lines.append(f"  backup : {_backup_target(path)}")
-    lines.append(
-        "Existing hooks are left byte-for-byte; only bantamkit's own entries are replaced."
-    )
-    return "\n".join(lines) + "\n"
+    return _G_HOOK_PLAN(str(path), command)
 
 
 def _removal_plan(path: Path, events: list[str], entries: int) -> str:
@@ -792,18 +688,7 @@ def _removal_plan(path: Path, events: list[str], entries: int) -> str:
     answer to "what will this do to my file" when only some of ours are there. The count on
     the first line is entries, not events, for the same reason.
     """
-    return (
-        "\n".join(
-            [
-                f"bantamkit would remove {entries} hook entries from {path}",
-                f"  events : {' '.join(events)}",
-                f"  backup : {_backup_target(path)}",
-                "Existing hooks are left byte-for-byte; only bantamkit's own entries "
-                "are removed.",
-            ]
-        )
-        + "\n"
-    )
+    return _G_REMOVAL_PLAN(str(path), list(events), entries)
 
 
 def _without_markers(table: dict[str, list]) -> dict[str, list]:
@@ -825,18 +710,8 @@ def _without_markers(table: dict[str, list]) -> dict[str, list]:
     THIS DOES NOT MAKE A MARKER-LESS ENTRY OURS. Whose it is stays `_is_our_hook`'s question,
     and an entry with no marker is claimed only through `_is_legacy_ours`.
     """
-
-    def bare(hook: object) -> object:
-        if not isinstance(hook, dict) or HOOK_MARKER_KEY not in hook:
-            return hook
-        return {key: value for key, value in hook.items() if key != HOOK_MARKER_KEY}
-
-    def stripped(entry: object) -> object:
-        if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
-            return entry
-        return {**entry, "hooks": [bare(hook) for hook in entry["hooks"]]}
-
-    return {event: [stripped(entry) for entry in entries] for event, entries in table.items()}
+    memo: dict[int, _Any] = {}
+    return _untag(_G_WITHOUT_MARKERS(_tag_table(table, memo)), memo)
 
 
 def install_hooks(
@@ -865,44 +740,7 @@ def install_hooks(
     the same detected indent and literal non-ASCII through `_dump_host_json` (#118) — so the
     bytes this leaves and the bytes `--install` leaves are produced by one function (RULING Q3.5).
     """
-    command, extra = this_command()
-    rendered = hook_command(command, extra)
-    path = claude_settings_path()
-    data = _read_config(path)
-    current = _read_hooks(path, data)
-    hooks, _touched, _removed = _planned_hooks(current, rendered, remove=False, own=rendered)
-
-    # The marker is left out of this comparison, and `_without_markers` says why (0.40.1).
-    if json.dumps(_without_markers(hooks), sort_keys=True) == json.dumps(
-        _without_markers(current), sort_keys=True
-    ):
-        return f"bantamkit hooks are already installed in {path} and match"
-
-    say = tell if tell is not None else (lambda _text: None)
-    if not yes:
-        if ask is None:
-            # NOTHING IS PRINTED HERE. The plan describes a write that is not going to
-            # happen, and the refusal is the whole message.
-            raise _consent_unavailable("--install-hooks", "writes")
-        say(_hook_plan(path, rendered))
-        if not ask():
-            raise HookDeclined("no hooks were written")
-    else:
-        say(_hook_plan(path, rendered))
-
-    copied = _backup(path)
-    data["hooks"] = hooks
-    _write_config(path, data)
-
-    lines = [
-        f"installed bantamkit hooks into {path}",
-        f"  events : {_EVENT_NAMES}",
-        f"  command: {rendered}",
-    ]
-    if copied is not None:
-        lines.append(f"  backup : {copied}")
-    lines.append("restart Claude Code (or run /hooks) for this to take effect")
-    return "\n".join(lines)
+    return _G_INSTALL_HOOKS({"ask": ask, "yes": yes, "tell": tell})
 
 
 def remove_hooks(
@@ -937,40 +775,7 @@ def remove_hooks(
     launch, and calling it would put command resolution between an operator and the ability to
     undo. That is also why the plan this prints has no `command:` line.
     """
-    path = claude_settings_path()
-    data = _read_config(path)
-    current = _read_hooks(path, data)
-    hooks, touched, entries = _planned_hooks(current, "", remove=True, own=_own_hook_command())
-
-    if not touched:
-        return f"no bantamkit hooks are installed in {path}"
-
-    # `entries` counts OUR COMMAND OBJECTS, not events and not matcher blocks: an event can
-    # hold more than one of ours if somebody hand-edited the file, and a block that also holds
-    # a user's hook stays while ours leaves it (#129) -- the plan has to say what is actually
-    # going.
-
-    say = tell if tell is not None else (lambda _text: None)
-    if not yes:
-        if ask is None:
-            # NOTHING IS PRINTED HERE, the same as install: the plan describes a write that is
-            # not going to happen, and the refusal is the whole message.
-            raise _consent_unavailable("--remove-hooks", "rewrites")
-        say(_removal_plan(path, touched, entries))
-        if not ask():
-            raise HookDeclined("no hooks were removed")
-    else:
-        say(_removal_plan(path, touched, entries))
-
-    copied = _backup(path)
-    data["hooks"] = hooks
-    _write_config(path, data)
-
-    lines = [f"removed bantamkit hooks from {path}", f"  events : {' '.join(touched)}"]
-    if copied is not None:
-        lines.append(f"  backup : {copied}")
-    lines.append("restart Claude Code (or run /hooks) for this to take effect")
-    return "\n".join(lines)
+    return _G_REMOVE_HOOKS({"ask": ask, "yes": yes, "tell": tell})
 
 
 def has_bantamkit_hooks(path: Path) -> bool:
@@ -986,9 +791,368 @@ def has_bantamkit_hooks(path: Path) -> bool:
     process's own, so the answer is about THIS install; when it cannot be worked out the arm
     is off and the answer is the entry-local one.
     """
-    own = _own_hook_command()
+    return _G_HAS_BANTAMKIT_HOOKS(_given(path))
+
+
+# --------------------------------------------------------------------------- the shim's machinery
+
+#: The generated functions this module calls, held so that a caller's rebinding of the same name
+#: (which `_resync` hands to the generated module) never calls back into itself.
+_G_CONFIG_KEY = _g.config_key
+_G_ENTRY_FOR = _g.entry_for
+_G_INSTALL = _g.install
+_G_CONSENT_UNAVAILABLE = _g._consent_unavailable
+_G_HOOK_ENTRY = _g._hook_entry
+_G_IS_LEGACY_OURS = _g._is_legacy_ours
+_G_IS_EXACTLY_OURS = _g._is_exactly_ours
+_G_IS_OURS = _g._is_ours
+_G_IS_OUR_HOOK = _g._is_our_hook
+_G_WITHOUT_OURS = _g._without_ours
+_G_READ_HOOKS = _g._read_hooks
+_G_PLANNED_HOOKS = _g._planned_hooks
+_G_HOOK_PLAN = _g._hook_plan
+_G_REMOVAL_PLAN = _g._removal_plan
+_G_WITHOUT_MARKERS = _g._without_markers
+_G_INSTALL_HOOKS = _g.install_hooks
+_G_REMOVE_HOOKS = _g.remove_hooks
+_G_HAS_BANTAMKIT_HOOKS = _g.has_bantamkit_hooks
+
+
+class _Given(str):
+    """A path handed to `has_bantamkit_hooks` / `_read_hooks`, as the generated module reads it (its
+    text) with the object the caller passed (`given`): the seams hand `given` to `_read_config`
+    unchanged, as the hand-written functions did, where a plain `str` (the generated tiers' path)
+    is made a `Path`, as the retired adapter row made it."""
+
+    given: _Any
+
+
+def _given(path: _Any) -> _Given:
+    held = _Given(path if isinstance(path, str) else str(path))
+    held.given = path
+    return held
+
+
+_NULL = "null"
+
+
+def _tag(value: _Any, memo: dict[int, _Any]) -> _Any:
+    """`value` as the generated module holds a value of a host file: pyjson's tagged `PyValue`
+    (`{"t": "dict", "v": <_JsMap>}`, an `int` a `_JsBigInt`, ...). A value no JSON text holds is
+    `{"t": "opaque"}`, which no generated test takes for a dict, a list or a string, as the
+    hand-written `isinstance` tests did not. `memo` remembers each tagged object's original, so
+    what the generated code hands back unchanged is the caller's own object again (`_untag`).
+    Iterative, and a value met twice (a cycle included) is tagged once."""
+    seen: dict[int, _Any] = {}
+    root: list[_Any] = [None]
+    work: list[tuple[_Any, _Any, _Any]] = [(value, root, 0)]
+    while work:
+        item, into, at = work.pop()
+        known = seen.get(id(item))
+        if known is not None:
+            into[at] = known
+            continue
+        if item is None:
+            out: dict[str, _Any] = {"t": _NULL}
+        elif isinstance(item, bool):
+            out = {"t": "bool", "v": item}
+        elif isinstance(item, int):
+            out = {"t": "int", "v": _JsBigInt(int(item))}
+        elif isinstance(item, float):
+            out = {"t": "float", "v": item}
+        elif isinstance(item, str):
+            out = {"t": "str", "v": item}
+        elif isinstance(item, dict):
+            held = _JsMap()
+            entries = dict.fromkeys(item)
+            held._entries = entries
+            out = {"t": "dict", "v": held}
+            work.extend((child, entries, key) for key, child in item.items())
+        elif isinstance(item, list):
+            items: list[_Any] = [None] * len(item)
+            out = {"t": "list", "v": items}
+            work.extend((child, items, index) for index, child in enumerate(item))
+        else:
+            out = {"t": "opaque", "v": item}
+        seen[id(item)] = out
+        memo[id(out)] = (out, item)
+        into[at] = out
+    return root[0]
+
+
+def _untag(value: _Any, memo: dict[int, _Any]) -> _Any:
+    """The Python value of a tagged one: the caller's own object where `memo` has it (the generated
+    code handed it back unchanged), else a new `dict` / `list` as the hand-written code built."""
+    if value is None:
+        return None
+    root: list[_Any] = [None]
+    work: list[tuple[_Any, _Any, _Any]] = [(value, root, 0)]
+    seen: dict[int, _Any] = {}
+    while work:
+        item, into, at = work.pop()
+        held = memo.get(id(item))
+        if held is not None and held[0] is item:
+            into[at] = held[1]
+            continue
+        known = seen.get(id(item))
+        if known is not None:
+            into[at] = known
+            continue
+        tag = item["t"]
+        if tag == _NULL:
+            out: _Any = None
+        elif tag == "int":
+            out = item["v"].value
+        elif tag == "dict":
+            pairs = list(item["v"])
+            out = dict.fromkeys(key for key, _ in pairs)
+            work.extend((child, out, key) for key, child in pairs)
+        elif tag == "list":
+            out = [None] * len(item["v"])
+            work.extend((child, out, index) for index, child in enumerate(item["v"]))
+        else:
+            out = item["v"]
+        seen[id(item)] = out
+        into[at] = out
+    return root[0]
+
+
+def _tag_table(table: _Any, memo: dict[int, _Any]) -> _Any:
+    """A `hooks` table (event -> its entries) as the generated module holds one: a `_JsMap` of
+    lists of tagged entries; each list remembered as the caller's own (`_untag_table`)."""
+    held = _JsMap()
+    entries: dict[_Any, _Any] = {}
+    for event, listed in table.items():
+        tagged = [_tag(entry, memo) for entry in listed]
+        memo[id(tagged)] = (tagged, listed)
+        entries[event] = tagged
+    held._entries = entries
+    return held
+
+
+def _untag_table(table: _Any, memo: dict[int, _Any]) -> dict[str, list]:
+    """The `dict` of lists a generated `hooks` table stands for (`_tag_table`'s inverse)."""
+    out: dict[str, list] = {}
+    for event, listed in table:
+        held = memo.get(id(listed))
+        if held is not None and held[0] is listed:
+            out[event] = held[1]
+        else:
+            out[event] = [_untag(entry, memo) for entry in listed]
+    return out
+
+
+# --------------------------------------------------------------------------- rebinding
+
+# A name a caller rebinds here reaches the generated module as it reached the hand-written one:
+# `_resync` hands it each constant and class, and for a rebound function a bridge that calls this
+# module's name with the values the hand-written call site passed.
+
+
+def _bridge_config_key(host: _Any) -> _Any:
+    return _module.config_key(host)
+
+
+def _bridge_entry_for(host: _Any, command: _Any, args: _Any) -> _Any:
+    return _module.entry_for(host, command, args)
+
+
+def _bridge_consent_unavailable(flag: _Any, verb: _Any) -> _Any:
+    return _module._consent_unavailable(flag, verb)
+
+
+def _bridge_hook_entry(matcher: _Any, command: _Any) -> _Any:
+    return _module._hook_entry(matcher, command)
+
+
+def _bridge_is_legacy_ours(hook: _Any) -> _Any:
+    return _module._is_legacy_ours(_untag(hook, {}))
+
+
+def _bridge_is_exactly_ours(hook: _Any, own: _Any) -> _Any:
+    return _module._is_exactly_ours(_untag(hook, {}), own)
+
+
+def _bridge_is_our_hook(hook: _Any, own: _Any = None) -> _Any:
+    return _module._is_our_hook(_untag(hook, {}), own)
+
+
+def _bridge_is_ours(entry: _Any, own: _Any = None) -> _Any:
+    return _module._is_ours(_untag(entry, {}), own)
+
+
+def _bridge_without_ours(entry: _Any, own: _Any = None) -> _Any:
+    memo: dict[int, _Any] = {}
+    trimmed, removed = _module._without_ours(_untag(entry, memo), own)
+    return [None if trimmed is None else _tag(trimmed, memo), removed]
+
+
+def _path_of(path: _Any) -> _Any:
+    """The path a hand-written call site passed: the caller's own object behind a `_Given`, else
+    the `Path` the hand-written module held (`claude_settings_path()`, the tiers' `Path(p)`)."""
+    return path.given if type(path) is _Given else Path(path)
+
+
+def _bridge_read_hooks(path: _Any, data: _Any) -> _Any:
+    memo: dict[int, _Any] = {}
+    return _tag_table(_module._read_hooks(_path_of(path), _untag(data, memo)), memo)
+
+
+def _bridge_planned_hooks(current: _Any, command: _Any, remove: _Any, own: _Any = None) -> _Any:
+    memo: dict[int, _Any] = {}
+    hooks, touched, removed = _module._planned_hooks(
+        _untag_table(current, memo), command, remove=remove, own=own
+    )
+    return {"hooks": _tag_table(hooks, memo), "touched": touched, "removed": removed}
+
+
+def _bridge_hook_plan(path: _Any, command: _Any) -> _Any:
+    return _module._hook_plan(Path(path), command)
+
+
+def _bridge_removal_plan(path: _Any, events: _Any, entries: _Any) -> _Any:
+    return _module._removal_plan(Path(path), events, entries)
+
+
+def _bridge_without_markers(table: _Any) -> _Any:
+    return _tag(_module._without_markers(_untag_table(table, {})), {})
+
+
+def _bridge_has_bantamkit_hooks(path: _Any) -> _Any:
+    return bool(_module.has_bantamkit_hooks(Path(path)))
+
+
+#: Constants and classes the generated module holds this module's value of.
+_SYNCED = (
+    "ENTRY",
+    "InstallError",
+    "HOOK_TIMEOUT",
+    "_EVENT_NAMES",
+    "HookConsentUnavailable",
+    "HookDeclined",
+    "HOOK_MARKER_KEY",
+    "HOOK_MARKER_VALUE",
+)
+
+#: Tuples here the generated module holds as lists (what it iterates and searches).
+_LISTED = ("HOSTS", "HOOK_EVENTS")
+
+#: `(name here, generated name, bridge)`: while `name` is not this module's own, the generated
+#: module calls `bridge` by the generated name.
+_BRIDGED = (
+    ("config_key", "config_key", _bridge_config_key),
+    ("entry_for", "entry_for", _bridge_entry_for),
+    ("_consent_unavailable", "_consent_unavailable", _bridge_consent_unavailable),
+    ("_hook_entry", "_hook_entry", _bridge_hook_entry),
+    ("_is_legacy_ours", "_is_legacy_ours", _bridge_is_legacy_ours),
+    ("_is_exactly_ours", "_is_exactly_ours", _bridge_is_exactly_ours),
+    ("_is_our_hook", "_is_our_hook", _bridge_is_our_hook),
+    ("_is_ours", "_is_ours", _bridge_is_ours),
+    ("_without_ours", "_without_ours", _bridge_without_ours),
+    ("_read_hooks", "_read_hooks", _bridge_read_hooks),
+    ("_planned_hooks", "_planned_hooks", _bridge_planned_hooks),
+    ("_hook_plan", "_hook_plan", _bridge_hook_plan),
+    ("_removal_plan", "_removal_plan", _bridge_removal_plan),
+    ("_without_markers", "_without_markers", _bridge_without_markers),
+)
+
+_module = sys.modules[__name__]
+_ORIGINAL = {
+    name: globals()[name]
+    for name in (*_SYNCED, *_LISTED, *(n for n, _, _ in _BRIDGED), "has_bantamkit_hooks")
+}
+
+
+def _entry_for_listed(host: _Any, command: _Any, args: _Any) -> _Any:
+    """The generated `entry_for` behind `list(args)`, as the hand-written one began: so `install`
+    with `args` that is no iterable raises CPython's `TypeError` sentence (`'NoneType' object is
+    not iterable`), not the spread's (`Value after * must be an iterable`)."""
+    return _G_ENTRY_FOR(host, command, list(args))
+
+
+_g.entry_for = _entry_for_listed
+_GENERATED = {target: getattr(_g, target) for _, target, _ in _BRIDGED}
+_GENERATED_VALUES = {
+    "HOSTS": _g.HOSTS,
+    "HOOK_EVENTS": _g.HOOK_EVENTS,
+    **{name: getattr(_g, name) for name in _SYNCED},
+}
+#: Whether the generated tiers module was handed a rebound `has_bantamkit_hooks` (`_resync`).
+_TIERS_BRIDGED = False
+
+
+def _listed(name: str, value: _Any) -> _Any:
+    """A rebound `HOSTS` / `HOOK_EVENTS` as the generated module reads one; as given where it is not
+    a sequence of the shape the hand-written loop unpacked (which then fails where that one did)."""
     try:
-        hooks = _read_hooks(path, _read_config(path))
-    except (InstallError, OSError, ValueError, RecursionError):
-        return False
-    return any(_is_ours(entry, own) for entries in hooks.values() for entry in entries)
+        if name == "HOOK_EVENTS":
+            return [list(pair) if isinstance(pair, (tuple, list)) else pair for pair in value]
+        return list(value)
+    except TypeError:
+        return value
+
+
+def _resync() -> None:
+    """Hand the generated module every name above a caller may have set here; a name set back to
+    its original hands back the generated one. Run whenever a name of this module is set or
+    deleted (`_Shim`)."""
+    global _TIERS_BRIDGED
+    names = vars(_module)
+    original = _ORIGINAL
+    for name in _SYNCED:
+        value = names.get(name, original[name])
+        want = _GENERATED_VALUES[name] if value is original[name] else value
+        if getattr(_g, name) is not want:
+            setattr(_g, name, want)
+    for name in _LISTED:
+        value = names.get(name, original[name])
+        want = _GENERATED_VALUES[name] if value is original[name] else _listed(name, value)
+        if getattr(_g, name) is not want:
+            setattr(_g, name, want)
+    for name, target, bridge in _BRIDGED:
+        rebound = names.get(name, original[name]) is not original[name]
+        want = bridge if rebound else _GENERATED[target]
+        if getattr(_g, target) is not want:
+            setattr(_g, target, want)
+    probe = names.get("has_bantamkit_hooks", original["has_bantamkit_hooks"])
+    if probe is not original["has_bantamkit_hooks"] or _TIERS_BRIDGED:
+        from ._generated import tiers as _tiers
+
+        rebound = probe is not original["has_bantamkit_hooks"]
+        _tiers.has_bantamkit_hooks = (
+            _bridge_has_bantamkit_hooks if rebound else _G_HAS_BANTAMKIT_HOOKS
+        )
+        _TIERS_BRIDGED = rebound
+
+
+class _Shim(type(sys)):  # type: ignore[misc]
+    """This module's own class: setting or deleting any of its names (`setattr`,
+    `monkeypatch.setattr`, `delattr`) hands the generated module the names again (`_resync`). A
+    write into `vars()` / `globals()` from outside bypasses it, and is not a rebinding this module
+    supports."""
+
+    def __setattr__(self, name: str, value: _Any) -> None:
+        super().__setattr__(name, value)
+        if name in _WATCHED:
+            _resync()
+
+    def __delattr__(self, name: str) -> None:
+        super().__delattr__(name)
+        if name in _WATCHED:
+            _resync()
+
+
+#: The entries whose seams are called at the hand-written depth (`_hi_level` in the adapters): the
+#: hand-written functions called `_read_config` / `_write_config` themselves, and the frames the
+#: generated module and the adapters put between are given back to the recursion limit for the call.
+_ENTRY_CODES = frozenset(
+    fn.__code__ for fn in (install, install_hooks, remove_hooks, has_bantamkit_hooks)
+)
+_BETWEEN_FILES = frozenset(
+    getattr(module, "__file__", None)
+    for module in (_g, sys.modules[_g.__name__.rpartition(".")[0] + "._ts2py_adapters"])
+)
+
+#: The names whose rebinding `_resync` hands on.
+_WATCHED = frozenset(_ORIGINAL)
+sys.modules[__name__].__class__ = _Shim

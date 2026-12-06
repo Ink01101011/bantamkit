@@ -138,6 +138,9 @@ MODULES = {
     # #316 G9 (J97-3), the same call: the MCP report analyst (its shim is `bantamkit/mcpreport.py`;
     # `mcpreportseams.ts` is adapter rows).
     "mcpreport.py": TS / "mcpreport.ts",
+    # #316 G9 (J97-4), the same call: the host installer (its shim is `bantamkit/hostinstall.py`;
+    # `hostinstallseams.ts` is adapter rows).
+    "hostinstall.py": TS / "hostinstall.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -176,6 +179,7 @@ REGENERATE = (
     "runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts runtime-ts/src/repomap.ts "
     "runtime-ts/src/docerror.ts runtime-ts/src/docread.ts "
     "runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts "
+    "runtime-ts/src/hostinstall.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -327,6 +331,7 @@ _G1_G4 = [
         "replynative", "touch/summary", "touch/repo", "touch/bashturn", "touch/graph",
         "touch/recallfile", "hooknative", "hookadapter", "htmlentities", "charsets",
         "repomap", "docerror", "docread", "versioncmp", "updatecheck", "mcpreport",
+        "hostinstall",
     )
 ]
 
