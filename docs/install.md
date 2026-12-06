@@ -104,7 +104,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
-  runtime-ts/src/hostinstall.ts \
+  runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -148,13 +148,13 @@ extensions built.
 | Linux, glibc 2.17+, x86_64 and aarch64 | 3.11, 3.12, 3.13, 3.14 | `cp3XX-cp3XX-manylinux2014_<arch>.manylinux_2_17_<arch>.manylinux_2_28_<arch>`, mypyc-compiled (built in the `manylinux_2_28` image; auditwheel measured it needs nothing past glibc 2.17) |
 | everything else: **Windows** (#336), musl Linux, macOS on Intel, any other interpreter | any >= 3.11 | `py3-none-any`, pure Python |
 
-The compiled wheel carries the same `.py` files as the pure one and, beside 57 of them
-(`bantamkit/_generated/_ts2py_runtime` and the 56 modules compiled from the TypeScript; #316 G5
+The compiled wheel carries the same `.py` files as the pure one and, beside 58 of them
+(`bantamkit/_generated/_ts2py_runtime` and the 57 modules compiled from the TypeScript; #316 G5
 added `shiftworkcore` and `shiftwork`, #316 G6 the eleven skill modules, #316 G7 the twelve
 status line, touch, reply-native and hook modules, #316 G8 the `htmlentities` and `charsets`
-tables, `repomap`, `docerror` and `docread`, #316 G9 `versioncmp`, `updatecheck`, `mcpreport` and `hostinstall`), an extension module
-built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`); with the group library below that is 58
-extension files (26 at G5, 37 at G6, 49 at G7, 51 at G8 J96-2, 52 at J96-3, 54 at J96-4, 56 at J97-2, 57 at J97-3). `_ts2py_adapters` stays
+tables, `repomap`, `docerror` and `docread`, #316 G9 `versioncmp`, `updatecheck`, `mcpreport`, `hostinstall` and `selfupdatecore`), an extension module
+built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`); with the group library below that is 59
+extension files (26 at G5, 37 at G6, 49 at G7, 51 at G8 J96-2, 52 at J96-3, 54 at J96-4, 56 at J97-2, 57 at J97-3, 58 at J97-4). `_ts2py_adapters` stays
 interpreted. Python imports the extension when one matches the interpreter and the `.py` file
 otherwise, so there is no switch to set. Both builds answer every call identically — that is
 gated by the conformance suites run against each — and only speed differs: measured on macOS
@@ -175,8 +175,8 @@ the kept install under `~/.bantamkit/mcp` is the npm package), but a hand-made c
 library too.
 
 **Which one am I running?** `build_identity` (an MCP tool) answers `compiled`:
-`mypyc (57 compiled, 1 interpreted)` for a platform wheel, `none (0 compiled, 58 interpreted)`
-for the pure wheel or a checkout (56 and 57 at #316 G9 J97-3, 55 and 56 at #316 G9 J97-2, 53 and 54 at #316 G8 J96-4, 51 and 52 at #316 G8 J96-3, 48 and 49 at #316 G7, 36 and 37 at #316 G6, 25 and 26 at G5, 23 and 24 at G4). The Node server answers the same field
+`mypyc (58 compiled, 1 interpreted)` for a platform wheel, `none (0 compiled, 59 interpreted)`
+for the pure wheel or a checkout (57 and 58 at #316 G9 J97-4, 56 and 57 at #316 G9 J97-3, 55 and 56 at #316 G9 J97-2, 53 and 54 at #316 G8 J96-4, 51 and 52 at #316 G8 J96-3, 48 and 49 at #316 G7, 36 and 37 at #316 G6, 25 and 26 at G5, 23 and 24 at G4). The Node server answers the same field
 `not applicable (the Node runtime runs JavaScript; it has no compiled build)`. `build_id` is the
 same for both Python builds of one release, because they are the same source; this field is
 what tells them apart. From a shell:

@@ -3471,3 +3471,59 @@ answers and the bytes left in a scratch HOME, on macOS where it was recorded, pu
 sentence, D15, the unknown host's `repr`, a `str` path, the depth), `test_hostinstall.py` and
 `test_hostinstall_hooks.py` (unchanged), `--suite install` and `--suite hooks` (J97-1's pins
 unchanged) and `--suite ts2py`.
+
+## J97-5 (#316 G9: the self-update decision generated)
+
+`runtime-ts/src/selfupdatecore.ts` is compiled in the G1-G9 call (`_generated/selfupdatecore.py`):
+`updateDecide` (everything `--update` does once the index body is in hand: parse, record, compare,
+route, the installer through a seam, the read-back, the report), `latestFromIndexPayload` and every
+sentence. No emitter or runtime rule is new or changed; every other generated module recompiles
+byte for byte. The async shell `runtime-ts/src/selfupdate.ts` (`fetchIndex`, the installer spawn,
+`readInstalledVersion`, `upgradeCommand`, `update`, `runUpdate`) is not compiled (owner ruling
+2026-12-02: async shells are not compiled), nor is the hand-written `fetch_index`, `run_installer`,
+`installed_version` and `upgrade_command` of `bantamkit/selfupdate.py`. `updateDecide` reads its
+three seam fields into locals before calling them: a call through an interface field is refused
+(*unsupported builtin method*), as for every module before it.
+
+### Adapters (J97-5)
+
+Thirteen rows added (285 `[[adapter]]` rows -> 298), each with its `why`, all from
+`runtime-ts/src/selfupdateseams.ts`, not compiled. Each Python half is the hand-written
+`bantamkit/selfupdate.py` code, read from `bantamkit.selfupdate` at call time:
+
+- `refusal` -> `su_refusal` (`UpdateRefused(message)`, the shim's own class), `fill` -> `su_fill`
+  (`str.format`), `article` -> `su_article` (`_article`).
+- Routes: `routeTemplate` -> `su_route_template` (`ROUTES.get`; the two runtimes' route texts
+  differ by construction: pip and npm), `routeText` -> `su_route_text` (the Python fields:
+  `source`, `distribution`, `latest`, `article`, `shape`; Python never builds the upgrade command
+  on this path), `originShape` -> `su_origin_shape`.
+- The index answer: `parseIndexText` -> `su_parse_index_text` (`stdlib312.json_loads`; `NaN` is
+  JSON to CPython), `indexVersion` -> `su_index_version` (pip's report path,
+  `install[0].metadata.version`, `str.strip`: U2; npm's is the top-level `version`, `trim()`).
+- The record: `recordUpdate` -> `su_record_update` (`record_update`: the key, the entry, `now or`,
+  key order, indent, trailing newline, `mkstemp` mode 0600 and the atomic replace; Node's own).
+- The installer: `renderCommand` -> `su_render_command` (`shlex.join`), `printedOrNull` ->
+  `su_printed_or_null` (`str.strip() or None`: U3), `exitedNonZero` -> `su_exited_non_zero`
+  (`!= 0`, so `False` is success and `True` a failure as before), `joinLines` -> `su_join_lines`.
+
+The parse and the record run at the hand-written stack depth (`_su_level`: the interpreted frames
+between the shim's `update` or `latest_from_index_payload` and the call are given back to the
+recursion limit for the call and taken away after it, as `_hi_level` does for J97-4), so an index
+answer or a record nested near the limit stops where dfa1f2b3 stopped (measured on CPython 3.12.13
+and 3.11.15).
+
+### `[[rebound]]` rows (J97-5)
+
+Three new rows (80 -> 83), `module = "selfupdatecore.ts"`: `latest_from_index_payload`,
+`_version_order` and `_not_landed`. The shim's `_resync` sets them on the generated module while a
+caller has rebound `latest_from_index_payload` or `compare_versions` on `bantamkit.selfupdate`
+(the last two through bridges that call the caller's comparator with the hand-written `==`, `>`
+and `!=` around it). The sentences and `PROGRAM` are synced constants; `ROUTES`, `UpdateRefused`,
+`_article`, `record_update`, `upgrade_command`, `STAMP` and `DISTRIBUTION` are read by the adapter
+halves at call time, so they need no row.
+
+Pinned by `runtime-py/tests/test_shim_rebinds_selfupdate.py` (37 rebindings, 31 of which change an answer, against dfa1f2b3's
+answers and the record left in a scratch HOME), `test_selfupdate_seams.py` (U2 / U3, the pip path
+and `NaN`, the installer's unpacking and `code`, the refusal class, the depth), `test_selfupdate.py`
+(its network gate's allow-lists gain the shim's names), `--suite updatecheck`, `--suite version`
+and `--suite install` (J97-1's pins unchanged) and `--suite ts2py`.

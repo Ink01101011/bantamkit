@@ -620,6 +620,19 @@ the quoting of an unknown host, the `TypeError` of a bad argument) the Python pa
 answer, unruled (`docs/porting.md`, *G9 as it stands*). A hooks install + remove takes 0.19 ms
 longer on the pure build (1.85 ms instead of 1.66) and 0.17 ms longer compiled.
 
+The `--update` decision (everything after the package index answered: the version read from
+pip's report, the record, the comparison, the route, the installer's report and the read-back) is
+compiled from `runtime-ts/src/selfupdatecore.ts` (#316 G9, J97-5); `bantamkit/selfupdate.py`
+keeps its public names, `UpdateRefused`, `Origin` and every name a caller could rebind over them,
+and the index request, the installer spawn and the read-back stay the hand-written Python 0.40
+ran. No answer changes: over 993 direct calls and 60 `--update` runs with a stub package manager,
+the sentences, exit codes, the order of stdout and stderr, the installer's argv and the record's
+bytes and mode (0600) are what 0.40 printed and wrote, and where the npm package answers
+differently (the U+0085 / U+FEFF strip, the record's mode) the Python package keeps its answer,
+unruled (`docs/porting.md`, *G9 as it stands*). An index answer nested 9995-9997 deep raises
+`RecursionError` on the compiled build of CPython 3.12 instead of being refused, as the update
+record has since J97-2 (unruled). `--update` decides 0.01 ms slower on the pure build.
+
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1

@@ -1068,7 +1068,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
-  runtime-ts/src/hostinstall.ts \
+  runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -5596,6 +5596,100 @@ into hand-written Python. The import cost of the SessionStart path does not grow
 `build_identity` answers `none (0 compiled, 58 interpreted)` on a checkout and `mypyc (57
 compiled, 1 interpreted)` on the platform wheel (the compiled gate: `57 of 57 compile-set modules
 from extensions`). The regenerate commands above gain `hostinstall.ts`.
+
+**J97-5: the self-update decision generated.** `runtime-ts/src/selfupdatecore.ts` is compiled in the
+G1-G9 call to `_generated/selfupdatecore.py`: `updateDecide(installed, origin, body, seams)` (all of
+`--update` once the index body is in hand: parse, record, compare, route, the installer through a
+seam, the read-back, the report), `latestFromIndexPayload` and every sentence. No emitter or
+runtime rule is new; thirteen adapter rows and three `[[rebound]]` rows are added, none retired
+(`tools/ts2py/RULES.md`, *J97-5*).
+
+- *Not compiled.* The async shell stays hand-written per runtime (owner ruling 2026-12-02): on Node
+  `selfupdate.ts` keeps `fetchIndex`, the installer spawn (`runInstaller`), `readInstalledVersion`,
+  `upgradeCommand`, `update` (the fetch and its two refusals, then `updateDecide`) and `runUpdate`;
+  in Python `bantamkit/selfupdate.py` keeps `fetch_index`, `run_installer`, `installed_version`,
+  `upgrade_command`, `index_command` and `update`'s fetch. The mcp / identity edge is untouched
+  (G10). `cli.ts` is still the only importer of `selfupdate.ts`.
+- *Seams.* What each runtime answers from its own library is `runtime-ts/src/selfupdateseams.ts`,
+  not compiled: the refusal class, `fill` (`str.format`), the article, the route table and its
+  fields (pip's and npm's texts differ by construction), the JSON parse and the version path
+  (pip's report, npm's top-level `version`), the record (`recordUpdate` / `record_update` whole:
+  key, entry, stamp, key order, indent, trailing newline, mode 0600 against Node's umask mode,
+  atomic replace), the command's rendering (`shlex.join`), the installer's printed words and its
+  exit test. Each is an adapter row whose Python half is the hand-written code the shim keeps,
+  read from `bantamkit.selfupdate` at call time. U2 / U3 (J97-1: `str.strip` against `trim()`)
+  and the record's mode keep Python's answers; the pins in `tools/conformance/lib/g9_j97.pins.json`
+  did not move. Python unpacks the installer's answer itself (`code, output = ...`, a three-item
+  answer still a `ValueError`) and tests `code != 0`.
+- *Depth.* The shim's entry, the generated function and the seam are interpreted frames the
+  hand-written `update` did not have: a record nested 990 deep was written 991 levels deep at
+  dfa1f2b3 and 989 before this was closed (CPython 3.12.13). The parse and the record seams give
+  those frames back to the recursion limit for the call (`_su_level`, as J97-4's `_hi_level`).
+  Measured equal to dfa1f2b3 by bisection, with 0 and 50 caller frames, on 3.12.13 and 3.11.15:
+  the index answer through `update` (9997 / 988 levels) and directly (9997 / 989), the record
+  (991 / 985). On the compiled build these frames are native and invisible to the frame walk;
+  there the record's limit is equal too (991 on 3.12.13).
+- *UNRULED, new, reported (D16):* CPython 3.12 parses JSON against a fixed C recursion budget
+  (`sys.setrecursionlimit` does not move it), and the compiled build's native frames spend 2-3 of
+  it: an index answer nested 9995-9997 deep is refused (`... not with a version ...`) on the pure
+  build and at dfa1f2b3, and a `RecursionError` on the compiled build (9996-9997 for
+  `latest_from_index_payload` called directly). The same window exists since J97-2 for
+  `updatecheck.load_record` (a record nested 9996-9997 deep: `unreadable` pure, `RecursionError`
+  compiled, measured on dfa1f2b3's compiled build). No adapter can give C budget back on 3.12.
+  Recommend: accept (pip never answers that nesting) or rule that the compiled build may refuse
+  earlier. Pinned that 9000 levels are refused on both builds (`test_selfupdate_seams.py`).
+- *The shim.* `bantamkit/selfupdate.py` keeps every public name of the hand-written module (40,
+  counted with `vars()` at dfa1f2b3), `UpdateRefused` (still `class UpdateRefused(Exception)` of
+  this module), the frozen `Origin`, `ROUTES`, `compare_versions` (re-exported), `run_installer`
+  and every private name a test or `mcpserver` reads. The sentences and `PROGRAM` are synced to the
+  generated module while rebound; `latest_from_index_payload` and `compare_versions` reach it
+  through `[[rebound]]` rows and bridges. 37 rebindings, 31 of which change an answer, answer as
+  dfa1f2b3's did and leave the same record in a scratch HOME
+  (`test_shim_rebinds_selfupdate.py`, recorded from the base tree; red with `_resync` disabled).
+- *Not an answer, reported:* a traceback through `update` has the generated frames in it (the
+  missing-installer `FileNotFoundError`: same exception, last line, exit code and record), and
+  the `NOT_JSON` refusal no longer carries the `JSONDecodeError` as its suppressed `__context__`
+  (it was raised `from None` inside the `except`; now built after it).
+- *Edited tests:* `test_selfupdate.py`'s network gate (`test_the_network_lives_in_exactly_one_function_of_this_module`)
+  lists the module's names; the shim's helpers are added to its allow-lists (an implementation
+  detail, as in J97-2).
+
+**Measured (J97-5; CPython 3.12.13 and 3.11.15, Node v26.13.0; macOS arm64).** Direct calls of
+`update` (with a stub fetch, installer and read-back) and `latest_from_index_payload`: 993 answers
+(33 index-answer shapes and 4 odd types; 7 bodies x 9 installed versions x 12 origin shapes; 19
+installer answers x 7 read-backs; 6 record states, missing, unreadable, a directory and
+unwritable among them, through `update` and `record_update`; odd origins; 4 fetch failures x 3
+timeouts; the constants), each with the installer's argv and the record's bytes and mode:
+identical on v0.40.0's hand-written Python, dfa1f2b3, this tree and its compiled build on 3.12.13,
+and on dfa1f2b3 and this tree on 3.11.15. The command line (`mcpserver.main()` with `--update`,
+the package manager a stub, 60 runs over 7 shapes, 4 installed versions, 5 fetch failures, 4 index
+answers, 7 installer outcomes and 5 record states): exit code, stdout, stderr, their interleaving,
+the argv and the record identical on the three Python trees but for the checkout's own path and
+the frames of one traceback (the missing installer). Node: `update` over 439 scenarios answers the
+same before and after. Python against Node: `--suite updatecheck`, `--suite version` and
+`--suite install`, J97-1's pins unchanged.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (J97-4's `perf/run.mjs`;
+sandboxed environment, scratch HOME, bytecode compiled in every tree; before = dfa1f2b3 pure, its
+compiled build (J97-4's) and Node; after = this tree and its compiled build):
+
+| workload | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| `update`, up to date | 0.1671 | 0.1769 | 0.1687 | 0.1742 | 0.1489 | 0.1453 |
+| `update`, available, declined (checkout) | 0.1734 | 0.1812 | 0.1702 | 0.1776 | 0.1520 | 0.1521 |
+| update line, record present (SessionStart) | 0.0231 | 0.0227 | 0.0222 | 0.0217 | 0.0137 | 0.0138 |
+| update line, record absent | 0.0052 | 0.0051 | 0.0051 | 0.0051 | 0.0039 | 0.0039 |
+| import `bantamkit.selfupdate` alone | 92.5 | 90.8 | 92.0 | 93.2 | 5.3 | 5.6 |
+| import `bantamkit.mcpserver` | 314.9 | 317.0 | 317.8 | 316.2 | - | - |
+
+Reported, not closed: the decision costs 0.008-0.010 ms more pure (+5-6%) and 0.007 ms compiled,
+once per `--update`. The SessionStart line does not move; the import rows move within run-to-run
+noise in both directions.
+
+**The compiled build counts.** The compile set is 58 modules (57 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 59 interpreted)` on a checkout and `mypyc (58
+compiled, 1 interpreted)` on the platform wheel. The regenerate commands above gain
+`selfupdatecore.ts`.
 
 ## Concurrency
 
