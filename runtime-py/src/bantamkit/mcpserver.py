@@ -204,11 +204,11 @@ def _compiled_build() -> str:
     `code_digest` and `build_id`, which fingerprint those files, are the same for both, by
     design. This field is what tells them apart. Each module of `bantamkit._generated` is
     asked where it was (or would be) loaded from; one loaded from an extension module is
-    compiled. `mypyc (56 compiled, 1 interpreted)` is the platform wheel (the adapter module
-    is never compiled); `none (0 compiled, 57 interpreted)` is the pure wheel or a checkout.
-    The counts are the 55 generated modules and `_ts2py_runtime` (J97-3, #316 G9; 55 and 56 at
-    J97-2, 53 and 54 at J96-4, 51 and 52 at J96-3, 50 and 51 at J96-2, 48 and 49 at G7, 36 and
-    37 at G6, 25 and 26 at G5, 23 and 24 at G4).
+    compiled. `mypyc (57 compiled, 1 interpreted)` is the platform wheel (the adapter module
+    is never compiled); `none (0 compiled, 58 interpreted)` is the pure wheel or a checkout.
+    The counts are the 56 generated modules and `_ts2py_runtime` (J97-4, #316 G9; 56 and 57 at
+    J97-3, 55 and 56 at J97-2, 53 and 54 at J96-4, 51 and 52 at J96-3, 50 and 51 at J96-2, 48
+    and 49 at G7, 36 and 37 at G6, 25 and 26 at G5, 23 and 24 at G4).
     The Node runtime answers the same field `not applicable (...)`.
     """
     package = "bantamkit._generated"

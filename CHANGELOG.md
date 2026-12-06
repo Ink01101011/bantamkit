@@ -607,6 +607,19 @@ answer, unruled (`docs/porting.md`, *G9 as it stands*). A report over 5,000 call
 instead of 1,328 (63 ms compiled; 29 ms instead of 248 on Node); a 20-call report takes 0.29 ms
 longer on the pure build.
 
+The host installer (`--install <host>`, `--install-hooks`, `--remove-hooks`,
+`bantamkit.hostinstall`) is compiled from `runtime-ts/src/hostinstall.ts` (#316 G9, J97-4);
+`bantamkit/hostinstall.py` keeps its public names, its exception classes and every name a caller
+could rebind over them. Host configs are still read, backed up and written by the Python code 0.40
+ran, `this_command` still answers what it answered (the base interpreter included), and the claude
+CLI is still asked the same way. No answer changes: over 231 runs of the installer on synthetic
+configs and copies of real ones and 697 direct calls, the bytes written, the backups, modes and
+links and every printed line are what 0.40 wrote and printed, and where 0.40's Python and npm
+packages already answered differently (a command line ending in U+001C-U+001F, U+0085 or U+FEFF,
+the quoting of an unknown host, the `TypeError` of a bad argument) the Python package keeps its
+answer, unruled (`docs/porting.md`, *G9 as it stands*). A hooks install + remove takes 0.19 ms
+longer on the pure build (1.85 ms instead of 1.66) and 0.17 ms longer compiled.
+
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1

@@ -1068,6 +1068,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
+  runtime-ts/src/hostinstall.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -5510,6 +5511,91 @@ imports `layers`, loads one module more (0.2 ms) and its import time does not mo
 `build_identity` answers `none (0 compiled, 57 interpreted)` on a checkout and `mypyc (56
 compiled, 1 interpreted)` on the platform wheel (the compiled gate at 375e3aed: `56 of 56
 compile-set modules from extensions`). The regenerate commands above gain `mcpreport.ts`.
+
+**J97-4: `hostinstall` generated.** `runtime-ts/src/hostinstall.ts` is compiled in the G1-G9 call to
+`_generated/hostinstall.py`. One runtime rule is new (G9-1: `new Map(undefined)` is an empty Map);
+twenty-three adapter rows are added, one retired, and twenty-eight `[[rebound]]` rows are new
+(`tools/ts2py/RULES.md`, *J97-4*).
+
+- *Seams.* What each runtime answers from its own library or launcher is
+  `runtime-ts/src/hostinstallseams.ts`, not compiled: the paths, the read (`_read_config`), the
+  write (`_write_config`, its indent, its non-ASCII and surrogate escapes, the temp file and
+  replace, the mode, a symlink written through), the backup, the `claude` spawn, `this_command`
+  (the venv base-interpreter answer J97-1 reported included; the owner's question), `hook_command`,
+  the ownership probe, the conflict texts and truthiness. Each is an adapter row whose Python half
+  is the hand-written code the shim keeps, read from `bantamkit.hostinstall` at call time.
+  `installSelf` and the kept install stay Node-only. D1-D5 and D7-D14 (J97-1) keep Python's
+  answers; their pins in `tools/conformance/lib/g9_j97.pins.json` did not move. Held the same way,
+  found by this unit's direct-call sweep and reachable only by a direct call:
+  - *D15:* the report's `command:` line. Python `rstrip`s U+001C-U+001F and U+0085; JavaScript's
+    `\s` strips U+FEFF instead (the `commandLine` seam). Recommend: either; no launcher path holds
+    one.
+  - an unknown host is named by `repr` (`"it's"`, `'\x00'`); Node quotes it as given (the `quoted`
+    seam).
+  - `args` that is no iterable: CPython's `'NoneType' object is not iterable` (the shim's
+    `list(args)`), not the spread's sentence.
+  - the four ownership tests answer a `bool`: the compiled `_is_legacy_ours` answers `1` / `0`
+    for its `or` chain (mypyc 2.4.1); the shim answers `bool(...)`.
+  Held by `test_hostinstall_seams.py`.
+- *Depth.* The shim's entry, the generated function and the seam are interpreted frames the
+  hand-written `install` did not have, and they moved the depth at which a host file nested ~990
+  deep stops being written: `--install cursor` wrote a config nested 987 deep at 82fc1f3c and 985
+  before this was closed (a `RecursionError` traceback, exit 1). The seams of the read, the write
+  and the comparisons give those frames back to the recursion limit for the call (`_hi_level`;
+  none on the compiled build, where they are native). Measured equal to 82fc1f3c at every depth
+  930-1011 over twelve shapes (the top level, the entry, the hooks, `--remove-hooks`, the hook tier)
+  on CPython 3.12.13 and 3.11, from the command line (982-992) and on the compiled build. While a
+  read or write runs, the limit is that many frames higher for every thread.
+- *The shim.* `bantamkit/hostinstall.py` keeps every public name of the hand-written module (23,
+  counted with `vars()` at 82fc1f3c) with its signature, every private name, the three refusal
+  classes (the generated ones, named `bantamkit.hostinstall.*`), and the hand-written halves the
+  seams read. Private helpers a test calls (`_is_ours`, `_planned_hooks`, `_read_hooks`, ...)
+  convert to the tagged values and back, handing back the caller's own objects where the generated
+  code returned them unchanged. `_resync` hands the generated module each rebound constant and
+  class, and for a rebound function a bridge (a rebound refusal class through its builder, which
+  the compiled module reads by name); 42 rebindings answer, and leave the bytes in a
+  scratch HOME, as 82fc1f3c's did (`test_shim_rebinds_hostinstall.py`, recorded from the base tree).
+- *Retired:* the `hasBantamkitHooks` adapter row; `_generated/tiers.py` imports the generated
+  function (a `[[rebound]]` name, so rebinding `has_bantamkit_hooks` on the shim still reaches the
+  hook tier).
+- *Edited tests:* none.
+
+**Measured (J97-4; CPython 3.12.13, Node v26.13.0; macOS arm64).** J97-1's sweep of `--install
+<host>`, `--install-hooks` and `--remove-hooks` (226 scenarios, and five runs over copies of this
+machine's three real host configs, never committed; plus ten under a HOME with a space and with Thai and an emoji):
+v0.40.0's hand-written Python, 82fc1f3c's, this tree's and its compiled build leave the same bytes,
+modes, links and backups and print the same output on every run, but for the frames of a traceback
+(D2, D3, D11-D13: 20 runs, the last line identical); v0.40.0 differs from 82fc1f3c and this tree on
+the same 20 runs. Python against Node agrees and differs on the same scenarios as J97-1 (197 of 197).
+Direct calls: 697 (every public function and the private ones tests call, over odd types, 25 seeded
+files per host with and without `--force`, symlinks, 14 settings shapes times 7 hook operations),
+identical on 82fc1f3c, this tree and its compiled build.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (J97-1's method and fixture
+generator, J97-3's `perf/run.mjs`; sandboxed environment, scratch HOME, bytecode compiled in every
+tree; before = 82fc1f3c pure, J97-3's compiled build and Node; after = this tree and its compiled
+build):
+
+| workload | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| `--install cursor` | 1.008 | 1.051 | 0.998 | 1.071 | 1.017 | 0.957 |
+| hooks install + remove | 1.657 | 1.850 | 1.646 | 1.818 | 1.547 | 1.533 |
+| import `bantamkit.hostinstall` alone | 93.8 | 93.4 | 95.3 | 95.5 | - | - |
+| import `bantamkit.mcpserver` | 318.4 | 315.1 | 319.0 | 318.1 | - | - |
+
+Reported, not closed: a hooks install + remove costs 0.19 ms more pure (+12%) and 0.17 ms more
+compiled; `--install cursor` 0.04 ms more pure and 0.07 ms compiled (two earlier runs agree within
+0.02 ms). Measured stage by stage on the pure build (1.117 -> 1.335 ms in a profiling harness): the
+document's conversion to JS values and back is 0.088 ms of the 0.22 (`_tagged` 0.045, `_untagged`
+0.043, a settings file of about 200 values read twice and written twice), and the rest is the
+generated plan's JS value reads (`_planned_hooks` and `_without_ours` over `_JsMap`s) and the paths
+the seams build again. No adapter row to a CPython primitive closes it without moving the plan back
+into hand-written Python. The import cost of the SessionStart path does not grow.
+
+**The compiled build counts.** The compile set is 57 modules (56 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 58 interpreted)` on a checkout and `mypyc (57
+compiled, 1 interpreted)` on the platform wheel (the compiled gate: `57 of 57 compile-set modules
+from extensions`). The regenerate commands above gain `hostinstall.ts`.
 
 ## Concurrency
 

@@ -3390,3 +3390,84 @@ Pinned by `runtime-py/tests/test_shim_rebinds_mcpreport.py` (36 rebindings again
 answers), `test_mcpreport_seams.py` (each seam's Python half, M3, M4 and P1 per side),
 `test_mcpreport.py` (unchanged), `--suite mcpreport` (J97-1's M1 / M2 pins unchanged; three new
 UNRULED pins for M3 and M4) and `--suite ts2py`.
+
+## J97-4 (#316 G9: `hostinstall.ts` generated)
+
+`runtime-ts/src/hostinstall.ts` is compiled in the G1-G9 call (`_generated/hostinstall.py`). One
+runtime rule is new (G9-1); no emitter rule changed. Every other generated module recompiles byte for
+byte except `_generated/tiers.py`, whose `has_bantamkit_hooks` is now imported from the generated
+`hostinstall` (a `[[rebound]]` name) instead of the adapters, and `_ts2py_runtime.py` (G9-1).
+
+The per-runtime pieces moved out of the compiled source, verbatim or as a new name around code that
+was there: `runtime-ts/src/hostinstallseams.ts`, not compiled.
+
+| rule | what | kind | pinned by |
+|---|---|---|---|
+| G9-1 | `new Map(entries)` / `new Set(items)` whose argument is `undefined` is an empty collection, as with `null`: `_JsMap` / `_JsSet` skip `_JS_UNDEFINED` instead of iterating it. An optional parameter left out reaches the constructor as `_JS_UNDEFINED` (`hostinstall.ts`' `pyDict()` was the first caller); before, a `TypeError` where Node answers an empty Map | runtime (fix) | `tools/ts2py/tests/g9_1.rs` (`mk()`, `mk(undefined)`, `st()`, `st(undefined)` and two filled ones against Node's printed answer); red before (`'_JsUndefined' object is not iterable`) |
+
+### Adapters (J97-4)
+
+Twenty-three rows added and one retired (263 `[[adapter]]` rows -> 285), each with its `why`. Each
+Python half of a `hostinstallseams.ts` row is the hand-written `bantamkit/hostinstall.py` code,
+which the shim keeps, read from `bantamkit.hostinstall` at call time (so a rebinding there is the
+one asked):
+
+- Paths: `configPath` -> `hi_config_path` (`host_config_path`, its refusal included),
+  `settingsPath` -> `hi_settings_path` (`claude_settings_path`), `pathExists` -> `hi_path_exists`
+  (`stdlib312.path_exists`; D11).
+- The file: `readConfig` -> `hi_read_config` (`_read_config`: D2-D5, D7, D12, D14), `writeConfig` ->
+  `hi_write_config` (`_write_config`, `_detected_indent`, `_dump_host_json`, `_write_target`: D8,
+  D13, D14, key order, indent, mode, atomic replace, a symlink written through), `backupTarget` /
+  `backup` -> `hi_backup_target` / `hi_backup`, `probeSettings` -> `hi_probe_settings` (the
+  hand-written `has_bantamkit_hooks`' read and its four caught classes; a `str` from the generated
+  tiers is a `Path`, as the retired row made it; a caller's own object is handed on as given).
+  The read and the write run at the hand-written stack depth (`_hi_level`: the interpreted frames
+  between the shim's entry and the call are given back to the recursion limit for the call, and
+  taken away after it), so a file nested ~990 deep is read and written where 82fc1f3c read and
+  wrote it.
+- The launcher: `ownCommand` -> `hi_own_command` (`this_command`), `ownHookCommand` ->
+  `hi_own_hook_command` (`_own_hook_command`), `hookLine` -> `hi_hook_line` (`hook_command`),
+  `claudeAdd` -> `hi_claude_add` (`_install_via_claude_cli`: D10).
+- Texts and tests: `quoted` -> `hi_quoted` (`repr`), `commandLine` -> `hi_command_line`
+  (`str.rstrip`; D15), `noServers` -> `hi_no_servers` (D1), `keepsEntry` -> `hi_keeps_entry` (D9),
+  `sameEntry` -> `hi_same_entry` (`==`), `entryText` / `wantedText` -> `hi_entry_text` /
+  `hi_wanted_text` (`json.dumps(sort_keys=True)`), `lift` -> `hi_lift`, `truthy` -> `hi_truthy`
+  (`bool`).
+- Node-only (ruled): `npminstall.ts` `keptPrefix` / `keptCli` -> `hi_kept_prefix` / `hi_kept_cli`
+  (`installSelf` and the kept install are not reached from Python).
+- Retired: `tiers.ts` `hasBantamkitHooks` (the row to the hand-written function), now that the
+  module is compiled.
+
+### `[[rebound]]` rows (J97-4)
+
+Twenty-eight new rows (52 -> 80): twenty-seven `module = "hostinstall.ts"` (`HOSTS`, `ENTRY`,
+`InstallError`, `config_key`, `entry_for`, `HOOK_EVENTS`, `HOOK_TIMEOUT`, `_EVENT_NAMES`,
+`HookConsentUnavailable`, `HookDeclined`, `_consent_unavailable`, `HOOK_MARKER_KEY`,
+`HOOK_MARKER_VALUE`, `_hook_entry`, `_is_legacy_ours`, `_is_exactly_ours`, `_is_our_hook`,
+`_is_ours`, `_without_ours`, `_read_hooks`, `_planned_hooks`, `_hook_plan`, `_removal_plan`,
+`_without_markers`, and the refusal builders `_refusal`, `_declined`, `_unavailable`) and
+`storage/tiers.ts` `has_bantamkit_hooks`. The shim's `_resync` sets them on
+the generated modules while a caller has rebound the name on `bantamkit.hostinstall`: a constant or
+class as given (a tuple as the list the generated code iterates), a function through a bridge that
+converts the tagged values to Python's and calls the caller's function as the hand-written call site
+did. A compiled module builds a class it defines without reading its name, so a rebound refusal
+class reaches the compiled code through its builder (`refusal` / `declined` / `unavailable`, which
+build `InstallError` / `HookDeclined` / `HookConsentUnavailable`). `entry_for` is also set while nothing is rebound, to the generated one behind `list(args)` (the
+hand-written `TypeError` sentence for `args` that is no iterable).
+
+### Respellings of `hostinstall.ts` (Node's answer unchanged)
+
+- Functions defined inside a loop are refused in the subset: `withoutMarkers` walks its table with
+  loops over the new top-level `entryWithoutMarkers` / `hookWithoutMarker`, `hasBantamkitHooks`
+  loops over events and entries, and `EVENT_NAMES` is built by a top-level `eventNames()` loop.
+- A computed key in an object literal: `hookEntry` sets `hook[HOOK_MARKER_KEY]` after the literal.
+- Each refusal is built by `refusal(message)`, `declined(message)` or `unavailable(message)`, a
+  function that returns `new <Class>(message)`, so the class can be rebound under mypyc.
+- The per-runtime calls are seam calls with the same arguments in the same order (`configPath`,
+  `readConfig`, `backup`, `writeConfig`, `ownCommand`, ...); `PyDict` is exported for the seams.
+
+Pinned by `runtime-py/tests/test_shim_rebinds_hostinstall.py` (42 rebindings against 82fc1f3c's
+answers and the bytes left in a scratch HOME, on macOS where it was recorded, pure and compiled), `test_hostinstall_seams.py` (the `TypeError`
+sentence, D15, the unknown host's `repr`, a `str` path, the depth), `test_hostinstall.py` and
+`test_hostinstall_hooks.py` (unchanged), `--suite install` and `--suite hooks` (J97-1's pins
+unchanged) and `--suite ts2py`.
