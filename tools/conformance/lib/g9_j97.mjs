@@ -356,6 +356,9 @@ function observeCli(ctx, root, st, spec, idx) {
 const MW = {
   digits: 'a host-log line whose duration or timestamp is spelled in non-ASCII digits (Arabic-Indic, fullwidth): Python\'s `\\d` matches them (the call counts as completed / failed, the stamp parses), JS `\\d` is ASCII-only (the call counts as incomplete, the line as a lifecycle or unclassified record). Recommend: Node (ASCII `[0-9]`): the host writes ASCII.',
   deep: 'a host-log line nested 100,000 levels: Python dies with an uncaught RecursionError traceback (exit 1, no report); Node counts the line and reports. Recommend: Node (an unparsable line is counted, never fatal).',
+  // J97-3 (#316 G9): two more, found by J97-3's sweep and held by `mcpreportseams.ts` seams.
+  lineSep: 'J97-3, M3: a failure message with U+2028 or CR after its colon and a second `\' failed after Ns:` beyond it: Python\'s `.` crosses U+2028 and CR, so the greedy tool capture runs to the second one and is no tool name (the record is `other`, the call incomplete); JS `.` stops at both, so the capture is the tool and the call failed. Recommend: Node (the tool ends at the first quote the host wrote).',
+  bigDuration: 'J97-3, M4: matched pairs whose host durations are above 2^53 ms: Python prints the integers the host wrote (`max=18014398509481985`); Node reads them as doubles and prints `max=18014398509481984`. Recommend: either; the host has never written a duration near 2^53.',
 };
 const BASE_MS = Date.UTC(2026, 7, 24, 9, 0, 0, 0);
 const at = (o) => new Date(BASE_MS + o).toISOString();
@@ -384,17 +387,22 @@ const MCPR_BEDS = [
   ['a lone surrogate in a message', dbg('Calling MCP tool: memory_save\ud800', 0) + ok('memory_save', 10, 5)],
   ['a line nested 100,000 levels', `{"x": ${'['.repeat(100000)}${']'.repeat(100000)}}\n${ok('memory_save', 0, 5)}`, MW.deep],
   ['a message ending in a newline', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' completed successfully in 5ms\n", 5)],
+  ['a failure message holding U+2028 after its colon', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' failed after 1s:\u2028' failed after 2s:", 1000), MW.lineSep],
+  ['a failure message holding CR after its colon', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' failed after 0s:\r' failed after 2s: x", 1000), MW.lineSep],
+  ['matched durations above 2^53 ms', ['9007199254740993', '9007199254740992', '18014398509481985'].map((ms, i) => ok('memory_save', i * 2000, 1, ms)).join(''), MW.bigDuration,
+    [0, 1, 2].map((i) => `${JSON.stringify({ v: 1, ts: at(i * 2000), tool: 'memory_save', outcome: 'saved', detail: {} })}\n`).join('')],
 ];
 function mcpreportSpecs() {
-  return MCPR_BEDS.map(([name, text, why]) => ({
+  return MCPR_BEDS.map(([name, text, why, events]) => ({
     name: `--mcp-report/${name}`,
     bed: (home) => {
       const p = join(home, 'hostlogs', '-Users-x-proj', 'mcp-logs-bantamkit', '2026-08-24T09-00-00-000Z.jsonl');
       mkdirSync(dirname(p), { recursive: true });
       writeFileSync(p, text);
+      if (events !== undefined) writeFileSync(join(home, 'events.jsonl'), events);
     },
     argv: null,
-    env: (home) => ({ BANTAMKIT_HOST_LOG_ROOT: join(home, 'hostlogs'), BANTAMKIT_EVENT_LOG: 'off' }),
+    env: (home) => ({ BANTAMKIT_HOST_LOG_ROOT: join(home, 'hostlogs'), BANTAMKIT_EVENT_LOG: events === undefined ? 'off' : join(home, 'events.jsonl') }),
     noFiles: true,
     why,
   }));

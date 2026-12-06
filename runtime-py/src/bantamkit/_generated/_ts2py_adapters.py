@@ -4562,15 +4562,6 @@ def is_os_error(e, *_):
     return False
 
 
-def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
-    from bantamkit.mcpreport import resolve_event_log_path as _resolve
-
-    store = None if store is _JS_UNDEFINED else store
-    start = None if start is _JS_UNDEFINED else start
-    got = _resolve(env, store=store, start=start)
-    return None if got is None else str(got)
-
-
 
 
 def vc_version_key(version, *_):
@@ -4632,3 +4623,89 @@ def uc_update_command(*_):
 
         return f'"{_sys.executable}" -m bantamkit.mcpserver --update'
     return module.update_command()
+
+
+
+_MR_TS = _re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$")
+_MR_CALL_START = _re.compile(r"^Calling MCP tool: (.+)$")
+_MR_CALL_OK = _re.compile(r"^Tool '(.+)' completed successfully in (\d+)ms$")
+_MR_CALL_FAIL = _re.compile(r"^Tool '(.+)' failed after (\d+)s:")
+_MR_ERROR_TOOL = _re.compile(r"^Error executing tool ([a-z0-9_]{1,64}):")
+
+
+def mr_read_log_text(path, *_):
+    try:
+        return _pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def mr_loads_or_null(text, *_):
+    try:
+        return _stdlib312().json_loads(text)
+    except ValueError:
+        return None
+
+
+_MR_DAYS_BEFORE_MONTH = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+
+
+def mr_timestamp_ms(text, *_):
+    m = _MR_TS.match(text)
+    if m is None:
+        return None
+    year, month, day, hour, minute, second, milli = (int(part) for part in m.groups())
+    if not (1 <= month <= 12) or not (1 <= day <= 31) or hour > 23 or minute > 59 or second > 60:
+        return None
+    years = year - 1970
+    leaps = ((year - 1) // 4 - 492) - ((year - 1) // 100 - 19) + ((year - 1) // 400 - 4)
+    days = years * 365 + leaps + _MR_DAYS_BEFORE_MONTH[month - 1] + (day - 1)
+    if month > 2 and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
+        days += 1
+    return ((days * 24 + hour) * 60 + minute) * 60000 + second * 1000 + milli
+
+
+def mr_call_arm(message, *_):
+    hit = _MR_CALL_START.match(message)
+    if hit is not None:
+        return ["call-start", hit.group(1), None]
+    hit = _MR_CALL_OK.match(message)
+    if hit is not None:
+        return ["call-ok", hit.group(1), int(hit.group(2))]
+    hit = _MR_CALL_FAIL.match(message)
+    if hit is not None:
+        return ["call-fail", hit.group(1), int(hit.group(2)) * 1000]
+    return None
+
+
+def mr_error_tool(error, *_):
+    hit = _MR_ERROR_TOOL.match(error)
+    return hit.group(1) if hit else None
+
+
+def mr_sorted_by(items, key, *_):
+    return sorted(items, key=key)
+
+
+def mr_p50(values, *_):
+    ordered = sorted(values)
+    return ordered[(len(ordered) - 1) // 2]
+
+
+def mr_duration_text(values, *_):
+    return f"min={min(values)} p50={mr_p50(values)} max={max(values)}"
+
+
+def mr_pair_key(a, b, *_):
+    return (a, b)
+
+
+def mr_number_text(n, *_):
+    return f"{n}"
+
+
+def mr_host_platform(*_):
+    import sys as _sys
+
+    return _sys.platform
+

@@ -172,6 +172,106 @@ module = "updatecheck.ts"
 name = "_date_prefix"
 why = "J97-2: the hand-written updatecheck module's `_checked_date` read `_DATE_PREFIX` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module (a pattern a caller rebinds there is asked `.match(stamp)`, as it was), and this row makes the compiled module read it."
 
+[[rebound]]
+module = "mcpreport.ts"
+name = "parse_timestamp"
+why = "J97-3: the hand-written mcpreport module's `parse_host_line` and `parse_event_line` read `parse_timestamp` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "_clean"
+why = "J97-3: the hand-written mcpreport module's `parse_host_line` and `parse_event_line` read `_clean` (and through it `_TOOL_TOKEN` / `_SESSION_TOKEN`) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "mr_timestamp_ms"
+why = "J97-3: the hand-written mcpreport module's `parse_timestamp` read `_TS` and `_DAYS_BEFORE_MONTH` (the shim hands a rebound one to the generated module through this seam's name) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "mr_call_arm"
+why = "J97-3: the hand-written mcpreport module's `parse_host_line` read `_CALL_START`, `_CALL_OK` and `_CALL_FAIL` (handed over through this seam's name) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "mr_error_tool"
+why = "J97-3: the hand-written mcpreport module's `parse_host_line` read `_ERROR_TOOL` (handed over through this seam's name) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "format_timestamp"
+why = "J97-3: the hand-written mcpreport module's `render` read `format_timestamp` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "parse_host_line"
+why = "J97-3: the hand-written mcpreport module's `scan_host_log` read `parse_host_line` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "pair_calls"
+why = "J97-3: the hand-written mcpreport module's `scan_host_log` read `pair_calls` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "default_host_log_root"
+why = "J97-3: the hand-written mcpreport module's `resolve_host_log_root` read `default_host_log_root` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "resolve_host_log_root"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `resolve_host_log_root` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "host_log_files"
+why = "J97-3: the hand-written mcpreport module's `scan_host_log` read `host_log_files` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "scan_host_log"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `scan_host_log` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "parse_event_line"
+why = "J97-3: the hand-written mcpreport module's `scan_event_log` read `parse_event_line` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "scan_event_log"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `scan_event_log` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "_all_candidates"
+why = "J97-3: the hand-written mcpreport module's `join` read `_candidates` (handed over, per event, through the generated `allCandidates`) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "join"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `join` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "mr_duration_text"
+why = "J97-3: the hand-written mcpreport module's `render` read `_p50` (handed over through the durations line's seam) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "_lines_or_none"
+why = "J97-3: the hand-written mcpreport module's `render` read `_lines_or_none` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "escape_ascii"
+why = "J97-3: the hand-written mcpreport module's `render` read `escape_ascii` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "render"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `render` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
@@ -1601,16 +1701,10 @@ py_name = "buffer_alloc_unsafe"
 kind = "function"
 why = "Node global, `(size)`: a writable buffer of `size` bytes whose contents are unspecified (Node hands out pool memory). The adapter answers `size` zero bytes (a `bytearray`, as `Buffer.alloc`), one of the contents Node may hand out; the one caller (statusline's `readTail`) reads into it with `readSync` and keeps only `subarray(0, filled)`, so no unwritten byte ever reaches an answer. `--suite statusline` (tail cut and kept, the 256 KiB bound)."
 
-[[adapter]]
-module = "runtime-ts/src/mcpreport.ts"
-name = "resolveEventLogPath"
-py_name = "resolve_event_log_path"
-kind = "function"
-why = "Python is the reference: mcpreport.ts ports mcpreport.py (G9, not compiled); `resolveEventLogPath(env, store, start)` is `bantamkit.mcpreport.resolve_event_log_path(env, store=, start=)` (an undefined argument is None), its `Path` answered as the string the TypeScript's `pyJoin` spells (`str(Path)`), None as null. The hand-written statusline called it the same way. `--suite statusline` (off, absent, default, literal and unreadable logs) and `--suite mcp-report`."
-
 # J95-1C (#316 G7: replynative.ts, touch/refs.ts and touch/summary.ts generated). The rows that
 # reached them from G3-G6 and J95-3 are gone (`frame`, `extractRefs`, `factRefs`, `FileSet`,
-# `shortestSuffix`): the modules are compiled in the same call.
+# `shortestSuffix`): the modules are compiled in the same call. J97-3 (#316 G9): so is
+# `mcpreport.resolveEventLogPath`, which statusline imports (`mcpreport.ts` is compiled).
 [[adapter]]
 module = "runtime-ts/src/assets.ts"
 name = "loadLang"
@@ -2030,3 +2124,87 @@ name = "RECORD_KEY"
 py_name = "UC_RECORD_KEY"
 kind = "constant"
 why = "Ruled per runtime (J57-5, `docs/porting.md`: the update record's registry key): the hand-written `updatecheck.KEY`, `pypi`; Node reads `npm`."
+
+# J97-3 (#316 G9): the mcp report's seams (`mcpreportseams.ts`, not compiled). Each Python half is
+# the hand-written `bantamkit/mcpreport.py` code it replaces, so no Python answer moves; M1 and M2
+# (J97-1), M3 and P1 (J97-3) are UNRULED. docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "readLogText"
+py_name = "mr_read_log_text"
+kind = "function"
+why = "Python is the reference: the read of the hand-written `scan_host_log` / `scan_event_log`, `Path(path).read_text(encoding='utf-8', errors='replace')` (universal newlines, U+FFFD for undecodable bytes), `None` where it raises `OSError` (the scans skip that file); anything else raises as it did. Node: `readFileSync`, a replacing `TextDecoder` that keeps a BOM, and `\\r\\n?` to `\\n`. `--suite mcpreport` (J97-1's non-UTF-8, CRLF, CR, BOM and truncated-line specs; J97-3's sweep)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "loadsOrNull"
+py_name = "mr_loads_or_null"
+kind = "function"
+why = "Python is the reference: the parse of the hand-written `parse_host_line` / `parse_event_line`, `stdlib312.json_loads(text)`, `None` where it raises `ValueError`; anything else (a `RecursionError` past the interpreter's limit: M2, unruled) raises out of the report as it did. Node: pyjson's `parseJson` and `toJs`, any failure `null`. `--suite mcpreport` (M2's pin)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "timestampMs"
+py_name = "mr_timestamp_ms"
+kind = "function"
+why = "Python is the reference: the hand-written `parse_timestamp` whole, `re` with Python's `\\d` (any Unicode decimal digit), `int()` of each group and its integer arithmetic; Node's `\\d` is ASCII and `Number` (M1, unruled). Also the speed of a small report: the generated arithmetic over JS numbers was a third of it (J97-3's profile). `--suite mcpreport` (M1's pins)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "errorTool"
+py_name = "mr_error_tool"
+kind = "function"
+why = "Python is the reference: the hand-written `parse_host_line`'s `_ERROR_TOOL.match(error)` and its group, or None; the class is ASCII and the pattern anchored, so Node's `exec` agrees on every string. A seam so that a pattern a caller rebinds as `bantamkit.mcpreport._ERROR_TOOL` is the one asked, as it was (`runtime-py/tests/test_shim_rebinds_mcpreport.py`). `--suite mcpreport`."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "callArm"
+py_name = "mr_call_arm"
+kind = "function"
+why = "Python is the reference: the three call patterns of the hand-written `parse_host_line`, tried in its order with Python's `re` (`\\d` any decimal digit, M1; `.` anything but LF where JS also stops at CR, U+2028 and U+2029, M3; both unruled) and `int()` of the number. `--suite mcpreport` (M1, M3 pins)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "sortedBy"
+py_name = "mr_sorted_by"
+kind = "function"
+why = "Python is the reference: `sorted(items, key=...)` over the tuples the hand-written module sorted records, calls, events, pairs, groups, buckets and sessions by (numbers by value, exactly; strings by code point; stable); Node's `sortedBy` is the comparator `byKey` the TypeScript always used (numbers by double, strings by `cmpCodepoint`), which agrees on every key a log yields. A generated sort calling that comparator per comparison cost more than the hand-written report (J97-3 perf). `--suite mcpreport`, J97-3's sweep."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "p50"
+py_name = "mr_p50"
+kind = "function"
+why = "Python is the reference: the hand-written `_p50`, `sorted(values)[(len(values) - 1) // 2]` over Python's integers; Node sorts doubles (M4, unruled: a duration above 2^53). `--suite mcpreport`."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "durationText"
+py_name = "mr_duration_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: the hand-written `render`'s `min={min(v)} p50={_p50(v)} max={max(v)}` over Python's integers; Node's loops and `${n}` over doubles agree below 2^53 (M4, unruled). `--suite mcpreport` (M4's pin)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "pairKey"
+py_name = "mr_pair_key"
+kind = "function"
+why = "Python is the reference: the tuple `(session, tool)` / `(tool, outcome)` the hand-written `pair_calls` and `render` keyed their dicts by; Node joins the two with a NUL, which merges two pairs whose parts hold one (P1, unruled; a log yields no such part, only a direct call does). `runtime-py/tests/test_mcpreport_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "numberText"
+py_name = "mr_number_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: the f-string the hand-written `render` printed `window-ms` and each duration with, `format(n)`; JS `${n}` agrees on every integer and spells a float with no fraction without its `.0` (a log yields integers only; a direct call can hand either runtime a float). `runtime-py/tests/test_mcpreport_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "hostPlatform"
+py_name = "mr_host_platform"
+kind = "function"
+contract = "str"
+why = "Per runtime by definition: `sys.platform`, the hand-written default for `platform`; Node's `process.platform`. Both spell macOS `darwin`, the one platform the default root is measured on. `--suite mcpreport`."

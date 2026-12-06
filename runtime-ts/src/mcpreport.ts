@@ -49,9 +49,20 @@
  * formatted and the two runtimes cannot round apart at the edges. Both are what make the
  * byte comparison in the conformance suite possible at all.
  */
-import { readFileSync } from 'node:fs';
-
-import { formatTimestamp, resolvePath as resolveEventLogFile } from './eventlog.js';
+import { formatTimestamp, resolvePath } from './eventlog.js';
+import {
+  callArm,
+  durationText,
+  errorTool,
+  hostPlatform,
+  loadsOrNull,
+  numberText,
+  p50,
+  pairKey,
+  readLogText,
+  sortedBy,
+  timestampMs,
+} from './mcpreportseams.js';
 import { pyStrip } from './memory/factfile.js';
 import { discoverProjectStore } from './memory/layers.js';
 import {
@@ -66,7 +77,6 @@ import {
   pySuffix,
   sortedPathNames,
 } from './memory/pyfs.js';
-import { parseJson, toJs } from './pyjson.js';
 
 /**
  * Overrides the platform default for the host-log root. The default is only KNOWN on macOS
@@ -117,22 +127,13 @@ export const FOLLOW_UP_OUTCOMES: readonly string[] = [
  * with a trailing newline is not a tool name, and the status line already dropped it on this
  * side. The reference now spells it `\Z`, so both runtimes refuse `"memory_save\n"` as an
  * event-log `tool` (`tools/conformance/suites/mcpreport.mjs`, the `newline-tool` bed).
+ *
+ * The three call patterns, the error pattern and the stamp's live in `mcpreportseams.ts` (#316
+ * G9, J97-3): each runtime reads them with its own `\d` and `.` (M1, M3, unruled).
  */
 const TOOL_TOKEN = /^[a-z0-9_]{1,64}$/;
 const SESSION_TOKEN = /^[A-Za-z0-9-]{1,64}\n?$/;
 const OUTCOME_TOKEN = /^[a-z-]{1,32}\n?$/;
-
-// The closed set. Each pattern deliberately stops before any free text: the `failed after`
-// arm matches the colon and NOT what follows it, so the error string is never even
-// captured, let alone stored.
-const CALL_START = /^Calling MCP tool: (.+)\n?$/;
-const CALL_OK = /^Tool '(.+)' completed successfully in (\d+)ms\n?$/;
-const CALL_FAIL = /^Tool '(.+)' failed after (\d+)s:/;
-const ERROR_TOOL = /^Error executing tool ([a-z0-9_]{1,64}):/;
-
-const TS = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z\n?$/;
-
-const DAYS_BEFORE_MONTH = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334] as const;
 
 /**
  * `2026-08-23T17:38:47.243Z` -> integer epoch milliseconds, or `null`.
@@ -141,36 +142,17 @@ const DAYS_BEFORE_MONTH = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334
  * than `datetime.fromisoformat`: each stdlib accepts a DIFFERENT wider set (`+00:00`, no
  * `Z`, six fractional digits, `2026-08-23` alone), and this is a compared field. A parser
  * that accepted more would put records on the timeline the host never put there. One regex
- * that admits exactly the host's spelling is the same function on both sides.
+ * that admits exactly the host's spelling is the same function on both sides. It is
+ * `timestampMs` of `mcpreportseams.ts` (#316 G9, J97-3): which characters are digits is each
+ * runtime's own (M1), and the reference's integer arithmetic is the one it runs.
  *
- * The arithmetic is done in integers here: no `Date` object is constructed on the way IN,
- * so no local time zone can reach the answer. `formatTimestamp` is the event log's, which
- * is `toISOString()` and is UTC by definition — the two are inverses over the range that
+ * The arithmetic is done in integers: no `Date` object is constructed on the way IN, so no
+ * local time zone can reach the answer. `formatTimestamp` is the event log's, which is
+ * `toISOString()` and is UTC by definition — the two are inverses over the range that
  * matters.
  */
 export function parseTimestamp(text: string): number | null {
-  const m = TS.exec(text);
-  if (m === null) return null;
-  const [year, month, day, hour, minute, second, milli] = m.slice(1).map((p) => Number(p)) as [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-  ];
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60) {
-    return null;
-  }
-  const years = year - 1970;
-  const leaps =
-    (Math.floor((year - 1) / 4) - 492) -
-    (Math.floor((year - 1) / 100) - 19) +
-    (Math.floor((year - 1) / 400) - 4);
-  let days = years * 365 + leaps + DAYS_BEFORE_MONTH[month - 1]! + (day - 1);
-  if (month > 2 && year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)) days += 1;
-  return ((days * 24 + hour) * 60 + minute) * 60000 + second * 1000 + milli;
+  return timestampMs(text);
 }
 
 /** The inverse, reusing the event log's formatter so one spelling exists in the repo. */
@@ -198,15 +180,6 @@ function clean(token: unknown, pattern: RegExp): string | null {
   return pattern.test(token) ? token : null;
 }
 
-/** `json.loads`, not `JSON.parse`: the two accept different documents (`NaN`, a BOM). */
-function loadsOrNull(text: string): unknown {
-  try {
-    return toJs(parseJson(text));
-  } catch {
-    return null;
-  }
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -230,32 +203,21 @@ export function parseHostLine(line: string): HostRecord | null {
 
   const error = record['error'];
   if (typeof error === 'string') {
-    const hit = ERROR_TOOL.exec(error);
-    return { tsMs, session, kind: 'error', tool: hit ? hit[1]! : null, durationMs: null };
+    return { tsMs, session, kind: 'error', tool: errorTool(error), durationMs: null };
   }
 
   const message = record['debug'];
   if (typeof message !== 'string') return null;
-  let hit = CALL_START.exec(message);
-  if (hit !== null) {
-    const tool = clean(hit[1], TOOL_TOKEN);
+  const arm = callArm(message);
+  if (arm === null) return { tsMs, session, kind: 'other', tool: null, durationMs: null };
+  const tool = clean(arm[1], TOOL_TOKEN);
+  if (arm[0] === 'call-start') {
     return { tsMs, session, kind: tool ? 'call-start' : 'other', tool, durationMs: null };
   }
-  hit = CALL_OK.exec(message);
-  if (hit !== null) {
-    const tool = clean(hit[1], TOOL_TOKEN);
-    if (tool === null) return { tsMs, session, kind: 'other', tool: null, durationMs: null };
-    return { tsMs, session, kind: 'call-ok', tool, durationMs: Number(hit[2]) };
-  }
-  hit = CALL_FAIL.exec(message);
-  if (hit !== null) {
-    const tool = clean(hit[1], TOOL_TOKEN);
-    if (tool === null) return { tsMs, session, kind: 'other', tool: null, durationMs: null };
-    // SECONDS here, milliseconds on the success arm. That is the host's spelling, not a bug
-    // in this parser: `failed after 0s` is what it writes.
-    return { tsMs, session, kind: 'call-fail', tool, durationMs: Number(hit[2]) * 1000 };
-  }
-  return { tsMs, session, kind: 'other', tool: null, durationMs: null };
+  if (tool === null) return { tsMs, session, kind: 'other', tool: null, durationMs: null };
+  // `callArm` has already turned the failure arm's SECONDS into milliseconds: that is the
+  // host's spelling, not a bug in this parser (`failed after 0s` is what it writes).
+  return { tsMs, session, kind: arm[0] === 'call-ok' ? 'call-ok' : 'call-fail', tool, durationMs: arm[2] };
 }
 
 /** A dispatch paired with its completion. Either end may be missing; say which. */
@@ -321,29 +283,24 @@ export function escapeAscii(text: string): string {
   return out;
 }
 
-/** `sorted(key=...)` over tuples of numbers and strings — Python's, so codepoint order. */
-function byKey<T>(items: readonly T[], key: (item: T) => (number | string)[]): T[] {
-  return [...items].sort((a, b) => {
-    const x = key(a);
-    const y = key(b);
-    for (let i = 0; i < x.length; i += 1) {
-      const p = x[i]!;
-      const q = y[i]!;
-      if (typeof p === 'number' && typeof q === 'number') {
-        if (p !== q) return p < q ? -1 : 1;
-      } else {
-        const order = cmpCodepoint(String(p), String(q));
-        if (order !== 0) return order;
-      }
-    }
-    return 0;
-  });
-}
-
 export interface PairedCalls {
   readonly calls: HostCall[];
   readonly incomplete: number;
   readonly orphanCompletions: number;
+}
+
+/** Dispatches waiting for their completion, in file order, and the next one to hand out. */
+interface PendingQueue {
+  readonly items: HostRecord[];
+  head: number;
+}
+
+function recordOrder(record: HostRecord): (number | string)[] {
+  return [record.tsMs, record.session, record.kind];
+}
+
+function callOrder(call: HostCall): (number | string)[] {
+  return [anchorMs(call), call.session, call.tool];
 }
 
 /**
@@ -358,19 +315,25 @@ export interface PairedCalls {
  * (the dispatch is in an earlier file that was rotated away).
  */
 export function pairCalls(records: readonly HostRecord[]): PairedCalls {
-  const pending = new Map<string, HostRecord[]>();
+  // A queue is its records and the index of the next one to hand out (`shift` without the
+  // copy). The key is `pairKey`'s: one per `(session, tool)`.
+  const pending = new Map<unknown, PendingQueue>();
   const calls: HostCall[] = [];
   let orphanCompletions = 0;
-  for (const record of byKey(records, (r) => [r.tsMs, r.session, r.kind])) {
+  for (const record of sortedBy(records, recordOrder)) {
     if (record.tool === null) continue;
-    const key = `${record.session}\u0000${record.tool}`;
+    const key = pairKey(record.session, record.tool);
     if (record.kind === 'call-start') {
       const queue = pending.get(key);
-      if (queue === undefined) pending.set(key, [record]);
-      else queue.push(record);
+      if (queue === undefined) pending.set(key, { items: [record], head: 0 });
+      else queue.items.push(record);
     } else if (record.kind === 'call-ok' || record.kind === 'call-fail') {
-      const queue = pending.get(key) ?? [];
-      const start = queue.length > 0 ? queue.shift()! : null;
+      const queue = pending.get(key);
+      let start: HostRecord | null = null;
+      if (queue !== undefined && queue.head < queue.items.length) {
+        start = queue.items[queue.head]!;
+        queue.head += 1;
+      }
       if (start === null) orphanCompletions += 1;
       calls.push({
         tool: record.tool,
@@ -384,7 +347,8 @@ export function pairCalls(records: readonly HostRecord[]): PairedCalls {
   }
   let incomplete = 0;
   for (const queue of pending.values()) {
-    for (const start of queue) {
+    for (let i = queue.head; i < queue.items.length; i += 1) {
+      const start = queue.items[i]!;
       incomplete += 1;
       calls.push({
         tool: start.tool ?? '',
@@ -397,7 +361,7 @@ export function pairCalls(records: readonly HostRecord[]): PairedCalls {
     }
   }
   return {
-    calls: byKey(calls, (c) => [anchorMs(c), c.session, c.tool]),
+    calls: sortedBy(calls, callOrder),
     incomplete,
     orphanCompletions,
   };
@@ -435,14 +399,18 @@ export function defaultHostLogRoot(platform: string, home: string): string | nul
   return pyJoin(home, 'Library', 'Caches', 'claude-cli-nodejs');
 }
 
+/**
+ * The override, else the platform's default. `home` is asked for only when the default is: an
+ * override is the whole answer, whatever the home directory is.
+ */
 export function resolveHostLogRoot(
   env: Readonly<Record<string, string | undefined>>,
-  platform: string = process.platform,
-  home: string = pyHome(),
+  platform?: string,
+  home?: string,
 ): string | null {
   const override = pyStrip(env[HOST_LOG_ROOT_ENV] ?? '');
   if (override !== '') return pyJoin(override);
-  return defaultHostLogRoot(platform, home);
+  return defaultHostLogRoot(platform ?? hostPlatform(), home ?? pyHome());
 }
 
 /**
@@ -475,47 +443,41 @@ export function hostLogFiles(root: string): string[] {
   return found;
 }
 
-/**
- * `Path.read_text(encoding="utf-8", errors="replace")` — including its universal newlines.
- *
- * `errors="replace"` and not strict: this reads another program's file while that program
- * is appending to it, so a torn multi-byte character at the tail is expected and must not
- * end the report. A line that came back with replacement characters fails `json.loads` on
- * both sides and is counted `unclassified`, which is the honest answer for it.
- */
-function readTextReplace(path: string): string {
-  const raw = readFileSync(path);
-  return new TextDecoder('utf-8', { fatal: false, ignoreBOM: true })
-    .decode(raw)
-    .replace(/\r\n?/g, '\n');
+/** A scan that read nothing, and why. */
+function emptyScan(
+  root: string | null,
+  missing: 'not-found' | 'unknown-platform',
+  platform: string,
+): HostScan {
+  return {
+    root,
+    missing,
+    platform,
+    dirs: 0,
+    files: 0,
+    records: 0,
+    lifecycle: 0,
+    unclassified: 0,
+    errors: 0,
+    errorsWithTool: 0,
+    calls: [],
+    incomplete: 0,
+    orphanCompletions: 0,
+  };
 }
-
-const EMPTY_SCAN = {
-  dirs: 0,
-  files: 0,
-  records: 0,
-  lifecycle: 0,
-  unclassified: 0,
-  errors: 0,
-  errorsWithTool: 0,
-  calls: [] as HostCall[],
-  incomplete: 0,
-  orphanCompletions: 0,
-};
 
 /**
  * `platform` is carried into the scan, not read at render time, so an injected platform
  * reaches the "unknown on this platform" line and a test can see it.
  */
-export function scanHostLog(root: string | null, platform: string = process.platform): HostScan {
-  if (root === null) {
-    return { root: null, missing: 'unknown-platform', platform, ...EMPTY_SCAN };
-  }
-  if (!pyIsDir(root)) {
-    return { root, missing: 'not-found', platform, ...EMPTY_SCAN };
-  }
+export function scanHostLog(root: string | null, platform?: string): HostScan {
+  const plat = platform ?? hostPlatform();
+  if (root === null) return emptyScan(null, 'unknown-platform', plat);
+  if (!pyIsDir(root)) return emptyScan(root, 'not-found', plat);
   const files = hostLogFiles(root);
-  const dirs = new Set(files.map((path) => pyParent(path))).size;
+  const parents = new Set<string>();
+  for (const path of files) parents.add(pyParent(path));
+  const dirs = parents.size;
   const records: HostRecord[] = [];
   let total = 0;
   let lifecycle = 0;
@@ -523,12 +485,8 @@ export function scanHostLog(root: string | null, platform: string = process.plat
   let errors = 0;
   let errorsWithTool = 0;
   for (const path of files) {
-    let text: string;
-    try {
-      text = readTextReplace(path);
-    } catch {
-      continue;
-    }
+    const text = readLogText(path);
+    if (text === null) continue;
     for (const line of text.split('\n')) {
       if (pyStrip(line) === '') continue;
       total += 1;
@@ -556,7 +514,7 @@ export function scanHostLog(root: string | null, platform: string = process.plat
   return {
     root,
     missing: null,
-    platform,
+    platform: plat,
     dirs,
     files: files.length,
     records: total,
@@ -576,6 +534,10 @@ export interface Event {
   readonly tsMs: number;
   readonly tool: string;
   readonly outcome: string;
+}
+
+function eventOrder(event: Event): (number | string)[] {
+  return [event.tsMs, event.tool, event.outcome];
 }
 
 export interface EventScan {
@@ -608,19 +570,15 @@ export function parseEventLine(line: string): Event | null {
 export function scanEventLog(path: string | null): EventScan {
   if (path === null) return { path: null, missing: 'off', records: 0, unreadable: 0, events: [] };
   const parts = [`${path}.1`, path];
-  if (!parts.some((p) => pyIsFile(p))) {
+  if (!pyIsFile(parts[0]!) && !pyIsFile(parts[1]!)) {
     return { path, missing: 'not-found', records: 0, unreadable: 0, events: [] };
   }
   const events: Event[] = [];
   let total = 0;
   let unreadable = 0;
   for (const part of parts) {
-    let text: string;
-    try {
-      text = readTextReplace(part);
-    } catch {
-      continue;
-    }
+    const text = readLogText(part);
+    if (text === null) continue;
     for (const line of text.split('\n')) {
       if (pyStrip(line) === '') continue;
       total += 1;
@@ -634,7 +592,7 @@ export function scanEventLog(path: string | null): EventScan {
     missing: null,
     records: total,
     unreadable,
-    events: byKey(events, (e) => [e.tsMs, e.tool, e.outcome]),
+    events: sortedBy(events, eventOrder),
   };
 }
 
@@ -657,18 +615,147 @@ export interface Join {
   readonly unmatchedCalls: HostCall[];
 }
 
-function candidates(event: Event, calls: readonly HostCall[], windowMs: number): number[] {
-  const out: number[] = [];
-  for (let index = 0; index < calls.length; index += 1) {
-    const call = calls[index]!;
-    if (call.tool !== event.tool) continue;
-    const ends = [call.startMs, call.endMs].filter((t): t is number => t !== null);
-    if (ends.length === 0) continue;
-    const lo = minOf(ends) - windowMs;
-    const hi = maxOf(ends) + windowMs;
-    if (lo <= event.tsMs && event.tsMs <= hi) out.push(index);
+function groupOrder(group: [number, number]): (number | string)[] {
+  return [group[0], group[1]];
+}
+
+/** Below this many `(event, call)` pairs of one tool, `allCandidates` asks every pair. */
+const DIRECT_PAIRS = 4096;
+
+/**
+ * One tool's candidates by a sweep (`allCandidates`): its calls ordered by `lo` (then index), and
+ * `reach[k]` the largest `hi` among the first `k + 1`; a call that contains `ts` sits at or after
+ * the first position whose `reach >= ts`, and before the first whose `lo > ts`. The events are
+ * visited by `ts` (then index), so both positions only move forward, and every call between them
+ * is asked the same `lo <= ts && ts <= hi`.
+ */
+function sweepTool(
+  events: readonly Event[],
+  toolEvents: readonly number[],
+  toolCalls: readonly number[],
+  lows: readonly number[],
+  highs: readonly number[],
+  edges: number[][],
+): void {
+  const byLow: [number, number][] = [];
+  for (const ci of toolCalls) byLow.push([lows[ci]!, ci]);
+  const order: number[] = [];
+  for (const pair of sortedBy(byLow, groupOrder)) order.push(pair[1]);
+  const lo: number[] = [];
+  const hi: number[] = [];
+  const reach: number[] = [];
+  let most = 0;
+  for (let k = 0; k < order.length; k += 1) {
+    const ci = order[k]!;
+    lo.push(lows[ci]!);
+    hi.push(highs[ci]!);
+    if (k === 0 || highs[ci]! > most) most = highs[ci]!;
+    reach.push(most);
   }
-  return out;
+  const byStamp: [number, number][] = [];
+  for (const ei of toolEvents) byStamp.push([events[ei]!.tsMs, ei]);
+  const count = order.length;
+  let first = 0;
+  let end = 0;
+  for (const visit of sortedBy(byStamp, groupOrder)) {
+    const ts = visit[0];
+    const ei = visit[1];
+    while (first < count && reach[first]! < ts) first += 1;
+    while (end < count && lo[end]! <= ts) end += 1;
+    const found: number[] = [];
+    for (let k = first; k < end; k += 1) {
+      if (lo[k]! <= ts && ts <= hi[k]!) found.push(order[k]!);
+    }
+    if (found.length > 1) found.sort((x, y) => x - y);
+    edges[ei] = found;
+  }
+}
+
+/**
+ * Every event's candidate calls, `edges[ei]` ascending (#316 G9, J97-3: the scan over every call
+ * for every event was the report's whole cost on a busy day, 25 million visits for 5,000 calls
+ * and 5,000 events, in both runtimes).
+ *
+ * The answer is the one the full scan gave: call `ci` is a candidate of event `ei` when the tools
+ * are equal and `lo <= ts && ts <= hi`, with `lo` / `hi` exactly the bounds that scan computed
+ * (`minOf(ends) - windowMs`, `maxOf(ends) + windowMs`), now once per call rather than once per
+ * pair. What changed is only which pairs are ASKED. A call with no end, or whose `lo > hi`, can
+ * contain no event and is never asked, nor is a call of a tool no event names. A tool with at
+ * most `DIRECT_PAIRS` pairs left asks them all; a busier one is swept (`sweepTool`). An event
+ * whose `ts` is not a number it can be ordered by (`NaN`) is contained by nothing, and is not
+ * visited.
+ */
+function allCandidates(
+  events: readonly Event[],
+  calls: readonly HostCall[],
+  windowMs: number,
+): number[][] {
+  const edges: number[][] = [];
+  const eventsByTool = new Map<string, number[]>();
+  for (let ei = 0; ei < events.length; ei += 1) {
+    edges.push([]);
+    const event = events[ei]!;
+    const ts = event.tsMs;
+    if (ts !== ts) continue;
+    const tool = event.tool;
+    const bucket = eventsByTool.get(tool);
+    if (bucket === undefined) eventsByTool.set(tool, [ei]);
+    else bucket.push(ei);
+  }
+  const lows: number[] = [];
+  const highs: number[] = [];
+  const callsByTool = new Map<string, number[]>();
+  for (let ci = 0; ci < calls.length; ci += 1) {
+    const call = calls[ci]!;
+    const start = call.startMs;
+    const end = call.endMs;
+    let lo = 0;
+    let hi = 0;
+    let usable = false;
+    if (start !== null && end !== null) {
+      // `minOf` / `maxOf` of `[startMs, endMs]`: the first, unless the second is beyond it.
+      lo = (end < start ? end : start) - windowMs;
+      hi = (end > start ? end : start) + windowMs;
+      usable = lo <= hi;
+    } else if (start !== null) {
+      lo = start - windowMs;
+      hi = start + windowMs;
+      usable = lo <= hi;
+    } else if (end !== null) {
+      lo = end - windowMs;
+      hi = end + windowMs;
+      usable = lo <= hi;
+    }
+    lows.push(lo);
+    highs.push(hi);
+    const tool = call.tool;
+    if (!usable || !eventsByTool.has(tool)) continue;
+    const bucket = callsByTool.get(tool);
+    if (bucket === undefined) callsByTool.set(tool, [ci]);
+    else bucket.push(ci);
+  }
+  for (const entry of callsByTool.entries()) {
+    const toolCalls = entry[1];
+    const toolEvents = eventsByTool.get(entry[0])!;
+    if (toolCalls.length * toolEvents.length <= DIRECT_PAIRS) {
+      // Few enough pairs to ask them all: the calls in index order, so ascending as they come.
+      for (const ei of toolEvents) {
+        const ts = events[ei]!.tsMs;
+        const found: number[] = [];
+        for (const ci of toolCalls) {
+          if (lows[ci]! <= ts && ts <= highs[ci]!) found.push(ci);
+        }
+        edges[ei] = found;
+      }
+    } else {
+      sweepTool(events, toolEvents, toolCalls, lows, highs, edges);
+    }
+  }
+  return edges;
+}
+
+function matchedOrder(pair: [Event, HostCall]): (number | string)[] {
+  return eventOrder(pair[0]);
 }
 
 /**
@@ -693,15 +780,15 @@ export function join(
   let ambiguousEvents = 0;
   let ambiguousCalls = 0;
 
-  const edges = events.map((event) => candidates(event, calls, windowMs));
+  const edges = allCandidates(events, calls, windowMs);
   const callEdges = new Map<number, number[]>();
-  edges.forEach((indexes, ei) => {
-    for (const ci of indexes) {
+  for (let ei = 0; ei < edges.length; ei += 1) {
+    for (const ci of edges[ei]!) {
       const bucket = callEdges.get(ci);
       if (bucket === undefined) callEdges.set(ci, [ei]);
       else bucket.push(ei);
     }
-  });
+  }
 
   const seenEvents = new Set<number>();
   const seenCalls = new Set<number>();
@@ -754,8 +841,8 @@ export function join(
   }
   return {
     windowMs,
-    matched: byKey(matched, ([event]) => [event.tsMs, event.tool, event.outcome]),
-    ambiguousGroups: byKey(ambiguousGroups, ([e, c]) => [e, c]),
+    matched: sortedBy(matched, matchedOrder),
+    ambiguousGroups: sortedBy(ambiguousGroups, groupOrder),
     ambiguousEvents,
     ambiguousCalls,
     unmatchedEvents,
@@ -766,19 +853,36 @@ export function join(
 // ---------------------------------------------------------------------------- report
 
 /**
- * The LOWER median: an element of the input, never a mean.
- *
- * A mean of two integers is a float, a float has to be formatted, and two runtimes format
- * floats differently at the edges. `Array.prototype.sort` is LEXICOGRAPHIC by default, so
- * the numeric comparator is not decoration: `[9, 51]` sorts to `[51, 9]` without it.
+ * The LOWER median (`p50`) and the durations line's three numbers (`durationText`) live in
+ * `mcpreportseams.ts` (#316 G9, J97-3): a duration is whatever integer the host wrote, and above
+ * 2^53 the two runtimes order and print it differently (M4, unruled).
  */
-export function p50(values: readonly number[]): number {
-  const ordered = [...values].sort((a, b) => a - b);
-  return ordered[(ordered.length - 1) >> 1]!;
+export { p50 };
+
+function linesOrNone(lines: readonly string[]): readonly string[] {
+  return lines.length > 0 ? lines : ['(none)'];
 }
 
-function linesOrNone(lines: readonly string[]): string[] {
-  return lines.length > 0 ? [...lines] : ['(none)'];
+/** One `(tool, outcome)`'s durations, in the order its matched pairs were met. */
+interface DurationBucket {
+  readonly tool: string;
+  readonly outcome: string;
+  readonly durations: number[];
+}
+
+function bucketOrder(bucket: DurationBucket): (number | string)[] {
+  return [bucket.tool, bucket.outcome];
+}
+
+/** One session's calls, in `host.calls` order, and each one's anchor. */
+interface SessionCalls {
+  readonly name: string;
+  readonly calls: HostCall[];
+  readonly anchors: number[];
+}
+
+function sessionOrder(session: SessionCalls): (number | string)[] {
+  return [minOf(session.anchors), session.name];
 }
 
 /** The report, as the bytes `docs/mcpreport.md` specifies. No clock is read here. */
@@ -818,7 +922,7 @@ export function render(host: HostScan, events: EventScan, joined: Join): string 
     'APPROXIMATE: the host stamps the dispatch, bantamkit stamps the decision,' +
       ' and under concurrency the two files can disagree about order. (ts, tool)' +
       ' is EVIDENCE, NOT A KEY.',
-    `window-ms: ${joined.windowMs}`,
+    `window-ms: ${numberText(joined.windowMs)}`,
     `matched-pairs: ${joined.matched.length}`,
     `ambiguous-groups: ${joined.ambiguousGroups.length}`,
     `ambiguous-events: ${joined.ambiguousEvents}`,
@@ -827,36 +931,33 @@ export function render(host: HostScan, events: EventScan, joined: Join): string 
     `unmatched-calls: ${joined.unmatchedCalls.length}`,
     `attributed-events: ${joined.matched.length} of ${events.events.length}`,
   );
-  extend(
-    out,
-    linesOrNone(
-      joined.ambiguousGroups.map(([e, c]) => `ambiguous-group: events=${e} calls=${c}`),
-    ),
-  );
+  const groupLines: string[] = [];
+  for (const group of joined.ambiguousGroups) {
+    groupLines.push(`ambiguous-group: events=${group[0]} calls=${group[1]}`);
+  }
+  extend(out, linesOrNone(groupLines));
 
   // --- durations: the number NEITHER file holds. `ms` is source A, `outcome` is B.
-  const buckets = new Map<string, { tool: string; outcome: string; values: number[] }>();
-  for (const [event, call] of joined.matched) {
+  const buckets = new Map<unknown, DurationBucket>();
+  for (const pair of joined.matched) {
+    const event = pair[0];
+    const call = pair[1];
     if (call.durationMs === null) continue;
-    const key = `${event.tool}\u0000${event.outcome}`;
+    const key = pairKey(event.tool, event.outcome);
     const bucket = buckets.get(key);
     if (bucket === undefined) {
-      buckets.set(key, { tool: event.tool, outcome: event.outcome, values: [call.durationMs] });
+      buckets.set(key, { tool: event.tool, outcome: event.outcome, durations: [call.durationMs] });
     } else {
-      bucket.values.push(call.durationMs);
+      bucket.durations.push(call.durationMs);
     }
   }
   out.push('', '[durations]', 'matched pairs only; ms from the host, outcome from bantamkit');
-  extend(
-    out,
-    linesOrNone(
-      byKey([...buckets.values()], (b) => [b.tool, b.outcome]).map(
-        ({ tool, outcome, values }) =>
-          `${tool} ${outcome} n=${values.length} min=${minOf(values)}` +
-          ` p50=${p50(values)} max=${maxOf(values)}`,
-      ),
-    ),
-  );
+  const durationLines: string[] = [];
+  for (const bucket of sortedBy([...buckets.values()], bucketOrder)) {
+    const durations = bucket.durations;
+    durationLines.push(`${bucket.tool} ${bucket.outcome} n=${durations.length} ${durationText(durations)}`);
+  }
+  extend(out, linesOrNone(durationLines));
 
   // --- sessions: the only place a sessionId exists, plus what B could attach to it.
   const perSession = new Map<string, HostCall[]>();
@@ -866,47 +967,66 @@ export function render(host: HostScan, events: EventScan, joined: Join): string 
     else bucket.push(call);
   }
   const attributed = new Map<string, number>();
-  for (const [, call] of joined.matched) {
-    attributed.set(call.session, (attributed.get(call.session) ?? 0) + 1);
+  for (const pair of joined.matched) {
+    const session = pair[1].session;
+    attributed.set(session, (attributed.get(session) ?? 0) + 1);
   }
-  const orderedSessions = byKey([...perSession.entries()], ([name, calls]) => [
-    minOf(calls.map(anchorMs)),
-    name,
-  ]);
+  const sessions: SessionCalls[] = [];
+  for (const entry of perSession.entries()) {
+    const anchors: number[] = [];
+    for (const call of entry[1]) anchors.push(anchorMs(call));
+    sessions.push({ name: entry[0], calls: entry[1], anchors });
+  }
   out.push('', '[sessions]');
-  extend(
-    out,
-    linesOrNone(
-      orderedSessions.map(([name, calls]) => {
-        const anchors = calls.map(anchorMs);
-        const tools = [...new Set(calls.map((c) => c.tool))].sort(cmpCodepoint);
-        return (
-          `${name} calls=${calls.length}` +
-          ` ok=${calls.filter((c) => c.ok === true).length}` +
-          ` fail=${calls.filter((c) => c.ok === false).length}` +
-          ` incomplete=${calls.filter((c) => c.ok === null).length}` +
-          ` first=${formatTimestamp(minOf(anchors))}` +
-          ` last=${formatTimestamp(maxOf(anchors))}` +
-          ` attributed=${attributed.get(name) ?? 0}` +
-          ` tools=${tools.join(',')}`
-        );
-      }),
-    ),
-  );
+  const sessionLines: string[] = [];
+  for (const session of sortedBy(sessions, sessionOrder)) {
+    const calls = session.calls;
+    const toolSet = new Set<string>();
+    let ok = 0;
+    let fail = 0;
+    let incomplete = 0;
+    for (const call of calls) {
+      toolSet.add(call.tool);
+      if (call.ok === true) ok += 1;
+      else if (call.ok === false) fail += 1;
+      else if (call.ok === null) incomplete += 1;
+    }
+    const tools = [...toolSet].sort(cmpCodepoint);
+    sessionLines.push(
+      `${session.name} calls=${calls.length}` +
+        ` ok=${ok}` +
+        ` fail=${fail}` +
+        ` incomplete=${incomplete}` +
+        ` first=${formatTimestamp(minOf(session.anchors))}` +
+        ` last=${formatTimestamp(maxOf(session.anchors))}` +
+        ` attributed=${attributed.get(session.name) ?? 0}` +
+        ` tools=${tools.join(',')}`,
+    );
+  }
+  extend(out, linesOrNone(sessionLines));
 
   // --- and then what? An `escalate` that ended a session is not an `escalate` that was
   //     retried, and only the pair can tell them apart.
   out.push('', '[after-outcome]', `matched pairs only; ${FOLLOW_UP_OUTCOMES.join(',')}`);
   const follow: string[] = [];
-  for (const [event, call] of joined.matched) {
+  for (const pair of joined.matched) {
+    const event = pair[0];
+    const call = pair[1];
     if (!FOLLOW_UP_OUTCOMES.includes(event.outcome)) continue;
-    const later = (perSession.get(call.session) ?? []).filter(
-      (c) => anchorMs(c) > anchorMs(call) || (anchorMs(c) === anchorMs(call) && c !== call),
-    );
+    const at = anchorMs(call);
+    let later = 0;
+    let laterSameTool = 0;
+    for (const c of perSession.get(call.session) ?? []) {
+      const anchor = anchorMs(c);
+      if (anchor > at || (anchor === at && c !== call)) {
+        later += 1;
+        if (c.tool === event.tool) laterSameTool += 1;
+      }
+    }
     follow.push(
       `${event.tool} ${event.outcome} at=${formatTimestamp(event.tsMs)}` +
-        ` session=${call.session} later-calls=${later.length}` +
-        ` later-same-tool=${later.filter((c) => c.tool === event.tool).length}`,
+        ` session=${call.session} later-calls=${later}` +
+        ` later-same-tool=${laterSameTool}`,
     );
   }
   extend(out, linesOrNone(follow));
@@ -948,12 +1068,13 @@ export function buildReport(
   eventLogPath: string | null,
   options: ReportOptions = {},
 ): string {
-  const platform = options.platform ?? process.platform;
+  const platform = options.platform ?? hostPlatform();
   const windowMs = options.windowMs ?? DEFAULT_WINDOW_MS;
-  const root = resolveHostLogRoot(env, platform, options.home ?? pyHome());
+  const root = resolveHostLogRoot(env, platform, options.home);
   const host = scanHostLog(root, platform);
   const events = scanEventLog(eventLogPath);
-  return render(host, events, join(events.events, host.calls, windowMs));
+  const { events: list } = events;
+  return render(host, events, join(list, host.calls, windowMs));
 }
 
 /**
@@ -988,6 +1109,6 @@ export function resolveEventLogPath(
       root = pyJoin(start ? start : pyCwd(), '.bantamkit', 'memory');
     }
   }
-  const path = resolveEventLogFile(root, env['BANTAMKIT_EVENT_LOG']);
+  const path = resolvePath(root, env['BANTAMKIT_EVENT_LOG']);
   return path === null ? null : pyJoin(path);
 }

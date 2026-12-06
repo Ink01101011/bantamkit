@@ -5558,19 +5558,6 @@ def is_os_error(e, *_):
     return False
 
 
-def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
-    """`resolveEventLogPath(env, store, start)` (runtime-ts/src/mcpreport.ts, G9, not compiled):
-    Python is the reference, `bantamkit.mcpreport.resolve_event_log_path`, an undefined argument
-    handed over as None and its `Path` answered as the string `pyJoin` spells (`str(Path)`), None
-    as null (J95-2)."""
-    from bantamkit.mcpreport import resolve_event_log_path as _resolve
-
-    store = None if store is _JS_UNDEFINED else store
-    start = None if start is _JS_UNDEFINED else start
-    got = _resolve(env, store=store, start=start)
-    return None if got is None else str(got)
-
-
 # J97-2 (#316 G9): the version compare's seams (`runtime-ts/src/versionseams.ts`, not compiled).
 # Python is the reference: the hand-written `selfupdate._version_key` and the tuple order its
 # `compare_versions` took, moved here unchanged. V1-V4 (J97-1) are unruled.
@@ -5658,3 +5645,118 @@ def uc_update_command(*_):
 
         return f'"{_sys.executable}" -m bantamkit.mcpserver --update'
     return module.update_command()
+
+
+# J97-3 (#316 G9): the mcp report's seams (`runtime-ts/src/mcpreportseams.ts`, not compiled).
+# Python is the reference: each is the hand-written `bantamkit/mcpreport.py` code it replaces,
+# moved here unchanged. M1-M3 and P1 are unruled.
+
+_MR_TS = _re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$")
+_MR_CALL_START = _re.compile(r"^Calling MCP tool: (.+)$")
+_MR_CALL_OK = _re.compile(r"^Tool '(.+)' completed successfully in (\d+)ms$")
+_MR_CALL_FAIL = _re.compile(r"^Tool '(.+)' failed after (\d+)s:")
+_MR_ERROR_TOOL = _re.compile(r"^Error executing tool ([a-z0-9_]{1,64}):")
+
+
+def mr_read_log_text(path, *_):
+    """`readLogText(path)`: the hand-written scans' read, `Path(path).read_text(encoding="utf-8",
+    errors="replace")` (universal newlines, one U+FFFD per undecodable subpart); `None` where it
+    raises `OSError`, which the scans skipped. Anything else raises out of the scan as it did."""
+    try:
+        return _pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def mr_loads_or_null(text, *_):
+    """`loadsOrNull(text)`: the hand-written line parsers' `stdlib312.json_loads(text)`; `None` where
+    it raises `ValueError`. A `RecursionError` (a line nested past the interpreter's limit, M2)
+    raises out of the report as it did."""
+    try:
+        return _stdlib312().json_loads(text)
+    except ValueError:
+        return None
+
+
+_MR_DAYS_BEFORE_MONTH = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+
+
+def mr_timestamp_ms(text, *_):
+    """`timestampMs(text)`: the hand-written `parse_timestamp`, whole: its match (`re` `\\d`, any
+    decimal digit, M1), `int()` of each group, and its integer arithmetic; `None` where it does not
+    match or a field is out of range."""
+    m = _MR_TS.match(text)
+    if m is None:
+        return None
+    year, month, day, hour, minute, second, milli = (int(part) for part in m.groups())
+    if not (1 <= month <= 12) or not (1 <= day <= 31) or hour > 23 or minute > 59 or second > 60:
+        return None
+    years = year - 1970
+    leaps = ((year - 1) // 4 - 492) - ((year - 1) // 100 - 19) + ((year - 1) // 400 - 4)
+    days = years * 365 + leaps + _MR_DAYS_BEFORE_MONTH[month - 1] + (day - 1)
+    if month > 2 and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
+        days += 1
+    return ((days * 24 + hour) * 60 + minute) * 60000 + second * 1000 + milli
+
+
+def mr_call_arm(message, *_):
+    """`callArm(message)`: the hand-written `parse_host_line`'s three call patterns in order (`re`:
+    `\\d` any decimal digit, M1; `.` anything but LF, M3), the raw tool capture and `int()` of the
+    number: `["call-start", tool, None]`, `["call-ok", tool, ms]`, `["call-fail", tool, s * 1000]`,
+    or `None`."""
+    hit = _MR_CALL_START.match(message)
+    if hit is not None:
+        return ["call-start", hit.group(1), None]
+    hit = _MR_CALL_OK.match(message)
+    if hit is not None:
+        return ["call-ok", hit.group(1), int(hit.group(2))]
+    hit = _MR_CALL_FAIL.match(message)
+    if hit is not None:
+        return ["call-fail", hit.group(1), int(hit.group(2)) * 1000]
+    return None
+
+
+def mr_error_tool(error, *_):
+    """`errorTool(error)`: the hand-written `parse_host_line`'s `_ERROR_TOOL.match(error)`, its group
+    or `None`."""
+    hit = _MR_ERROR_TOOL.match(error)
+    return hit.group(1) if hit else None
+
+
+def mr_sorted_by(items, key, *_):
+    """`sortedBy(items, key)`: `sorted(items, key=key)`, the order the hand-written module sorted
+    by: each key a list of numbers and strings compared by Python's rules (numbers by value,
+    exactly; strings by code point), stable."""
+    return sorted(items, key=key)
+
+
+def mr_p50(values, *_):
+    """`p50(values)`: the hand-written `_p50`, `sorted(values)[(len(values) - 1) // 2]` (M4:
+    Python's integers, exact past 2^53)."""
+    ordered = sorted(values)
+    return ordered[(len(ordered) - 1) // 2]
+
+
+def mr_duration_text(values, *_):
+    """`durationText(values)`: the hand-written `render`'s `f"min={min(v)} p50={_p50(v)}
+    max={max(v)}"` over Python's integers (M4)."""
+    return f"min={min(values)} p50={mr_p50(values)} max={max(values)}"
+
+
+def mr_pair_key(a, b, *_):
+    """`pairKey(a, b)`: the tuple `(a, b)` the hand-written module keyed its queues and buckets by
+    (P1: Node's NUL-joined string merges two pairs whose parts hold a NUL)."""
+    return (a, b)
+
+
+def mr_number_text(n, *_):
+    """`numberText(n)`: `f"{n}"`, as the hand-written `render` printed the window and durations."""
+    return f"{n}"
+
+
+def mr_host_platform(*_):
+    """`hostPlatform()`: `sys.platform`, the hand-written default."""
+    import sys as _sys
+
+    return _sys.platform
+
