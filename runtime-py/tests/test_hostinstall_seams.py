@@ -142,11 +142,11 @@ def test_the_members_nothing_reads_are_written_back_as_read(home: Path) -> None:
     )
     for path in (home / ".cursor" / "mcp.json", home / ".claude" / "settings.json"):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
     M.install("cursor", "/b", [], force=True)
     M.install_hooks(yes=True, tell=lambda _: None)
-    cursor = json.loads((home / ".cursor" / "mcp.json").read_text())
-    hooks = json.loads((home / ".claude" / "settings.json").read_text())
+    cursor = json.loads((home / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
+    hooks = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
     for written in (cursor, hooks):
         assert list(written) == ["z", "a", "mcpServers", "hooks"]
         assert written["z"] == 12345678901234567890
