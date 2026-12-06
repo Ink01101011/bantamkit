@@ -159,3 +159,16 @@ def test_error_tool_and_host_platform() -> None:
     assert A.mr_error_tool("Error executing tool memory_save: boom") == "memory_save"
     assert A.mr_error_tool("Error executing tool Memory: boom") is None
     assert A.mr_host_platform() == sys.platform
+
+
+def test_escape_ascii_hands_back_a_plain_string() -> None:
+    """J97-P: a text with nothing to escape is answered by one regex test; the answer is still a
+    plain `str`, as the walk built one, for a `str` subclass too."""
+
+    class Text(str):
+        pass
+
+    for given in (Text("abc"), Text(""), "abc", " ~"):
+        answer = M.escape_ascii(given)
+        assert type(answer) is str and answer == str(given)
+    assert M.escape_ascii(Text("é")) == "\\u00e9"

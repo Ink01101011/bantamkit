@@ -134,6 +134,8 @@ export const FOLLOW_UP_OUTCOMES: readonly string[] = [
 const TOOL_TOKEN = /^[a-z0-9_]{1,64}$/;
 const SESSION_TOKEN = /^[A-Za-z0-9-]{1,64}\n?$/;
 const OUTCOME_TOKEN = /^[a-z-]{1,32}\n?$/;
+/** Every code unit printable ASCII (0x20-0x7E), and nothing else: `escapeAscii`'s no-op. */
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
 /**
  * `2026-08-23T17:38:47.243Z` -> integer epoch milliseconds, or `null`.
@@ -274,6 +276,10 @@ function extend(out: string[], lines: readonly string[]): void {
  * surrogates by hand; the two spell the same bytes.
  */
 export function escapeAscii(text: string): string {
+  // A text with nothing to escape is its own spelling, found by one regex test instead of a
+  // walk of its code units (J97-P: the walk was most of a small report's `render` in the
+  // generated Python). `+ ''` hands back a plain string, as the walk built one.
+  if (typeof text === 'string' && PRINTABLE_ASCII.test(text)) return text + '';
   let out = '';
   for (let i = 0; i < text.length; i += 1) {
     const unit = text.charCodeAt(i);
@@ -321,26 +327,35 @@ export function pairCalls(records: readonly HostRecord[]): PairedCalls {
   const calls: HostCall[] = [];
   let orphanCompletions = 0;
   for (const record of sortedBy(records, recordOrder)) {
-    if (record.tool === null) continue;
-    const key = pairKey(record.session, record.tool);
-    if (record.kind === 'call-start') {
+    // Each field is read once, in the order the checks below first need it (J97-P: a read
+    // of a record's field is a call in the generated Python).
+    const tool = record.tool;
+    if (tool === null) continue;
+    const session = record.session;
+    const key = pairKey(session, tool);
+    const kind = record.kind;
+    if (kind === 'call-start') {
       const queue = pending.get(key);
       if (queue === undefined) pending.set(key, { items: [record], head: 0 });
       else queue.items.push(record);
-    } else if (record.kind === 'call-ok' || record.kind === 'call-fail') {
+    } else if (kind === 'call-ok' || kind === 'call-fail') {
       const queue = pending.get(key);
       let start: HostRecord | null = null;
-      if (queue !== undefined && queue.head < queue.items.length) {
-        start = queue.items[queue.head]!;
-        queue.head += 1;
+      if (queue !== undefined) {
+        const head = queue.head;
+        const items = queue.items;
+        if (head < items.length) {
+          start = items[head]!;
+          queue.head = head + 1;
+        }
       }
       if (start === null) orphanCompletions += 1;
       calls.push({
-        tool: record.tool,
-        session: record.session,
+        tool,
+        session,
         startMs: start ? start.tsMs : null,
         endMs: record.tsMs,
-        ok: record.kind === 'call-ok',
+        ok: kind === 'call-ok',
         durationMs: record.durationMs,
       });
     }
@@ -819,10 +834,11 @@ export function join(
         }
       }
     }
-    groups.push([
-      groupEvents.sort((a, b) => a - b),
-      groupCalls.sort((a, b) => a - b),
-    ]);
+    // A list of one or none is already in order, and `sort` hands back the list it sorted
+    // (J97-P: the comparator's sort is a call per group in the generated Python).
+    if (groupEvents.length > 1) groupEvents.sort((a, b) => a - b);
+    if (groupCalls.length > 1) groupCalls.sort((a, b) => a - b);
+    groups.push([groupEvents, groupCalls]);
   }
 
   for (const [groupEvents, groupCalls] of groups) {
@@ -962,8 +978,9 @@ export function render(host: HostScan, events: EventScan, joined: Join): string 
   // --- sessions: the only place a sessionId exists, plus what B could attach to it.
   const perSession = new Map<string, HostCall[]>();
   for (const call of host.calls) {
-    const bucket = perSession.get(call.session);
-    if (bucket === undefined) perSession.set(call.session, [call]);
+    const session = call.session; // read once (J97-P)
+    const bucket = perSession.get(session);
+    if (bucket === undefined) perSession.set(session, [call]);
     else bucket.push(call);
   }
   const attributed = new Map<string, number>();
@@ -987,9 +1004,10 @@ export function render(host: HostScan, events: EventScan, joined: Join): string 
     let incomplete = 0;
     for (const call of calls) {
       toolSet.add(call.tool);
-      if (call.ok === true) ok += 1;
-      else if (call.ok === false) fail += 1;
-      else if (call.ok === null) incomplete += 1;
+      const answered = call.ok; // read once (J97-P)
+      if (answered === true) ok += 1;
+      else if (answered === false) fail += 1;
+      else if (answered === null) incomplete += 1;
     }
     const tools = [...toolSet].sort(cmpCodepoint);
     sessionLines.push(
