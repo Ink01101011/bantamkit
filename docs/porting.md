@@ -1067,7 +1067,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts runtime-ts/src/hooknative.ts \
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
-  runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts \
+  runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -5434,6 +5434,82 @@ SessionStart path reads the line once per session.
 compiled, 1 interpreted)` on the platform wheel (the compiled gate at 38b92ed7: `55 of 55
 compile-set modules from extensions`). The regenerate commands above gain `versioncmp.ts` and
 `updatecheck.ts`.
+
+
+**J97-3: `mcpreport` generated.** `runtime-ts/src/mcpreport.ts` is compiled in the G1-G9 call to
+`_generated/mcpreport.py`. No emitter rule or runtime helper is new; eleven adapter rows are added,
+one retired, and twenty `[[rebound]]` rows are new (`tools/ts2py/RULES.md`, *J97-3*).
+
+- *Seams.* The read of a log (`Path.read_text(errors="replace")`), the JSON parse
+  (`stdlib312.json_loads`), the stamp (`parse_timestamp` whole), the call and error patterns, the
+  sort (`sorted` with list keys), the lower median and the durations line, the bucket key (a
+  tuple), a printed number (`f"{n}"`) and the platform are `runtime-ts/src/mcpreportseams.ts`, not
+  compiled: each is an adapter row whose Python half is the hand-written code. M1 and M2 (J97-1)
+  keep Python's answers and their pins did not move. Three divergences J97-1's beds did not reach
+  are held the same way and pinned UNRULED in `tools/conformance/lib/g9_j97.pins.json` (three new
+  `--suite mcpreport` pins; the 19 recorded before are byte-identical):
+  - *M3:* a failure message with U+2028 or CR after its colon and a second `' failed after Ns:`
+    beyond it. Python's `.` crosses both, so the greedy capture is no tool name and the call is
+    incomplete; JavaScript's stops, so the call failed. Recommend: Node.
+  - *M4:* matched durations above 2^53 ms. Python orders and prints the integers the host wrote;
+    Node prints doubles (`max=18014398509481985` against `18014398509481984`). Recommend: either.
+  - *P1:* the `(session, tool)` and `(tool, outcome)` buckets. Python keys a tuple; Node joins the
+    two with a NUL, so `("a\0b", "c")` and `("a", "b\0c")` share a bucket there. Only a direct
+    call can reach it (no token a log yields holds a NUL); held by `test_mcpreport_seams.py`.
+  A float window a direct caller passes prints `250.0` in Python and `250` in Node (the
+  `numberText` seam; no log yields one).
+- *The join.* The candidate edges are asked only of the calls of the event's tool, with the
+  predicate and bounds the per-pair scan used: every pair when a tool has at most 4,096, a sweep by
+  interval when it has more. Same edges, same order; a 5,000-call report is 12.6 times faster pure
+  and 21 times compiled (below), and Node's 8.7 times.
+- *The shim.* `bantamkit/mcpreport.py` keeps every public name of the hand-written module (31,
+  counted with `vars()` at c975baf9, `test_every_name_of_the_hand_written_module_is_still_there`),
+  its private patterns and helpers, the six dataclasses, `Path` in and out where it took and gave
+  one, and the identity of what `join` returns (the matched and unmatched objects are the ones
+  passed in). `build_report` with nothing rebound runs the generated pipeline whole, with no
+  conversion. `_sync` hands the generated module each constant and, for a rebound function,
+  pattern or class, a bridge; 36 rebindings answer as c975baf9's module did
+  (`test_shim_rebinds_mcpreport.py`; `DEFAULT_WINDOW_MS` is inert there and here).
+- *Retired:* the `resolveEventLogPath` adapter row; `_generated/statusline.py` imports the
+  generated function.
+- *Edited tests:* none.
+
+**Measured (J97-3; CPython 3.12.13, Node v26.13.0; macOS arm64).** `--mcp-report` over 36 runs on
+24 beds (copies of this machine's real host logs and both real event logs, never committed; empty,
+a 30,000-call log with a rotated event log, a 6,000-call two-session log, a truncated last line,
+undecodable bytes, CRLF and lone CR, a BOM, 26 odd JSON lines, nesting 1,000 and 100,000 deep, the
+M1 / M3 / M4 shapes, sibling servers' directories, a Unicode slug, simultaneous calls, and the
+darwin default root under a scratch HOME; padded, missing, empty and file roots): v0.40.0's
+hand-written Python, c975baf9's, this tree's and its compiled build answer byte-identically on all
+36; Node before and after on all 36; Python against Node differs on exactly the M1, M2, M3 and M4
+beds. Direct calls (430 keys, 12,425 answers: every public function, `_candidates`, `_p50`,
+`_lines_or_none`, six windows, dataclasses a caller built, NUL parts, float windows, `/` and `.`
+event paths) are identical on the four Python builds but for two whose answer names each tree's own
+working directory.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (J97-1's method and fixture
+generator, J97-3's `perf/run.mjs`; sandboxed environment, scratch HOME; before = c975baf9 pure and
+Node, and J97-2's compiled build of c975baf9; after = this tree and 375e3aed's compiled build from
+this unit's compiled gate):
+
+| workload | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| a report over 5,000 calls | 1328.0 | 105.6 | 1333.5 | 63.3 | 248.8 | 28.5 |
+| a report over 20 calls | 0.355 | 0.645 | 0.359 | 0.387 | 0.208 | 0.196 |
+| import `bantamkit.mcpreport` alone | 97.0 | 110.5 | 98.8 | 99.2 | 10.2 | 10.1 |
+| import `bantamkit.mcpserver` | 318.4 | 316.9 | 320.7 | 323.7 | - | - |
+
+Reported, not closed: a 20-call report costs 0.29 ms more pure and 0.03 ms more compiled (the
+generated code's JS value reads, measured stage by stage: the host scan +100 us, the join +100 us,
+`render` +60 us; the stamp's arithmetic, a third of it, is now the `timestampMs` seam). Importing
+the module alone costs 13.5 ms more pure, because the generated module imports `layers` for
+`discover_project_store` at load where the hand-written one deferred it; `mcpserver`, which already
+imports `layers`, loads one module more (0.2 ms) and its import time does not move.
+
+**The compiled build counts.** The compile set is 56 modules (55 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 57 interpreted)` on a checkout and `mypyc (56
+compiled, 1 interpreted)` on the platform wheel (the compiled gate at 375e3aed: `56 of 56
+compile-set modules from extensions`). The regenerate commands above gain `mcpreport.ts`.
 
 ## Concurrency
 

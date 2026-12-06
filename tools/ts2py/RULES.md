@@ -3325,3 +3325,68 @@ Pinned by `runtime-py/tests/test_shim_rebinds_updatecheck.py` (28 rebindings aga
 answers), `test_updatecheck.py` (the generated modules' imports and adapter names, direct calls
 with values no JSON text holds, a rebound comparator read by Python's rules), `--suite updatecheck`
 and `--suite version` (J97-1's V/U pins unchanged) and `--suite ts2py`.
+
+## J97-3 (#316 G9: `mcpreport.ts` generated)
+
+`runtime-ts/src/mcpreport.ts` is compiled in the G1-G9 call (`_generated/mcpreport.py`). No emitter
+rule is new and no emitter rule changed; no runtime helper was added. Every other generated module
+recompiles byte for byte except `_generated/statusline.py`, whose `resolve_event_log_path` is now
+imported from the generated `mcpreport` instead of the adapters; the runtime is unchanged.
+
+The primitives where the two runtimes answer from their own libraries moved out of the compiled
+source, verbatim or as a new name around code that was there: `runtime-ts/src/mcpreportseams.ts`,
+not compiled.
+
+### Adapters (J97-3)
+
+Eleven rows added and one retired (253 `[[adapter]]` rows -> 263), each with its `why`; each Python
+half is the hand-written `bantamkit/mcpreport.py` code the TypeScript was ported from:
+
+- `readLogText` -> `mr_read_log_text` (`Path.read_text(encoding="utf-8", errors="replace")`,
+  universal newlines; an `OSError` is `None`), `loadsOrNull` -> `mr_loads_or_null`
+  (`stdlib312.json_loads`, `ValueError` is `None`; M2: a `RecursionError` propagates),
+  `timestampMs` -> `mr_timestamp_ms` (the whole hand-written `parse_timestamp`: `re` `\d`, `int()`
+  and its integer arithmetic; M1. One seam for the stamp rather than one for its digits: the
+  generated arithmetic over JS numbers was a third of a small report's time).
+- `callArm` -> `mr_call_arm` (the three call patterns in order, `int()` of the number, seconds
+  times 1000 in Python's integers; M1, M3), `errorTool` -> `mr_error_tool` (`_ERROR_TOOL`).
+- `sortedBy` -> `mr_sorted_by` (`sorted(items, key=key)`: numbers by value, strings by code point,
+  stable; the generated comparator sort cost more than the report), `p50` -> `mr_p50`,
+  `durationText` -> `mr_duration_text` (`sorted`, `min`, `max` and an f-string over Python's
+  integers; M4), `pairKey` -> `mr_pair_key` (the tuple the hand-written dicts were keyed by; P1),
+  `numberText` -> `mr_number_text` (`f"{n}"`), `hostPlatform` -> `mr_host_platform`
+  (`sys.platform`).
+- Retired: `mcpreport.ts` `resolveEventLogPath` (J95-1C's row to the hand-written function), now
+  that the module is compiled; `statusline.ts` imports the generated function.
+
+### `[[rebound]]` rows (J97-3)
+
+Twenty new rows (32 -> 52), `module = "mcpreport.ts"`: `parse_timestamp`, `_clean`,
+`mr_timestamp_ms`, `mr_call_arm`, `mr_error_tool`, `format_timestamp`, `parse_host_line`,
+`pair_calls`, `default_host_log_root`, `resolve_host_log_root`, `host_log_files`, `scan_host_log`,
+`parse_event_line`, `scan_event_log`, `_all_candidates`, `join`, `mr_duration_text`,
+`_lines_or_none`, `escape_ascii`, `render`. The shim's `_sync` sets them on the generated module
+while a caller has rebound the hand-written name they stand for on `bantamkit.mcpreport` (the
+function itself, or for the seams `_TS` / `_DAYS_BEFORE_MONTH`, `_CALL_*`, `_ERROR_TOOL`,
+`_TOOL_TOKEN` / `_SESSION_TOKEN`, `_candidates` and `_p50`), through a bridge that converts the
+generated module's dicts to the dataclasses and back.
+
+### Respellings of `mcpreport.ts` (Node's answer unchanged)
+
+- Renamed imports, `.shift()`, the `process` global, destructured parameters, a method name read
+  as a value (`bucket.values`, `events.events`), `calls.map(anchorMs)` over untyped values and
+  functions defined inside a loop are refused in the subset: `pairCalls` keeps a queue with a head
+  index, `render` walks its buckets and sessions with loops over named interfaces
+  (`DurationBucket`, `SessionCalls`), `buildReport` destructures `const { events: list } = events`,
+  and sort keys are top-level functions handed to `sortedBy`.
+- `join`'s candidate edges come from `allCandidates`: the same predicate (`lo <= ts && ts <= hi`,
+  the bounds computed once per call exactly as the per-pair scan computed them) asked only of the
+  calls of the event's tool; a tool with at most 4,096 pairs asks them all in index order, a busier
+  one is swept by interval (`sweepTool`), and each event's list is ascending as before.
+- `resolveHostLogRoot` asks for the platform and home only when there is no override, as the
+  hand-written `platform or sys.platform` / `home or Path.home()` did.
+
+Pinned by `runtime-py/tests/test_shim_rebinds_mcpreport.py` (36 rebindings against c975baf9's
+answers), `test_mcpreport_seams.py` (each seam's Python half, M3, M4 and P1 per side),
+`test_mcpreport.py` (unchanged), `--suite mcpreport` (J97-1's M1 / M2 pins unchanged; three new
+UNRULED pins for M3 and M4) and `--suite ts2py`.

@@ -596,6 +596,17 @@ U+001C or U+0085) the Python package keeps its answer, unruled (`docs/porting.md
 stands*). The update line takes up to 3.2 microseconds longer a call; importing the four G9
 modules takes 1-4 ms less.
 
+The MCP report (`--mcp-report`, `bantamkit.mcpreport`) is compiled from
+`runtime-ts/src/mcpreport.ts` (#316 G9, J97-3); `bantamkit/mcpreport.py` keeps its public names, its
+dataclasses and every name a caller could rebind over them. The logs are still read, parsed and
+stamped by the Python code 0.40 ran. No answer changes: over 36 report runs on real and synthetic
+host logs and 12,425 direct answers the module answers what 0.40 answered, and where 0.40's Python
+and npm packages already answered differently (non-ASCII digits, a line nested 100,000 deep, a
+U+2028 or CR inside a failure message, durations above 2^53 ms) the Python package keeps its
+answer, unruled (`docs/porting.md`, *G9 as it stands*). A report over 5,000 calls takes 106 ms
+instead of 1,328 (63 ms compiled; 29 ms instead of 248 on Node); a 20-call report takes 0.29 ms
+longer on the pure build.
+
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1
