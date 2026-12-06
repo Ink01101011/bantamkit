@@ -1067,6 +1067,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts runtime-ts/src/hooknative.ts \
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
+  runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -5351,6 +5352,88 @@ unchanged (no module added). The compiled build of e8e11dee: `53 of 53 compile-s
 extensions` (that gate run failed one test, the encoding gate over `test_shim_rebinds.py`, which
 d9a08590 fixed); under that build `test_shim_rebinds.py` and `test_docread_seams.py` pass (77), so each
 restored name binds in compiled code too (the generated `docread` / `repomap` load from `.so`).
+
+### G9 as it stands (#316 G9)
+
+**J97-2: `versioncmp` and `updatecheck` generated.** `runtime-ts/src/versioncmp.ts` and
+`runtime-ts/src/updatecheck.ts` are compiled in the G1-G9 call (the regenerate commands under
+*Generated modules*) to `_generated/versioncmp.py` and `_generated/updatecheck.py`. No emitter rule
+or runtime helper is new; eight adapter rows and five `[[rebound]]` rows are (`tools/ts2py/RULES.md`,
+*J97-2*).
+
+- *Moved, not copied.* `compareVersions` left `npminstall.ts` for `versioncmp.ts`;
+  `npminstall.ts` and `selfupdate.ts` re-export it, so Node's callers and answers are unchanged
+  (`npm test`; `test/updatecheck.test.mjs` pins the binding identity and the new modules' imports).
+- *Seams.* What a version part is and how two keys order (`versionseams.ts`), and the read, the
+  parse, the trim, the `{name}` fill, the update command and the record key (`updateseams.ts`) are
+  not compiled: each is an adapter row whose Python half is the hand-written code. So V1-V4 and
+  U1-U4 (J97-1, `tools/conformance/lib/g9_j97.pins.json`, UNRULED) keep Python's answers, and the
+  pins did not move. Where a ruling later says "as Node" for one of them, that row is the one to
+  swap for a compiled port.
+- *The shim.* `bantamkit/updatecheck.py` keeps every public name of the hand-written module (31,
+  counted with `vars()` at e2aabb5f, `test_every_public_name_of_the_hand_written_module_is_still_there`),
+  `UpdateStatus`, `_home` / `record_path` (read by the shim, so a rebinding reaches them as before),
+  `update_command`, `_latest_in`, `_checked_date`, `_VERSION`, `_DATE_PREFIX` and `KEY`. `_sync()`
+  hands the generated module each constant and, for a rebound function or pattern, a bridge (a
+  `[[rebound]]` row each, so the compiled module reads it too); it runs only after a name of the
+  module was set or deleted (the module's class marks it), so an unpatched call pays one global
+  read. 28 rebindings answer as e2aabb5f's module did (`test_shim_rebinds_updatecheck.py`; `KEY`
+  is inert there and here: every default was bound at definition time).
+- *Values no JSON text holds.* The generated code reads JS values; `decide` called directly with a
+  record whose key is not a `str`, or whose entry is a tuple, a set or an object, is handed a view
+  that reads `record.get(key)` as the hand-written module did, and a record that is not a `dict` is
+  no record (`test_a_direct_decide_reads_the_record_as_the_hand_written_module_did`, red with the
+  view switched off). A comparator a caller rebinds is read by Python's `<` and `==`
+  (`False` is current, `None` raises `TypeError`; `test_a_rebound_comparator_is_asked_by_pythons_rules`).
+- *The cycle.* The hand-written `updatecheck` imported `selfupdate` (for `PROGRAM` and
+  `compare_versions`), and `selfupdate.record_update` imported `updatecheck` inside the function to
+  break the loop. Now `selfupdate` imports `PROGRAM` and `compare_versions` from the generated
+  modules and the shim imports neither `selfupdate` nor anything that imports it, so there is no
+  cycle; `updatecheck.PROGRAM is selfupdate.PROGRAM` still holds (`--suite updatecheck`), and
+  `record_update` keeps its import local for the network-free gate.
+- *Edited tests (implementation details):* `test_updatecheck.py`'s import-set pin (the shim imports
+  the generated modules instead of `selfupdate`; the generated modules are walked for imports,
+  adapter names and writing calls instead); `test_selfupdate.py`'s defined-name sets
+  (`_version_key` and `compare_versions` are no longer defined in `selfupdate.py`; `compare_versions`
+  is still a name of it).
+- *Not retired:* the `resolveEventLogPath` adapter row is `mcpreport`'s; neither module reaches it.
+
+**Measured (J97-2; CPython 3.12.13 and 3.11.15, Node v26.13.0; macOS arm64).** A seeded sweep
+(11,408 calls: 3,000 `compare_versions`, 7,204 `update_status` over 1,200 record files with BOMs,
+undecodable bytes, NaN, duplicate keys, deep nesting and exotic whitespace, 1,204 `load_record` /
+`read_record`) answers byte-identically on v0.40.0's hand-written Python, e2aabb5f's and this tree's
+(3.12; 3.11: e2aabb5f's and this tree's identical), and Node's answers are identical before and
+after. Python against Node: 867 calls differ, every one a V1-V4 or U1-U4 case. 1,877 edge calls
+(non-`str` keys and installed versions, tuple / set / object / subclass entries, `toString` and
+`constructor` keys, odd paths and commands) and 8 read-only observations (a lone surrogate in a
+foreign record, an empty `HOME`) are identical on all three Python trees.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (J97-1's method and record
+fixture, J97-2's `perf/run.mjs`; sandboxed environment, scratch HOME; before = e2aabb5f pure and
+Node, and 885af931's compiled build (J96-X's gate; `updatecheck` and `selfupdate` were not compiled
+there either); after = this tree pure and Node, and 38b92ed7's compiled build from this unit's
+compiled gate):
+
+| workload | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| import the four G9 modules | 99.50 | 95.59 | 97.52 | 96.43 | 10.84 | 11.10 |
+| import `updatecheck` | 93.47 | 92.97 | 96.53 | 95.13 | - | - |
+| update line, record present | 0.0200 | 0.0222 | 0.0201 | 0.0218 | 0.0136 | 0.0135 |
+| update line, record absent | 0.0043 | 0.0051 | 0.0043 | 0.0051 | 0.0037 | 0.0038 |
+| update line, default path | 0.0219 | 0.0251 | 0.0221 | 0.0245 | - | - |
+| `compare_versions` | 0.0006 | 0.0007 | 0.0006 | 0.0007 | - | - |
+
+Reported, not closed: the update line costs 0.8-3.2 us more a call (the generated decision's JS
+value reads and `@_js_late` calls; a `_sync()` that ran its loop on every call cost 0.58 us twice a
+line and now costs 0.013 us; the comparator went 0.0015 -> 0.0007 ms by making the whole order one
+seam; the date prefix is a test and a slice). Importing the four modules costs 1-4 ms less. The
+SessionStart path reads the line once per session.
+
+**The compiled build counts.** The compile set is 55 modules (54 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 56 interpreted)` on a checkout and `mypyc (55
+compiled, 1 interpreted)` on the platform wheel (the compiled gate at 38b92ed7: `55 of 55
+compile-set modules from extensions`). The regenerate commands above gain `versioncmp.ts` and
+`updatecheck.ts`.
 
 ## Concurrency
 

@@ -3268,3 +3268,60 @@ Pinned by `runtime-py/tests/test_shim_rebinds.py` (52 docread and 29 repomap reb
 f32caa4a's answers), `test_docread_seams.py` (the refusal context for six library errors, the
 class's module, hand-built parts, the fd count, the HTML head window, the optional members' error
 set) and `--suite ts2py`'s adapter members.
+
+## J97-2 (#316 G9: `versioncmp.ts` and `updatecheck.ts` generated)
+
+`runtime-ts/src/versioncmp.ts` (`compareVersions`, moved out of `npminstall.ts`, which re-exports
+it, as `selfupdate.ts` does) and `runtime-ts/src/updatecheck.ts` are compiled in the G1-G9 call
+(`_generated/versioncmp.py`, `_generated/updatecheck.py`). No emitter rule is new and no emitter
+rule changed; no runtime helper was added. Every other generated module recompiles byte for byte;
+the runtime is unchanged; the adapters gain the rows below.
+
+The primitives where the two runtimes answer from their own libraries moved out of the compiled
+sources, verbatim or as a new name around code that was there: `runtime-ts/src/versionseams.ts`
+(`versionKey`, `compareKeys`) and `runtime-ts/src/updateseams.ts` (`readRecordText`,
+`parseRecordText`, `trimText`, `updateCommand`, `fill`, `RECORD_KEY`), neither compiled.
+
+### Adapters (J97-2)
+
+Eight rows (245 `[[adapter]]` rows -> 253), each with its `why`; each Python half is the
+hand-written code the TypeScript was ported from:
+
+- `versionseams.ts` `versionKey` -> `vc_version_key` (`selfupdate._version_key`: `isdigit()` and an
+  exact `int()`; V1-V3), `compareKeys` -> `vc_compare_keys` (the rest of the hand-written
+  `compare_versions`: pad with `(0, 0, '')`, one list comparison; V1, V4). One seam for the whole
+  order rather than one per part: the generated loop around a per-part seam cost the Python
+  comparator 2.5x its hand-written time.
+- `updateseams.ts` `readRecordText` -> `uc_read_record_text` (`Path.read_text('utf-8-sig')`;
+  `FileNotFoundError` / `NotADirectoryError` absent, other `OSError` and `ValueError` unreadable),
+  `parseRecordText` -> `uc_parse_record_text` (`stdlib312.json_loads`; U1, U4: a `RecursionError`
+  propagates), `trimText` -> `uc_trim_text` (`str.strip`; U2, U3), `fill` -> `uc_fill`
+  (`str.format`), `updateCommand` -> `uc_update_command` (the shim's `update_command`, read at call
+  time, so a rebinding reaches the sentence; asked only in the available arm), `RECORD_KEY` ->
+  `UC_RECORD_KEY` (`kind = "constant"`, `pypi`; ruled, J57-5).
+
+### `[[rebound]]` rows (J97-2)
+
+Five new rows (27 -> 32), `module = "updatecheck.ts"`: `_checked_date`, `_latest_in`,
+`compare_versions`, `_version_shaped`, `_date_prefix`. The shim's `_sync` sets them on the
+generated module while a caller has rebound `_checked_date`, `_latest_in`, `compare_versions`,
+`_VERSION` or `_DATE_PREFIX` on `bantamkit.updatecheck` (the last two through a bridge that asks
+the caller's pattern; `compare_versions` through one that reads its answer by Python's `<` and
+`==`, as the hand-written `decide` did).
+
+### Respellings of `updatecheck.ts` (Node's answer unchanged)
+
+- `loadRecord(path).record` read as a value is refused in the multi-module call (a method name read
+  as a value): `readRecord` destructures `const { record } = loadRecord(path)`.
+- `Object.prototype.hasOwnProperty.call(entry, 'checked_at')` is `Object.hasOwn(entry, ...)`;
+  `record[key]` is `Object.hasOwn(record, key) ? record[key] : undefined` (`_js_own_get`).
+- `versionShaped(text)` and `datePrefix(text)` are names of their own (the rebinding points of
+  `_VERSION` / `_DATE_PREFIX`); `datePrefix` is `DATE_PREFIX.test(text) ? text.slice(0, 10) : null`
+  (the prefix the ASCII pattern admits is its first ten characters), not `exec(text)?.[1]`.
+- `decide` / `updateStatus` / `updateLine` take `command?: string` and ask `updateCommand()` only
+  in the available arm.
+
+Pinned by `runtime-py/tests/test_shim_rebinds_updatecheck.py` (28 rebindings against e2aabb5f's
+answers), `test_updatecheck.py` (the generated modules' imports and adapter names, direct calls
+with values no JSON text holds, a rebound comparator read by Python's rules), `--suite updatecheck`
+and `--suite version` (J97-1's V/U pins unchanged) and `--suite ts2py`.

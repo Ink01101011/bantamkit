@@ -582,6 +582,20 @@ What remains moved: rebinding one of the 42 PRIVATE helpers the hand-written mod
 functions are now generated code and not module attributes; waiting for the owner
 (`docs/porting.md`, *G8 as it stands*, J96-X).
 
+The update line (`bantamkit.updatecheck`: `load_record`, `decide`, `update_status`, `update_line`,
+the line `bantamkit_status` and the session header print) and the version order
+(`selfupdate.compare_versions`) are compiled from `runtime-ts/src/updatecheck.ts` and
+`runtime-ts/src/versioncmp.ts` (#316 G9, J97-2); `bantamkit/updatecheck.py` keeps its public names
+and every name a caller could rebind over them, and `bantamkit.updatecheck` no longer imports
+`bantamkit.selfupdate` (the import cycle between the two is gone). The record is still read,
+parsed and trimmed by the Python code 0.40 ran, and versions still compare by Python's integers and
+code points. No answer changes: over 11,408 seeded calls and 1,877 edge calls the module answers
+what 0.40 answered, and where 0.40's Python and npm packages already answered differently (a
+version part past 2^53, a superscript or non-ASCII digit, NaN in a record, a stamp that ends in
+U+001C or U+0085) the Python package keeps its answer, unruled (`docs/porting.md`, *G9 as it
+stands*). The update line takes up to 3.2 microseconds longer a call; importing the four G9
+modules takes 1-4 ms less.
+
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1
