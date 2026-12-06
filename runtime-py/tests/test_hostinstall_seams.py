@@ -126,3 +126,30 @@ def test_the_ownership_tests_answer_a_bool(command: str) -> None:
         M._is_ours({"hooks": [hook]}),
     ):
         assert type(answer) is bool
+
+
+# J97-P: the read seam tags only the member of a host file the generated module reads (`hooks`, or
+# the server key and its entry) and holds every other value as `json.loads` read it.
+
+
+def test_the_members_nothing_reads_are_written_back_as_read(home: Path) -> None:
+    """Integers past 2^53, `1.0`, `-0.0`, non-ASCII text and key order, outside the member read and
+    beside the entry inside it, come back as `json.dumps` writes what `json.loads` read."""
+    text = (
+        '{\n  "z": 12345678901234567890,\n  "a": [1.0, -0.0, "\\u0e44"],\n  "mcpServers": {\n'
+        '    "other": {"n": 99999999999999999999},\n    "bantamkit": {"command": "old"}\n  },\n'
+        '  "hooks": {"Stop": []}\n}\n'
+    )
+    for path in (home / ".cursor" / "mcp.json", home / ".claude" / "settings.json"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    M.install("cursor", "/b", [], force=True)
+    M.install_hooks(yes=True, tell=lambda _: None)
+    cursor = json.loads((home / ".cursor" / "mcp.json").read_text())
+    hooks = json.loads((home / ".claude" / "settings.json").read_text())
+    for written in (cursor, hooks):
+        assert list(written) == ["z", "a", "mcpServers", "hooks"]
+        assert written["z"] == 12345678901234567890
+        assert repr(written["a"]) == "[1.0, -0.0, 'ไ']"
+    assert cursor["mcpServers"]["other"] == {"n": 99999999999999999999}
+    assert list(cursor["mcpServers"]) == ["other", "bantamkit"]

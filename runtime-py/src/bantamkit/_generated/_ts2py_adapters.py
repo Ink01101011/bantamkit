@@ -4754,13 +4754,51 @@ def hi_settings_path(*_):
     return str(_hostinstall().claude_settings_path())
 
 
-def hi_read_config(path, *_):
-    return _tagged(_hi_level(_hostinstall()._read_config, _pathlib.Path(path)))
+def hi_read_config(path, member=_JS_UNDEFINED, within=_JS_UNDEFINED, *_):
+    module = _hostinstall()
+    reader = module._read_config
+    return _hi_document(module, reader, _hi_level(reader, _pathlib.Path(path)), member, within)
+
+
+def _hi_held_dict(loaded, member, within=_JS_UNDEFINED):
+    entries = {}
+    for key, value in loaded.items():
+        if key != member:
+            entries[key] = {"t": "held", "v": value}
+        elif type(within) is str and type(value) is dict:
+            entries[key] = _hi_held_dict(value, within)
+        else:
+            entries[key] = _tagged(value)
+    held = _JsMap()
+    held._entries = entries
+    return {"t": "dict", "v": held}
+
+
+def _hi_document(module, reader, loaded, member, within=_JS_UNDEFINED):
+    if type(member) is not str or type(loaded) is not dict or reader is not module._READ_CONFIG:
+        return _tagged(loaded)
+    return _hi_held_dict(loaded, member, within)
 
 
 def hi_write_config(path, data, *_):
-    _hi_level(_hostinstall()._write_config, _pathlib.Path(path), _untagged(data))
+    _hi_level(_hostinstall()._write_config, _pathlib.Path(path), _hi_untagged(data))
     return _JS_UNDEFINED
+
+
+def _hi_untagged(value):
+    if type(value) is dict and value.get("t") == "dict" and type(value.get("v")) is _JsMap:
+        return {key: _hi_member(item, True) for key, item in value["v"]}
+    return _untagged(value)
+
+
+def _hi_member(item, nested):
+    if type(item) is dict:
+        tag = item.get("t")
+        if tag == "held":
+            return item["v"]
+        if nested and tag == "dict" and type(item.get("v")) is _JsMap:
+            return {key: _hi_member(x, False) for key, x in item["v"]}
+    return _untagged(item)
 
 
 def hi_backup_target(path, *_):
@@ -4838,7 +4876,7 @@ def hi_truthy(value, *_):
     return bool(value)
 
 
-def hi_probe_settings(path, *_):
+def hi_probe_settings(path, member=_JS_UNDEFINED, *_):
     module = _hostinstall()
     if type(path) is module._Given:
         target = path.given
@@ -4847,7 +4885,8 @@ def hi_probe_settings(path, *_):
     else:
         target = path
     try:
-        return _tagged(_hi_level(module._read_config, target))
+        reader = module._read_config
+        return _hi_document(module, reader, _hi_level(reader, target), member)
     except (module.InstallError, OSError, ValueError, RecursionError):
         return None
 

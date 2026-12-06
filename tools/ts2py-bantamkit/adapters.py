@@ -5821,17 +5821,67 @@ def hi_settings_path(*_):
     return str(_hostinstall().claude_settings_path())
 
 
-def hi_read_config(path, *_):
-    """`readConfig(path)`: the hand-written `_read_config(Path(path))` (D2-D5, D7, D11, D12 as it
-    answered them), its dict tagged."""
-    return _tagged(_hi_level(_hostinstall()._read_config, _pathlib.Path(path)))
+def hi_read_config(path, member=_JS_UNDEFINED, within=_JS_UNDEFINED, *_):
+    """`readConfig(path, member?, within?)`: the hand-written `_read_config(Path(path))` (D2-D5, D7,
+    D11, D12 as it answered them), its dict tagged. Given the member the caller reads (and the key
+    of it it reads), only that is tagged and every other value is held as read (`_hi_document`)."""
+    module = _hostinstall()
+    reader = module._read_config
+    return _hi_document(module, reader, _hi_level(reader, _pathlib.Path(path)), member, within)
+
+
+def _hi_held_dict(loaded, member, within=_JS_UNDEFINED):
+    entries = {}
+    for key, value in loaded.items():
+        if key != member:
+            entries[key] = {"t": "held", "v": value}
+        elif type(within) is str and type(value) is dict:
+            entries[key] = _hi_held_dict(value, within)
+        else:
+            entries[key] = _tagged(value)
+    held = _JsMap()
+    held._entries = entries
+    return {"t": "dict", "v": held}
+
+
+def _hi_document(module, reader, loaded, member, within=_JS_UNDEFINED):
+    # J97-P: the document as the generated module holds it. The generated hostinstall reads one
+    # member of a host file (`hooks`, or the host's server key) and hands the whole document back
+    # to `hi_write_config`; tagging every other member only to untag it again was most of a hooks
+    # install's conversion cost. Those members are `{"t": "held", "v": <the value json.loads
+    # read>}`: `_untagged` answers `v` itself, which is the value tag-then-untag rebuilt, and the
+    # shim's `_untag` (a rebound `_read_hooks`) a copy of it, as it was handed one before.
+    # Held only where the reader is the shim's own `_read_config` (`_READ_CONFIG`), whose answer is
+    # what `json.loads` built: a rebound reader has its whole answer tagged, as before.
+    if type(member) is not str or type(loaded) is not dict or reader is not module._READ_CONFIG:
+        return _tagged(loaded)
+    return _hi_held_dict(loaded, member, within)
 
 
 def hi_write_config(path, data, *_):
     """`writeConfig(path, data)`: the hand-written `_write_config(Path(path), data)` over the value
-    untagged (D8, D13, D14 as it answered them)."""
-    _hi_level(_hostinstall()._write_config, _pathlib.Path(path), _untagged(data))
+    untagged (D8, D13, D14 as it answered them); a member `readConfig` held is its value as read."""
+    _hi_level(_hostinstall()._write_config, _pathlib.Path(path), _hi_untagged(data))
     return _JS_UNDEFINED
+
+
+def _hi_untagged(value):
+    # `_untagged`, but a `{"t": "held"}` value (`_hi_document`) is the value it holds. Held values
+    # sit in the document's top-level dict and in its focused member's dict, nowhere deeper; every
+    # other value is `_untagged`'s, and the keys are read as `_untagged_general` reads them.
+    if type(value) is dict and value.get("t") == "dict" and type(value.get("v")) is _JsMap:
+        return {key: _hi_member(item, True) for key, item in value["v"]}
+    return _untagged(value)
+
+
+def _hi_member(item, nested):
+    if type(item) is dict:
+        tag = item.get("t")
+        if tag == "held":
+            return item["v"]
+        if nested and tag == "dict" and type(item.get("v")) is _JsMap:
+            return {key: _hi_member(x, False) for key, x in item["v"]}
+    return _untagged(item)
 
 
 def hi_backup_target(path, *_):
@@ -5931,8 +5981,8 @@ def hi_truthy(value, *_):
     return bool(value)
 
 
-def hi_probe_settings(path, *_):
-    """`probeSettings(path)`: the hand-written `has_bantamkit_hooks`' read, `_read_config(path)`
+def hi_probe_settings(path, member=_JS_UNDEFINED, *_):
+    """`probeSettings(path, member?)`: the hand-written `has_bantamkit_hooks`' read, `_read_config(path)`
     tagged, `None` where it raised `InstallError`, `OSError`, `ValueError` or `RecursionError`. A
     `str` is the `Path` the retired adapter row made of it (the generated tiers pass one); behind
     the shim's `_Given` is the caller's own object, handed on as given, as the hand-written
@@ -5945,7 +5995,8 @@ def hi_probe_settings(path, *_):
     else:
         target = path
     try:
-        return _tagged(_hi_level(module._read_config, target))
+        reader = module._read_config
+        return _hi_document(module, reader, _hi_level(reader, target), member)
     except (module.InstallError, OSError, ValueError, RecursionError):
         return None
 

@@ -180,8 +180,16 @@ function whereIs(trail: readonly (string | number)[]): string {
  * Cursor's included — will read. Through a JS object an integer-like key such as `"9"` moves
  * to the front. A `Map` of `PyValue`s keeps the int/float split, the arbitrary precision and
  * the key order the file had, so `dumpJson` writes back the bytes `json.dumps` writes.
+ *
+ * `member` names the one top-level key the caller reads (`hooks`, or the host's server key),
+ * and `within`, when given, the one key of that member's object it reads (the server entry):
+ * every other value is only carried to `writeConfig`. Node reads the whole file either way. The
+ * Python half tags what is read and holds the rest as `json.loads` read it, so a large host file
+ * is not converted to tagged values and back for keys nothing reads (J97-P).
  */
-export function readConfig(path: string): PyDict {
+export function readConfig(path: string, member?: string, within?: string): PyDict {
+  void member;
+  void within;
   if (!existsSync(path)) return pyDict();
   let text: string;
   try {
@@ -607,11 +615,12 @@ export function truthy(value: unknown): boolean {
  * The settings file for `hasBantamkitHooks`, or `null` where reading it would be a refusal: not
  * there is an empty object, and a file that is not UTF-8, not JSON, not an object, or not
  * readable is `null`. Its `read_text` refuses bytes that are not UTF-8, so this does too.
+ * `member` is `readConfig`'s.
  */
-export function probeSettings(path: string): PyDict | null {
+export function probeSettings(path: string, member?: string): PyDict | null {
   try {
     if (existsSync(path)) new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
-    return readConfig(path);
+    return readConfig(path, member);
   } catch {
     return null;
   }

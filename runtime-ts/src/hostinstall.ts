@@ -135,7 +135,7 @@ export function install(host: Host, command: string, args: string[], force = fal
   const key = configKey(host);
   const wanted = entryFor(host, command, args);
 
-  const data = readConfig(path);
+  const data = readConfig(path, key, ENTRY);
   const raw = data.v.get(key);
   if (raw !== undefined && !noServers(raw) && raw.t !== 'dict') {
     throw refusal(`${path} has a ${quoted(key)} that is not an object; refusing to touch it`);
@@ -670,7 +670,7 @@ export function installHooks(options: HookOptions = {}): string {
   const { command, args } = thisCommand(options);
   const rendered = hookCommand(command, args);
   const path = claudeSettingsPath();
-  const data = readConfig(path);
+  const data = readConfig(path, 'hooks');
   const current = readHooks(path, data);
   const { hooks } = plannedHooks(current, rendered, false, rendered);
 
@@ -738,7 +738,7 @@ export function installHooks(options: HookOptions = {}): string {
  */
 export function removeHooks(options: HookOptions = {}): string {
   const path = claudeSettingsPath();
-  const data = readConfig(path);
+  const data = readConfig(path, 'hooks');
   const current = readHooks(path, data);
   const { hooks, touched, removed: entries } = plannedHooks(current, '', true, ownHookCommand(options));
 
@@ -789,7 +789,7 @@ export function removeHooks(options: HookOptions = {}): string {
  */
 export function hasBantamkitHooks(path: string): boolean {
   const own = ownHookCommand({});
-  const data = probeSettings(path);
+  const data = probeSettings(path, 'hooks');
   if (data === null) return false;
   let hooks: HookTable;
   try {

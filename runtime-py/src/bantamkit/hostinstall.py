@@ -904,6 +904,10 @@ def _untag(value: _Any, memo: dict[int, _Any]) -> _Any:
         tag = item["t"]
         if tag == _NULL:
             out: _Any = None
+        elif tag == "held":
+            # A member of a host file the read seam held as read (J97-P): a copy, as the tagged
+            # value it stands for was untagged into one.
+            out = _untag(_tag(item["v"], {}), {})
         elif tag == "int":
             out = item["v"].value
         elif tag == "dict":
@@ -1172,6 +1176,12 @@ _BETWEEN_FILES = frozenset(
     getattr(module, "__file__", None)
     for module in (_g, sys.modules[_g.__name__.rpartition(".")[0] + "._ts2py_adapters"])
 )
+
+#: `_read_config` as written here. The read seam (`hi_read_config` in the adapters) hands the
+#: generated module only the one member of a host file it reads as tagged values, and holds the
+#: others as `json.loads` read them, when the reader is this function; a rebound `_read_config`
+#: has its whole answer tagged, as before (J97-P).
+_READ_CONFIG = _read_config
 
 #: The names whose rebinding `_resync` hands on.
 _WATCHED = frozenset(_ORIGINAL)

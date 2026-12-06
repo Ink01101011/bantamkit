@@ -2381,7 +2381,7 @@ module = "runtime-ts/src/hostinstallseams.ts"
 name = "readConfig"
 py_name = "hi_read_config"
 kind = "function"
-why = "Python is the reference: the hand-written `_read_config(path)` read at call time (`stdlib312.path_exists`, `read_text` with universal newlines, `strip()`, `stdlib312.json_loads`, the type and non-finite refusals), its dict tagged as the `PyValue` the TypeScript holds. D2/D3 (an uncaught `UnicodeDecodeError`), D4/D5 (`strip()` against `trim()`), D7 (the refusal's line and column), D11/D12 (the crashes) keep Python's answers; unruled. `--suite install`, `--suite hooks`, J97-1's pins."
+why = "Python is the reference: the hand-written `_read_config(path)` read at call time (`stdlib312.path_exists`, `read_text` with universal newlines, `strip()`, `stdlib312.json_loads`, the type and non-finite refusals), its dict tagged as the `PyValue` the TypeScript holds; given the member (and the key of it) the caller reads (J97-P), only that is tagged and every other value is held as `json.loads` read it (a `held` tag, which the write seam answers unchanged and the shim's `_untag` copies), unless `_read_config` is rebound, whose answer is tagged whole as before. D2/D3 (an uncaught `UnicodeDecodeError`), D4/D5 (`strip()` against `trim()`), D7 (the refusal's line and column), D11/D12 (the crashes) keep Python's answers; unruled. `--suite install`, `--suite hooks`, J97-1's pins."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
@@ -2516,7 +2516,7 @@ module = "runtime-ts/src/hostinstallseams.ts"
 name = "probeSettings"
 py_name = "hi_probe_settings"
 kind = "function"
-why = "Python is the reference: the read of the hand-written `has_bantamkit_hooks`, `_read_config(path)` with `(InstallError, OSError, ValueError, RecursionError)` answered `None` (no hooks); a `str` path is the `Path` the retired `hasBantamkitHooks` adapter row made of it. `--suite storage-tiers`, `--suite hooks` (`hasBantamkitHooks` cases)."
+why = "Python is the reference: the read of the hand-written `has_bantamkit_hooks`, `_read_config(path)` with `(InstallError, OSError, ValueError, RecursionError)` answered `None` (no hooks), the `hooks` member alone tagged as `readConfig`'s (J97-P); a `str` path is the `Path` the retired `hasBantamkitHooks` adapter row made of it. `--suite storage-tiers`, `--suite hooks` (`hasBantamkitHooks` cases)."
 
 [[adapter]]
 module = "runtime-ts/src/npminstall.ts"
