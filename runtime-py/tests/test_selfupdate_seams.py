@@ -107,3 +107,17 @@ def test_the_record_and_the_parse_run_at_the_hand_written_depth(home, monkeypatc
     _update(installed="0.36.0")
     assert seen == {"record": 1, "parse": 2}
     assert sys.getrecursionlimit() == limit
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="CPython 3.12's C recursion budget")
+def test_an_index_answer_nested_near_the_c_limit_is_still_refused(home):
+    """UNRULED (J97-5, reported): CPython 3.12 parses JSON against a fixed C recursion budget, and
+    the compiled build's native frames spend 2-3 of it, so an index answer nested 9995-9997 deep is
+    refused on the pure build and a `RecursionError` on the compiled one (as `updatecheck`'s record
+    at 9996-9997 since J97-2). Pinned: 9000 levels (under pytest's own frames) are refused on
+    both builds."""
+    nested = "[" * 9000 + "]" * 9000
+    with pytest.raises(U.UpdateRefused, match="not with a version"):
+        U.latest_from_index_payload(nested)
+    with pytest.raises(U.UpdateRefused, match="not with a version"):
+        U.update("0.35.1", U.Origin("registry", ""), fetch=lambda c, t: nested)
