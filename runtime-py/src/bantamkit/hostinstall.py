@@ -550,7 +550,7 @@ def _is_legacy_ours(hook: dict) -> bool:
     the entry's JSON happened to contain `bantamkit` anywhere, so a matcher, a `statusMessage`
     or a third-party script with the word in its filename was claimed as ours and deleted.
     """
-    return _G_IS_LEGACY_OURS(_tag(hook, {}))
+    return bool(_G_IS_LEGACY_OURS(_tag(hook, {})))
 
 
 def _is_exactly_ours(hook: dict, own: str | None) -> bool:
@@ -576,7 +576,7 @@ def _is_exactly_ours(hook: dict, own: str | None) -> bool:
     WHAT IT CANNOT RESCUE: a stripped entry at a neutral path whose install has since MOVED.
     Nothing in such an entry names us and its command is no longer ours. `docs/hooks.md` says so.
     """
-    return _G_IS_EXACTLY_OURS(_tag(hook, {}), own)
+    return bool(_G_IS_EXACTLY_OURS(_tag(hook, {}), own))
 
 
 def _own_hook_command() -> str | None:
@@ -612,12 +612,12 @@ def _is_ours(entry: object, own: str | None = None) -> bool:
     AMENDED 0.40.1: one arm does consult it. With `own` given, an entry whose command equals it
     exactly is ours too (`_is_exactly_ours`), because the host removes the marker.
     """
-    return _G_IS_OURS(_tag(entry, {}), own)
+    return bool(_G_IS_OURS(_tag(entry, {}), own))
 
 
 def _is_our_hook(hook: object, own: str | None = None) -> bool:
     """ONE inner hook object: ours by marker, by a legacy spelling, or by its exact command."""
-    return _G_IS_OUR_HOOK(_tag(hook, {}), own)
+    return bool(_G_IS_OUR_HOOK(_tag(hook, {}), own))
 
 
 def _without_ours(entry: object, own: str | None = None) -> tuple[object | None, int]:
@@ -796,6 +796,9 @@ def has_bantamkit_hooks(path: Path) -> bool:
 
 # --------------------------------------------------------------------------- the shim's machinery
 
+# The four ownership tests answer `bool(...)` of the generated one: the hand-written ones answered a
+# `bool`, and the compiled `_is_legacy_ours` (mypyc 2.4.1) answers `1` / `0` for the `or` chain that
+# ends in `command.endswith(" --hook")` (J97-4's compiled sweep; the pure build answers a `bool`).
 #: The generated functions this module calls, held so that a caller's rebinding of the same name
 #: (which `_resync` hands to the generated module) never calls back into itself.
 _G_CONFIG_KEY = _g.config_key

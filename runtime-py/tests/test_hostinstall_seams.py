@@ -109,3 +109,20 @@ def test_a_deep_file_is_written_at_the_hand_written_depth(home: Path) -> None:
     deepest = next(n for n in range(1100, 0, -1) if _writes_directly(scratch, n))
     assert _installs(deepest)
     assert not _installs(deepest + 1)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["node /x/bantamkit/dist/cli.js --hook", "x bantamkit", "bantamkit-hook", "other --hook"],
+)
+def test_the_ownership_tests_answer_a_bool(command: str) -> None:
+    """The hand-written tests answered `bool`; the compiled `_is_legacy_ours` answers `1` / `0`
+    for its `or` chain, so the shim answers `bool(...)` of it (on both builds)."""
+    hook = {"type": "command", "command": command}
+    for answer in (
+        M._is_legacy_ours(hook),
+        M._is_exactly_ours(hook, command),
+        M._is_our_hook(hook),
+        M._is_ours({"hooks": [hook]}),
+    ):
+        assert type(answer) is bool
