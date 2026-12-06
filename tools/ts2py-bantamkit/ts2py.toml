@@ -412,6 +412,21 @@ module = "storage/tiers.ts"
 name = "has_bantamkit_hooks"
 why = "J97-4: the retired `hasBantamkitHooks` adapter row read `bantamkit.hostinstall.has_bantamkit_hooks` at call time, so a caller that rebound it there reached the hook tier; the shim hands such a rebinding to the generated tiers module, and this row makes the compiled module read it."
 
+[[rebound]]
+module = "selfupdatecore.ts"
+name = "latest_from_index_payload"
+why = "J97-5: the hand-written selfupdate module's `update` read `latest_from_index_payload` by its module name at call time, so a caller that rebound it on `bantamkit.selfupdate` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "selfupdatecore.ts"
+name = "_version_order"
+why = "J97-5: the hand-written selfupdate module's `update` read `compare_versions` by its module name at call time, so a caller that rebound it on `bantamkit.selfupdate` reached the report; the shim hands such a rebinding to the generated module (a comparator a caller rebinds there is asked `order == 0`, then `order > 0`, by Python's rules), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "selfupdatecore.ts"
+name = "_not_landed"
+why = "J97-5: the hand-written selfupdate module's `update` read `compare_versions` by its module name at call time, so a caller that rebound it on `bantamkit.selfupdate` reached the report; the shim hands such a rebinding to the generated module (asked `compare_versions(found, latest) != 0`, by Python's rules), and this row makes the compiled module read it."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
@@ -2516,3 +2531,101 @@ name = "keptCli"
 py_name = "hi_kept_cli"
 kind = "function"
 why = "Node-only by ruling, as `keptPrefix`: `<prefix>/node_modules/bantamkit-mcp/dist/cli.js`, `os.path.join`; re-exported by hostinstall.ts for Node's callers, never called from Python."
+
+# J97-5 (#316 G9): selfupdate's seams (`selfupdateseams.ts`, not compiled). Each Python half is the
+# hand-written `bantamkit/selfupdate.py` code, read from that module at call time (the shim keeps it),
+# so no Python answer moves. docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "refusal"
+py_name = "su_refusal"
+kind = "function"
+why = "Python is the reference: the hand-written `UpdateRefused(message)`, the class the shim keeps (`class UpdateRefused(Exception)`), read from `bantamkit.selfupdate` at call time, so a caller who rebinds the class there is raised as before; Node builds its own `UpdateRefused`. `--suite cli` (`--update` arms), `runtime-py/tests/test_selfupdate.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "fill"
+py_name = "su_fill"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `fill` ports the `str.format(**values)` the hand-written `update` and `latest_from_index_payload` rendered every sentence with (its doc comment); the two agree on every shipped sentence, and a template a caller rebinds on the shim is rendered by `str.format`, as it was. `--suite cli`, `--suite updatecheck`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "article"
+py_name = "su_article"
+kind = "function"
+why = "Python is the reference: the hand-written `_article(word)` read from `bantamkit.selfupdate` at call time (`word[:1].lower()` in the five vowels); Node's `/^[aeiou]/i` agrees on every shape word. `runtime-py/tests/test_selfupdate.py` (`test_the_article_follows_the_shape_word`)."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "routeTemplate"
+py_name = "su_route_template"
+kind = "function"
+why = "Divergent by construction (docs/porting.md, J46-31: each side's route sentences name its own package manager): `ROUTES.get(shape, fallback)` over the hand-written `ROUTES` read from `bantamkit.selfupdate` at call time (a rebound table is the one asked); Node reads its own `ROUTES`. `--suite cli` (`--update` no-route arms)."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "routeText"
+py_name = "su_route_text"
+kind = "function"
+why = "Divergent by construction, as `routeTemplate`: the hand-written `route.format(source=origin.source, distribution=DISTRIBUTION, latest=latest, article=_article(origin.shape), shape=origin.shape)`, the names read from `bantamkit.selfupdate` at call time; the upgrade command is not asked (no Python row names it). Node fills `{package}` and the rendered npm command. `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "originShape"
+py_name = "su_origin_shape"
+kind = "function"
+why = "Python is the reference: `origin.shape`, the attribute of the hand-written frozen `Origin` the shim keeps (read only where the hand-written `update` read it, after the comparison); Node reads the property. `runtime-py/tests/test_selfupdate.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "parseIndexText"
+py_name = "su_parse_index_text"
+kind = "function"
+why = "Python is the reference: the parse of the hand-written `latest_from_index_payload`, `stdlib312.json_loads(text)` (NaN / Infinity read), `[True, value]`, or `[False, None]` where it raises `ValueError`; anything else raises out as it did. Node: `JSON.parse`. `--suite cli` (garbage arms), `runtime-py/tests/test_selfupdate.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "indexVersion"
+py_name = "su_index_version"
+kind = "function"
+contract = "str"
+why = "Divergent by construction (J65-19, #135): the version at `install[0].metadata.version` of pip's report, `str.strip()`ped, or `''`, the hand-written path; Node reads `version` at the top level of `npm view --json` and `trim()`s it. `--suite cli`, `runtime-py/tests/test_selfupdate.py` (every garbage shape)."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "recordUpdate"
+py_name = "su_record_update"
+kind = "function"
+why = "Python is the reference: the hand-written `record_update(latest)` read from `bantamkit.selfupdate` at call time (the `pypi` key, the `distribution` entry, `now or <stamp>`, `json.dumps(indent=2, ensure_ascii=False)`, `tempfile.mkstemp` (0600) and `os.replace`); Node writes its own record (`npm`, `package`, the umask). `--suite updatecheck` (the write arms), `runtime-py/tests/test_selfupdate.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "renderCommand"
+py_name = "su_render_command"
+kind = "function"
+why = "Python is the reference: `shlex.join(command)`, the hand-written report line, `shlex` read from `bantamkit.selfupdate` at call time; Node's `shlexJoin` transcribes `shlex.quote`. `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "printedOrNull"
+py_name = "su_printed_or_null"
+kind = "function"
+why = "Python is the reference: `output.strip()`, or `None` where it is falsy, the hand-written `output.strip() or NO_OUTPUT` (`str.strip` strips U+001C-U+001F and U+0085 and keeps U+FEFF, `trim()` the opposite: U2 / U3 of J97-1, unruled). `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "exitedNonZero"
+py_name = "su_exited_non_zero"
+kind = "function"
+why = "Python is the reference: `code != 0`, the hand-written test of the installer's exit code; Node's `!== 0` agrees on every integer an installer returns. `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "joinLines"
+py_name = "su_join_lines"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `\"\\n\".join(lines)`, the hand-written success report; Node's `join('\\n')`. `--suite cli`."

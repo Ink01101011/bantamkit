@@ -4859,3 +4859,116 @@ def hi_kept_prefix(home=_JS_UNDEFINED, *_):
 def hi_kept_cli(prefix=_JS_UNDEFINED, *_):
     root = hi_kept_prefix() if prefix is _JS_UNDEFINED else prefix
     return _os.path.join(root, "node_modules", "bantamkit-mcp", "dist", "cli.js")
+
+
+
+_SELFUPDATE = None
+
+
+def _selfupdate():
+    global _SELFUPDATE
+    if _SELFUPDATE is None:
+        try:
+            from .. import selfupdate as module
+        except ImportError:
+            import bantamkit.selfupdate as module
+        _SELFUPDATE = module
+    return _SELFUPDATE
+
+
+def _su_level(call, *args, had=None):
+    module = _selfupdate()
+    entries = module._LEVEL_ENTRIES
+    between = 0
+    frame = _sys._getframe(0)
+    while frame is not None:
+        code = frame.f_code
+        if code in entries:
+            if code is had:
+                between -= 1
+            break
+        if code.co_filename not in module._BETWEEN_FILES:
+            between = 0
+            break
+        between += 1
+        frame = frame.f_back
+    else:
+        between = 0
+    if not between:
+        return call(*args)
+    limit = _sys.getrecursionlimit()
+    _sys.setrecursionlimit(limit + between)
+    try:
+        return call(*args)
+    finally:
+        _sys.setrecursionlimit(limit)
+
+
+def su_refusal(message, *_):
+    return _selfupdate().UpdateRefused(message)
+
+
+def su_fill(template, values, *_):
+    return template.format(**values)
+
+
+def su_article(word, *_):
+    return _selfupdate()._article(word)
+
+
+def su_route_template(shape, fallback, *_):
+    return _selfupdate().ROUTES.get(shape, fallback)
+
+
+def su_route_text(route, origin, installed, latest, *_):
+    module = _selfupdate()
+    return route.format(
+        source=origin.source,
+        distribution=module.DISTRIBUTION,
+        latest=latest,
+        article=module._article(origin.shape),
+        shape=origin.shape,
+    )
+
+
+def su_origin_shape(origin, *_):
+    return origin.shape
+
+
+def su_parse_index_text(text, *_):
+    try:
+        module = _selfupdate()
+        return [True, _su_level(module._stdlib312.json_loads, text, had=module._LEVEL_UPDATE)]
+    except ValueError:
+        return [False, None]
+
+
+def su_index_version(payload, *_):
+    version = ""
+    if isinstance(payload, dict):
+        install = payload.get("install")
+        first = install[0] if isinstance(install, list) and install else None
+        meta = first.get("metadata") if isinstance(first, dict) else None
+        if isinstance(meta, dict) and isinstance(meta.get("version"), str):
+            version = meta["version"].strip()
+    return version
+
+
+def su_record_update(latest, *_):
+    return _su_level(_selfupdate().record_update, latest)
+
+
+def su_render_command(command, *_):
+    return _selfupdate().shlex.join(command)
+
+
+def su_printed_or_null(output, *_):
+    return output.strip() or None
+
+
+def su_exited_non_zero(code, *_):
+    return code != 0
+
+
+def su_join_lines(lines, *_):
+    return "\n".join(lines)

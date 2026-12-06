@@ -56,13 +56,33 @@ on both, so naming the command keeps the prose identical and still names somethi
 Layer 5 (Composition): this module reaches the network and shells out to an installer.
 Nothing in the runtime imports it — `mcpserver.py` calls it from the flag and returns before
 a store or a transport exists, the same shape `--assets-root` and `--install` use.
+
+## SINCE J97-5 (#316 G9) THIS MODULE IS A SHIM
+
+The decision after the index has answered (`update_decide`: the parse, the record call, the
+comparison, the route refusal, the installer call, the read-back and every sentence) is compiled
+by ts2py from `runtime-ts/src/selfupdatecore.ts` (`_generated/selfupdatecore.py`). What each
+runtime answers from its own library is `runtime-ts/src/selfupdateseams.ts`, not compiled: an
+adapter row each whose Python half is the code below, read from this module at call time (the
+refusal class, `str.format`, `_article`, `ROUTES`, the pip report's JSON path and
+`stdlib312.json_loads`, `record_update`, `shlex.join`, `str.strip`, `code != 0`, `"\n".join`,
+`origin.shape`). What stays hand-written here, per the owner's ruling of 2026-12-02 that async
+shells are not compiled: the index question (`index_command`, `fetch_index`) and the mapping of
+its failures in `update`, the installer spawn (`run_installer`), `installed_version`,
+`upgrade_command` and the record writer. No answer moved (`docs/porting.md`, "G9 as it stands").
+
+Every module-level name a function of the hand-written module read at call time still reaches
+the report when a caller rebinds it here: the seams read this module, and `_sync` hands the
+generated module each sentence and, for a rebound `latest_from_index_payload` or
+`compare_versions`, the function or a bridge (a `[[rebound]]` row each, so the compiled module
+reads it). `runtime-py/tests/test_shim_rebinds_selfupdate.py` holds them to dfa1f2b3's answers.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import shlex
+import shlex  # noqa: F401 - read at call time by the adapter half `su_render_command`
 import subprocess
 import sys
 import tempfile
@@ -71,8 +91,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from . import stdlib312 as _stdlib312
-from ._generated.updatecheck import PROGRAM
-from ._generated.versioncmp import compare_versions
+from ._generated import selfupdatecore as _g
+from ._generated.updatecheck import PROGRAM  # noqa: F401 - public, and the sentences' word
+from ._generated.versioncmp import compare_versions  # noqa: F401 - public re-export
 
 # `PROGRAM`: the command the operator typed, on BOTH runtimes. Not the distribution name — see
 # the module docstring: PyPI has `bantamkit`, npm has `bantamkit-mcp`, and only this word is
@@ -90,38 +111,36 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 
 #: What stands in for an installer that printed nothing, so the report has ONE shape rather
 #: than a line that is sometimes there. A conditional line is a second thing to port.
-NO_OUTPUT = "(nothing)"
+NO_OUTPUT: str = _g.NO_OUTPUT
 
 # --- the sentences ------------------------------------------------------------------
 # Every one of these is copied into `runtime-ts` byte for byte by J46-30. Changing one is a
 # change to both runtimes and to the `update` conformance suite, never to this file alone.
+# Since J97-5 each is the generated module's (`runtime-ts/src/selfupdatecore.ts`), the same bytes.
 
 #: Line 1 of every report, and the opening of the no-route refusal. It carries BOTH numbers
 #: because "up to date" without them is unfalsifiable by the person reading it.
-COMPARISON = "{program} {installed} is installed; the package index has {latest}."
+COMPARISON: str = _g.COMPARISON
 
 #: The user asked for this word specifically: "ถ้า match ให้แสดงคำ uptodate".
-UP_TO_DATE = "up to date."
+UP_TO_DATE: str = _g.UP_TO_DATE
 
 #: The registry BEHIND the installed version. A real state, not a curiosity: a checkout
 #: build, or a release that has not been published yet, both land here. Running the
 #: installer anyway would print "updated 0.31.0 to 0.30.0" for a `pip` run that correctly
 #: did nothing — a remedy that exits 0 having changed nothing.
-AHEAD = "the installed version is ahead of the package index; there is nothing to update to."
+AHEAD: str = _g.AHEAD
 
 #: What the command is about to run. The command itself is divergent; this line is not.
-UPDATING = "updating from the package index: {command}"
+UPDATING: str = _g.UPDATING
 
 #: The installer's own words, never summarised. Both runtimes print the block the same way.
-PRINTED = "the command printed:"
+PRINTED: str = _g.PRINTED
 
-UPDATED = "updated {program} from {installed} to {latest}."
+UPDATED: str = _g.UPDATED
 
 #: AS-7(1), measured. This is the line that makes the success true rather than plausible.
-RESTART = (
-    "restart the server: a running {program} keeps serving the code it loaded at startup, "
-    "so bantamkit_status will report {installed} until the host reconnects."
-)
+RESTART: str = _g.RESTART
 
 # --- the refusals -------------------------------------------------------------------
 # Raised as `UpdateRefused`; the caller prints `error: <message>` on stderr and exits 1.
@@ -133,72 +152,43 @@ RESTART = (
 #: `{article}` is `a` or `an` by the shape word's first letter (`_article`): "a ephemeral
 #: install" shipped in every release up to 0.35.7 (#177), because the template carried the
 #: article and the shape was substituted after it.
-NO_ROUTE = (
-    "{program} {installed} is installed and the package index has {latest}, but this is "
-    "{article} {shape} install, which --update will not touch. {route}"
-)
+NO_ROUTE: str = _g.NO_ROUTE
 
-TIMED_OUT = (
-    "the package index did not answer within {timeout} seconds; --update needs the network, "
-    "and nothing was changed."
-)
+TIMED_OUT: str = _g.TIMED_OUT
 
-UNREACHABLE = (
-    "the package index could not be reached: {reason}; --update needs the network, and "
-    "nothing was changed."
-)
+UNREACHABLE: str = _g.UNREACHABLE
 
-NOT_A_VERSION = (
-    "the package index answered, but not with a version for {program}: {why}; nothing was "
-    "changed."
-)
+NOT_A_VERSION: str = _g.NOT_A_VERSION
 
 #: Multi-line on purpose. The installer's output is the only thing that says WHY it failed,
 #: and a refusal that swallowed it would send the operator to re-run the command by hand.
-COMMAND_FAILED = (
-    "the update command exited {code}: {command}\n"
-    "{program} {installed} is still installed; nothing was changed.\n"
-    "{printed}\n"
-    "{output}"
-)
+COMMAND_FAILED: str = _g.COMMAND_FAILED
 
 #: The installer exited 0 and the install does not report the version it was told to install
 #: (J65-19, #128). The same shape as `COMMAND_FAILED` — the command on line 1, the
 #: installer's own words last — because it is the same kind of failure read off the disk
 #: instead of off the exit code. `{found}` is the version the install reports now, or
 #: `NO_INSTALLED_VERSION` when nothing readable reports one.
-NOT_INSTALLED = (
-    "the update command exited 0 but did not install {latest}: {command}\n"
-    "{program} now reports {found}, not {latest}; the tree the command names did not take "
-    "the update.\n"
-    "{printed}\n"
-    "{output}"
-)
+NOT_INSTALLED: str = _g.NOT_INSTALLED
 
 #: What `{found}` reads when no installed version could be read back after the installer ran.
-NO_INSTALLED_VERSION = "no readable version"
+NO_INSTALLED_VERSION: str = _g.NO_INSTALLED_VERSION
 
 #: The fallthrough for a shape word `ROUTES` has never heard of — `INSTALL_SHAPES` growing a
 #: sixth word. Not divergent: it names no package manager, so the port copies it.
-NO_RECORDED_ROUTE = (
-    "There is no recorded update route for {article} {shape} install, so --update will not "
-    "guess one."
-)
+NO_RECORDED_ROUTE: str = _g.NO_RECORDED_ROUTE
 
 #: The install shape itself could not be derived — `mcpserver._Undetermined`, which is what
 #: a `pip install git+https://...` origin raises: an origin that is neither an index nor a
 #: path on this machine. That exception already carries the operator's next step, so this
 #: sentence quotes it rather than paraphrasing it, and refuses rather than picking a route.
-SHAPE_UNKNOWN = (
-    "--update could not tell how this install was made, so it will not guess an update "
-    "route: {reason}"
-)
+SHAPE_UNKNOWN: str = _g.SHAPE_UNKNOWN
 
 #: The two ways a well-formed HTTP response can still not carry a version, as the `{why}`
 #: of `NOT_A_VERSION`. Both runtimes ask a different URL and read a different JSON path, so
 #: what is compared is that the same two failures produce the same two sentences.
-NOT_JSON = "the response is not JSON"
-NO_VERSION_FIELD = "the response carries no version string"
+NOT_JSON: str = _g.NOT_JSON
+NO_VERSION_FIELD: str = _g.NO_VERSION_FIELD
 
 #: Per shape, what the real update route is — the answer to "then how DO I update this?".
 #: DIVERGENT BY CONSTRUCTION and registered in `docs/porting.md` by J46-31: these name pip
@@ -273,23 +263,13 @@ def latest_from_index_payload(text: str) -> str:
     `--report` document (format version 1, pip >= 22.2) for the one candidate pip would
     install, no longer `pypi.org`'s own `info.version`. The port reads `version` at the top
     level of `npm view --json`; both refusals below are the same two sentences.
+
+    The generated `latestFromIndexPayload` (J97-5) over the `parseIndexText` / `indexVersion`
+    seams, whose Python halves are this function's old body (`stdlib312.json_loads`, the path
+    above, `str.strip`).
     """
-    try:
-        payload = _stdlib312.json_loads(text)
-    except ValueError:
-        raise UpdateRefused(
-            NOT_A_VERSION.format(program=PROGRAM, why=NOT_JSON)
-        ) from None
-    version = ""
-    if isinstance(payload, dict):
-        install = payload.get("install")
-        first = install[0] if isinstance(install, list) and install else None
-        meta = first.get("metadata") if isinstance(first, dict) else None
-        if isinstance(meta, dict) and isinstance(meta.get("version"), str):
-            version = meta["version"].strip()
-    if not version:
-        raise UpdateRefused(NOT_A_VERSION.format(program=PROGRAM, why=NO_VERSION_FIELD))
-    return version
+    _sync()
+    return _G_LATEST_FROM_INDEX_PAYLOAD(text)
 
 
 def index_command() -> list[str]:
@@ -575,87 +555,28 @@ def update(
     except OSError as exc:
         raise UpdateRefused(UNREACHABLE.format(reason=exc)) from None
 
-    latest = latest_from_index_payload(body)
+    # Everything after the answer is the generated `updateDecide` (J97-5): the parse, the record,
+    # the comparison, the route refusal, the installer call, the read-back and every sentence.
+    # The installer is called through `_unpacked`, so its answer is unpacked as Python unpacks it;
+    # the command is `upgrade_command`, read by name when it is asked, as it was.
+    _sync()
+    seams = {
+        "command": _upgrade_command_now,
+        "installer": lambda command: _unpacked(installer(command)),
+        "installedVersion": installed_version,
+    }
+    return _G_UPDATE_DECIDE(installed, origin, body, seams)
 
-    # THE RECORD IS WRITTEN HERE AND NOT IN ONE OF THE ARMS BELOW, because what it records is
-    # "the index said X on this date" — which is true the moment the fetch returned, whatever
-    # this flag then decides to do about it. An operator whose shape has no route gets the
-    # refusal AND a `bantamkit_status` that now knows the number; one who is already current
-    # gets a line that says so with a date. The return value is deliberately dropped: a record
-    # that could not be written is not a reason to fail an update that worked.
-    record_update(latest)
 
-    header = COMPARISON.format(program=PROGRAM, installed=installed, latest=latest)
-    order = compare_versions(installed, latest)
-    if order == 0:
-        return f"{header}\n{UP_TO_DATE}"
-    if order > 0:
-        return f"{header}\n{AHEAD}"
+def _upgrade_command_now(latest: str) -> list[str]:
+    """`upgrade_command(latest)`, the module's binding read at call time, as `update` read it."""
+    return upgrade_command(latest)
 
-    if origin.shape != "registry":
-        # An unknown shape word is a fact about THIS code being behind `INSTALL_SHAPES`, not
-        # about the operator's machine, and inventing a route for it would be the guess the
-        # whole install-shape surface refuses to make.
-        route = ROUTES.get(origin.shape, NO_RECORDED_ROUTE)
-        raise UpdateRefused(
-            NO_ROUTE.format(
-                program=PROGRAM,
-                installed=installed,
-                latest=latest,
-                article=_article(origin.shape),
-                shape=origin.shape,
-                route=route.format(
-                    source=origin.source,
-                    distribution=DISTRIBUTION,
-                    latest=latest,
-                    article=_article(origin.shape),
-                    shape=origin.shape,
-                ),
-            )
-        )
 
-    command = upgrade_command(latest)
-    rendered = shlex.join(command)
-    code, output = installer(command)
-    printed = output.strip() or NO_OUTPUT
-    if code != 0:
-        raise UpdateRefused(
-            COMMAND_FAILED.format(
-                code=code,
-                command=rendered,
-                program=PROGRAM,
-                installed=installed,
-                printed=PRINTED,
-                output=printed,
-            )
-        )
-    # THE SUCCESS LINE IS READ OFF THE DISK, NOT OFF THE INDEX (J65-19, #128). An installer
-    # that exited 0 has said nothing about which version it left behind, so the install is
-    # read back and compared with the version this flag compared, by the same comparator —
-    # `0.30` and `0.30.0` are one release — and a mismatch, or nothing readable at all, is a
-    # refusal carrying the installer's words.
-    found = installed_version()
-    if found is None or compare_versions(found, latest) != 0:
-        raise UpdateRefused(
-            NOT_INSTALLED.format(
-                latest=latest,
-                command=rendered,
-                program=PROGRAM,
-                found=found if found is not None else NO_INSTALLED_VERSION,
-                printed=PRINTED,
-                output=printed,
-            )
-        )
-    return "\n".join(
-        (
-            header,
-            UPDATING.format(command=rendered),
-            PRINTED,
-            printed,
-            UPDATED.format(program=PROGRAM, installed=installed, latest=latest),
-            RESTART.format(program=PROGRAM, installed=installed),
-        )
-    )
+def _unpacked(answer: object) -> list[object]:
+    """`code, output = answer`: Python's unpacking (exactly two items, or `ValueError`)."""
+    code, output = answer  # type: ignore[misc]
+    return [code, output]
 
 
 def _seconds(timeout: float) -> str:
@@ -676,3 +597,123 @@ def _article(word: str) -> str:
     never seen; the port's `article` applies the same rule byte for byte.
     """
     return "an" if word[:1].lower() in {"a", "e", "i", "o", "u"} else "a"
+
+
+# --- the shim (J97-5) -----------------------------------------------------------------------
+
+#: The generated functions themselves, captured so that a rebinding of the shim's names (which
+#: `_resync` hands to the generated module) never calls back into itself.
+_G_LATEST_FROM_INDEX_PAYLOAD = _g.latest_from_index_payload
+_G_UPDATE_DECIDE = _g.update_decide
+
+_SYNCED = (
+    "PROGRAM",
+    "NO_OUTPUT",
+    "COMPARISON",
+    "UP_TO_DATE",
+    "AHEAD",
+    "UPDATING",
+    "PRINTED",
+    "UPDATED",
+    "RESTART",
+    "NO_ROUTE",
+    "TIMED_OUT",
+    "UNREACHABLE",
+    "NOT_A_VERSION",
+    "COMMAND_FAILED",
+    "NOT_INSTALLED",
+    "NO_INSTALLED_VERSION",
+    "SHAPE_UNKNOWN",
+    "NOT_JSON",
+    "NO_VERSION_FIELD",
+    "NO_RECORDED_ROUTE",
+)
+
+
+def _bridge_latest_from_index_payload(text: str) -> str:
+    """A `latest_from_index_payload` a caller rebound here, asked by the generated report."""
+    return _module.latest_from_index_payload(text)
+
+
+def _bridge_version_order(installed: str, latest: str) -> int:
+    """A `compare_versions` a caller rebound here, asked as the hand-written `update` asked it:
+    `order == 0`, then `order > 0`, by Python's rules (so `None` raises `TypeError`), handed to the
+    generated report as the 0, 1 or -1 it compares by JS's."""
+    order = _module.compare_versions(installed, latest)
+    if order == 0:
+        return 0
+    return 1 if order > 0 else -1
+
+
+def _bridge_not_landed(found: str, latest: str) -> bool:
+    """A `compare_versions` a caller rebound here, asked `compare_versions(found, latest) != 0`."""
+    return bool(_module.compare_versions(found, latest) != 0)
+
+
+_BRIDGED = (
+    ("latest_from_index_payload", "latest_from_index_payload", _bridge_latest_from_index_payload),
+    ("compare_versions", "_version_order", _bridge_version_order),
+    ("compare_versions", "_not_landed", _bridge_not_landed),
+)
+
+_module = sys.modules[__name__]
+
+#: Where the hand-written module called `record_update` and `json_loads` from, and the files of the
+#: frames the generated decision put between (`_su_level` in the adapters gives them back to the
+#: recursion limit for those two calls, so a nested record or answer stops at the same depth).
+_LEVEL_UPDATE = update.__code__
+_LEVEL_ENTRIES = frozenset((_LEVEL_UPDATE, latest_from_index_payload.__code__))
+_BETWEEN_FILES = frozenset(
+    getattr(module, "__file__", None)
+    for module in (_g, sys.modules[_g.__name__.rpartition(".")[0] + "._ts2py_adapters"])
+)
+_ORIGINAL = {name: vars(_module)[name] for name in (*_SYNCED, *(n for n, _, _ in _BRIDGED))}
+_GENERATED_VALUES = {name: getattr(_g, name) for name in _SYNCED}
+_GENERATED = {target: getattr(_g, target) for _, target, _ in _BRIDGED}
+
+
+def _sync() -> None:
+    """Hand the generated module every name above a caller may have set here, when one was.
+
+    Asked on every call into the generated module, so it costs one global read until a name of
+    this module is set or deleted (`_Shim` marks it); then `_resync` runs once."""
+    if _DIRTY:
+        _resync()
+
+
+def _resync() -> None:
+    """Hand the generated module every name above a caller may have set here; a name set back to
+    its original hands back the generated one."""
+    global _DIRTY
+    _DIRTY = False
+    names = vars(_module)
+    original = _ORIGINAL
+    for name in _SYNCED:
+        value = names.get(name, original[name])
+        want = _GENERATED_VALUES[name] if value is original[name] else value
+        if getattr(_g, name) is not want:
+            setattr(_g, name, want)
+    for name, target, bridge in _BRIDGED:
+        rebound = names.get(name, original[name]) is not original[name]
+        want = bridge if rebound else _GENERATED[target]
+        if getattr(_g, target) is not want:
+            setattr(_g, target, want)
+
+
+class _Shim(type(sys)):  # type: ignore[misc]
+    """This module's own class: setting or deleting any of its names (`setattr`,
+    `monkeypatch.setattr`, `delattr`) marks it for `_sync`, which then hands the generated module
+    the names again. A write into `vars()` / `globals()` from outside bypasses it, and is not a
+    rebinding this module supports."""
+
+    def __setattr__(self, name: str, value: object) -> None:
+        super().__setattr__(name, value)
+        self.__dict__["_DIRTY"] = True
+
+    def __delattr__(self, name: str) -> None:
+        super().__delattr__(name)
+        self.__dict__["_DIRTY"] = True
+
+
+_DIRTY = True
+_module.__class__ = _Shim

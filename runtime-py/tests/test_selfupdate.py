@@ -522,6 +522,15 @@ NETWORK_FREE = {
     "run_installer",
     "update",
     "_seconds",
+    # J97-5 (#316 G9): the shim's own helpers. `update` hands the index's answer to the generated
+    # `update_decide` through them; each is offline (the generated module's seams read this one).
+    "_upgrade_command_now",
+    "_unpacked",
+    "_sync",
+    "_resync",
+    "_bridge_latest_from_index_payload",
+    "_bridge_version_order",
+    "_bridge_not_landed",
 }
 # J97-2 (#316 G9): `_version_key` and `compare_versions` are no longer defined here.
 # `compare_versions` is imported from the generated `_generated.versioncmp` (its key and part order
@@ -585,6 +594,22 @@ ALLOWED = {
     "subprocess",
     "sys",
     "upgrade_command",
+    # J97-5 (#316 G9): what the shim reaches to hand the answer to the generated decision
+    # (`_generated/selfupdatecore.py`, whose seams are the functions above, offline all).
+    "_g",
+    "_G_UPDATE_DECIDE",
+    "_G_LATEST_FROM_INDEX_PAYLOAD",
+    "_DIRTY",
+    "_SYNCED",
+    "_BRIDGED",
+    "_ORIGINAL",
+    "_GENERATED",
+    "_GENERATED_VALUES",
+    "_module",
+    "_upgrade_command_now",
+    "_unpacked",
+    "_sync",
+    "_resync",
 }
 
 

@@ -5959,3 +5959,147 @@ def hi_kept_cli(prefix=_JS_UNDEFINED, *_):
     """`keptCli(prefix?)`: Node-only; `<prefix>/node_modules/bantamkit-mcp/dist/cli.js`."""
     root = hi_kept_prefix() if prefix is _JS_UNDEFINED else prefix
     return _os.path.join(root, "node_modules", "bantamkit-mcp", "dist", "cli.js")
+
+
+# J97-5 (#316 G9): selfupdate's seams (`runtime-ts/src/selfupdateseams.ts`, not compiled). Python
+# is the reference: each Python half is the hand-written `bantamkit/selfupdate.py` code, read from
+# that module (the shim keeps it) at call time, so a name a caller rebinds there is the one asked.
+
+_SELFUPDATE = None
+
+
+def _selfupdate():
+    """`bantamkit.selfupdate`, the shim that holds the hand-written halves (looked up once)."""
+    global _SELFUPDATE
+    if _SELFUPDATE is None:
+        try:
+            from .. import selfupdate as module
+        except ImportError:
+            import bantamkit.selfupdate as module
+        _SELFUPDATE = module
+    return _SELFUPDATE
+
+
+def _su_level(call, *args, had=None):
+    """`call(*args)` at the recursion depth the hand-written `update` called it at.
+
+    The hand-written `update` called `record_update` (whose `json.dumps(indent=2)` recurses in
+    Python) and `latest_from_index_payload` called `json_loads` themselves; the shim now calls the
+    generated decision, which calls the seam, and those interpreted frames moved the depth at which
+    a nested record stops being written (a record nested 990 deep: 991 levels written at dfa1f2b3,
+    989 without this, on 3.12). So the frames between the shim's entry and the call (the generated
+    module's and this module's, this function's own included; none where they are compiled) are
+    given back to the limit for the call, and taken away after it, as `_hi_level` does for
+    hostinstall. `had` is the entry under which the hand-written module had one frame of its own
+    between (`update` -> `latest_from_index_payload` -> `json_loads`), not given back. Outside
+    such an entry (a direct call of the generated module) the call is as it is."""
+    module = _selfupdate()
+    entries = module._LEVEL_ENTRIES
+    between = 0
+    frame = _sys._getframe(0)
+    while frame is not None:
+        code = frame.f_code
+        if code in entries:
+            if code is had:
+                between -= 1
+            break
+        if code.co_filename not in module._BETWEEN_FILES:
+            between = 0
+            break
+        between += 1
+        frame = frame.f_back
+    else:
+        between = 0
+    if not between:
+        return call(*args)
+    limit = _sys.getrecursionlimit()
+    _sys.setrecursionlimit(limit + between)
+    try:
+        return call(*args)
+    finally:
+        _sys.setrecursionlimit(limit)
+
+
+def su_refusal(message, *_):
+    """`refusal(message)`: the hand-written `UpdateRefused(message)`, the class read by name."""
+    return _selfupdate().UpdateRefused(message)
+
+
+def su_fill(template, values, *_):
+    """`fill(template, values)`: `template.format(**values)`, as the hand-written `update`."""
+    return template.format(**values)
+
+
+def su_article(word, *_):
+    """`article(word)`: the hand-written `_article(word)`."""
+    return _selfupdate()._article(word)
+
+
+def su_route_template(shape, fallback, *_):
+    """`routeTemplate(shape, fallback)`: `ROUTES.get(shape, fallback)` over the hand-written table."""
+    return _selfupdate().ROUTES.get(shape, fallback)
+
+
+def su_route_text(route, origin, installed, latest, *_):
+    """`routeText(route, origin, installed, latest, command)`: the hand-written `route.format(...)`
+    with `source`, `distribution`, `latest`, `article` and `shape`; the command is not asked."""
+    module = _selfupdate()
+    return route.format(
+        source=origin.source,
+        distribution=module.DISTRIBUTION,
+        latest=latest,
+        article=module._article(origin.shape),
+        shape=origin.shape,
+    )
+
+
+def su_origin_shape(origin, *_):
+    """`originShape(origin)`: `origin.shape`."""
+    return origin.shape
+
+
+def su_parse_index_text(text, *_):
+    """`parseIndexText(text)` -> `[parsed, value]`: `stdlib312.json_loads(text)`, `[False, None]`
+    where it raises `ValueError`; anything else raises as it did."""
+    try:
+        module = _selfupdate()
+        return [True, _su_level(module._stdlib312.json_loads, text, had=module._LEVEL_UPDATE)]
+    except ValueError:
+        return [False, None]
+
+
+def su_index_version(payload, *_):
+    """`indexVersion(payload)`: the version at `install[0].metadata.version`, stripped, or `''`."""
+    version = ""
+    if isinstance(payload, dict):
+        install = payload.get("install")
+        first = install[0] if isinstance(install, list) and install else None
+        meta = first.get("metadata") if isinstance(first, dict) else None
+        if isinstance(meta, dict) and isinstance(meta.get("version"), str):
+            version = meta["version"].strip()
+    return version
+
+
+def su_record_update(latest, *_):
+    """`recordUpdate(latest)`: the hand-written `record_update(latest)`."""
+    return _su_level(_selfupdate().record_update, latest)
+
+
+def su_render_command(command, *_):
+    """`renderCommand(command)`: `shlex.join(command)`."""
+    return _selfupdate().shlex.join(command)
+
+
+def su_printed_or_null(output, *_):
+    """`printedOrNull(output)`: `output.strip()`, or `None` where it is falsy."""
+    return output.strip() or None
+
+
+def su_exited_non_zero(code, *_):
+    """`exitedNonZero(code)`: `code != 0`."""
+    return code != 0
+
+
+def su_join_lines(lines, *_):
+    """`joinLines(lines)`: `"\\n".join(lines)`."""
+    return "\n".join(lines)
