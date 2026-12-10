@@ -4756,7 +4756,8 @@ port treats the failed `lstat` as "not a link" and answers the path; the next `p
 raises the errno-0 `OSError` the arms catch. Python logs `error`; Node warns (SessionStart),
 logs `error` with the OSError text (UserPromptSubmit) or `dream-skip` (Stop). v0.40.0's Python
 warned / dream-skipped with the ValueError's text, so the generated dispatch (J95-7B) moved
-SessionStart and Stop; an owner question.
+SessionStart and Stop; an owner question. **Ruled 2026-12-10 (G7-2): stays different** (landed in
+J98-1; *G7 as it stands*, below).
 
 **sameStore: not landed (stopped, unsafe).** Node's `path.resolve` compare calls a project store
 that is a symlink to the profile store a second store. Measured (J95-F scratch `hp/ss-seed.sh`):
@@ -4767,6 +4768,8 @@ collision this arm's comment says it must not cause (J50-2A); Python (this tree 
 `os.path.realpath`) treats it as one store and writes nothing. The `hook_same_store` row stays
 as each runtime had it until the owner rules again. Pinned UNRULED since J95-D
 (`hooks` `same-store/project-store-a-link-to-the-profile-store`; *G7 as it stands*, below).
+**Ruled again 2026-12-10 (G7-1): Node moves to a realpath compare** (Python's answer), landed in
+J98-1: the linked store is one store on both and nothing is exported (*G7 as it stands*).
 
 **W2 and the ruling's wording.** RULINGS.md says a WSL `LX_SYMLINK` "is followed"; libuv 1.52.1's
 `fs__readlink_handle` reads `IO_REPARSE_TAG_LX_SYMLINK` ("Real (Linux) symlink") and returns 0, so
@@ -4875,42 +4878,56 @@ library (counted in J95-P's compiled-gate tree at fc6d335e).
 **Emitter rules.** G7 added four, `RULES.md` G7-1 to G7-4, each once, each with its test:
 `tools/ts2py/tests/g7_1.rs` (G7-1), `g7_2.rs` (G7-2 and the G7-3 check), `g7_4.rs` (G7-4).
 
-**Still UNRULED.** Two matters, both with the owner since 2026-12-05; each runtime keeps its own
-answer and nothing here rules them. Every case is in `--suite hooks` (`lib/hooks_j95.mjs`, a
-`ruling: UNRULED DIVERGENCE` case beside a literal per side); the v0.40.0 column was measured by
-J95-D on v0.40.0's Python (`python -m bantamkit.mcpserver --hook`, a worktree at the tag, a
-scratch HOME) and again by J95-X for the NUL rows.
+**Ruled on 2026-12-10 (owner, G7-1 to G7-4; landed in J98-1).** The four UNRULED pins (two
+matters: `sameStore` and the NUL cwd) and the five unruled moves below were with the owner since
+2026-12-05 (`.shiftwork/briefs-job98/RULINGS.md`). How the ruling's names map onto the cases:
+G7-1 is the `same-store/…` pin; G7-2 is the three `f1/<event>/cwd-holding-a-nul` pins; G7-3 is the
+unruled move C; G7-4 is the four unruled moves D. No case in `lib/hooks_j95.mjs` or
+`lib/g7_j95b.mjs` carries `ruling: UNRULED` any more.
 
-| Case (`hooks`, `J95-1 …`) | Python (this tree) | Node | v0.40.0 Python | Reached by |
-|---|---|---|---|---|
-| `same-store/project-store-a-link-to-the-profile-store` (sameStore; the `hook_same_store` adapter row) | one store (`os.path.realpath` of both): nothing exported, the native directory keeps only `MEMORY.md` | two stores (`path.resolve` of both): SessionStart exports the profile fact (`nativeExported: 1`, `prof-fact.md` and an index line) | as Python now | the hook process: SessionStart at a project whose `.bantamkit/memory` is a symlink to `~/.bantamkit/memory`, with a native directory configured. The owner ruled "as Node" at 09:20; J95-F found it unsafe (*G7: the owner rulings of 2026-12-05 landed*) and it went back to the owner |
-| `f1/session-start/cwd-holding-a-nul` | warns twice (`lstat: embedded null character in path`, then `queries: …`) and injects (344 bytes) | warns twice (`[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be …`, then `queries: …`) and injects (344 bytes) | as Python now | the hook process only: a payload whose `cwd` holds a NUL (no host sends one); found by J95-F. Only the warning text differs |
-| `f1/user-prompt/cwd-holding-a-nul` | `error` (`ValueError: lstat: …`) | `error` (`OSError: [Errno 0] ERR_INVALID_ARG_VALUE: …`) | as Python now | as above; only the error line differs |
-| `f1/stop/cwd-holding-a-nul` | `dream-skip`, `unresolved-store`, the ValueError text | `dream-skip`, `unresolved-store`, the OSError text | as Python now | as above; only the `error` text differs |
-
-At a NUL cwd no Python answer differs from v0.40.0 any more: J95-7B had moved SessionStart and Stop
-to `error` (the generated catch took JS errors and `OSError` only), and J95-X restored them (the
-`py_resolve` adapter raises CPython's `RuntimeError` / `ValueError` as a subclass that is also a JS
-Error, `_PyResolveRuntimeError` / `_PyResolveValueError`, which the generated catch holds as
-v0.40.0's `except Exception` did; a traceback still names `RuntimeError` / `ValueError`). What
-remains for the owner is the text each side logs, and on UserPromptSubmit the class.
-
-**Moved to Node's answer in G7, awaiting the owner (J95-X, from J95-R's findings C and D).** No
-ruling covers these: J95-R found them, J95-X found the commit that moved each (the probe run on the
-source of each G7 commit and its parent) and searched Q1-Q19, F1-F6, S1-S5, H1-H5, W1-W3 and the
-09:20 rulings without a match (S1 is the native resolver's dangling link, not `touch/repo`; Q8 is a
-lone surrogate in `capBytes`, not its cap; Q10 is `lastSessionLine`'s `now`, not `ageText`). The code
-is left as it is; each is held by an agreeing case with a literal (`lib/g7_j95b.mjs`, `(J95-X,
-unruled move)`) so it cannot move again unseen, and gets a migration row only when the owner rules.
-Measured by J95-X on v0.40.0's source, this tree's Python and Node (`runtime-ts/dist`).
-
-| Call | v0.40.0 Python | Python now | Node | Moved by | Reached by a tool |
+| Case (`hooks`, `J95-1 …`) | Ruling | Python | Node | v0.40.0 | Now enforced by |
 |---|---|---|---|---|---|
-| C: `touch.repo.relpath(find_repo(top), top + "/dangle")`, `dangle` a dangling symlink in the repository | `None` (a PostToolUse Edit of it writes no touch row) | `'dangle'` (the Edit writes the row) | `'dangle'` | J95-4, 43b46fa6 | yes: PostToolUse Edit / Write of such a path (J95-R `repro3`); `touch-refs` `J95-1B relPath/a dangling symlink in the repository (J95-X, unruled move)` |
-| D: `touch.context.window([seq 2**60, seq 2**60 - 1], 2**60)` | `['Src/a.ts', 'b']` | `[]` | `[]` (2**60 - 1 is 2**60 as a double) | J95-3, c1194768 | no: direct calls only (Python ints past 2**53); `touch-summary` `J95-1B window/seq 2**60 and 2**60 - 1 (J95-X, unruled move)` |
-| D: `touch.summary.age_text(nan)` | `'just now'` | `'NaN d ago'` | `'NaN d ago'` | J95-1C, 4c151db2 | no: its one caller, `lastSessionLine`, dates only stamped rows and refuses a `now` that is not a stamp (Q10), so the age is finite; `touch-summary` `J95-1B ageText/NaN seconds (J95-X, unruled move)` |
-| D: `touch.summary.age_text(inf)` | `ValueError: cannot convert float NaN to integer` | `'Infinity d ago'` | `'Infinity d ago'` | J95-1C, 4c151db2 | no (as above); `… ageText/Infinity seconds (J95-X, unruled move)` |
-| D: `touch.summary.cap_bytes('abc', nan)` | `TypeError: slice indices must be integers or None or have an __index__ method` | `''` | `''` | J95-1C, 4c151db2 | no: every caller passes a named constant cap (`SUMMARY_MAX`, `SUMMARY_SUBJECT_MAX`, `CHECKPOINT_LINE_MAX`, …); `… capBytes/a NaN cap (J95-X, unruled move)` |
+| `same-store/project-store-a-link-to-the-profile-store` (`sameStore`; the `hook_same_store` adapter row) | G7-1: Node moves to a realpath compare | one store (`os.path.realpath` of both): nothing exported, the native directory keeps only `MEMORY.md`; did not move | one store (`nativeRealpath` of both, `hookio.ts`): MOVED, was two stores (`path.resolve` of both) and SessionStart exported the profile fact (`nativeExported: 1`, `prof-fact.md` and an index line) | Python as now; Node exported (measured by J98-1 on the v0.40.0 source of both) | an agreeing spec with one literal (`the two runtimes agree`, `the reference`, `the port`); `test_hookadapter.py` `test_a_project_store_linked_to_the_profile_store_is_one_store`, `test_same_store_adapter_compares_realpaths`; npm CHANGELOG entry 19 |
+| `f1/session-start/cwd-holding-a-nul` | G7-2: stays different | warns twice (`lstat: embedded null character in path`, then `queries: …`) and injects (344 bytes) | warns twice (`[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be …`, then `queries: …`) and injects (344 bytes) | as Python now | a `ruled` spec: the ruling case (`RULED DIFFERENT`, STALE if the sides agree), `everything but the ruled text agrees` (each `warn` after its `queries: ` prefix and each `error` masked), and the literal per side |
+| `f1/user-prompt/cwd-holding-a-nul` | G7-2 | `error` (`ValueError: lstat: …`) | `error` (`OSError: [Errno 0] ERR_INVALID_ARG_VALUE: …`) | as Python now | as above (the class is part of the ruled text) |
+| `f1/stop/cwd-holding-a-nul` | G7-2 | `dream-skip`, `unresolved-store`, the ValueError text | `dream-skip`, `unresolved-store`, the OSError text | as Python now | as above |
+
+A payload whose `cwd` holds a NUL is the only way to reach the G7-2 rows (no host sends one); the
+sentence is log-only and never reaches stdout. At a NUL cwd no Python answer differs from v0.40.0:
+J95-7B had moved SessionStart and Stop to `error` (the generated catch took JS errors and `OSError`
+only), and J95-X restored them (the `py_resolve` adapter raises CPython's `RuntimeError` /
+`ValueError` as a subclass that is also a JS Error, `_PyResolveRuntimeError` /
+`_PyResolveValueError`, which the generated catch holds as v0.40.0's `except Exception` did; a
+traceback still names `RuntimeError` / `ValueError`).
+
+G7-1 on Windows is unmeasured: Node's `nativeRealpath` is `realDir` there (as for the mirror
+check), Python's `os.path.realpath` is `ntpath`'s. The J98-1 sweep (`sameStore` over 558 pairs,
+31 x 18, of 27 distinct paths built from a profile store, links to it, a link chain, a relative link, a link to a parent,
+`..` after a link, a dangling link, a loop, a self-link, a case and an NFD variant, a NUL, lone high
+and low surrogates, `''`, `.`, `/`, `//`; macOS arm64, Node v26.13.0, CPython 3.12.13): Node's
+answer moved on 49 pairs, each `false` to `true` and each now equal to Python's; Node and Python now
+answer alike on 493 pairs; the other 65 hold a NUL, where Python's `realpath` raises ValueError and
+Node's port answers (as before: no NUL pair moved on Node). Through the hook a NUL never reaches
+`sameStore` on Python (the store's `pyResolve` raises first) and reaches it on Node with the same
+answer as before, so the G7-2 literals did not move.
+
+**Ruled "Node" on 2026-12-10 (G7-3, G7-4): the answers that moved to Node's in G7 (J95-X, from
+J95-R's findings C and D).** No ruling covered these when they moved: J95-R found them, J95-X found
+the commit that moved each and held each with an agreeing case and a literal (`lib/g7_j95b.mjs`).
+The owner ruled them "Node", which is the answer both runtimes already give, so no code moved in
+J98-1: each case is renamed from `(J95-X, unruled move)` to `(G7-3, ruled Node)` / `(G7-4, ruled
+Node)`, pins the ruled answer on both, and the Python answers that moved against v0.40.0 are
+migration rows 80 and 81 (and direct tests in `test_touch_summary.py`). The v0.40.0 column was
+measured again by J98-1 (the v0.40.0 source, `git archive v0.40.0`, on this `.venv`'s CPython
+3.12.13).
+
+| Call | v0.40.0 Python | Python and Node now | Moved by | Ruling | Reached by a tool |
+|---|---|---|---|---|---|
+| C: `touch.repo.relpath(find_repo(top), top + "/dangle")`, `dangle` a dangling symlink in the repository | the path of the link's TARGET when that lies in the repository (`nowhere` for a link to `<top>/nowhere`; `Src/missing.ts` for a relative link to it), else None (a target outside; and J95-X's None, measured with the repository under macOS's `/var`, a link to `/private/var`, so every realpath fell outside `top`) | `'dangle'`, the link's own path, whatever its target | J95-4, 43b46fa6 | G7-3: Node | yes: a PostToolUse Edit / Write of such a path writes the touch row `dangle` (v0.40.0: `nowhere`; measured by J98-1 on both); `touch-refs` `J95-1B relPath/a dangling symlink in the repository (G7-3, ruled Node)` |
+| D: `touch.context.window([seq 2**60, seq 2**60 - 1], 2**60)` | `['Src/a.ts', 'b']` | `[]` (2**60 - 1 is 2**60 as a double) | J95-3, c1194768 | G7-4: Node | no: direct calls only (Python ints past 2**53); `touch-summary` `J95-1B window/seq 2**60 and 2**60 - 1 (G7-4, ruled Node)` |
+| D: `touch.summary.age_text(nan)` | `'just now'` | `'NaN d ago'` | J95-1C, 4c151db2 | G7-4: Node | no: its one caller, `lastSessionLine`, dates only stamped rows and refuses a `now` that is not a stamp (Q10), so the age is finite; `touch-summary` `J95-1B ageText/NaN seconds (G7-4, ruled Node)` |
+| D: `touch.summary.age_text(inf)` | `ValueError: cannot convert float NaN to integer` | `'Infinity d ago'` | J95-1C, 4c151db2 | G7-4: Node | no (as above); `… ageText/Infinity seconds (G7-4, ruled Node)` |
+| D: `touch.summary.cap_bytes('abc', nan)` | `TypeError: slice indices must be integers or None or have an __index__ method` | `''` | J95-1C, 4c151db2 | G7-4: Node | no: every caller passes a named constant cap (`SUMMARY_MAX`, `SUMMARY_SUBJECT_MAX`, `CHECKPOINT_LINE_MAX`, …); `… capBytes/a NaN cap (G7-4, ruled Node)` |
 
 **J95-X (J95-R's findings A, B and E).** A: at a cwd holding a lone surrogate every hook event logged
 a ts2py refusal as `error` on Python: `read_file_sync` still sent such a path to a path check that
@@ -4928,9 +4945,10 @@ covers a class constructor (`RULES.md`); a WSL symlink's `lstat` size is its tar
 and the kernel32 calls are declared (both unmeasured on Windows; faked in
 `test_ts2py_rm_sync_windows.py`).
 
-**Everything else G7 pinned is ruled and landed** (apart from the five moves above), and no case in the suites still carries a
+**Everything G7 pinned is ruled and landed**, and no case in the suites still carries a
 `ruling: UNRULED` for it (`lib/g7_j95b.pins.json`: 108 pins at J95-D, every one a single `pin` both sides
-pass; `lib/hooks_j95.mjs`: 76 agreeing specs and the 4 above, J95-X's 15 among them; `lib/g7_j95b.pins.json` holds 113 since J95-X, its five `unruled move` pins agreeing):
+pass; 113 since J95-X, the five G7-3 / G7-4 pins among them; `lib/hooks_j95.mjs`: 77 agreeing specs
+(the G7-1 one since J98-1) and the 3 ruled-different G7-2 specs, J95-X's 15 among them):
 
 | Item | Ruled | Landed by | Recorded in |
 |---|---|---|---|
@@ -4943,6 +4961,7 @@ pass; `lib/hooks_j95.mjs`: 76 agreeing specs and the 4 above, J95-X's 15 among t
 | `session-start/after-a-lone-low-surrogate-row` | 2026-12-05 09:25 | J95-F | the same; row 71 |
 | J95-J (a junction is a link to `lstatSync`, `Dirent`, `rmSync`) | 2026-12-04 (fix before 1.0.0) | J95-J | *Generated modules*, beside Finding 12; row 77 |
 | `memory_recall({file})` over a mis-shaped cache file (J95-5) | 2026-12-05 (F6) | J95-5 (the tool path), J95-F (direct calls) | *G7: the touch graph rulings*; row 68 |
+| G7-1 `sameStore`, G7-2 the NUL cwd, G7-3 `relPath` of a dangling link, G7-4 the four direct-call moves | 2026-12-10 | J98-1 (G7-1 moved Node; G7-2 ruled different; G7-3, G7-4 no code) | this section; rows 80, 81; npm entry 19 |
 
 J95-P added no pin. J95-7B's holds were all J95-F's.
 

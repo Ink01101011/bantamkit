@@ -536,6 +536,17 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     labelled `charset="UTF-8<NUL>"` now reads as UTF-8 text (`café`), as an unknown label does;
     0.40 raised `ValueError: embedded null character` out of `docread.extract` (and the
     `document_read` tool). `sniff` is unchanged (`mhtml`).
+80. **`relpath` of a dangling symlink answers the link** (owner ruling G7-3 of 2026-12-10).
+    `touch.repo.relpath(repo, "<top>/dangle")`, where `dangle` is a symlink to a path that does not
+    exist, answers `dangle`, as the npm package does; 0.40 answered its target's path (`nowhere`
+    for a link to `<top>/nowhere`) or None when the target lies outside the repository. A
+    PostToolUse Edit or Write of such a path now writes the touch row `dangle` (0.40: `nowhere`).
+81. **Four direct calls with a non-finite or huge number answer as the npm package does** (owner
+    ruling G7-4 of 2026-12-10; no tool passes these values). `touch.summary.age_text(nan)` answers
+    `NaN d ago` (0.40: `just now`) and `age_text(inf)` `Infinity d ago` (0.40: ValueError);
+    `touch.summary.cap_bytes("abc", nan)` answers `""` (0.40: TypeError); `touch.context.window`
+    over rows with `seq` `2**60` and `2**60 - 1` at `2**60` answers `[]` (0.40:
+    `['Src/a.ts', 'b']`), since the npm package's numbers are doubles.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -590,7 +601,8 @@ package to the answer the Python package now gives, where 0.40's npm package rea
 Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatter the Python package
 refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply-native and the touch
 summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the touch repository facts
-(owner rulings of 2026-12-04, #316 G7, J95-4). Each was measured on the 0.40.0 source and on this tree,
+(owner rulings of 2026-12-04, #316 G7, J95-4); entry 19 is the hook's same-store check (owner ruling
+G7-1 of 2026-12-10, #316 G7, J98-1). Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -691,6 +703,12 @@ Node v26.13.0, with the same input:
     ran past `GIT_TIMEOUT_MS` as `{"key", "ok": false}` for ten minutes; it now keeps it as
     `{"key", "timeout": true}` for `GIT_PROBE_TIMEOUT_TTL_S` (60 s), then probes again (Q13). A
     probe that could not spawn, or that a signal ended, is still not kept.
+19. **A project store that links to the profile store is the profile store.** At SessionStart, a
+    project whose `.bantamkit/memory` is a symlink to `~/.bantamkit/memory`, with the host's
+    auto-memory directory configured, exported the profile's facts into that directory (one
+    profile fact: `prof-fact.md` and an index line in `MEMORY.md`, `nativeExported: 1`), because
+    the hook compared the two paths as text. It now compares them after resolving links, as the
+    Python package does, so it is one store and nothing is exported (G7-1).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

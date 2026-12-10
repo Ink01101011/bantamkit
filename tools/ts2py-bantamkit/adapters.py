@@ -4623,9 +4623,11 @@ def hook_native_realpath(filename, *_):
 
 
 def hook_same_store(store, profile, *_):
-    """`sameStore` (runtime-ts/src/hookio.ts): `os.path.realpath` of both, compared. J95-X (F1): of
-    each path as the OS receives it (`_os_text`, the G2 path policy `py_realpath` follows), so a cwd
-    holding a lone surrogate CPython cannot encode no longer raises `UnicodeEncodeError` here."""
+    """`sameStore` (runtime-ts/src/hookio.ts): `os.path.realpath` of both, compared, the answer both
+    runtimes give since the owner's ruling G7-1 of 2026-12-10 (Node's `nativeRealpath` of both;
+    J98-1). J95-X (F1): of each path as the OS receives it (`_os_text`, the G2 path policy
+    `py_realpath` follows), so a cwd holding a lone surrogate CPython cannot encode no longer raises
+    `UnicodeEncodeError` here."""
     return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
 
 
