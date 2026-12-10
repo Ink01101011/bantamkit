@@ -1,7 +1,11 @@
 """Reference side of J97-1's direct calls (`tools/conformance/lib/g9_j97.mjs`, #316 G9 prep).
 
-    {"calls": [{"fn": "compare" | "status", "args": [...]}, ...]}
+    {"calls": [{"fn": "compare" | "status" | "install", "args": [...]}, ...]}
         -> {"results": [{"ok": value} | {"threw": "<class name>"}, ...]}
+
+`install` is `hostinstall.install(host, command, args, force=True)`, answered with the report; its raise
+carries the message too (`{"threw": ..., "message": ...}`; J97-L, the owner's rulings on its
+refusal sentences).
 
 `compare` is `selfupdate.compare_versions(installed, latest)`; `status` is
 `updatecheck.update_status(installed, key, Path(path), command)` answered as `[state, line]`.
@@ -18,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
-from bantamkit import selfupdate, updatecheck
+from bantamkit import hostinstall, selfupdate, updatecheck
 
 
 def call(fn: str, args: list):
@@ -27,6 +31,8 @@ def call(fn: str, args: list):
     if fn == "status":
         status = updatecheck.update_status(args[0], args[1], Path(args[2]), args[3])
         return [status.state, status.line]
+    if fn == "install":
+        return hostinstall.install(args[0], args[1], args[2], force=True)
     raise ValueError(f"unknown fn {fn!r}")
 
 
@@ -37,7 +43,10 @@ def main() -> None:
         try:
             results.append({"ok": call(c["fn"], c["args"])})
         except Exception as exc:  # noqa: BLE001 - the class is the datum
-            results.append({"threw": type(exc).__name__})
+            threw = {"threw": type(exc).__name__}
+            if c["fn"] == "install":
+                threw["message"] = str(exc)
+            results.append(threw)
     sys.stdout.write(json.dumps({"results": results}) + "\n")
 
 

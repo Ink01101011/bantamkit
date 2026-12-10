@@ -147,14 +147,16 @@ function maskEntry(text) {
 let PY_EXE = null;
 function masker(ctx, home) {
   // The ruled launcher (docs/porting.md: each runtime records its own interpreter / entry).
-  PY_EXE ??= spawnSync(ctx.python, ['-c', 'import os,sys;print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim();
-  const pyExe = PY_EXE;
+  // Both spellings of the Python launcher: the venv's own interpreter, which `this_command` names
+  // since J97-L, and the base one it resolved to before (the masks keep the pins the same across).
+  PY_EXE ??= spawnSync(ctx.python, ['-c', 'import os,sys;print(os.path.abspath(sys.executable));print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim().split('\n');
+  const [pyExe, pyReal] = PY_EXE;
   const cliJs = join(ctx.runtimeTs, 'dist', 'cli.js');
   const pairs = [
-    [home, '<H>'], [`${pyExe} -m bantamkit.mcpserver`, '<CMD>'], [`${process.execPath} ${cliJs}`, '<CMD>'],
-    [JSON.stringify(pyExe).slice(1, -1), '<EXE>'], [JSON.stringify(process.execPath).slice(1, -1), '<EXE>'],
+    [home, '<H>'], [`${pyExe} -m bantamkit.mcpserver`, '<CMD>'], [`${pyReal} -m bantamkit.mcpserver`, '<CMD>'], [`${process.execPath} ${cliJs}`, '<CMD>'],
+    [JSON.stringify(pyExe).slice(1, -1), '<EXE>'], [JSON.stringify(pyReal).slice(1, -1), '<EXE>'], [JSON.stringify(process.execPath).slice(1, -1), '<EXE>'],
     ['["-m", "bantamkit.mcpserver"]', '<ARGS>'], [`[${JSON.stringify(cliJs)}]`, '<ARGS>'], ['[<EXE>] [-m] [bantamkit.mcpserver]', '[<EXE>] <ARGS>'], [`[<EXE>] [${cliJs}]`, '[<EXE>] <ARGS>'],
-    [pyExe, '<EXE>'], [process.execPath, '<EXE>'],
+    [pyExe, '<EXE>'], [pyReal, '<EXE>'], [process.execPath, '<EXE>'],
   ];
   return (s) => {
     let t = s;
@@ -196,6 +198,15 @@ const W = {
   crashDeep: 'a config nested 5,000 or 100,000 levels: both crash uncaught (Python RecursionError in `_non_finite_in` or `json`, Node RangeError in pyjson\'s scanner); the error lines differ. Recommend: one refusal sentence on both ("is nested too deeply").',
   crashParentFile: 'the config\'s parent directory is a regular file: both crash uncaught on mkdir (Python FileExistsError, Node EEXIST). Recommend: one refusal sentence on both ("cannot write <path>: ...").',
 };
+// RULED 2026-12-10 (the owner; landed by J97-L): D1, D5, D7 and D9 as Node, D4 and D8 as Python,
+// D10 Python's sentence, D2 / D3 one "is not UTF-8" refusal, D12 one "nested too deeply" refusal;
+// those beds now agree. D11 and D13 are one "cannot read" / "cannot write" refusal, whose OS text
+// is D14's: each runtime's own, ruled different (as the hooks `nativeError` row).
+const LANDED = new Set([W.keyNull, W.nonUtf8, W.utf16, W.bomOnly, W.stripOnly, W.crLines, W.u2028, W.claudeNoexec, W.hookNull, W.crashDeep]);
+const D14 = new Set([W.osSentence, W.parentUnreadable, W.crashParentFile]);
+export const RULED_D14 = 'RULED 2026-12-10 (the owner, #316 G9 D14; J97-L): an OS error while reading, backing up or writing a host file is refused on both runtimes with the same sentence up to the OS text, which is each standard library\'s own (CPython `[Errno 13] Permission denied: \'<p>\'`, libuv `EACCES: permission denied, open \'<p>\'`), as the hooks `nativeError` row; D11 (a directory that cannot be searched: "cannot read") and D13 (a parent that is a file: "cannot write") end in that text too.';
+export const RULED_ARGS = 'RULED 2026-12-10 (the owner, #316 G9; J97-L): `install(host, None, None)` raises `TypeError` on both runtimes and the sentence stays each runtime\'s own (CPython `\'NoneType\' object is not iterable`, from the shim\'s `list(args)`).';
+const classify = (why) => (!why || LANDED.has(why) ? {} : D14.has(why) ? { ruled: RULED_D14 } : { why });
 const SEEDS = [
   ['absent', null],
   ['dir-only', { dir: true }],
@@ -304,7 +315,7 @@ function installSpecs() {
   for (const host of Object.keys(FILE_PATHS)) {
     for (const [name, s, why, more] of SEEDS) {
       if (host !== 'cursor' && !SUBSET.has(name)) continue;
-      specs.push({ name: `--install ${host}/${name}`, rel: FILE_PATHS[host], seed: s, argv: ['--install', host, ...(more || [])], why: why || undefined });
+      specs.push({ name: `--install ${host}/${name}`, rel: FILE_PATHS[host], seed: s, argv: ['--install', host, ...(more || [])], ...classify(why) });
     }
   }
   specs.push({ name: '--install claude/stub answers 0', seed: null, argv: ['--install', 'claude'] });
@@ -312,10 +323,10 @@ function installSpecs() {
   specs.push({ name: '--install claude/stub exits 3, stdout only', seed: null, argv: ['--install', 'claude'], extra: { STUB_EXIT: '3', STUB_OUT: 'out only\n' } });
   specs.push({ name: '--install claude/stub exits 1, stderr not UTF-8', seed: null, argv: ['--install', 'claude'], extra: { STUB_EXIT: '1', STUB_ERR: 'caf\xe9\n' } });
   specs.push({ name: '--install claude/not on PATH', seed: null, argv: ['--install', 'claude'], path: 'none' });
-  specs.push({ name: '--install claude/on PATH but not executable', seed: null, argv: ['--install', 'claude'], path: 'noexec', why: W.claudeNoexec });
+  specs.push({ name: '--install claude/on PATH but not executable', seed: null, argv: ['--install', 'claude'], path: 'noexec', ...classify(W.claudeNoexec) });
   for (const [name, s, why] of HOOK_SEEDS) {
-    specs.push({ name: `--install-hooks/${name}`, rel: SETTINGS, seed: s, argv: ['--install-hooks', '--yes'], why: why?.install });
-    specs.push({ name: `--remove-hooks/${name}`, rel: SETTINGS, seed: s, argv: ['--remove-hooks', '--yes'], why: why?.remove });
+    specs.push({ name: `--install-hooks/${name}`, rel: SETTINGS, seed: s, argv: ['--install-hooks', '--yes'], ...classify(why?.install) });
+    specs.push({ name: `--remove-hooks/${name}`, rel: SETTINGS, seed: s, argv: ['--remove-hooks', '--yes'], ...classify(why?.remove) });
   }
   specs.push({ name: '--install-hooks/no --yes and no terminal', rel: SETTINGS, seed: HOOK_SEEDS[2][1], argv: ['--install-hooks'] });
   specs.push({ name: '--remove-hooks/after --install-hooks', rel: SETTINGS, seed: null, prime: ['--install-hooks', '--yes'], argv: ['--remove-hooks', '--yes'] });
@@ -349,6 +360,48 @@ function observeCli(ctx, root, st, spec, idx) {
     spawnSync('/bin/chmod', ['-R', 'u+rwX', home]);
   }
   return res;
+}
+
+// Direct calls of `install` (J97-L): the refusal sentences the owner ruled on 2026-12-10 that only a
+// caller of the function reaches (the unknown host's quoting, D15's trimmed line, the TypeError).
+const INSTALL_CALLS = [
+  ['cursor', null, null, RULED_ARGS],
+  ["it's", '/x', []],
+  ['a\u0000b', '/x', []],
+  ['Cursor', '/x', []],
+  ['cursor', '/x', ['a\u001c']],
+  ['cursor', '/y', ['a\u0085']],
+  ['cursor', '/z', ['a\ufeff']],
+  ['cursor', '/w\u001f', []],
+];
+function installDirectSpecs() {
+  return INSTALL_CALLS.map(([host, command, args, ruled]) => ({
+    name: `install(${JSON.stringify(host)}, ${JSON.stringify(command)}, ${JSON.stringify(args)})`,
+    fn: 'install', args: [host, command, args], ...(ruled ? { ruled } : {}),
+  }));
+}
+async function observeInstallDirect(ctx, specs, root) {
+  const homes = { py: join(root, 'direct', 'py'), node: join(root, 'direct', 'node') };
+  for (const h of Object.values(homes)) mkdirSync(h, { recursive: true });
+  const answer = ctx.runPython(REF, { calls: specs.map((s) => ({ fn: s.fn, args: s.args })) }, { HOME: homes.py, USERPROFILE: homes.py });
+  const hi = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'hostinstall.js')).href);
+  const saved = [process.env.HOME, process.env.USERPROFILE];
+  process.env.HOME = homes.node;
+  process.env.USERPROFILE = homes.node;
+  const mask = (side, v) => JSON.parse(JSON.stringify(v).split(homes[side]).join('<H>').replace(/\d{4}-\d{2}-\d{2}/g, '<DATE>'));
+  try {
+    return specs.map((s, i) => {
+      let node;
+      try {
+        node = { ok: hi.install(...s.args, true) };
+      } catch (e) {
+        node = { threw: e.constructor.name, message: e.message };
+      }
+      return { py: mask('py', answer.results[i]), node: mask('node', node) };
+    });
+  } finally {
+    [process.env.HOME, process.env.USERPROFILE] = saved;
+  }
 }
 
 // ------------------------------------------------------------------------------ mcpreport specs
@@ -491,13 +544,16 @@ function casesFor(suite, specs, observed, pins, record, notes, how) {
     const same = JSON.stringify(o.py) === JSON.stringify(o.node);
     if (record) {
       if (spec.why && same) bad.push(`${key}: UNRULED but agrees`);
-      if (!spec.why && !same) bad.push(`${key}: agree but differs:\n  py   ${JSON.stringify(o.py).slice(0, 600)}\n  node ${JSON.stringify(o.node).slice(0, 600)}`);
+      if (spec.ruled && same) bad.push(`${key}: ruled different but agrees`);
+      if (!spec.why && !spec.ruled && !same) bad.push(`${key}: agree but differs:\n  py   ${JSON.stringify(o.py).slice(0, 600)}\n  node ${JSON.stringify(o.node).slice(0, 600)}`);
       record[key] = { py: o.py, node: o.node };
       return;
     }
     const pin = pins[key];
     if (spec.why) {
       cases.push({ name: `J97-1 ${key}`, kind: 'json', expected: o.py, actual: o.node, ruling: UNRULED_J97 + spec.why });
+    } else if (spec.ruled) {
+      cases.push({ name: `J97-1 ${key}`, kind: 'json', expected: o.py, actual: o.node, ruling: spec.ruled });
     } else {
       cases.push({ name: `J97-1 ${key}`, kind: 'json', expected: o.py, actual: o.node });
     }
@@ -506,7 +562,7 @@ function casesFor(suite, specs, observed, pins, record, notes, how) {
     }
   });
   if (bad.length) throw new Error(`g9_j97: refusing to record pins:\n${bad.join('\n')}`);
-  notes.push(`J97-1 (#316 G9 prep): ${specs.filter((s) => !s.why).length} agreeing and ${specs.filter((s) => s.why).length} UNRULED DIVERGENCE specs (${cases.length} cases); ${how}`);
+  notes.push(`J97-1 (#316 G9 prep): ${specs.filter((s) => !s.why && !s.ruled).length} agreeing, ${specs.filter((s) => s.ruled).length} ruled-different and ${specs.filter((s) => s.why).length} UNRULED DIVERGENCE specs (${cases.length} cases); ${how}`);
   return cases;
 }
 
@@ -524,6 +580,11 @@ export async function j97Suite(ctx, suite) {
       const s = spec.argv.includes('<STORE>') ? { ...spec, argv: ['--mcp-report', '--store', join(root, String(i), 'store-unused')] } : spec;
       return observeCli(ctx, root, st, s, i);
     });
+    if (suite === 'install') {
+      const direct = installDirectSpecs();
+      specs = [...specs, ...direct];
+      observed = [...observed, ...(await observeInstallDirect(ctx, direct, root))];
+    }
     if (suite === 'mcpreport') {
       // the store path names the bed's directory, which the masker does not know about
       for (const o of observed) for (const side of ['py', 'node']) o[side].stdout = o[side].stdout.split(root).join('<ROOT>');

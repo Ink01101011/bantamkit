@@ -570,6 +570,48 @@ both runtimes give now (the user root alone), and the owner accepted that answer
 100. **`mcpreport.render` prints a float window as the npm package does** (owner ruling of
     2026-12-10, #316 G9). `Join(250.0)` prints `window-ms: 250`; 0.40 printed `250.0`. A report
     built from the logs only ever prints integers, where the two always agreed.
+101. **`--install`, `--install-hooks` and `--remove-hooks` refuse a host file that is not UTF-8**
+    (owner ruling of 2026-12-10, #316 G9 D2 / D3). One sentence on both packages: `<path> is not
+    UTF-8, so this refuses to touch it` (exit 1, the file untouched, no backup). Until this release
+    a file holding `caf\xe9`, a UTF-16 file or an encoded surrogate died with a `UnicodeDecodeError`
+    traceback.
+102. **`--install` refuses `{"mcpServers": null}`** (owner ruling of 2026-12-10, #316 G9 D1):
+    `<path> has a 'mcpServers' that is not an object; refusing to touch it`, as the npm package
+    did and as `"hooks": null` already was. It was taken for no table: the entry was added and a
+    backup taken.
+103. **A host file holding only U+001C-U+001F or U+0085 is refused, not overwritten** (owner ruling
+    of 2026-12-10, #316 G9 D5): only what both packages call whitespace makes a file empty, so it is
+    `not valid JSON` (exit 1). It was taken for empty and replaced, the original kept only in the
+    backup.
+104. **A refusal of a host file with bare CR line ends names the real line and column** (owner
+    ruling of 2026-12-10, #316 G9 D7): the bytes are read as they are, so `{\r"mcpServers": {\r,}\r}`
+    is refused at `(line 1, column 19)`, as the npm package says; it said `(line 3, column 1)`.
+105. **`--install-hooks` keeps a `null` in an event list of the user's** (owner ruling of
+    2026-12-10, #316 G9 D9): `{"hooks": {"PreToolUse": [1, "x", null]}}` keeps all three; the
+    `null` was dropped.
+106. **A host file nested more than 988 levels deep is refused** (owner ruling of 2026-12-10, #316
+    G9 D12): `<path> is nested too deeply (more than 988 levels), so this refuses to touch it` on
+    both packages. It died with a `RecursionError` traceback from 989 levels, except where the
+    nesting sat inside the bantamkit entry (`--install`) or under `hooks` (`--remove-hooks`),
+    which were written up to 992 levels and are refused from 989 now. A direct call from deep in a caller's stack no
+    longer meets the recursion limit below that depth.
+107. **A host directory that cannot be searched, and a parent that is a file, are refused**
+    (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: [Errno 13] ...` and
+    `cannot write <path>: [Errno 17] ...` (exit 1); both died with a `PermissionError` /
+    `FileExistsError` traceback. The OS text after the colon is each package's own (D14).
+108. **The report's `command:` line and an unknown host are spelled as the npm package spells
+    them** (owner rulings of 2026-12-10, #316 G9 D15 and the quoting). A direct
+    `install(...)` whose last argument ends in U+001C-U+001F or U+0085 keeps it on the line, one
+    ending in U+FEFF loses it; an unknown host is quoted as given (`unknown host 'it's'`, a raw
+    NUL), not by `repr` (`"it's"`, `'\x00'`). The command line passes neither.
+109. **`python -m bantamkit.mcpserver --install` from a virtual environment records the
+    environment's interpreter** (owner: a bug, fixed before 1.0.0). It recorded the base
+    interpreter the venv's `python` links to, which cannot import bantamkit, so the host's server
+    failed to start (`No module named 'bantamkit'`). An entry written that way is NOT rewritten by
+    a plain `--install <host>` after the upgrade: it refuses with `already has a bantamkit entry
+    with different settings` and asks for `--force`, which replaces it (backup taken);
+    `--install-hooks` replaces its own hook entries without `--force`. The `bantamkit-mcp` console
+    script, and an interpreter outside a venv, record what they recorded.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -800,6 +842,28 @@ Node v26.13.0, with the same input:
     2026-12-10, #316 G9 P1). The `(session, tool)` and `(tool, outcome)` buckets were keyed by the
     two parts joined with a NUL, so `("a\0b", "c")` and `("a", "b\0c")` shared one; they no longer
     do. Only a direct call can reach it: no token a log yields holds a NUL.
+35. **`--install`, `--install-hooks` and `--remove-hooks` refuse a host file that is not UTF-8**
+    (owner ruling of 2026-12-10, #316 G9 D2 / D3): `<path> is not UTF-8, so this refuses to touch
+    it`, as the Python package now says. A file holding `caf\xe9` was decoded with U+FFFD and
+    rewritten (exit 0, the original bytes only in the backup; `--remove-hooks` said no hooks were
+    installed); a UTF-16 file was refused as `not valid JSON`.
+36. **A host file holding only a BOM is refused, not overwritten** (owner ruling of 2026-12-10,
+    #316 G9 D4): `not valid JSON ... Unexpected UTF-8 BOM`, as the Python package says; `trim()`
+    took it for empty and the file was replaced.
+37. **A string holding U+2028 or U+2029 keeps the spaces after it** (owner ruling of 2026-12-10,
+    #316 G9 D8). In a host file indented by four spaces or a tab, the re-indent rewrote the spaces
+    after a literal U+2028 inside a string (another server's value changed); it no longer does.
+38. **A `claude` on PATH that cannot be run is "not on PATH"** (owner ruling of 2026-12-10, #316 G9
+    D10): Python's sentence, which names the fix; it was `could not run claude: spawnSync claude
+    EACCES`.
+39. **A host file nested more than 988 levels deep is refused** (owner ruling of 2026-12-10, #316
+    G9 D12): `<path> is nested too deeply (more than 988 levels), so this refuses to touch it`.
+    From about 1,550 levels it died with a `RangeError`; 989-1,550 levels were written, and are
+    refused now, as the Python package refuses them.
+40. **A host directory that cannot be searched, and a parent that is a file, are refused**
+    (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
+    said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with
+    an uncaught `Error`. The OS text after the colon is each package's own (D14).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

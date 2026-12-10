@@ -37,8 +37,8 @@
  * Every piece where the two runtimes answer from their own library or their own launcher — the
  * paths, the read, the write, the backup, the `claude` spawn, the recorded command, the kept install
  * — is a seam of `hostinstallseams.ts` (not compiled), whose Python half is the hand-written code,
- * so no Python answer moved: D1-D5 and D7-D14 of J97-1 are UNRULED and each side keeps its own
- * (docs/porting.md, "G9 as it stands"). What is here is what the two runtimes share: the hosts, the
+ * so no Python answer moved; D1-D5 and D7-D15 of J97-1 and J97-4 answer as the owner ruled them on
+ * 2026-12-10 (J97-L; docs/porting.md, "G9 as it stands"). What is here is what the two runtimes share: the hosts, the
  * entry, the merge and its refusals, the hook plan, ownership, the gate and every report line.
  */
 import { keptCli, keptPrefix } from './npminstall.js';

@@ -205,6 +205,9 @@ REBINDS = {
 def _scrub(value: object, root: Path) -> object:
     text = json.dumps(value, ensure_ascii=False)
     text = text.replace(str(root), "<ROOT>").replace(str(Path(sys.executable).resolve()), "<PY>")
+    # The launcher `this_command` names from a virtual environment: its own interpreter since J97-L
+    # (the base one, resolved, before), recorded as the same <PY>.
+    text = text.replace(os.path.abspath(sys.executable), "<PY>")
     text = text.replace(datetime.date.today().isoformat(), "<TODAY>")
     return json.loads(text)
 

@@ -4805,22 +4805,29 @@ def hi_read_config(path, member=_JS_UNDEFINED, within=_JS_UNDEFINED, *_):
     return _hi_document(module, reader, _hi_level(reader, _pathlib.Path(path)), member, within)
 
 
-def _hi_held_dict(loaded, member, within=_JS_UNDEFINED):
+def _hi_held_dict(loaded, member, within=_JS_UNDEFINED, tag=None):
+    tag = _tagged if tag is None else tag
     entries = {}
     for key, value in loaded.items():
         if key != member:
             entries[key] = {"t": "held", "v": value}
         elif type(within) is str and type(value) is dict:
-            entries[key] = _hi_held_dict(value, within)
+            entries[key] = _hi_held_dict(value, within, _JS_UNDEFINED, tag)
         else:
-            entries[key] = _tagged(value)
+            entries[key] = tag(value)
     held = _JsMap()
     held._entries = entries
     return {"t": "dict", "v": held}
 
 
 def _hi_document(module, reader, loaded, member, within=_JS_UNDEFINED):
-    if type(member) is not str or type(loaded) is not dict or reader is not module._READ_CONFIG:
+    if reader is not module._READ_CONFIG:
+        def tag(value):
+            return module._tag(value, {})
+        if type(member) is not str or type(loaded) is not dict:
+            return tag(loaded)
+        return _hi_held_dict(loaded, member, within, tag)
+    if type(member) is not str or type(loaded) is not dict:
         return _tagged(loaded)
     return _hi_held_dict(loaded, member, within)
 
@@ -4833,7 +4840,7 @@ def hi_write_config(path, data, *_):
 def _hi_untagged(value):
     if type(value) is dict and value.get("t") == "dict" and type(value.get("v")) is _JsMap:
         return {key: _hi_member(item, True) for key, item in value["v"]}
-    return _untagged(value)
+    return _hi_plain(value)
 
 
 def _hi_member(item, nested):
@@ -4843,7 +4850,14 @@ def _hi_member(item, nested):
             return item["v"]
         if nested and tag == "dict" and type(item.get("v")) is _JsMap:
             return {key: _hi_member(x, False) for key, x in item["v"]}
-    return _untagged(item)
+    return _hi_plain(item)
+
+
+def _hi_plain(item):
+    try:
+        return _untagged(item)
+    except TypeError:
+        return _hostinstall()._untag(item, {})
 
 
 def hi_backup_target(path, *_):
@@ -4878,27 +4892,33 @@ def hi_hook_line(command, args, *_):
 
 
 def hi_quoted(text, *_):
-    return repr(text)
+    return f"'{_js_str(text)}'"
+
+
+_HI_JS_SPACE = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
 
 
 def hi_command_line(command, args, *_):
-    return f"  command: {command} {' '.join(args)}".rstrip()
+    return f"  command: {command} {' '.join(args)}".rstrip(_HI_JS_SPACE)
 
 
 def hi_no_servers(raw, *_):
-    return raw["t"] == "null"
+    return False
 
 
 def hi_keeps_entry(trimmed, *_):
-    return trimmed is not None and trimmed["t"] != "null"
+    return trimmed is not None
 
 
 def hi_same_entry(existing, wanted, *_):
-    return bool(_hi_level(_operator_eq, _untagged(existing), wanted))
+    return bool(_hi_level(_operator_eq, _hi_plain(existing), wanted))
 
 
 def hi_entry_text(existing, *_):
-    return _hi_level(_hi_sorted_text, _untagged(existing))
+    return _hi_level(_hi_sorted_text, _hi_plain(existing))
 
 
 def hi_wanted_text(wanted, *_):

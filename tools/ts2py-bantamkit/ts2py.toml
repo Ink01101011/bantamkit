@@ -2381,14 +2381,14 @@ module = "runtime-ts/src/hostinstallseams.ts"
 name = "readConfig"
 py_name = "hi_read_config"
 kind = "function"
-why = "Python is the reference: the hand-written `_read_config(path)` read at call time (`stdlib312.path_exists`, `read_text` with universal newlines, `strip()`, `stdlib312.json_loads`, the type and non-finite refusals), its dict tagged as the `PyValue` the TypeScript holds; given the member (and the key of it) the caller reads (J97-P), only that is tagged and every other value is held as `json.loads` read it (a `held` tag, which the write seam answers unchanged and the shim's `_untag` copies), unless `_read_config` is rebound, whose answer is tagged whole as before. D2/D3 (an uncaught `UnicodeDecodeError`), D4/D5 (`strip()` against `trim()`), D7 (the refusal's line and column), D11/D12 (the crashes) keep Python's answers; unruled. `--suite install`, `--suite hooks`, J97-1's pins."
+why = "Python is the reference: the hand-written `_read_config(path)` read at call time (`stdlib312.path_exists`, `read_bytes` decoded as strict UTF-8, `strip()` of the whitespace both runtimes trim, the depth test, `stdlib312.json_loads`, the type and non-finite refusals), its dict tagged as the `PyValue` the TypeScript holds; given the member (and the key of it) the caller reads (J97-P), only that is tagged and every other value is held as `json.loads` read it (a `held` tag, which the write seam answers unchanged and the shim's `_untag` copies), and where `_read_config` is rebound its answer is tagged by the shim's `_tag`, which carries a value no JSON text holds as it is (restored by J97-L: a `set` reaches `json.dumps`, as at 885af931). As the owner ruled on 2026-12-10 (J97-L), on both runtimes: D2/D3 one \"is not UTF-8\" refusal, D4 as Python, D5 and D7 as Node, D11 one \"cannot read\" refusal, D12 one \"nested too deeply\" refusal past 988 levels. `--suite install`, `--suite hooks`, J97-1's pins."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
 name = "writeConfig"
 py_name = "hi_write_config"
 kind = "function"
-why = "Python is the reference: the hand-written `_write_config(path, data)` read at call time (mkdir, `os.path.realpath`, the temp name, the carried mode, `_detected_indent`, `json.dumps(indent=<unit>, ensure_ascii=False)` with lone surrogates escaped, `os.replace`), over the value untagged. D8 (Node's re-indent after U+2028), D13 and D14 keep Python's answers; unruled. `--suite install` compares the bytes, mode and link of every file written."
+why = "Python is the reference: the hand-written `_write_config(path, data)` read at call time (mkdir, `os.path.realpath`, the temp name, the carried mode, `_detected_indent`, `json.dumps(indent=<unit>, ensure_ascii=False)` with lone surrogates escaped, `os.replace`), over the value untagged. As the owner ruled on 2026-12-10 (J97-L): D8 as Python (Node no longer re-indents after U+2028), D13 one \"cannot write\" refusal; D14, the OS text, each runtime's own. `--suite install` compares the bytes, mode and link of every file written."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
@@ -2402,7 +2402,7 @@ module = "runtime-ts/src/hostinstallseams.ts"
 name = "backup"
 py_name = "hi_backup"
 kind = "function"
-why = "Python is the reference: the hand-written `_backup(path)` read at call time (`shutil.copy2`, which also copies mtime and flags where libuv copies content and mode; the refusal quotes CPython's OSError, D14, unruled), the copy's name as a `str` or `None`. `--suite install` compares every backup's bytes and mode."
+why = "Python is the reference: the hand-written `_backup(path)` read at call time (`shutil.copy2`, which also copies mtime and flags where libuv copies content and mode; the refusal quotes CPython's OSError, D14, ruled different 2026-12-10), the copy's name as a `str` or `None`. `--suite install` compares every backup's bytes and mode."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
@@ -2410,21 +2410,21 @@ name = "pathExists"
 py_name = "hi_path_exists"
 kind = "function"
 contract = "bool"
-why = "Python is the reference: `stdlib312.path_exists`, the hand-written `_hook_plan`'s test (3.12 re-raises a PermissionError where `existsSync` answers false: D11, unruled). `--suite hooks`."
+why = "Python is the reference: `stdlib312.path_exists`, the hand-written `_hook_plan`'s test (3.12 re-raises a PermissionError where `existsSync` answers false; the read refuses it first since J97-L, D11). `--suite hooks`."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
 name = "claudeAdd"
 py_name = "hi_claude_add"
 kind = "function"
-why = "Python is the reference: the hand-written `_install_via_claude_cli(command, args)` read at call time (`shutil.which`, `subprocess.run` with utf-8/replace) and the report's `claude <argv[1:]>`; Node spawns `claude` (a shell on win32). D10 (a non-executable `claude`) keeps Python's answer; unruled. `--suite install` against a stub `claude`."
+why = "Python is the reference: the hand-written `_install_via_claude_cli(command, args)` read at call time (`shutil.which`, `subprocess.run` with utf-8/replace) and the report's `claude <argv[1:]>`; Node spawns `claude` (a shell on win32). D10 (a non-executable `claude`): Python's sentence on both, ruled 2026-12-10 (Node's EACCES is not on PATH since J97-L). `--suite install` against a stub `claude`."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
 name = "ownCommand"
 py_name = "hi_own_command"
 kind = "function"
-why = "Ruled per runtime (docs/porting.md, `--install`'s recorded command; the kept install from an `npx` cache is Node's only): the hand-written `this_command()` read at call time (the name tests patch), as `{command, args}`; Node's `process.execPath` and its own or the kept install's `cli.js`. `--suite install`, `--suite hooks` (masked), `--suite cli`."
+why = "Ruled per runtime (docs/porting.md, `--install`'s recorded command; the kept install from an `npx` cache is Node's only): the hand-written `this_command()` read at call time (the name tests patch), as `{command, args}` (from a virtual environment its own interpreter since J97-L, not the base one it links to); Node's `process.execPath` and its own or the kept install's `cli.js`. `--suite install`, `--suite hooks` (masked), `--suite cli`."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
@@ -2446,7 +2446,7 @@ name = "quoted"
 py_name = "hi_quoted"
 kind = "function"
 contract = "str"
-why = "Python is the reference: `repr`, the hand-written `{host!r}` / `{key!r}`; Node wraps the text in single quotes, which agrees on every host the CLI accepts and on both keys. `runtime-py/tests/test_hostinstall.py` (`unknown host`)."
+why = "The text between single quotes, as Node spells it (ruled 2026-12-10, J97-L; the hand-written `{host!r}` until then, which agreed on every host the CLI accepts and on both keys). `runtime-py/tests/test_hostinstall.py` (`unknown host`)."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
@@ -2454,7 +2454,7 @@ name = "commandLine"
 py_name = "hi_command_line"
 kind = "function"
 contract = "str"
-why = "Python is the reference: the hand-written report line, `f\"  command: {command} {' '.join(args)}\".rstrip()` (`str.rstrip` strips U+001C-U+001F and U+0085, JS `\\s` U+FEFF: no launcher path ends in either). `--suite install`."
+why = "The hand-written report line, `f\"  command: {command} {' '.join(args)}\"`, trimmed of JavaScript's `\\s` at its end (D15, ruled as Node 2026-12-10, J97-L; `str.rstrip` until then: no launcher path ends in either). `--suite install`."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
@@ -2462,7 +2462,7 @@ name = "noServers"
 py_name = "hi_no_servers"
 kind = "function"
 contract = "bool"
-why = "Python is the reference: the hand-written `install` read the server table with `data.get(key)` and took `None` for none, so a JSON `null` there is a new table (D1, unruled: Node refuses it). `--suite install` (D1's pins)."
+why = "Never: a JSON `null` under the server key is refused as a value that is not an object (D1, ruled as Node 2026-12-10, J97-L; the hand-written `install` took it for no table). `--suite install` (D1's pins)."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
@@ -2470,7 +2470,7 @@ name = "keepsEntry"
 py_name = "hi_keeps_entry"
 kind = "function"
 contract = "bool"
-why = "Python is the reference: the hand-written `_planned_hooks` kept what `_without_ours` gave back only when it `is not None`, and a JSON `null` entry IS `None` there, so it leaves the list (D9, unruled: Node keeps it). `--suite install` (D9's pin)."
+why = "An entry stays unless `_without_ours` gave back nothing, a user's JSON `null` entry included (D9, ruled as Node 2026-12-10, J97-L; the hand-written `_planned_hooks` dropped it, the `None` it was read as). `--suite install` (D9's pin)."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"

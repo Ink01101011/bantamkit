@@ -42,16 +42,15 @@
    "stub": ""
   },
   "node": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
    "files": {
     "Library": "dir 755",
     "Library/Application Support": "dir 755",
     "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 51 1b366689d0f22169",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 3 921491ed691e6b4d"
+    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 3 921491ed691e6b4d"
    },
    "stub": ""
   }
@@ -142,16 +141,15 @@
  },
  "install::--install claude-desktop/key-null": {
   "py": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json has a 'mcpServers' that is not an object; refusing to touch it\n",
    "files": {
     "Library": "dir 755",
     "Library/Application Support": "dir 755",
     "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 70 3dc69b94351df4c7",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 37 17286d16252d907d"
+    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 37 17286d16252d907d"
    },
    "stub": ""
   },
@@ -204,7 +202,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "TRACEBACK UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 37: invalid continuation byte",
+   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     "Library": "dir 755",
     "Library/Application Support": "dir 755",
@@ -214,16 +212,15 @@
    "stub": ""
   },
   "node": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     "Library": "dir 755",
     "Library/Application Support": "dir 755",
     "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 95 17813b842572c35a",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 43 90c55c0623be2826"
+    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 43 90c55c0623be2826"
    },
    "stub": ""
   }
@@ -346,7 +343,7 @@
     "Library": "dir 755",
     "Library/Application Support": "dir 755",
     "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 132 be68bdca143873f0",
+    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 126 ca0c64e1f9081517",
     "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
    },
    "stub": ""
@@ -383,7 +380,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: could not run claude: spawnSync claude EACCES\n",
+   "stderr": "error: the `claude` command is not on PATH, so this cannot register with Claude Code. Install Claude Code, or add the entry by hand — `docs/install.md` gives the shape.\n",
    "files": {},
    "stub": ""
   }
@@ -506,17 +503,16 @@
    "stub": ""
   },
   "node": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
    "files": {
     "Library": "dir 755",
     "Library/Application Support": "dir 755",
     "Library/Application Support/Code": "dir 755",
     "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 48 29054569cc1bef67",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 3 921491ed691e6b4d"
+    "Library/Application Support/Code/User/mcp.json": "file 644 3 921491ed691e6b4d"
    },
    "stub": ""
   }
@@ -613,17 +609,16 @@
  },
  "install::--install copilot/key-null": {
   "py": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json has a 'servers' that is not an object; refusing to touch it\n",
    "files": {
     "Library": "dir 755",
     "Library/Application Support": "dir 755",
     "Library/Application Support/Code": "dir 755",
     "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 70 e83cb868e0b7d722",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 37 17286d16252d907d"
+    "Library/Application Support/Code/User/mcp.json": "file 644 37 17286d16252d907d"
    },
    "stub": ""
   },
@@ -679,7 +674,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "TRACEBACK UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 37: invalid continuation byte",
+   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     "Library": "dir 755",
     "Library/Application Support": "dir 755",
@@ -690,17 +685,16 @@
    "stub": ""
   },
   "node": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     "Library": "dir 755",
     "Library/Application Support": "dir 755",
     "Library/Application Support/Code": "dir 755",
     "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 114 74e5b2e959ff7117",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 43 90c55c0623be2826"
+    "Library/Application Support/Code/User/mcp.json": "file 644 43 90c55c0623be2826"
    },
    "stub": ""
   }
@@ -831,7 +825,7 @@
     "Library/Application Support": "dir 755",
     "Library/Application Support/Code": "dir 755",
     "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 155 4f5c9e454cec495d",
+    "Library/Application Support/Code/User/mcp.json": "file 644 149 ad0200150dd57148",
     "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
    },
    "stub": ""
@@ -924,14 +918,13 @@
    "stub": ""
   },
   "node": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/.cursor/mcp.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/.cursor/mcp.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "file 644 51 1b366689d0f22169",
-    ".cursor/mcp.json.backup-<DATE>": "file 644 3 921491ed691e6b4d"
+    ".cursor/mcp.json": "file 644 3 921491ed691e6b4d"
    },
    "stub": ""
   }
@@ -965,7 +958,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/.cursor/mcp.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 3, column 1)\n",
+   "stderr": "error: <H>/.cursor/mcp.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 1, column 19)\n",
    "files": {
     ".cursor": "dir 755",
     ".cursor/mcp.json": "file 644 22 2969b346f5e5e7bd"
@@ -1043,7 +1036,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "TRACEBACK RecursionError: maximum recursion depth exceeded",
+   "stderr": "error: <H>/.cursor/mcp.json is nested too deeply (more than 988 levels), so this refuses to touch it\n",
    "files": {
     ".cursor": "dir 755",
     ".cursor/mcp.json": "file 644 10025 6d92e0b5a431cdd7"
@@ -1054,7 +1047,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "NODE-CRASH RangeError: Maximum call stack size exceeded",
+   "stderr": "error: <H>/.cursor/mcp.json is nested too deeply (more than 988 levels), so this refuses to touch it\n",
    "files": {
     ".cursor": "dir 755",
     ".cursor/mcp.json": "file 644 10025 6d92e0b5a431cdd7"
@@ -1288,14 +1281,13 @@
  },
  "install::--install cursor/fs-only": {
   "py": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/.cursor/mcp.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/.cursor/mcp.json is not valid JSON, so this refuses to touch it: Expecting value (line 1, column 1)\n",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "file 644 51 1b366689d0f22169",
-    ".cursor/mcp.json.backup-<DATE>": "file 644 1 bd4fc42a21f1f860"
+    ".cursor/mcp.json": "file 644 1 bd4fc42a21f1f860"
    },
    "stub": ""
   },
@@ -1361,14 +1353,13 @@
  },
  "install::--install cursor/key-null": {
   "py": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/.cursor/mcp.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/.cursor/mcp.json has a 'mcpServers' that is not an object; refusing to touch it\n",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "file 644 70 3dc69b94351df4c7",
-    ".cursor/mcp.json.backup-<DATE>": "file 644 37 17286d16252d907d"
+    ".cursor/mcp.json": "file 644 37 17286d16252d907d"
    },
    "stub": ""
   },
@@ -1436,14 +1427,13 @@
  },
  "install::--install cursor/nel-only": {
   "py": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/.cursor/mcp.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/.cursor/mcp.json is not valid JSON, so this refuses to touch it: Expecting value (line 1, column 1)\n",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "file 644 51 1b366689d0f22169",
-    ".cursor/mcp.json.backup-<DATE>": "file 644 2 34b5ef3e6de54599"
+    ".cursor/mcp.json": "file 644 2 34b5ef3e6de54599"
    },
    "stub": ""
   },
@@ -1540,7 +1530,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "TRACEBACK UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 37: invalid continuation byte",
+   "stderr": "error: <H>/.cursor/mcp.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     ".cursor": "dir 755",
     ".cursor/mcp.json": "file 644 43 90c55c0623be2826"
@@ -1548,14 +1538,13 @@
    "stub": ""
   },
   "node": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/.cursor/mcp.json.backup-<DATE>\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/.cursor/mcp.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "file 644 95 17813b842572c35a",
-    ".cursor/mcp.json.backup-<DATE>": "file 644 43 90c55c0623be2826"
+    ".cursor/mcp.json": "file 644 43 90c55c0623be2826"
    },
    "stub": ""
   }
@@ -1615,7 +1604,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "TRACEBACK FileExistsError: [Errno 17] File exists: '<H>/.cursor'",
+   "stderr": "error: cannot write <H>/.cursor/mcp.json: [Errno 17] File exists: '<H>/.cursor'\n",
    "files": {
     ".cursor": "file 644 4 3b9c358f36f0a31b"
    },
@@ -1625,7 +1614,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "NODE-CRASH Error: EEXIST: file already exists, mkdir '<H>/.cursor'",
+   "stderr": "error: cannot write <H>/.cursor/mcp.json: EEXIST: file already exists, mkdir '<H>/.cursor'\n",
    "files": {
     ".cursor": "file 644 4 3b9c358f36f0a31b"
    },
@@ -1637,7 +1626,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "TRACEBACK PermissionError: [Errno 13] Permission denied: '<H>/.cursor/mcp.json'",
+   "stderr": "error: cannot read <H>/.cursor/mcp.json: [Errno 13] Permission denied: '<H>/.cursor/mcp.json'\n",
    "files": {
     ".cursor": "dir 0 unreadable"
    },
@@ -1647,7 +1636,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "NODE-CRASH Error: EACCES: permission denied, lstat '<H>/.cursor/mcp.json.bantamkit-tmp'",
+   "stderr": "error: cannot read <H>/.cursor/mcp.json: EACCES: permission denied, stat '<H>/.cursor/mcp.json'\n",
    "files": {
     ".cursor": "dir 0 unreadable"
    },
@@ -1980,7 +1969,7 @@
    "stderr": "",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "file 644 132 be68bdca143873f0",
+    ".cursor/mcp.json": "file 644 126 ca0c64e1f9081517",
     ".cursor/mcp.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
    },
    "stub": ""
@@ -2006,7 +1995,7 @@
    "stderr": "",
    "files": {
     ".cursor": "dir 755",
-    ".cursor/mcp.json": "file 644 84 a3975337c826cf5b",
+    ".cursor/mcp.json": "file 644 85 a6692b330c46d1db",
     ".cursor/mcp.json.backup-<DATE>": "file 644 57 5b4a645f34f19bc7"
    },
    "stub": ""
@@ -2041,7 +2030,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "TRACEBACK UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte",
+   "stderr": "error: <H>/.cursor/mcp.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     ".cursor": "dir 755",
     ".cursor/mcp.json": "file 644 38 17c2d34fab5b4a0a"
@@ -2052,7 +2041,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/.cursor/mcp.json is not valid JSON, so this refuses to touch it: Expecting value (line 1, column 1)\n",
+   "stderr": "error: <H>/.cursor/mcp.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     ".cursor": "dir 755",
     ".cursor/mcp.json": "file 644 38 17c2d34fab5b4a0a"
@@ -2092,7 +2081,7 @@
    "stderr": "bantamkit would add 7 hook entries to <H>/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <CMD> --hook\n  backup : <H>/.claude/settings.json.backup-<DATE>\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\n",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "file 644 1697 aa5c825ed76a6fa0",
+    ".claude/settings.json": "file 644 1709 f81af5b7fc7fb44d",
     ".claude/settings.json.backup-<DATE>": "file 644 41 2c4bee3441020366"
    },
    "stub": ""
@@ -2441,7 +2430,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "TRACEBACK UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 14: invalid continuation byte",
+   "stderr": "error: <H>/.claude/settings.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     ".claude": "dir 755",
     ".claude/settings.json": "file 644 18 d661043619aca865"
@@ -2449,14 +2438,13 @@
    "stub": ""
   },
   "node": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "installed bantamkit hooks into <H>/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <CMD> --hook\n  backup : <H>/.claude/settings.json.backup-<DATE>\nrestart Claude Code (or run /hooks) for this to take effect\n",
-   "stderr": "bantamkit would add 7 hook entries to <H>/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <CMD> --hook\n  backup : <H>/.claude/settings.json.backup-<DATE>\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\n",
+   "stdout": "",
+   "stderr": "error: <H>/.claude/settings.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     ".claude": "dir 755",
-    ".claude/settings.json": "file 644 1698 6e17ffb1a0097699",
-    ".claude/settings.json.backup-<DATE>": "file 644 18 d661043619aca865"
+    ".claude/settings.json": "file 644 18 d661043619aca865"
    },
    "stub": ""
   }
@@ -2972,7 +2960,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "TRACEBACK UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 14: invalid continuation byte",
+   "stderr": "error: <H>/.claude/settings.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     ".claude": "dir 755",
     ".claude/settings.json": "file 644 18 d661043619aca865"
@@ -2980,10 +2968,10 @@
    "stub": ""
   },
   "node": {
-   "exit": 0,
+   "exit": 1,
    "signal": null,
-   "stdout": "no bantamkit hooks are installed in <H>/.claude/settings.json\n",
-   "stderr": "",
+   "stdout": "",
+   "stderr": "error: <H>/.claude/settings.json is not UTF-8, so this refuses to touch it\n",
    "files": {
     ".claude": "dir 755",
     ".claude/settings.json": "file 644 18 d661043619aca865"
@@ -3137,6 +3125,78 @@
     "real/cfg.json": "file 644 14 2caa02c09946ea19"
    },
    "stub": ""
+  }
+ },
+ "install::install(\"Cursor\", \"/x\", [])": {
+  "py": {
+   "threw": "InstallError",
+   "message": "unknown host 'Cursor'; choose one of: claude, claude-desktop, copilot, cursor"
+  },
+  "node": {
+   "threw": "InstallError",
+   "message": "unknown host 'Cursor'; choose one of: claude, claude-desktop, copilot, cursor"
+  }
+ },
+ "install::install(\"a\\u0000b\", \"/x\", [])": {
+  "py": {
+   "threw": "InstallError",
+   "message": "unknown host 'a\u0000b'; choose one of: claude, claude-desktop, copilot, cursor"
+  },
+  "node": {
+   "threw": "InstallError",
+   "message": "unknown host 'a\u0000b'; choose one of: claude, claude-desktop, copilot, cursor"
+  }
+ },
+ "install::install(\"cursor\", \"/w\\u001f\", [])": {
+  "py": {
+   "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /w\u001f\n  backup : <H>/.cursor/mcp.json.backup-<DATE>.2"
+  },
+  "node": {
+   "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /w\u001f\n  backup : <H>/.cursor/mcp.json.backup-<DATE>.2"
+  }
+ },
+ "install::install(\"cursor\", \"/x\", [\"a\\u001c\"])": {
+  "py": {
+   "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /x a\u001c"
+  },
+  "node": {
+   "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /x a\u001c"
+  }
+ },
+ "install::install(\"cursor\", \"/y\", [\"a\"])": {
+  "py": {
+   "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /y a\n  backup : <H>/.cursor/mcp.json.backup-<DATE>"
+  },
+  "node": {
+   "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /y a\n  backup : <H>/.cursor/mcp.json.backup-<DATE>"
+  }
+ },
+ "install::install(\"cursor\", \"/z\", [\"a﻿\"])": {
+  "py": {
+   "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /z a\n  backup : <H>/.cursor/mcp.json.backup-<DATE>.1"
+  },
+  "node": {
+   "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /z a\n  backup : <H>/.cursor/mcp.json.backup-<DATE>.1"
+  }
+ },
+ "install::install(\"cursor\", null, null)": {
+  "py": {
+   "threw": "TypeError",
+   "message": "'NoneType' object is not iterable"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "args is not iterable"
+  }
+ },
+ "install::install(\"it's\", \"/x\", [])": {
+  "py": {
+   "threw": "InstallError",
+   "message": "unknown host 'it's'; choose one of: claude, claude-desktop, copilot, cursor"
+  },
+  "node": {
+   "threw": "InstallError",
+   "message": "unknown host 'it's'; choose one of: claude, claude-desktop, copilot, cursor"
   }
  },
  "mcpreport::--mcp-report/CRLF line ends": {

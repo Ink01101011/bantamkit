@@ -5883,22 +5883,23 @@ def hi_settings_path(*_):
 
 def hi_read_config(path, member=_JS_UNDEFINED, within=_JS_UNDEFINED, *_):
     """`readConfig(path, member?, within?)`: the hand-written `_read_config(Path(path))` (D2-D5, D7,
-    D11, D12 as it answered them), its dict tagged. Given the member the caller reads (and the key
+    D11, D12 as the owner ruled them, J97-L), its dict tagged. Given the member the caller reads (and the key
     of it it reads), only that is tagged and every other value is held as read (`_hi_document`)."""
     module = _hostinstall()
     reader = module._read_config
     return _hi_document(module, reader, _hi_level(reader, _pathlib.Path(path)), member, within)
 
 
-def _hi_held_dict(loaded, member, within=_JS_UNDEFINED):
+def _hi_held_dict(loaded, member, within=_JS_UNDEFINED, tag=None):
+    tag = _tagged if tag is None else tag
     entries = {}
     for key, value in loaded.items():
         if key != member:
             entries[key] = {"t": "held", "v": value}
         elif type(within) is str and type(value) is dict:
-            entries[key] = _hi_held_dict(value, within)
+            entries[key] = _hi_held_dict(value, within, _JS_UNDEFINED, tag)
         else:
-            entries[key] = _tagged(value)
+            entries[key] = tag(value)
     held = _JsMap()
     held._entries = entries
     return {"t": "dict", "v": held}
@@ -5913,14 +5914,24 @@ def _hi_document(module, reader, loaded, member, within=_JS_UNDEFINED):
     # shim's `_untag` (a rebound `_read_hooks`) a copy of it, as it was handed one before.
     # Held only where the reader is the shim's own `_read_config` (`_READ_CONFIG`), whose answer is
     # what `json.loads` built: a rebound reader has its whole answer tagged, as before.
-    if type(member) is not str or type(loaded) is not dict or reader is not module._READ_CONFIG:
+    # A rebound reader's answer may hold what no JSON text does (a `set`, a `tuple`, `bytes`): it
+    # is tagged by the shim's `_tag`, which carries such a value as it is ("opaque"), and held the
+    # same way, so the write hands it to `json.dumps` and the error is the one the hand-written
+    # installer met (`Object of type set is not JSON serializable`, 885af931; restored by J97-L).
+    if reader is not module._READ_CONFIG:
+        def tag(value):
+            return module._tag(value, {})
+        if type(member) is not str or type(loaded) is not dict:
+            return tag(loaded)
+        return _hi_held_dict(loaded, member, within, tag)
+    if type(member) is not str or type(loaded) is not dict:
         return _tagged(loaded)
     return _hi_held_dict(loaded, member, within)
 
 
 def hi_write_config(path, data, *_):
     """`writeConfig(path, data)`: the hand-written `_write_config(Path(path), data)` over the value
-    untagged (D8, D13, D14 as it answered them); a member `readConfig` held is its value as read."""
+    untagged (D8 and D13 as ruled, J97-L; D14 its own OS text); a member `readConfig` held is its value as read."""
     _hi_level(_hostinstall()._write_config, _pathlib.Path(path), _hi_untagged(data))
     return _JS_UNDEFINED
 
@@ -5931,7 +5942,7 @@ def _hi_untagged(value):
     # other value is `_untagged`'s, and the keys are read as `_untagged_general` reads them.
     if type(value) is dict and value.get("t") == "dict" and type(value.get("v")) is _JsMap:
         return {key: _hi_member(item, True) for key, item in value["v"]}
-    return _untagged(value)
+    return _hi_plain(value)
 
 
 def _hi_member(item, nested):
@@ -5941,7 +5952,16 @@ def _hi_member(item, nested):
             return item["v"]
         if nested and tag == "dict" and type(item.get("v")) is _JsMap:
             return {key: _hi_member(x, False) for key, x in item["v"]}
-    return _untagged(item)
+    return _hi_plain(item)
+
+
+def _hi_plain(item):
+    # `_untagged`, or where the value holds what the shim's `_tag` carried as it is (an "opaque"
+    # value of a rebound reader's answer, `_hi_document`), the shim's `_untag`, which hands it on.
+    try:
+        return _untagged(item)
+    except TypeError:
+        return _hostinstall()._untag(item, {})
 
 
 def hi_backup_target(path, *_):
@@ -5958,7 +5978,7 @@ def hi_backup(path, *_):
 
 def hi_path_exists(path, *_):
     """`pathExists(path)`: `stdlib312.path_exists(Path(path))`, the hand-written `_hook_plan`'s test
-    (D11: 3.12 re-raises EACCES)."""
+    (3.12 re-raises EACCES; the read refuses it first since J97-L, D11)."""
     return bool(_stdlib312().path_exists(_pathlib.Path(path)))
 
 
@@ -5987,35 +6007,48 @@ def hi_hook_line(command, args, *_):
 
 
 def hi_quoted(text, *_):
-    """`quoted(text)`: `repr(text)`, the hand-written `{host!r}` / `{key!r}`."""
-    return repr(text)
+    """`quoted(text)`: the text between single quotes, as JavaScript's template spells it (ruled
+    as Node 2026-12-10, J97-L: an unknown host `it's` is `'it's'`; the hand-written `{host!r}`
+    answered `"it's"`, and `'\\x00'` for a NUL)."""
+    return f"'{_js_str(text)}'"
+
+
+# JavaScript's `\s`: what `commandLine`'s `/\s+$/` takes off the end of the line.
+_HI_JS_SPACE = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
 
 
 def hi_command_line(command, args, *_):
-    """`commandLine(command, args)`: the hand-written report line, `str.rstrip` and all."""
-    return f"  command: {command} {' '.join(args)}".rstrip()
+    """`commandLine(command, args)`: the hand-written report line, trimmed at the end of what
+    JavaScript's `\\s` matches (D15, ruled as Node 2026-12-10, J97-L: a trailing U+FEFF goes, a
+    trailing U+001C-U+001F or U+0085 stays; `str.rstrip` until then)."""
+    return f"  command: {command} {' '.join(args)}".rstrip(_HI_JS_SPACE)
 
 
 def hi_no_servers(raw, *_):
-    """`noServers(raw)`: a JSON `null` under the server key is `None` to `data.get(key)`, which the
-    hand-written `install` took for no table (D1)."""
-    return raw["t"] == "null"
+    """`noServers(raw)`: never; a JSON `null` under the server key is refused as a value that is
+    not an object (D1, ruled as Node 2026-12-10, J97-L: the hand-written `install` took it for no
+    table, installed and took a backup)."""
+    return False
 
 
 def hi_keeps_entry(trimmed, *_):
-    """`keepsEntry(trimmed)`: the hand-written `trimmed is not None`, where a JSON `null` entry is
-    `None` (D9)."""
-    return trimmed is not None and trimmed["t"] != "null"
+    """`keepsEntry(trimmed)`: whether an entry is left once ours are taken out of it; a JSON `null`
+    entry of the user's is kept (D9, ruled as Node 2026-12-10, J97-L: the hand-written
+    `trimmed is not None` dropped it, the `None` it was read as)."""
+    return trimmed is not None
 
 
 def hi_same_entry(existing, wanted, *_):
     """`sameEntry(existing, wanted)`: the hand-written `existing == wanted`."""
-    return bool(_hi_level(_operator_eq, _untagged(existing), wanted))
+    return bool(_hi_level(_operator_eq, _hi_plain(existing), wanted))
 
 
 def hi_entry_text(existing, *_):
     """`entryText(existing)`: `json.dumps(existing, sort_keys=True)`."""
-    return _hi_level(_hi_sorted_text, _untagged(existing))
+    return _hi_level(_hi_sorted_text, _hi_plain(existing))
 
 
 def hi_wanted_text(wanted, *_):

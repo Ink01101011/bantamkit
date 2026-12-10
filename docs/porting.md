@@ -5524,18 +5524,21 @@ twenty-three adapter rows are added, one retired, and twenty-eight `[[rebound]]`
   (the venv base-interpreter answer J97-1 reported included; the owner's question), `hook_command`,
   the ownership probe, the conflict texts and truthiness. Each is an adapter row whose Python half
   is the hand-written code the shim keeps, read from `bantamkit.hostinstall` at call time.
-  `installSelf` and the kept install stay Node-only. D1-D5 and D7-D14 (J97-1) keep Python's
-  answers; their pins in `tools/conformance/lib/g9_j97.pins.json` did not move. Held the same way,
+  `installSelf` and the kept install stay Node-only. D1-D5 and D7-D14 (J97-1) kept Python's
+  answers; their pins in `tools/conformance/lib/g9_j97.pins.json` did not move. (Ruled on
+  2026-12-10 and landed by J97-L: *G9: the owner rulings of 2026-12-10 landed*, below.) Held the same way,
   found by this unit's direct-call sweep and reachable only by a direct call:
   - *D15:* the report's `command:` line. Python `rstrip`s U+001C-U+001F and U+0085; JavaScript's
     `\s` strips U+FEFF instead (the `commandLine` seam). Recommend: either; no launcher path holds
-    one.
+    one. **Ruled 2026-12-10: Node** (landed by J97-L).
   - an unknown host is named by `repr` (`"it's"`, `'\x00'`); Node quotes it as given (the `quoted`
-    seam).
+    seam). **Ruled 2026-12-10: Node** (landed by J97-L).
   - `args` that is no iterable: CPython's `'NoneType' object is not iterable` (the shim's
-    `list(args)`), not the spread's sentence.
+    `list(args)`), not the spread's sentence. **Ruled 2026-12-10: each runtime's own** (a
+    `ruling:` case, `--suite install`, `install("cursor", null, null)`).
   - the four ownership tests answer a `bool`: the compiled `_is_legacy_ours` answers `1` / `0`
-    for its `or` chain (mypyc 2.4.1); the shim answers `bool(...)`.
+    for its `or` chain (mypyc 2.4.1); the shim answers `bool(...)`. **Ruled 2026-12-10: the shim
+    stays**, pending the reviewer's root cause.
   Held by `test_hostinstall_seams.py`.
 - *Depth.* The shim's entry, the generated function and the seam are interpreted frames the
   hand-written `install` did not have, and they moved the depth at which a host file nested ~990
@@ -5809,6 +5812,53 @@ every Python answer that moved has a row in `docs/python-1.0.0-migration.md` and
   (`test_escape_ascii_of_a_non_string_answers_as_the_hand_written_loop`), red on d40748d7.
 - *Red, before the change.* This lib and its pins over d40748d7's code: `--suite mcpreport` FAIL,
   14 of 102; `test/mcpreport.test.mjs` 2 of 25 (M4, P1); `test_mcpreport_seams.py` 5 of 11.
+
+**The installer (D1-D15, the unknown host, the `TypeError`) and two restored answers.**
+
+| divergence (J97-1, J97-4) | ruled | what moved |
+|---|---|---|
+| D1, `{"mcpServers": null}` | Node (refuse) | Python: `noServers` answers no; the generated refusal `has a 'mcpServers' that is not an object` |
+| D2 / D3, bytes that are not UTF-8 (UTF-16 too) | one refusal | both: `<path> is not UTF-8, so this refuses to touch it` (Python decodes `read_bytes()` strictly, Node a fatal `TextDecoder`); was a `UnicodeDecodeError` traceback / U+FFFD written (`not valid JSON` for UTF-16) |
+| D4, a file of U+FEFF only | Python (refuse) | Node: empty only when `bothTrimmed` leaves nothing (the characters `trim()` and `strip()` share) |
+| D5, a file of U+001C-U+001F / U+0085 only | Node (refuse) | Python: `strip(_BOTH_SPACE)`, the same set |
+| D7, bare CR line ends in a refusal | Node | Python: `read_bytes()`, no newline translation |
+| D8, spaces after U+2028 in a 4-space / tab file | Python | Node: `hostJsonText` re-indents line by line at LF, no multiline `^` |
+| D9, a user's `null` hook entry | Node (kept) | Python: `keepsEntry` is `trimmed is not None` |
+| D10, a `claude` that cannot be run | Python's sentence | Node: spawn EACCES is "not on PATH" |
+| D11, a directory that cannot be searched | one "cannot read" refusal | both: the presence test refuses an OS error other than ENOENT / ENOTDIR / EBADF / ELOOP (`stdlib312.path_exists`'s set); the OS text is D14's |
+| D12, a file nested past the parsers | one "nested too deeply" refusal | both: `<path> is nested too deeply (more than 988 levels), so this refuses to touch it`, read off the text before parsing; Python also gives the call room on the stack (`_headroom`) and walks the non-finite test iteratively |
+| D13, a parent that is a file | one "cannot write" refusal | both: the mkdir inside the write's refusal; the OS text is D14's |
+| D14, the OS text in a refusal | each runtime's own | nothing: a `ruling:` case per bed (`RULED_D14`), D11 and D13 included |
+| D15, the `command:` line's trailing whitespace | Node | Python: `rstrip` of JavaScript's `\s` |
+| an unknown host's quoting | Node | Python: `'<host>'` as given |
+| `install(host, None, None)` | Python's sentence stays | nothing: a `ruling:` case (`RULED_ARGS`) |
+| the compiled `bool` | the shim stays | nothing |
+
+- *988.* The limit is what CPython 3.12.13 read and wrote from the command line at the default
+  recursion limit before the ruling (measured by bisection over six shapes: a file 988 levels
+  deep, the top-level object counted, was written; 989 crashed, except where the nesting sat
+  inside the bantamkit entry or under `hooks` for `--remove-hooks`, written to 992). Node wrote to
+  about 1,554 levels and crashed past them. So the only answers that moved that agreed before are
+  those 989-992 bands on Python and 989-1,554 on Node, now refused on both; an invalid JSON text
+  nested past 988 is refused as nested too deeply, not as invalid. **Owner question:** the limit's
+  value (a design the ruling does not give).
+- *Restored (J97-P's findings 1 and 2).* A rebound `_read_hooks` is handed the document the
+  installer goes on to write, so what it changes is written (the shim's `_read_hooks` bridge
+  tags the document back after the call); a rebound `_read_config`'s answer is tagged by the
+  shim's `_tag`, which carries a `set`, `tuple` or `bytes` as it is, so `json.dumps` meets it as
+  at 885af931 (`Object of type set is not JSON serializable`; a `tuple` written as a list; a
+  `set` server table refused as not an object). Measured equal to 885af931 on nine rebound
+  answers; `test_hostinstall_seams.py`, red on d40748d7.
+- *`this_command` from a virtual environment.* It resolved `sys.executable`, the venv's link, to
+  the base interpreter, which cannot import bantamkit: a scratch venv over d40748d7 recorded
+  `<base>/python3.12 -m bantamkit.mcpserver`, and that line exits with `No module named
+  'bantamkit'`. Inside a venv (`sys.prefix != sys.base_prefix`) it now answers
+  `os.path.abspath(sys.executable)`; outside one, and the console-script arm, as before. Node's
+  `thisCommand` answers `process.execPath`, which Node resolves itself, and its own `cli.js`;
+  Node has no environment for a link to find.
+- *Red, before the change.* This lib, its pins and reference over d40748d7's code: `--suite
+  install` FAIL, 67 of 452; `test/hostinstall.test.mjs` 6 of 142; `test_hostinstall_seams.py` 23 of
+  36.
 
 ## Concurrency
 

@@ -42,9 +42,9 @@ line. What each runtime answers from its own library or its own launcher is a se
 `runtime-ts/src/hostinstallseams.ts`, and its Python half is the code below, kept as it was written
 and read from this module at call time: the paths (`_home`, `host_config_path`,
 `claude_settings_path`), the read (`_read_config`), the write (`_write_config` and its helpers), the
-backup, the `claude` spawn, `this_command`, `hook_command` and `_own_hook_command`. So no answer
-moved: D1-D5 and D7-D14 of J97-1 are UNRULED and Python keeps its own (`docs/porting.md`, "G9 as it
-stands").
+backup, the `claude` spawn, `this_command`, `hook_command` and `_own_hook_command`. D1-D5 and
+D7-D15 of J97-1 and J97-4 answer as the owner ruled them on 2026-12-10 (J97-L; `docs/porting.md`,
+"G9 as it stands").
 
 Every name of the hand-written module is still here with its signature. A name a caller rebinds
 here reaches the installer as it reached the hand-written one: the seams read this module, and
@@ -149,21 +149,116 @@ def entry_for(host: str, command: str, args: list[str]) -> dict:
     return _G_ENTRY_FOR(host, command, list(args))
 
 
+#: The characters both runtimes' own trims take for whitespace (Python's `str.strip()` and
+#: JavaScript's `trim()` agree on these and only these): a file holding nothing else is empty.
+_BOTH_SPACE = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+
+#: The deepest a host file may nest (containers, the top-level object counted): one deeper is
+#: refused on both runtimes (D12, ruled 2026-12-10). 988 is what CPython 3.12 read and wrote from
+#: the command line at the default recursion limit before the ruling (`--install cursor` and the
+#: hook flags, J97-L), so no file Python wrote then is refused now but a nesting inside the
+#: bantamkit entry or under `hooks` for `--remove-hooks`, written to 992.
+_DEPTH_LIMIT = 988
+
+
+def _headroom() -> int | None:
+    """Room on the interpreter's stack for a file `_DEPTH_LIMIT` deep, whoever the caller is.
+
+    A file the read lets through is walked, compared and written (`json.dumps` with an indent
+    recurses in Python, a frame or two a level) below the caller's own frames, so a caller deep in
+    its own stack (a test runner, a host) met a `RecursionError` at a depth the command line
+    writes. The limit is raised, for the call, to the caller's depth plus twice the file's and a
+    margin, and only ever raised (J97-L, D12: one answer at every depth on both runtimes). Answers
+    the limit to restore, or `None`."""
+    depth = 0
+    frame = sys._getframe(1)
+    while frame is not None:
+        depth += 1
+        frame = frame.f_back
+    need = depth + 2 * _DEPTH_LIMIT + 100
+    limit = sys.getrecursionlimit()
+    if need <= limit:
+        return None
+    sys.setrecursionlimit(need)
+    return limit
+
+
+def _restore(limit: int | None) -> None:
+    if limit is not None:
+        sys.setrecursionlimit(limit)
+
+
+def _too_deep(path: object) -> InstallError:
+    return InstallError(
+        f"{path} is nested too deeply (more than {_DEPTH_LIMIT} levels), "
+        "so this refuses to touch it"
+    )
+
+
+def _nested_deeper_than(text: str, limit: int) -> bool:
+    """Whether the JSON text opens more than `limit` arrays and objects at once, strings skipped.
+    Read off the text, so both runtimes answer it before either parser recurses."""
+    if text.count("[") + text.count("{") <= limit:
+        return False
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == "[" or char == "{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char == "]" or char == "}":
+            depth -= 1
+    return False
+
+
 def _read_config(path: Path) -> dict:
     """The file as an object, or a refusal that says why — never a partially-read file.
 
     A file that does not parse is NOT overwritten. It is somebody's configuration, the
     parse error names the byte, and replacing it would destroy the only copy of whatever
     they were in the middle of writing.
+
+    As the owner ruled on 2026-12-10 (#316 G9, J97-L), one answer on both runtimes: a file whose
+    presence cannot be told is refused as unreadable (D11; it raised `PermissionError`); the bytes
+    are read as they are, so a bare CR is a line end only where JSON says it is (D7; the refusal's
+    line and column point into the real file); bytes that are not UTF-8 are refused (D2, D3; a
+    `UnicodeDecodeError` traceback); only what both runtimes call whitespace makes a file empty
+    (`_BOTH_SPACE`: a U+FEFF alone is refused, D4, and U+001C-U+001F or U+0085 alone are no longer
+    empty, D5); and a file nested deeper than `_DEPTH_LIMIT` is refused before it is parsed (D12;
+    a `RecursionError` traceback).
     """
-    if not _stdlib312.path_exists(path):
-        return {}
     try:
-        text = path.read_text(encoding="utf-8")
+        present = _stdlib312.path_exists(path)
     except OSError as exc:
         raise InstallError(f"cannot read {path}: {exc}") from None
-    if not text.strip():
+    if not present:
         return {}
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise InstallError(f"cannot read {path}: {exc}") from None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise InstallError(f"{path} is not UTF-8, so this refuses to touch it") from None
+    if not text.strip(_BOTH_SPACE):
+        return {}
+    if _nested_deeper_than(text, _DEPTH_LIMIT):
+        raise _too_deep(path)
     try:
         loaded = _stdlib312.json_loads(text)
     except json.JSONDecodeError as exc:
@@ -171,6 +266,8 @@ def _read_config(path: Path) -> dict:
             f"{path} is not valid JSON, so this refuses to touch it: {exc.msg} "
             f"(line {exc.lineno}, column {exc.colno})"
         ) from None
+    except RecursionError:
+        raise _too_deep(path) from None
     if not isinstance(loaded, dict):
         raise InstallError(
             f"{path} holds {type(loaded).__name__}, not an object; refusing to touch it"
@@ -180,7 +277,10 @@ def _read_config(path: Path) -> dict:
     # no JSON parser accepts -- the host then cannot read ANY of its servers, and the next run
     # of this very command refuses its own output. The literals `NaN`/`Infinity` that CPython's
     # decoder tolerates take the same door: they were never valid JSON either.
-    found = _non_finite_in(loaded, ())
+    try:
+        found = _non_finite_in(loaded, ())
+    except RecursionError:
+        raise _too_deep(path) from None
     if found is not None:
         where, value = found
         raise InstallError(
@@ -192,19 +292,17 @@ def _read_config(path: Path) -> dict:
 
 def _non_finite_in(value: object, trail: tuple[object, ...]) -> tuple[str, float] | None:
     """The first non-finite float in `value`, with where it sits, or None. Depth-first, in
-    document order, so both runtimes name the same number when a file holds two."""
-    if isinstance(value, float) and not math.isfinite(value):
-        return _where(trail), value
-    if isinstance(value, dict):
-        for key, item in value.items():
-            found = _non_finite_in(item, (*trail, key))
-            if found is not None:
-                return found
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            found = _non_finite_in(item, (*trail, index))
-            if found is not None:
-                return found
+    document order, so both runtimes name the same number when a file holds two. Iterative
+    (J97-L), so no depth a file is let through at can raise here."""
+    work: list[tuple[object, tuple[object, ...]]] = [(value, trail)]
+    while work:
+        item, at = work.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            return _where(at), item
+        if isinstance(item, dict):
+            work.extend(reversed([(child, (*at, key)) for key, child in item.items()]))
+        elif isinstance(item, list):
+            work.extend(reversed([(child, (*at, index)) for index, child in enumerate(item)]))
     return None
 
 
@@ -237,16 +335,24 @@ def _write_config(path: Path, data: dict) -> None:
     Atomic ONTO THE REAL FILE: the temp file is made beside `_write_target(path)` and replaced
     onto it, so a symlinked config is written through rather than swapped for a regular file.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    target = _write_target(path)
-    if target != path:
-        target.parent.mkdir(parents=True, exist_ok=True)
+    # A parent that cannot be made (a regular file where the directory goes) is refused, as a
+    # write that fails is (D13, ruled 2026-12-10, J97-L; it raised `FileExistsError`).
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        target = _write_target(path)
+        if target != path:
+            target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise InstallError(f"cannot write {path}: {exc}") from None
     tmp = target.with_name(target.name + ".bantamkit-tmp")
     # The mode of the file being replaced, carried onto its replacement. A host config holds
     # API keys in per-server `env` blocks, and a user who chmod'ed theirs to 0600 had it come
     # back 0644 because a fresh temp file gets the process umask. Measured on both runtimes.
     mode = target.stat().st_mode & 0o7777 if _stdlib312.path_exists(target) else None
-    payload = _dump_host_json(data, _detected_indent(target)) + "\n"
+    try:
+        payload = _dump_host_json(data, _detected_indent(target)) + "\n"
+    except RecursionError:
+        raise _too_deep(path) from None
     try:
         tmp.write_text(payload, encoding="utf-8")
         if mode is not None:
@@ -372,7 +478,11 @@ def install(host: str, command: str, args: list[str], force: bool = False) -> st
     comparison is against the entry this run WOULD write, so a second run with the same
     command is a no-op that says so rather than a rewrite that looks like work.
     """
-    return _G_INSTALL(host, command, args, force)
+    held = _headroom()
+    try:
+        return _G_INSTALL(host, command, args, force)
+    finally:
+        _restore(held)
 
 
 def this_command() -> tuple[str, list[str]]:
@@ -390,6 +500,12 @@ def this_command() -> tuple[str, list[str]]:
         and _stdlib312.path_exists(argv0)
     ):
         return str(_stdlib312.path_resolve(argv0)), []
+    if sys.prefix != sys.base_prefix:
+        # A virtual environment's interpreter is a link to the base one, and the LINK is what
+        # finds the environment (`pyvenv.cfg` beside it): resolved, it named the base
+        # interpreter, which cannot import bantamkit, and the host's server failed to start
+        # (J97-L, the owner: a bug, fixed before 1.0.0). The link is written as it is reached.
+        return os.path.abspath(sys.executable), ["-m", "bantamkit.mcpserver"]
     return str(_stdlib312.path_resolve(Path(sys.executable))), ["-m", "bantamkit.mcpserver"]
 
 
@@ -740,7 +856,11 @@ def install_hooks(
     the same detected indent and literal non-ASCII through `_dump_host_json` (#118) — so the
     bytes this leaves and the bytes `--install` leaves are produced by one function (RULING Q3.5).
     """
-    return _G_INSTALL_HOOKS({"ask": ask, "yes": yes, "tell": tell})
+    held = _headroom()
+    try:
+        return _G_INSTALL_HOOKS({"ask": ask, "yes": yes, "tell": tell})
+    finally:
+        _restore(held)
 
 
 def remove_hooks(
@@ -775,7 +895,11 @@ def remove_hooks(
     launch, and calling it would put command resolution between an operator and the ability to
     undo. That is also why the plan this prints has no `command:` line.
     """
-    return _G_REMOVE_HOOKS({"ask": ask, "yes": yes, "tell": tell})
+    held = _headroom()
+    try:
+        return _G_REMOVE_HOOKS({"ask": ask, "yes": yes, "tell": tell})
+    finally:
+        _restore(held)
 
 
 def has_bantamkit_hooks(path: Path) -> bool:
@@ -1002,7 +1126,16 @@ def _path_of(path: _Any) -> _Any:
 
 def _bridge_read_hooks(path: _Any, data: _Any) -> _Any:
     memo: dict[int, _Any] = {}
-    return _tag_table(_module._read_hooks(_path_of(path), _untag(data, memo)), memo)
+    document = _untag(data, memo)
+    table = _module._read_hooks(_path_of(path), document)
+    # The hand-written installer handed `_read_hooks` the document it then wrote, so what a
+    # rebound one changed in it reached the file (885af931; restored by J97-L): the document it
+    # was handed, as it left it, is the one the generated code goes on with.
+    if type(document) is dict and type(data) is dict and data.get("t") == "dict":
+        fresh = _tag(document, {})["v"]
+        data["v"]._entries = fresh._entries
+        data["v"]._keys = fresh._keys
+    return _tag_table(table, memo)
 
 
 def _bridge_planned_hooks(current: _Any, command: _Any, remove: _Any, own: _Any = None) -> _Any:

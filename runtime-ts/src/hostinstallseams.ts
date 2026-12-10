@@ -12,27 +12,32 @@
  * - `configPath`, `settingsPath`: the host file and `~/.claude/settings.json` -> the hand-written
  *   `host_config_path` / `claude_settings_path` (`Path.home()`, `platform.system()`, `pathlib`'s
  *   own joining, which keeps a `..` that `path.join` folds);
- * - `readConfig`: the read, the decode, the empty test, the parse and the two refusals ->
- *   `_read_config` (D2, D3: a file that is not UTF-8; D4, D5: `trim()` against `strip()`; D7:
- *   universal newlines move a refusal's line and column; D11, D12: the crashes);
+ * - `readConfig`: the read, the decode, the empty test, the parse and the refusals ->
+ *   `_read_config`, as the owner ruled on 2026-12-10 (J97-L): a file that is not UTF-8 refused on
+ *   both (D2, D3), empty only when it holds nothing but what both `trim()` and `strip()` take (D4
+ *   as Python, D5 as Node), the bytes as read (D7 as Node), a presence that cannot be told refused
+ *   as unreadable (D11) and a file nested deeper than `DEPTH_LIMIT` refused (D12);
  * - `writeConfig`: the mkdir, the temp file, the carried mode, the indent and the text, the
- *   rename -> `_write_config` (D8: the re-indent after U+2028; D13, D14);
+ *   rename -> `_write_config` (D8 as Python: no re-indent inside a string after U+2028; D13: a
+ *   parent that cannot be made refused as a write that fails; D14 ruled different);
  * - `backupTarget`, `backup`: the dated name and the copy -> `_backup_target` / `_backup`
  *   (`shutil.copy2`; D14's OS sentences); `pathExists`: `existsSync` -> `stdlib312.path_exists`
  *   (D11: 3.12 re-raises EACCES);
  * - `claudeAdd`: `claude mcp add` and the line the report prints -> `_install_via_claude_cli`
- *   (`shutil.which`, `subprocess.run`; D10);
+ *   (`shutil.which`, `subprocess.run`; D10: a `claude` that cannot be run for want of the right is
+ *   not on PATH, Python's sentence, ruled 2026-12-10);
  * - `ownCommand`, `ownHookCommand`, `hookLine`: what a host should launch, the command a hook entry
  *   runs, and this install's own -> `this_command`, `hook_command`, `_own_hook_command`. Ruled
  *   different (docs/porting.md, "--install's recorded command"): each runtime names its own
  *   launcher, and only Node has a kept install (`thisCommand` below, the `npx`-cache arm);
- * - `quoted`: a name in a refusal -> `repr` (`f"{host!r}"`);
- * - `commandLine`: the report's `command:` line -> an f-string and `str.rstrip` (Python strips
- *   U+001C-U+001F and U+0085, JavaScript's `\s` U+FEFF; a command never ends in either);
- * - `noServers`: Python's `data.get(key)` is `None` for a JSON `null` too, which the hand-written
- *   `install` took for no server table (D1);
- * - `keepsEntry`: a hook list keeps an entry only when `_without_ours` gave back something other
- *   than `None`, and a JSON `null` IS `None` there (D9);
+ * - `quoted`: a name in a refusal between single quotes, as given (ruled as Node 2026-12-10; the
+ *   hand-written `repr` until J97-L);
+ * - `commandLine`: the report's `command:` line, trimmed at the end of JavaScript's `\s` (D15,
+ *   ruled as Node 2026-12-10; Python's `str.rstrip` took U+001C-U+001F and U+0085 until J97-L);
+ * - `noServers`: never: a JSON `null` under the server key is a value that is not an object (D1,
+ *   ruled as Node 2026-12-10; the hand-written `install` took it for no server table);
+ * - `keepsEntry`: a hook list keeps an entry unless `withoutOurs` gave back `null`, a user's JSON
+ *   `null` entry included (D9, ruled as Node 2026-12-10; Python dropped it until J97-L);
  * - `sameEntry`, `entryText`, `wantedText`, `lift`: the entry comparison (`==`), the two JSON
  *   texts of the conflict message (`json.dumps(..., sort_keys=True)`) and a planned entry as a
  *   value of the file (the dict itself), over Python's own values;
@@ -40,11 +45,8 @@
  * - `probeSettings`: `hasBantamkitHooks`' read, which answers no instead of refusing ->
  *   `_read_config` with the four exception classes `has_bantamkit_hooks` caught.
  *
- * D1-D5 and D7-D14 are J97-1's, all UNRULED, pinned in `tools/conformance/lib/g9_j97.pins.json`.
- * Every function below is code moved out of `hostinstall.ts` unchanged, or a new name around code
- * that was there: Node's answers are the same (`npm test`, `--suite install`, `--suite hooks`).
- * Where a ruling later says "as Node" for one of them, the row for that seam is the one to swap
- * for a compiled port.
+ * D1-D5 and D7-D15 are J97-1's and J97-4's, ruled by the owner on 2026-12-10 and landed by J97-L
+ * (`tools/conformance/lib/g9_j97.pins.json`; D14, the OS text, stays each runtime's own).
  */
 import { spawnSync } from 'node:child_process';
 import {
@@ -187,21 +189,94 @@ function whereIs(trail: readonly (string | number)[]): string {
  * Python half tags what is read and holds the rest as `json.loads` read it, so a large host file
  * is not converted to tagged values and back for keys nothing reads (J97-P).
  */
+/**
+ * Whether `path` is there, as CPython 3.12's `Path.exists()` answers: no for ENOENT, ENOTDIR, EBADF
+ * and ELOOP, and for anything that is not an OS error; any other OS error (EACCES on a directory
+ * that cannot be searched) is a file that cannot be read (D11, ruled 2026-12-10, J97-L: Node took
+ * it for absent and crashed on the write).
+ */
+function present(path: string): boolean {
+  try {
+    statSync(path);
+    return true;
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    if (typeof err.errno !== 'number' || ['ENOENT', 'ENOTDIR', 'EBADF', 'ELOOP'].includes(err.code ?? '')) {
+      return false;
+    }
+    throw new InstallError(`cannot read ${path}: ${err.message}`);
+  }
+}
+
+/** The characters both `trim()` and Python's `str.strip()` take (D4, D5): `trim()`'s less U+FEFF. */
+const BOTH_SPACE = new Set(
+  '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000',
+);
+
+function bothTrimmed(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && BOTH_SPACE.has(text[start] as string)) start += 1;
+  while (end > start && BOTH_SPACE.has(text[end - 1] as string)) end -= 1;
+  return text.slice(start, end);
+}
+
+/**
+ * The deepest a host file may nest, the top-level object counted (D12, ruled 2026-12-10, J97-L):
+ * what CPython 3.12 read and wrote from the command line before the ruling. One level deeper is
+ * refused on both runtimes before either parser recurses.
+ */
+const DEPTH_LIMIT = 988;
+
+function tooDeep(path: string): InstallError {
+  return new InstallError(`${path} is nested too deeply (more than ${DEPTH_LIMIT} levels), so this refuses to touch it`);
+}
+
+function nestedDeeperThan(text: string, limit: number): boolean {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === 0x5c) escaped = true;
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) {
+      inString = true;
+    } else if (c === 0x5b || c === 0x7b) {
+      depth += 1;
+      if (depth > limit) return true;
+    } else if (c === 0x5d || c === 0x7d) {
+      depth -= 1;
+    }
+  }
+  return false;
+}
+
 export function readConfig(path: string, member?: string, within?: string): PyDict {
   void member;
   void within;
-  if (!existsSync(path)) return pyDict();
-  let text: string;
+  if (!present(path)) return pyDict();
+  let bytes: Buffer;
   try {
-    text = readFileSync(path, 'utf8');
+    bytes = readFileSync(path);
   } catch (e) {
     throw new InstallError(`cannot read ${path}: ${(e as Error).message}`);
   }
-  if (text.trim() === '') return pyDict();
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new InstallError(`${path} is not UTF-8, so this refuses to touch it`);
+  }
+  if (bothTrimmed(text) === '') return pyDict();
+  if (nestedDeeperThan(text, DEPTH_LIMIT)) throw tooDeep(path);
   let loaded: PyValue;
   try {
     loaded = parseJson(text);
   } catch (e) {
+    if (e instanceof RangeError) throw tooDeep(path);
     if (!(e instanceof PyJSONDecodeError)) throw e;
     // The reference reports CPython's message, line and column, and so does this parser —
     // the ruling that once covered V8's `Unexpected token …` wording retired with #118.
@@ -261,9 +336,14 @@ function writeTarget(path: string): string {
  * a symlinked config is written through rather than swapped for a regular file.
  */
 export function writeConfig(path: string, data: PyValue): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const target = writeTarget(path);
-  if (target !== path) mkdirSync(dirname(target), { recursive: true });
+  let target: string;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    target = writeTarget(path);
+    if (target !== path) mkdirSync(dirname(target), { recursive: true });
+  } catch (e) {
+    throw new InstallError(`cannot write ${path}: ${(e as Error).message}`);
+  }
   const tmp = `${target}.bantamkit-tmp`;
   // The mode of the file being replaced, carried onto its replacement. A host config holds
   // API keys in per-server `env` blocks, and a user who chmod'ed theirs to 0600 had it come
@@ -338,7 +418,12 @@ function hostJsonText(data: PyValue, indent: string): string {
     },
   );
   if (indent === '  ') return unescaped;
-  return unescaped.replace(/^((?: {2})+)/gm, (lead: string) => indent.repeat(lead.length / 2));
+  // Line by line at LF only: a multiline `^` also matched after a literal U+2028 / U+2029 and
+  // re-indented the spaces inside a string (D8, ruled as Python 2026-12-10, J97-L).
+  return unescaped
+    .split('\n')
+    .map((line) => line.replace(/^((?: {2})+)/, (lead: string) => indent.repeat(lead.length / 2)))
+    .join('\n');
 }
 
 /** `date.today().isoformat()` — the LOCAL date, which is what the reference takes. */
@@ -415,7 +500,9 @@ function installViaClaudeCli(command: string, args: string[]): string[] {
   const done = spawnSync('claude', quotedArgv, { encoding: 'utf8', shell: win });
   if (done.error) {
     const code = (done.error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') {
+    // EACCES: no `claude` on PATH that may be run (a file without its execute bit, a directory),
+    // which `shutil.which` skips: Python's sentence (D10, ruled 2026-12-10, J97-L).
+    if (code === 'ENOENT' || code === 'EACCES') {
       throw new InstallError(
         'the `claude` command is not on PATH, so this cannot register with Claude Code. ' +
           'Install Claude Code, or add the entry by hand — `docs/install.md` gives the shape.',
