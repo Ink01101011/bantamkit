@@ -68,6 +68,13 @@ classifiers = [
 # at the repository root, and `tests/test_packaging.py` asserts the expression in both
 # the wheel's METADATA and the sdist's PKG-INFO.
 license = "MIT"
+# J98-X (#316): the one `license-files` entry is INSIDE this project root, so none of the
+# trap above applies. `_argparse312.py` (J90-P8F) and `_htmlparser312.py` (J98-2, G8 DH1) are
+# copies of CPython 3.12.13 files under the Python Software Foundation License, which asks
+# that its text travel with them; `THIRD_PARTY_NOTICES.txt` names both and carries CPython
+# 3.12.13's own `LICENSE.txt` unchanged. Additive only: the expression above still says MIT
+# (whether it should read `MIT AND PSF-2.0` is the owner's call, not this line's).
+license-files = ["THIRD_PARTY_NOTICES.txt"]
 dependencies = ["httpx>=0.27", "jsonschema>=4.21", "pyyaml>=6.0"]
 
 [project.optional-dependencies]
