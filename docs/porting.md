@@ -5942,6 +5942,16 @@ where 2ea1bd8e raised `RecursionError` (a traceback, exit 1). Named in the M2 ro
 row 99 and CHANGELOG entry 99; pinned by a new `--suite mcpreport` bed (its pins on both sides; the
 22 recorded before are byte-identical) and `test_mcpreport_seams.py`.
 
+**S4, the `--update` network gate sees the decision.** `test_selfupdate.py`'s gate walked
+`selfupdate.py` only, and since J97-5 everything after the index answered is the generated
+`update_decide` over the `su_*` seams: a `urllib` call planted in `update_decide` or in the
+`su_record_update` / `su_article` halves passed 142 tests (J97-R). The new gate walks
+`_generated/selfupdatecore.py` (which may import only the ts2py runtime, the adapter module and the
+generated comparator) and the Python half of every seam it imports, as `test_updatecheck.py` walks
+`uc_*`, for a network module imported or named at any level, or a module reached by name
+(`__import__`, `import_module`). Red on each of the three plants, on a scratch copy and in the test
+itself.
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**

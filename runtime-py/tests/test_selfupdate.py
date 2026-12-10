@@ -679,6 +679,102 @@ def test_this_gate_reddens_when_the_network_moves_into_the_offline_half():
         {"compare_versions"},
     ) - ALLOWED, "the gate reddened on a comment, and the next person will delete it"
 
+#: The network, by module root: what neither the generated decision nor a seam's Python half may
+#: import or name (`subprocess` is the installer's and the index's spawner, both hand-written and
+#: gated above; the decision and the seams spawn nothing).
+NETWORK_ROOTS = {
+    "urllib", "http", "socket", "ssl", "requests", "httpx", "subprocess", "asyncio",
+}
+#: Calls that reach a module by name, or the network, without an `import` statement.
+NETWORK_CALLS = {"__import__", "import_module", "urlopen", "create_connection", "getaddrinfo"}
+#: The seams the generated decision reaches (`runtime-ts/src/selfupdateseams.ts`).
+SU_SEAMS = {
+    "su_article", "su_exited_non_zero", "su_fill", "su_index_version", "su_join_lines",
+    "su_origin_shape", "su_parse_index_text", "su_printed_or_null", "su_record_update",
+    "su_refusal", "su_render_command", "su_route_template", "su_route_text",
+}
+
+
+def _network_reached(tree: ast.AST) -> set[str]:
+    """Every import, name, attribute or call in `tree` that reaches the network or a module by
+    name: a module of `NETWORK_ROOTS` imported (at any level) or named, or a `NETWORK_CALLS`
+    call."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names if a.name.split(".")[0] in NETWORK_ROOTS}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.split(".")[0] in NETWORK_ROOTS:
+                found.add(node.module)
+        elif isinstance(node, ast.Name) and node.id in NETWORK_ROOTS | NETWORK_CALLS:
+            found.add(node.id)
+        elif isinstance(node, ast.Attribute) and node.attr in NETWORK_ROOTS | NETWORK_CALLS:
+            found.add(node.attr)
+    return found
+
+
+def _decision_network(core: str, adapters: str) -> set[str]:
+    """What the generated `--update` decision reaches of the network: its own source
+    (`_generated/selfupdatecore.py`, which may import only the ts2py runtime, the adapter module
+    and the generated comparator) and the Python half of every seam it imports (`su_*`)."""
+    tree = ast.parse(core)
+    modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    escaped = {m for m in modules if m not in {"_ts2py_runtime", "_ts2py_adapters", "versioncmp"}}
+    reached = _network_reached(tree) | escaped
+    seams = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+             and n.module == "_ts2py_adapters" for a in n.names}
+    assert seams == SU_SEAMS, (
+        "the decision's seams changed and this gate does not cover them: "
+        f"{sorted(seams ^ SU_SEAMS)}"
+    )
+    halves = {n.name: n for n in ast.parse(adapters).body if isinstance(n, ast.FunctionDef)}
+    for name in sorted(seams):
+        reached |= {f"{name}: {r}" for r in _network_reached(halves[name])}
+    return reached
+
+
+def test_the_generated_decision_and_its_seams_reach_no_network():
+    """J97-X (S4): everything after the index answered is the generated `update_decide`
+    (`_generated/selfupdatecore.py`, J97-5) over the `su_*` seams, so the gate above, which walks
+    this module only, no longer saw that code. Walked here as `test_updatecheck.py` walks its
+    generated reader and the `uc_*` halves: no network module imported or named, no module reached
+    by name, at any level of the decision or of a seam's Python half."""
+    generated = SRC.parent / "_generated"
+    core = (generated / "selfupdatecore.py").read_text(encoding="utf-8")
+    adapters = (generated / "_ts2py_adapters.py").read_text(encoding="utf-8")
+    assert _decision_network(core, adapters) == set()
+
+
+@pytest.mark.parametrize(
+    ("where", "plant"),
+    [
+        ("update_decide", "    import urllib.request\n    urllib.request.urlopen('https://x/')\n"),
+        ("su_record_update", "    import socket\n    socket.create_connection(('x', 443))\n"),
+        ("su_article", "    __import__('urllib.request').request.urlopen('https://pypi.org/')\n"),
+    ],
+)
+def test_the_decision_gate_reddens_on_a_planted_network_call(where, plant):
+    """The S4 gate, watched failing: a network call planted at the top of the generated
+    `update_decide`, of the `su_record_update` seam and of the `su_article` seam (J97-R's blind
+    spot: 142 tests passed over each)."""
+    generated = SRC.parent / "_generated"
+    core = (generated / "selfupdatecore.py").read_text(encoding="utf-8")
+    adapters = (generated / "_ts2py_adapters.py").read_text(encoding="utf-8")
+
+    def planted(source: str) -> str:
+        lines = source.split("\n")
+        at = next(i for i, line in enumerate(lines) if line.startswith(f"def {where}("))
+        while not lines[at].rstrip().endswith(":"):
+            at += 1
+        return "\n".join([*lines[: at + 1], *plant.rstrip("\n").split("\n"), *lines[at + 1 :]])
+
+    if where == "update_decide":
+        core = planted(core)
+    else:
+        adapters = planted(adapters)
+    assert _decision_network(core, adapters), f"a network call planted in {where} went unseen"
+
+
 
 def test_only_the_update_flag_reaches_this_module_from_the_server():
     """Nothing on a host's path may reach a network call. Structural, over `mcpserver`'s AST.
