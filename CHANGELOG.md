@@ -582,6 +582,13 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     package does. Only CPython 3.13.x and 3.14.x move: `<p>a</p><!--><p>b</p><!---><p>c</p>` reads
     `a`, `c` (0.40 on 3.13/3.14: `a`, `b`, `c`), `<!--->x<!--x--!-->` reads no row (0.40 there:
     `x`); 3.11 and 3.12 answer as before.
+87. **The relationships of a member named with `.` / `..` segments are found where the npm
+    package finds them** (owner ruling G8 of 2026-12-10, "`.rels` of a `.`/`..` member name:
+    Node"). A workbook whose sheet is reached through a `/`-rooted Target written as
+    `xl/./worksheets/sheet1.xml` has its drawing relationships read from the normalised
+    `xl/worksheets/_rels/sheet1.xml.rels` (0.40: `xl/./worksheets/_rels/sheet1.xml.rels`), so the
+    part's `media` omission counts the image in a package that keeps them there, and no longer in
+    one that keeps them at the path as written. Members without such a segment are unchanged.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

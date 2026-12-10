@@ -2047,9 +2047,117 @@ def doc_norm_join(base, target, *_):
     return posixpath.normpath(posixpath.join(base, target))
 
 
+def _node_posix_normalize_string(path, allow_above_root):
+    res = ""
+    last_segment_length = 0
+    last_slash = -1
+    dots = 0
+    code = ""
+    for i in range(len(path) + 1):
+        if i < len(path):
+            code = path[i]
+        elif code == "/":
+            break
+        else:
+            code = "/"
+        if code == "/":
+            if last_slash == i - 1 or dots == 1:
+                pass
+            elif dots == 2:
+                if len(res) < 2 or last_segment_length != 2 or res[-1] != "." or res[-2] != ".":
+                    if len(res) > 2:
+                        last_slash_index = res.rfind("/")
+                        if last_slash_index == -1:
+                            res = ""
+                            last_segment_length = 0
+                        else:
+                            res = res[:last_slash_index]
+                            last_segment_length = len(res) - 1 - res.rfind("/")
+                        last_slash = i
+                        dots = 0
+                        continue
+                    if len(res) != 0:
+                        res = ""
+                        last_segment_length = 0
+                        last_slash = i
+                        dots = 0
+                        continue
+                if allow_above_root:
+                    res += "/.." if len(res) > 0 else ".."
+                    last_segment_length = 2
+            else:
+                segment = path[last_slash + 1:i]
+                res = f"{res}/{segment}" if len(res) > 0 else segment
+                last_segment_length = i - last_slash - 1
+            last_slash = i
+            dots = 0
+        elif code == "." and dots != -1:
+            dots += 1
+        else:
+            dots = -1
+    return res
+
+
+def _node_posix_normalize(path):
+    if path == "":
+        return "."
+    absolute = path[0] == "/"
+    trailing = path[-1] == "/"
+    path = _node_posix_normalize_string(path, not absolute)
+    if path == "":
+        return "/" if absolute else ("./" if trailing else ".")
+    if trailing:
+        path += "/"
+    return "/" + path if absolute else path
+
+
+def _node_posix_dirname(path):
+    if path == "":
+        return "."
+    has_root = path[0] == "/"
+    end = -1
+    matched_slash = True
+    for i in range(len(path) - 1, 0, -1):
+        if path[i] == "/":
+            if not matched_slash:
+                end = i
+                break
+        else:
+            matched_slash = False
+    if end == -1:
+        return "/" if has_root else "."
+    if has_root and end == 1:
+        return "//"
+    return path[:end]
+
+
+def _node_posix_basename(path):
+    start = 0
+    end = -1
+    matched_slash = True
+    for i in range(len(path) - 1, -1, -1):
+        if path[i] == "/":
+            if not matched_slash:
+                start = i + 1
+                break
+        elif end == -1:
+            matched_slash = False
+            end = i + 1
+    return "" if end == -1 else path[start:end]
+
+
+def _node_posix_join(*parts):
+    joined = "/".join(part for part in parts if part)
+    return "." if joined == "" else _node_posix_normalize(joined)
+
+
 def doc_rels_member_of(member, *_):
     import posixpath
 
+    if any(segment in (".", "..") for segment in member.split("/")):
+        return _node_posix_join(
+            _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
+        )
     return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
 
 

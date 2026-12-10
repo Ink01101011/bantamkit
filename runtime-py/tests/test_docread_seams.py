@@ -460,14 +460,8 @@ KNOWN: set[str] = {
     # reader: every use (`numFmtId`, a style index, a shared-string index, a part key) is a
     # lookup both sides miss at that size, and none is printed.
     "pyInt('999999999999999999999999999999',): node 1e+30 python 999999999999999999999999999999",
-    # NEW in J96-4, UNRULED: Node's `posix.join` normalises the `.rels` path of a member whose
-    # name carries `.` or `..` segments, `posixpath.join` does not. Reachable only through a
-    # crafted package: a `/`-rooted sheet Target is used as written, so a zip holding a member
-    # literally named `xl/./worksheets/sheet1.xml` has its drawing rels looked up at two paths.
-    "relsMemberOf('xl/./worksheets/sheet1.xml',): node 'xl/worksheets/_rels/sheet1.xml.rels' "
-    "python 'xl/./worksheets/_rels/sheet1.xml.rels'",
-    "relsMemberOf('xl/../xl/a.xml',): node 'xl/_rels/a.xml.rels' python "
-    "'xl/../xl/_rels/a.xml.rels'",
+    # (Until J98-2 also `relsMemberOf` of a member named with `.` / `..` segments, found by
+    # J96-4: ruled "Node" by the owner on 2026-12-10, both halves answer alike since.)
 }
 
 

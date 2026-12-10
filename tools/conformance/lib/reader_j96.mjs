@@ -61,6 +61,8 @@ export const G8_RULINGS = {
   'j96-charset-trailing-comment.mht': { id: 'DC6', side: 'Python' },
   'j96-charset-single-quotes.mht': { id: 'DC6', side: 'Python' },
   'j96-charset-doubled-quotes.mht': { id: 'DC6', side: 'Python' },
+  'j96p-rels-of-dot-segment-member-normalised.xlsx': { id: '.rels', side: 'Node' },
+  'j96p-rels-of-dot-segment-member-as-written.xlsx': { id: '.rels', side: 'Node' },
 };
 
 // ------------------------------------------------------------------ a raw zip writer
@@ -621,6 +623,26 @@ function unruledShapes() {
  * (`relsMemberOf`, `test_docread_seams.py`); `docread.ts` at 9831c24e joined the same way, so it
  * predates the generated reader.
  */
+/**
+ * J98-2: the `.rels` ruling's other edge, a `..` segment (`xl/worksheets/../worksheets/
+ * sheet1.xml`), its relationships at the normalised path: both look there since the ruling.
+ */
+function j98RelsShapes() {
+  const written = 'xl/worksheets/../worksheets/sheet1.xml';
+  const drawingRels = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>';
+  return {
+    'rels-of-dotdot-segment-member.xlsx': rawZip([
+      member('[Content_Types].xml', CT),
+      member('xl/workbook.xml', WB),
+      member('xl/_rels/workbook.xml.rels', wbRels(`/${written}`)),
+      member(written, SHEET),
+      member('xl/worksheets/_rels/sheet1.xml.rels', drawingRels),
+      member('xl/media/image1.png', 'png'),
+    ]),
+  };
+}
+
 function unruledShapesJ96P() {
   const written = 'xl/./worksheets/sheet1.xml';
   const drawingRels = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
@@ -686,6 +708,7 @@ export function j96Files() {
   for (const [k, v] of Object.entries(j98XmlShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(j98CharsetShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(j98HtmlShapes())) agree[`j98-${k}`] = Buffer.from(v, 'utf8');
+  for (const [k, v] of Object.entries(j98RelsShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(xmlShapes())) agree[`j96-xml-${k}.xlsx`] = xmlBook(v);
   for (const [k, v] of Object.entries(xmlEncodedShapes())) agree[`j96-${k}.xlsx`] = rawZip(book({}, v));
   for (const [k, v] of Object.entries(htmlShapes())) agree[`j96-html-${k}.html`] = Buffer.from(v, 'utf8');

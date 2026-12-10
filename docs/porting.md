@@ -5102,7 +5102,7 @@ segments (`xl/./worksheets/sheet1.xml` -> `xl/worksheets/_rels/sheet1.xml.rels`)
 does not. It is reachable only through a crafted package (a `/`-rooted sheet Target is used as
 written, so a member literally named that way has its drawing rels looked up at two different
 paths); it predates this unit (`docread.ts` at 9831c24e joins the same way); J96-P pins it in
-`--suite docread` (below).
+`--suite docread` (below). Ruled "Node" by the owner on 2026-12-10 and landed by J98-2 (below).
 
 The sweep (three-way, scripts in the unit's scratch): J96-1's corpus (406 real files, 658 mutated, 77
 XML, 228 HTML, 321 text, 104 charset-label MIME files, 11 MIME header files, the astral page file)
@@ -5209,7 +5209,8 @@ port (`posix.join`) counts the sheet's image on the part in the first, the refer
 (`posixpath.join`) in the second. `--suite docread`: `ruling: j96p-rels-of-dot-segment-member-*.xlsx`
 (`UNRULED DIVERGENCE (J96-P)`, required to differ) and a literal per side in
 `lib/reader_j96.pins.json` (red when the two are swapped). Not ruled; neither side is right about
-both.
+both. **Ruled "Node" by the owner on 2026-12-10 and landed by J98-2: both files are agreeing ruled
+cases now, one literal each (J98-2 section).**
 
 Recorded: a MIME `charset` label holding a NUL (J96-1's `l010.mht`). v0.40.0 raised `ValueError:
 embedded null character` out of `extract`; since #344 (J90-P8F, `stdlib312.codec_decode`) the label
@@ -5402,6 +5403,7 @@ db0b5f5e's code). Where the ruled side is Python, its pin is the J96-1 Python pi
 | DC1 / DC2 | nothing: `johab`, `cp950`, the four JIS X 0213 modules and the five `iso2022_jp_*` beyond 0208 stay as they are; `lib/charsets_j96.mjs` moves them from UNRULED to `G8_RULED_DIFFERENT`, a `ruling:` case each ("no decoder on Node"), STALE if they ever agree, their per-side pins dropped | neither | unchanged (ruled different) |
 | DC3-DC5 | `_decoded_payload` (docread.py) reads `unicode_escape`, `raw_unicode_escape`, `charmap` and `punycode` as UTF-8 with replacement (`_UTF8_READ_MODULES`; J90-P8F's 3.12 punycode check is gone with it) | Python | `caf\u00e9` under `unicode_escape`: `café` -> `caf\u00e9`, a lone surrogate's `UnicodeEncodeError` out of `extract` -> read; `charmap` latin-1 -> UTF-8; `punycode` `bücher` -> `bcher-kva` (migration row 85) |
 | DC6 | `contentCharset` reads `get_content_charset()` as `policy.default` does: `renderedContentType` is `email._header_value_parser.parse_content_type_header` ported statement for statement (CFWS and nested comments, quoted pairs, encoded words in quoted strings and phrases with `q` / `b` and a port of `binascii.a2b_base64` in both modes, RFC 2231 sections, the extended-value hacks, `MimeParameters.params` and `__str__`, `utils._sanitize`), then compat32's `_parseparam`, `utils.decode_params` and `get_content_charset`'s RFC 2231 triple (`policyParam`) | Node | `charset="c\p1252"`, `charset=cp1252 (comment)`: `caf�` -> `café`; `charset='cp1252'`, `charset=""cp1252""`: `café` -> `caf�`; `rfc2231-charset.eml`: `caf� au lait` -> `café au lait`; `charset*="utf-8''"` read -> `IndexError` escapes, as on Python |
+| `.rels` of a `.` / `..` member name | `doc_rels_member_of` (adapters.py): a member with a `.` or `..` segment is looked up at Node's `posix.join(posix.dirname(m), '_rels', posix.basename(m) + '.rels')`, Node's `normalize` / `dirname` / `basename` / `join` ported statement for statement (`_node_posix_*`); every other member keeps `posixpath.join` | Python | `xl/./worksheets/sheet1.xml`: `xl/./worksheets/_rels/sheet1.xml.rels` -> `xl/worksheets/_rels/sheet1.xml.rels` (migration row 87) |
 | DH1 | `_HtmlText` subclasses CPython 3.12.13's `HTMLParser`, vendored byte for byte as `runtime-py/src/bantamkit/_htmlparser312.py` (the `_argparse312` pattern; ruff-excluded), and the capped-`unescape` rebinding is built over that module's globals, so `HTML_UNESCAPE_BOUNDED` is True and the reaching set is empty on every interpreter | Python on 3.13.x / 3.14.x only | `<p>a</p><!--><p>b</p><!---><p>c</p>`: `a`,`b`,`c` -> `a`,`c` (migration row 86) |
 
 The zip rows' edges are agreeing shapes now (`j98-zip-*` in `lib/reader_j96.mjs`): a local name
@@ -5452,6 +5454,15 @@ new): 30,000 parameter-shaped headers (names `charset`, `charset*`, `charset*N*`
 commented, RFC 2231, encoded) moved 19,838 Node answers, every one to Python's, 0 differ after; two
 seeded sweeps of 20,000 and 30,000 random headers moved 1,189 and 1,710 Node charsets, 0 charsets
 differ after, 0 new differences.
+
+The `.rels` row's measurement (J98-2 scratch): over 15,390 member names built from `xl`, `a.xml`,
+empty, `.`, `..`, `...`, `_rels`, `x/`, `/`, `a b`, `.a` (one to four segments) and 60,000 random
+names over `/`, `.`, `a`, `b`, the ported Node functions answer what `relsMemberOf` answers on Node
+for every one; the Python half moved on the 6,898 names with a `.` / `..` segment, each to Node's
+answer, and on no other. 4,029 names WITHOUT such a segment still differ and are NOT changed,
+because the ruling names `.` / `..` only: a doubled `/` (`a//b.xml`: Node folds it, `posixpath`
+keeps it) and a trailing `/` (Node's `dirname` / `basename` skip it, `posixpath`'s do not). Both are
+reachable the same way (a `/`-rooted Target used as written). Reported to the owner, not decided.
 
 Pre-existing, outside every G8 row, found by that sweep and NOT changed: `get_content_type()` reads
 the RENDERED header on Python and the raw one on Node, so a `Content-Type` whose type carries a
