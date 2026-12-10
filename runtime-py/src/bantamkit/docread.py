@@ -1,4 +1,18 @@
-"""Deterministic text extraction, addressable by part and row, dispatched on what a file IS.
+"""Text extraction from the documents a user hands over — addressable by part and row.
+
+GENERATED SINCE #316 G8 (J96-4). Everything this module decides — what a file IS (`sniff`), the
+xlsx / docx / html / mhtml / text rows and their omissions, `extract`, `page` and its byte cut,
+every ceiling and every refusal sentence — is `bantamkit._generated.docread`, compiled from
+`runtime-ts/src/docread.ts`. What is left here is the Python face over it (the frozen
+`Document` / `Part` / `Omission` / `Page` / `Container`, the public names and the ceilings tests
+set) and the parsers the generated reader reaches through `runtime-ts/src/docseams.ts`'s
+adapter rows, which are this module's own: `zipfile` / `zlib`, expat, `html.parser` (`html_rows`),
+`email` and CPython's codecs (`_decoded_payload`). The pdf and `.doc` / `.rtf` arms (`pdfread`,
+`textutil`) are Python-only and stay hand-written here (`extract_pdf`, `extract_textutil`).
+
+The original module notes follow.
+
+Deterministic text extraction, addressable by part and row, dispatched on what a file IS.
 
 Standard library only — `zipfile` and `xml.etree` — so the runtime dependency list stays at
 three packages. J10-PREP measured that this is sufficient: 13 of 13 real Excel- and
@@ -134,64 +148,48 @@ the ratio between the two ranging 0.0033×–5.48× across 13 real files, a spre
 caller that budgets from `stat().st_size` is wrong by up to three orders of magnitude.
 """
 
+
 from __future__ import annotations
 
-import codecs
+import codecs  # noqa: F401  (kept importable: tests and callers reach `docread.codecs`)
 import email
 import email.message
 import email.policy
 import html.parser
 import os
-import posixpath
+import posixpath  # noqa: F401  (module names the hand-written reader exposed, kept importable)
 import re
 import subprocess
 import types
-import zipfile
-import zlib
+import xml.etree.ElementTree as ET  # noqa: F401, N817
+import zipfile  # noqa: F401
+import zlib  # noqa: F401
 from dataclasses import dataclass
 from pathlib import Path
-from xml.etree import ElementTree as ET
 
 from bantamkit import pdfread
-from bantamkit.client import BantamError
+from bantamkit.client import BantamError  # noqa: F401  (the base `DocumentReadError` extends)
 
 from . import stdlib312 as _stdlib312
+from ._generated import docread as _g
 
-NS_S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-NS_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+NS_S = _g.NS_S
+NS_W = _g.NS_W
+NS_R = _g.NS_R
 
-# Read directly, by this module, with nothing outside the standard library.
-SUPPORTED = ("text", "xlsx", "docx", "pdf", "html", "mhtml")
-# Read only if the host has `/usr/bin/textutil`. Probed, never assumed — see `textutil_path`.
-TEXTUTIL_SUPPORTED = ("doc", "rtf")
-TEXTUTIL = "/usr/bin/textutil"
+# Read directly, by this module, with nothing outside the standard library. Printed by
+# `_unsupported_remedy`, so the sentence lists the formats in exactly this order.
+SUPPORTED = tuple(_g.SUPPORTED)
+# Read by converting through the host's `textutil`. Not stdlib, so named apart from SUPPORTED.
+TEXTUTIL_SUPPORTED = tuple(_g.TEXTUTIL_SUPPORTED)
+TEXTUTIL = _g.TEXTUTIL
 TEXTUTIL_TIMEOUT = 60
-DEFAULT_ROW_LIMIT = 50
-# The page ceilings every pager over this module shares: `evalrun`'s `document_read` and
-# `mcpserver`'s `bantamkit_read` (job43) slice with the same three numbers, and they live here
-# so that neither has to import the other to agree. The byte ceiling is the READER's, not the
-# loop's: `page()` stops on a row boundary and reports the shortfall out of band, whereas a
-# loop that cut an over-budget observation in band would hand the model a page that lies
-# about where it stopped.
-PAGE_MAX_ROWS = 200
-PAGE_MAX_BYTES = 3072
-# The most of ONE plain-text file this reader will materialise. Plain text is the only
-# container here whose size no structure bounds, and it is now the majority of what `extract`
-# is handed, so "read the whole thing" needs a stated ceiling rather than a hope.
-#
-# It is not hypothetical. MEASURED 2026-08-21 over `~/Documents/Claude/Projects`,
-# `~/Documents` and `~/Downloads` (pruned at node_modules, .venv, venv, .git, __pycache__,
-# dist, build, .next, target, site-packages, .cache): 116,529 files sniff as `text` and the
-# largest is a 764,017,864-byte `.sql` dump, with a 134,000,722-byte one behind it. Reading
-# either whole is a different failure from refusing it.
-#
-# 16 MiB, because that is measured to cover the corpus and to cost little. Every one of the
-# 43,629 text files under `~/Documents/Claude/Projects` is smaller than it (largest 1,474,568
-# bytes, 11x under) and so are 116,527 of the 116,529 across all three roots; materialising
-# 16 MiB of log measured 58.2 MiB peak and 0.04 s, against 232.1 MiB for 64 MiB and roughly
-# 2.7 GB for that 764 MB file read whole. Named, not inlined, so a bar can vary it and prove
-# the shortfall is REPORTED rather than the content quietly truncated.
+DEFAULT_ROW_LIMIT = int(_g.DEFAULT_ROW_LIMIT)
+# The most rows one `page` call may return, and the default byte ceiling on that window. Both
+# are the MCP tool's (`mcpserver.py`), declared here so the two runtimes' readers state them.
+PAGE_MAX_ROWS = int(_g.PAGE_MAX_ROWS)
+PAGE_MAX_BYTES = int(_g.PAGE_MAX_BYTES)
+# How much of a plain-text file (and of an `.html` / `.mhtml`'s markup) this reader reads.
 TEXT_MAX_BYTES = 16 * 1024 * 1024
 
 # The subjects an `Omission` can carry. Stable tokens, because a renderer switches on them.
@@ -244,12 +242,11 @@ OMIT_UNPLACED_CELL = "unplaced-cell"
 # reader could not put in the rows.
 OMIT_DUPLICATE_CELL = "duplicate-cell"
 
-
-class DocumentReadError(BantamError):
-    """Extraction failed. The message names what was seen, never just the format's own error.
-
-    A reader that lets a bare `BadZipFile` reach the agent has told it nothing it can act on.
-    """
+# The generated refusal class (`runtime-ts/src/docerror.ts`): a `bantamkit.client.BantamError`.
+# Named as this module's (J96-X): the hand-written class was `bantamkit.docread.DocumentReadError`,
+# and that is what a traceback's last line, a pickle and `__module__` still say.
+DocumentReadError = _g.DocumentReadError
+DocumentReadError.__module__ = __name__
 
 
 @dataclass(frozen=True)
@@ -265,15 +262,9 @@ class Omission:
     - `count` — how many. Never an estimate, never a flag.
     - `size` — bytes those things occupy in the container, `0` when that is not knowable.
     - `where` — the column letters it applies to, in column order; `()` for the whole part.
-    - `what` — the exact machine fact: the `numFmt` format code, the MIME types. What a caller
-      needs to act on the omission itself rather than merely be told about it.
+    - `what` — the exact machine fact: the `numFmt` format code, the MIME types.
     - `facts` — named counts, in a fixed order, for a subject that needs MORE THAN ONE number
-      to say what it is. `count`/`size`/`what` are three slots; a subject whose reason is a
-      choice between four cases does not fit in them, and cramming it in was measured to be
-      illegible rather than merely tight: the first reader to consult an `unread-page` record
-      read its `count` (the images on the page) as a number of PAGES and published a coverage
-      figure that was wrong. A number that has to be decoded is a number that will be. Every
-      entry is a name and an integer, and `what` is rendered FROM them so the two cannot
+      to say what it is (`unread-page`); `what` is rendered FROM them so the two cannot
       disagree.
     """
 
@@ -315,10 +306,6 @@ class Part:
         return len("\n".join(self.rows).encode())
 
 
-# An index-shaped part key: what `Document.part` hands to `int()`. ASCII on purpose.
-_INDEX_KEY = re.compile(r"-?[0-9]+")
-
-
 @dataclass(frozen=True)
 class Document:
     kind: str
@@ -330,30 +317,13 @@ class Document:
         return sum(p.text_bytes for p in self.parts)
 
     def part(self, key: str | int) -> Part:
-        """Resolve by exact sheet name, else by 0-based index. Names win over numeric keys."""
-        for p in self.parts:
-            if p.name == key:
-                return p
-        # The guard has to be EXACTLY what `int()` below accepts, or the ValueError leaks:
-        # `"--1".lstrip("-").isdigit()` was True and `int("--1")` raised, and `"²".isdigit()`
-        # is True while `int("²")` raises too. Measured on the wire (job43 R4): the model saw
-        # `isError: invalid literal for int() with base 10: '--1'` instead of the unknown-part
-        # sentence. An index is an optionally-negative run of ASCII digits — the same rule the
-        # Node port applies — and anything else is a NAME this document does not have.
-        # ... and `int()` refuses one more shape the regex admits: CPython caps a decimal
-        # string at 4300 digits (`sys.int_info.str_digits_check_threshold`) and raises
-        # `ValueError` past it. Measured (job43 F2): a 4301-digit key reached the wire as
-        # `isError: Exceeds the limit (4300 digits) for integer string conversion`. No
-        # document has that many parts, so a key `int()` rejects is simply not an index.
-        if isinstance(key, int) or (isinstance(key, str) and _INDEX_KEY.fullmatch(key)):
-            try:
-                index = int(key)
-            except ValueError:
-                index = -1
-            if 0 <= index < len(self.parts):
-                return self.parts[index]
-        names = ", ".join(repr(p.name) for p in self.parts)
-        raise DocumentReadError(f"no part {key!r}; this document has {len(self.parts)}: {names}")
+        """Resolve by exact sheet name, else by 0-based index. Names win over numeric keys.
+
+        The generated `Document.part` (`docread.ts`) decides; a key that is neither a `str` nor
+        an `int` is answered here, as the hand-written reader answered it (`no part <repr>`),
+        because the generated code reads every non-number as a string.
+        """
+        return _part_of(self, key)
 
 
 @dataclass(frozen=True)
@@ -375,9 +345,6 @@ class Page:
 def _clean(text: str) -> str:
     """One rendered row is one line: no embedded newline or tab may survive a cell value."""
     return text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
-
-
-# --------------------------------------------------------------- what a file IS, from bytes
 
 
 @dataclass(frozen=True)
@@ -403,130 +370,22 @@ class Container:
 
 
 # The canonical suffixes of each sniffable container. Used ONLY to detect disagreement.
-SUFFIX_KINDS = {
-    "xlsx": "xlsx",
-    "docx": "docx",
-    "pptx": "pptx",
-    "pdf": "pdf",
-    "doc": "doc",
-    "xls": "doc",
-    "ppt": "doc",
-    "rtf": "rtf",
-    "htm": "html",
-    "html": "html",
-    "mht": "mhtml",
-    "mhtml": "mhtml",
-    "eml": "mhtml",
-    "mov": "isobmff",
-    "mp4": "isobmff",
-    "m4a": "isobmff",
-    "m4v": "isobmff",
-    "png": "png",
-    "jpg": "jpeg",
-    "jpeg": "jpeg",
-    "gif": "gif",
-    "gz": "gzip",
-    "zip": "zip",
-}
+# The generated reader's own dicts (J96-X): an entry a caller sets in either reaches `sniff`, as it
+# reached the hand-written one; a dict a caller binds in their place reaches it through `_sync`.
+SUFFIX_KINDS = _g.SUFFIX_KINDS
+_WHAT = _g._WHAT
 
-# The phrase each container is named by, so a refusal and a sniff cannot drift apart.
-_WHAT = {
-    "doc": "an OLE2 compound file (the pre-2007 Office binary)",
-    "rtf": "an RTF document",
-    "woff2": "a WOFF2 web font",
-    "woff": "a WOFF web font",
-    "zstd": "a zstd-compressed stream",
-    "xz": "an xz-compressed stream",
-    "sqlite": "a SQLite 3 database",
-    "wasm": "a WebAssembly module",
-}
-
-# Leading magic that settles a container outright, longest prefix first.
-_MAGIC = (
-    (b"%PDF-", "pdf"),
-    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "doc"),
-    (b"{\\rtf", "rtf"),
-    (b"\x89PNG\r\n\x1a\n", "png"),
-    (b"\xff\xd8\xff", "jpeg"),
-    (b"GIF8", "gif"),
-    (b"\x1f\x8b", "gzip"),
-    (b"Rar!\x1a\x07", "rar"),
-    (b"7z\xbc\xaf\x27\x1c", "7z"),
-    (b"%!PS", "postscript"),
-    (b"\x7fELF", "elf"),
-    (b"BZh", "bzip2"),
-    # ADDED 2026-08-22 after counting what actually lands in `unknown` on the real corpus
-    # under ~/Downloads and ~/Documents/Claude/Projects. Of 5,036 files this reader called
-    # "not a recognised container", 977 carry one of these signatures: 818 WOFF2, 146 zstd,
-    # 7 SQLite, 6 PE. Naming them does not make any of them READABLE — a font carries no
-    # prose and the refusal stands either way — but "it is a WOFF2 web font" tells a caller
-    # what it is holding, and "not a recognised container; it starts with b'wOF2...'" tells
-    # them to go and look it up. The refusal is the product here, so its accuracy is the
-    # feature.
-    (b"SQLite format 3\x00", "sqlite"),
-    (b"\xfd7zXZ\x00", "xz"),
-    # THE FONT SIGNATURES CARRY THEIR FLAVOUR, AND THE FIRST DRAFT OF THIS TABLE DID NOT.
-    # `wOF2` alone is four ASCII characters, and this table is consulted BEFORE
-    # `_text_kind`: a note beginning "wOF2 is a font container format" was classified
-    # `woff2` and refused as a font. The node written to keep the "four bytes is long
-    # enough" claim honest is the thing that refuted it, on the same afternoon it was
-    # written. Including the sfnt flavour makes the signature eight bytes with four of
-    # them non-printable, which prose cannot reach by accident. Measured: all 818 WOFF2
-    # files on the real corpus carry flavour 00010000, so nothing is lost by requiring it.
-    (b"wOF2\x00\x01\x00\x00", "woff2"),
-    (b"wOF2OTTO", "woff2"),
-    (b"wOFF\x00\x01\x00\x00", "woff"),
-    (b"wOFFOTTO", "woff"),
-    (b"\x28\xb5\x2f\xfd", "zstd"),
-    (b"\x00asm", "wasm"),
-    # DELIBERATELY ABSENT. `OTTO` on its own, for the reason above and with no corpus file
-    # to justify the risk: "OTTOman" is a word. `MZ`, the DOS/PE header, worth 6 files
-    # here: two bytes is short enough that ordinary prose starts with them. TrueType's
-    # `\x00\x01\x00\x00` bare, which collides with too much else — none of the 2,347
-    # four-zero-byte files here are fonts.
-)
-# A zip is not a format, it is a box. Its member list says what is in the box.
-_ZIP_MEMBERS = (
-    ("xl/workbook.xml", "xlsx"),
-    ("word/document.xml", "docx"),
-    ("ppt/presentation.xml", "pptx"),
-)
-# How much of a file `sniff` looks at. Named, not inlined, so a bar can vary it and prove the
-# verdict does not move with it -- the value is an efficiency choice and nothing more.
-_HEAD_BYTES = 4096
+# How many bytes `sniff` reads to cast its verdict. Tests set it (`monkeypatch.setattr`); every
+# call below hands the current value to the generated reader (`_sync`).
+_HEAD_BYTES = int(_g.HEAD_BYTES)
+# The HTML head `sniff` looks for, the Python half of `htmlHead` (`docseams.ts`).
 _HTML_HEAD = re.compile(r"<(?:!doctype\s+html|html\b|head\b|body\b)", re.IGNORECASE)
-_MIME_HEADER = re.compile(r"^[A-Za-z][A-Za-z0-9\-]*:[ \t]")
-
-
-def _zip_kind(path: Path, head: bytes) -> Container:
-    named = path.suffix.lower().lstrip(".")
-    try:
-        with zipfile.ZipFile(path) as zf:
-            names = zf.namelist()
-            members = set(names)
-            # `_read`, not `zf.read`: an encrypted `mimetype` is the encrypted sentence naming
-            # that member, never "damaged" (review round 3 measured the latter on an .odt).
-            mimetype = ""
-            if "mimetype" in members:
-                mimetype = _read(zf, "mimetype", path).decode(errors="replace")
-    except (zipfile.BadZipFile, OSError, KeyError):
-        return Container(
-            "zip", f"a truncated or damaged zip archive (it starts with {head[:8]!r})", named
-        )
-    for member, kind in _ZIP_MEMBERS:
-        if member in members:
-            return Container(kind, f"an OOXML package holding {member}", named)
-    if mimetype.startswith("application/vnd.oasis.opendocument"):
-        return Container("odf", f"an OpenDocument package ({mimetype})", named)
-    sample = ", ".join(sorted(members)[:5]) or "(empty archive)"
-    return Container("zip", f"a zip archive that is no OOXML package; it holds: {sample}", named)
-
 
 # The C0 codes a plain-text document legitimately carries: tab, the newline family, and ESC.
-# ESC is the ECMA-48 introducer for the ANSI colour sequences that ordinary terminal logs are
-# written with, and a coloured log is a document a reader can hand back. Every other C0 code --
-# NUL first among them -- is binary framing, and its presence is taken as evidence these bytes
-# are not text. This is a rule about which codes mean what, not a tolerance to be tuned.
+# Every other C0 code is binary framing. Read at call time, as the hand-written reader read them
+# (J96-X): `sniff`'s text test asks `_is_binary_control` (which reads `_TEXT_CONTROLS`) through
+# `hasBinaryControl`, and `extract_text` searches `_BINARY_CONTROL` through `binaryControl`
+# (`docseams.ts`); a caller that rebinds one of them here is read there.
 _TEXT_CONTROLS = frozenset({0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1B})
 
 
@@ -535,114 +394,10 @@ def _is_binary_control(ch: str) -> bool:
     return code < 0x20 and code not in _TEXT_CONTROLS
 
 
-def _decode_head(head: bytes) -> str | None:
-    """Decode a TRUNCATED sample, tolerating a character the sample cut in half.
-
-    Where the read stopped is a fact about this reader, never a fact about the file, so it must
-    not be allowed to decide the verdict. An incremental decoder holds an incomplete final
-    character back instead of failing on it; only a genuinely invalid sequence -- one that no
-    continuation could complete -- returns None. Raising the sample size would only move the
-    boundary; this removes its vote.
-    """
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    # A boundary exists exactly when the read hit its cap, and `final` is lowered exactly
-    # there. A file shorter than the cap was read whole, so a dangling partial character in it
-    # is real damage rather than an artefact of sampling, and still refuses.
-    try:
-        return decoder.decode(head, final=len(head) < _HEAD_BYTES)
-    except UnicodeDecodeError:
-        return None
-
-
-def _text_kind(head: bytes, named: str) -> Container | None:
-    """MHTML, HTML, or plain text — the three that have no magic number to check."""
-    text = _decode_head(head)
-    if text is None:
-        return None
-    stripped = text.lstrip("﻿ \t\r\n")
-    lines = [line for line in stripped.splitlines() if line.strip()]
-    if lines and _MIME_HEADER.match(lines[0]):
-        block = "\n".join(lines[:20]).lower()
-        if "mime-version:" in block or "content-type:" in block:
-            return Container("mhtml", "a MIME message / MHTML web archive", named)
-    if _HTML_HEAD.search(stripped[:2048]):
-        return Container("html", "an HTML document", named)
-    if not any(_is_binary_control(ch) for ch in text):
-        return Container("text", "plain text in no document container", named)
-    return None
-
-
-def sniff(path: str | Path) -> Container:
-    """What `path` IS. Magic bytes, then a zip's member list. The suffix is never consulted.
-
-    This is the whole of the "do not trust the suffix" rule, in one function, so that every
-    caller — the extractor and the refusal alike — reads the file the same way.
-    """
-    path = Path(path)
-    if _stdlib312.path_is_dir(path):
-        raise DocumentReadError(f"{path} is a directory, not a document")
-    if not _stdlib312.path_exists(path):
-        raise DocumentReadError(f"no such file: {path}")
-    named = path.suffix.lower().lstrip(".")
-    with path.open("rb") as handle:
-        head = handle.read(_HEAD_BYTES)
-    if not head:
-        return Container("empty", "an empty file (0 bytes)", named)
-    if head[:2] == b"PK":
-        return _zip_kind(path, head)
-    for magic, kind in _MAGIC:
-        if head.startswith(magic):
-            if kind == "pdf":
-                version = head[1:8].decode("latin-1").strip()
-                return Container("pdf", f"a PDF document ({version})", named)
-            return Container(kind, _WHAT.get(kind, f"a {kind} file"), named)
-    if head[4:8] == b"ftyp":
-        brand = head[8:12].decode("latin-1").strip() or "?"
-        return Container(
-            "isobmff", f"an ISO base-media container, brand {brand!r} (video/audio)", named
-        )
-    guessed = _text_kind(head, named)
-    if guessed is not None:
-        return guessed
-    return Container("unknown", f"not a recognised container; it starts with {head[:12]!r}", named)
-
-
-def _refuse(path: Path, container: Container, remedy: str) -> DocumentReadError:
-    """The one refusal sentence, and it names the CONTENT before it names anything else."""
-    size = path.stat().st_size
-    lie = ""
-    if container.suffix_lies:
-        lie = f"; its name says .{container.named}, which its bytes do not"
-    return DocumentReadError(
-        f"cannot read {path.name}: it is {container.what}, {size} bytes on disk{lie}. {remedy}"
-    )
-
-
-def _unsupported_remedy() -> str:
-    direct = ", ".join(SUPPORTED[:-1]) + f" and {SUPPORTED[-1]}"
-    extra = ", ".join(TEXTUTIL_SUPPORTED[:-1]) + f" and {TEXTUTIL_SUPPORTED[-1]}"
-    return f"this reader reads {direct} directly, and {extra} through {TEXTUTIL}"
-
-
-def _open(path: Path) -> zipfile.ZipFile:
-    if not _stdlib312.path_exists(path):
-        raise DocumentReadError(f"no such file: {path}")
-    try:
-        return zipfile.ZipFile(path)
-    except zipfile.BadZipFile:
-        head = path.open("rb").read(8)
-        raise DocumentReadError(
-            f"{path.name} is not a zip archive, so it is not an OOXML document; "
-            f"it starts with {head!r} ({path.stat().st_size} bytes on disk)"
-        ) from None
-
-
-# Why a tolerant read of an optional member (`.rels`, `styles.xml`) yields nothing rather
-# than raising: malformed, absent, unreadable, encrypted (`RuntimeError`), unsupported method
-# (`NotImplementedError`, a `RuntimeError`), a lying checksum or a broken deflate stream.
-_UNREADABLE_OPTIONAL = (
-    ET.ParseError, KeyError, OSError, RuntimeError, zipfile.BadZipFile, zlib.error,
-)  # fmt: skip
+# The same set as a regex character class, so the scan runs in C rather than per character.
+_BINARY_CONTROL = re.compile(
+    "[" + "".join(re.escape(chr(code)) for code in range(0x20) if code not in _TEXT_CONTROLS) + "]"
+)
 
 
 # How much ONE MEMBER of a zip this reader will decompress and parse. The ceiling on the
@@ -670,279 +425,10 @@ _UNREADABLE_OPTIONAL = (
 # built from a severed member would carry text that is not what the file says. So the reader
 # stops and names the member, the number the file declares and its own ceiling.
 ZIP_MEMBER_MAX_BYTES = 16 * 1024 * 1024
-
-
-def _read(zf: zipfile.ZipFile, name: str, path: Path) -> bytes:
-    """One member this reader cannot do without, or a refusal in the reader's own words.
-
-    Two ways `ZipFile.read` refuses. A name that is not in the archive is a `KeyError`. A
-    member whose general-purpose flag bit 0 is set is `RuntimeError("File 'word/document.xml'
-    is encrypted, password required for extraction")` — and until job43 G1 that one crossed
-    the MCP wire as an `isError` frame carrying zipfile's text, on BOTH runtimes (measured on
-    `tests/data/docread/encrypted-member.docx`). The sentence names the member and the fact,
-    and nothing zipfile said: the Node `ZipReader` reads the same flag and must print the
-    same words.
-
-    Two more, found by review round 3 and measured on the reviewer's own files. A member whose
-    compression method `zipfile` has no decoder for (9, deflate64) is a `NotImplementedError`
-    — a `RuntimeError` subclass, so until H1 it printed the ENCRYPTED sentence; it is caught
-    first and names the method number instead. A member whose bytes do not check out is a
-    `BadZipFile` (`Bad CRC-32 for file 'word/document.xml'`) or a `zlib.error` (`Error -3
-    while decompressing data: invalid block type`), and both reached the wire as `isError`;
-    the damaged sentence carries the library's phrase in parentheses because the two are
-    different facts about the file (a stored checksum that lies, a deflate stream that is
-    not one), and it is the only part of the sentence the Node port cannot print from the
-    same words — the ruling in docs/porting.md quotes it.
-
-    And a fifth, which is not zipfile's: a member that decompresses past
-    `ZIP_MEMBER_MAX_BYTES`. The gate is the UNCOMPRESSED SIZE the central directory declares,
-    read before anything is decompressed, and it is deliberately the cheapest possible check —
-    a member that says it is 46 MB costs no inflate at all to refuse.
-
-    Those are the attacker's bytes, so the question is what a lying declaration buys, and the
-    answer was MEASURED rather than assumed: `zipfile.ZipExtFile` clamps its own output to
-    `ZipInfo.file_size` and checks the CRC of what it produced, so a member declaring 10 bytes
-    while holding 100,000 yields 10 bytes and `BadZipFile: Bad CRC-32` — declaring LOW is a
-    damaged file, not a way past the ceiling, and declaring HIGH is what this refuses. That
-    clamp is CPython's and not the format's: the Node port walks the archive with its own
-    reader, and if that reader does not clamp it owes the property a ceiling on the real read.
-    The property is the contract; the mechanism is not.
-    """
-    try:
-        declared = zf.getinfo(name).file_size
-        if declared > ZIP_MEMBER_MAX_BYTES:
-            raise DocumentReadError(
-                f"{path.name} is a zip but its {name} declares {declared} bytes uncompressed, "
-                f"past the {ZIP_MEMBER_MAX_BYTES} bytes this reader parses, "
-                "so this reader cannot parse it"
-            )
-        return zf.read(name)
-    except KeyError:
-        sample = ", ".join(sorted(zf.namelist())[:8]) or "(empty archive)"
-        raise DocumentReadError(
-            f"{path.name} is a zip but has no {name}; it contains: {sample}"
-        ) from None
-    except NotImplementedError:
-        method = zf.getinfo(name).compress_type
-        raise DocumentReadError(
-            f"{path.name} is a zip but its {name} uses compression method {method}, "
-            "which this reader cannot decompress"
-        ) from None
-    except RuntimeError:
-        raise DocumentReadError(
-            f"{path.name} is a zip but its {name} is encrypted, "
-            "so this reader cannot read it without a password"
-        ) from None
-    except (zipfile.BadZipFile, zlib.error) as exc:
-        raise DocumentReadError(
-            f"{path.name} is a zip but its {name} is damaged ({exc}), "
-            "so this reader cannot read it"
-        ) from None
-
-
-def _parse(data: bytes, member: str, path: Path) -> ET.Element:
-    """Parse one part this reader cannot do without, or refuse in the reader's own words.
-
-    A bare `&` in a `<t>` run is enough to make expat raise `ET.ParseError`, and until
-    job43 F2 that exception crossed the MCP wire as an `isError` frame carrying expat's
-    text (measured). The sentence deliberately carries NO line, column or parser phrase:
-    the Node port walks the XML with its own hand-written scanner, and a sentence built
-    from expat's diagnostics is one the two runtimes could never print identically.
-    `_rel_targets` and `_date_formats` are not routed through here on purpose — a broken
-    rels or styles part costs an omission or a date format, never the rows.
-    """
-    try:
-        return ET.fromstring(data)
-    except ET.ParseError:
-        raise DocumentReadError(
-            f"{path.name} is a zip but its {member} is not well-formed XML, "
-            "so this reader cannot parse it"
-        ) from None
-
-
-# ------------------------------------------- what an OOXML package holds that no row carries
-
-# Any member under a directory named `media` or `embeddings`: pictures, OLE objects, fonts
-# for an embedded chart. Taken from the archive's own member list, so the package-level count
-# cannot silently be zero even if the relationship graph below is unreadable.
-_MEDIA_MEMBER = re.compile(r"(?:^|/)(?:media|embeddings)/[^/]+$")
-
-
-def _media_index(zf: zipfile.ZipFile) -> dict[str, int]:
-    """Every embedded file in the package, mapped to its UNCOMPRESSED size."""
-    return {
-        info.filename: info.file_size
-        for info in zf.infolist()
-        if not _stdlib312.path_is_dir(info) and _MEDIA_MEMBER.search(info.filename)
-    }
-
-
-def _rel_targets(zf: zipfile.ZipFile, member: str, members: set[str]) -> list[str]:
-    """The in-package parts `member`'s `.rels` points at, resolved to archive paths.
-
-    External and hyperlink targets are dropped: they are not in the package, so they are not
-    something this reader failed to render. A `.rels` that will not parse yields nothing
-    rather than raising — a readable sheet must not become unreadable because its
-    relationship graph is malformed, and the package-level count is computed from the member
-    list instead, so nothing goes unreported.
-    """
-    rels = posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
-    if rels not in members:
-        return []
-    try:
-        tree = ET.fromstring(zf.read(rels))
-    except _UNREADABLE_OPTIONAL:
-        return []
-    out = []
-    for rel in tree:
-        target = rel.get("Target") or ""
-        if not target or rel.get("TargetMode") == "External" or "://" in target:
-            continue
-        if target.startswith("/"):
-            out.append(target.lstrip("/"))
-        else:
-            out.append(posixpath.normpath(posixpath.join(posixpath.dirname(member), target)))
-    return out
-
-
-def _anchored_media(zf: zipfile.ZipFile, member: str, media: dict[str, int]) -> dict[str, int]:
-    """The embedded files reachable from one part, one hop and two.
-
-    Two hops is what a worksheet needs: the sheet points at `xl/drawings/drawingN.xml` and the
-    DRAWING points at `xl/media/imageN.png`. One hop alone catches a sheet's own OLE objects.
-    """
-    members = set(zf.namelist())
-    reached: dict[str, int] = {}
-    for first in _rel_targets(zf, member, members):
-        if first in media:
-            reached[first] = media[first]
-            continue
-        for second in _rel_targets(zf, first, members):
-            if second in media:
-                reached[second] = media[second]
-    return reached
-
-
-# ECMA-376 18.8.30: the built-in number formats that are dates or times. Their codes are fixed
-# by the standard, so naming them here is quoting a spec, not guessing at a file.
-_BUILTIN_DATE_FORMATS = {
-    14: "mm-dd-yy",
-    15: "d-mmm-yy",
-    16: "d-mmm",
-    17: "mmm-yy",
-    18: "h:mm AM/PM",
-    19: "h:mm:ss AM/PM",
-    20: "h:mm",
-    21: "h:mm:ss",
-    22: "m/d/yy h:mm",
-    45: "mm:ss",
-    46: "[h]:mm:ss",
-    47: "mmss.0",
-}
-# 27-36 and 50-58 are the East Asian date built-ins. The standard makes them dates but leaves
-# the code locale-dependent, so this reader names the id and refuses to invent a code for it.
-_LOCALE_DATE_IDS = frozenset(range(27, 37)) | frozenset(range(50, 59))
-# Everything in a format code that is a literal rather than a field: a bracketed section
-# (`[$-409]`, `[Red]`, `[h]`), a quoted run (`"$"`, `" kg"`), a backslash escape (`\-`).
-_FORMAT_LITERAL = re.compile(r'\[[^\]]*\]|"[^"]*"|\\.')
-
-
-def _is_date_format(code: str) -> bool:
-    """Is this `numFmt` code a date or time format?
-
-    The cell's number format is the ONLY thing in an `.xlsx` that separates a serial date from
-    a plain number — `46235` is both, and nothing else in the file disambiguates them. So this
-    is the whole of the detection, and it is why the reader discloses rather than converts:
-    the answer here decides whether to say something, never what value to render.
-
-    Literals are removed first, because a currency format carries `"$"` and an accounting one
-    carries `\\(`, and a naive scan for `d` or `m` in the raw code would call both dates. Only
-    the first `;`-section is examined: the later sections are the negative/zero/text branches
-    and a date format does not use them for a different type.
-    """
-    bare = _FORMAT_LITERAL.sub("", code).split(";")[0].lower()
-    return any(ch in bare for ch in "ymdhs")
-
-
-def _date_formats(zf: zipfile.ZipFile) -> tuple[str, ...]:
-    """`cellXfs` index -> the date/time format code at that style, `""` when it is not one.
-
-    A cell's `s` attribute indexes `cellXfs`; that entry's `numFmtId` is either a built-in or
-    points into the file's own `<numFmts>`. Both are resolved here so the caller only has to
-    ask "does this style render a date".
-
-    DECLARED GAP (J25-D2). A `xl/styles.xml` that will not parse yields no formats and
-    therefore no disclosure, silently — which is the very failure this module was changed to
-    end, one level down. Unlike media there is no member-list fallback to fall back ON: the
-    formats exist nowhere else in the package, so there is no count to report. Refusing the
-    whole workbook is worse (the cells are readable and their values are right; only the
-    reason a number looks like `46235` is lost). It is left as a known limit rather than
-    papered over, and it is not hypothetical: a fixture with an unescaped `"` in a format code
-    made a test in `test_docread.py` pass for exactly this reason until a mutation run caught
-    it.
-    """
-    if "xl/styles.xml" not in zf.namelist():
-        return ()
-    try:
-        root = ET.fromstring(zf.read("xl/styles.xml"))
-    except _UNREADABLE_OPTIONAL:
-        return ()
-    custom = {}
-    for node in root.iter(NS_S + "numFmt"):
-        try:
-            custom[int(node.get("numFmtId") or -1)] = node.get("formatCode") or ""
-        except ValueError:
-            continue
-    cell_xfs = root.find(NS_S + "cellXfs")
-    out: list[str] = []
-    for xf in cell_xfs if cell_xfs is not None else ():
-        try:
-            fmt_id = int(xf.get("numFmtId") or 0)
-        except ValueError:
-            out.append("")
-            continue
-        if fmt_id in custom:
-            code = custom[fmt_id]
-            out.append(code if _is_date_format(code) else "")
-        elif fmt_id in _BUILTIN_DATE_FORMATS:
-            out.append(_BUILTIN_DATE_FORMATS[fmt_id])
-        elif fmt_id in _LOCALE_DATE_IDS:
-            out.append(f"built-in numFmtId {fmt_id} (locale-dependent date)")
-        else:
-            out.append("")
-    return tuple(out)
-
-
-def _letter(index: int) -> str:
-    """0 -> `A`. The inverse of `_column`, so an omission can name the column a lookup uses."""
-    letters = ""
-    index += 1
-    while index:
-        index, rem = divmod(index - 1, 26)
-        letters = chr(65 + rem) + letters
-    return letters
-
-
-_CELL_REF = re.compile(r"([A-Za-z]+)[0-9]+")
-# ECMA-376 gives a worksheet 16,384 columns, the last of them `XFD`. A reference past that
-# does not name a column of any workbook, so this reader will not build a row wide enough to
-# reach one. THE FORMAT'S NUMBER, not a limit invented here, which is why it is spelled as
-# the last column's name rather than as a round figure someone liked.
-XLSX_MAX_COLUMNS = 16384
-# Four letters is already 18,278 (`AAAA`), past `XFD` whatever the letters are. Checking the
-# LENGTH before the arithmetic is what keeps a megabyte of letters from being turned into a
-# megabyte-long integer on the way to being refused.
-_MAX_COLUMN_LETTERS = 3
-# Why a cell's own reference could not place it. Fixed strings, never the reference itself:
-# `r` is whatever the file says, and an omission that echoed it would carry the file's bytes
-# into the manifest with no bound at all.
-UNPLACED_SHAPE = "the column of a cell whose reference is not letters then digits"
-UNPLACED_RANGE = "the column of a cell past XFD, the last column the format has"
-# What a cell loses when a later cell in the same row claims its column. Fixed for the same
-# reason the two above are: the reference is the file's bytes and the column letter is this
-# reader's own, so only the letter travels — in `where`, bounded by `XLSX_MAX_COLUMNS`.
-DUPLICATE_CELL = "the text of a cell a later cell in the same row and column replaced"
-
+XLSX_MAX_COLUMNS = int(_g.XLSX_MAX_COLUMNS)
+UNPLACED_SHAPE = _g.UNPLACED_SHAPE
+UNPLACED_RANGE = _g.UNPLACED_RANGE
+DUPLICATE_CELL = _g.DUPLICATE_CELL
 # How much text ONE WORKBOOK may materialise, all sheets together. `XLSX_MAX_COLUMNS` bounds
 # a ROW and nothing bounded the document, which is a ceiling with a hole in it: the width is
 # bought a row at a time. MEASURED 2026-09-06 on both runtimes: 20,000 rows each holding one
@@ -968,295 +454,191 @@ DUPLICATE_CELL = "the text of a cell a later cell in the same row and column rep
 # number this reader cannot honestly produce.
 XLSX_MAX_TEXT_BYTES = 16 * 1024 * 1024
 
+# The generated reader states every one of these too (`docread.ts`); this module keeps them as
+# literals because they are its documented, monkeypatchable surface, and holds them equal here.
+for _name, _ours in (
+    ("TEXT_MAX_BYTES", TEXT_MAX_BYTES),
+    ("ZIP_MEMBER_MAX_BYTES", ZIP_MEMBER_MAX_BYTES),
+    ("XLSX_MAX_TEXT_BYTES", XLSX_MAX_TEXT_BYTES),
+    ("OMIT_MEDIA", OMIT_MEDIA),
+    ("OMIT_BLANK_ROWS", OMIT_BLANK_ROWS),
+    ("OMIT_NUMBER_FORMAT", OMIT_NUMBER_FORMAT),
+    ("OMIT_UNREAD_PAGE", OMIT_UNREAD_PAGE),
+    ("OMIT_UNMAPPED", OMIT_UNMAPPED),
+    ("OMIT_UNREAD_TAIL", OMIT_UNREAD_TAIL),
+    ("OMIT_SIZE_CAP", OMIT_SIZE_CAP),
+    ("OMIT_UNPLACED_CELL", OMIT_UNPLACED_CELL),
+    ("OMIT_DUPLICATE_CELL", OMIT_DUPLICATE_CELL),
+):
+    if getattr(_g, _name) != _ours:
+        raise ImportError(f"bantamkit.docread.{_name} disagrees with the generated reader")
+del _name, _ours
+
+
+# --------------------------------------------------------------- the generated reader, wrapped
+
+
+def _sync() -> None:
+    """Hand the generated reader every name of this module the hand-written reader read at call
+    time, which callers and tests may have set (`monkeypatch.setattr(docread, ...)`).
+
+    The generated functions read their module's globals at call time (interpreted and compiled
+    alike, none of them is `Final`; a function the generated code calls by a name a caller can
+    rebind here is a `[[rebound]]` row, so the compiled module reads it too), so a value set on
+    `bantamkit.docread` reaches them here: each name in `_SYNCED`, converted to the shape the
+    generated code holds, and each function in `_BRIDGED` through a bridge that hands the caller's
+    function the arguments the hand-written reader handed it (J96-X). A name set back to this
+    module's own value hands the generated module its own value back.
+    """
+    _g.TEXT_MAX_BYTES = TEXT_MAX_BYTES
+    _g.XLSX_MAX_TEXT_BYTES = XLSX_MAX_TEXT_BYTES
+    _g.ZIP_MEMBER_MAX_BYTES = ZIP_MEMBER_MAX_BYTES
+    _g.HEAD_BYTES = _HEAD_BYTES
+    _g.TEXTUTIL = TEXTUTIL
+    names = globals()
+    original = _ORIGINAL
+    for name, convert in _SYNCED:
+        value = names[name]
+        setattr(_g, name, _GENERATED[name] if value is original[name] else convert(value))
+    for watched, target, bridge in _BRIDGED:
+        if all(names[name] is original[name] for name in watched):
+            setattr(_g, target, _GENERATED[target])
+        else:
+            setattr(_g, target, bridge)
+
+
+def _path(path: str | Path) -> str:
+    """`str(Path(path))`: what the hand-written reader handed every call (and its TypeError)."""
+    return str(Path(path))
+
+
+def _int(value: object) -> int:
+    return value if type(value) is int else int(value)  # type: ignore[call-overload]
+
+
+def _omission(o: object) -> Omission:
+    if isinstance(o, Omission):
+        return o
+    return Omission(
+        o.subject,  # type: ignore[attr-defined]
+        _int(o.count),  # type: ignore[attr-defined]
+        _int(o.size),  # type: ignore[attr-defined]
+        tuple(o.where),  # type: ignore[attr-defined]
+        o.what,  # type: ignore[attr-defined]
+        tuple((name, _int(value)) for name, value in o.facts),  # type: ignore[attr-defined]
+    )
+
+
+def _document(doc: object) -> Document:
+    """The generated `Document` as this module's frozen one (the pdf/doc/rtf arms build that)."""
+    if isinstance(doc, Document):
+        return doc
+    return Document(
+        doc.kind,  # type: ignore[attr-defined]
+        tuple(
+            Part(p.name, _int(p.index), tuple(p.rows), tuple(_omission(o) for o in p.omissions))
+            for p in doc.parts  # type: ignore[attr-defined]
+        ),
+        tuple(_omission(o) for o in doc.omissions),  # type: ignore[attr-defined]
+    )
+
+
+def _container(c: object) -> Container:
+    return Container(c.kind, c.what, c.named)  # type: ignore[attr-defined]
+
+
+_SAFE = 2**53
+
+
+def _safe_int(value: object) -> bool:
+    """An `int` (not a `bool`) the generated code reads as the same JS number."""
+    return type(value) is int and -_SAFE < value < _SAFE
+
+
+# What the hand-written `Document.part` read as an index key.
+_INDEX_KEY = re.compile(r"-?[0-9]+")
+
+
+def _part_of(doc: Document, key: object) -> Part:
+    """`Document.part`: the generated one decides for a `str` key or a safe `int` key over parts
+    whose names are all `str`, the only shapes a document this reader builds has.
+
+    Anything else (a `bool` key, an `int` past JS's safe range, a float, `None`; a hand-built
+    `Document` with a part named `None` or `0`) never reached the generated code's types; the
+    hand-written reader answered it, and still does, with its own loop (J96-X): a part whose
+    name `==` the key, then an `int` key or an index-shaped `str` in range, else `no part <repr>`.
+    """
+    parts = doc.parts
+    if (type(key) is str or _safe_int(key)) and all(type(p.name) is str for p in parts):
+        _sync()
+        held = [_g.Part(p.name, p.index, list(p.rows)) for p in parts]
+        found = _g.Document(doc.kind, held).part(key)
+        for at, candidate in enumerate(held):
+            if candidate is found:
+                return parts[at]
+        raise AssertionError("the generated Document.part answered a part it was not given")
+    for p in parts:
+        if p.name == key:
+            return p
+    if isinstance(key, int) or (isinstance(key, str) and _INDEX_KEY.fullmatch(key)):
+        try:
+            index = int(key)
+        except ValueError:
+            index = -1
+        if 0 <= index < len(parts):
+            return parts[index]
+    names = ", ".join(repr(p.name) for p in parts)
+    raise DocumentReadError(f"no part {key!r}; this document has {len(parts)}: {names}")
+
+
+def sniff(path: str | Path) -> Container:
+    """What `path` IS. Magic bytes, then a zip's member list. The suffix is never consulted.
+
+    This is the whole of the "do not trust the suffix" rule, in one function, so that every
+    caller — the extractor and the refusal alike — reads the file the same way.
+    """
+    path = _path(path)
+    _sync()
+    return _container(_GENERATED["sniff"](path))
+
+
+def _refuse(path: Path, container: Container, remedy: str) -> DocumentReadError:
+    """The one refusal sentence, and it names the CONTENT before it names anything else.
+
+    The pdf and textutil arms' (hand-written, Python-only); the generated reader has its own.
+    """
+    size = path.stat().st_size
+    lie = ""
+    if container.suffix_lies:
+        lie = f"; its name says .{container.named}, which its bytes do not"
+    return DocumentReadError(
+        f"cannot read {path.name}: it is {container.what}, {size} bytes on disk{lie}. {remedy}"
+    )
+
 
 def _column(ref: str | None, fallback: int) -> tuple[int, str]:
-    """`B7` -> `(1, "")`. The cell's own reference decides its column; XML order is a fallback.
-
-    A reference is ASCII letters then ASCII digits naming a column the format has, or this
-    reader cannot place it and says WHY. Review round 3 measured `r="ß1"`: `str.isalpha`
-    accepted the ß, `ord("ß".upper())` — `"SS"`, two code points — raised `TypeError`, and
-    the frame crossed the MCP wire as `isError` while the Node port read the sheet. The match
-    is on the reference AS WRITTEN, not on its uppercase: `"ß1"` uppercases to `"SS1"`, which
-    would be column 486 on one runtime and something else on every other, and a column number
-    that depends on a Unicode case table is not a fact about the workbook.
-
-    AN ANSWER AND NOT A RAISE, which is review round 4 (M2). Round 3 spelled the refusal as a
-    `DocumentReadError` out of a function `_sheet_rows` does not catch, so ONE cell the reader
-    could not place refused the entire workbook — measured on a two-sheet fixture where sheet
-    `Good` is clean and sheet `Bad` holds one cell `r="1"`: no manifest, no parts, the clean
-    sheet unreachable. `r="1"`, `r="A"` and `r="B7 "` all read before round 3. The strictness
-    was right and its price was not: the cell keeps its text and takes its XML position, which
-    is where it sat before round 3 and is the same position on both runtimes, and the column
-    it did not get is disclosed as an `Omission` rather than charged to the whole document.
-
-    THE CEILING is review round 4 (M5). Round 3 made this function stricter about the SHAPE of
-    a reference and left the resulting index unbounded: measured, a 1,755-byte xlsx whose one
-    cell is `r="ZZZZZ1"` produced a 12,356,630-byte row, 7,041x the file. Row width is now
-    bounded by the format at `XLSX_MAX_COLUMNS` fields however many bytes the file spends
-    asking for more.
-    """
-    if not ref:
-        return fallback, ""
-    match = _CELL_REF.fullmatch(ref)
-    if match is None:
-        return fallback, UNPLACED_SHAPE
-    letters = match.group(1)
-    if len(letters) > _MAX_COLUMN_LETTERS:
-        return fallback, UNPLACED_RANGE
-    index = 0
-    for char in letters.upper():
-        index = index * 26 + (ord(char) - 64)
-    if index > XLSX_MAX_COLUMNS:
-        return fallback, UNPLACED_RANGE
-    return index - 1, ""
+    """`columnIndex` (`docread.ts`): a cell's own reference decides its column."""
+    _sync()
+    index, reason = _g.column_index(_g._JS_UNDEFINED if ref is None else ref, fallback)
+    return _int(index), reason
 
 
-def _shared_strings(zf: zipfile.ZipFile, path: Path) -> list[str]:
-    """TRAP 1. A cell with `t="s"` holds an INDEX here, not a literal."""
-    if "xl/sharedStrings.xml" not in zf.namelist():
-        return []
-    out = []
-    member = "xl/sharedStrings.xml"
-    for si in _parse(_read(zf, member, path), member, path):
-        runs = []
-        for child in si:  # direct <t>, or <r><t> runs. <rPh> phonetics are skipped.
-            if child.tag == NS_S + "t":
-                runs.append(child.text or "")
-            elif child.tag == NS_S + "r":
-                runs.extend(sub.text or "" for sub in child if sub.tag == NS_S + "t")
-        out.append("".join(runs))
-    return out
-
-
-def _cell_text(cell: ET.Element, shared: list[str]) -> str:
-    kind = cell.get("t")
-    if kind == "inlineStr":  # TRAP 2. The other spelling: text lives in the sheet itself.
-        node = cell.find(NS_S + "is")
-        return "" if node is None else "".join(t.text or "" for t in node.iter(NS_S + "t"))
-    value = cell.find(NS_S + "v")
-    raw = "" if value is None or value.text is None else value.text
-    if kind == "s":
-        try:
-            return shared[int(raw)]
-        except (ValueError, IndexError):
-            raise DocumentReadError(
-                f"cell {cell.get('r')} indexes shared string {raw!r}, "
-                f"but the table has {len(shared)} entries"
-            ) from None
-    if kind == "b":
-        return "TRUE" if raw == "1" else "FALSE"
-    return raw  # numbers, cached formula strings (`str`), errors (`e`): stored form, verbatim
-
-
-@dataclass
-class _TextBudget:
-    """How much rendered text one WORKBOOK may still materialise, and what it cost to stop.
-
-    One of these is made per `extract_xlsx` call and handed to every sheet, which is the whole
-    point: a budget made per sheet would let an N-sheet workbook materialise N budgets, and the
-    input this ceiling exists for is one sheet of 20,000 rows anyway.
-
-    `total` counts every `<row>` the document declares, rendered or not, because the omission
-    has to say what the rows it did render are a fraction OF. Counting them costs a walk of
-    XML that is already parsed and bounded by the file; rendering them is what does not.
-    """
-
-    remaining: int
-    total: int = 0
-    dropped: int = 0
-
-
-def _sheet_rows(
-    root: ET.Element,
-    shared: list[str],
-    date_styles: tuple[str, ...] = (),
-    budget: _TextBudget | None = None,
-) -> tuple[tuple[str, ...], tuple[Omission, ...]]:
-    """The rendered rows of one sheet, and a count of what the rendering did not carry.
-
-    The omissions are gathered in the same pass that renders, never by a second scan: a count
-    derived from a different walk of the XML can disagree with the rows it claims to describe,
-    and a disclosure that disagrees with the thing it discloses is worse than none.
-
-    A cell `_column` cannot place is one of those omissions and NOT a refusal (review round 4,
-    M2): it keeps its text at its XML position and loses only the column the file asked for.
-    Counted per reason and rendered after the format codes, so the order of this tuple is
-    blank rows, then number formats by code, then unplaced cells by reason, then the cells a
-    later cell in the same row and column replaced.
-
-    A DUPLICATE is a cell whose column already holds text from a cell earlier in the same row.
-    Last-wins is kept — it is what both runtimes do and what a writer's own second cell means
-    — and the earlier cell's text is disclosed rather than dropped in silence, which is the
-    only part of that behaviour nobody chose.
-
-    `budget` is the DOCUMENT's, not this sheet's: the width of one row is already bounded by
-    `XLSX_MAX_COLUMNS` and the height of a workbook was not, so the row is where the ceiling
-    has to bite. A row is skipped whole rather than cut in half — half a row is a row this
-    reader cannot vouch for, which is the same rule `extract_text` follows at its own cap —
-    so the overshoot is at most one row, itself bounded at `XLSX_MAX_COLUMNS` fields.
-    """
-    if budget is None:
-        budget = _TextBudget(XLSX_MAX_TEXT_BYTES)
-    rows = []
-    blank = 0
-    dated: dict[str, dict[int, int]] = {}
-    unplaced: dict[str, dict[int, int]] = {}
-    duplicated: dict[int, int] = {}
-    for row in root.iter(NS_S + "row"):
-        budget.total += 1
-        if budget.remaining <= 0:
-            budget.dropped += 1
-            continue
-        cells: dict[int, str] = {}
-        for position, cell in enumerate(row.iter(NS_S + "c")):
-            text = _clean(_cell_text(cell, shared))
-            if not text:
-                continue
-            column, unplaceable = _column(cell.get("r"), position)
-            if column in cells:
-                duplicated[column] = duplicated.get(column, 0) + 1
-            cells[column] = text
-            if unplaceable:
-                unplaced.setdefault(unplaceable, {})
-                unplaced[unplaceable][column] = unplaced[unplaceable].get(column, 0) + 1
-            if cell.get("t") in (None, "n"):  # a stored number; anything else is not a serial
-                try:
-                    code = date_styles[int(cell.get("s") or 0)]
-                except (ValueError, IndexError):
-                    code = ""
-                if code:
-                    dated.setdefault(code, {})
-                    dated[code][column] = dated[code].get(column, 0) + 1
-        width = max(cells) + 1 if cells else 0
-        line = "\t".join(cells.get(i, "") for i in range(width))
-        budget.remaining -= len(line.encode())
-        if not line:
-            blank += 1
-        rows.append(line)
-    omissions = []
-    if blank:
-        omissions.append(Omission(OMIT_BLANK_ROWS, blank))
-    for code in sorted(dated):
-        columns = dated[code]
-        omissions.append(
-            Omission(
-                OMIT_NUMBER_FORMAT,
-                sum(columns.values()),
-                where=tuple(_letter(c) for c in sorted(columns)),
-                what=code,
-            )
-        )
-    for reason in sorted(unplaced):
-        columns = unplaced[reason]
-        omissions.append(
-            Omission(
-                OMIT_UNPLACED_CELL,
-                sum(columns.values()),
-                where=tuple(_letter(c) for c in sorted(columns)),
-                what=reason,
-            )
-        )
-    if duplicated:
-        omissions.append(
-            Omission(
-                OMIT_DUPLICATE_CELL,
-                sum(duplicated.values()),
-                where=tuple(_letter(c) for c in sorted(duplicated)),
-                what=DUPLICATE_CELL,
-            )
-        )
-    return tuple(rows), tuple(omissions)
-
-
-def _worksheet_targets(zf: zipfile.ZipFile, path: Path) -> list[tuple[str, str | None]]:
-    """TRAP 3. Sheet NAMES are in workbook.xml, sheet FILES are behind an `r:id` in the rels.
-
-    Guessing `sheet1.xml` from the first `<sheet>` element is wrong on real workbooks: the
-    declaration order and the part numbering are independent.
-    """
-    workbook = _parse(_read(zf, "xl/workbook.xml", path), "xl/workbook.xml", path)
-    rels = {}
-    member = "xl/_rels/workbook.xml.rels"
-    for rel in _parse(_read(zf, member, path), member, path):
-        target = rel.get("Target") or ""
-        if target.startswith("/"):
-            rels[rel.get("Id")] = target.lstrip("/")
-        else:
-            rels[rel.get("Id")] = posixpath.normpath(posixpath.join("xl", target))
-    out = []
-    for order, sheet in enumerate(workbook.iter(NS_S + "sheet")):
-        rid = sheet.get(NS_R + "id")
-        target = rels.get(rid) if rid else f"xl/worksheets/sheet{order + 1}.xml"
-        out.append((sheet.get("name") or f"sheet{order + 1}", target))
-    return out
-
-
-def _media_omission(media: dict[str, int]) -> tuple[Omission, ...]:
-    """`OMIT_MEDIA` for a set of embedded members, or nothing at all when there are none.
-
-    `what` carries the distinct extensions so a caller can tell 56 screenshots from one
-    embedded font without this layer deciding which of those matters.
-    """
-    if not media:
-        return ()
-    kinds = sorted({posixpath.splitext(name)[1].lstrip(".").lower() or "?" for name in media})
-    return (Omission(OMIT_MEDIA, len(media), size=sum(media.values()), what=", ".join(kinds)),)
+def _letter(index: int) -> str:
+    """`columnLetter` (`docread.ts`): 0 -> `A`."""
+    return _GENERATED["column_letter"](index)
 
 
 def extract_xlsx(path: str | Path) -> Document:
-    """Every declared sheet, under ONE `XLSX_MAX_TEXT_BYTES` budget for the whole workbook.
-
-    The budget is the document's, so it is made here and not in `_sheet_rows`, and the
-    shortfall is disclosed at the document's grain for the same reason — it is not a fact
-    about the sheet the budget happened to run out on. The cap is stated BEFORE the media
-    tally, because the media a reader met is a count of what it met underneath the cap.
-    """
-    path = Path(path)
-    budget = _TextBudget(XLSX_MAX_TEXT_BYTES)
-    with _open(path) as zf:
-        shared = _shared_strings(zf, path)
-        date_styles = _date_formats(zf)
-        media = _media_index(zf)
-        parts = []
-        for index, (name, target) in enumerate(_worksheet_targets(zf, path)):
-            if target is None:
-                raise DocumentReadError(f"sheet {name!r} has no resolvable worksheet part")
-            sheet = _parse(_read(zf, target, path), target, path)
-            rows, omissions = _sheet_rows(sheet, shared, date_styles, budget)
-            omissions = _media_omission(_anchored_media(zf, target, media)) + omissions
-            parts.append(Part(name=name, index=index, rows=rows, omissions=omissions))
-    capped: tuple[Omission, ...] = ()
-    if budget.dropped:
-        capped = (
-            Omission(
-                OMIT_SIZE_CAP,
-                budget.dropped,
-                what=f"{budget.total} rows in this workbook; this reader renders "
-                f"{XLSX_MAX_TEXT_BYTES} bytes of cell text",
-            ),
-        )
-    return Document(kind="xlsx", parts=tuple(parts), omissions=capped + _media_omission(media))
+    """Every declared sheet, under ONE `XLSX_MAX_TEXT_BYTES` budget for the whole workbook."""
+    path = _path(path)
+    _sync()
+    return _document(_g.extract_xlsx(path))
 
 
 def extract_docx(path: str | Path) -> Document:
-    path = Path(path)
-    with _open(path) as zf:
-        root = _parse(_read(zf, "word/document.xml", path), "word/document.xml", path)
-        media = _media_index(zf)
-        anchored = _media_omission(_anchored_media(zf, "word/document.xml", media))
-    rows = []
-    for para in root.iter(NS_W + "p"):
-        runs = []
-        for node in para.iter():
-            if node.tag == NS_W + "t":
-                runs.append(node.text or "")
-            elif node.tag in (NS_W + "tab", NS_W + "br", NS_W + "cr"):
-                runs.append(" ")
-        text = _clean("".join(runs)).strip()
-        if text:  # blank paragraphs are dropped: real Word files are full of them
-            rows.append(text)
-    body = Part(name="document", index=0, rows=tuple(rows), omissions=anchored)
-    return Document(kind="docx", parts=(body,), omissions=_media_omission(media))
+    path = _path(path)
+    _sync()
+    return _document(_g.extract_docx(path))
 
 
 # ------------------------------------------------------------------- HTML and MIME (stdlib)
@@ -1484,6 +866,26 @@ def html_rows(markup: str) -> tuple[str, ...]:
     return tuple(parser.rows)
 
 
+
+def _decoded_payload(payload: bytes, charset: str) -> str:
+    """`payload` as text under the `charset` label: how, never whether (`_decoded_body`)."""
+    try:
+        if _stdlib312.codec_module(charset) == "punycode":
+            # J90-P8F: 3.12's punycode decoded every byte past the last `-` (all of them when
+            # there is none) as STRICT ASCII before it looked at `errors`, so non-ASCII there
+            # raised `UnicodeDecodeError` and the label fell back here. 3.13 decodes those as
+            # bytes and lets `errors="replace"` swallow them (`encodings/punycode.py`,
+            # `punycode_decode`): the same archive read as `''`. This is 3.12's check, asked
+            # first, so the label decides HOW and never WHETHER on every interpreter.
+            cut = payload.rfind(b"-")
+            (payload if cut == -1 else payload[cut + 1:]).decode("ascii")
+        # J90-P8F: the label resolves through CPython 3.12's registry (`stdlib312.codec_decode`),
+        # the one `charsets.ts` holds: 3.13/3.14's added aliases are unknown labels here too.
+        return _stdlib312.codec_decode(payload, charset, errors="replace")
+    except (LookupError, UnicodeError):
+        return payload.decode("utf-8", errors="replace")
+
+
 def _decoded_body(part: email.message.Message) -> str:
     """A part's bytes as text. A `charset` label decides HOW they are read, never WHETHER.
 
@@ -1502,125 +904,27 @@ def _decoded_body(part: email.message.Message) -> str:
     payload = part.get_payload(decode=True)
     if payload is None:
         return ""
-    charset = part.get_content_charset() or "utf-8"
-    try:
-        if _stdlib312.codec_module(charset) == "punycode":
-            # J90-P8F: 3.12's punycode decoded every byte past the last `-` (all of them when
-            # there is none) as STRICT ASCII before it looked at `errors`, so non-ASCII there
-            # raised `UnicodeDecodeError` and the label fell back here. 3.13 decodes those as
-            # bytes and lets `errors="replace"` swallow them (`encodings/punycode.py`,
-            # `punycode_decode`): the same archive read as `''`. This is 3.12's check, asked
-            # first, so the label decides HOW and never WHETHER on every interpreter.
-            cut = payload.rfind(b"-")
-            (payload if cut == -1 else payload[cut + 1:]).decode("ascii")
-        # J90-P8F: the label resolves through CPython 3.12's registry (`stdlib312.codec_decode`),
-        # the one `charsets.ts` holds: 3.13/3.14's added aliases are unknown labels here too.
-        return _stdlib312.codec_decode(payload, charset, errors="replace")
-    except (LookupError, UnicodeError):
-        return payload.decode("utf-8", errors="replace")
+    return _decoded_payload(payload, part.get_content_charset() or "utf-8")
 
-
-def _read_to_ceiling(path: Path) -> tuple[bytes, tuple[Omission, ...]]:
-    """A file's bytes up to `TEXT_MAX_BYTES`, and the `OMIT_SIZE_CAP` for what is past it.
-
-    ONE ceiling and one sentence for every container that holds markup, because "how much of
-    a file this reader reads" is a fact about the reader and not about the suffix: a 1 GB
-    `.txt` stopped at `TEXT_MAX_BYTES` and counted the rest while a 1 GB `.html` was held
-    whole (`docs/roadmap-toolbox.md` row 8, entry (k)). The sentence is `extract_text`'s,
-    to the byte, so a caller cannot tell from it which reader hit the cap.
-
-    Where `extract_text` also cuts back to the last line break, this does not: markup is not
-    a line-oriented format, a half-open tag is not a claim about content the way half a line
-    is, and `html.parser` closes what the file left open without inventing text for it.
-    """
-    size = path.stat().st_size
-    with path.open("rb") as handle:
-        raw = handle.read(TEXT_MAX_BYTES + 1)
-    if len(raw) <= TEXT_MAX_BYTES:
-        return raw, ()
-    raw = raw[:TEXT_MAX_BYTES]
-    dropped = size - TEXT_MAX_BYTES
-    what = f"{size} bytes on disk; this reader reads {TEXT_MAX_BYTES}"
-    return raw, (Omission(OMIT_SIZE_CAP, dropped, size=dropped, what=what),)
 
 
 def extract_mhtml(path: str | Path) -> Document:
-    """A MIME message / MHTML archive: every text part, in message order.
-
-    `email` is what makes this correct rather than approximate. The one real file J25-PREP
-    found is `Content-Transfer-Encoding: quoted-printable`, and `get_payload(decode=True)`
-    rejoins its soft line breaks; `/usr/bin/textutil` on the same file (measured, 2026-08-20)
-    returned the bytes unchanged — it read the archive as plain text — and a later
-    `-format html` pass left `signature` split as `s= ignature`.
-    """
-    path = Path(path)
-    # BOUNDED, entry (k): `message_from_binary_file` reads the handle to EOF, so a 1 GB
-    # `.mht` was held whole — the same hole `extract_html` had, in its own spelling. The
-    # message is parsed from the bytes this reader will admit to having read; a truncated
-    # MIME message is one `email` still walks, and what it could not see is COUNTED.
-    raw, capped = _read_to_ceiling(path)
-    message = email.message_from_bytes(raw, policy=email.policy.default)
-    bodies: list[tuple[str, str]] = []
-    skipped: dict[str, int] = {}
-    skipped_bytes = 0
-    for part in message.walk():
-        if part.get_content_maintype() == "multipart":
-            continue  # a container, not content: its children are walked in their own right
-        subtype = part.get_content_subtype()
-        if part.get_content_maintype() != "text" or subtype not in ("html", "plain"):
-            # MEASURED, 2026-08-20: the one real `.doc` on the user's corpus is an MHTML whose
-            # four `application/octet-stream` parts are 174,918 bytes this reader renders as
-            # nothing. Dropping them is right; dropping them SILENTLY is the defect.
-            payload = part.get_payload(decode=True)
-            skipped[part.get_content_type()] = skipped.get(part.get_content_type(), 0) + 1
-            skipped_bytes += len(payload) if payload else 0
-            continue
-        body = _decoded_body(part)
-        if body.strip():
-            bodies.append((subtype, body))
-    parts = []
-    for index, (subtype, body) in enumerate(bodies):
-        rows = html_rows(body) if subtype == "html" else _plain_rows(body)
-        name = "document" if len(bodies) == 1 else f"part{index}"
-        parts.append(Part(name=name, index=index, rows=rows))
-    omissions: tuple[Omission, ...] = ()
-    if skipped:
-        omissions = (
-            Omission(
-                OMIT_MEDIA,
-                sum(skipped.values()),
-                size=skipped_bytes,
-                what=", ".join(sorted(skipped)),
-            ),
-        )
-    # The cap first: the media tally counts what this reader met UNDERNEATH it, so a caller
-    # who reads that number without the cap above it has read a lower bound as a total.
-    return _nonempty(
-        Document(kind="mhtml", parts=tuple(parts), omissions=capped + omissions),
-        path,
-        "no text/html or text/plain part carried any text",
-    )
+    """A MIME message / MHTML archive: every text part, in message order (`email` walks it)."""
+    path = _path(path)
+    _sync()
+    return _document(_g.extract_mhtml(path))
 
 
 def extract_html(path: str | Path) -> Document:
-    """Markup to rows, up to `TEXT_MAX_BYTES` of it, saying how much it did not read.
-
-    BOUNDED, entry (k): this did `path.read_bytes()`, so a 1 GB `.html` was materialised whole
-    where a 1 GB `.txt` had stopped at the cap and counted the rest since J10.
-    """
-    path = Path(path)
-    raw, capped = _read_to_ceiling(path)
-    markup = raw.decode("utf-8", errors="replace")
-    doc = Document(
-        kind="html",
-        parts=(Part(name="document", index=0, rows=html_rows(markup)),),
-        omissions=capped,
-    )
-    return _nonempty(doc, path, "its markup carried no text outside script and style")
+    """Markup to rows, up to `TEXT_MAX_BYTES` of it, saying how much it did not read."""
+    path = _path(path)
+    _sync()
+    return _document(_g.extract_html(path))
 
 
 def _plain_rows(text: str) -> tuple[str, ...]:
     return tuple(line for line in (_clean(raw).strip() for raw in text.splitlines()) if line)
+
 
 
 def _nonempty(doc: Document, path: Path, why: str) -> Document:
@@ -1670,123 +974,12 @@ def _nonempty(doc: Document, path: Path, why: str) -> Document:
     raise DocumentReadError(said)
 
 
-# --------------------------------------------------------------- plain text, in no container
-
-# The C0 codes that are binary framing, as a pattern over a whole file. DERIVED from
-# `_TEXT_CONTROLS` rather than re-listed, so one set decides what a control code means here
-# and in `sniff` alike and the two cannot drift; `test_the_whole_file_scan_agrees_with_the_head
-# _rule` is what holds that. A regex because this runs over as much as `TEXT_MAX_BYTES`, where
-# `_is_binary_control` runs per character.
-_BINARY_CONTROL = re.compile(
-    "[" + "".join(re.escape(chr(code)) for code in range(0x20) if code not in _TEXT_CONTROLS) + "]"
-)
-
-
-def _text_rows(text: str) -> tuple[str, ...]:
-    """One LINE of the file is one row, verbatim. No strip, no tab flattening, no line dropped.
-
-    Deliberately not `_plain_rows`, and the difference is measured rather than stylistic.
-    `_plain_rows` renders a `text/plain` MIME part, where the source was a mail body; here the
-    source is a file whose own bytes are the document, and the module's byte-determinism rule
-    ("nothing here is reformatted") applies to it directly:
-
-    - **Leading whitespace is content.** MEASURED 2026-08-21: 33,990 of the 43,629 text files
-      under `~/Documents/Claude/Projects` -- 77.9% -- carry at least one indented line. These
-      are source files, and `.strip()` would silently return every one of them de-indented.
-    - **A tab is the field separator**, the same one a worksheet row renders with, so flattening
-      it to a space would collapse the columns of a `.tsv` exactly where the rest of this module
-      spells columns out with tabs. 86 files in that corpus contain one.
-    - **A blank line is kept**, so a row offset here IS a line offset: `page(offset=n)` starts at
-      line n+1. `OMIT_BLANK_ROWS` exists because an `.xlsx` row offset can never mean that;
-      this is the one container where it can, and dropping 16.2% of the corpus's lines (909,880
-      of 5,618,108, measured) would throw the property away for nothing.
-
-    No `\n` can survive inside a row, which is the invariant row slicing actually rests on: the
-    split is on `\n` and a CRLF terminator's `\r` goes with it.
-    """
-    if not text:
-        return ()
-    if text.endswith("\n"):
-        text = text[:-1]  # a final line break terminates the last row; it does not open a new one
-    return tuple(line[:-1] if line.endswith("\r") else line for line in text.split("\n"))
-
 
 def extract_text(path: str | Path) -> Document:
-    """Plain UTF-8 text in no container. It is CONTENT, and refusing it was the defect.
-
-    MEASURED 2026-08-21 over `~/Documents/Claude/Projects` (49,555 files, pruned as above):
-    43,629 of them -- 88.04% -- sniff as `text`, and before this function existed `extract`
-    could hand back 76. "Needs no reader" is only true if every caller knows to fall back to a
-    plain read, and this module's whole premise is that a program hands one entry point a file
-    and gets content or a stated refusal.
-
-    Three decisions, none of them silent:
-
-    **The encoding is not reported, because it is not a finding.** `sniff` returns `text` only
-    where the head decoded as UTF-8 with no binary control code, so UTF-8 is what the verdict
-    MEANS, not a guess this function made and could report. An `Omission` field is a
-    measurement, never a constant. A file in latin-1 or UTF-16 does not arrive here at all --
-    it sniffs `unknown` and refuses -- and that, not this, is where that lever lives.
-
-    **Bytes `sniff` never saw can contradict it, and are counted.** The verdict is cast on
-    `_HEAD_BYTES`; a NUL at byte 5000 is invisible to it. So the whole file is decoded STRICTLY
-    -- never `errors="replace"`, which would emit characters the file does not state, the one
-    thing this module refuses to do anywhere -- and the read stops at the first byte that is
-    not text. The prefix is rows; the remainder is an `OMIT_UNREAD_TAIL` count with the offset
-    and the reason. MEASURED across all three roots: 0 of 116,529 text files hit this today.
-    It is handled because it is constructible and unbounded, not because it is common.
-
-    **A file bigger than `TEXT_MAX_BYTES` is read to the cap and says how much it left**, as
-    `OMIT_SIZE_CAP`. See that constant for why the number is what it is.
-
-    Where the read stops early, for either reason, the last line has no end in this reader's
-    hands, so the rows are cut back to the last line break and the partial line's bytes go into
-    the same count. A row this reader cannot see the end of is a row it cannot vouch for -- and
-    the alternative, emitting it, is the one shape this module never takes.
-    """
-    path = Path(path)
-    size = path.stat().st_size
-    with path.open("rb") as handle:
-        raw = handle.read(TEXT_MAX_BYTES + 1)
-    capped = len(raw) > TEXT_MAX_BYTES
-    if capped:
-        raw = raw[:TEXT_MAX_BYTES]
-    # `final` is lowered exactly where the CAP cut the read, and for `_decode_head`'s reason: a
-    # character this reader's own ceiling cut in half is a fact about the reader, not the file.
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    why = ""
-    try:
-        text = decoder.decode(raw, final=not capped)
-    except UnicodeDecodeError as exc:
-        text = raw[: exc.start].decode("utf-8")
-        why = f"byte {exc.start} begins a sequence that is not UTF-8 ({exc.reason})"
-    control = _BINARY_CONTROL.search(text)
-    if control is not None:
-        at = len(text[: control.start()].encode())
-        why = f"byte {at} is control code 0x{ord(control.group()):02x}, which is binary framing"
-        text = text[: control.start()]
-    if why or capped:
-        text = text[: text.rfind("\n") + 1]
-    dropped = size - len(text.encode())
-    omissions: tuple[Omission, ...] = ()
-    if dropped > 0:
-        subject = OMIT_UNREAD_TAIL if why else OMIT_SIZE_CAP
-        what = why or f"{size} bytes on disk; this reader reads {TEXT_MAX_BYTES}"
-        omissions = (Omission(subject, dropped, size=dropped, what=what),)
-    doc = Document(
-        kind="text",
-        parts=(Part(name="document", index=0, rows=_text_rows(text)),),
-        omissions=omissions,
-    )
-    if any(row.strip() for part in doc.parts for row in part.rows):
-        return doc
-    # Whitespace only, or nothing survived the stop. `_nonempty` cannot answer this one: its
-    # test is whether any row exists, and here a file of blank lines has plenty.
-    raise _refuse(
-        path,
-        sniff(path),
-        why or "no line in it carries a character, so this reader has no text for it",
-    )
+    """Plain UTF-8 text in no container. It is CONTENT, and refusing it was the defect."""
+    path = _path(path)
+    _sync()
+    return _document(_g.extract_text(path))
 
 
 # ------------------------------------------------------------ legacy `.doc` / `.rtf`, probed
@@ -2036,31 +1229,28 @@ def extract_pdf(path: str | Path) -> Document:
     raise _refuse(path, container, _pdf_refusal(text))
 
 
-_EXTRACTORS = {
-    "text": extract_text,
-    "xlsx": extract_xlsx,
-    "docx": extract_docx,
-    "pdf": extract_pdf,
-    "mhtml": extract_mhtml,
-    "html": extract_html,
-    "doc": lambda path: extract_textutil(path, "doc"),
-    "rtf": lambda path: extract_textutil(path, "rtf"),
-}
-
-
 def extract(path: str | Path) -> Document:
     """Dispatch on what the file IS. Anything unreadable raises, naming the container.
 
-    The suffix is not consulted. J25-PREP measured two files on the user's real corpus whose
-    names disagree with their bytes, and under suffix dispatch both refused for the wrong
-    reason.
+    The suffix is not consulted. The pdf, `.doc` and `.rtf` arms are this module's own
+    (`extract_pdf`, `extract_textutil`), reached from the generated dispatch through
+    `readPythonOnly` (`docseams.ts`).
     """
-    path = Path(path)
+    path = _path(path)
+    _sync()
+    if sniff is not _ORIGINAL["sniff"] or _EXTRACTORS != _EXTRACTORS_AS_BUILT:
+        # A caller rebound `sniff`, or `_EXTRACTORS` or an entry of it (J96-X): the hand-written
+        # dispatch, which asked `sniff` and `_EXTRACTORS` by name.
+        return _extract_by_name(Path(path))
+    return _document(_g.extract(path))
+
+
+def _extract_by_name(path: Path) -> Document:
     container = sniff(path)
     reader = _EXTRACTORS.get(container.kind)
     if reader is not None:
         return reader(path)
-    raise _refuse(path, container, _unsupported_remedy())
+    raise _refuse(path, container, _g._unsupported_remedy())
 
 
 def page(
@@ -2072,17 +1262,37 @@ def page(
 ) -> Page:
     """Slice `limit` rows from `part` starting at `offset`, optionally under a byte ceiling.
 
-    `offset` indexes the RENDERING, not spreadsheet row numbers — see the module docstring.
-    `max_bytes` is what actually bounds a window: a row limit alone does not, because one row
-    of a wide sheet can be arbitrarily long. At least one row is always returned so that paging
-    cannot stall; if that single row is over the ceiling it is cut to fit and the shortfall is
-    reported in `truncated_bytes`. It is cut WITHOUT `textutil.truncate`'s in-band
-    `[truncated N bytes]` marker, for two reasons: the marker contains a newline and would
-    break the one-row-is-one-line invariant that row slicing depends on, and it would push the
-    result back over the ceiling it was called to enforce. The count is returned out of band
-    instead, which is the direction `truncate_counted` itself moved in (RB-P51).
+    `offset` indexes the RENDERING, not spreadsheet row numbers. `max_bytes` is what actually
+    bounds a window; at least one row is always returned so that paging cannot stall, and if
+    that single row is over the ceiling it is cut to fit and the shortfall is reported in
+    `truncated_bytes`. The generated `page` (`docread.ts`) decides.
     """
     target = doc.part(part)
+    _sync()
+    if not (_safe_int(offset) and _safe_int(limit) and (max_bytes is None or _safe_int(max_bytes))):
+        return _page_by_python(target, offset, limit, max_bytes)
+    got = _g.page(
+        _g.Document(doc.kind, [_g.Part(target.name, target.index, list(target.rows))]),
+        0,
+        offset,
+        limit,
+        max_bytes,
+    )
+    return Page(
+        part=got.part,
+        offset=got.offset,
+        rows=tuple(got.rows),
+        total_rows=_int(got.totalRows),
+        next_offset=None if got.nextOffset is None else _int(got.nextOffset),
+        truncated_bytes=_int(got.truncatedBytes),
+    )
+
+
+def _page_by_python(target: Part, offset, limit, max_bytes) -> Page:  # type: ignore[no-untyped-def]
+    """`page` for an `offset` / `limit` / `max_bytes` that is not a plain `int` the generated code
+    reads as the same JS number (a `bool`, a float, a string an MCP caller sent): the
+    hand-written reader's own loop, so what it raised (`TypeError` and its message) is what this
+    raises, and a `bool` still counts as 0 or 1."""
     if offset < 0 or limit < 1:
         raise DocumentReadError(f"offset must be >= 0 and limit >= 1, got {offset} and {limit}")
     rows: list[str] = []
@@ -2108,3 +1318,137 @@ def page(
         next_offset=nxt if nxt < target.row_count else None,
         truncated_bytes=dropped,
     )
+
+
+# --------------------------------------------------------------- what a caller may rebind (J96-X)
+#
+# Every module-level name of the hand-written reader that one of its functions read at call
+# time, and that this module still defines, reaches the generated reader as it reached the
+# hand-written one (`_sync`). Measured at f32caa4a (`docs/porting.md`, "G8 as it stands", J96-X).
+
+
+def _sniff_bridge(path: object) -> object:
+    """`sniff` as the generated reader calls it, for a caller's `sniff`: a `Path` in, as the
+    hand-written `extract` and `extract_text` handed it, and the generated `Container` out."""
+    found = sniff(Path(path))  # type: ignore[arg-type]
+    return _g.Container(found.kind, found.what, found.named)
+
+
+def _refuse_bridge(path: object, container: object, remedy: object) -> object:
+    return _refuse(Path(path), _container(container), remedy)  # type: ignore[arg-type]
+
+
+def _nonempty_bridge(doc: object, path: object, why: object) -> object:
+    return _nonempty(_document(doc), Path(path), why)  # type: ignore[arg-type]
+
+
+def _plain_rows_bridge(text: object) -> object:
+    return list(_plain_rows(text))  # type: ignore[arg-type]
+
+
+def _letter_bridge(index: object) -> object:
+    return _letter(_int(index))
+
+
+# The hand-written dispatch table, as it was: `extract` reads it by name, so an entry a caller
+# sets (or a table it binds) is the reader for that kind. Each reader is the function as bound
+# when the module was imported, but doc / rtf ask `extract_textutil` by name.
+_EXTRACTORS = {
+    "text": extract_text,
+    "xlsx": extract_xlsx,
+    "docx": extract_docx,
+    "pdf": extract_pdf,
+    "mhtml": extract_mhtml,
+    "html": extract_html,
+    "doc": lambda path: extract_textutil(path, "doc"),
+    "rtf": lambda path: extract_textutil(path, "rtf"),
+}
+_EXTRACTORS_AS_BUILT = dict(_EXTRACTORS)
+# The generated dispatch reaches pdf through `readPythonOnly` (`doc_read_python_only`): this.
+_EXTRACT_PDF = extract_pdf
+
+# The generated module's own value of every name `_sync` may hand it something else for.
+_GENERATED = {
+    name: getattr(_g, name)
+    for name in (
+        "NS_S",
+        "NS_W",
+        "NS_R",
+        "SUPPORTED",
+        "TEXTUTIL_SUPPORTED",
+        "XLSX_MAX_COLUMNS",
+        "UNPLACED_SHAPE",
+        "UNPLACED_RANGE",
+        "DUPLICATE_CELL",
+        "OMIT_MEDIA",
+        "OMIT_BLANK_ROWS",
+        "OMIT_NUMBER_FORMAT",
+        "OMIT_UNREAD_PAGE",
+        "OMIT_UNMAPPED",
+        "OMIT_UNREAD_TAIL",
+        "OMIT_SIZE_CAP",
+        "OMIT_UNPLACED_CELL",
+        "OMIT_DUPLICATE_CELL",
+        "SUFFIX_KINDS",
+        "_WHAT",
+        "DocumentReadError",
+        "sniff",
+        "_refuse",
+        "_nonempty",
+        "_plain_rows",
+        "column_letter",
+    )
+}
+
+
+def _same(value: object) -> object:
+    return value
+
+
+# `(name, convert)`: the generated module holds this module's value of `name`, converted.
+_SYNCED = (
+    ("NS_S", _same),
+    ("NS_W", _same),
+    ("NS_R", _same),
+    ("SUPPORTED", list),
+    ("TEXTUTIL_SUPPORTED", list),
+    ("XLSX_MAX_COLUMNS", _same),
+    ("UNPLACED_SHAPE", _same),
+    ("UNPLACED_RANGE", _same),
+    ("DUPLICATE_CELL", _same),
+    ("OMIT_MEDIA", _same),
+    ("OMIT_BLANK_ROWS", _same),
+    ("OMIT_NUMBER_FORMAT", _same),
+    ("OMIT_UNREAD_PAGE", _same),
+    ("OMIT_UNMAPPED", _same),
+    ("OMIT_UNREAD_TAIL", _same),
+    ("OMIT_SIZE_CAP", _same),
+    ("OMIT_UNPLACED_CELL", _same),
+    ("OMIT_DUPLICATE_CELL", _same),
+    ("SUFFIX_KINDS", _same),
+    ("_WHAT", _same),
+    ("DocumentReadError", _same),
+)
+
+# `(names, generated name, bridge)`: while any of `names` is not this module's own, the
+# generated module calls `bridge` by that name (a `[[rebound]]` row each).
+_BRIDGED = (
+    (("sniff",), "sniff", _sniff_bridge),
+    (("_refuse",), "_refuse", _refuse_bridge),
+    (("_nonempty",), "_nonempty", _nonempty_bridge),
+    (("_plain_rows", "_clean"), "_plain_rows", _plain_rows_bridge),
+    (("_letter",), "column_letter", _letter_bridge),
+)
+
+# This module's own value of every name above, and of those the adapters read through it.
+_ORIGINAL = {
+    name: globals()[name]
+    for name in (
+        *(name for name, _ in _SYNCED),
+        *(name for watched, _, _ in _BRIDGED for name in watched),
+        "_column",
+        "_decoded_body",
+        "_is_binary_control",
+        "_TEXT_CONTROLS",
+    )
+}

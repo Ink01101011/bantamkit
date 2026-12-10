@@ -106,8 +106,14 @@ def main() -> None:
     out.write("export const CODEC_MODULES: ReadonlySet<string> = new Set(")
     out.write(json.dumps(modules, ensure_ascii=True) + ");\n\n")
     out.write("/** `encodings.aliases.aliases`: normalized name -> module. */\n")
-    out.write("export const CODEC_ALIASES: Readonly<Record<string, string>> = ")
-    out.write(json.dumps(encodings.aliases.aliases, ensure_ascii=True, sort_keys=True, indent=2) + ";\n\n")
+    # As `Object.fromEntries` of `[name, module]` pairs, not an object literal: 36 names are
+    # integer-like (`"1252"`), and ts2py refuses an integer-like key in a literal (#316 G8, J96-2).
+    # The object is the same one (JS orders those keys first either way); the pairs stay sorted.
+    out.write("export const CODEC_ALIASES: Readonly<Record<string, string>> = Object.fromEntries([\n")
+    for name, module in sorted(encodings.aliases.aliases.items()):
+        pair = json.dumps([name, module], ensure_ascii=True)
+        out.write(f"  {pair},\n")
+    out.write("]);\n\n")
     out.write("/**\n * Module -> the 128 characters bytes 0x80..0xFF decode to (`errors=\"replace\"`), and the\n")
     out.write(" * 128 for 0x00..0x7F only where they are not ASCII (the EBCDIC pages).\n */\n")
     out.write("export const SINGLE_BYTE_TABLES: Readonly<Record<string, { high: string; low?: string }>> = ")

@@ -3034,3 +3034,237 @@ generated module (`find_repo`, `rel_path`, `changed`, `save_turn`, `load_turn`,
 `last_session_line`). Without them the pure build read the rebinds and the compiled build did not
 (mypyc binds imports early): the compiled gate failed the reply-native non-UTF-8 test, the
 `via_enabled` seam test and the `after-a-lone-low-surrogate-row` pin, and passes with them.
+
+## J96-2 (#316 G8: `htmlentities.ts` and `charsets.ts` generated)
+
+`runtime-ts/src/htmlentities.ts` (the 2,231 HTML5 entities) and `runtime-ts/src/charsets.ts` (the
+CPython 3.12.13 codec registry: 121 modules, 326 aliases, 72 single-byte tables, 10 CJK
+single-byte rows) are compiled in the G1-G7 call, now G1-G8 (`_generated/htmlentities.py`,
+`_generated/charsets.py`). No emitter rule is new and no emitter rule changed; no runtime helper
+and no adapter row was added. Every other generated module recompiles byte for byte, the runtime
+and the adapters included. Neither module uses a bitwise operator, so the 32-bit lowering J96-1
+names (`<< 24` going negative, `^`, `>>>`, `&=` above 2**31) is left to the `docread` units.
+
+Two refusals, each closed by respelling the TypeScript (Node's value is unchanged: every export of
+`dist/charsets.js` and `dist/htmlentities.js` serialised before and after, entries in JS order,
+compared equal):
+- `charsets.ts` `CODEC_ALIASES`: 36 "unsupported integer-like property key" (`"1252": "cp1252"`, ...).
+  The generator (`runtime-ts/scripts/charsets-table.py`) now writes it as `Object.fromEntries` of
+  sorted `[name, module]` pairs (G1-18, `_js_object_from_entries`). The object is the same one:
+  `Object.keys` puts the integer-like names first in both spellings, and the generated dict is
+  enumerated through `_js_own_keys`, which does the same. Lifting the literal refusal instead would
+  be a new emitter rule; not needed here.
+- `htmlentities.ts` `HTML5_ENTITIES`: "unsupported call of a computed callee" (an arrow called in
+  place). Now a named function `entityMap()` called once; `FLAT` is untouched.
+
+Pinned by `--suite charsets` (seven `generated (J96-2)` cases: each of the five exports of the
+generated Python against `dist/`, entry for entry in JS order; `HTML5_ENTITIES` against the live
+`html.entities.html5`; `_codecs312` against the port's registry) and `--suite ts2py` / pytest
+`test_ts2py_fresh` (the two committed files, byte for byte). Red under a mutation of one table
+character, one alias, one entity, or the shim (J96-2 report).
+
+No Python caller reads the generated modules yet. `bantamkit/_codecs312.py` keeps its literal of the
+same registry (held equal to the generated `CODEC_MODULES` / `CODEC_ALIASES` by `--suite charsets`):
+reading it from the generated module was tried and measured, and the import costs once per process
+what the literal does not (first `codec_module` call, best of 7: 0.114 -> 0.292 ms pure, 0.113 ->
+0.586 ms compiled; the reader's small MHTML row 1.436 -> 1.628 / 1.353 -> 1.746 ms); a module holding
+the registry alone still imported in 0.19-0.21 ms. Decoding stays on CPython's C codecs (`stdlib312.codec_decode`): a Python loop over the generated
+`SINGLE_BYTE_TABLES` is 57-92x slower on 1 MiB (J96-2 report). The entity map has no Python caller
+either (`docread.py`'s `html.unescape` reads `html.entities.html5`, equal to it on 3.11-3.14).
+
+## J96-3 (#316 G8: `repomap.ts` generated)
+
+`runtime-ts/src/repomap.ts` is compiled in the G1-G8 call (`_generated/repomap.py`) and
+`bantamkit/repomap.py` is a shim over it that keeps its public names (36 at f32caa4a, counted
+with `vars()`; `field` restored by J96-X). No emitter rule is new and
+no emitter rule changed; no runtime helper and no adapter row was added (the module reaches `join`,
+`readdirSync`, `statSync`, `pyReadText`, `cmpCodepoint` and `Buffer.byteLength` through rows that
+were already there). One `[[rebound]]` row is new: `repomap.ts` `path_join` (below). Every other
+generated module recompiles byte for byte, the runtime and the adapters included.
+
+Refusals, each closed by respelling the TypeScript with Node's answer unchanged (the 17,700-call
+sweep below agrees with the v0.40.0 Python on every call after the respelling, and `--suite repomap`
+compares every stage):
+- `.charAt(i)` (9 uses): unsupported method. Each site is bounds-guarded, so `line[i]!` is the same
+  one-unit string.
+- `new Array<number>(n).fill(0)` (3 uses): `new Array(n)` and `.fill` are refused. A local
+  `zeros(n)` pushes `n` zeros.
+- `.count`, `.used`, `.listing` read off a value whose type is not a declared annotation (J87-12:
+  a data field named like a method is refused unless the receiver's declared type is a plain type
+  reference): `const out: Rendered = render(...)`, and `countOf(o: Omission)` for the footer's
+  `Map.get` result (`Omission | undefined` and an `as` cast are not plain references).
+
+Respelled for speed, Node's answer unchanged (the generated module first ran 6.2x slower than the
+hand-written Python on a copy of this repository, 11.8 s against 1.9 s):
+- `referenceNames`' character loop (`isNameStart` / `nameAt`, one `_js_less` / `_js_ge` per
+  character, which compare strings by UTF-16 unit) is the regex `NAME_RUN` with `String.match`,
+  which runs in `re`. The class is ASCII, so the two scans stop at the same place on both sides;
+  pinned by `test_reference_names_read_the_ascii_identifier_class_with_dollar` (red under a
+  `NAME_RUN` without `$`, which `--suite repomap` does not see).
+- `scanTree` strips a file once (`definitionsIn` / `namesIn` over the stripped lines) where it
+  stripped twice, and the definition scan skips a line that cannot open a definition
+  (`PYTHON_HEAD`, `ECMA_HEAD`) before the per-character work.
+- `stripNoncode` wraps the replaced text in `String(...)`: `.replace` is also a method of a class the
+  multi-module call compiles, so it lowers to `_js_dispatch` and the result loses its `str` fact
+  (every later string call on `lines` went generic). `String()` proves it again.
+
+The `[[rebound]]` row: `bantamkit/repomap.py` rebinds `_generated.path_join` to
+`os.fspath(Path(a) / b)`, the join the hand-written walk and scan used. Node's `path.join`
+normalises `..` lexically and the `Path` join leaves it to the file system, so the two runtimes
+already differed at v0.40.0 on a root or a `files` entry holding `link/..`, and on an absolute
+`files` entry (which `Path` lets replace the root). The rebinding keeps Python's answer; mypyc binds
+imports early, so the row is what lets the compiled module read the rebound name. The shim also
+raises where the hand-written module raised and the generated one does not (a NUL in a path;
+`None` or a float where an `int` option was computed with, which `??` and JS arithmetic accept).
+Those 13 calls are `UNRULED DIVERGENCE (J96-3)` cases in `--suite repomap`
+(`tools/conformance/lib/repomap_j96.mjs`, one literal per side); `docs/porting.md`, *G8 as it
+stands*, has the sweep and the timings.
+
+## J96-4 (#316 G8: `docread.ts` generated over seams that keep Python's parsers)
+
+`runtime-ts/src/docread.ts` and `runtime-ts/src/docerror.ts` are compiled in the G1-G8 call
+(`_generated/docread.py`, `_generated/docerror.py`). No emitter rule is new and no emitter rule
+changed; no runtime helper was added. The constructs J96-1 counted (`abstract`, `super`, `^`, `>>>`,
+`&`, `|`, `&=`, `fromCharCode`, `replaceAll`, `Uint8Array`, `Array.from`, `readUInt*LE`,
+`readBigUInt64LE`) all sat in the primitives, and the primitives moved out of the compiled source:
+`runtime-ts/src/docseams.ts` (not compiled) holds the zip reader and inflate, crc32, the XML
+parser, the HTML parser and `unescape`, the MIME walk, the quoted-printable / uuencode decoders,
+the charset decode stack, the UTF-8 scan and the path / stat seams, moved verbatim. `docread.ts`
+re-exports every name it exported before, so Node's surface is unchanged. Every other generated
+module recompiles byte for byte; the runtime is unchanged; the adapters gain the rows below.
+
+`docerror.ts` holds `DocumentReadError` alone so `docseams.ts` can raise it without an import
+cycle through `docread.ts`.
+
+### Adapters (J96-4)
+
+39 rows, `module = "runtime-ts/src/docseams.ts"`, each with its `why`: 32 functions
+(`doc_*`), two imported classes (`DocZipReader` over `zipfile.ZipFile`, `DocXmlElement` over
+`ET.Element`) and five error classes. Each Python half is the hand-written reader's own primitive
+(`bantamkit/docread.py`, imported on first use, or the CPython call it made), so the generated
+reader answers as the hand-written one did. A library error a compiled `catch` must see
+(`zipfile.BadZipFile`, `ET.ParseError`, `zlib.error`, `KeyError`, `RuntimeError` /
+`NotImplementedError` from `ZipFile.read`) is restated as a class that subclasses BOTH `_JsError`
+and the library's class: `_js_catch` re-raises anything that is neither a `_JsError` nor an
+`OSError`, and a restated error that escapes is still the class the hand-written reader let
+through. `Buffer.from(string, 'latin1')` is added to the existing `Buffer.from` row (one byte per
+UTF-16 unit, its low 8 bits, as Node's `latin1` writer): the magic numbers are spelled that way.
+
+Pinned by `runtime-py/tests/test_docread_seams.py` (each seam's two halves asked the same 632
+questions, answers equal; red under a one-bit change to a half) and `--suite ts2py`'s adapter
+members (the `ZipReader`, `XmlElement` and `ZipMemberUnreadable` classes, the `Utf8Scan`,
+`MimeLeaf` and `infolist` dict shapes, `ref/ts2py_ref.py` samples).
+
+### Refusals, each closed by respelling the TypeScript (Node's answer unchanged)
+
+- `.exists`, `.named`, `.count`, `.index` read off a value whose declared type is not an interface
+  or a type literal (J87-12; other compiled modules declare methods of those names):
+  `const st: StatSeen = statPath(path)`, and `namedOf`, `countOf`, `indexOf` over a type-literal
+  parameter.
+- `.find(tag)` on an `XmlElement`, read as `Array.prototype.find`: an alias method `first(tag)`.
+- `extractText` / `extractMhtml` / `extractHtml` called through `EXTRACTORS` with two arguments:
+  a compiled function refuses an argument it does not declare where JS drops it, so each declares
+  an unread `_opened: ZipReader | null = null`. (An arrow wrapper is refused outside a callback.)
+- Parameter properties in `Omission` / `Part` / `Document` / `Page` / `Container`: declared
+  `readonly` fields assigned in the constructor, same order. `BUILTIN_DATE_FORMATS` an object keyed
+  by integers: a `ReadonlyMap<number, string>`. `columnLetter`'s `fromCharCode`: a
+  `COLUMN_ALPHABET` index. The mhtml `forEach((x, i) => ...)`: an indexed loop.
+- `BINARY_CONTROL`, built from `TEXT_CONTROLS` with `fromCharCode`, is the literal class
+  `/[\x00-\x08\x0e-\x1a\x1c-\x1f]/`: the same 26 hits over all 65,536 UTF-16 units.
+
+Proven Node-neutral by `node --test test/docread.test.mjs test/document-cache-and-bounds.test.mjs`,
+`npm test` and `--suite docread` (2,509 cases, 0 failures, as at J96-1).
+
+## J96-P (#316 G8: the generated reader's speed, and its zips closed)
+
+No emitter rule is new or changed. One runtime fast path (G8-1); every other gain is a respelling
+of `docread.ts` or a coarser seam in `docseams.ts` (the adapters below). Every other generated
+module recompiles byte for byte.
+
+| id | rule | status | pinned by |
+|---|---|---|---|
+| G8-1 | `_js_code_units(s)` of a `str` longer than `_JS_UNITS_LONGEST` is `_js_code_units_of(s)`, held by identity in `_JS_UNITS_LAST`, WITHOUT a lookup in `_JS_UNITS`: such a text is never stored there (J90-3), so the lookup could only miss, and it hashed the whole text to miss (4 ms for the 10.8 M-character text row of the `text-large` bench). A text at or under the bound takes the dict as before. The units are the same either way | runtime (new) | `tools/ts2py/tests/j96p.rs` (long texts of BMP, astral and lone-surrogate characters, each a `str` whose `__hash__` raises: never hashed, held by identity, never cached; 3,018 seeded short and boundary texts against `_js_code_units_of`); red with the lookup restored (`AssertionError: hashed a long text`) |
+
+### Respellings of `docread.ts` (Node's answer unchanged)
+
+- `textKind`: the per-code-point `isBinaryControl` loop is `BINARY_CONTROL.test(text)` (the J96-4
+  literal class, which hits the same 26 units). `isBinaryControl` stays exported as the
+  per-code definition `test_docread.py` compares the class with.
+- `decodeHead` / `extractText`: `utf8Prefix(buf, final)` (below) where `utf8Scan` was followed by a
+  second decode of the valid prefix.
+- `sharedStrings`, `sheetRows`, `extractDocx`'s paragraph walk and `textRows` call the seams below.
+- `zipKind`, `sniff`, `extract`, `extractXlsx`, `extractDocx` close the `ZipReader` they opened
+  (`try` / `finally`), as the hand-written reader's `with zipfile.ZipFile(...)` blocks did.
+
+### Adapters (J96-P)
+
+Five new rows, `module = "runtime-ts/src/docseams.ts"`, and the method `close` added to the
+existing `ZipReader` row (235 `[[adapter]]` rows before J96-P, 240 after; the `docseams.ts` rows
+39 -> 44, counted by J96-X), each with its `why`, each Python half the hand-written reader's own
+loop:
+
+- `utf8Prefix(buf, final)` -> `doc_utf8_prefix`: `{text, invalidAt, reason}`, one incremental
+  decode (`utf8Scan` then `decodeUtf8` of the valid prefix on Node).
+- `sheetTally(root, shared, dateStyles, budget)` -> `doc_sheet_tally`: one worksheet's rows and
+  its blank / dated / unplaced / duplicated tallies (the `sheetRows` cell loop, `cellText` and the
+  `pyIndex` copy moved verbatim on Node; `_sheet_rows`'s loop over the `ET.Element` in Python).
+  `budget` is the caller's `{remaining, total, dropped}`, updated in place on both sides; a cell
+  past the column bound raises the generated `DocumentReadError`.
+- `sharedStringTexts(root)` -> `doc_shared_string_texts`, `paragraphRows(root)` ->
+  `doc_paragraph_rows`, `textRows(text)` -> `doc_text_rows`.
+- `ZipReader.close()` (method row): `ZipFile.close()` in Python, a no-op on Node (a `Buffer`
+  holds no descriptor).
+
+Pinned by `runtime-py/tests/test_docread_seams.py` (785 questions to both halves, answers equal;
+red under a one-off column in the Python half; every `ZipReader` the reader opens is closed on a
+read, a refusal and a raise, red with `close` a no-op; no `ResourceWarning` under `-W error`) and
+`--suite ts2py`'s adapter members (`Utf8Prefix`, `SheetTally` shapes, `ZipReader.close`).
+
+## J96-X (#316 G8: the G8 review's findings fixed)
+
+One emitter rule is new (G8-2). Regenerating the G1-G8 call with it changed `_generated/docread.py`
+and `_generated/repomap.py` only (the two modules with `[[rebound]]` rows whose names are called
+from their own module); every other generated module recompiles byte for byte.
+
+| id | rule | status | pinned by |
+|---|---|---|---|
+| G8-2 | A call, from its own module, of a function a `[[rebound]]` row names emits the guarded entry by name (`f(...)`, read from the module's globals at call time, `@_js_late` under mypyc), never the typed body (`_f__typed(...)`) a proven call took before, and the call's value carries NO fact: what a caller rebinds `f` to may answer anything. `ModuleCtx.rebound` holds the row names of the module being compiled (`lib.rs`, from `host.rebound` by display path); a typed callee still counts as wrapped. Before G8-2 a shim that rebound `repomap.scan_definitions` (or, through a `[[rebound]]` row, any name read by its own module) was reached from outside the module only | emitter (new) | `tools/ts2py/tests/g8_2.rs` (the plain compile calls `_scale__typed(2)`; with rows for `scale` and `_shout` the calls are `scale(2)` / `_shout("a")`, each `@_js_late`; under Python, rebinding both on the module changes `both()` from `6 A` to `S X`); red at 72839ee7 (both tests fail: `_scale__typed(2)` emitted, the rebinding not reached); `runtime-py/tests/test_shim_rebinds.py` end to end |
+
+### `[[rebound]]` rows (J96-X)
+
+15 new rows (12 -> 27), each a name the hand-written module read at call time and a shim rebinds
+on the generated module when a caller rebinds it on `bantamkit.docread` / `bantamkit.repomap`:
+`repomap.ts` `language_of`, `strip_noncode`, `scan_definitions`, `reference_names`,
+`walk_sources`, `build_graph`, `pagerank`, `select_definitions`, `cmp_codepoint`; `docread.ts`
+`sniff`, `_refuse`, `_nonempty`, `_plain_rows`, `column_letter`, `DocumentReadError`.
+
+### Adapters (J96-X)
+
+Five new rows, `module = "runtime-ts/src/docseams.ts"` (240 `[[adapter]]` rows -> 245; the
+`docseams.ts` rows 44 -> 49), each with its `why`:
+
+- `decodeLeaf(leaf)` -> `doc_decode_leaf`: a MIME leaf's text, through `docread._decoded_body(part)`
+  where a caller rebound it (`decodeBody` of the leaf's payload and charset otherwise).
+- `hasBinaryControl(text)` -> `doc_has_binary_control`, `binaryControl(text)` ->
+  `doc_binary_control` (`[text before, code]` or `null`): `textKind`'s and `extractText`'s
+  binary-framing test, through `docread._BINARY_CONTROL`, `_is_binary_control` and
+  `_TEXT_CONTROLS` where a caller rebound them.
+- `refusalFrom(err, refusal)` -> `doc_refusal_from`, `missingMember(zf, name, refusal)` ->
+  `doc_missing_member`: the refusal to throw. On Node the refusal itself; in Python the refusal
+  raised `from None` inside a handler of the library's own error (the `BadZipFile`, `ParseError`,
+  `KeyError` ... the hand-written reader caught), so `__context__` and `__suppress_context__` are
+  what they were.
+
+### Respellings (Node's answer unchanged)
+
+- `zipKind` closes the reader in a `finally` (it closed only in its `catch`, which a library error
+  the `catch` did not name, a `UnicodeDecodeError` of a member name, never entered).
+- `textKind` / `extractText` call `hasBinaryControl` / `binaryControl`; `extractMhtml` calls
+  `decodeLeaf`; `openZip`, `parsePart`, `readMember` throw `refusalFrom(...)` / `missingMember(...)`.
+- `repomap.ts`: `scanTree` calls `scanDefinitions` and `referenceNames` (as `_scan_tree` did), and
+  `stripNoncode` memoises its last text during a scan so the two calls strip once.
+
+Pinned by `runtime-py/tests/test_shim_rebinds.py` (52 docread and 29 repomap rebindings against
+f32caa4a's answers), `test_docread_seams.py` (the refusal context for six library errors, the
+class's module, hand-built parts, the fd count, the HTML head window, the optional members' error
+set) and `--suite ts2py`'s adapter members.

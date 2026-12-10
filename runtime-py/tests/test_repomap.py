@@ -206,6 +206,13 @@ def test_references_skip_short_names_and_comment_text():
     assert "ab" not in found and "cd" not in found
 
 
+def test_reference_names_read_the_ascii_identifier_class_with_dollar():
+    # J96-3: `referenceNames` reads names with the `NAME_RUN` regex now (it was the `nameAt`
+    # loop), so the class is pinned here: `$` and `_` start and continue a name, a digit only
+    # continues one, and a non-ASCII letter ends it (the scanner's declared ASCII limit).
+    found = reference_names("$yz = a9b + 9abc + _q1 + caf\u00e9x + \U0001F414abc + x$y$", "ecma")
+    assert found == {"$yz", "a9b", "abc", "_q1", "caf", "x$y$"}
+
 # --------------------------------------------------------------------------------------
 # build_graph
 
@@ -575,17 +582,33 @@ def test_no_float_summation_or_rounding_in_the_source():
     # loop), and `round()` is banker's here and half-up there. Neither difference shows up
     # in any output this suite can compare, so nothing but reading the source catches a
     # reintroduction.
-    source = (REPO / "runtime-py" / "src" / "bantamkit" / "repomap.py").read_text(encoding="utf-8")
-    start = source.index("def pagerank(")
-    loop = source[start : source.index("\ndef ", start + 1)]
-    body = loop.split('"""')[2]
-    body = "\n".join(
-        line for line in body.split("\n") if not line.lstrip().startswith(("#", "*", "-"))
+    #
+    # Since #316 G8 (J96-3) `repomap.py` is a shim and the rank is the module ts2py compiles
+    # from `repomap.ts`, so the guard reads the code that runs: both generated bodies (the
+    # typed variant and the generic one) and the shim's `pagerank` wrapper.
+    generated = (REPO / "runtime-py" / "src" / "bantamkit" / "_generated" / "repomap.py").read_text(
+        encoding="utf-8"
     )
-    assert "sum(" not in body, "float accumulation in pagerank must be a written-out loop"
-    assert "round(" not in body, "round() disagrees between CPython and JS"
-    assert "fsum" not in body, "math.fsum has no JS counterpart at all"
-    assert "**" not in body, "no exponentiation: CPython and JS disagree on its edge cases"
+    shim = (REPO / "runtime-py" / "src" / "bantamkit" / "repomap.py").read_text(encoding="utf-8")
+    bodies = []
+    heads = (
+        (generated, "def _pagerank__typed("),
+        (generated, "def pagerank("),
+        (shim, "def pagerank("),
+    )
+    for source, head in heads:
+        start = source.index(head)
+        end = source.find("\ndef ", start + 1)
+        bodies.append(source[start : end if end != -1 else len(source)])
+    assert len(bodies) == 3 and all("damping" in b for b in bodies)
+    for loop in bodies:
+        body = "\n".join(
+            line for line in loop.split("\n") if not line.lstrip().startswith(("#", "*", "-"))
+        )
+        assert "sum(" not in body, "float accumulation in pagerank must be a written-out loop"
+        assert "round(" not in body, "round() disagrees between CPython and JS"
+        assert "fsum" not in body, "math.fsum has no JS counterpart at all"
+        assert "**" not in body, "no exponentiation: CPython and JS disagree on its edge cases"
 
 
 def test_the_map_is_byte_stable_across_runs(tmp_path):

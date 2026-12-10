@@ -678,6 +678,11 @@ pub struct ModuleCtx {
     /// import cycle, as `hotindex.ts` and `memory/store.ts` are). Their names are imported at
     /// the END of the Python module (`late_imports`), when every name of this one is bound.
     pub cyclic_imports: HashSet<String>,
+    /// G8-2 (J96-X): this module's Python names a `[[rebound]]` row names. A call of one from
+    /// this module runs its guarded entry by name (read from the module's globals at call time),
+    /// never its typed body, and proves nothing of its answer: a hand-written shim may have
+    /// rebound it.
+    pub rebound: HashSet<String>,
 }
 
 /// A class being lowered: its members as JS spells them.
@@ -6157,6 +6162,14 @@ impl<'s> Lowerer<'s> {
             name: name.to_string(),
             typed,
         };
+        if self.ctx.rebound.contains(&sig.py) {
+            // G8-2: the name, read at call time, and nothing proven of its answer (a `None` fact
+            // is the fixpoint's optimistic top, so the atom carries no fact at all).
+            if sig.typed() {
+                self.observed.wrapped.insert(name.to_string());
+            }
+            return Py::atom(format!("{}({})", sig.py, codes.join(", ")));
+        }
         let (callee, fact) = if !sig.typed() {
             (sig.py.clone(), self.lookup(&ret(false)))
         } else if proven {

@@ -36,9 +36,11 @@
  * comparator is the only thing that decides the order.
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { j96RepomapCases } from '../lib/repomap_j96.mjs';
 
 export const name = 'repomap';
 export const summary = 'the ranked definition map: the walk, the scan, the graph, the score bits, the listing and the tool reply';
@@ -276,12 +278,66 @@ const TREE5 = (() => {
   return files;
 })();
 
+/**
+ * TREE6 (J96-1, #316 G8 prep): the shapes a real checkout has and TREE1-5 do not. Two
+ * worktree markers (`wt/.git` is a FILE, as `git worktree add` writes it; `sub/.git` is a
+ * file too, as a submodule's is), a nested repository with its own `.git/` directory and a
+ * source file inside it, CRLF, lone-CR and BOM sources, a Latin-1 source, an upper-case
+ * suffix, a `.d.ts`, an NFC and an NFD spelling of one name side by side, a Thai and a
+ * newline-free emoji name, U+2028 inside a string, a NUL inside a comment, a form feed, a
+ * file of exactly 1 MiB and one of 1 MiB + 1. `addOddLinks` then adds what a JS string
+ * cannot carry: a symlink loop, links to a directory, a file, nothing and themselves, and an
+ * unreadable directory and file (POSIX only; skipped on win32, where links need privilege).
+ * Measured by J96-1 to agree on every stage on both runtimes; repomap runs no `git`.
+ */
+const MIB = 1024 * 1024;
+const TREE6 = {
+  'main.py': 'from wt.code import in_worktree\n\n\ndef entry():\n    return in_worktree() + nested_repo() + crlf_fn()\n',
+  'wt/.git': 'gitdir: /nowhere/.git/worktrees/wt\n',
+  'wt/code.py': 'def in_worktree():\n    return 1\n',
+  'sub/.git': 'gitdir: ../.git/modules/sub\n',
+  'sub/lib.ts': 'export function subLib(): number {\n  return 2;\n}\n',
+  'nested/.git/HEAD': 'ref: refs/heads/main\n',
+  'nested/.git/hooks/hook.py': 'def inside_dot_git():\n    return 0\n',
+  'nested/inner.py': 'def nested_repo():\n    return entry()\n',
+  'crlf.py': 'def crlf_fn():\r\n    return 3\r\n\r\nclass Crlf:\r\n    pass\r\n',
+  'cr.py': 'def cr_fn():\r    return 4\r',
+  'bom.py': '\ufeffdef bom_fn():\n    return crlf_fn()\n',
+  'UPPER.PY': 'def upper_fn():\n    return 5\n',
+  'types.d.ts': 'export declare function declared(x: number): string;\nexport interface Shape { a: number }\n',
+  'caf\u00e9.py': 'def nfc_name():\n    return 6\n',
+  'cafe\u0301.py': 'def nfd_name():\n    return nfc_name()\n',
+  '\u0e44\u0e17\u0e22.py': 'def thai_file():\n    return 7\n',
+  'emoji\u{1F600}.py': 'def emoji_file():\n    return thai_file()\n',
+  'seps.py': 'def seps():\n    return "a\u2028b"  # \u2029\n\n\fdef after_ff():\n    return 0  # \u0000 nul\n',
+  'at-limit.py': `def at_limit():\n    return 8\n${'#'.repeat(MIB - 30)}\n`,
+  'over-limit.py': `def over_limit():\n    return 9\n${'#'.repeat(MIB - 31)}\n`,
+};
+
+/** TREE6's links, unreadable entries and Latin-1 source: what `materialise` cannot write. */
+function addOddLinks(root) {
+  writeFileSync(join(root, 'latin.py'), Buffer.from('def latin_fn():\n    return "caf\xe9"\n', 'latin1'));
+  if (process.platform === 'win32') return;
+  mkdirSync(join(root, 'loop'), { recursive: true });
+  symlinkSync('..', join(root, 'loop', 'up'));
+  symlinkSync('wt', join(root, 'link-dir'));
+  symlinkSync('main.py', join(root, 'link-file.py'));
+  symlinkSync('does-not-exist.py', join(root, 'dangling.py'));
+  symlinkSync('self.py', join(root, 'self.py'));
+  mkdirSync(join(root, 'locked'), { recursive: true });
+  writeFileSync(join(root, 'locked', 'hidden.py'), 'def hidden():\n    return 0\n');
+  chmodSync(join(root, 'locked'), 0o000);
+  writeFileSync(join(root, 'noread.py'), 'def noread():\n    return 0\n');
+  chmodSync(join(root, 'noread.py'), 0o000);
+}
+
 const TREES = [
   ['ordinary', TREE1],
   ['boundary', TREE2],
   ['astral', TREE3],
   ['single', TREE4],
   ['document-frequency', TREE5],
+  ['odd', TREE6],
 ];
 
 function materialise(root, files) {
@@ -327,6 +383,7 @@ const FOCI = {
   astral: [[`${CHICKEN}widget.py`], [`${FULLWIDTH}widget.py`], [`dir${CHICKEN}/inside.py`]],
   single: [['only.py'], ['nowhere.py']],
   'document-frequency': [['user01.py'], ['common.py'], ['rare.py']],
+  odd: [['main.py'], ['wt/code.py', 'cafe\u0301.py'], ['link-dir/code.py'], ['nested/inner.py']],
 };
 
 // ------------------------------------------------------------------ the Node side
@@ -391,6 +448,7 @@ export async function run(ctx) {
     const root = join(ctx.scratch, `rm-${label}`);
     materialise(root, files);
     if (label === 'boundary') writeInvalidUtf8(root);
+    if (label === 'odd') addOddLinks(root);
     roots[label] = root;
   }
 
@@ -675,6 +733,17 @@ export async function run(ctx) {
     ),
   );
 
+  // --- J96-3 (#316 G8): the calls where the walk's join and the options' None differ between
+  // the runtimes, kept as Python answered them by the generated module's shim (lib/repomap_j96.mjs).
+  const j96 = j96RepomapCases(ctx, rm);
+  cases.push(...j96.cases);
+  notes.push(j96.note);
+
+  // Give the unreadable TREE6 entries their mode back, so the runner can remove its scratch.
+  if (process.platform !== 'win32') {
+    chmodSync(join(roots.odd, 'locked'), 0o755);
+    chmodSync(join(roots.odd, 'noread.py'), 0o644);
+  }
   return { cases, notes };
 }
 

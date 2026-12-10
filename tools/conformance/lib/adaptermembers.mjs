@@ -34,6 +34,11 @@ const CLASSES = [
   { file: 'src/skillreportdeps.ts', type: null, cls: '_SkillreportDeps' },
   // J94-8 (#316 G6): the touch log the miner reads (touch/log.ts is G7, not compiled).
   { file: 'src/touch/log.ts', type: 'TouchLog', cls: 'TouchLog' },
+  // J96-4 (#316 G8): docread's seams (`docseams.ts`, not compiled): the zip reader over `zipfile`,
+  // the element over `ET.Element`, and the encrypted / unsupported-method member error.
+  { file: 'src/docseams.ts', type: 'ZipReader', cls: 'DocZipReader' },
+  { file: 'src/docseams.ts', type: 'XmlElement', cls: 'DocXmlElement' },
+  { file: 'src/docseams.ts', type: 'ZipMemberUnreadable', cls: 'DocZipMemberUnreadable' },
 ];
 
 /** Declaring file -> the adapter (or shim) that builds that object as a plain dict. */
@@ -58,6 +63,15 @@ const DICTS = [
   { file: 'src/hookio.ts', type: 'DreamChild', provider: 'hook_dream_child' },
   // The node-only update signal's `{line, state, probe}` (RULING Q2.4: the Python row's constant).
   { file: 'src/hookio.ts', type: 'UpdateSignal', provider: 'hook_update_signal' },
+  // J96-4 (#316 G8): docread's seams: `utf8Scan`'s `{end, invalidAt, reason, incomplete}`, a MIME
+  // leaf `{maintype, subtype, type, payload, charset}`, and `ZipReader.infolist`'s entries.
+  { file: 'src/docseams.ts', type: 'Utf8Scan', provider: 'doc_utf8_scan' },
+  { file: 'src/docseams.ts', type: 'MimeLeaf', provider: 'doc_mime_leaves' },
+  { file: 'src/docseams.ts', type: '{ filename: string; fileSize: number; isDir: boolean; }', provider: 'DocZipReader.infolist' },
+  // J96-P: `utf8Prefix`'s `{text, invalidAt, reason}` and a worksheet's `sheetTally`
+  // `{rows, blank, dated, unplaced, duplicated}`.
+  { file: 'src/docseams.ts', type: 'Utf8Prefix', provider: 'doc_utf8_prefix' },
+  { file: 'src/docseams.ts', type: 'SheetTally', provider: 'doc_sheet_tally' },
 ];
 
 /**
@@ -78,6 +92,11 @@ function runtimeRow(file, type, member) {
     if (type === 'ErrnoException' && member === 'code') {
       return "an exception's `code` (`_js_get`'s exception branch; any other member is refused)";
     }
+  }
+  // J96-4: `ZipReader.open(path)`, a static the generated code calls on the adapter class itself
+  // (`DocZipReader.open`): a Python attribute lookup, which fails loudly if it is absent.
+  if (file === 'src/docseams.ts' && type === 'typeof ZipReader' && member === 'open') {
+    return 'a static the generated code calls on the adapter class (`DocZipReader.open`), never read off an instance';
   }
   if (file === 'src/memory/pyfs.ts' && type === 'PyOSError' && member === 'code') {
     return "an exception's `code` (`_js_get`'s exception branch; any other member is refused)";

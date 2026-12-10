@@ -128,14 +128,26 @@ have. Bytes are what is enforced; the token figure is a note about where 4000 ca
 
 The omission footer is deliberately NOT charged to the budget. A budget that can suppress
 the disclosure of what it dropped is the defect the footer exists to close.
+
+**Since #316 G8 (J96-3) this module is a shim.** The scanner, the walk, the graph, the rank and
+the listing are computed by `bantamkit/_generated/repomap.py`, compiled from
+`runtime-ts/src/repomap.ts` by `tools/ts2py`, so a change to any of them is a change to the
+TypeScript and a regeneration (`docs/porting.md`, *Generated modules*). The shim keeps the Python
+surface: the constants (`SKIP_DIRS` and `OMISSION_ORDER` tuples, `LANGUAGES` a dict),
+`Definition`, `Omission`, `RankedFile` and `RepoMap` the frozen dataclasses they were (the
+generated plain objects converted at the crossing), `scan_definitions` a tuple,
+`reference_names` a set, `build_graph` a dict of dicts, `pagerank` a list of floats, and
+`repo_map`'s keyword arguments. `_by_code_point` stays: the conformance reference sorts with it.
 """
 
 from __future__ import annotations
 
-import math
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field  # noqa: F401 (`field`: importable at f32caa4a)
 from pathlib import Path
+
+from bantamkit._generated import repomap as _g
+from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet
 
 __all__ = [
     "DAMPING",
@@ -170,88 +182,34 @@ __all__ = [
     "walk_sources",
 ]
 
-# --- pinned constants -------------------------------------------------------------
-# Every one of these is measured in the table above. A port that changes one changes the
-# ranking, so they are named rather than inlined.
-DAMPING = 0.20
-ITERATIONS = 30
-MIN_REFERENCE_LENGTH = 3
-# A name referenced by more than NUM/DEN of the scanned files makes no edge. Compared as
-# integers on both sides so the threshold cannot drift on a float.
-REFERENCE_DF_MAX_NUM = 1
-REFERENCE_DF_MAX_DEN = 8
-# At most this many definitions of any one file reach the listing. See the module
-# docstring: without it a 4000-byte map over this repository holds 6.1 files.
-MAX_DEFINITIONS_PER_FILE = 4
-DEFAULT_BUDGET = 4000
-SCORE_SCALE = 1_000_000_000
-# A source file larger than this is not scanned. 1 MiB; the largest tracked source in this
-# repository is well under it, so the cap is a guard against a vendored bundle rather than
-# a working limit, and a file it stops is REPORTED, never dropped.
-MAX_FILE_BYTES = 1_048_576
+# --- pinned constants (`repomap.ts`; measured in the table above) ------------------------
+DAMPING: float = float(_g.DAMPING)
+ITERATIONS: int = _g.ITERATIONS
+MIN_REFERENCE_LENGTH: int = _g.MIN_REFERENCE_LENGTH
+REFERENCE_DF_MAX_NUM: int = _g.REFERENCE_DF_MAX_NUM
+REFERENCE_DF_MAX_DEN: int = _g.REFERENCE_DF_MAX_DEN
+MAX_DEFINITIONS_PER_FILE: int = _g.MAX_DEFINITIONS_PER_FILE
+DEFAULT_BUDGET: int = _g.DEFAULT_BUDGET
+SCORE_SCALE: int = _g.SCORE_SCALE
+MAX_FILE_BYTES: int = _g.MAX_FILE_BYTES
 
-SKIP_DIRS = (
-    ".git",
-    ".hg",
-    ".svn",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".tox",
-    ".venv",
-    "__pycache__",
-    "build",
-    "dist",
-    "node_modules",
-    "venv",
-)
+#: Directory names the walk never descends into.
+SKIP_DIRS: tuple[str, ...] = tuple(_g.SKIP_DIRS)
 
-# Suffix -> dialect. Two dialects only: `python` and `ecma`. TypeScript and JavaScript
-# share a scanner because their DECLARATION forms are the same set; the extra TypeScript
-# keywords (`interface`, `type`, `enum`) are simply absent from a `.js` file.
-LANGUAGES = {
-    ".cjs": "ecma",
-    ".cts": "ecma",
-    ".js": "ecma",
-    ".jsx": "ecma",
-    ".mjs": "ecma",
-    ".mts": "ecma",
-    ".py": "python",
-    ".pyi": "python",
-    ".ts": "ecma",
-    ".tsx": "ecma",
-}
+#: Suffix -> dialect. Two dialects only: `python` and `ecma`. The generated module's own dict
+#: (J96-X): an entry a caller sets reaches `language_of`, as it reached the hand-written one.
+LANGUAGES: dict[str, str] = _g.LANGUAGES
 
-OMIT_UNKNOWN_LANGUAGE = "unknown-language"
-OMIT_UNREADABLE = "unreadable-bytes"
-OMIT_SIZE_CAP = "size-cap"
-OMIT_NO_DEFINITIONS = "no-definitions"
-OMIT_UNREACHABLE = "unreachable"
-OMIT_PER_FILE_CAP = "per-file-cap"
-OMIT_BUDGET = "budget"
+OMIT_UNKNOWN_LANGUAGE: str = _g.OMIT_UNKNOWN_LANGUAGE
+OMIT_UNREADABLE: str = _g.OMIT_UNREADABLE
+OMIT_SIZE_CAP: str = _g.OMIT_SIZE_CAP
+OMIT_NO_DEFINITIONS: str = _g.OMIT_NO_DEFINITIONS
+OMIT_UNREACHABLE: str = _g.OMIT_UNREACHABLE
+OMIT_PER_FILE_CAP: str = _g.OMIT_PER_FILE_CAP
+OMIT_BUDGET: str = _g.OMIT_BUDGET
 
-# Fixed render order for the footer, so two runs of the same map cannot disagree about the
-# order of their disclosures.
-OMISSION_ORDER = (
-    OMIT_UNKNOWN_LANGUAGE,
-    OMIT_UNREADABLE,
-    OMIT_SIZE_CAP,
-    OMIT_NO_DEFINITIONS,
-    OMIT_UNREACHABLE,
-    OMIT_PER_FILE_CAP,
-    OMIT_BUDGET,
-)
-
-_ECMA_KEYWORDS = (
-    "function",
-    "class",
-    "interface",
-    "type",
-    "const",
-    "let",
-    "var",
-    "enum",
-)
+#: Fixed render order for the footer.
+OMISSION_ORDER: tuple[str, ...] = tuple(_g.OMISSION_ORDER)
 
 
 @dataclass(frozen=True)
@@ -269,13 +227,8 @@ class Definition:
 @dataclass(frozen=True)
 class Omission:
     """Something the tree holds that the map does not carry, as a COUNT and the fact
-    behind it — `docread.Omission`'s discipline, deliberately re-stated here rather than
-    imported, because these subjects are this module's and a shared vocabulary would make
-    a change to one reader a change to the other.
-
-    Never an adjective. `subject` is one of the `OMIT_*` tokens; a renderer that meets a
-    token it does not know must still print the count. A silent skip is how a reader lies
-    about its coverage."""
+    behind it. Never an adjective. `subject` is one of the `OMIT_*` tokens; a renderer that
+    meets a token it does not know must still print the count."""
 
     subject: str
     count: int
@@ -312,467 +265,155 @@ class RepoMap:
 
 
 def _by_code_point(value: str) -> tuple[int, ...]:
-    """Sort key that is code-point order in BOTH runtimes — trap (10).
-
-    CPython's `sorted()` on `str` already compares by code point; JS's default
-    `Array.prototype.sort` compares UTF-16 code UNITS, so a name containing an astral
-    character sorts differently there. Every sort in this module routes through this
-    function so the port has one comparator to copy instead of a rule to remember."""
+    """Sort key that is code-point order in BOTH runtimes — trap (10); the TypeScript's
+    `cmpCodepoint`. The conformance reference sorts its wire sets with it."""
     return tuple(ord(ch) for ch in value)
 
 
-def language_of(path: str) -> str | None:
-    """The dialect for a path, or `None` when this scanner has no reader for it.
+# --- the crossing: plain JS objects in and out -------------------------------------------
 
-    Dispatch is on SUFFIX, and that is a deliberate departure from `docread`, which
-    sniffs because a suffix is measurably a lie about a document's container. A source
-    file is different: `.py` and `.ts` name a GRAMMAR, and there is no magic number for a
-    grammar. A file whose suffix is unknown is reported, never guessed at."""
-    dot = path.rfind(".")
-    slash = max(path.rfind("/"), path.rfind("\\"))
-    if dot < 0 or dot < slash:
-        return None
-    return LANGUAGES.get(path[dot:].lower())
+
+def _definition(d: dict) -> Definition:
+    return Definition(d["path"], d["line"], d["kind"], d["name"])
+
+
+def _definition_js(d: Definition) -> dict:
+    return {"path": d.path, "line": d.line, "kind": d.kind, "name": d.name}
+
+
+def _omission(o: dict) -> Omission:
+    return Omission(o["subject"], o["count"], o["size"], tuple((k, v) for k, v in o["facts"]))
+
+
+def _definitions_js(definitions: dict[str, tuple[Definition, ...]]) -> _JsMap:
+    return _JsMap(
+        [[path, [_definition_js(d) for d in found]] for path, found in definitions.items()]
+    )
+
+
+def _references_js(references: dict[str, set[str]]) -> _JsMap:
+    # Each file's names as the iterable it is: the generated code only iterates them, and a
+    # list that names one twice counts it twice, as the hand-written loops did.
+    return _JsMap([[path, list(names)] for path, names in references.items()])
+
+
+# --- Python's answers the TypeScript does not give, kept here (J96-3) ---------------------
+
+
+def _path_join(directory: str, name: str) -> str:
+    """`Path(directory) / name`: the join the walk and the scan see (`repomap.ts` `join`).
+
+    Rebound over the generated module's `path_join` (a `[[rebound]]` row in
+    `tools/ts2py-bantamkit/ts2py.toml`, so the compiled module reads it too). Node's
+    `path.join` normalises `..` lexically; the hand-written Python joined with `Path`, which
+    leaves `..` to the file system, and so walked the physical parent of a `link/..` root and
+    read an absolute `files` entry where it points. The two runtimes already differed there at
+    v0.40.0, nobody has ruled it, and this keeps Python's answer (UNRULED, `--suite repomap`,
+    `J96-3` cases)."""
+    return os.fspath(Path(directory) / name)
+
+
+_g.path_join = _path_join
+
+
+def _refuse_nul_root(top: str) -> None:
+    # `os.walk` lets `scandir`'s ValueError out (its `onerror` sees only OSError); Node's
+    # `readdirSync` throws and `walkSources` catches it, an empty walk.
+    if "\x00" in top:
+        os.scandir(top)
+
+
+def _not_text(value: object) -> None:
+    # The hand-written scanner's first operation on a value that is not a `str`, so a wrong
+    # argument raises what it raised (the generated code refuses it in ts2py's words).
+    if not isinstance(value, str):
+        value.replace("\r\n", "\n")  # type: ignore[attr-defined]
+
+
+def language_of(path: str) -> str | None:
+    """The dialect for a path, or `None` when this scanner has no reader for it."""
+    if not isinstance(path, str):
+        path.rfind(".")  # type: ignore[attr-defined]
+    _sync()
+    return _GENERATED["language_of"](path)
 
 
 def strip_noncode(text: str, language: str) -> list[str]:
     """The file's lines with comments and docstrings blanked, one output line per input
-    line so line numbers survive.
-
-    Line-oriented and stateful across lines, because both traps that matter span lines:
-    a Python triple-quoted docstring and an ECMAScript `/* */` block. What is removed:
-
-    - `python` — `'''`/`\"\"\"` blocks (the delimiter that opens is the only one that can
-      close), and everything from an unquoted `#` to end of line.
-    - `ecma` — `/* */` blocks, and everything from `//` to end of line.
-
-    What is NOT removed, and is declared rather than hidden: the contents of a SINGLE-line
-    string literal. Stripping those would lose the real references inside an f-string
-    (`f"{store._fact_path(x)}"`), and keeping them costs a definition-shaped line inside a
-    one-line string being read as a definition. Measured over this repository's 235 source
-    files that costs nothing detectable; a repository that embeds source in string literals
-    would see it, and would see it as extra edges rather than missing ones.
-
-    Backslash escapes are NOT honoured: `\"\"\"` inside a string toggles the state machine.
-    Both runtimes get that wrong identically, which is the requirement."""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    out: list[str] = []
-    delim = ""
-    for raw in lines:
-        line = raw
-        if language == "python":
-            if delim:
-                at = line.find(delim)
-                if at < 0:
-                    out.append("")
-                    continue
-                line = line[at + 3 :]
-                delim = ""
-            while True:
-                double = line.find('"""')
-                single = line.find("'''")
-                if double < 0 and single < 0:
-                    break
-                if double < 0:
-                    at = single
-                elif single < 0:
-                    at = double
-                else:
-                    at = double if double < single else single
-                opener = line[at : at + 3]
-                close = line.find(opener, at + 3)
-                if close < 0:
-                    delim = opener
-                    line = line[:at]
-                    break
-                line = line[:at] + " " + line[close + 3 :]
-            hash_at = line.find("#")
-            if hash_at >= 0:
-                line = line[:hash_at]
-        else:
-            if delim:
-                at = line.find("*/")
-                if at < 0:
-                    out.append("")
-                    continue
-                line = line[at + 2 :]
-                delim = ""
-            while True:
-                at = line.find("/*")
-                if at < 0:
-                    break
-                close = line.find("*/", at + 2)
-                if close < 0:
-                    delim = "*/"
-                    line = line[:at]
-                    break
-                line = line[:at] + " " + line[close + 2 :]
-            slash_at = line.find("//")
-            if slash_at >= 0:
-                line = line[:slash_at]
-        out.append(line)
-    return out
-
-
-def _is_name_start(ch: str) -> bool:
-    return ch == "_" or ch == "$" or ("a" <= ch <= "z") or ("A" <= ch <= "Z")
-
-
-def _is_name_char(ch: str) -> bool:
-    return _is_name_start(ch) or ("0" <= ch <= "9")
-
-
-def _name_at(line: str, at: int) -> str:
-    """The identifier starting at `at`, or `""`.
-
-    Hand-rolled rather than a regex on purpose. `re` and `RegExp` agree on this character
-    class, but a scan written out cannot pick up a dialect difference later, and the same
-    twenty lines port to TypeScript unchanged. ASCII only, exactly as `tokens()` is:
-    a Python identifier may hold non-ASCII and this scanner will not see it. That is a
-    declared limit and not a defect to fix in one runtime."""
-    if at >= len(line) or not _is_name_start(line[at]):
-        return ""
-    end = at + 1
-    while end < len(line) and _is_name_char(line[end]):
-        end += 1
-    return line[at:end]
-
-
-def _skip_blank(line: str, at: int) -> int:
-    while at < len(line) and (line[at] == " " or line[at] == "\t"):
-        at += 1
-    return at
-
-
-def _word_then_blank(line: str, at: int, word: str) -> int:
-    """`at` advanced past `word` and the whitespace after it, or -1."""
-    end = at + len(word)
-    if line[at:end] != word:
-        return -1
-    after = _skip_blank(line, end)
-    return after if after > end else -1
+    line so line numbers survive (`repomap.ts`, `stripNoncode`)."""
+    _not_text(text)
+    _sync()
+    return list(_GENERATED["strip_noncode"](text, language))
 
 
 def scan_definitions(text: str, language: str, path: str = "") -> tuple[Definition, ...]:
-    """Every definition in `text`, in source order.
-
-    `python` — `def` and `class` at ANY indentation, so a method counts. Methods are the
-    signal that made the difference in measurement: a focus on `memory/dream.py` reaches
-    `memory/store.py` through `_write_fact`, `_fact_path` and `_check_index_budget`, none
-    of which is top-level. Plus a bare `NAME =` or `NAME: T =` at column 0, which is how
-    this repository declares its constants.
-
-    `ecma` — `function class interface type const let var enum` at COLUMN 0 only,
-    optionally behind `export` and `default` and `async`. Restricting to column 0 was the
-    second-largest measured improvement in this module (recall@10 0.361 -> 0.410 on its own,
-    0.578 combined with comment stripping): an indented `const` is a local, and
-    `runtime-ts/src/docread.ts` was contributing 452 of them.
-
-    The asymmetry is real and is not an oversight: an ECMAScript class member cannot be
-    told from a call at the same indentation without tracking braces, and a scanner that
-    guessed would invent definitions. Python's `def` keyword makes the same question free.
-    """
-    definitions: list[Definition] = []
-    seen: set[tuple[int, str]] = set()
-    for index, line in enumerate(strip_noncode(text, language)):
-        number = index + 1
-        if language == "python":
-            at = _skip_blank(line, 0)
-            head = at
-            after = _word_then_blank(line, at, "async")
-            if after > 0:
-                at = after
-            for keyword in ("def", "class"):
-                after = _word_then_blank(line, at, keyword)
-                if after < 0:
-                    continue
-                name = _name_at(line, after)
-                if name and (number, name) not in seen:
-                    seen.add((number, name))
-                    definitions.append(Definition(path, number, keyword, name))
-                break
-            if head != 0:
-                continue
-            name = _name_at(line, 0)
-            if not name:
-                continue
-            at = _skip_blank(line, len(name))
-            if at < len(line) and line[at] == ":":
-                # `NAME: T = ...` — the annotation may hold anything but `=`.
-                at += 1
-                while at < len(line) and line[at] != "=":
-                    at += 1
-            if at >= len(line) or line[at] != "=":
-                continue
-            if at + 1 < len(line) and line[at + 1] == "=":
-                continue
-            if (number, name) not in seen:
-                seen.add((number, name))
-                definitions.append(Definition(path, number, "const", name))
-        else:
-            if line[:1] in (" ", "\t"):
-                continue
-            at = 0
-            for prefix in ("export", "default", "async"):
-                after = _word_then_blank(line, at, prefix)
-                if after > 0:
-                    at = after
-            for keyword in _ECMA_KEYWORDS:
-                after = _word_then_blank(line, at, keyword)
-                if after < 0:
-                    continue
-                name = _name_at(line, after)
-                if name and (number, name) not in seen:
-                    seen.add((number, name))
-                    definitions.append(Definition(path, number, keyword, name))
-                break
-    return tuple(definitions)
+    """Every definition in `text`, in source order (`repomap.ts`, `scanDefinitions`)."""
+    _not_text(text)
+    _sync()
+    return tuple(_definition(d) for d in _GENERATED["scan_definitions"](text, language, path))
 
 
 def reference_names(text: str, language: str) -> set[str]:
-    """Every identifier of at least `MIN_REFERENCE_LENGTH` characters outside a comment.
-
-    A SET, not a count. The edge weight below is "how many DISTINCT names of B does A
-    mention", so a file that repeats one name a hundred times does not out-weigh a file
-    that mentions ten. That is the choice the ambiguity filter and `MIN_REFERENCE_LENGTH`
-    were tuned against and it keeps every weight an exact integer."""
-    names: set[str] = set()
-    for line in strip_noncode(text, language):
-        at = 0
-        width = len(line)
-        while at < width:
-            if not _is_name_start(line[at]):
-                at += 1
-                continue
-            name = _name_at(line, at)
-            at += len(name)
-            if len(name) >= MIN_REFERENCE_LENGTH:
-                names.add(name)
-    return names
+    """Every identifier of at least `MIN_REFERENCE_LENGTH` characters outside a comment."""
+    _not_text(text)
+    _sync()
+    return set(_GENERATED["reference_names"](text, language)._items)
 
 
 def walk_sources(root: str | os.PathLike[str]) -> list[str]:
-    """Every path under `root`, relative, POSIX, sorted — dialect or not.
-
-    The language filter is NOT here, it is in `_scan_tree`, and the difference is the
-    whole omission contract: a walk that filtered here would make every unknown file
-    vanish instead of being counted as `unknown-language`, and a reader that silently
-    drops what it cannot read is lying about its coverage. The gap is most of the tree —
-    dated, because it co-moves with repo content: 2026-09-07, 1968 paths returned and 278
-    with a language. Re-measure, do not quote:
-
-        walk_sources(".") vs [p for p in walk_sources(".") if language_of(p)]
-
-    Directory symlinks are NOT followed. Two reasons and both are measured elsewhere in
-    this repository: a symlink cycle makes the walk non-terminating, and a dangling
-    directory symlink is one error shape on POSIX and two on Windows
-    (`reference-windows-dangling-symlink-two-shapes`), so following one is a portability
-    question with no upside for a map."""
-    base = Path(root)
-    found: list[str] = []
-    for directory, subdirs, filenames in os.walk(base, followlinks=False):
-        kept = [
-            d
-            for d in subdirs
-            if d not in SKIP_DIRS and not os.path.islink(os.path.join(directory, d))
-        ]
-        subdirs[:] = sorted(kept, key=_by_code_point)
-        for filename in sorted(filenames, key=_by_code_point):
-            full = Path(directory) / filename
-            found.append(full.relative_to(base).as_posix())
-    return sorted(found, key=_by_code_point)
-
-
-@dataclass
-class _Scanned:
-    paths: list[str] = field(default_factory=list)
-    definitions: dict[str, tuple[Definition, ...]] = field(default_factory=dict)
-    references: dict[str, set[str]] = field(default_factory=dict)
-    omissions: list[Omission] = field(default_factory=list)
-
-
-def _scan_tree(root: Path, candidates: list[str]) -> _Scanned:
-    out = _Scanned()
-    unknown = 0
-    unknown_bytes = 0
-    unreadable: list[str] = []
-    unreadable_bytes = 0
-    oversize = 0
-    oversize_bytes = 0
-    empty = 0
-    for rel in candidates:
-        language = language_of(rel)
-        full = root / rel
-        try:
-            size = full.stat().st_size
-        except OSError:
-            size = 0
-        if language is None:
-            unknown += 1
-            unknown_bytes += size
-            continue
-        if size > MAX_FILE_BYTES:
-            oversize += 1
-            oversize_bytes += size
-            continue
-        try:
-            text = full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            unreadable.append(rel)
-            unreadable_bytes += size
-            continue
-        found = scan_definitions(text, language, rel)
-        out.paths.append(rel)
-        out.definitions[rel] = found
-        out.references[rel] = reference_names(text, language)
-        if not found:
-            empty += 1
-    if unknown:
-        out.omissions.append(Omission(OMIT_UNKNOWN_LANGUAGE, unknown, unknown_bytes))
-    if unreadable:
-        out.omissions.append(Omission(OMIT_UNREADABLE, len(unreadable), unreadable_bytes))
-    if oversize:
-        out.omissions.append(
-            Omission(OMIT_SIZE_CAP, oversize, oversize_bytes, (("cap_bytes", MAX_FILE_BYTES),))
-        )
-    if empty:
-        out.omissions.append(Omission(OMIT_NO_DEFINITIONS, empty))
-    return out
-
-
-def _name_index(
-    definitions: dict[str, tuple[Definition, ...]],
-    references: dict[str, set[str]],
-) -> tuple[dict[str, str], dict[str, int]]:
-    """`(definer, frequency)` over the names that are allowed to carry file identity.
-
-    A name survives two filters and they catch different failures. The AMBIGUITY filter
-    drops a name defined in more than one file — `main` is defined in 51 of this
-    repository's files and `__init__` in 39, and letting those through costs recall@10
-    0.614 -> 0.506. The document-frequency filter drops a name REFERENCED by more than an
-    eighth of the files, which is what stops a top-level `const str` in one file from
-    collecting an edge from every Python file in the tree.
-
-    The second return is the RAW reference count for every name, unfiltered, because it
-    answers a different question and the two answers must not be conflated. The edge
-    question is "which file does this name IDENTIFY?" and both filters serve it. The
-    RENDERING question is "what is this file best known BY?", and there a widely-referenced
-    name is exactly the one worth the bytes. Running the filters over both was measured on
-    this repository and it is wrong for the second: `class MemoryStore` is referenced by 34
-    of 275 files and defined in two of them (`memory/store.py` and its port
-    `memory/store.ts`), so BOTH filters reject it — and `memory/store.py`'s block came out
-    as `headroom`, `lint`, `archived`, `archive`, with the class the file exists for
-    nowhere in the map."""
-    files = len(references)
-    frequency: dict[str, int] = {}
-    for path in sorted(references, key=_by_code_point):
-        for name in references[path]:
-            frequency[name] = frequency.get(name, 0) + 1
-    definer: dict[str, str] = {}
-    ambiguous: set[str] = set()
-    for path in sorted(definitions, key=_by_code_point):
-        for definition in definitions[path]:
-            name = definition.name
-            if name in ambiguous:
-                continue
-            held = definer.get(name)
-            if held is None:
-                definer[name] = path
-            elif held != path:
-                ambiguous.add(name)
-                del definer[name]
-    for name in sorted(definer, key=_by_code_point):
-        seen = frequency.get(name, 0)
-        # A FLOOR ON THE THRESHOLD, and it was found by the tests rather than reasoned
-        # about. A fraction of a tree smaller than the denominator is less than one file,
-        # so on a three-file project the eighth rejected every name that was mentioned at
-        # all and the map came back completely empty. A name fewer than
-        # `REFERENCE_DF_MAX_DEN` files mention is never "too common", whatever the
-        # fraction says. On this repository the threshold is 34 of 275 files and the floor
-        # is 8, so the floor is INERT here and changes no measured number in the docstring
-        # above — it only rescues trees too small for a fraction to mean anything.
-        if seen <= REFERENCE_DF_MAX_DEN:
-            continue
-        if seen * REFERENCE_DF_MAX_DEN > files * REFERENCE_DF_MAX_NUM:
-            del definer[name]
-    return definer, frequency
+    """Every path under `root`, relative, POSIX, code-point sorted (`repomap.ts`,
+    `walkSources`). Directory symlinks are NOT followed."""
+    top = os.fspath(Path(root))
+    _refuse_nul_root(top)
+    _sync()
+    return list(_GENERATED["walk_sources"](top))
 
 
 def build_graph(
     definitions: dict[str, tuple[Definition, ...]],
     references: dict[str, set[str]],
 ) -> dict[str, dict[str, int]]:
-    """`source -> {target: weight}`, weight being the number of surviving names the source
-    mentions that ONLY the target defines.
-
-    Weights are exact integers, so `out[i]` in `pagerank` is an exact integer too and the
-    only inexact step in the whole pass is the one division."""
-    definer, _ = _name_index(definitions, references)
-    edges: dict[str, dict[str, int]] = {}
-    for path in sorted(references, key=_by_code_point):
-        weights: dict[str, int] = {}
-        for name in sorted(references[path], key=_by_code_point):
-            target = definer.get(name)
-            if target is None or target == path:
-                continue
-            weights[target] = weights.get(target, 0) + 1
-        if weights:
-            edges[path] = weights
-    return edges
-
-
-# A definition's kind decides what it is worth saying about a file, before any count does.
-# A type names the file's subject; a callable is its verb; a binding is a detail.
-_KIND_RANK = {
-    "class": 0,
-    "interface": 0,
-    "enum": 0,
-    "type": 0,
-    "def": 1,
-    "function": 1,
-    "const": 2,
-    "let": 2,
-    "var": 2,
-}
+    """`source -> {target: weight}` (`repomap.ts`, `buildGraph`)."""
+    _sync()
+    edges = _GENERATED["build_graph"](_definitions_js(definitions), _references_js(references))
+    return {source: dict(row._entries) for source, row in edges._entries.items()}
 
 
 def select_definitions(
     definitions: tuple[Definition, ...], references: dict[str, int], limit: int
 ) -> tuple[Definition, ...]:
     """At most `limit` of a file's definitions, chosen by kind then reach, returned in
-    SOURCE order.
-
-    The key is `(kind rank, -reference count, line, name)`, and every part of it is an
-    integer or a code-point tuple, so the choice is total and the port has nothing to
-    interpret. `references` is the RAW count from `_name_index` — see that function for why
-    it is not the filtered one.
-
-    **This ordering is argued, not measured, and the difference matters.** Every other
-    constant in this module beat a named alternative on a yardstick. This one cannot: the
-    yardstick is "does the focus file's own import appear in the rendered map", which is a
-    question about which FILES are listed, and selection only decides which lines appear
-    UNDER a file already listed. Measured, it moves that number by zero. So it rests on a
-    stated principle instead — name the file's subject before its details — and a later
-    unit with a definition-level yardstick is entitled to overturn it. What it is NOT is
-    source order, which put `VALID_TYPES`, `DURABLE_TYPES`, `NAME_RE` and
-    `DUPLICATE_JACCARD` at the head of `memory/store.py`'s block.
-
-    The selected definitions are re-sorted into SOURCE order for rendering: a block whose
-    line numbers ran backwards would be harder to read for no gain, and the order a block
-    is chosen in is not the order it is read in."""
-    if limit <= 0 or len(definitions) <= limit:
-        return definitions
-    ordered = sorted(
-        definitions,
-        key=lambda d: (
-            _KIND_RANK.get(d.kind, len(_KIND_RANK)),
-            -references.get(d.name, 0),
-            d.line,
-            _by_code_point(d.name),
-        ),
+    SOURCE order (`repomap.ts`, `selectDefinitions`)."""
+    if not isinstance(limit, int):
+        # Python's comparisons and slice, as the hand-written function made them: a float
+        # limit slices nothing, it raises (JS truncates it).
+        if limit <= 0 or len(definitions) <= limit:
+            return definitions
+        list(definitions)[:limit]
+    held = [_definition_js(d) for d in definitions]
+    _sync()
+    chosen = _GENERATED["select_definitions"](
+        held, _JsMap(list(map(list, references.items()))), limit
     )
-    chosen = ordered[:limit]
-    return tuple(sorted(chosen, key=lambda d: (d.line, _by_code_point(d.name))))
+    if chosen is held:
+        return definitions
+    return tuple(_definition(d) for d in chosen)
+
+
+def _rounds(count: int, damping: object, iterations: object) -> tuple[object, object]:
+    """`(damping, iterations)` for the generated rank, raising where the hand-written
+    `pagerank` raised: `range(iterations)` of a value that is not an int, then
+    `damping * dangling` (a float) in the first round. JS's `round < iterations` and
+    `damping * x` take what Python refuses (and `??` reads None as the default)."""
+    if count == 0:
+        return damping, iterations
+    if not isinstance(iterations, int):
+        range(iterations)  # type: ignore[call-overload]
+    if iterations > 0 and not isinstance(damping, (int, float)):
+        damping * 0.0  # type: ignore[operator]
+    if not isinstance(damping, (int, float)):
+        return DAMPING, iterations
+    return damping, iterations
 
 
 def pagerank(
@@ -782,148 +423,16 @@ def pagerank(
     damping: float = DAMPING,
     iterations: int = ITERATIONS,
 ) -> list[float]:
-    """Personalised PageRank, bit-identical to the port by construction.
-
-    The port contract, in the order the loop performs it:
-
-    1. `nodes` is already sorted; index by position in it.
-    2. `out[i]` is the exact integer sum of node i's out-weights.
-    3. Each node's out-edges are visited in sorted TARGET order.
-    4. The personalisation vector is `1/len(personal)` on each focus node and 0 elsewhere;
-       with no focus it is `1/n` on every node. The INITIAL vector is that same vector.
-    5. Per round: zero `next`; walk sources in node order; a node with no out-edges adds
-       its whole score to `dangling`; otherwise each out-edge adds
-       `score[i] * weight / out[i]`, evaluated strictly left to right.
-    6. `tele = damping * dangling + (1.0 - damping)`, then
-       `next[i] = next[i] * damping + tele * personal[i]`.
-    7. Exactly `iterations` rounds. No early stop, no convergence test — see trap (7)'s
-       neighbour: a branch on a float is one more thing for a port to get wrong, and the
-       contraction bound makes the test unnecessary.
-
-    There is no `sum()` here and there must not be one in the port either: CPython 3.12
-    compensates float `sum()` and JS does not (trap 7)."""
-    count = len(nodes)
-    if count == 0:
-        return []
-    index = {path: i for i, path in enumerate(nodes)}
-    out = [0] * count
-    adjacency: list[list[tuple[int, int]]] = [[] for _ in range(count)]
-    for path in nodes:
-        source = index[path]
-        for target in sorted(edges.get(path, {}), key=_by_code_point):
-            weight = edges[path][target]
-            if target not in index:
-                continue
-            adjacency[source].append((index[target], weight))
-            out[source] += weight
-    focus = [p for p in personal if p in index]
-    vector = [0.0] * count
-    if focus:
-        share = 1.0 / len(focus)
-        for path in focus:
-            vector[index[path]] = share
-    else:
-        share = 1.0 / count
-        for i in range(count):
-            vector[i] = share
-    score = list(vector)
-    for _ in range(iterations):
-        nxt = [0.0] * count
-        dangling = 0.0
-        for i in range(count):
-            if out[i] == 0:
-                dangling += score[i]
-                continue
-            for target, weight in adjacency[i]:
-                nxt[target] += score[i] * weight / out[i]
-        tele = damping * dangling + (1.0 - damping)
-        for i in range(count):
-            nxt[i] = nxt[i] * damping + tele * vector[i]
-        score = nxt
-    return score
-
-
-def _render(ranked: list[RankedFile], budget: int) -> tuple[str, int, int, int, int, int, int]:
-    """The listing, greedily filled in rank order, plus what it could not carry.
-
-    A file block is its path on one line, then one indented line per definition in source
-    order. A block that does not fit whole is included as far as it fits — the header plus
-    the definitions that fit — because dropping a whole high-rank file for one line's
-    overflow would hand back an empty map for a repository whose top file is large. A
-    header with no definition under it is never emitted: it would spend bytes to say
-    nothing."""
-    parts: list[str] = []
-    used = 0
-    files_rendered = 0
-    definitions_rendered = 0
-    files_dropped = 0
-    definitions_dropped = 0
-    files_partial = 0
-    stopped = False
-    for entry in ranked:
-        if stopped:
-            files_dropped += 1
-            definitions_dropped += len(entry.definitions)
-            continue
-        header = entry.path
-        block: list[str] = []
-        cost = len(header.encode("utf-8")) + (1 if parts else 0)
-        dropped_here = 0
-        for definition in entry.definitions:
-            line = f"  {definition.line} {definition.kind} {definition.name}"
-            line_cost = len(line.encode("utf-8")) + 1
-            if used + cost + line_cost > budget:
-                dropped_here += 1
-                continue
-            block.append(line)
-            cost += line_cost
-        if not block:
-            stopped = True
-            files_dropped += 1
-            definitions_dropped += len(entry.definitions)
-            continue
-        if parts:
-            parts.append("")
-        parts.append(header)
-        parts.extend(block)
-        used += cost
-        files_rendered += 1
-        definitions_rendered += len(block)
-        if dropped_here:
-            files_partial += 1
-            definitions_dropped += dropped_here
-            stopped = True
-    return (
-        "\n".join(parts),
-        used,
-        files_rendered,
-        definitions_rendered,
-        files_dropped,
-        definitions_dropped,
-        files_partial,
-    )
-
-
-def _footer(omissions: list[Omission]) -> str:
-    """`# omitted: subject=count ...` — counts, never adjectives, in `OMISSION_ORDER`.
-
-    NOT charged to the budget, deliberately. A budget that could suppress the disclosure of
-    what it dropped is the failure this line exists to close, and a footer that fits only
-    when there is nothing to say would do exactly that. A subject with a zero count is not
-    printed; a subject this module does not know cannot occur here, but a RENDERER that
-    meets one must still print its count."""
-    by_subject = {o.subject: o for o in omissions}
-    fields = [
-        f"{subject}={by_subject[subject].count}"
-        for subject in OMISSION_ORDER
-        if subject in by_subject and by_subject[subject].count
-    ]
-    extra = sorted(
-        (o for o in omissions if o.subject not in OMISSION_ORDER and o.count),
-        key=lambda o: _by_code_point(o.subject),
-    )
-    fields.extend(f"{o.subject}={o.count}" for o in extra)
-    return "# omitted: " + " ".join(fields) if fields else ""
+    """Personalised PageRank, bit-identical to the TypeScript by construction (it is the
+    TypeScript, compiled)."""
+    nodes = list(nodes)
+    damping, iterations = _rounds(len(nodes), damping, iterations)
+    rows = _JsMap([[source, _JsMap(list(map(list, row.items())))] for source, row in edges.items()])
+    # A JS number the generated code holds as a Python int (an integral double) is the same
+    # double; the hand-written function answered floats, so the shim does.
+    _sync()
+    ranks = _GENERATED["pagerank"](nodes, rows, list(personal), damping, iterations)
+    return [float(s) for s in ranks]
 
 
 def repo_map(
@@ -935,92 +444,237 @@ def repo_map(
     iterations: int = ITERATIONS,
     per_file: int = MAX_DEFINITIONS_PER_FILE,
 ) -> RepoMap:
-    """Scan `root`, rank its files against `focus`, and render a listing within `budget`.
-
-    `focus` is the current unit's files, relative to `root` and POSIX-separated; a focus
-    entry that is not a scanned source is ignored for the personalisation vector but is
-    still excluded from the listing, because a caller naming a file has it open already.
-    An empty focus gives the uniform vector — plain centrality over the whole tree.
-
-    `budget` is UTF-8 BYTES of the listing. See the module docstring: this runtime has no
-    model tokenizer and will not pretend to one."""
+    """Scan `root`, rank its files against `focus`, and render a listing within `budget`
+    (`repomap.ts`, `repoMap`). `budget` is UTF-8 BYTES of the listing."""
     base = Path(root)
-    candidates = list(files) if files is not None else walk_sources(base)
-    candidates = sorted(candidates, key=_by_code_point)
-    scanned = _scan_tree(base, candidates)
-    nodes = scanned.paths
-    _, references = _name_index(scanned.definitions, scanned.references)
-    edges = build_graph(scanned.definitions, scanned.references)
-    focus_paths = sorted({str(f) for f in focus}, key=_by_code_point)
-    scores = pagerank(nodes, edges, focus_paths, damping, iterations)
-    focus_set = set(focus_paths)
-
-    ranked: list[RankedFile] = []
-    unreachable = 0
-    capped = 0
-    for i, path in enumerate(nodes):
-        if path in focus_set:
-            continue
-        score = scores[i]
-        if score <= 0.0:
-            unreachable += 1
-            continue
-        definitions = scanned.definitions[path]
-        if not definitions:
-            continue
-        shown = select_definitions(definitions, references, per_file)
-        capped += len(definitions) - len(shown)
-        ranked.append(RankedFile(path, math.floor(score * SCORE_SCALE), shown, score))
-    # The ONLY sort of the score vector, and it is over an integer with an explicit
-    # by-path tie-break — traps (8) and (10).
-    ranked.sort(key=lambda entry: (-entry.rank_units, _by_code_point(entry.path)))
-
-    (
-        listing,
-        listing_bytes,
-        files_rendered,
-        definitions_rendered,
-        files_dropped,
-        definitions_dropped,
-        files_partial,
-    ) = _render(ranked, budget)
-
-    omissions = list(scanned.omissions)
-    if unreachable:
-        omissions.append(Omission(OMIT_UNREACHABLE, unreachable))
-    if capped:
-        omissions.append(Omission(OMIT_PER_FILE_CAP, capped, 0, (("per_file", per_file),)))
-    if files_dropped or definitions_dropped:
-        omissions.append(
-            Omission(
-                OMIT_BUDGET,
-                files_dropped,
-                0,
-                (
-                    ("definitions", definitions_dropped),
-                    ("files_partial", files_partial),
-                    ("budget_bytes", budget),
-                    ("listing_bytes", listing_bytes),
-                ),
-            )
-        )
-    footer = _footer(omissions)
-    text = listing
-    if footer:
-        text = f"{listing}\n{footer}" if listing else footer
+    top = os.fspath(base)
+    focus_in = [str(f) for f in focus]
+    if files is None:
+        _refuse_nul_root(top)
+        candidates = None
+    else:
+        candidates = sorted(files, key=_by_code_point)
+        # What the hand-written scan raised before it read anything: `language_of` of an entry
+        # that is not a `str`, `stat` of a path holding a NUL (Node's `statSync` throws and the
+        # scan counts the file unreadable).
+        for rel in candidates:
+            if not isinstance(rel, str):
+                rel.rfind(".")
+            full = base / rel
+            if "\x00" in os.fspath(full):
+                full.stat()
+    # A value the hand-written module could not compute with is not handed to the generated
+    # one (where `??` reads None as the default and JS coerces the rest); it raises below
+    # exactly where the hand-written module raised, or is echoed where that module echoed it.
+    numeric = (int, float)
+    rounds = iterations if isinstance(iterations, int) else 0
+    _sync()
+    out = _g.repo_map(
+        top,
+        {
+            "focus": focus_in,
+            "budget": budget if isinstance(budget, numeric) else DEFAULT_BUDGET,
+            "files": candidates,
+            "damping": damping if isinstance(damping, numeric) else DAMPING,
+            "iterations": rounds,
+            "perFile": per_file if isinstance(per_file, numeric) else MAX_DEFINITIONS_PER_FILE,
+        },
+    )
+    _rounds(out["nodes"], damping, iterations)
+    if out["ranked"]:
+        if not isinstance(per_file, numeric):
+            per_file <= 0  # type: ignore[operator]  # noqa: B015
+        elif not isinstance(per_file, int) and any(
+            o["subject"] == OMIT_PER_FILE_CAP for o in out["omissions"]
+        ):
+            [][:per_file]  # type: ignore[misc]  # noqa: B018
+        if not isinstance(budget, numeric):
+            0 > budget  # type: ignore[operator]  # noqa: B015
     return RepoMap(
-        text=text,
-        ranked=tuple(ranked),
-        omissions=tuple(omissions),
-        focus=tuple(focus_paths),
-        nodes=len(nodes),
-        edges=sum(len(v) for v in edges.values()),
-        definitions=sum(len(v) for v in scanned.definitions.values()),
+        text=out["text"],
+        ranked=tuple(
+            RankedFile(
+                entry["path"],
+                int(entry["rankUnits"]),
+                tuple(_definition(d) for d in entry["definitions"]),
+                float(entry["score"]),
+            )
+            for entry in out["ranked"]
+        ),
+        omissions=tuple(_omission(o) for o in out["omissions"]),
+        focus=tuple(out["focus"]),
+        nodes=out["nodes"],
+        edges=out["edges"],
+        definitions=out["definitions"],
         damping=damping,
         iterations=iterations,
         budget=budget,
         per_file=per_file,
-        listing_bytes=listing_bytes,
-        files_rendered=files_rendered,
-        definitions_rendered=definitions_rendered,
+        listing_bytes=out["listingBytes"],
+        files_rendered=out["filesRendered"],
+        definitions_rendered=out["definitionsRendered"],
     )
+
+
+# --- what a caller may rebind (J96-X) -----------------------------------------------------
+#
+# Every module-level name of the hand-written module that one of its functions read at call
+# time reaches the generated module as it reached the hand-written one: `_sync` hands it each
+# constant (converted to the shape the generated code holds) and, for a function a caller has
+# rebound here, a bridge the generated code calls by that name (a `[[rebound]]` row each, so the
+# compiled module reads it too) that hands the caller's function what the hand-written module
+# handed it and converts the answer back. Measured at f32caa4a (`docs/porting.md`, "G8 as it
+# stands", J96-X).
+
+
+def _definitions_py(definitions: _JsMap) -> dict[str, tuple[Definition, ...]]:
+    return {
+        path: tuple(_definition(d) for d in found) for path, found in definitions._entries.items()
+    }
+
+
+def _references_py(references: _JsMap) -> dict[str, object]:
+    return {
+        path: set(names._items) if type(names) is _JsSet else names
+        for path, names in references._entries.items()
+    }
+
+
+def _language_of_bridge(path: object) -> object:
+    return language_of(path)  # type: ignore[arg-type]
+
+
+def _strip_noncode_bridge(text: object, language: object) -> object:
+    return list(strip_noncode(text, language))  # type: ignore[arg-type]
+
+
+def _scan_definitions_bridge(text: object, language: object, path: object = "") -> object:
+    return [_definition_js(d) for d in scan_definitions(text, language, path)]  # type: ignore[arg-type]
+
+
+def _reference_names_bridge(text: object, language: object) -> object:
+    return list(reference_names(text, language))  # type: ignore[arg-type]
+
+
+def _walk_sources_bridge(root: object) -> object:
+    # The hand-written `repo_map` walked `Path(root)`.
+    return list(walk_sources(Path(root)))  # type: ignore[arg-type]
+
+
+def _build_graph_bridge(definitions: _JsMap, references: _JsMap) -> object:
+    edges = build_graph(_definitions_py(definitions), _references_py(references))  # type: ignore[arg-type]
+    return _JsMap([[source, _JsMap(list(map(list, row.items())))] for source, row in edges.items()])
+
+
+def _pagerank_bridge(
+    nodes: object, edges: _JsMap, personal: object, damping: object, iterations: object
+) -> object:
+    rows = {source: dict(row._entries) for source, row in edges._entries.items()}
+    return list(pagerank(nodes, rows, personal, damping, iterations))  # type: ignore[arg-type]
+
+
+def _select_definitions_bridge(definitions: object, references: _JsMap, limit: object) -> object:
+    held = tuple(_definition(d) for d in definitions)  # type: ignore[attr-defined]
+    chosen = select_definitions(held, dict(references._entries), limit)  # type: ignore[arg-type]
+    return [_definition_js(d) for d in chosen]
+
+
+def _cmp_codepoint_bridge(a: object, b: object) -> int:
+    """`cmpCodepoint` as the order of a caller's `_by_code_point` key, which every sort of the
+    hand-written module keyed on."""
+    left, right = _by_code_point(a), _by_code_point(b)  # type: ignore[arg-type]
+    return -1 if left < right else 1 if left > right else 0
+
+
+# The generated module's own value of every name `_sync` may hand it something else for.
+_GENERATED = {
+    name: getattr(_g, name)
+    for name in (
+        "MAX_FILE_BYTES",
+        "MIN_REFERENCE_LENGTH",
+        "REFERENCE_DF_MAX_NUM",
+        "REFERENCE_DF_MAX_DEN",
+        "SCORE_SCALE",
+        "SKIP_DIRS",
+        "_SKIP_DIR_SET",
+        "LANGUAGES",
+        "OMIT_UNKNOWN_LANGUAGE",
+        "OMIT_UNREADABLE",
+        "OMIT_SIZE_CAP",
+        "OMIT_NO_DEFINITIONS",
+        "OMIT_UNREACHABLE",
+        "OMIT_PER_FILE_CAP",
+        "OMIT_BUDGET",
+        "OMISSION_ORDER",
+        "language_of",
+        "strip_noncode",
+        "scan_definitions",
+        "reference_names",
+        "walk_sources",
+        "build_graph",
+        "pagerank",
+        "select_definitions",
+        "cmp_codepoint",
+    )
+}
+
+
+def _same(value: object) -> object:
+    return value
+
+
+# `(name, convert)`: the generated module holds this module's value of `name`, converted.
+_SYNCED = (
+    ("MAX_FILE_BYTES", _same),
+    ("MIN_REFERENCE_LENGTH", _same),
+    ("REFERENCE_DF_MAX_NUM", _same),
+    ("REFERENCE_DF_MAX_DEN", _same),
+    ("SCORE_SCALE", _same),
+    ("LANGUAGES", _same),
+    ("OMIT_UNKNOWN_LANGUAGE", _same),
+    ("OMIT_UNREADABLE", _same),
+    ("OMIT_SIZE_CAP", _same),
+    ("OMIT_NO_DEFINITIONS", _same),
+    ("OMIT_UNREACHABLE", _same),
+    ("OMIT_PER_FILE_CAP", _same),
+    ("OMIT_BUDGET", _same),
+    ("OMISSION_ORDER", list),
+)
+
+# `(name here, generated name, bridge)`: while `name` is not this module's own, the generated
+# module calls `bridge` by its name.
+_BRIDGED = (
+    ("language_of", "language_of", _language_of_bridge),
+    ("strip_noncode", "strip_noncode", _strip_noncode_bridge),
+    ("scan_definitions", "scan_definitions", _scan_definitions_bridge),
+    ("reference_names", "reference_names", _reference_names_bridge),
+    ("walk_sources", "walk_sources", _walk_sources_bridge),
+    ("build_graph", "build_graph", _build_graph_bridge),
+    ("pagerank", "pagerank", _pagerank_bridge),
+    ("select_definitions", "select_definitions", _select_definitions_bridge),
+    ("_by_code_point", "cmp_codepoint", _cmp_codepoint_bridge),
+)
+
+_ORIGINAL = {
+    name: globals()[name]
+    for name in (*(n for n, _ in _SYNCED), "SKIP_DIRS", *(n for n, _, _ in _BRIDGED))
+}
+
+
+def _sync() -> None:
+    """Hand the generated module every name above a caller may have set here."""
+    names = globals()
+    original = _ORIGINAL
+    for name, convert in _SYNCED:
+        value = names[name]
+        setattr(_g, name, _GENERATED[name] if value is original[name] else convert(value))
+    skip = names["SKIP_DIRS"]
+    if skip is original["SKIP_DIRS"]:
+        _g.SKIP_DIRS = _GENERATED["SKIP_DIRS"]
+        _g._SKIP_DIR_SET = _GENERATED["_SKIP_DIR_SET"]
+    else:
+        # `d not in SKIP_DIRS`: the walk's one question of it, asked of the caller's value.
+        _g.SKIP_DIRS = list(skip)
+        _g._SKIP_DIR_SET = _JsSet(list(skip))
+    for name, target, bridge in _BRIDGED:
+        setattr(_g, target, _GENERATED[target] if names[name] is original[name] else bridge)

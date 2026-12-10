@@ -199,6 +199,15 @@ const G1_SOURCES = [
   'runtime-ts/src/hooknative.ts',
   // #316 G7 (J95-7B): the hook dispatch, the sync core (`hookshell.ts` and `hookio.ts` are not compiled).
   'runtime-ts/src/hookadapter.ts',
+  // #316 G8 (J96-2): the HTML5 entity table and the codec registry's tables (`docread.ts` imports both).
+  'runtime-ts/src/htmlentities.ts',
+  'runtime-ts/src/charsets.ts',
+  // #316 G8 (J96-3): the repo map (`bantamkit/repomap.py` is its shim).
+  'runtime-ts/src/repomap.ts',
+  // #316 G8 (J96-4): the document reader and its refusal class (`docseams.ts` is not compiled;
+  // `bantamkit/docread.py` is its shim).
+  'runtime-ts/src/docerror.ts',
+  'runtime-ts/src/docread.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

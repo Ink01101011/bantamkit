@@ -1039,7 +1039,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1065,7 +1065,8 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/touch/refs.ts runtime-ts/src/replynative.ts runtime-ts/src/touch/summary.ts \
   runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts \
   runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts runtime-ts/src/hooknative.ts \
-  runtime-ts/src/hookadapter.ts \
+  runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
+  runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -4944,6 +4945,412 @@ pass; `lib/hooks_j95.mjs`: 76 agreeing specs and the 4 above, J95-X's 15 among t
 | `memory_recall({file})` over a mis-shaped cache file (J95-5) | 2026-12-05 (F6) | J95-5 (the tool path), J95-F (direct calls) | *G7: the touch graph rulings*; row 68 |
 
 J95-P added no pin. J95-7B's holds were all J95-F's.
+
+### G8 as it stands (#316 G8)
+
+**J96-2: `htmlentities` and `charsets` generated.** `runtime-ts/src/htmlentities.ts` and
+`runtime-ts/src/charsets.ts` are compiled in the G1-G8 call (the regenerate commands under
+*Generated modules*) to `_generated/htmlentities.py` and `_generated/charsets.py`: data only, no
+emitter rule, runtime helper or adapter row new (`tools/ts2py/RULES.md`, *J96-2*). Two refusals were
+closed by respelling the TypeScript with Node's value unchanged (every export serialised in JS order
+before and after, equal): `CODEC_ALIASES` is written by `runtime-ts/scripts/charsets-table.py` as
+`Object.fromEntries` of sorted pairs (36 names such as `"1252"` are integer-like keys, refused in a
+literal), and `HTML5_ENTITIES` is built by a named function instead of an arrow called in place.
+
+What "generated" means here, measured: the modules exist, are fresh-gated (`test_ts2py_fresh`,
+`--suite ts2py`) and are held to Node entry for entry in JS order by seven `generated (J96-2)` cases
+in `--suite charsets` (Node's tables are held to CPython there already, every byte of every table);
+the entity map is held to `html.entities.html5` (2,231 entries, the same table on CPython 3.11-3.14).
+No Python caller reads them yet, and no Python answer moves:
+
+- Decoding stays on CPython's C codecs (`stdlib312.codec_decode`). A Python loop over the
+  generated `SINGLE_BYTE_TABLES` (the shape of `docread.ts`'s single-byte decode) took 16.2 /
+  26.0 / 25.7 ms for 1 MiB of cp1252 / koi8_r / tis_620 against CPython's 0.284 / 0.283 / 0.282 ms
+  (best of 7, `.venv` CPython 3.12.13): 57-92x. The `docread` units should keep the C codec behind
+  an adapter row; every table is already proven equal to it.
+- `bantamkit/_codecs312.py` keeps its literal of the registry, held equal to the generated
+  `CODEC_MODULES` / `CODEC_ALIASES` by `--suite charsets`. Reading it from the generated module was
+  measured first: the first `codec_module` call of a process went 0.114 -> 0.292 ms (pure) and
+  0.113 -> 0.586 ms (compiled), and the reader's small MHTML row 1.436 -> 1.628 / 1.353 -> 1.746 ms;
+  per call it was unchanged (1.04-1.05 us). A module with the registry alone imported in 0.19-0.21
+  ms, so a split does not close it. When `docread` is generated it imports `charsets` anyway.
+- `docread.py`'s HTML text still unescapes through `html.unescape` (`html.entities.html5`).
+
+The sweep: `stdlib312.codec_module` and `codec_decode` (18 byte strings, `errors="replace"`) over
+2,842 labels (every alias, module and their case, separator and space variants, the 3.13/3.14-only
+aliases and odd names) answered identically on the branch base and with `_codecs312` drawn from the
+generated module, on CPython 3.11, 3.12, 3.13 and 3.14. Against Node's `pyCodecModule` the same
+20 labels differ before and after (`mbcs`, `oem` and their aliases resolve to nothing off Windows on
+Python, to the module on Node; the reader's answers for them agree in the J96-1 sweep).
+
+**The compiled build counts.** The compile set is 50 modules (the 49 generated modules and
+`_ts2py_runtime`); `build_identity` answers `none (0 compiled, 51 interpreted)` on a checkout and
+`mypyc (50 compiled, 1 interpreted)` on the platform wheel (the compiled gate at 5347c655: `50 of 50
+compile-set modules from extensions`), which holds 51 extension files (50 and the group library).
+
+**J96-3: `repomap` generated.** `runtime-ts/src/repomap.ts` is compiled in the G1-G8 call to
+`_generated/repomap.py`, and `bantamkit/repomap.py` is a shim that keeps its public names (the
+frozen dataclasses, the converters, `_by_code_point`; 36 public module names at f32caa4a, counted
+with `vars()`, 30 of them in `__all__`; J96-X restored the 36th, `field`). The TypeScript was respelled where ts2py
+refused (`charAt`, `new Array(n).fill(0)`, three data fields named like methods) and where the
+compiled code ran slower than the hand-written module (`NAME_RUN` for the reference scan, one strip
+per file, two line prefilters, `String()` around the replaced text); `tools/ts2py/RULES.md`,
+*J96-3*. One `[[rebound]]` row is new; no emitter rule, helper or adapter row.
+
+The sweep: 17,700 seeded calls (seed 960305: `language_of`, `strip_noncode`, `scan_definitions`,
+`reference_names`, `walk_sources`, `build_graph`, `select_definitions`, `pagerank`, `repo_map` over
+generated trees) answered identically by the v0.40.0 module, the generated module and Node; between
+the two Pythons also with ints and floats kept apart (the shim answers `float` where a JS number is
+held as a Python int). 127 edge calls on the two Pythons alone (wrong types, `None`, NUL, links,
+`..`, astral text) answer the same values (one set's repr order differs).
+
+Where the hand-written Python and Node already answered differently at v0.40.0, the shim keeps
+Python's answer and nobody has ruled: 13 `UNRULED DIVERGENCE (J96-3)` cases in `--suite repomap`
+(`tools/conformance/lib/repomap_j96.mjs`, one literal per side in `repomap_j96.pins.json`, the Python
+pins equal to the v0.40.0 module's answers), beside 10 agreeing calls:
+- the join: a root or a `files` entry holding `link/..`, and an absolute `files` entry. Node's
+  `path.join` normalises lexically; Python joins with `Path` (`_generated.path_join` rebound, a
+  `[[rebound]]` row so the compiled module reads it).
+- a NUL in the root or a `files` entry: CPython raises `ValueError`; Node catches the throw (an empty
+  walk, an unreadable file).
+- `None` for `budget`, `damping`, `iterations` or `per_file`, `iterations=2.5`, `per_file=1.5`:
+  Python raises the TypeError it computed into (or echoes `None` on an empty tree); `??` and JS
+  arithmetic take them on Node.
+
+Timings, interleaved, best of 7, ms, a copy of this repository (2,327 files, 870 ranked) and
+`runtime-py/src/bantamkit` (CPython 3.12.13, Node v26.13.0; the compiled build of 96890fca):
+
+| input | v0.40.0 Python | generated, pure | generated, compiled | Node | Node before (c917cbf9) |
+|---|---|---|---|---|---|
+| repository copy | 1904.8 | 1851.6 | 1038.8 | 387.3 | 420.1 |
+| `bantamkit` package | 367.4 | 340.5 | 188.0 | 65.2 | 70.0 |
+
+One stage is slower and the whole is not: the rank (`pagerank`) takes 372 ms pure against 27 ms
+hand-written on the repository copy, because every edge of every round goes through `_js_mul`,
+`_js_div`, `_js_add` and `_js_rows` (the vector is indexed through a `Map` lookup, so the counted-loop
+proof does not apply), while the scan takes 1,219 ms against 1,666 ms (single pass, `NAME_RUN`).
+
+**The compiled build counts.** The compile set is 51 modules (50 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 52 interpreted)` on a checkout and `mypyc (51 compiled, 1
+interpreted)` on the platform wheel (the compiled gate at 96890fca: `51 of 51 compile-set modules from
+extensions`).
+
+**J96-4: `docread` generated, its parsers kept behind seams.** `runtime-ts/src/docread.ts` and
+`runtime-ts/src/docerror.ts` (`DocumentReadError`, a module of its own so the seams raise it without
+a cycle) are compiled in the G1-G8 call to `_generated/docread.py` and `_generated/docerror.py`.
+Everything the reader decides is generated: what a file IS (`sniff`), the xlsx / docx / html /
+mhtml / text rows and their omissions, `extract`, `page` and its byte cut, every ceiling and every
+refusal sentence. What it parses with is not: `runtime-ts/src/docseams.ts` (not compiled) holds
+the primitives, moved verbatim out of `docread.ts`, and each one the generated module reaches is an
+`[[adapter]]` row (39) whose Python half is the hand-written reader's own primitive. No owner ruling
+on J96-1's divergences was needed, because no Python answer moves; `tools/ts2py/RULES.md`, *J96-4*,
+has the rows, the respellings and why no emitter rule is new.
+
+`bantamkit/docread.py` is the shim: the frozen `Document` / `Part` / `Omission` / `Page` /
+`Container`, its 63 public names (the four stdlib module names included), the ceilings callers and
+tests set (`TEXT_MAX_BYTES`, `XLSX_MAX_TEXT_BYTES`, `ZIP_MEMBER_MAX_BYTES`, `_HEAD_BYTES`, `TEXTUTIL`;
+handed to the generated module before each call and held equal to its literals at import),
+`html_rows` and its bounded `unescape` (`HTML_UNESCAPE_BOUNDED`, the `HTMLParser` rebinding),
+`_decoded_payload`, and the Python-only arms: `extract_pdf` over `pdfread.py` and
+`extract_textutil`, which the generated `extract` reaches through the `readPythonOnly` seam (Node
+answers `null` there and keeps refusing pdf, doc and rtf). Two Python answers the generated code
+cannot give are kept in the shim: a `part` key that is neither a `str` nor an `int` within 2**53
+(`True`, `1.0`, `None`, `2**64`) and a `page` argument that is not such an `int` (`"last"`, `1.5`,
+`True`) take the hand-written rule, so they answer and raise as v0.40.0 did.
+
+The seams, each a place where an "as Node" ruling becomes a small follow-up (swap the row's Python
+half for the generated port of the TypeScript beside it, or drop the row and compile the function):
+
+| seam (`docseams.ts`) | Python half | divergences it holds (J96-1) |
+|---|---|---|
+| `ZipReader` (open / from / namelist / infolist / has / declaredSize / read), `isDamagedMember`, `isUnreadableOptional`, `crc32` | `zipfile.ZipFile`, `zlib` | DZ1-DZ3 |
+| `parseXml`, `XmlElement` | `ET.fromstring` (expat) | DX1-DX7 |
+| `htmlRows`, `unescape` | `HTMLParser` with the capped `unescape` | DH1 |
+| `mimeLeaves`, `decodeBody`, `decodeCharset`, `pyCodecModule`, `pyNormalizeEncoding` | `email` (default policy), `stdlib312.codec_decode` | DC1-DC6 |
+| `decodeQuotedPrintable`, `a2bUu`, `decodeUu` | `binascii`, `email.message._decode_uu` | none found |
+| `normJoin`, `relsMemberOf`, `posixDirname` | `posixpath` | DZ4; NEW: `relsMemberOf` of a member named with `.` / `..` segments (below) |
+| `utf8Scan`, `decodeUtf8`, `utf8Length`, `utf8Cut`, `bytesRepr`, `pySplit`, `pySplitlines`, `pyInt`, `htmlHead` | the CPython call the hand-written reader made | none (`pyInt` past 2**53 differs and is unobservable) |
+| `statPath`, `readPrefix`, `fileSize`, `isOsError`, `errorMessage`, `readPythonOnly` | `pathlib` / `os` through `stdlib312`, `str(exc)`, the pdf and textutil arms | — (`readPythonOnly` is roadmap decision 1, not a divergence) |
+
+`runtime-py/tests/test_docread_seams.py` asks each seam's two halves the same 632 questions (every
+byte through `bytesRepr`, UTF-8 scans final and not, cuts at every byte, whitespace classes,
+integer strings, labels, charsets, XML, HTML, MIME, paths, zip calls) and holds the answers equal; red
+under a one-bit change to a Python half. Four answers differ and are pinned there, UNRULED: `pyInt`
+past 2**53 (a float on Node; every use is a lookup both sides miss), DZ4's trailing `/`, and a NEW
+one: Node's `posix.join` normalises the `.rels` path of a member whose name carries `.` or `..`
+segments (`xl/./worksheets/sheet1.xml` -> `xl/worksheets/_rels/sheet1.xml.rels`) and `posixpath.join`
+does not. It is reachable only through a crafted package (a `/`-rooted sheet Target is used as
+written, so a member literally named that way has its drawing rels looked up at two different
+paths); it predates this unit (`docread.ts` at 9831c24e joins the same way); J96-P pins it in
+`--suite docread` (below).
+
+The sweep (three-way, scripts in the unit's scratch): J96-1's corpus (406 real files, 658 mutated, 77
+XML, 228 HTML, 321 text, 104 charset-label MIME files, 11 MIME header files, the astral page file)
+and the 13 files of `runtime-py/tests/data/docread`, 1,818 files: `sniff`, `extract` (the whole
+document) and 23 `page` calls each (string, negative, bool, float, huge and missing part keys;
+offsets, limits and byte ceilings including non-ints), 30,063 calls. The branch base (9831c24e) and
+the shim over the generated module answer all of them identically, exception class names and
+messages included; so does v0.40.0's module, except one file that the branch base already reads
+and v0.40.0 refused (`l010.mht`, a `charset="UTF-8\0"` label: v0.40.0 raised `ValueError: embedded
+null character` out of `extract`; since #344's `stdlib312.codec_decode` the label falls back to
+UTF-8; not a J96-4 change, and not yet in the CHANGELOG). 137 edge calls (missing, unreadable,
+looping, directory, NUL, `Path`, `bytes`, `int`, `None` paths; odd keys and page arguments) answer
+identically on v0.40.0 and here. Against Node (20,241 comparable calls): 19,696 agree, 268 are
+pdf / doc / rtf (ruled: Node refuses), 277 differ, all on the 64 files J96-1 found (4 mutated
+zips, DZ1-DZ4; 14 XML, DX1-DX7; 27 text and 12 label files, DC1-DC5; 6 MIME header files, DC6; the
+ruled `rfc2231-charset.eml`) or a page of one of them, and the branch base differs from Node on the
+same calls.
+
+Timings, interleaved, best of 7, ms (J96-1's bench scripts and inputs; CPython 3.12.13, Node
+v26.13.0; before = the branch base 9831c24e, its compiled build from the J96-3 gate; after =
+3ff9f953, its compiled build from this unit's gate):
+
+| input | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| xlsx small | 0.861 | 1.179 | 0.834 | 1.005 | 4.46 | 4.42 |
+| xlsx large | 447.5 | 1570.7 | 447.7 | 1014.8 | 783.8 | 760.2 |
+| docx small | 0.374 | 0.414 | 0.386 | 0.409 | 0.556 | 0.554 |
+| docx large | 1.789 | 4.151 | 1.836 | 3.344 | 3.834 | 3.845 |
+| text small | 0.265 | 0.808 | 0.274 | 0.486 | 2.381 | 2.472 |
+| text large | 48.5 | 67.5 | 49.0 | 63.3 | 43.5 | 43.4 |
+| html small | 1.066 | 1.141 | 1.044 | 1.096 | 1.457 | 1.474 |
+| html large | 315.8 | 323.0 | 308.2 | 320.9 | 72.0 | 72.4 |
+| mhtml small | 1.428 | 1.487 | 1.411 | 1.488 | 1.404 | 1.392 |
+| mhtml large | 129.9 | 134.1 | 130.8 | 133.6 | 64.1 | 64.3 |
+| pdf small | 1.029 | 1.056 | 1.046 | 1.108 | refused | refused |
+| pdf large | 2384.9 | 2386.7 | 2369.9 | 2381.2 | refused | refused |
+
+Charset decode (1 MiB, `stdlib312.codec_decode`, the call the `decodeCharset` / `decodeBody` rows
+make) is unchanged by construction: cp1252 0.482 / 0.495 / 0.479 / 0.501 ms (pure before / after,
+compiled before / after), shift_jis 1.411 / 1.336 / 1.461 / 1.461, gbk 1.410 / 1.178 / 1.222 /
+1.237, utf_8 0.370 / 0.367 / 0.404 / 0.372; every one of the twelve labels within noise.
+
+**NOT closed, reported:** the workbook path. `xlsx-large` (300,000 cells) is 3.5x the hand-written
+reader pure and 2.3x compiled (Node: 760 ms, so the pure build is now slower than Node there and
+the compiled one 1.3x faster), `docx-large` 2.3x / 1.8x, `text-large` 1.39x / 1.29x,
+and `text-small` 0.27 -> 0.81 / 0.49 ms (the generated module's per-call work, not the file).
+The cost is the generated per-cell work: each cell is three to five calls through `_js_dispatch` /
+`_js_invoke` on an adapter `XmlElement` (a `get` that `Map.get` shares its name with), a
+`_js_m_exec` for its reference and the runtime's Map. Three respellings took `xlsx-large` from
+1,953 to 1,571 ms pure (one pass for `clean`, a column-fold memo, `t` read once). What would close
+it is either a seam one level up (the sheet's cells handed over as plain rows by the Python half)
+or emitter work on method calls of an imported class; neither is a respelling, so it waits for the
+owner. html, mhtml and pdf are within 2-5% (their time is in `HTMLParser`, `email` and `pdfread`).
+
+**The compiled build counts.** The compile set is 53 modules (52 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 54 interpreted)` on a checkout and `mypyc (53 compiled, 1
+interpreted)` on the platform wheel (the compiled gate at 3ff9f953: `53 of 53 compile-set modules from
+extensions`).
+
+**J96-P: the generated reader's speed, its zips closed, one more difference pinned.** Profiled
+first (cProfile and per-stage timers over J96-1's bench inputs): on `xlsx-large` the generated cell
+loop alone (1,650,012 `_js_dispatch` calls, 300,000 `_js_m_exec`, 780,005 `DocXmlElement`
+wrappers) cost more than the whole hand-written loop (about 0.8 us a cell), so no respelling or
+emitter rule could reach parity there; `text-large` spent its extra time in a second UTF-8 decode,
+`_js_m_split`'s surrogate check and a 4 ms hash of the whole text in `_js_code_units`;
+`text-small` in a per-code-point `isBinaryControl` loop; `docx-large` in the paragraph walk.
+
+What changed (`tools/ts2py/RULES.md`, *J96-P*):
+- runtime, one fast path (G8-1): `_js_code_units` no longer looks a text longer than
+  `_JS_UNITS_LONGEST` up in a cache it is never stored in. Every other generated module
+  regenerates byte for byte.
+- respellings of `docread.ts`, Node's answers unchanged: `textKind` tests `BINARY_CONTROL` once;
+  `decodeHead` / `extractText` decode once (`utf8Prefix`).
+- coarser seams (option c), five new adapter rows and one method added to an existing row (J96-X
+  counted them in `tools/ts2py-bantamkit/ts2py.toml`: 235 `[[adapter]]` rows before J96-P, 240
+  after; the `docseams.ts` rows 39 -> 44): `sheetTally` (one worksheet's cells: the `sheetRows`
+  loop, `cellText` and a `pyIndex` copy), `sharedStringTexts`, `paragraphRows`, `textRows`,
+  `utf8Prefix`, and the method `close` on the existing `ZipReader` row. That moves 129 lines of TypeScript logic out of the
+  compiled `docread.ts` into `docseams.ts` (verbatim; 110 for the cells, 14 paragraphs, 5 text
+  lines) and adds 150 lines to `adapters.py`, the hand-written reader's own loops. The seams they
+  touch: `XmlElement` / `parseXml` (DX1-DX7: the Python half walks the same `ET.Element`),
+  `pyInt` / `pyIndex` (Python's `int()` on both readers as before), `utf8Length` (DC3 unchanged)
+  and `columnIndex`, which the Python half now spells itself (`_doc_column`, the hand-written
+  `_column`), held equal by the probe.
+- the zips are closed. The hand-written reader opened each zip in a `with` block (`_zip_kind`,
+  `extract_xlsx`, `extract_docx`); the generated one left `ZipFile` to reference counting. `zipKind`,
+  `sniff`, `extract`, `extractXlsx` and `extractDocx` now close the `ZipReader` they opened
+  (`try` / `finally`; a no-op on Node, whose reader holds a `Buffer`).
+
+`test_docread_seams.py` asks 785 questions now (98 worksheet tallies: every cell kind, reference
+shape, style and shared index, budgets that run out, five cells that raise), red under a one-off
+column in the Python half; and checks that every `ZipReader` opened by `extract` / `sniff` /
+`extract_xlsx` / `extract_docx` over 11 files (read, refused, raising) is closed, red with `close` a
+no-op, and that the same reads raise no `ResourceWarning` under `-W error -X dev`.
+
+The sweep (J96-4's harness and corpus: 1,818 files, 30,063 calls, the 104 label files and 137 edge
+calls) writes byte-identical answer files before and after this unit for the generated Python,
+for Node, and equal to the branch base's (9831c24e): no answer moved.
+
+UNRULED, pinned (J96-P): the `.rels` path of a member whose name carries `.` segments. Two packages
+whose sheet member is literally `xl/./worksheets/sheet1.xml` (a `/`-rooted Target, used as
+written), the drawing relationships at the normalised path in one and as written in the other: the
+port (`posix.join`) counts the sheet's image on the part in the first, the reference
+(`posixpath.join`) in the second. `--suite docread`: `ruling: j96p-rels-of-dot-segment-member-*.xlsx`
+(`UNRULED DIVERGENCE (J96-P)`, required to differ) and a literal per side in
+`lib/reader_j96.pins.json` (red when the two are swapped). Not ruled; neither side is right about
+both.
+
+Recorded: a MIME `charset` label holding a NUL (J96-1's `l010.mht`). v0.40.0 raised `ValueError:
+embedded null character` out of `extract`; since #344 (J90-P8F, `stdlib312.codec_decode`) the label
+falls back to UTF-8, as Node reads it. Measured on the v0.40.0 worktree and this tree (CPython
+3.12.13): a 1.0.0 move no row covered, so it is migration row 79 and CHANGELOG entry 79, pinned by
+the agreeing fixture `j96p-mime-charset-holds-a-nul.mht`.
+
+Timings, interleaved, best of 7, ms (J96-1's bench scripts and inputs; CPython 3.12.13, Node
+v26.13.0; before = the hand-written reader at 9831c24e and its compiled build from the J96-3 gate;
+J96-4 = that unit's table above; after = f2ecf31f and its compiled build from this unit's gate):
+
+| input | pure before | pure J96-4 | pure after | compiled before | compiled J96-4 | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|---|---|
+| xlsx small | 0.842 | 1.179 | 0.934 | 0.853 | 1.005 | 0.906 | 4.51 | 4.62 |
+| xlsx large | 446.3 | 1570.7 | 434.9 | 444.1 | 1014.8 | 433.3 | 792.9 | 744.5 |
+| docx small | 0.391 | 0.414 | 0.389 | 0.370 | 0.409 | 0.359 | 0.580 | 0.592 |
+| docx large | 1.787 | 4.151 | 1.717 | 1.779 | 3.344 | 1.600 | 3.878 | 3.773 |
+| text small | 0.268 | 0.808 | 0.264 | 0.267 | 0.486 | 0.243 | 2.398 | 2.375 |
+| text large | 49.1 | 67.5 | 48.0 | 49.0 | 63.3 | 47.8 | 43.0 | 44.0 |
+| html small | 1.060 | 1.141 | 1.147 | 1.044 | 1.096 | 1.118 | 1.447 | 1.453 |
+| html large | 317.0 | 323.0 | 322.7 | 309.0 | 320.9 | 321.5 | 72.8 | 72.5 |
+| mhtml small | 1.395 | 1.487 | 1.503 | 1.395 | 1.488 | 1.451 | 1.379 | 1.460 |
+| mhtml large | 130.2 | 134.1 | 133.1 | 131.3 | 133.6 | 131.9 | 64.1 | 64.3 |
+| pdf small | 0.975 | 1.056 | 0.996 | 1.036 | 1.108 | 1.063 | refused | refused |
+| pdf large | 2374.7 | 2386.7 | 2383.4 | 2369.1 | 2381.2 | 2399.9 | refused | refused |
+
+Closed: xlsx large, docx small and large, text small and large are at or below the hand-written
+reader, pure and compiled. **NOT closed, reported:** `xlsx-small` is +0.09 ms pure (1.11x) and
++0.05 ms compiled (1.06x), every one of its seven rounds above the before rounds; profiled warm it
+is 450 us against 402 us, spread over `dateFormats` (+9 us), `worksheetTargets` (+9), `sniff` (+7),
+`mediaIndex` (+5.5) and the runtime `Map`'s `_js_dispatch` (75 calls a read). `html-small` (+8% /
++7%) and `mhtml-small` (+8% / +4%) moved 0.05-0.1 ms the same way, as they had at J96-4 (their
+large rows are within 2-4%: the time is in `HTMLParser` and `email`); they were not profiled
+further. The options: three more seams (`dateFormats`, `relTargets` / `worksheetTargets`, `mediaIndex`:
+about 60 lines more per runtime), or an emitter rule that calls a method of an imported adapter
+class directly instead of through `_js_dispatch`; neither is a respelling, so both wait for the
+owner. The charset rows are the CPython call they were and did not move, except `gbk`, whose
+rounds are bimodal on this host (1.1-1.3 or 2.4-2.8 ms): the before trees landed in the fast mode in
+two (pure) and four (compiled) of seven rounds, the after trees in none (best 1.14 -> 2.34 pure,
+1.17 -> 2.50 compiled; J96-4's after build read 1.18 / 1.24). Unexplained, not chased: the bench
+decodes after the docread rows in the same process, and the decode itself is unchanged.
+
+**The compiled build counts.** Unchanged: 53 modules (no module added); the compiled gate at
+f2ecf31f: `53 of 53 compile-set modules from extensions`.
+
+**J96-X: the G8 review's findings fixed; the answers J96-4 moved are 0.40's again.** The
+independent review (J96-R, at 72839ee7) found seven things; each was reproduced first, on
+72839ee7 against f32caa4a, before anything changed.
+
+1. *A zip left open.* `zipKind` closed its reader only in its `catch`; a library error the `catch`
+   did not name (a stored member whose name is not UTF-8 under flag 0x800 raises
+   `UnicodeDecodeError` out of `ZipFile`) left the file open until the collector ran (J96-R: +6
+   descriptors after 50 refused sniffs). It closes in a `finally` now; `sniff`, `extract`,
+   `extractXlsx` and `extractDocx` already did. `test_a_read_that_raises_anything_closes_its_zip`
+   injects nine exception classes (`UnicodeDecodeError`, `ValueError`, `EOFError`,
+   `RuntimeError`, `MemoryError`, `RecursionError`, `KeyboardInterrupt`, `OSError`,
+   `BadZipFile`) at four members and checks every `ZipReader` opened is closed; the `-W error`
+   check, which could not fail (`ZipFile.__del__` closes without a `ResourceWarning`), is replaced
+   by a descriptor count in a child with the collector off (`test_no_file_descriptor_outlives_a_read`,
+   its red twin `test_the_fd_count_sees_a_reader_left_open` with `close` a no-op).
+2. *Names rebound on the shims.* Every module-level name of the hand-written modules at f32caa4a
+   that one of their functions read at call time was rebound, one at a time, over a fixed
+   workload, on f32caa4a, 72839ee7 and this tree: at 72839ee7, 35 docread and 22 repomap
+   rebindings were ignored (the shim had copied a constant once, `_doc_column` held 16384, and a
+   generated function called its neighbours' typed bodies directly). They reach the read again:
+   the shims' `_sync()` copies each rebound constant onto the generated module before a call and
+   bridges each rebound function (the original back when it is set back), 15 `[[rebound]]` rows let
+   compiled code read them late, and the emitter rule G8-2 makes a module's own call of a
+   rebound name go through the name (`tools/ts2py/RULES.md`, *J96-X*).
+   `runtime-py/tests/test_shim_rebinds.py` holds 52 docread and 29 repomap rebindings (48 and 28
+   names) to f32caa4a's answers, recorded from the f32caa4a tree
+   (`runtime-py/tests/data/rebinds/f32caa4a.json`): red at 72839ee7 (4 of 5 tests), green at
+   f32caa4a. Five docread names (`NS_R`, `OMIT_SIZE_CAP`, `OMIT_UNMAPPED`, `OMIT_UNREAD_PAGE`,
+   `extract_pdf`) and three repomap names (`OMIT_BUDGET`, `OMIT_NO_DEFINITIONS`, `OMIT_SIZE_CAP`)
+   changed nothing at f32caa4a over that workload and change nothing here.
+   **Not restored, waiting for the owner:** the 42 private helpers the hand-written modules
+   defined and the generated code now holds as its own functions (docread 30: `_cell_text`,
+   `_sheet_rows`, `_zip_kind`, `_open`, `_read`, `_parse`, `_shared_strings`, `_text_kind`,
+   `_date_formats`, `_media_index` ...; repomap 12: `_scan_tree`, `_render`, `_footer`,
+   `_name_at` ...). They are no longer attributes of `bantamkit.docread` / `bantamkit.repomap`,
+   so setting one adds a name nothing reads. Restoring them would mean keeping the hand-written
+   functions beside the generated ones.
+3. *Untested Python halves.* M1 (`doc_sheet_tally` charging the budget in characters) and M3
+   (`doc_paragraph_rows` ignoring `<w:cr/>`) are red now, in `test_docread_seams.py` (wide
+   non-ASCII rows at ten budgets; breaks mid-paragraph) and in `--suite docread`
+   (`j96x-xlsx-budget-multibyte.xlsx`, `j96x-docx-breaks-mid-paragraph.docx`: 3 and 2 cases
+   differ under each). J96-X's own pass: 50 mutants over every `doc_*` Python half J96-4 and
+   J96-P added (the tally, cells, columns, shared strings, paragraphs, text rows, UTF-8, splits,
+   charset, MIME, rels, error predicates, the binary-control and refusal seams, `close`), run
+   against `test_docread.py`, `test_docread_seams.py`, `test_docread_ceilings.py`,
+   `test_shim_rebinds.py` and then `--suite docread`: 45 killed by pytest, 1 by the suite only
+   (`doc_decode_body`'s default charset), 4 survived. Two were closed with new questions
+   (`htmlHead` at the edge of its 2,048-character window; the optional members' error set,
+   `KeyError` included); two are equivalent and stay: `_doc_column` refusing more than 4 letters
+   instead of 3 (any four letters are past column 16,384 and get the same sentence) and
+   `doc_py_int` stripping before `int()` (which strips the same whitespace itself).
+4. *Exception identity.* `DocumentReadError.__module__` is `bantamkit.docread` again (pickle,
+   `repr` and the last traceback line as at f32caa4a), and a refusal is raised `from None` inside
+   a handler of the library error the hand-written reader caught (`refusalFrom`,
+   `missingMember`): `__context__` is that error and `__suppress_context__` is True, for
+   `BadZipFile`, `KeyError`, `ParseError`, `NotImplementedError`, `RuntimeError` and
+   `zlib.error` (`test_a_refusal_is_raised_from_none_over_the_library_error`, red at 72839ee7).
+   J96-R's probe over its corpus: 28,319 of 28,333 answers compared (14 are keyed by an object
+   address), 0 differ from f32caa4a with the exception's class, module, text, cause, context and
+   suppression all compared.
+5. *Hand-built documents.* `Document.part(key)` over parts whose names are not strings, `page(None)`
+   and non-string rows answer f32caa4a's refusal or `AttributeError` text again (13 checks, 4 red
+   at 72839ee7).
+6. *Docs.* J96-P added five adapter rows and the method `close` on the existing `ZipReader` row
+   (235 -> 240 `[[adapter]]` rows, `docseams.ts` 39 -> 44; corrected above and in RULES.md).
+   `bantamkit.repomap` had 36 public module names at f32caa4a (no leading underscore, not a
+   module, counted with `vars()`; 30 in `__all__`) and 35 at 72839ee7: `field`, the
+   `dataclasses` import, was gone. Anything could import it, so it is back
+   (`test_every_public_name_of_the_hand_written_module_is_still_there`; `docread`: 51 then and
+   now).
+7. *Record mode.* A conformance run with `BANTAMKIT_J96_RECORD` set writes pins instead of
+   comparing them; its summary now reads `RECORD`, its last line says `RECORD MODE ... NOT a gate`,
+   and it exits 3 (`test_a_run_that_records_pins_says_so_last_and_fails`; at 72839ee7 the same run
+   printed an ordinary `FAIL` summary and exited 1).
+
+Sweeps: J96-4's harness (1,818 files, 30,063 calls, 104 label files, 137 edge calls) writes
+byte-identical answer files for the generated Python and for Node, and the generated Python's
+equal to the hand-written base's. J96-3's repomap sweep: 17,700 calls, 0 differ from the
+hand-written module, Python and Node, files identical to J96-3's; its 127 edge calls 0 differ
+under a fixed `PYTHONHASHSEED` (one answer is the `repr` of a set, which a random seed orders
+differently on any tree).
+
+Timings, interleaved, best of 7, ms (J96-1's bench scripts and inputs, J96-4's `bench.py`; CPython
+3.12.13, Node v26.13.0; before = 72839ee7, pure, and its compiled build from J96-P's gate; after =
+e8e11dee, pure, and its compiled build from this unit's compiled gate):
+
+| input | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| xlsx small | 0.977 | 0.965 | 0.908 | 0.921 | 4.58 | 4.58 |
+| xlsx large | 435.0 | 427.4 | 431.4 | 428.0 | 788.8 | 791.9 |
+| docx small | 0.407 | 0.419 | 0.356 | 0.411 | 0.605 | 0.549 |
+| docx large | 1.664 | 1.729 | 1.680 | 1.665 | 3.767 | 3.787 |
+| text small | 0.250 | 0.260 | 0.239 | 0.243 | 2.320 | 2.384 |
+| text large | 48.0 | 48.0 | 47.5 | 48.0 | 43.2 | 42.9 |
+| html small | 1.144 | 1.144 | 1.119 | 1.132 | 1.429 | 1.457 |
+| html large | 322.1 | 318.9 | 319.9 | 322.2 | 73.0 | 72.7 |
+| mhtml small | 1.478 | 1.474 | 1.457 | 1.404 | 1.507 | 1.424 |
+| mhtml large | 130.5 | 129.3 | 132.7 | 131.6 | 63.9 | 64.3 |
+| pdf small | 1.080 | 1.039 | 1.053 | 1.052 | refused | refused |
+| pdf large | 2372.3 | 2380.7 | 2409.0 | 2394.5 | refused | refused |
+| repomap repo copy | 1854.2 | 1851.0 | 1032.4 | 1028.8 | 388.9 | 393.7 |
+
+Every row is within 4% but `docx small` compiled (best 0.356 -> 0.411, one fast before round;
+medians 0.413 -> 0.436 ms). Warm (`timeit`, best of 7 x 300 reads) it is 142.0 -> 149.1 us pure and
+131.4 -> 136.6 us compiled: about 5-7 us a read, the price of reading the rebindable names at call
+time (one `_sync()` is 1.8 us; the `@_js_late` calls G8-2 adds). Reported, not closed: the late
+reads are what item 2 restores. The charset rows are the same CPython call and did not move,
+except `euc_kr` compiled after (1.13 -> 2.12), whose rounds are bimodal on this host (1.1-1.3 or
+2.0-2.4 ms in every tree: the compiled after build landed in the slow mode in all seven rounds),
+as `gbk`'s were at J96-P.
+
+**The compiled build counts.** Unchanged: 53 modules; the regenerate commands above are
+unchanged (no module added). The compiled build of e8e11dee: `53 of 53 compile-set modules from
+extensions` (that gate run failed one test, the encoding gate over `test_shim_rebinds.py`, which
+d9a08590 fixed); under that build `test_shim_rebinds.py` and `test_docread_seams.py` pass (77), so each
+restored name binds in compiled code too (the generated `docread` / `repomap` load from `.so`).
 
 ## Concurrency
 

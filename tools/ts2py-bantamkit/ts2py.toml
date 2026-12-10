@@ -67,6 +67,86 @@ module = "hookadapter.ts"
 name = "parse_frontmatter"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: the mirror reads frontmatter with PyYAML, the hand-written answer (#228)."
 
+[[rebound]]
+module = "repomap.ts"
+name = "path_join"
+why = "J96-3: bantamkit/repomap.py rebinds `_generated.path_join` to `Path(a) / b`: the walk and the scan join as the hand-written Python did (a `..` is left to the file system, an absolute `files` entry replaces the root), where Node's `path.join` normalises; UNRULED, `--suite repomap`."
+
+[[rebound]]
+module = "repomap.ts"
+name = "language_of"
+why = "J96-X: the hand-written repomap module's `_scan_tree` read `language_of` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.language_of` (converted to the JS shapes), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "repomap.ts"
+name = "strip_noncode"
+why = "J96-X: the hand-written repomap module's `scan_definitions` and `reference_names` read `strip_noncode` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.strip_noncode` (converted to the JS shapes), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "repomap.ts"
+name = "scan_definitions"
+why = "J96-X: the hand-written repomap module's `_scan_tree` read `scan_definitions` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.scan_definitions` (converted to the JS shapes), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "repomap.ts"
+name = "reference_names"
+why = "J96-X: the hand-written repomap module's `_scan_tree` read `reference_names` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.reference_names` (converted to the JS shapes), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "repomap.ts"
+name = "walk_sources"
+why = "J96-X: the hand-written repomap module's `repo_map` read `walk_sources` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.walk_sources` (converted to the JS shapes), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "repomap.ts"
+name = "build_graph"
+why = "J96-X: the hand-written repomap module's `repo_map` read `build_graph` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.build_graph` (converted to the JS shapes), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "repomap.ts"
+name = "pagerank"
+why = "J96-X: the hand-written repomap module's `repo_map` read `pagerank` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.pagerank` (converted to the JS shapes), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "repomap.ts"
+name = "select_definitions"
+why = "J96-X: the hand-written repomap module's `repo_map` read `select_definitions` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.select_definitions` (converted to the JS shapes), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "repomap.ts"
+name = "cmp_codepoint"
+why = "J96-X: every sort of the hand-written repomap module keyed on `_by_code_point`, read by its module name at call time; the shim hands a rebound `_by_code_point` to `_generated.cmp_codepoint` as the comparator of that key, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "docread.ts"
+name = "sniff"
+why = "J96-X: the hand-written docread module's `extract_text` read `sniff` (and `extract` dispatched on it, which the shim does itself when it is rebound) by its module name at call time, so a caller that rebound it on `bantamkit.docread` reached the read; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "docread.ts"
+name = "_refuse"
+why = "J96-X: the hand-written docread module's `extract` and `extract_text` read `_refuse` by its module name at call time, so a caller that rebound it on `bantamkit.docread` reached the read; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "docread.ts"
+name = "_nonempty"
+why = "J96-X: the hand-written docread module's `extract_html` and `extract_mhtml` read `_nonempty` by its module name at call time, so a caller that rebound it on `bantamkit.docread` reached the read; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "docread.ts"
+name = "_plain_rows"
+why = "J96-X: the hand-written docread module's `extract_mhtml` read `_plain_rows` (and through it `_clean`) by its module name at call time, so a caller that rebound it on `bantamkit.docread` reached the read; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "docread.ts"
+name = "column_letter"
+why = "J96-X: the hand-written docread module's `_sheet_rows` read `_letter` by its module name at call time, so a caller that rebound it on `bantamkit.docread` reached the read; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "docread.ts"
+name = "DocumentReadError"
+why = "J96-X: the hand-written docread module's every refusal raised `DocumentReadError` by its module name at call time, so a caller that rebound it on `bantamkit.docread` reached the read; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
@@ -312,7 +392,7 @@ why = "Node builtin: `os.urandom` (both the OS CSPRNG); the bytes are random eit
 name = "Buffer.from"
 py_name = "buffer_from"
 kind = "function"
-why = "Node global, `(string, 'utf8')`: UTF-8, a lone surrogate written EF BF BD as Node's encoder writes it (tests/g2.rs). J94-8: `(buffer)` with no encoding, a copy of the bytes (skillinstall's `newVersion` compares a history file read back with `Buffer.from(u8).equals(raw)`)."
+why = "Node global, `(string, 'utf8')`: UTF-8, a lone surrogate written EF BF BD as Node's encoder writes it (tests/g2.rs). J94-8: `(buffer)` with no encoding, a copy of the bytes (skillinstall's `newVersion` compares a history file read back with `Buffer.from(u8).equals(raw)`). J96-4: `(string, 'latin1')`, one byte per UTF-16 unit, its low 8 bits, as Node's latin1 writer (docread's magic numbers)."
 
 [[adapter]]
 name = "Buffer.concat"
@@ -1513,3 +1593,351 @@ py_name = "load_lang"
 kind = "function"
 contract = "str"
 why = "Python is the reference: `loadLang` mirrors `bantamkit.assets.load_lang` (its doc comment: `assets/langs/<name>.md`, the trailing CR/LF run stripped); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function; a missing asset is the `AssetNotFound` row's class (a subclass of the reference's), same message, so replynative.ts's `e instanceof AssetNotFound` holds it. The hand-written replynative called `load_lang` the same way. `--suite reply-native` (`plan` over the real pack, a missing pack, over budget)."
+
+# J96-4 (#316 G8): docread's seams (`docseams.ts`, not compiled). Each Python half is the hand-written
+# reader's own code (`bantamkit/docread.py`), so no Python answer moves; docs/porting.md, "G8 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "bytesRepr"
+py_name = "doc_bytes_repr"
+kind = "function"
+why = "Python is the reference: `bytesRepr` is CPython's `repr(bytes)` (its doc comment); the hand-written reader printed `{head[:8]!r}`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "utf8Scan"
+py_name = "doc_utf8_scan"
+kind = "function"
+why = "Python is the reference: `utf8Scan` is CPython's UTF-8 decoder as a validator (its doc comment): the `start` and `reason` of the `UnicodeDecodeError` `codecs.getincrementaldecoder('utf-8')().decode(buf, final)` raises, and the held-back tail when `final` is false; the hand-written `_decode_head` / `extract_text` read those."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeUtf8"
+py_name = "doc_decode_utf8"
+kind = "function"
+why = "Node builtin `Buffer.toString('utf8')`: WHATWG UTF-8 decode, one U+FFFD per maximal invalid subpart, which `bytes.decode('utf-8', 'replace')` substitutes the same way (J86, the `TextDecoder` row). Every call decodes bytes `utf8Scan` already found valid but for `zipKind`'s `mimetype`, where the hand-written reader decoded with `errors='replace'`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "utf8Prefix"
+py_name = "doc_utf8_prefix"
+kind = "function"
+why = "Python is the reference (J96-P): `utf8Scan` and `decodeUtf8` of the prefix it vouched for, in one call; the Python half is the ONE `codecs.getincrementaldecoder('utf-8')().decode(buf, final)` the hand-written `extract_text` and `_decode_head` made, keeping its text (and `raw[:start].decode()` past an invalid sequence), where the two rows decoded every byte twice. The same `start` / `reason` as `utf8Scan`'s row."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "sheetTally"
+py_name = "doc_sheet_tally"
+kind = "function"
+why = "Python is the reference (J96-P): the per-cell walk of one worksheet, the hand-written `_sheet_rows` loop (`_cell_text`, `_column`, `_clean`, `len(line.encode())`, the workbook budget charged per row) over the `ET.Element` the `XmlElement` row wraps, answering the rows and the counts `sheetRows` builds its omissions from (`_JsMap`s, as the TypeScript's `Map`s). A seam for speed only: the generated loop took 3.5x the hand-written one on a 300,000-cell sheet. Its errors are the generated `DocumentReadError`, the class the generated loop raised."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "sharedStringTexts"
+py_name = "doc_shared_string_texts"
+kind = "function"
+why = "Python is the reference (J96-P): the walk of a shared-string table, the hand-written `_shared_strings` loop over the `ET.Element` (each `<si>`'s direct `<t>` text or its `<r><t>` runs, `text or ''`, joined). A seam for speed only: through the `XmlElement` row every `<si>` and child was a wrapper and three field reads."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "paragraphRows"
+py_name = "doc_paragraph_rows"
+kind = "function"
+why = "Python is the reference (J96-P): the paragraph walk of `word/document.xml`, the hand-written `extract_docx` loop over the `ET.Element` (`<w:t>` text, `<w:tab>` / `<w:br>` / `<w:cr>` as a space, `_clean(...).strip()`, blank paragraphs dropped). A seam for speed only: the generated walk took 1.6x the hand-written reader's whole `extract` on a 2,000-node document."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "textRows"
+py_name = "doc_text_rows"
+kind = "function"
+why = "Python is the reference (J96-P): the hand-written `_text_rows` (one row per `\\n`-separated line, a final line break ending the last row, a trailing `\\r` dropped), as a list. A seam for speed only: the text is decoded UTF-8, so CPython's `str.split` answers the units JS splits, and the runtime's `split` re-encoded a 13 MB text to prove it."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "utf8Length"
+py_name = "doc_utf8_length"
+kind = "function"
+why = "Python is the reference: `len(s.encode())`, which the hand-written reader computed at each place the TypeScript calls this (a row's bytes, a part's `text_bytes`, `page`'s window); a lone surrogate raises `UnicodeEncodeError` there as it did, where `Buffer.byteLength` counts three bytes (DC3, unruled)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "utf8Cut"
+py_name = "doc_utf8_cut"
+kind = "function"
+why = "Python is the reference: `page`'s one-row cut, `row.encode()[:max_bytes].decode(errors='ignore')`, the hand-written expression."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pySplit"
+py_name = "doc_py_split"
+kind = "function"
+why = "Python is the reference: `pySplit` is `str.split()` with no argument (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pySplitlines"
+py_name = "doc_py_splitlines"
+kind = "function"
+why = "Python is the reference: `pySplitlines` is `str.splitlines()` (its doc comment)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pyInt"
+py_name = "doc_py_int"
+kind = "function"
+why = "Python is the reference: `pyInt` is `int(text)`, null where it raises `ValueError` (its doc comment); the hand-written reader called `int()` there."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "htmlHead"
+py_name = "doc_html_head"
+kind = "function"
+why = "Python is the reference: `_HTML_HEAD.search(stripped[:2048])` of the hand-written `_text_kind` (a `re.IGNORECASE` pattern whose `\\s` and `\\b` are Unicode-aware, which the TypeScript class spells out)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pyNormalizeEncoding"
+py_name = "doc_py_normalize_encoding"
+kind = "function"
+why = "Python is the reference: `encodings.normalize_encoding` after `codecs.lookup`'s lower-casing (its doc comment); re-exported by `docread.ts` only, never called by compiled code."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "pyCodecModule"
+py_name = "doc_py_codec_module"
+kind = "function"
+why = "Python is the reference: `encodings.search_function`'s module (its doc comment), `stdlib312.codec_module`, the frozen CPython 3.12 registry `--suite charsets` holds equal to `charsets.ts`; re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeCharset"
+py_name = "doc_decode_charset"
+kind = "function"
+why = "Python is the reference: `bytes.decode(charset, errors='replace')` with the UTF-8 fallback (its doc comment): `stdlib312.codec_decode`, CPython's C codecs (J96-2 measured a loop over the generated tables 57-92x slower); DC1-DC5 unruled. Re-exported only: compiled code decodes through `decodeBody`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeBody"
+py_name = "doc_decode_body"
+kind = "function"
+why = "Python is the reference: the hand-written `_decoded_body` (the punycode check, `stdlib312.codec_decode` with `errors='replace'`, UTF-8 on `LookupError` / `UnicodeError`) over the payload and charset `mimeLeaves` answered; DC1-DC6 unruled, `--suite charsets` and `--suite docread`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeLeaf"
+py_name = "doc_decode_leaf"
+kind = "function"
+why = "Python is the reference (J96-X): `decodeBody` of one `mimeLeaves` leaf, or, when a caller has rebound `bantamkit.docread._decoded_body`, that function over the `email` part the leaf came from, as the hand-written `extract_mhtml` called `_decoded_body(part)`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "hasBinaryControl"
+py_name = "doc_has_binary_control"
+kind = "function"
+why = "Python is the reference (J96-X): the hand-written `_text_kind`'s `any(_is_binary_control(ch) for ch in text)`, read through `bantamkit.docread` when a caller has rebound `_is_binary_control` or `_TEXT_CONTROLS` there, else one search of the same 26 codes (`_BINARY_CONTROL`'s class)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "binaryControl"
+py_name = "doc_binary_control"
+kind = "function"
+why = "Python is the reference (J96-X): the hand-written `extract_text`'s `_BINARY_CONTROL.search(text)`, read through `bantamkit.docread` so a caller that rebound it there is read, answered as `[text[:m.start()], ord(m.group())]` (None where nothing matches)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "refusalFrom"
+py_name = "doc_refusal_from"
+kind = "function"
+why = "Python is the reference (J96-X): the hand-written `_open` / `_read` / `_parse` raised their refusal `from None` inside the handler of the library's exception, so `__context__` is that exception and `__suppress_context__` is True; the Python half raises the refusal the same way inside a handler of the exception the adapter restated (`__context__` of the `Doc*` error). Node returns the refusal for the caller to throw."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "missingMember"
+py_name = "doc_missing_member"
+kind = "function"
+why = "Python is the reference (J96-X): the hand-written `_read` refused a member the archive lacks `from None` in the handler of the `KeyError` `ZipFile.getinfo` raised; the Python half asks `getinfo` and raises the refusal there. Node returns the refusal for the caller to throw."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "mimeLeaves"
+py_name = "doc_mime_leaves"
+kind = "function"
+why = "Python is the reference: the hand-written `extract_mhtml`'s walk, `email.message_from_bytes(raw, policy=email.policy.default).walk()` with the multipart containers skipped, each leaf's `get_content_maintype/subtype/type()`, `get_payload(decode=True)` and `get_content_charset()` (DC6 unruled)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "htmlRows"
+py_name = "doc_html_rows"
+kind = "function"
+why = "Python is the reference: the hand-written `html_rows`, `html.parser.HTMLParser` (`convert_charrefs=True`) with the bounded `unescape` binding, which `HtmlText` ports from CPython 3.12.13 (DH1, the interpreter's own parser on 3.13+, unruled)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "unescape"
+py_name = "doc_unescape"
+kind = "function"
+why = "Python is the reference: `unescape` is `html.unescape` (its doc comment); re-exported only (compiled code reaches it through `htmlRows`)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "crc32"
+py_name = "doc_crc32"
+kind = "function"
+why = "Python is the reference: `crc32` is `zlib.crc32` (the CRC `zipfile` checks); re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeQuotedPrintable"
+py_name = "doc_decode_quoted_printable"
+kind = "function"
+why = "Python is the reference: `binascii.a2b_qp(data)` (its doc comment); re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "a2bUu"
+py_name = "doc_a2b_uu"
+kind = "function"
+why = "Python is the reference: `binascii.a2b_uu(line)` (its doc comment); re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "decodeUu"
+py_name = "doc_decode_uu"
+kind = "function"
+why = "Python is the reference: `email.message._decode_uu` (its doc comment); re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "parseXml"
+py_name = "doc_parse_xml"
+kind = "function"
+why = "Python is the reference: `ET.fromstring(data)` (expat), as the hand-written `_parse`, `_rel_targets` and `_date_formats` call it, answered as an `XmlElement` tree; `ET.ParseError` is restated as `XmlParseError` so a compiled `catch` sees it, `LookupError` (an unknown declared encoding) escapes as it did. DX1-DX7 unruled: Python keeps expat's entity-amplification and depth protections."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "normJoin"
+py_name = "doc_norm_join"
+kind = "function"
+why = "Python is the reference: `posixpath.normpath(posixpath.join(base, target))`, the hand-written `_rel_targets` / `_worksheet_targets` expression (DZ4: a trailing `/`, unruled)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "relsMemberOf"
+py_name = "doc_rels_member_of"
+kind = "function"
+why = "Python is the reference: `posixpath.join(posixpath.dirname(member), '_rels', posixpath.basename(member) + '.rels')`, the hand-written `_rel_targets` expression, which does not normalise (Node's `posix.join` does)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "posixDirname"
+py_name = "doc_posix_dirname"
+kind = "function"
+why = "Python is the reference: `posixpath.dirname(member)`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "fileSize"
+py_name = "doc_file_size"
+kind = "function"
+why = "Python is the reference: `Path(p).stat().st_size`, the hand-written reader's size in every refusal and ceiling; an `OSError` escapes as it did."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "statPath"
+py_name = "doc_stat_path"
+kind = "function"
+why = "Python is the reference: `stdlib312.path_is_dir` / `path_exists` (CPython 3.12's `Path.is_dir()` / `exists()`, which `statPath` ports: a dead link, ENOTDIR, ELOOP and an embedded NUL read as absent), the hand-written `sniff` / `_open` checks."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "readPrefix"
+py_name = "doc_read_prefix"
+kind = "function"
+why = "Python is the reference: `path.open('rb').read(n)`, the hand-written `sniff` / `_read_to_ceiling` / `extract_text` read; an `OSError` escapes as it did."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "isOsError"
+py_name = "doc_is_os_error"
+kind = "function"
+why = "Python is the reference: `except OSError` (its doc comment): `isinstance(err, OSError)`."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "isDamagedMember"
+py_name = "doc_is_damaged_member"
+kind = "function"
+why = "Python is the reference: `except (zipfile.BadZipFile, zlib.error)` of the hand-written `_read`: the `BadZipFile` / `ZlibError` the `ZipReader` adapter restates them as."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "isUnreadableOptional"
+py_name = "doc_is_unreadable_optional"
+kind = "function"
+why = "Python is the reference: the hand-written `_UNREADABLE_OPTIONAL` tuple (`ET.ParseError, KeyError, OSError, RuntimeError, zipfile.BadZipFile, zlib.error`), over the classes the adapters restate them as."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "errorMessage"
+py_name = "doc_error_message"
+kind = "function"
+why = "Python is the reference: `str(exc)` of the `BadZipFile` / `zlib.error` the hand-written `_read` quoted in its damaged sentence (the adapter classes keep that text as their message)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "readPythonOnly"
+py_name = "doc_read_python_only"
+kind = "function"
+why = "Python is the reference: the hand-written `extract_pdf` (`pdfread`) and `extract_textutil` (`/usr/bin/textutil`) arms of `_EXTRACTORS`, roadmap decision 1 (they stay hand-written); null for any other kind. The Node half is null for every kind: pdf, doc and rtf are refused there by ruling (docs/porting.md)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "ZipReader"
+py_name = "DocZipReader"
+kind = "imported-class"
+methods = ["open", "from", "namelist", "infolist", "has", "declaredSize", "read", "close"]
+why = "Python is the reference: `ZipReader` is `zipfile.ZipFile` read-only (its doc comment); the adapter IS a `ZipFile` over the file's bytes, `read` / `getinfo(name).file_size` / `namelist()` / `infolist()` as the hand-written `_read`, `_media_index` and `_zip_kind` call them, and `zipfile`'s errors restated as the classes below so a compiled `catch` sees them (`BadZipFile`, `zlib.error` -> `ZlibError` named `error`, `RuntimeError` / `NotImplementedError` -> `ZipMemberUnreadable`, `KeyError` -> a `RangeError`). DZ1-DZ3 unruled: zipfile's checks stay. `close` (J96-P) is `ZipFile.close()`, which the hand-written reader's `with` blocks made; a no-op on Node, whose reader holds a Buffer and no file."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "XmlElement"
+py_name = "DocXmlElement"
+kind = "imported-class"
+methods = ["get", "find", "first", "iter"]
+why = "Python is the reference: an `ET.Element` the way `XmlElement` exposes one (its doc comment): `tag`, `attrs` (the attribute map), `text` (`''` for None, the text before the first child, which is what the TypeScript's `.text` holds), `children`, `get`, `find` / `first` (the first direct child with that tag) and `iter` (document order)."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "BadZipFile"
+py_name = "DocBadZipFile"
+kind = "error-class"
+why = "Python is the reference: `zipfile.BadZipFile` (its doc comment); the adapter class subclasses it, so an escaping one is the class the hand-written reader let through."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "ZipMemberUnreadable"
+py_name = "DocZipMemberUnreadable"
+kind = "error-class"
+why = "Python is the reference: `ZipFile.read`'s `RuntimeError` family (its doc comment), `method` the member's `compress_type` for `NotImplementedError`; a `RuntimeError` subclass, as the hand-written `_UNREADABLE_OPTIONAL` catches it."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "ZipMethodUnsupported"
+py_name = "DocZipMethodUnsupported"
+kind = "error-class"
+why = "Node only: the bzip2/lzma refusal (docs/porting.md); the Python reader decompresses methods 12 and 14 through `zipfile`, so the class is never raised there. Re-exported only."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "XmlParseError"
+py_name = "DocXmlParseError"
+kind = "error-class"
+why = "Python is the reference: `xml.etree.ElementTree.ParseError` (its doc comment); the adapter class subclasses it."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "XmlEncodingError"
+py_name = "DocXmlEncodingError"
+kind = "error-class"
+why = "Python is the reference: the `LookupError` expat raises for a declared encoding it has no decoder for (its doc comment); re-exported only (the Python parse lets the `LookupError` itself escape)."

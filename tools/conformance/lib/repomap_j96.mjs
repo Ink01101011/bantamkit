@@ -1,0 +1,159 @@
+/**
+ * J96-3 (#316 G8): the repo map's calls at the edges of the walk and of the options, after
+ * `repomap.py` became a shim over the module ts2py compiles from `repomap.ts`.
+ *
+ * The three-way sweep (the hand-written v0.40.0 module, the generated one, Node) agreed on
+ * 17,700 seeded calls; these are the calls where the hand-written Python and Node already
+ * answered differently at v0.40.0. The shim keeps Python's answer for each (`bantamkit/repomap.py`:
+ * the `Path` join rebound over the generated `path_join`, the NUL checks, the option checks), and
+ * nobody has ruled any of them. Each becomes a `ruling: UNRULED DIVERGENCE (J96-3)` case (STALE
+ * the day the sides agree) and one literal per side (`repomap_j96.pins.json`), so either side
+ * moving is red while they still differ. A Python `None` is spelled `null` on Node (`??` reads it
+ * as the default there). The agreeing calls beside them are plain comparisons.
+ *
+ * The tree: `real/a.py` (`alpha`, `Beta`), `real/sub/b.py` (uses both), `real/notdir` (a file),
+ * `other/c.py`, `other/link -> ../real`, `top.py`. `BANTAMKIT_J96_RECORD=1` writes the pins.
+ */
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PINS = join(HERE, 'repomap_j96.pins.json');
+const REF = join(HERE, '..', 'ref', 'repomap_j96_ref.py');
+const UNRULED = 'UNRULED DIVERGENCE (J96-3): not ruled in docs/porting.md and not fixed; the shim keeps the hand-written Python answer; ';
+
+const PATH_JOIN =
+  'Node joins with `path.join`, which normalises `..` lexically; the hand-written Python joined with `Path`, which leaves `..` to the file system (a link\'s target\'s parent) and lets an absolute `files` entry replace the root.';
+const NUL = 'a path holding a NUL: Node\'s fs throws and the port catches it (an empty walk, an unreadable file); CPython raises `ValueError` out of `repo_map`.';
+const NULL_OPTION = (what) =>
+  `\`${what}\` is Python's None / JS null: \`??\` reads null as the default on Node; the hand-written Python computed with None and raised (or echoed it on an empty tree).`;
+
+export const UNRULED_PROBES = {
+  'root-through-a-link-then-dotdot': PATH_JOIN,
+  'walk-through-a-link-then-dotdot': PATH_JOIN,
+  'files-absolute-entry': PATH_JOIN,
+  'files-entry-through-a-link-then-dotdot': PATH_JOIN,
+  'root-holding-a-nul': NUL,
+  'files-entry-holding-a-nul': NUL,
+  'budget-null': NULL_OPTION('budget'),
+  'damping-null': NULL_OPTION('damping'),
+  'iterations-null': NULL_OPTION('iterations'),
+  'per-file-null': NULL_OPTION('perFile'),
+  'budget-null-empty-tree': NULL_OPTION('budget'),
+  'iterations-2.5':
+    '`iterations: 2.5`: Node runs three rounds (`round < 2.5`); the hand-written Python raised `range()`\'s TypeError.',
+  'per-file-1.5':
+    '`perFile: 1.5`: Node\'s `slice(0, 1.5)` keeps one definition; the hand-written Python raised the slice\'s TypeError.',
+};
+const AGREE = [
+  'root-trailing-slash',
+  'root-double-slash',
+  'root-dotdot-plain',
+  'root-dotdot-under-a-missing-dir',
+  'root-a-link',
+  'files-dot-and-double-slash',
+  'files-plain-dotdot',
+  'files-a-directory-and-under-a-file',
+  'per-file-2.0',
+  'iterations-negative',
+];
+
+function build(root) {
+  mkdirSync(join(root, 'real', 'sub'), { recursive: true });
+  mkdirSync(join(root, 'other'), { recursive: true });
+  writeFileSync(join(root, 'real', 'a.py'), 'def alpha():\n  pass\nclass Beta:\n  pass\n');
+  writeFileSync(join(root, 'real', 'sub', 'b.py'), 'x = alpha()\ny = Beta()\n');
+  writeFileSync(join(root, 'real', 'notdir'), 'abc');
+  writeFileSync(join(root, 'other', 'c.py'), 'def gamma():\n  alpha()\n');
+  writeFileSync(join(root, 'top.py'), 'k = 1\n');
+  symlinkSync('../real', join(root, 'other', 'link'));
+}
+
+function nodeProbes(rm, root) {
+  const map = (r, o) => rm.repoMap(r, o);
+  return {
+    'root-through-a-link-then-dotdot': () => map(join(root, 'other', 'link') + '/..'),
+    'walk-through-a-link-then-dotdot': () => rm.walkSources(join(root, 'other', 'link') + '/..'),
+    'files-absolute-entry': () => map(join(root, 'real'), { files: [join(root, 'other', 'c.py'), 'a.py'] }),
+    'files-entry-through-a-link-then-dotdot': () => map(join(root, 'other'), { files: ['link/../top.py', 'c.py'] }),
+    'root-holding-a-nul': () => map(`${root}/\u0000x`),
+    'files-entry-holding-a-nul': () => map(join(root, 'real'), { files: ['a\u0000.py', 'a.py'] }),
+    'budget-null': () => map(join(root, 'real'), { budget: null }),
+    'damping-null': () => map(join(root, 'real'), { damping: null }),
+    'iterations-null': () => map(join(root, 'real'), { iterations: null }),
+    'per-file-null': () => map(join(root, 'real'), { perFile: null }),
+    'iterations-2.5': () => map(join(root, 'real'), { iterations: 2.5 }),
+    'per-file-1.5': () => map(join(root, 'real'), { perFile: 1.5 }),
+    'budget-null-empty-tree': () => map(join(root, 'missing'), { budget: null }),
+    'root-trailing-slash': () => map(`${root}/real/`),
+    'root-double-slash': () => map(`${root}//real`),
+    'root-dotdot-plain': () => map(join(root, 'real') + '/../other'),
+    'root-dotdot-under-a-missing-dir': () => map(join(root, 'nope') + '/../real'),
+    'root-a-link': () => map(join(root, 'other', 'link')),
+    'files-dot-and-double-slash': () => map(join(root, 'real'), { files: ['./a.py', 'sub//b.py'] }),
+    'files-plain-dotdot': () => map(join(root, 'real'), { files: ['../other/c.py', 'a.py'] }),
+    'files-a-directory-and-under-a-file': () => map(join(root, 'real'), { files: ['sub', 'notdir/x.py', 'a.py'] }),
+    'per-file-2.0': () => map(join(root, 'real'), { perFile: 2.0 }),
+    'iterations-negative': () => map(join(root, 'real'), { iterations: -3 }),
+  };
+}
+
+function nodeAnswer(result, root) {
+  const value = Array.isArray(result)
+    ? result
+    : {
+        text: result.text,
+        ranked: result.ranked.map((e) => [e.path, e.rankUnits]),
+        nodes: result.nodes,
+        budget: result.budget,
+        damping: result.damping,
+        iterations: result.iterations,
+        perFile: result.perFile,
+      };
+  return JSON.parse(JSON.stringify(value).split(JSON.stringify(root).slice(1, -1)).join('<root>'));
+}
+
+/** The J96-3 cases. `rm` is the port's dist `repomap.js`. */
+export function j96RepomapCases(ctx, rm) {
+  if (process.platform === 'win32') return { cases: [], note: 'J96-3 repomap edges: skipped on Windows (a directory symlink)' };
+  const root = join(ctx.scratch, 'rm-j96-3');
+  build(root);
+  const names = [...Object.keys(UNRULED_PROBES), ...AGREE];
+  const py = ctx.runPython(REF, { root, probes: names }).out;
+  const table = nodeProbes(rm, root);
+  const node = {};
+  for (const name of names) {
+    try {
+      node[name] = { ok: nodeAnswer(table[name](), root) };
+    } catch (e) {
+      node[name] = { raise: `${e?.name ?? 'Error'}: ${e?.message ?? e}` };
+    }
+  }
+  const pins = existsSync(PINS) ? JSON.parse(readFileSync(PINS, 'utf8')) : {};
+  const recording = Boolean(process.env.BANTAMKIT_J96_RECORD);
+  const observed = {};
+  const cases = [];
+  for (const name of names) {
+    const label = `J96-3 edges ${name}`;
+    if (UNRULED_PROBES[name] === undefined) {
+      cases.push({ name: label, kind: 'json', expected: py[name], actual: node[name] });
+      continue;
+    }
+    cases.push({ name: `ruling: ${label}`, kind: 'json', expected: py[name], actual: node[name], ruling: UNRULED + UNRULED_PROBES[name] });
+    observed[name] = { python: JSON.stringify(py[name]), node: JSON.stringify(node[name]) };
+    for (const side of ['python', 'node']) {
+      cases.push({
+        name: `${label}: the ${side === 'python' ? 'reference' : 'port'} answers as pinned (J96-3)`,
+        kind: 'string',
+        expected: pins[name]?.[side] ?? '<no pin recorded>',
+        actual: observed[name][side],
+      });
+    }
+  }
+  if (recording) writeFileSync(PINS, `${JSON.stringify(observed, null, 1)}\n`);
+  const note =
+    `J96-3 repomap edges: ${names.length} calls, ${Object.keys(UNRULED_PROBES).length} UNRULED and pinned per side` +
+    (recording ? ' (pins RECORDED, nothing compared)' : '');
+  return { cases, note };
+}

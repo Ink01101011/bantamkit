@@ -7,6 +7,13 @@ and a label resolves here or nowhere. `runtime-py/tests/test_stdlib312.py` holds
 the live registry on a 3.12 interpreter. Regenerate on 3.12 by printing, in this layout,
 `sorted(m.name for m in pkgutil.iter_modules(encodings.__path__))` and
 `sorted(encodings.aliases.aliases.items())`.
+
+#316 G8 (J96-2): `charsets.ts` is now also compiled to `bantamkit/_generated/charsets.py`, whose
+`CODEC_MODULES` / `CODEC_ALIASES` are this table; `--suite charsets` holds the two equal (`generated
+(J96-2): _codecs312 ...`). This literal is kept rather than read from the generated module because
+importing that module costs once per process what this one does not: the first `codec_module` call
+measured 0.114 ms here and 0.292 ms over the generated module (pure), 0.113 / 0.586 ms compiled
+(best of 7), which showed in the reader's small MHTML row. The `docread` units import it anyway.
 """
 
 CODEC_MODULES_312 = frozenset(

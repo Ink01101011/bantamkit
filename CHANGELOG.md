@@ -532,6 +532,55 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `~/.claude/projects` no longer enters a junction or another reparse-point directory, so a
     transcript under one does not count as present and its session's lines are kept; 0.40 walked
     into it.
+79. **A MIME `charset` label holding a NUL is read as UTF-8** (#344). An `.eml` / `.mht` part
+    labelled `charset="UTF-8<NUL>"` now reads as UTF-8 text (`café`), as an unknown label does;
+    0.40 raised `ValueError: embedded null character` out of `docread.extract` (and the
+    `document_read` tool). `sniff` is unchanged (`mhtml`).
+
+The codec registry and the HTML5 entity table the document reader's port uses
+(`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
+(#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
+through; no answer changes, and decoding still runs on CPython's codecs.
+
+The repo map (`bantamkit.repomap`, the `repo_map` tool's engine) is compiled from
+`runtime-ts/src/repomap.ts` as well (#316 G8, J96-3); `bantamkit/repomap.py` keeps its public names
+over it. No answer changes: over 17,700 seeded calls and 127 edge calls the module answers what 0.40
+answered. Where 0.40's Python and npm packages already answered differently (a root or a `files`
+entry holding `link/..` or an absolute path, a NUL in a path, `None` or a float for an option), the
+Python package keeps its 0.40 answer; those 13 calls are pinned and wait for a ruling
+(`docs/porting.md`, *G8 as it stands*).
+
+The document reader (`bantamkit.docread`: `sniff`, `extract`, `page` and the `document_read` tool's
+engine) is compiled from `runtime-ts/src/docread.ts` as well (#316 G8, J96-4); `bantamkit/docread.py`
+keeps its public names, dataclasses and ceilings over it. It still parses with CPython: the zip
+container (`zipfile`, `zlib`), the XML (expat), the HTML (`html.parser`), the MIME message (`email`)
+and the charset decode (CPython's codecs) are adapter rows to the code 0.40 ran, and PDF, `.doc` and
+`.rtf` are read by the same Python as before. No answer changes: over 1,818 files and 30,063 calls
+the reader answers what this branch answered before it, and where 0.40's Python and npm packages
+already answered differently the Python package keeps its answer, unruled (`docs/porting.md`, *G8 as
+it stands*).
+
+The generated document reader reads large workbooks, Word documents and text files as fast as the
+hand-written one did (#316 G8, J96-P; a small workbook, HTML or MHTML file still takes up to 0.1 ms
+longer, `docs/porting.md`, *G8 as it stands*): one worksheet's cells, a document's paragraphs, the shared strings and a text file's lines
+are each walked by the Python reader's own loop behind a seam, and the zip a read opens is closed
+when the read ends, on a refusal or an error too, as 0.40 closed it. No answer changes.
+
+The G8 review's findings are fixed (#316 G8, J96-X), and with them the answers J96-4 had moved
+without a ruling are 0.40's again: `sniff` / `extract` close the zip they opened whatever the read
+raises (a member name that is not UTF-8 raised past the close before); a value rebound on
+`bantamkit.docread` or `bantamkit.repomap` (`XLSX_MAX_COLUMNS`, `MAX_FILE_BYTES`, `SKIP_DIRS`,
+`MIN_REFERENCE_LENGTH`, `LANGUAGES`, the `OMIT_*` sentences, `sniff`, `scan_definitions` and the
+other module-level names those modules read at call time: 48 in `docread`, 28 in `repomap`) reaches
+the read again, as it did in 0.40; a refusal is raised `from None` over the library error again,
+and `DocumentReadError` is `bantamkit.docread.DocumentReadError` again (its `repr`, pickle and the
+last traceback line); a hand-built `Document` whose part names are not strings answers `part` and
+`page` as 0.40 did; `bantamkit.repomap.field` imports again. A conformance run with
+`BANTAMKIT_J96_RECORD` set now says last that it recorded pins and is not a gate, and exits 3.
+What remains moved: rebinding one of the 42 PRIVATE helpers the hand-written modules had
+(`docread._cell_text`, `repomap._scan_tree` ...) no longer reaches the read, because those
+functions are now generated code and not module attributes; waiting for the owner
+(`docs/porting.md`, *G8 as it stands*, J96-X).
 
 ### Changed (npm)
 

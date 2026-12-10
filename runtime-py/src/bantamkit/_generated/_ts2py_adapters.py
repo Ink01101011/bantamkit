@@ -23,6 +23,7 @@ import zlib as _zlib
 
 from ._ts2py_runtime import (
     _JS_UNDEFINED,
+    _js_code_units,
     _js_lifted,
     _js_m_toLowerCase,
     _js_num,
@@ -87,6 +88,50 @@ if _typing.TYPE_CHECKING:
 
 
 __all__ = [
+    "DocBadZipFile",
+    "DocXmlElement",
+    "DocXmlEncodingError",
+    "DocXmlParseError",
+    "DocZipMemberUnreadable",
+    "DocZipMethodUnsupported",
+    "DocZipReader",
+    "doc_a2b_uu",
+    "doc_bytes_repr",
+    "doc_crc32",
+    "doc_decode_body",
+    "doc_decode_charset",
+    "doc_decode_quoted_printable",
+    "doc_decode_utf8",
+    "doc_decode_uu",
+    "doc_error_message",
+    "doc_file_size",
+    "doc_html_head",
+    "doc_html_rows",
+    "doc_is_damaged_member",
+    "doc_is_os_error",
+    "doc_is_unreadable_optional",
+    "doc_mime_leaves",
+    "doc_norm_join",
+    "doc_paragraph_rows",
+    "doc_parse_xml",
+    "doc_posix_dirname",
+    "doc_py_codec_module",
+    "doc_py_int",
+    "doc_py_normalize_encoding",
+    "doc_py_split",
+    "doc_py_splitlines",
+    "doc_read_prefix",
+    "doc_read_python_only",
+    "doc_rels_member_of",
+    "doc_shared_string_texts",
+    "doc_sheet_tally",
+    "doc_stat_path",
+    "doc_text_rows",
+    "doc_unescape",
+    "doc_utf8_cut",
+    "doc_utf8_length",
+    "doc_utf8_prefix",
+    "doc_utf8_scan",
     "BigIntStats",
     "CountsView",
     "Date",
@@ -1216,6 +1261,10 @@ def random_bytes(size, *rest):
 def buffer_from(value, encoding=_JS_UNDEFINED, *_):
     if encoding is _JS_UNDEFINED and isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value)
+    if encoding == "latin1" and isinstance(value, str):
+        if value.isascii() or max(value) <= "\xff":
+            return value.encode("latin-1")
+        return bytes(ord(unit) & 0xFF for unit in _js_code_units(value))
     if not isinstance(value, str) or encoding not in (_JS_UNDEFINED, "utf8", "utf-8"):
         raise TypeError("ts2py: Buffer.from of anything but a string as utf8 is outside the subset")
     try:
@@ -1512,6 +1561,668 @@ def _lazy_asset_not_found():
 def _asset_not_found(error):
     cls = globals().get("AssetNotFound") or __getattr__("AssetNotFound")
     return cls(str(error))
+
+
+
+
+
+def _docread_module():
+    from .. import docread as module
+
+    return module
+
+
+def _doc_error_class(name, bases, js_name, own=frozenset()):
+    def __init__(self, message=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, message)
+
+    return type(
+        name,
+        (_JsError, *bases),
+        {
+            "__doc__": f"docread's `{js_name}` (docseams.ts) as the library's class.",
+            "__module__": __name__,
+            "__init__": __init__,
+            "_js_name": js_name,
+            "_js_own": frozenset(own),
+            "_js_own_methods": frozenset(),
+            "name": js_name,
+        },
+    )
+
+
+import xml.etree.ElementTree as _ET  # noqa: E402
+import zipfile as _zipfile  # noqa: E402
+
+DocBadZipFile = _doc_error_class("BadZipFile", (_zipfile.BadZipFile,), "BadZipFile")
+DocXmlParseError = _doc_error_class("ParseError", (_ET.ParseError,), "XmlParseError")
+DocXmlEncodingError = _doc_error_class("LookupError", (LookupError,), "LookupError")
+DocZlibError = _doc_error_class("error", (_zlib.error,), "error")
+DocZipKeyError = _doc_error_class("KeyError", (KeyError,), "RangeError")
+DocZipMethodUnsupported = _doc_error_class(
+    "ZipMethodUnsupported", (RuntimeError,), "DocumentReadError"
+)
+
+
+class DocZipMemberUnreadable(_JsError, RuntimeError):
+
+    _js_name = "ZipMemberUnreadable"
+    _js_own = frozenset({"member", "method", "message", "name"})
+    _js_own_methods = frozenset()
+    name = "ZipMemberUnreadable"
+    method = _JS_UNDEFINED
+
+    def __init__(self, member=_JS_UNDEFINED, method=_JS_UNDEFINED, *_):
+        _JsError.__init__(
+            self,
+            f"File {member!r} is encrypted, password required for extraction"
+            if method is _JS_UNDEFINED
+            else "That compression method is not supported",
+        )
+        self.member = member
+        if method is not _JS_UNDEFINED:
+            self.method = method
+
+
+DocZipMemberUnreadable.__name__ = "ZipMemberUnreadable"
+
+_DOC_RESTATED = (
+    DocBadZipFile,
+    DocXmlParseError,
+    DocZlibError,
+    DocZipKeyError,
+    DocZipMemberUnreadable,
+)
+_DOC_LIBRARY = (_zipfile.BadZipFile, _zlib.error, _ET.ParseError, KeyError, RuntimeError)
+
+
+class DocXmlElement(_JsObject):
+
+    _js_name = "XmlElement"
+    _js_own = frozenset({"tag", "attrs", "text", "children", "get", "find", "first", "iter"})
+    _js_own_methods = frozenset({"get", "find", "first", "iter"})
+
+    def __init__(self, element=None, *_):
+        object.__setattr__(self, "_element", element)
+        object.__setattr__(self, "tag", element.tag if element is not None else None)
+        object.__setattr__(self, "text", (element.text or "") if element is not None else "")
+
+    @property
+    def attrs(self):
+        attrs = _JsMap()
+        for key, value in self._element.attrib.items():
+            attrs.set(key, value)
+        return attrs
+
+    @property
+    def children(self):
+        return [DocXmlElement(child) for child in self._element]
+
+    def get(self, name, *_):
+        return self._element.attrib.get(name, _JS_UNDEFINED)
+
+    def find(self, tag, *_):
+        for child in self._element:
+            if child.tag == tag:
+                return DocXmlElement(child)
+        return _JS_UNDEFINED
+
+    first = find
+
+    def iter(self, tag=_JS_UNDEFINED, *_):
+        found = self._element.iter() if tag is _JS_UNDEFINED else self._element.iter(tag)
+        return (DocXmlElement(node) for node in found)
+
+
+DocXmlElement.__name__ = "XmlElement"
+
+
+def _doc_zip_read(zf, name):
+    try:
+        return zf.read(name)
+    except KeyError as error:
+        raise DocZipKeyError(str(error)) from None
+    except NotImplementedError:
+        raise DocZipMemberUnreadable(name, zf.getinfo(name).compress_type) from None
+    except RuntimeError:
+        raise DocZipMemberUnreadable(name) from None
+    except _zipfile.BadZipFile as error:
+        raise DocBadZipFile(str(error)) from None
+    except _zlib.error as error:
+        raise DocZlibError(str(error)) from None
+
+
+class DocZipReader(_JsObject):
+
+    _js_name = "ZipReader"
+    _js_own = frozenset({"namelist", "infolist", "has", "declaredSize", "read", "close"})
+    _js_own_methods = frozenset({"namelist", "infolist", "has", "declaredSize", "read", "close"})
+
+    def __init__(self, zf=None, *_):
+        object.__setattr__(self, "_zf", zf)
+        object.__setattr__(self, "_names", None)
+
+    @staticmethod
+    def open(path, *_):
+        try:
+            return DocZipReader(_zipfile.ZipFile(py_join(path)))
+        except _zipfile.BadZipFile as error:
+            raise DocBadZipFile(str(error)) from None
+
+    @staticmethod
+    def _from(data, path_name=_JS_UNDEFINED, *_):
+        try:
+            return DocZipReader(_zipfile.ZipFile(_io.BytesIO(bytes(data))))
+        except _zipfile.BadZipFile as error:
+            raise DocBadZipFile(str(error)) from None
+
+    def namelist(self, *_):
+        return list(self._zf.namelist())
+
+    def infolist(self, *_):
+        is_dir = _stdlib312().path_is_dir
+        return [
+            {"filename": info.filename, "fileSize": info.file_size, "isDir": is_dir(info)}
+            for info in self._zf.infolist()
+        ]
+
+    def has(self, name, *_):
+        names = self._names
+        if names is None:
+            names = frozenset(self._zf.namelist())
+            object.__setattr__(self, "_names", names)
+        return name in names
+
+    def declaredSize(self, name, *_):
+        try:
+            return self._zf.getinfo(name).file_size
+        except KeyError as error:
+            raise DocZipKeyError(str(error)) from None
+
+    def read(self, name, *_):
+        return _doc_zip_read(self._zf, name)
+
+    def close(self, *_):
+        self._zf.close()
+
+
+setattr(DocZipReader, "from", DocZipReader._from)
+DocZipReader.__name__ = "ZipReader"
+
+
+def doc_bytes_repr(buf, *_):
+    return repr(bytes(buf))
+
+
+def doc_utf8_scan(buf, final, *_):
+    import codecs
+
+    data = bytes(buf)
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        decoder.decode(data, final=bool(final))
+    except UnicodeDecodeError as error:
+        at = error.start
+        return {"end": at, "invalidAt": at, "reason": error.reason, "incomplete": False}
+    pending = len(decoder.getstate()[0])
+    return {"end": len(data) - pending, "invalidAt": -1, "reason": "", "incomplete": pending > 0}
+
+
+def doc_decode_utf8(buf, *_):
+    return bytes(buf).decode("utf-8", "replace")
+
+
+def doc_utf8_prefix(buf, final, *_):
+    import codecs
+
+    data = bytes(buf)
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        text = decoder.decode(data, final=bool(final))
+    except UnicodeDecodeError as error:
+        at = error.start
+        return {"text": data[:at].decode("utf-8"), "invalidAt": at, "reason": error.reason}
+    return {"text": text, "invalidAt": -1, "reason": ""}
+
+
+def doc_utf8_length(text, *_):
+    if type(text) is not str and not isinstance(text, str):
+        text.encode()
+    return len(text) if text.isascii() else len(text.encode())
+
+
+def doc_utf8_cut(row, max_bytes, *_):
+    return row.encode()[:max_bytes].decode(errors="ignore")
+
+
+def doc_py_split(text, *_):
+    return text.split()
+
+
+def doc_py_splitlines(text, *_):
+    return text.splitlines()
+
+
+def doc_py_int(text, *_):
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def doc_html_head(stripped, *_):
+    return _docread_module()._HTML_HEAD.search(stripped[:2048]) is not None
+
+
+def doc_py_normalize_encoding(encoding, *_):
+    out, punct = [], False
+    for ch in encoding.lower():
+        if ch in "abcdefghijklmnopqrstuvwxyz0123456789.":
+            if punct and out:
+                out.append("_")
+            out.append(ch)
+            punct = False
+        else:
+            punct = True
+    return "".join(out)
+
+
+def doc_py_codec_module(name, *_):
+    return _stdlib312().codec_module(name)
+
+
+def doc_decode_charset(buf, charset, *_):
+    return _docread_module()._decoded_payload(bytes(buf), charset)
+
+
+def doc_decode_body(payload, charset, *_):
+    if payload is None:
+        return ""
+    return _docread_module()._decoded_payload(bytes(payload), charset or "utf-8")
+
+
+def doc_mime_leaves(raw, *_):
+    import email
+    import email.policy
+
+    message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
+    out = []
+    for part in message.walk():
+        if part.get_content_maintype() == "multipart":
+            continue
+        leaf = _DocMimeLeaf(
+            maintype=part.get_content_maintype(),
+            subtype=part.get_content_subtype(),
+            type=part.get_content_type(),
+            payload=part.get_payload(decode=True),
+            charset=part.get_content_charset(),
+        )
+        leaf.part = part
+        out.append(leaf)
+    return out
+
+
+class _DocMimeLeaf(dict):
+
+    __slots__ = ("part",)
+
+
+def doc_decode_leaf(leaf, *_):
+    docread = _docread_module()
+    decoded_body = docread._decoded_body
+    if decoded_body is docread._ORIGINAL["_decoded_body"]:
+        return doc_decode_body(leaf["payload"], leaf["charset"])
+    return decoded_body(leaf.part)
+
+
+_DOC_TEXT_CONTROLS = (0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1B)
+_DOC_HEAD_BINARY = _re.compile(
+    "["
+    + "".join(_re.escape(chr(code)) for code in range(0x20) if code not in _DOC_TEXT_CONTROLS)
+    + "]"
+)
+
+
+def doc_binary_control(text, *_):
+    found = _docread_module()._BINARY_CONTROL.search(text)
+    if found is None:
+        return None
+    return [text[: found.start()], ord(found.group())]
+
+
+def doc_has_binary_control(text, *_):
+    docread = _docread_module()
+    original = docread._ORIGINAL
+    is_binary = docread._is_binary_control
+    if (
+        is_binary is original["_is_binary_control"]
+        and docread._TEXT_CONTROLS is original["_TEXT_CONTROLS"]
+    ):
+        return _DOC_HEAD_BINARY.search(text) is not None
+    return any(is_binary(ch) for ch in text)
+
+
+def doc_refusal_from(error, refusal, *_):
+    if isinstance(error, _DOC_RESTATED):
+        library = error.__context__
+    elif isinstance(error, _DOC_LIBRARY):
+        library = error
+    else:
+        library = None
+    if not isinstance(library, BaseException):
+        raise refusal
+    try:
+        raise library
+    except BaseException:  # noqa: BLE001 - re-raised at once, as the refusal's context
+        raise refusal from None
+
+
+def doc_missing_member(zf, name, refusal, *_):
+    try:
+        zf._zf.getinfo(name)
+    except KeyError:
+        raise refusal from None
+    raise refusal
+
+
+def doc_html_rows(markup, *_):
+    return list(_docread_module().html_rows(markup))
+
+
+def doc_unescape(text, *_):
+    import html
+
+    return html.unescape(_docread_module()._cap_charrefs(text))
+
+
+def doc_crc32(buf, *_):
+    return _zlib.crc32(bytes(buf))
+
+
+def doc_decode_quoted_printable(data, *_):
+    import binascii
+
+    return binascii.a2b_qp(bytes(data))
+
+
+def doc_a2b_uu(line, *_):
+    import binascii
+
+    return binascii.a2b_uu(bytes(line))
+
+
+def doc_decode_uu(encoded, *_):
+    import email.message
+
+    return email.message._decode_uu(bytes(encoded))
+
+
+def doc_parse_xml(data, *_):
+    try:
+        return DocXmlElement(_ET.fromstring(bytes(data)))
+    except _ET.ParseError as error:
+        raise DocXmlParseError(str(error)) from None
+
+
+def doc_norm_join(base, target, *_):
+    import posixpath
+
+    return posixpath.normpath(posixpath.join(base, target))
+
+
+def doc_rels_member_of(member, *_):
+    import posixpath
+
+    return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
+
+
+def doc_posix_dirname(member, *_):
+    import posixpath
+
+    return posixpath.dirname(member)
+
+
+def doc_file_size(path, *_):
+    return _os.stat(py_join(path)).st_size
+
+
+def doc_stat_path(path, *_):
+    library = _stdlib312()
+    target = _pathlib.Path(path)
+    is_dir = library.path_is_dir(target)
+    return {"exists": library.path_exists(target), "isDir": is_dir, "size": 0}
+
+
+def doc_read_prefix(path, n, *_):
+    with open(py_join(path), "rb") as handle:
+        return handle.read(n)
+
+
+def doc_is_os_error(error, *_):
+    return isinstance(error, OSError)
+
+
+def doc_is_damaged_member(error, *_):
+    return isinstance(error, (_zipfile.BadZipFile, _zlib.error))
+
+
+def doc_is_unreadable_optional(error, *_):
+    return isinstance(
+        error, (_ET.ParseError, KeyError, OSError, RuntimeError, _zipfile.BadZipFile, _zlib.error)
+    )
+
+
+def doc_error_message(error, *_):
+    return str(error)
+
+
+_DOC_SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_DOC_CELL_REF = _re.compile(r"([A-Za-z]+)[0-9]+", _re.ASCII)
+_DOC_UNPLACED_SHAPE = "the column of a cell whose reference is not letters then digits"
+_DOC_UNPLACED_RANGE = "the column of a cell past XFD, the last column the format has"
+_DOC_MAX_COLUMNS = 16384
+
+
+def _doc_column(ref, fallback):
+    if not ref:
+        return fallback, ""
+    match = _DOC_CELL_REF.fullmatch(ref)
+    if match is None:
+        return fallback, _DOC_UNPLACED_SHAPE
+    letters = match.group(1)
+    if len(letters) > 3:
+        return fallback, _DOC_UNPLACED_RANGE
+    index = 0
+    for char in letters.upper():
+        index = index * 26 + (ord(char) - 64)
+    if index > _DOC_MAX_COLUMNS:
+        return fallback, _DOC_UNPLACED_RANGE
+    return index - 1, ""
+
+
+def _doc_column_under(max_columns, shape, out_of_range):
+
+    def column(ref, fallback):
+        if not ref:
+            return fallback, ""
+        match = _DOC_CELL_REF.fullmatch(ref)
+        if match is None:
+            return fallback, shape
+        letters = match.group(1)
+        if len(letters) > 3:
+            return fallback, out_of_range
+        index = 0
+        for char in letters.upper():
+            index = index * 26 + (ord(char) - 64)
+        if index > max_columns:
+            return fallback, out_of_range
+        return index - 1, ""
+
+    return column
+
+
+def _doc_names():
+    docread = _docread_module()
+    original = docread._ORIGINAL
+    clean = docread._clean
+    column = docread._column
+    if column is original["_column"]:
+        if (
+            docread.XLSX_MAX_COLUMNS == _DOC_MAX_COLUMNS
+            and type(docread.XLSX_MAX_COLUMNS) is int
+            and docread.UNPLACED_SHAPE is original["UNPLACED_SHAPE"]
+            and docread.UNPLACED_RANGE is original["UNPLACED_RANGE"]
+        ):
+            column = _doc_column
+        else:
+            column = _doc_column_under(
+                docread.XLSX_MAX_COLUMNS, docread.UNPLACED_SHAPE, docread.UNPLACED_RANGE
+            )
+    return (
+        docread,
+        None if clean is original["_clean"] else clean,
+        column,
+    )
+
+
+def _doc_cell_text(cell, kind, shared, error, tags):
+    is_tag, t_tag, v_tag = tags
+    if kind == "inlineStr":
+        node = cell.find(is_tag)
+        return "" if node is None else "".join(t.text or "" for t in node.iter(t_tag))
+    value = cell.find(v_tag)
+    raw = "" if value is None or value.text is None else value.text
+    if kind == "s":
+        try:
+            return shared[int(raw)]
+        except (ValueError, IndexError):
+            raise error(
+                f"cell {cell.get('r')} indexes shared string {raw!r}, "
+                f"but the table has {len(shared)} entries"
+            ) from None
+    if kind == "b":
+        return "TRUE" if raw == "1" else "FALSE"
+    return raw
+
+
+def doc_shared_string_texts(root, *_):
+    ns = _docread_module().NS_S
+    t_tag, r_tag = ns + "t", ns + "r"
+    out = []
+    for si in root._element:
+        runs = []
+        for child in si:  # direct <t>, or <r><t> runs. <rPh> phonetics are skipped.
+            if child.tag == t_tag:
+                runs.append(child.text or "")
+            elif child.tag == r_tag:
+                runs.extend(sub.text or "" for sub in child if sub.tag == t_tag)
+        out.append("".join(runs))
+    return out
+
+
+_DOC_WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def doc_paragraph_rows(root, *_):
+    docread, clean, _ = _doc_names()
+    ns = docread.NS_W
+    p_tag, t_tag = ns + "p", ns + "t"
+    breaks = (ns + "tab", ns + "br", ns + "cr")
+    rows = []
+    for para in root._element.iter(p_tag):
+        runs = []
+        for node in para.iter():
+            if node.tag == t_tag:
+                runs.append(node.text or "")
+            elif node.tag in breaks:
+                runs.append(" ")
+        if clean is None:
+            text = "".join(runs).replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
+        else:
+            text = clean("".join(runs)).strip()
+        if text:  # blank paragraphs are dropped: real Word files are full of them
+            rows.append(text)
+    return rows
+
+
+def doc_text_rows(text, *_):
+    if not text:
+        return []
+    if text.endswith("\n"):
+        text = text[:-1]
+    return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+
+
+def _doc_js_map(counts):
+    out = _JsMap()
+    for key, value in counts.items():
+        out.set(key, _doc_js_map(value) if isinstance(value, dict) else value)
+    return out
+
+
+def doc_sheet_tally(root, shared, date_styles, budget, *_):
+    docread, clean, fold = _doc_names()
+    ns = docread.NS_S
+    error = docread.DocumentReadError
+    tags = (ns + "is", ns + "t", ns + "v")
+    row_tag, cell_tag = ns + "row", ns + "c"
+    rows = []
+    blank = 0
+    dated = {}
+    unplaced = {}
+    duplicated = {}
+    for row in root._element.iter(row_tag):
+        budget["total"] += 1
+        if budget["remaining"] <= 0:
+            budget["dropped"] += 1
+            continue
+        cells = {}
+        for position, cell in enumerate(row.iter(cell_tag)):
+            kind = cell.get("t")
+            text = _doc_cell_text(cell, kind, shared, error, tags)
+            if clean is None:
+                text = text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+            else:
+                text = clean(text)
+            if not text:
+                continue
+            column, unplaceable = fold(cell.get("r"), position)
+            if column in cells:
+                duplicated[column] = duplicated.get(column, 0) + 1
+            cells[column] = text
+            if unplaceable:
+                seen = unplaced.setdefault(unplaceable, {})
+                seen[column] = seen.get(column, 0) + 1
+            if kind is None or kind == "n":  # a stored number; anything else is not a serial
+                try:
+                    code = date_styles[int(cell.get("s") or 0)]
+                except (ValueError, IndexError):
+                    code = ""
+                if code:
+                    columns = dated.setdefault(code, {})
+                    columns[column] = columns.get(column, 0) + 1
+        width = max(cells) + 1 if cells else 0
+        line = "\t".join(cells.get(i, "") for i in range(width))
+        budget["remaining"] -= len(line) if line.isascii() else len(line.encode())
+        if not line:
+            blank += 1
+        rows.append(line)
+    return {
+        "rows": rows,
+        "blank": blank,
+        "dated": _doc_js_map(dated),
+        "unplaced": _doc_js_map(unplaced),
+        "duplicated": _doc_js_map(duplicated),
+    }
+
+
+def doc_read_python_only(path, kind, *_):
+    docread = _docread_module()
+    if kind == "pdf":
+        return docread._EXTRACT_PDF(docread.Path(path))
+    if kind in ("doc", "rtf"):
+        return docread.extract_textutil(docread.Path(path), kind)
+    return None
 
 
 def __getattr__(name):

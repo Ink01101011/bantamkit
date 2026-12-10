@@ -686,11 +686,21 @@ if (requireExactStrings && totals.strings === 0) {
 }
 
 summarised = true;
+// J96-X: a run that RECORDED pins compared nothing it recorded, so it is never a gate: it says so
+// last and exits 3, whatever the cases did.
+const recorded = process.env.BANTAMKIT_J96_RECORD;
 console.log(
-  `\n${totals.failed === 0 ? 'PASS' : 'FAIL'}: ${totals.cases} cases, ${totals.bytes} byte-identical, ` +
+  `\n${recorded ? 'RECORD' : totals.failed === 0 ? 'PASS' : 'FAIL'}: ${totals.cases} cases, ${totals.bytes} byte-identical, ` +
     `${totals.strings} exact-string, ${totals.json} structural, ${totals.rulings} ruled-different, ` +
     `${totals.failed} failures`,
 );
+if (recorded) {
+  console.log(
+    `RECORD MODE (BANTAMKIT_J96_RECORD=${recorded}): pins were written, not compared; ` +
+      'this run is NOT a gate. Unset BANTAMKIT_J96_RECORD and run again.',
+  );
+  process.exit(3);
+}
 process.exit(totals.failed === 0 ? 0 : 1);
 
 /** Key-sorted JSON, so a structural comparison is about content and not key order. */

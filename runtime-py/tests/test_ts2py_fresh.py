@@ -122,6 +122,15 @@ MODULES = {
     "hooknative.py": TS / "hooknative.ts",
     # #316 G7 (J95-7B), the same call: the hook dispatch's sync core (its shells are hand-written).
     "hookadapter.py": TS / "hookadapter.ts",
+    # #316 G8 (J96-2), the same call: the HTML5 entity table and the codec registry's tables.
+    "htmlentities.py": TS / "htmlentities.ts",
+    "charsets.py": TS / "charsets.ts",
+    # #316 G8 (J96-3), the same call: the repo map (its shim is `bantamkit/repomap.py`).
+    "repomap.py": TS / "repomap.ts",
+    # #316 G8 (J96-4), the same call: the document reader (its shim is `bantamkit/docread.py`) and
+    # its refusal class, a module of its own so `docseams.ts` can raise it without a cycle.
+    "docerror.py": TS / "docerror.ts",
+    "docread.py": TS / "docread.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -157,6 +166,8 @@ REGENERATE = (
     "runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts "
     "runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts "
     "runtime-ts/src/hooknative.ts runtime-ts/src/hookadapter.ts "
+    "runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts runtime-ts/src/repomap.ts "
+    "runtime-ts/src/docerror.ts runtime-ts/src/docread.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -306,7 +317,8 @@ _G1_G4 = [
         "skilldraftcore", "skillinstallcore", "skillminecore", "skillpromote", "skillreport",
         "skillproposecore", "statusline", "touch/log", "touch/context", "touch/refs",
         "replynative", "touch/summary", "touch/repo", "touch/bashturn", "touch/graph",
-        "touch/recallfile", "hooknative", "hookadapter",
+        "touch/recallfile", "hooknative", "hookadapter", "htmlentities", "charsets",
+        "repomap", "docerror", "docread",
     )
 ]
 
