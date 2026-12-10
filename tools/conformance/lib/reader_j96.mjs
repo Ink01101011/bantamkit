@@ -272,8 +272,9 @@ function htmlShapes() {
     'noscript': `${H}<noscript><p>a</p></noscript><p>b</p>`,
     'template': `${H}<template><p>a</p></template><p>b</p>`,
     // CPython 3.13 and 3.14 changed `HTMLParser`'s abrupt comment (`<!-->`): measured by J96-1,
-    // their hand-written reader answers 3 rows here where 3.12.13 and the port answer 2. A
-    // `--python <3.13 venv>` run of this suite goes red on this file, which is the point.
+    // their hand-written reader answered 3 rows here where 3.12.13 and the port answer 2. G8 DH1
+    // (J98-2) vendors 3.12.13's parser on every Python, so a `--python <3.13 / 3.14 venv>` run
+    // agrees; it went red on this file before, which was the point.
     'comment-abrupt': `${H}<p>a</p><!--><p>b</p><!---><p>c</p>`,
     'comment-bang-close': `${H}<p>a</p><!-- x --!><p>b</p>`,
     'comment-unclosed': `${H}<p>a</p><!-- x <p>b</p>`,
@@ -439,6 +440,21 @@ function j98CharsetShapes() {
     'charset-raw-unicode-escape.mht': mime('charset=raw_unicode_escape', 'caf\\u00e9 =C3=A9', 'quoted-printable'),
     'charset-charmap.mht': mime('charset=charmap', 'caf=C3=A9 =E9'),
     'charset-punycode.mht': mime('charset=punycode', 'abc-def'),
+  };
+}
+
+/**
+ * J98-2, G8 DH1: markup CPython 3.13.x / 3.14.x's own `HTMLParser` reads differently from
+ * 3.12.13's (measured: 505 of 20,000 seeded fragments), which the reader now vendors on every
+ * Python. A `--python <3.13 or 3.14 interpreter>` run of this suite holds them to 3.12's answer.
+ */
+function j98HtmlShapes() {
+  const H = '<html><body>';
+  return {
+    'comment-bang-close.html': `${H}<p>a</p><!-- x --!><p>b</p><!--->x<!--x--!--><p>c</p>`,
+    'comment-abrupt-then-text.html': `${H}</a b><!--->x<!--->x<![endif]><p>d</p>`,
+    'abrupt-comment-angle-run.html': `${H}</p><!--><<<!-- x -->><p>e</p>`,
+    'noframes-comment.html': `${H}&amp;--!><!--->x&><noframes><!--x--!--></p\n><!---></a b><p>f</p>`,
   };
 }
 
@@ -669,6 +685,7 @@ export function j96Files() {
   for (const [k, v] of Object.entries(j98ZipShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(j98XmlShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(j98CharsetShapes())) agree[`j98-${k}`] = v;
+  for (const [k, v] of Object.entries(j98HtmlShapes())) agree[`j98-${k}`] = Buffer.from(v, 'utf8');
   for (const [k, v] of Object.entries(xmlShapes())) agree[`j96-xml-${k}.xlsx`] = xmlBook(v);
   for (const [k, v] of Object.entries(xmlEncodedShapes())) agree[`j96-${k}.xlsx`] = rawZip(book({}, v));
   for (const [k, v] of Object.entries(htmlShapes())) agree[`j96-html-${k}.html`] = Buffer.from(v, 'utf8');

@@ -1721,7 +1721,7 @@ module = "runtime-ts/src/docseams.ts"
 name = "decodeBody"
 py_name = "doc_decode_body"
 kind = "function"
-why = "Python is the reference: the hand-written `_decoded_body` (the punycode check, `stdlib312.codec_decode` with `errors='replace'`, UTF-8 on `LookupError` / `UnicodeError`) over the payload and charset `mimeLeaves` answered; DC1-DC6 unruled, `--suite charsets` and `--suite docread`."
+why = "Python is the reference: the hand-written `_decoded_body` (the punycode check, `stdlib312.codec_decode` with `errors='replace'`, UTF-8 on `LookupError` / `UnicodeError`) over the payload and charset `mimeLeaves` answered; DC1-DC6 ruled 2026-12-10 and landed by J98-2 (DC3-DC5: `unicode_escape`, `raw_unicode_escape`, `charmap`, `punycode` read as UTF-8), `--suite charsets` and `--suite docread`."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -1763,14 +1763,14 @@ module = "runtime-ts/src/docseams.ts"
 name = "mimeLeaves"
 py_name = "doc_mime_leaves"
 kind = "function"
-why = "Python is the reference: the hand-written `extract_mhtml`'s walk, `email.message_from_bytes(raw, policy=email.policy.default).walk()` with the multipart containers skipped, each leaf's `get_content_maintype/subtype/type()`, `get_payload(decode=True)` and `get_content_charset()` (DC6 unruled)."
+why = "Python is the reference: the hand-written `extract_mhtml`'s walk, `email.message_from_bytes(raw, policy=email.policy.default).walk()` with the multipart containers skipped, each leaf's `get_content_maintype/subtype/type()`, `get_payload(decode=True)` and `get_content_charset()` (DC6, ruled Python 2026-12-10: the port reads the charset as `policy.default` renders it, J98-2)."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
 name = "htmlRows"
 py_name = "doc_html_rows"
 kind = "function"
-why = "Python is the reference: the hand-written `html_rows`, `html.parser.HTMLParser` (`convert_charrefs=True`) with the bounded `unescape` binding, which `HtmlText` ports from CPython 3.12.13 (DH1, the interpreter's own parser on 3.13+, unruled)."
+why = "Python is the reference: the hand-written `html_rows`, `html.parser.HTMLParser` (`convert_charrefs=True`) with the bounded `unescape` binding, which `HtmlText` ports from CPython 3.12.13 (DH1, ruled 2026-12-10: the reader's `HTMLParser` is 3.12.13's, vendored as `_htmlparser312`, on every Python, J98-2)."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -1812,7 +1812,7 @@ module = "runtime-ts/src/docseams.ts"
 name = "parseXml"
 py_name = "doc_parse_xml"
 kind = "function"
-why = "Python is the reference: `ET.fromstring(data)` (expat), as the hand-written `_parse`, `_rel_targets` and `_date_formats` call it, answered as an `XmlElement` tree; `ET.ParseError` is restated as `XmlParseError` so a compiled `catch` sees it, `LookupError` (an unknown declared encoding) escapes as it did. DX1-DX7 unruled: Python keeps expat's entity-amplification and depth protections."
+why = "Python is the reference: `ET.fromstring(data)` (expat), as the hand-written `_parse`, `_rel_targets` and `_date_formats` call it, answered as an `XmlElement` tree; `ET.ParseError` is restated as `XmlParseError` so a compiled `catch` sees it, `LookupError` (an unknown declared encoding) escapes as it did. DX1-DX7 ruled 2026-12-10 and landed by J98-2 (DX1-DX4, DX7 Python, so Python keeps expat's entity-amplification and depth protections; DX5 Shift_JIS and DX6 windows-874 Node, read here by `_doc_xml_as_port_reads`)."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"

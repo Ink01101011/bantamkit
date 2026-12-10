@@ -576,6 +576,12 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     (`A\ud800B`) is read (0.40 let `UnicodeEncodeError: 'utf-8' codec can't encode character
     '\ud800' in position 1: surrogates not allowed` escape); `caf\xc3\xa9` under `charmap` reads
     `café` (0.40: `cafÃ©`); `bcher-kva` under `punycode` reads `bcher-kva` (0.40: `bücher`).
+86. **HTML is read by CPython 3.12.13's `HTMLParser` on every Python** (owner ruling G8 DH1 of
+    2026-12-10). `docread.extract` of an HTML page or MHTML part parses with 3.12.13's
+    `html.parser`, vendored as `bantamkit._htmlparser312`, on 3.11, 3.13 and 3.14 too, as the npm
+    package does. Only CPython 3.13.x and 3.14.x move: `<p>a</p><!--><p>b</p><!---><p>c</p>` reads
+    `a`, `c` (0.40 on 3.13/3.14: `a`, `b`, `c`), `<!--->x<!--x--!-->` reads no row (0.40 there:
+    `x`); 3.11 and 3.12 answer as before.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

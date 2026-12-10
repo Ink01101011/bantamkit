@@ -711,6 +711,38 @@ def test_script_and_style_bodies_are_not_document_text(tmp_path):
     assert "leaked" not in joined and "color:red" not in joined
 
 
+# G8 DH1 (owner ruling of 2026-12-10, landed in J98-2): the reader follows CPython 3.12.13's
+# `HTMLParser` on every Python. Each literal is 3.12.13's answer and the Node port's; CPython
+# 3.13.18 and 3.14.10's own parser answered the value after `#` before J98-2 (measured).
+HTML_312 = [
+    ("<p>a</p><!--><p>b</p><!---><p>c</p>", ("a", "c")),  # 3.13+: ("a", "b", "c")
+    ("<!--->x<!--x--!-->", ()),  # 3.13+: ("x",)
+    ("</a b><!--->x<!--->x<![endif]>", ("x",)),  # 3.13+: ("x x",)
+    ("</p><!--><<<!-- x -->>", (">",)),  # 3.13+: ("< < >",)
+]
+
+
+@pytest.mark.parametrize(("markup", "rows"), HTML_312)
+def test_html_is_read_as_cpython_3_12_reads_it_on_every_python(markup, rows):
+    assert docread.html_rows(markup) == rows
+
+
+def test_the_html_parser_is_cpython_3_12_13s_verbatim():
+    import sys
+    from pathlib import Path
+
+    from bantamkit import _htmlparser312
+
+    source = Path(_htmlparser312.__file__).read_text(encoding="utf-8")
+    body = source.split("\n\n", 1)[1]
+    assert body.startswith('"""A parser for HTML and XHTML."""')
+    if sys.version_info[:3] == (3, 12, 13):
+        import html.parser
+
+        assert body == Path(html.parser.__file__).read_text(encoding="utf-8")
+    assert issubclass(docread._HtmlText, _htmlparser312.HTMLParser)
+
+
 def test_a_plain_html_file_is_read(tmp_path):
     path = tmp_path / "page.html"
     path.write_bytes(b"<html><body><h1>Title &amp; more</h1><p>Body</p></body></html>")

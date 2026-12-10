@@ -229,8 +229,9 @@ filterwarnings = [
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-# CPython 3.12.13's argparse, vendored verbatim (J90-P8F, `bantamkit/stdlib312.py`).
-extend-exclude = ["src/bantamkit/_argparse312.py"]
+# CPython 3.12.13's argparse (J90-P8F, `bantamkit/stdlib312.py`) and html.parser (J98-2, G8 DH1,
+# `bantamkit/docread.py`), vendored verbatim.
+extend-exclude = ["src/bantamkit/_argparse312.py", "src/bantamkit/_htmlparser312.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]
