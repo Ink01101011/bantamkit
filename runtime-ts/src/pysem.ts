@@ -70,8 +70,8 @@ export function pyStrip(s: string): string {
  * `str.lower()`, where a port calls it: `component.ts`'s `normalizeName` (#316 G3 U4, J89-6). On
  * this side it IS `toLowerCase()`, final sigma included (`ΑΣ` -> `ας` in both runtimes, measured
  * by the `normalize_name` case in `--suite store`). The compiled component reaches it through an
- * adapter row, which since J89-7b is ts2py's runtime `toLowerCase()`: CPython 3.11 to 3.13's own
- * `str.lower()` keeps U+1C89 (and 54 more code points its table predates) where this lowers it,
+ * adapter row, which since J89-7b is ts2py's runtime `toLowerCase()`: CPython's own `str.lower()`
+ * maps 55 code points apart from Node 26.13 on 3.11 to 3.13 (U+1C89 among them) and 28 on 3.14,
  * so the adapter answers as this does.
  */
 export function pyLower(s: string): string {
