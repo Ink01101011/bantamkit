@@ -536,38 +536,38 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     labelled `charset="UTF-8<NUL>"` now reads as UTF-8 text (`café`), as an unknown label does;
     0.40 raised `ValueError: embedded null character` out of `docread.extract` (and the
     `document_read` tool). `sniff` is unchanged (`mhtml`).
-80. **A version part is a number only in ASCII digits** (owner ruling of 2026-12-10, #316 G9 V2 /
+95. **A version part is a number only in ASCII digits** (owner ruling of 2026-12-10, #316 G9 V2 /
     V3). The dotted-version compare behind `--update`, `--install` and the update line read a
     part `str.isdigit()` accepts as a number: `compare_versions("1.²", "1.2")` raised
     `ValueError: invalid literal for int()` and `compare_versions("1.٣", "1.3")` answered `0`.
     Both now answer `1`: such a part is text, which sorts after every number. Parts past 2^53 are
     still compared exactly, and text parts by code point; the npm package now does both too
-    (*Changed (npm)*, entry 19).
-81. **The update record is read as the npm package reads it** (owner ruling of 2026-12-10, #316 G9
+    (*Changed (npm)*, entry 30).
+96. **The update record is read as the npm package reads it** (owner ruling of 2026-12-10, #316 G9
     U1, U2, U4). `~/.bantamkit/update-check.json` holding `NaN` or `Infinity` anywhere is
     unreadable (`update: the update record could not be read.`); 0.40 read it and answered from
     it. A `latest` or `checked_at` padded with U+001C-U+001F or U+0085 is no longer stripped of
     them, so the record is unreadable; 0.40 stripped them. A record nested deeper than 9,997
     levels (or than the interpreter can parse) is unreadable; 0.40 raised `RecursionError` out of
     `update_status` and the `bantamkit_status` tool. A `latest` led by U+FEFF is still unreadable
-    (U3); the npm package now answers that too (*Changed (npm)*, entry 20).
-82. **`--update` strips the index's version and the installer's words of the same whitespace as
+    (U3); the npm package now answers that too (*Changed (npm)*, entry 31).
+97. **`--update` strips the index's version and the installer's words of the same whitespace as
     the npm package** (owner ruling of 2026-12-10, #316 G9 U2 / U3). A version in pip's report
     padded with U+0085 or U+001C-U+001F keeps it (`"\x850.36.0\x85"`), so pip is asked for that
     spelling and the read-back refuses (`the update command exited 0 but did not install …`);
     0.40 stripped it to `0.36.0` and upgraded. Installer output of only U+0085 and spaces is
     printed (`\x85`); 0.40 printed `(nothing)`.
-83. **`--mcp-report` reads the host log's numbers and tool names as the npm package does** (owner
+98. **`--mcp-report` reads the host log's numbers and tool names as the npm package does** (owner
     ruling of 2026-12-10, #316 G9 M1 / M3). Only ASCII digits are digits: a host line
     `completed successfully in ٥١ms` is no completion (the call counts as incomplete) and a stamp
     in Arabic-Indic digits is no stamp (the line is unclassified); 0.40 read both as numbers. A
     failure message holding CR or U+2028 after its colon and a second `' failed after Ns:` beyond
     it is a failed call of the tool before the first one; 0.40's capture ran on to the second, was
     no tool name, and left the call incomplete.
-84. **`--mcp-report` counts a host-log line nested too deeply instead of failing** (owner ruling of
+99. **`--mcp-report` counts a host-log line nested too deeply instead of failing** (owner ruling of
     2026-12-10, #316 G9 M2). A line nested 100,000 levels deep is counted as unparsable and the
     report is printed; 0.40 died with a `RecursionError` traceback (exit 1, no report).
-85. **`mcpreport.render` prints a float window as the npm package does** (owner ruling of
+100. **`mcpreport.render` prints a float window as the npm package does** (owner ruling of
     2026-12-10, #316 G9). `Join(250.0)` prints `window-ms: 250`; 0.40 printed `250.0`. A report
     built from the logs only ever prints integers, where the two always agreed.
 
@@ -675,7 +675,7 @@ package to the answer the Python package now gives, where 0.40's npm package rea
 Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatter the Python package
 refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply-native and the touch
 summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the touch repository facts
-(owner rulings of 2026-12-04, #316 G7, J95-4); entries from 19 are the install group (owner rulings of
+(owner rulings of 2026-12-04, #316 G7, J95-4); entries from 30 are the install group (owner rulings of
 2026-12-10, #316 G9, J97-L). Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
@@ -777,26 +777,26 @@ Node v26.13.0, with the same input:
     ran past `GIT_TIMEOUT_MS` as `{"key", "ok": false}` for ten minutes; it now keeps it as
     `{"key", "timeout": true}` for `GIT_PROBE_TIMEOUT_TTL_S` (60 s), then probes again (Q13). A
     probe that could not spawn, or that a signal ended, is still not kept.
-19. **Version parts past 2^53 are compared exactly, and text parts by code point** (owner ruling of
+30. **Version parts past 2^53 are compared exactly, and text parts by code point** (owner ruling of
     2026-12-10, #316 G9 V1 / V4). `compareVersions('99999999999999999999',
     '100000000000000000000')` answered `0` (both rounded to 1e20) and now answers `-1`;
     `compareVersions('9007199254740993', '9007199254740992')` `0`, now `1`.
     `compareVersions('1.\uffff', '1.😀')` answered `1` (UTF-16 order) and now answers `-1`, the
     code-point order the Python package gives.
-20. **The update record is read as the Python package reads it** (owner ruling of 2026-12-10, #316
+31. **The update record is read as the Python package reads it** (owner ruling of 2026-12-10, #316
     G9 U3 / U4). A `latest` or `checked_at` led by U+FEFF is unreadable; 0.40 trimmed the U+FEFF
     and answered from the record. A record nested deeper than 9,997 levels is unreadable; 0.40
     read any depth. `--update` keeps a U+FEFF before the index's version and in the installer's
     words, as the Python package does.
-21. **The update record is written with mode 0600** (owner ruling of 2026-12-10, #316 G9).
+32. **The update record is written with mode 0600** (owner ruling of 2026-12-10, #316 G9).
     `--update` wrote `~/.bantamkit/update-check.json` at the umask (0644 under the usual 022);
     it now writes it 0600, as the Python package always has.
-22. **`--mcp-report` prints a duration past 2^53 ms as the host wrote it** (owner ruling of
+33. **`--mcp-report` prints a duration past 2^53 ms as the host wrote it** (owner ruling of
     2026-12-10, #316 G9 M4). Matched durations of `9007199254740993`, `9007199254740992` and
     `18014398509481985` ms printed `min=9007199254740992 p50=9007199254740992
     max=18014398509481984` (doubles) and now print `min=9007199254740992 p50=9007199254740993
     max=18014398509481985`, as the Python package does.
-23. **The report's buckets keep two pairs apart when a part holds a NUL** (owner ruling of
+34. **The report's buckets keep two pairs apart when a part holds a NUL** (owner ruling of
     2026-12-10, #316 G9 P1). The `(session, tool)` and `(tool, outcome)` buckets were keyed by the
     two parts joined with a NUL, so `("a\0b", "c")` and `("a", "b\0c")` shared one; they no longer
     do. Only a direct call can reach it: no token a log yields holds a NUL.

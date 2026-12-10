@@ -5788,7 +5788,7 @@ every Python answer that moved has a row in `docs/python-1.0.0-migration.md` and
 - *Red, before the change.* This lib, its re-recorded pins and the new tests over d40748d7's code:
   `--suite updatecheck` FAIL, 72 of 501 (the 34 specs that moved: their differential case, or
   the side's literal); `test/updatecheck.test.mjs` and `test/selfupdate.test.mjs` 4 of 136
-  (V1 / V4, U1 / U4, U2 / U3, the mode); the pytest tests of rows 80-82, 4 of 74.
+  (V1 / V4, U1 / U4, U2 / U3, the mode); the pytest tests of rows 95-97, 4 of 74.
 
 **The mcp report (M1-M4, P1, the float window) and one restored answer.**
 
