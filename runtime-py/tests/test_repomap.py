@@ -703,6 +703,25 @@ def test_none_for_an_option_is_its_default(tmp_path, option):
     assert repo_map(tmp_path / "missing", budget=None).budget == DEFAULT_BUDGET
 
 
+def test_a_non_integer_iterations_or_per_file_is_refused_in_one_sentence(tmp_path):
+    # The G8 ruling of 2026-12-10 (both runtimes refuse, one sentence): where the rank would run
+    # or a file's definitions would be cut. v0.40.0 raised `range()`'s and the slice's TypeError;
+    # Node ran three rounds and kept one definition.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\n", encoding="utf-8")
+    with pytest.raises(TypeError) as caught:
+        repo_map(tmp_path, iterations=2.5)
+    assert type(caught.value) is TypeError
+    assert str(caught.value) == "iterations must be an integer; got 2.5"
+    with pytest.raises(TypeError) as caught:
+        repo_map(tmp_path, per_file=1.5)
+    assert type(caught.value) is TypeError
+    assert str(caught.value) == "per_file must be an integer; got 1.5"
+    # Nothing to rank, nothing to cut: answered, as before and as on Node.
+    assert repo_map(tmp_path / "missing", iterations=2.5).iterations == 2.5
+    assert repo_map(tmp_path, files=["b.py"], per_file=1.5).per_file == 1.5
+
+
 # --------------------------------------------------------------------------------------
 # the repository's own sources
 

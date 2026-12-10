@@ -791,6 +791,16 @@ test('null for an option is its default and the answer reports it (G8 ruling of 
   assert.equal(repoMap(join(root, 'missing'), { budget: null }).budget, 4000);
 });
 
+test('a non-integer iterations or perFile is refused in one sentence (G8 ruling of 2026-12-10)', () => {
+  const root = tree();
+  w(root, 'a.py', 'def alpha():\n  pass\nclass Beta:\n  pass\n');
+  w(root, 'b.py', 'x = alpha()\n');
+  assert.throws(() => repoMap(root, { iterations: 2.5 }), { name: 'TypeError', message: 'iterations must be an integer; got 2.5' });
+  assert.throws(() => repoMap(root, { perFile: 1.5 }), { name: 'TypeError', message: 'per_file must be an integer; got 1.5' });
+  assert.equal(repoMap(join(root, 'missing'), { iterations: 2.5 }).iterations, 2.5);
+  assert.equal(repoMap(root, { files: ['b.py'], perFile: 1.5 }).perFile, 1.5);
+});
+
 test('the Dirent that looks like the answer is the wrong one', symlinks, () => {
   // THE PROBE THAT MAKES THE NODE ABOVE NON-VACUOUS. `os.walk(followlinks=False)` gives
   // CPython the whole rule for free, so J45-9's mutation 24 — delete the explicit `islink`

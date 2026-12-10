@@ -1104,6 +1104,24 @@ function footer(omissions: readonly Omission[]): string {
 }
 
 /**
+ * The one sentence both runtimes refuse a finite `iterations` or `per_file` that is not an
+ * integer with (owner ruling G8 of 2026-12-10, the repomap non-integer calls: "both refuse, ONE
+ * sentence"), in the words of the `repo_map` tool's refusals (`budget must not be negative; got
+ * -1`). The name is the Python keyword and the tool argument, on both runtimes.
+ */
+export function nonIntegerRefusal(name: string, value: number): string {
+  return `${name} must be an integer; got ${value}`;
+}
+
+/**
+ * A finite number that is not an integer, the class the ruling names (`2.5`, `1.5`, `-2.5`, `0.5`).
+ * NaN and the infinities are not in it and keep their answers (not ruled).
+ */
+function isFraction(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && !Number.isInteger(value);
+}
+
+/**
  * Scan `root`, rank its files against `focus`, and render a listing within `budget`.
  *
  * `focus` is the current unit's files, relative to `root` and POSIX-separated; a focus entry
@@ -1128,6 +1146,9 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
   const [, references] = nameIndex(scanned.definitions, scanned.references);
   const edges = buildGraph(scanned.definitions, scanned.references);
   const focusPaths = sortedByCodePoint(new Set(focusIn.map((f) => String(f))));
+  // Refused where the rounds would run (a tree with no node ranks nothing and answers as before):
+  // there v0.40.0's Python raised `range()`'s TypeError and Node ran `ceil(iterations)` rounds.
+  if (nodes.length > 0 && isFraction(iterations)) throw new TypeError(nonIntegerRefusal('iterations', iterations));
   const scores = pagerank(nodes, edges, focusPaths, damping, iterations);
   const focusSet = new Set(focusPaths);
 
@@ -1144,6 +1165,11 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
     }
     const definitions = scanned.definitions.get(path)!;
     if (definitions.length === 0) continue;
+    // Refused where a file's definitions would be cut (`selectDefinitions`' own test): there
+    // v0.40.0's Python raised the slice's TypeError and Node's `slice` truncated the limit.
+    if (isFraction(perFile) && perFile > 0 && definitions.length > perFile) {
+      throw new TypeError(nonIntegerRefusal('per_file', perFile));
+    }
     const shown = selectDefinitions(definitions, references, perFile);
     capped += definitions.length - shown.length;
     ranked.push({

@@ -38,6 +38,12 @@
  "budget-null-empty-tree": {
   "pin": "{\"ok\":{\"text\":\"\",\"ranked\":[],\"nodes\":0,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
  },
+ "iterations-2.5": {
+  "pin": "{\"raise\":\"TypeError: iterations must be an integer; got 2.5\"}"
+ },
+ "per-file-1.5": {
+  "pin": "{\"raise\":\"TypeError: per_file must be an integer; got 1.5\"}"
+ },
  "files-entry-with-a-trailing-slash": {
   "python": "{\"ok\":[[\"unknown-language\",1,39]]}",
   "node": "{\"ok\":[[\"unknown-language\",1,0]]}"
@@ -45,13 +51,5 @@
  "walk-holding-a-nul": {
   "python": "{\"raise\":\"ValueError: scandir: embedded null character in path\"}",
   "node": "{\"ok\":[]}"
- },
- "iterations-2.5": {
-  "python": "{\"raise\":\"TypeError: 'float' object cannot be interpreted as an integer\"}",
-  "node": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545500000],[\"sub/b.py\",454500000]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":2.5,\"perFile\":4}}"
- },
- "per-file-1.5": {
-  "python": "{\"raise\":\"TypeError: slice indices must be integers or None or have an __index__ method\"}",
-  "node": "{\"ok\":{\"text\":\"a.py\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n# omitted: unknown-language=1 per-file-cap=2\",\"ranked\":[[\"a.py\",545454545],[\"sub/b.py\",454545454]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":1.5}}"
  }
 }

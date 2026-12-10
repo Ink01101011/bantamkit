@@ -41,6 +41,11 @@ const RULED_NONE =
   'RULED "Node" by the owner on 2026-12-10 (#316 G8, the repomap `None` options; landed in J98-3): Python\'s `None` (JS `null`) for ' +
   '`budget`, `damping`, `iterations` or `per_file` is the default, and the answer reports the default.';
 
+const RULED_FRACTION =
+  'RULED "one refusal" by the owner on 2026-12-10 (#316 G8, the repomap non-integer calls; landed in J98-3): a finite `iterations` or ' +
+  '`per_file` that is not an integer is refused on both runtimes with one sentence, `<name> must be an integer; got <value>` (a TypeError), ' +
+  'where the rank would run or a file\'s definitions would be cut.';
+
 /** Ruled calls: both sides compared, and both held to one literal (`pin`). */
 export const RULED = {
   'root-through-a-link-then-dotdot': RULED_PATH,
@@ -57,6 +62,8 @@ export const RULED = {
   'iterations-null': RULED_NONE,
   'per-file-null': RULED_NONE,
   'budget-null-empty-tree': RULED_NONE,
+  'iterations-2.5': RULED_FRACTION,
+  'per-file-1.5': RULED_FRACTION,
 };
 
 export const UNRULED_PROBES = {
@@ -68,10 +75,6 @@ export const UNRULED_PROBES = {
   // J98-3, NEW: not one of the 13. The NUL ruling names `repo_map`; a direct `walk_sources` call still
   // lets CPython's ValueError out where Node answers an empty walk.
   'walk-holding-a-nul': `${NUL} A direct \`walk_sources\` call; the ruling names \`repo_map\` (J98-3).`,
-  'iterations-2.5':
-    '`iterations: 2.5`: Node runs three rounds (`round < 2.5`); the hand-written Python raised `range()`\'s TypeError.',
-  'per-file-1.5':
-    '`perFile: 1.5`: Node\'s `slice(0, 1.5)` keeps one definition; the hand-written Python raised the slice\'s TypeError.',
 };
 const AGREE = [
   'root-trailing-slash',
@@ -84,6 +87,10 @@ const AGREE = [
   'files-a-directory-and-under-a-file',
   'per-file-2.0',
   'iterations-negative',
+  // J98-3: where the non-integer ruling refuses nothing (no node to rank, no file to cut), both
+  // still answer, alike.
+  'iterations-2.5-empty-tree',
+  'per-file-1.5-nothing-to-cut',
 ];
 
 function build(root) {
@@ -129,6 +136,8 @@ function nodeProbes(rm, root) {
     'files-a-directory-and-under-a-file': () => map(join(root, 'real'), { files: ['sub', 'notdir/x.py', 'a.py'] }),
     'per-file-2.0': () => map(join(root, 'real'), { perFile: 2.0 }),
     'iterations-negative': () => map(join(root, 'real'), { iterations: -3 }),
+    'iterations-2.5-empty-tree': () => map(join(root, 'missing'), { iterations: 2.5 }),
+    'per-file-1.5-nothing-to-cut': () => map(join(root, 'other'), { perFile: 1.5 }),
   };
 }
 

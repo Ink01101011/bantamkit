@@ -603,6 +603,14 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     for *: 'NoneType' and 'float'`, `'NoneType' object cannot be interpreted as an integer`, `'<='
     not supported between instances of 'NoneType' and 'int'`), or over an empty tree answered
     `budget=None`.
+90. **A repo-map `iterations` or `per_file` that is not an integer is refused in one sentence**
+    (owner ruling G8 of 2026-12-10, the repomap non-integer calls: both runtimes refuse, one
+    sentence). A finite float that is not an integer raises `TypeError: iterations must be an
+    integer; got 2.5` where the tree has a file to rank, and `TypeError: per_file must be an
+    integer; got 1.5` where a file holds more definitions than `per_file` (0.40: `'float' object
+    cannot be interpreted as an integer` and `slice indices must be integers or None or have an
+    __index__ method`). Over an empty tree, or with nothing to cut, the map is answered as before.
+    `2.0`, NaN and the infinities are not in the ruling and answer as before.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -662,7 +670,8 @@ G7-1 of 2026-12-10, #316 G7, J98-1); entry 20 is the document reader's zip conta
 G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2); entry 21 is its XML parser (owner rulings G8 DX1-DX4
 and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner ruling G8 DC6 of
 2026-12-10, J98-2); entry 23 is the repo map's paths (owner ruling G8 of 2026-12-10, the repomap
-path calls, J98-3). Each was measured on the 0.40.0 source and on this tree,
+path calls, J98-3), entry 24 its non-integer options (the repomap non-integer calls, J98-3). Each
+was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -811,6 +820,13 @@ Node v26.13.0, with the same input:
     entry replaces the root and is read and labelled as given (0.40 appended it to the root, an
     unreadable path). Paths without `..` or an absolute entry open the same files as before; a
     `files` entry ending in a separator keeps it, as in 0.40 (the Python package drops it: not ruled).
+24. **The repo map refuses an `iterations` or `perFile` that is not an integer** (G8, the repomap
+    non-integer calls: both runtimes refuse with one sentence). `repoMap(root, { iterations: 2.5 })`
+    throws `TypeError: iterations must be an integer; got 2.5` where there is a file to rank (0.40
+    ran three rounds), and `{ perFile: 1.5 }` throws `TypeError: per_file must be an integer; got
+    1.5` where a file holds more definitions than that (0.40 kept one). The name in the sentence is
+    the Python keyword and the tool argument, the same on both packages. A finite value only: `NaN`
+    and the infinities answer as before, as do an empty tree and a list with nothing to cut.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

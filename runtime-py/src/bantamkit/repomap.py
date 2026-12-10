@@ -142,12 +142,13 @@ generated plain objects converted at the crossing), `scan_definitions` a tuple,
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, field  # noqa: F401 (`field`: importable at f32caa4a)
 from pathlib import Path
 
 from bantamkit._generated import repomap as _g
-from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet
+from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet, _JsTypeError
 
 __all__ = [
     "DAMPING",
@@ -386,6 +387,12 @@ def select_definitions(
     return tuple(_definition(d) for d in chosen)
 
 
+def _is_fraction(value: object) -> bool:
+    """A finite float that is not an integer: what the generated `repoMap` refuses for
+    `iterations` and `per_file` (`repomap.ts`, `isFraction`)."""
+    return isinstance(value, float) and math.isfinite(value) and not value.is_integer()
+
+
 def _rounds(count: int, damping: object, iterations: object) -> tuple[object, object]:
     """`(damping, iterations)` for the generated rank, raising where the hand-written
     `pagerank` raised: `range(iterations)` of a value that is not an int, then
@@ -467,19 +474,31 @@ def repo_map(
     # one (where `??` reads None as the default and JS coerces the rest); it raises below
     # exactly where the hand-written module raised, or is echoed where that module echoed it.
     numeric = (int, float)
-    rounds = iterations if isinstance(iterations, int) else 0
+    # A finite `iterations` that is not an integer reaches the generated module, which refuses it
+    # where the rank would run (owner ruling G8 of 2026-12-10: one sentence on both runtimes).
+    rounds = iterations if isinstance(iterations, int) or _is_fraction(iterations) else 0
     _sync()
-    out = _g.repo_map(
-        top,
-        {
-            "focus": focus_in,
-            "budget": budget if isinstance(budget, numeric) else DEFAULT_BUDGET,
-            "files": candidates,
-            "damping": damping if isinstance(damping, numeric) else DAMPING,
-            "iterations": rounds,
-            "perFile": per_file if isinstance(per_file, numeric) else MAX_DEFINITIONS_PER_FILE,
-        },
-    )
+    try:
+        out = _g.repo_map(
+            top,
+            {
+                "focus": focus_in,
+                "budget": budget if isinstance(budget, numeric) else DEFAULT_BUDGET,
+                "files": candidates,
+                "damping": damping if isinstance(damping, numeric) else DAMPING,
+                "iterations": rounds,
+                "perFile": per_file if isinstance(per_file, numeric) else MAX_DEFINITIONS_PER_FILE,
+            },
+        )
+    except _JsTypeError as error:
+        # The generated refusal is JS's TypeError; Python's face of it is `TypeError` itself.
+        refusals = (
+            _g.non_integer_refusal("iterations", iterations),
+            _g.non_integer_refusal("per_file", per_file),
+        )
+        if str(error) in refusals:
+            raise TypeError(str(error)) from None
+        raise
     _rounds(out["nodes"], damping, iterations)
     if out["ranked"]:
         if not isinstance(per_file, numeric):

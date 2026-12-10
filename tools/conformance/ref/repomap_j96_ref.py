@@ -74,6 +74,8 @@ def probes(root: str) -> dict:
         "files-a-directory-and-under-a-file": lambda: repomap.repo_map(tree / "real", files=["sub", "notdir/x.py", "a.py"]),
         "per-file-2.0": lambda: repomap.repo_map(tree / "real", per_file=2.0),
         "iterations-negative": lambda: repomap.repo_map(tree / "real", iterations=-3),
+        "iterations-2.5-empty-tree": lambda: repomap.repo_map(tree / "missing", iterations=2.5),
+        "per-file-1.5-nothing-to-cut": lambda: repomap.repo_map(tree / "other", per_file=1.5),
     }
 
 

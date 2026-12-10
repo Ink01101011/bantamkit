@@ -5039,7 +5039,8 @@ pins equal to the v0.40.0 module's answers), beside 10 agreeing calls:
 - `None` for `budget`, `damping`, `iterations` or `per_file`, `iterations=2.5`, `per_file=1.5`:
   Python raises the TypeError it computed into (or echoes `None` on an empty tree); `??` and JS
   arithmetic take them on Node. **`None` ruled "Node" by the owner on 2026-12-10 and landed by J98-3 (below):
-  `None` is the default on both.**
+  `None` is the default on both. `iterations=2.5`, `per_file=1.5` ruled "both refuse, one sentence"
+  and landed by J98-3 (below).**
 
 Timings, interleaved, best of 7, ms, a copy of this repository (2,327 files, 870 ranked) and
 `runtime-py/src/bantamkit` (CPython 3.12.13, Node v26.13.0; the compiled build of 96890fca):
@@ -5530,6 +5531,43 @@ option combinations (`iterations=None` with `per_file=1.5` or `NaN`) from the `i
 to the `per_file` one, the next difference in line (1.5: the non-integer ruling below; NaN: not
 ruled). `pagerank` and `select_definitions` called directly are not named by the ruling and keep
 their answers to `None`.
+
+*Non-integer (one refusal).* The sentence, worded in the `repo_map` tool's refusal style (`budget
+must not be negative; got -1`), one for both runtimes: **`iterations must be an integer; got
+<value>`** and **`per_file must be an integer; got <value>`** (`nonIntegerRefusal`, `repomap.ts`;
+a `TypeError` on both; the shim re-raises the generated `_JsTypeError` as `TypeError`). The name is
+the Python keyword and the tool argument on both runtimes (Node's option is `perFile`). What is
+refused: a FINITE number that is not an integer (`isFraction`: `2.5`, `1.5`, `0.5`, `-2.5`), and
+only where v0.40.0's Python raised, so no call that agreed moves: `iterations` when the tree has a
+node to rank, `per_file` when it is above 0 and a ranked file holds more definitions than it
+(`selectDefinitions`' own test). Over an empty tree, or with nothing to cut, both still answer and
+echo the value (`iterations-2.5-empty-tree`, `per-file-1.5-nothing-to-cut`, agreeing cases).
+`pagerank` and `select_definitions` called directly are not named and keep their answers. CHANGELOG
+Python 90 and npm 24, Python migration row 90. Sweep (the None sweep against this one): 38 of 703
+calls moved, on both runtimes, every one a call where the two disagreed before and agree after; no
+other call moved on either side. Among them `iterations=-2.5`, `0.5`, `1.5` and `per_file=0.5`,
+`2.5` (the ruled class beyond the two named values), and `iterations=NaN` with `per_file=1.5`,
+where Python's `range()` TypeError gives way to the `per_file` refusal on both.
+
+Option values the rulings do not name, answered today (J98-3 sweep, not changed; a tree with a
+file to rank; over an empty tree every value below answers alike and echoes the value):
+
+| option | value | Python | Node |
+|---|---|---|---|
+| any | `0`, `-1`, negative fractions for `budget` / `damping` / `per_file`, `True`, `False`, `2**31` and `1e300` (except `iterations`) | the map (same) | the map (same) |
+| `iterations` | `2.0` | `TypeError: 'float' object cannot be interpreted as an integer` | 2 rounds |
+| `iterations` | NaN, `-inf` | the same TypeError | 0 rounds |
+| `iterations` | `inf`, `1e300` | the same TypeError | does not return (20 s probe) |
+| `iterations` | `2**31` | does not return (20 s probe) | does not return (20 s probe) |
+| `iterations` | `"3"`, `"x"` | `TypeError: 'str' object cannot be interpreted as an integer` | the map (`round < "3"`, a JS comparison) |
+| `per_file` | `2.0` with a file to cut | `TypeError: slice indices must be integers or None or have an __index__ method` | cut to 2 |
+| `per_file` | NaN | the same TypeError | every definition cut |
+| `per_file` | `inf`, `-inf` | the map (same) | the map (same) |
+| `per_file` | `"3"`, `"x"` | `TypeError: '<=' not supported between instances of 'str' and 'int'` | the map (a JS comparison) |
+| `damping` | NaN, `inf`, `-inf` | `ValueError: cannot convert float NaN to integer` | the map |
+| `damping` | `"3"`, `"x"` | `TypeError: can't multiply sequence by non-int of type 'float'` | the map |
+| `budget` | `"3"`, `"x"` | `TypeError: '>' not supported between instances of 'int' and 'str'` | the map (a JS comparison) |
+| `budget` | NaN, `inf`, `-inf` | the map (same) | the map (same) |
 
 ## Concurrency
 
