@@ -2372,7 +2372,8 @@ def doc_decode_uu(encoded, *_):
 # is a CPython codec plus a rule, measured equal to Node 26's fatal `TextDecoder` over every 1- and
 # 2-byte sequence, alone and followed by `a`: Shift_JIS is cp932 that refuses the single bytes
 # 0x80, 0xA0, 0xFD-0xFF and maps 0x1A, 0x1C, 0x7F to U+001C, U+007F, U+001A (ICU's table);
-# windows-874 is cp874 that reads its undefined bytes 0x81-0x9F as U+0081-U+009F. A UTF-7
+# windows-874 is cp874 that reads the bytes it leaves undefined (0x81-0x84, 0x86-0x90, 0x98-0x9F) as the code
+# points of the same value (0x85 and 0x91-0x97 keep their cp874 characters). A UTF-7
 # declaration answers the port's `LookupError` (it has no UTF-7 decoder). EUC-JP, GBK and Big5
 # would need tables the tree does not have (ICU's extensions, GB18030-2022's remapping, ICU's
 # Big5): they stay as expat answers them, pinned UNRULED (docs/porting.md, J98-2).

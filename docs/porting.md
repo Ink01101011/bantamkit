@@ -5404,7 +5404,7 @@ db0b5f5e's code). Where the ruled side is Python, its pin is the J96-1 Python pi
 | DX3 | a comment ends at its first `--`, which must be `-->` (content, prolog, internal subset, entity text) | Node | `<!-- c -- d -->`, `<!-- c --->` read -> not well-formed |
 | DX4 | a processing-instruction target `xml` in any case is refused except the document's own lowercase declaration at its very start; `<?xml ...?>` in the internal subset or an entity's text too | Node | `<?XML x?>`, `<!DOCTYPE a [<?xml x?>]>` read -> not well-formed |
 | DX5 | a declaration naming Shift_JIS (labels `shift_jis`, `shift-jis`, `sjis`, `x-sjis`, `csshiftjis`, `ms932`, `windows-31j`) is decoded as Node's `TextDecoder` does, then parsed as characters (`_doc_xml_as_port_reads`, adapters.py): cp932 refusing the single bytes 0x80, 0xA0, 0xFD-0xFF and mapping 0x1A / 0x1C / 0x7F to U+001C / U+007F / U+001A, ICU's table. UTF-7 (`utf-7`, `utf7`, `u7`, `unicode-1-1-utf-7`, `csunicode11utf7`) answers Node's `LookupError: unknown encoding: <label>` | Python | `ValueError: multi-byte encodings are not supported` out of `extract` -> read (`日本`); UTF-7: -> `LookupError: unknown encoding: utf-7` (migration row 83) |
-| DX6 | a declaration naming windows-874 (`windows-874`, `dos-874`, `iso885911`) is decoded as cp874 reading its undefined bytes 0x81-0x9F as U+0081-U+009F, measured equal to Node's decoder, on every CPython (3.14's own `windows-874` alias is cp874, which refuses those bytes) | Python | `LookupError: unknown encoding: windows-874` (3.11-3.13) -> read (`ไทย`) (migration row 84) |
+| DX6 | a declaration naming windows-874 (`windows-874`, `dos-874`, `iso885911`) is decoded as cp874 reading the bytes it leaves undefined (0x81-0x84, 0x86-0x90, 0x98-0x9F) as the code points of the same value (U+0081-U+009F less U+0085 and U+0091-U+0097), while 0x85 and 0x91-0x97 keep their cp874 characters (`…`, the curly quotes, `•`, `–`, `—`), measured equal to Node's decoder, on every CPython (3.14's own `windows-874` alias is cp874, which refuses those bytes) | Python | `LookupError: unknown encoding: windows-874` (3.11-3.13) -> read (`ไทย`) (migration row 84) |
 | DX7 | the declaration's version is any run of `[A-Za-z0-9._-]`, empty included | Node | `version="2.0"` / `"1"` / `""` refused -> read; `"1:0"` refused on both still |
 | DC1 / DC2 | nothing: `johab`, `cp950`, the four JIS X 0213 modules and the five `iso2022_jp_*` beyond 0208 stay as they are; `lib/charsets_j96.mjs` moves them from UNRULED to `G8_RULED_DIFFERENT`, a `ruling:` case each ("no decoder on Node"), STALE if they ever agree; J98-2 dropped their per-side pins and J98-X restored them (`charsets_j96.pins.json`, the J96-1 digests unchanged), so either side moving is red | neither | unchanged (ruled different) |
 | DC3-DC5 | `_decoded_payload` (docread.py) reads `unicode_escape`, `raw_unicode_escape`, `charmap` and `punycode` as UTF-8 with replacement (`_UTF8_READ_MODULES`; J90-P8F's 3.12 punycode check is gone with it) | Python | `caf\u00e9` under `unicode_escape`: `café` -> `caf\u00e9`, a lone surrogate's `UnicodeEncodeError` out of `extract` -> read; `charmap` latin-1 -> UTF-8; `punycode` `bücher` -> `bcher-kva` (migration row 85) |
@@ -5503,7 +5503,11 @@ literal too: 17 ruled, 2 UNRULED.
 *Path (Python).* `walkSources` and the scan join with `pyJoin` (`PurePath`, `memory/pyfs.ts`) where
 they joined with `path.join`; on Python the generated module now calls the `py_join` adapter
 (`str(PurePath(...))`, what the shim's `Path(directory) / name` rebinding answered), so the shim's
-`_path_join`, its rebinding of `_generated.path_join` and the `[[rebound]]` row are retired. A
+`_path_join`, its rebinding of `_generated.path_join` and the `[[rebound]]` row are retired.
+(Rebinding `repomap._path_join` never had an effect at base: the shim assigned the function to
+`_generated.path_join` once, at import, so a later `repomap._path_join = ...` changed nothing the
+map read; measured by J98-X on 2ea1bd8e, `repo_map` answered the same with it rebound to a
+function that raises. Since J98-3 the name is gone.) A
 `files` entry joins through `pyJoinKeepingTrailingSep`, a new `[[adapter]]` row (`ts2py.toml` rows:
 the path_join `[[rebound]]` out, one `[[adapter]]` in) whose Python half is `py_join`: `PurePath`
 also drops a trailing separator, which no ruled call names, so Node keeps it as 0.40 did and the
@@ -5560,6 +5564,22 @@ calls moved, on both runtimes, every one a call where the two disagreed before a
 other call moved on either side. Among them `iterations=-2.5`, `0.5`, `1.5` and `per_file=0.5`,
 `2.5` (the ruled class beyond the two named values), and `iterations=NaN` with `per_file=1.5`,
 where Python's `range()` TypeError gives way to the `per_file` refusal on both.
+
+The refusal's reach, measured by J98-X on both runtimes (J98-R's list): EVERY finite non-integer
+is refused where the rank runs or a file would be cut, the smallest and the nearest-to-integer
+included: `1e-7`, `5e-324`, `0.30000000000000004`, `-0.5`, `123456789.25`, `1.0000000000000002`
+and `2.5e-10` for `iterations`, each named in the sentence as JS prints it on both (`got 1e-7`,
+not Python's `1e-07`); for `per_file` the same values where a ranked file holds more definitions
+than the value and it is above 0 (`-0.5` and `123456789.25` answer, as at base, over a two-definition
+file). When both are bad the `iterations` sentence wins (`iterations=2.5, per_file=1.5`: `iterations
+must be an integer; got 2.5`), and either sentence wins over a bad `damping` or `budget`
+(`damping='x'` or `1.5`, `budget='x'` or `-1`: the refusal, where v0.40.0's Python raised its own
+TypeError, `can't multiply sequence by non-int of type 'float'` for `per_file=1.5, damping='x'`).
+A consequence of the `None` ruling, not of this one: `iterations=None, per_file='x'` raised
+`'NoneType' object cannot be interpreted as an integer` on v0.40.0's Python and now raises what
+`per_file='x'` alone raises, `'<=' not supported between instances of 'str' and 'int'`; Node
+answers both with a map reporting `perFile` `'x'`. A non-number option value is one of the
+unnamed values below (not ruled).
 
 Option values the rulings do not name, answered today (J98-3 sweep, not changed; a tree with a
 file to rank; over an empty tree every value below answers alike and echoes the value):

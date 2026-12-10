@@ -1772,7 +1772,7 @@ module = "runtime-ts/src/docseams.ts"
 name = "htmlRows"
 py_name = "doc_html_rows"
 kind = "function"
-why = "Python is the reference: the hand-written `html_rows`, `html.parser.HTMLParser` (`convert_charrefs=True`) with the bounded `unescape` binding, which `HtmlText` ports from CPython 3.12.13 (DH1, ruled 2026-12-10: the reader's `HTMLParser` is 3.12.13's, vendored as `_htmlparser312`, on every Python, J98-2)."
+why = "Python is the reference: the hand-written `html_rows`, `_htmlparser312.HTMLParser` (CPython 3.12.13's `html.parser.HTMLParser`, vendored; `convert_charrefs=True`) with the bounded `unescape` binding, which `HtmlText` ports from CPython 3.12.13 (DH1, ruled 2026-12-10: the reader's `HTMLParser` is 3.12.13's, vendored as `_htmlparser312`, on every Python, J98-2)."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"

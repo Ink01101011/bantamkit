@@ -566,8 +566,9 @@ both runtimes give now (the user root alone), and the owner accepted that answer
 84. **An XML part declared windows-874 is read, on every Python** (owner ruling G8 DX6 of
     2026-12-10, "Node"). `docread.extract` of an `.xlsx` whose sheet declares `windows-874` (or
     `dos-874`, `iso885911`) reads its text (`ไทย`); 0.40 let `LookupError: unknown encoding:
-    windows-874` escape on CPython 3.11-3.13, and on 3.14 refused the bytes 0x81-0x9F cp874 has no
-    character for, which now read as U+0081-U+009F.
+    windows-874` escape on CPython 3.11-3.13, and on 3.14 refused the bytes cp874 has no character
+    for (0x81-0x84, 0x86-0x90, 0x98-0x9F), which now read as the code points of the same value; 0x85 and 0x91-0x97
+    keep their cp874 characters.
 85. **A MIME part labelled with a text codec that is not a character set is read as UTF-8** (owner
     rulings G8 DC3-DC5 of 2026-12-10, "Node (UTF-8)"). `docread.extract` of an MHTML / `.eml`
     part labelled `charset=unicode_escape`, `raw_unicode_escape`, `charmap` or `punycode` decodes
@@ -601,8 +602,9 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     (`budget` 4000, `damping` 0.2, `iterations` 30, `per_file` 4). 0.40 raised a `TypeError`
     (`'>' not supported between instances of 'int' and 'NoneType'`, `unsupported operand type(s)
     for *: 'NoneType' and 'float'`, `'NoneType' object cannot be interpreted as an integer`, `'<='
-    not supported between instances of 'NoneType' and 'int'`), or over an empty tree answered
-    `budget=None`.
+    not supported between instances of 'NoneType' and 'int'`), or over an empty tree reported the
+    `None` it was given (any of the four). `iterations=None` beside a `per_file` the map cannot use
+    (`'x'`) now raises what that `per_file` alone raises.
 90. **A repo-map `iterations` or `per_file` that is not an integer is refused in one sentence**
     (owner ruling G8 of 2026-12-10, the repomap non-integer calls: both runtimes refuse, one
     sentence). A finite float that is not an integer raises `TypeError: iterations must be an
