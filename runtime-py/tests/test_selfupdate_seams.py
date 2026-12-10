@@ -135,7 +135,7 @@ def test_a_record_the_encoder_cannot_nest_is_left_as_it_was(home, monkeypatch):
     compiled) was written at the hand-written depth (`_su_level`)."""
     path = home / ".bantamkit" / "update-check.json"
     body = '{"npm": {"latest": "0.41.0", "checked_at": "2026-12-01"}}\n'
-    path.write_text(body)
+    path.write_text(body, encoding="utf-8")
     real = U.json.dumps
 
     def dumps(value, **kwargs):
@@ -145,9 +145,9 @@ def test_a_record_the_encoder_cannot_nest_is_left_as_it_was(home, monkeypatch):
 
     monkeypatch.setattr(U.json, "dumps", dumps)
     assert U.record_update("0.42.0", now="2026-12-11T00:00:00Z") is False
-    assert path.read_text() == body
+    assert path.read_text(encoding="utf-8") == body
     assert isinstance(_update(installed="0.36.0"), str)
-    assert path.read_text() == body
+    assert path.read_text(encoding="utf-8") == body
 
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="CPython 3.12's C recursion budget")

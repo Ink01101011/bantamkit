@@ -147,7 +147,8 @@ def test_a_reloaded_shim_answers_as_a_fresh_import(tmp_path: Path, module: str, 
     env["BANTAMKIT_EVENT_LOG"] = "off"
     env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
     done = subprocess.run(
-        [sys.executable, "-c", script, mode], capture_output=True, text=True, env=env, cwd=tmp_path,
+        [sys.executable, "-c", script, mode], capture_output=True, text=True, encoding="utf-8", env=env,
+        cwd=tmp_path,
         timeout=120,
     )
     assert done.returncode == 0, done.stderr[-2000:]

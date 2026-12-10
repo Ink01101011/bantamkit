@@ -6050,7 +6050,10 @@ so each is the base answer again, at the shim edge (`test_hostinstall_seams.py`,
 - `_lines_or_none` of a non-list tests its truth (`None` is `['(none)']`).
 - `delattr` of a shim name, then a report: the hand-written `NameError` where the report reaches
   the name (`_resync` deletes a deleted constant from the generated module and bridges a deleted
-  function); it raised `KeyError` from `_resync`.
+  function); it raised `KeyError` from `_resync`. Not on the compiled build for a deleted
+  constant the generated code reaches (`HOST_LOG_DIRNAME`): mypyc's module-global read raises
+  `KeyError: 'HOST_LOG_DIRNAME'` there (measured at 9b5d2c3f; pinned as a strict `xfail` on the
+  compiled build). Open for the owner; a deleted function is bridged and raises `NameError` on both.
 - Node's `p50` orders by `a - b` again unless a `BigInt` is one side (M4), so `['b', 'a', 'c']`
   answers `'a'` as at 2ea1bd8e (`test/mcpreport.test.mjs`).
 

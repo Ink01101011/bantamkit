@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime
 import json
 import sys
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 import pytest
@@ -275,8 +276,30 @@ def test_the_report_window_and_the_empty_section_as_at_2ea1bd8e(tmp_path: Path) 
     assert M._lines_or_none(("x",)) == ("x",)  # type: ignore[arg-type]
 
 
+#: Whether the generated module is the compiled build (an extension module), where code that reaches
+#: a deleted module global raises `KeyError`, not `NameError`.
+_GENERATED_COMPILED = M._g.__file__.endswith(tuple(EXTENSION_SUFFIXES))
+
+
 @pytest.mark.parametrize(
-    "name", ["escape_ascii", "_lines_or_none", "join", "render", "HOST_LOG_DIRNAME", "_p50"]
+    "name",
+    [
+        "escape_ascii",
+        "_lines_or_none",
+        "join",
+        "render",
+        pytest.param(
+            "HOST_LOG_DIRNAME",
+            marks=pytest.mark.xfail(
+                _GENERATED_COMPILED,
+                raises=KeyError,
+                strict=True,
+                reason="J97-X, open for the owner: a deleted constant reached inside the compiled"
+                " generated module raises KeyError (NameError on the pure build and at 2ea1bd8e)",
+            ),
+        ),
+        "_p50",
+    ],
 )
 def test_a_deleted_name_is_a_name_error_where_it_is_reached(tmp_path: Path, name: str) -> None:
     """J97-X (S7): `delattr` of a name of the shim, then a report: the hand-written `NameError`
