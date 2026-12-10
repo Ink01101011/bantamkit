@@ -825,7 +825,7 @@ Node v26.13.0, with the same input:
     throws `TypeError: iterations must be an integer; got 2.5` where there is a file to rank (0.40
     ran three rounds), and `{ perFile: 1.5 }` throws `TypeError: per_file must be an integer; got
     1.5` where a file holds more definitions than that (0.40 kept one). The name in the sentence is
-    the Python keyword and the tool argument, the same on both packages. A finite value only: `NaN`
+    the Python keyword, the same on both packages. A finite value only: `NaN`
     and the infinities answer as before, as do an empty tree and a list with nothing to cut.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and

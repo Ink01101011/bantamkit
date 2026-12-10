@@ -1108,7 +1108,7 @@ function footer(omissions: readonly Omission[]): string {
  * The one sentence both runtimes refuse a finite `iterations` or `per_file` that is not an
  * integer with (owner ruling G8 of 2026-12-10, the repomap non-integer calls: "both refuse, ONE
  * sentence"), in the words of the `repo_map` tool's refusals (`budget must not be negative; got
- * -1`). The name is the Python keyword and the tool argument, on both runtimes.
+ * -1`). The name is the Python keyword, on both runtimes.
  */
 export function nonIntegerRefusal(name: string, value: number): string {
   return `${name} must be an integer; got ${value}`;

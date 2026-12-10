@@ -5546,7 +5546,8 @@ their answers to `None`.
 must not be negative; got -1`), one for both runtimes: **`iterations must be an integer; got
 <value>`** and **`per_file must be an integer; got <value>`** (`nonIntegerRefusal`, `repomap.ts`;
 a `TypeError` on both; the shim re-raises the generated `_JsTypeError` as `TypeError`). The name is
-the Python keyword and the tool argument on both runtimes (Node's option is `perFile`). What is
+the Python keyword on both runtimes (Node's option is `perFile`; the MCP `repo_map` tool takes only
+`root`, `focus` and `budget`). What is
 refused: a FINITE number that is not an integer (`isFraction`: `2.5`, `1.5`, `0.5`, `-2.5`), and
 only where v0.40.0's Python raised, so no call that agreed moves: `iterations` when the tree has a
 node to rank, `per_file` when it is above 0 and a ranked file holds more definitions than it
