@@ -16,6 +16,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 from bantamkit import mcpreport as M
 from bantamkit._generated import _ts2py_adapters as A
 
@@ -177,6 +179,121 @@ def test_an_event_log_line_nested_past_the_parser_is_one_unreadable_record(tmp_p
     log.write_text(f"{deep}\n{good}\n", encoding="utf-8")
     scan = M.scan_event_log(log)
     assert (scan.records, scan.unreadable, len(scan.events)) == (2, 1, 1)
+
+
+def _join_shape(joined: M.Join) -> object:
+    return (
+        [(e.ts_ms, e.tool, c.tool) for e, c in joined.matched],
+        [(e.ts_ms, e.tool) for e in joined.unmatched_events],
+        [c.tool for c in joined.unmatched_calls],
+        joined.ambiguous_groups,
+        (joined.ambiguous_events, joined.ambiguous_calls),
+        repr(joined.window_ms),
+    )
+
+
+def _call(tool: object, start: object = 1000, end: object = 1010) -> M.HostCall:
+    return M.HostCall(tool, "s", start, end, True, 10)  # type: ignore[arg-type]
+
+
+class _AlwaysEqual:
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    __hash__ = object.__hash__
+
+
+_EQ = _AlwaysEqual()
+
+
+@pytest.mark.parametrize(
+    ("events", "calls", "window", "want"),
+    [
+        # A timestamp that is not a number: the hand-written `<=` refused it.
+        ([M.Event(None, "t", "saved")], [_call("t")], 5,  # type: ignore[arg-type]
+         TypeError("'<=' not supported between instances of 'int' and 'NoneType'")),
+        ([M.Event("1005", "t", "saved")], [_call("t")], 5,  # type: ignore[arg-type]
+         TypeError("'<=' not supported between instances of 'int' and 'str'")),
+        # Tools compared with `==`: `True` is `1`, a list is a list, an always-equal object is
+        # every tool.
+        ([M.Event(1005, True, "saved")], [_call(1)], 5,  # type: ignore[arg-type]
+         ([(1005, True, 1)], [], [], [], (0, 0), "5")),
+        ([M.Event(1005, ["t"], "saved")], [_call(["t"])], 5,  # type: ignore[arg-type]
+         ([(1005, ["t"], ["t"])], [], [], [], (0, 0), "5")),
+        ([M.Event(1005, _EQ, "saved")], [_call("t"), _call("u")], 5,  # type: ignore[arg-type]
+         ([], [], [], [(1, 2)], (1, 2), "5")),
+        # A generator: the hand-written `len()` and indexing refused it.
+        ((e for e in [M.Event(1005, "t", "saved")]), [_call("t")], 5,
+         TypeError("object of type 'generator' has no len()")),
+        ([M.Event(1005, "t", "saved")], (c for c in [_call("t")]), 5,
+         TypeError("'generator' object is not subscriptable")),
+        # A `True` window is 1; `None` is refused by `-`.
+        ([M.Event(1011, "t", "saved")], [_call("t")], True,
+         ([(1011, "t", "t")], [], [], [], (0, 0), "True")),
+        ([M.Event(1005, "t", "saved")], [_call("t")], None,
+         TypeError("unsupported operand type(s) for -: 'int' and 'NoneType'")),
+    ],
+    ids=["ts-None", "ts-str", "tool-True-1", "tool-unhashable", "tool-always-equal",
+         "events-generator", "calls-generator", "window-True", "window-None"],
+)
+def test_join_answers_what_it_answered_at_2ea1bd8e_outside_the_generated_subset(
+    events: object, calls: object, window: object, want: object
+) -> None:
+    """J97-X (S7): what the generated join does not read as the hand-written one did is answered
+    by the hand-written code (`_join_as_written`); the answers are 2ea1bd8e's, recorded there."""
+    if isinstance(want, BaseException):
+        with pytest.raises(type(want)) as raised:
+            M.join(events, calls, window)  # type: ignore[arg-type]
+        assert str(raised.value) == str(want)
+    else:
+        assert _join_shape(M.join(events, calls, window)) == want  # type: ignore[arg-type]
+        assert M._candidates(next(iter(events)), calls, window) == (  # type: ignore[arg-type]
+            M._candidates_as_written(next(iter(events)), calls, window)  # type: ignore[arg-type]
+        )
+
+
+def test_the_report_window_and_the_empty_section_as_at_2ea1bd8e(tmp_path: Path) -> None:
+    """J97-X (S7): a `None` window is printed `None` (the generated `?? 250` printed 250), `True`
+    as `True`, a `float` subclass as Python prints it (the ruled float window is a `float`'s), and
+    `_lines_or_none` tests a non-list by truth, as it did (the generated one read `.length`)."""
+
+    class F(float):
+        pass
+
+    env = {M.HOST_LOG_ROOT_ENV: str(tmp_path)}
+
+    def window(w: object) -> list[str]:
+        out = M.build_report(env, None, w, platform="darwin")  # type: ignore[arg-type]
+        return [line for line in out.splitlines() if line.startswith("window-ms:")]
+
+    assert window(None) == ["window-ms: None"]
+    assert window(True) == ["window-ms: True"]
+    assert window(F(5.0)) == ["window-ms: 5.0"]
+    assert window(5.0) == ["window-ms: 5"]  # ruled as Node (entry 100)
+    assert M._lines_or_none(None) == ["(none)"]  # type: ignore[arg-type]
+    assert M._lines_or_none(()) == ["(none)"]  # type: ignore[arg-type]
+    assert M._lines_or_none(("x",)) == ("x",)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "name", ["escape_ascii", "_lines_or_none", "join", "render", "HOST_LOG_DIRNAME", "_p50"]
+)
+def test_a_deleted_name_is_a_name_error_where_it_is_reached(tmp_path: Path, name: str) -> None:
+    """J97-X (S7): `delattr` of a name of the shim, then a report: the hand-written `NameError`
+    where the report reaches the name (none for `_p50`, which a report with no matched pair does
+    not reach); `_resync` raised `KeyError` before."""
+    env = {M.HOST_LOG_ROOT_ENV: str(tmp_path)}
+    saved = getattr(M, name)
+    delattr(M, name)
+    try:
+        if name == "_p50":
+            assert M.build_report(env, None, 5, platform="darwin").startswith("bantamkit mcp")
+        else:
+            with pytest.raises(NameError, match=f"^name '{name}' is not defined$"):
+                M.build_report(env, None, 5, platform="darwin")
+    finally:
+        setattr(M, name, saved)
+    assert M.build_report(env, None, 5, platform="darwin").startswith("bantamkit mcp")
 
 
 def test_sorted_by_is_a_stable_python_sort() -> None:

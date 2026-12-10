@@ -710,3 +710,13 @@ test('a bucket key keeps two pairs apart when a part holds a NUL (P1, ruled as P
   assert.notEqual(seams.pairKey('a\u0000b', 'c'), seams.pairKey('a', 'b\u0000c'));
   assert.equal(seams.pairKey('a', 'b'), seams.pairKey('a', 'b'));
 });
+
+test('p50 orders by a - b unless a BigInt is one side (J97-X, S7)', async () => {
+  // Before G9 `p50` sorted by `a - b`, which leaves what it cannot subtract (text, `NaN`) where it
+  // stood: `['b', 'a', 'c']` answered `'a'`. M4's `<` / `>` is kept for a `BigInt` only.
+  const { p50 } = await import('../dist/mcpreportseams.js');
+  assert.equal(p50(['b', 'a', 'c']), 'a');
+  assert.equal(p50([4, 1, 3, 2]), 2);
+  assert.equal(p50([2n ** 61n, 5, 2n ** 60n]), 2n ** 60n);
+  assert.equal(p50([3, Number.NaN, 1]), Number.NaN);
+});

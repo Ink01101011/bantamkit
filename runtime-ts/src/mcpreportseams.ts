@@ -182,8 +182,12 @@ export function sortedBy<T>(items: readonly T[], key: (item: T) => (number | str
  * the numeric comparator is not decoration: `[9, 51]` sorts to `[51, 9]` without it.
  */
 export function p50(values: readonly number[]): number {
-  // `<` and `>`, not `a - b`: a duration past 2^53 is a `BigInt` (M4), which `-` refuses to mix.
-  const ordered = [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  // `<` and `>` only where a `BigInt` is one side: a duration past 2^53 is one (M4), which `-`
+  // refuses to mix with a number. Everything else is ordered by `a - b`, as before G9, so what that
+  // leaves unordered (a `NaN`, text: `['b', 'a', 'c']` answers `'a'`) stays so (J97-X, S7).
+  const ordered = [...values].sort((a, b) =>
+    typeof a === 'bigint' || typeof b === 'bigint' ? (a < b ? -1 : a > b ? 1 : 0) : a - b,
+  );
   return ordered[(ordered.length - 1) >> 1]!;
 }
 

@@ -68,6 +68,23 @@ def test_an_unknown_host_is_quoted_as_given(home: Path, host: str, named: str) -
     assert str(raised.value).startswith(f"unknown host {named}; choose one of: ")
 
 
+@pytest.mark.parametrize(
+    "host",
+    [("a",), b"cursor", {"a"}, 1j, None, ["cursor"], 5],
+    ids=["tuple", "bytes", "set", "complex", "None", "list", "int"],
+)
+def test_an_unknown_host_that_is_not_a_string_is_spelled_by_repr(home: Path, host: object) -> None:
+    """J97-X (S7): the ruling quotes a string as given; any other host is spelled as 2ea1bd8e
+    spelled it, `repr` (`('a',)`, `b'cursor'`, `None`, `['cursor']`), where the generated
+    `String()` raised a ts2py `TypeError` for a tuple, bytes, set or complex and wrote `'null'` or
+    `'cursor'` for `None` or `['cursor']`."""
+    with pytest.raises(M.InstallError) as raised:
+        M.install(host, "/b", [])  # type: ignore[arg-type]
+    assert str(raised.value) == (
+        f"unknown host {host!r}; choose one of: claude, claude-desktop, copilot, cursor"
+    )
+
+
 def test_a_str_path_reaches_the_read_as_given(home: Path) -> None:
     """The hand-written `has_bantamkit_hooks(str)` handed the `str` to `_read_config`, which needs a
     `Path` (`AttributeError` for a file that exists); the generated tiers' `str` is a `Path`, as the
@@ -75,7 +92,7 @@ def test_a_str_path_reaches_the_read_as_given(home: Path) -> None:
     settings = M.claude_settings_path()
     settings.parent.mkdir(parents=True)
     settings.write_text("{}", encoding="utf-8")
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match="'str' object has no attribute 'read_text'"):
         M.has_bantamkit_hooks(str(settings))  # type: ignore[arg-type]
     from bantamkit.storage import tiers
 

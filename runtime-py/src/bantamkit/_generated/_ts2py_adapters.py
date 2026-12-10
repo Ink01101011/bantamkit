@@ -4865,6 +4865,8 @@ def hi_hook_line(command, args, *_):
 
 
 def hi_quoted(text, *_):
+    if not isinstance(text, str):
+        return repr(text)
     return f"'{_js_str(text)}'"
 
 

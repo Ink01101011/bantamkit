@@ -5971,7 +5971,11 @@ def hi_hook_line(command, args, *_):
 def hi_quoted(text, *_):
     """`quoted(text)`: the text between single quotes, as JavaScript's template spells it (ruled
     as Node 2026-12-10, J97-L: an unknown host `it's` is `'it's'`; the hand-written `{host!r}`
-    answered `"it's"`, and `'\\x00'` for a NUL)."""
+    answered `"it's"`, and `'\\x00'` for a NUL). Only a string is quoted so: any other value is
+    spelled as the hand-written `{host!r}` spelled it (J97-X, S7: `('a',)`, `b'cursor'`, `None`,
+    `['cursor']`), where `String()` of a tuple, bytes, set or complex raised a ts2py `TypeError`."""
+    if not isinstance(text, str):
+        return repr(text)
     return f"'{_js_str(text)}'"
 
 

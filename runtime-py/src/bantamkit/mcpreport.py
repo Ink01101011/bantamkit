@@ -394,9 +394,123 @@ class Join:
     unmatched_calls: list[HostCall] = field(default_factory=list)
 
 
+#: The types the generated join reads as the hand-written one did (J97-X, S7): a timestamp, a
+#: call end or a window that is an `int` or a `float` (not a `bool`, not a subclass), a tool and an
+#: outcome that are a `str`, and events and calls held in a `list` or a `tuple`.
+_NUMBER_TYPES = (int, float)
+_ABSENT = object()
+
+
+def _plain_event(event: _Any) -> bool:
+    return (
+        type(getattr(event, "ts_ms", _ABSENT)) in _NUMBER_TYPES
+        and type(getattr(event, "tool", _ABSENT)) is str
+        and type(getattr(event, "outcome", _ABSENT)) is str
+    )
+
+
+def _plain_call(call: _Any) -> bool:
+    if type(getattr(call, "tool", _ABSENT)) is not str:
+        return False
+    for end in (getattr(call, "start_ms", _ABSENT), getattr(call, "end_ms", _ABSENT)):
+        if end is not None and type(end) not in _NUMBER_TYPES:
+            return False
+    return True
+
+
+def _plain_join(events: _Any, calls: _Any, window_ms: _Any) -> bool:
+    """Whether the generated join answers these as the hand-written one did. Anything else (a
+    `None` or `'5'` timestamp, a `True` / `1` / unhashable / always-equal tool, a generator, a
+    `True` window, a `float` subclass) is answered by the hand-written code itself, below, with
+    what it answered at 2ea1bd8e: a match on `==`, a `TypeError` of `<=` or `len()` (J97-X, S7)."""
+    return (
+        type(window_ms) in _NUMBER_TYPES
+        and type(events) in (list, tuple)
+        and type(calls) in (list, tuple)
+        and all(_plain_event(e) for e in events)
+        and all(_plain_call(c) for c in calls)
+    )
+
+
+def _candidates_as_written(
+    event: Event, calls: Sequence[HostCall], window_ms: int
+) -> list[int]:
+    """`_candidates` as 2ea1bd8e wrote it, for what `_plain_join` does not admit."""
+    out = []
+    for index, call in enumerate(calls):
+        if call.tool != event.tool:
+            continue
+        ends = [t for t in (call.start_ms, call.end_ms) if t is not None]
+        if not ends:
+            continue
+        if min(ends) - window_ms <= event.ts_ms <= max(ends) + window_ms:
+            out.append(index)
+    return out
+
+
+def _join_as_written(events: Sequence[Event], calls: Sequence[HostCall], window_ms: int) -> Join:
+    """`join` as 2ea1bd8e wrote it, for what `_plain_join` does not admit. A rebound
+    `_candidates` is called as the hand-written `join` called it."""
+    candidates = (
+        _candidates_as_written
+        if globals().get("_candidates", _ABSENT) is _ORIGINAL["_candidates"]
+        else _candidates
+    )
+    result = Join(window_ms=window_ms)
+    edges = [candidates(event, calls, window_ms) for event in events]
+    call_edges: dict[int, list[int]] = {}
+    for ei, indexes in enumerate(edges):
+        for ci in indexes:
+            call_edges.setdefault(ci, []).append(ei)
+
+    seen_events: set[int] = set()
+    seen_calls: set[int] = set()
+    groups: list[tuple[list[int], list[int]]] = []
+    for start in range(len(events)):
+        if start in seen_events:
+            continue
+        stack = [("e", start)]
+        seen_events.add(start)
+        group_events: list[int] = []
+        group_calls: list[int] = []
+        while stack:
+            side, index = stack.pop()
+            if side == "e":
+                group_events.append(index)
+                for ci in edges[index]:
+                    if ci not in seen_calls:
+                        seen_calls.add(ci)
+                        stack.append(("c", ci))
+            else:
+                group_calls.append(index)
+                for ei in call_edges.get(index, ()):
+                    if ei not in seen_events:
+                        seen_events.add(ei)
+                        stack.append(("e", ei))
+        groups.append((sorted(group_events), sorted(group_calls)))
+
+    for group_events, group_calls in groups:
+        if len(group_events) == 1 and len(group_calls) == 1:
+            result.matched.append((events[group_events[0]], calls[group_calls[0]]))
+        elif len(group_events) == 1 and not group_calls:
+            result.unmatched_events.append(events[group_events[0]])
+        else:
+            result.ambiguous_groups.append((len(group_events), len(group_calls)))
+            result.ambiguous_events += len(group_events)
+            result.ambiguous_calls += len(group_calls)
+    for ci, call in enumerate(calls):
+        if ci not in seen_calls:
+            result.unmatched_calls.append(call)
+    result.matched.sort(key=lambda pair: (pair[0].ts_ms, pair[0].tool, pair[0].outcome))
+    result.ambiguous_groups.sort()
+    return result
+
+
 def _candidates(event: Event, calls: Sequence[HostCall], window_ms: int) -> list[int]:
     """The indexes of `calls` that are candidates for `event`, ascending (the generated
     `allCandidates` asked for one event)."""
+    if not _plain_join((event,), calls, window_ms):
+        return _candidates_as_written(event, calls, window_ms)
     _sync()
     memo: dict[int, _Any] = {}
     return list(
@@ -412,6 +526,8 @@ def join(events: Sequence[Event], calls: Sequence[HostCall], window_ms: int) -> 
     whose candidate call is also some other event's candidate is not paired with it, and
     both land in one ambiguous group whose sizes are printed.
     """
+    if not _plain_join(events, calls, window_ms):
+        return _join_as_written(events, calls, window_ms)
     _sync()
     event_list = list(events)
     call_list = list(calls)
@@ -438,6 +554,10 @@ def _p50(values: Sequence[int]) -> int:
 
 
 def _lines_or_none(lines: list[str]) -> list[str]:
+    if type(lines) is not list:
+        # The hand-written truth test, for `None` or a tuple (J97-X, S7; the generated one reads
+        # `.length`).
+        return lines if lines else ["(none)"]
     _sync()
     return _G_LINES_OR_NONE(lines)
 
@@ -495,12 +615,14 @@ def build_report(
 ) -> str:
     _sync()
     plat = platform or sys.platform
-    if event_log_path is not None and not (
+    if (event_log_path is not None and not (
         isinstance(event_log_path, _PurePath) and event_log_path.name
-    ):
+    )) or type(window_ms) not in _NUMBER_TYPES:
         # A path the rotated generation cannot be named beside (`/`, `.`), or no path at all:
         # the hand-written steps in their order, so the scan of source A runs (and raises what
-        # it raises) before `scan_event_log` refuses it, as it did.
+        # it raises) before `scan_event_log` refuses it, as it did. So is a window that is not an
+        # `int` or a `float`: `None` stays `None` (the generated `?? 250` made it 250), and `True`
+        # is the hand-written join's 1 (J97-X, S7).
         root = resolve_host_log_root(env, platform=plat, home=home)
         host = scan_host_log(root, plat)
         events = scan_event_log(event_log_path)
@@ -959,18 +1081,31 @@ def _resync() -> None:
     _DIRTY = False
     names = globals()
     original = _ORIGINAL
+    # A name deleted here (`delattr`) is deleted there too, and a deleted function's bridge runs, so
+    # the code that reaches it raises the hand-written `NameError` (J97-X, S7; a `KeyError` here
+    # before).
+    gone = _ABSENT
     for name in _SYNCED:
-        value = names[name]
+        value = names.get(name, gone)
+        if value is gone:
+            if name in vars(_g):
+                delattr(_g, name)
+            continue
         want = _GENERATED_VALUES[name] if value is original[name] else value
-        if getattr(_g, name) is not want:
+        if vars(_g).get(name, gone) is not want:
             setattr(_g, name, want)
     for name in _LISTED:
-        value = names[name]
+        value = names.get(name, gone)
+        if value is gone:
+            if name in vars(_g):
+                delattr(_g, name)
+            continue
         want = _GENERATED_VALUES[name] if value is original[name] else list(value)
-        if getattr(_g, name) is not want and getattr(_g, name) != want:
+        held = vars(_g).get(name, gone)
+        if held is not want and (held is gone or held != want):
             setattr(_g, name, want)
     for group, target, bridge in _BRIDGED:
-        rebound = any(names[name] is not original[name] for name in group)
+        rebound = any(names.get(name, gone) is not original[name] for name in group)
         want = bridge if rebound else _GENERATED[target]
         if getattr(_g, target) is not want:
             setattr(_g, target, want)

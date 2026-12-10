@@ -233,6 +233,10 @@ def _read_config(path: Path) -> dict:
         raise InstallError(f"cannot read {path}: {exc}") from None
     if not present:
         return {}
+    if not hasattr(path, "read_bytes"):
+        # A path given as a `str` (not a `Path`): the hand-written read's own `AttributeError`,
+        # which named `read_text` (J97-X, S7; the bytes read of D7 named `read_bytes`).
+        path.read_text  # noqa: B018
     try:
         raw = path.read_bytes()
     except OSError as exc:

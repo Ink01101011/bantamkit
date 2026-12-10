@@ -609,8 +609,10 @@ both runtimes give now (the user root alone), and the owner accepted that answer
 108. **The report's `command:` line and an unknown host are spelled as the npm package spells
     them** (owner rulings of 2026-12-10, #316 G9 D15 and the quoting). A direct
     `install(...)` whose last argument ends in U+001C-U+001F or U+0085 keeps it on the line, one
-    ending in U+FEFF loses it; an unknown host is quoted as given (`unknown host 'it's'`, a raw
-    NUL), not by `repr` (`"it's"`, `'\x00'`). The command line passes neither.
+    ending in U+FEFF loses it; an unknown host that is a string is quoted as given (`unknown host
+    'it's'`, a raw NUL), not by `repr` (`"it's"`, `'\x00'`). A host that is not a string (`None`,
+    `('a',)`, `b'cursor'`, `['cursor']`) is still spelled by `repr`, as 0.40 spelled it. The command
+    line passes neither.
 109. **`python -m bantamkit.mcpserver --install` from a virtual environment records the
     environment's interpreter** (owner: a bug, fixed before 1.0.0). It recorded the base
     interpreter the venv's `python` links to, which cannot import bantamkit, so the host's server

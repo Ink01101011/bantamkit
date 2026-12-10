@@ -5954,6 +5954,32 @@ generated comparator) and the Python half of every seam it imports, as `test_upd
 (`__import__`, `import_module`). Red on each of the three plants, on a scratch copy and in the test
 itself.
 
+**S7, the direct calls answer as at 2ea1bd8e outside the generated subset.** No ruling moved these,
+so each is the base answer again, at the shim edge (`test_hostinstall_seams.py`,
+`test_mcpreport_seams.py`; 23 of the new cases red at 6edb3d10):
+- `hostinstall.install` of an unknown host that is not a string spells it by `repr` (`hi_quoted`):
+  `('a',)`, `b'cursor'`, a set or a complex raised a ts2py `TypeError`, and `None` / `['cursor']`
+  read `'null'` / `'cursor'`. The ruled quoting holds for a string only (CHANGELOG 108, row 108).
+- `has_bantamkit_hooks(str)` of a file that exists raises the hand-written `AttributeError` naming
+  `read_text` again (D7's bytes read named `read_bytes`).
+- `mcpreport.join` and `_candidates` hand what the generated join does not read as the hand-written
+  one did to that code, kept as `_join_as_written` / `_candidates_as_written`: a timestamp that is
+  not an `int` or a `float` (`None`, `'5'`: the `<=` `TypeError`), a tool that is not a `str`
+  (`True` matches `1`, a list matches an equal list, an always-equal object makes an ambiguous
+  group), events or calls that are not a `list` or a `tuple` (a generator: the `len()` /
+  subscript `TypeError`), a window that is not an `int` or a `float` (`True` is 1). Plain inputs
+  take the generated join as before; the check is one pass over the inputs, and the command line
+  does not reach it (`build_report` hands the generated join its own records).
+- `build_report` with a window that is not an `int` or a `float` takes the hand-written steps:
+  `None` prints `window-ms: None` (the generated `?? 250` printed 250), a `float` subclass prints
+  as Python prints it. The ruled float window (`250`, row 100) is a `float`'s.
+- `_lines_or_none` of a non-list tests its truth (`None` is `['(none)']`).
+- `delattr` of a shim name, then a report: the hand-written `NameError` where the report reaches
+  the name (`_resync` deletes a deleted constant from the generated module and bridges a deleted
+  function); it raised `KeyError` from `_resync`.
+- Node's `p50` orders by `a - b` again unless a `BigInt` is one side (M4), so `['b', 'a', 'c']`
+  answers `'a'` as at 2ea1bd8e (`test/mcpreport.test.mjs`).
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**
