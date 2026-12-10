@@ -4660,10 +4660,13 @@ def uc_update_command(*_):
 
 
 
-_MR_TS = _re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$")
-_MR_CALL_START = _re.compile(r"^Calling MCP tool: (.+)$")
-_MR_CALL_OK = _re.compile(r"^Tool '(.+)' completed successfully in (\d+)ms$")
-_MR_CALL_FAIL = _re.compile(r"^Tool '(.+)' failed after (\d+)s:")
+_MR_TS = _re.compile(
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z$"
+)
+_MR_ANY = "[^\n\r\u2028\u2029]"
+_MR_CALL_START = _re.compile(rf"^Calling MCP tool: ({_MR_ANY}+)$")
+_MR_CALL_OK = _re.compile(rf"^Tool '({_MR_ANY}+)' completed successfully in ([0-9]+)ms$")
+_MR_CALL_FAIL = _re.compile(rf"^Tool '({_MR_ANY}+)' failed after ([0-9]+)s:")
 _MR_ERROR_TOOL = _re.compile(r"^Error executing tool ([a-z0-9_]{1,64}):")
 
 
@@ -4677,7 +4680,7 @@ def mr_read_log_text(path, *_):
 def mr_loads_or_null(text, *_):
     try:
         return _stdlib312().json_loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -4735,6 +4738,8 @@ def mr_pair_key(a, b, *_):
 
 
 def mr_number_text(n, *_):
+    if type(n) is float:
+        return _js_str(n)
     return f"{n}"
 
 

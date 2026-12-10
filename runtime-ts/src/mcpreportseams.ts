@@ -38,11 +38,11 @@
  *   spells it `250`; every number a log yields is an integer, where the two agree);
  * - `hostPlatform`: `process.platform` -> `sys.platform`.
  *
- * M1 and M2 are J97-1's, M3, M4 and P1 J97-3's, all UNRULED, pinned in
- * `tools/conformance/lib/g9_j97.pins.json`. Every function below is code moved out of
- * `mcpreport.ts` unchanged, or a new name around code that was there: Node's answers are the same
- * (`npm test`, `--suite mcpreport`). Where a ruling later says "as Node" for one of them, the row
- * for that seam is the one to swap for a compiled port.
+ * M1 and M2 are J97-1's, M3, M4 and P1 J97-3's, RULED by the owner on 2026-12-10 and landed by
+ * J97-L: M1, M2 and M3 as Node (ASCII digits; a line nested past the parser's limit is counted, not
+ * fatal; a capture stops at CR, U+2028 and U+2029), M4 and P1 as Python (durations are the exact
+ * integers the host wrote; a bucket key cannot merge two pairs), and a float window as Node
+ * (`250`, not `250.0`). Pinned by `--suite mcpreport` and `runtime-py/tests/test_mcpreport_seams.py`.
  */
 import { readFileSync } from 'node:fs';
 
@@ -77,7 +77,7 @@ export function loadsOrNull(text: string): unknown {
   }
 }
 
-const TS = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z\n?$/;
+const TS = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z\n?$/;
 
 const DAYS_BEFORE_MONTH: readonly number[] = [
   0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334,
@@ -116,8 +116,18 @@ export function timestampMs(text: string): number | null {
 // matches the colon and NOT what follows it, so the error string is never even captured, let
 // alone stored.
 const CALL_START = /^Calling MCP tool: (.+)\n?$/;
-const CALL_OK = /^Tool '(.+)' completed successfully in (\d+)ms\n?$/;
-const CALL_FAIL = /^Tool '(.+)' failed after (\d+)s:/;
+const CALL_OK = /^Tool '(.+)' completed successfully in ([0-9]+)ms\n?$/;
+const CALL_FAIL = /^Tool '(.+)' failed after ([0-9]+)s:/;
+
+/**
+ * A duration the host wrote, EXACTLY (M4, ruled as Python 2026-12-10): a `number` while it is a
+ * safe integer, a `BigInt` past 2^53, which `durationText` compares and prints as written. Typed
+ * `number` for the compiled core, which only carries it to `durationText`.
+ */
+function exactMs(digits: string, scale: number): number {
+  const n = Number(digits) * scale;
+  return (Number.isSafeInteger(n) ? n : BigInt(digits) * BigInt(scale)) as number;
+}
 const ERROR_TOOL = /^Error executing tool ([a-z0-9_]{1,64}):/;
 
 /**
@@ -130,9 +140,9 @@ export function callArm(message: string): [string, string, number | null] | null
   let hit = CALL_START.exec(message);
   if (hit !== null) return ['call-start', hit[1]!, null];
   hit = CALL_OK.exec(message);
-  if (hit !== null) return ['call-ok', hit[1]!, Number(hit[2])];
+  if (hit !== null) return ['call-ok', hit[1]!, exactMs(hit[2]!, 1)];
   hit = CALL_FAIL.exec(message);
-  if (hit !== null) return ['call-fail', hit[1]!, Number(hit[2]) * 1000];
+  if (hit !== null) return ['call-fail', hit[1]!, exactMs(hit[2]!, 1000)];
   return null;
 }
 
@@ -172,7 +182,8 @@ export function sortedBy<T>(items: readonly T[], key: (item: T) => (number | str
  * the numeric comparator is not decoration: `[9, 51]` sorts to `[51, 9]` without it.
  */
 export function p50(values: readonly number[]): number {
-  const ordered = [...values].sort((a, b) => a - b);
+  // `<` and `>`, not `a - b`: a duration past 2^53 is a `BigInt` (M4), which `-` refuses to mix.
+  const ordered = [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return ordered[(ordered.length - 1) >> 1]!;
 }
 
@@ -192,11 +203,12 @@ export function durationText(values: readonly number[]): string {
 }
 
 /**
- * One key for the pair `(a, b)`: Node joins the two with a NUL, as `mcpreport.ts` always has; the
- * reference keys a tuple (P1).
+ * One key for the pair `(a, b)`, as distinct as the reference's tuple (P1, ruled as Python
+ * 2026-12-10): `a`'s length, a NUL, then the two. Until J97-L Node joined `a` and `b` with a NUL,
+ * so `("a\0b", "c")` and `("a", "b\0c")` shared a bucket.
  */
 export function pairKey(a: string, b: string): unknown {
-  return `${a}\u0000${b}`;
+  return `${a.length}\u0000${a}${b}`;
 }
 
 /** `${n}`: a number as the report prints it (the reference's f-string). */

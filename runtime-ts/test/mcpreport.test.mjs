@@ -687,3 +687,26 @@ test('one session of 130,000 calls is reported, not a RangeError (#130)', () => 
       ' last=2026-10-11T05:43:19.980Z attributed=0 tools=memory_recall',
   );
 });
+
+// ---------------------------------------------------------------------------------------------
+// The owner's rulings of 2026-12-10 (#316 G9, J97-L) that moved Node's answers: M4 (durations are
+// the exact integers the host wrote) and P1 (a bucket key cannot merge two pairs), both as Python.
+
+test('a duration past 2^53 is the integer the host wrote (M4, ruled as Python)', async () => {
+  const seams = await import('../dist/mcpreportseams.js');
+  const arm = seams.callArm("Tool 'x' completed successfully in 18014398509481985ms");
+  assert.equal(String(arm[2]), '18014398509481985');
+  assert.equal(String(seams.callArm("Tool 'x' failed after 9007199254740993s: e")[2]), '9007199254740993000');
+  assert.equal(seams.callArm("Tool 'x' completed successfully in 51ms")[2], 51);
+  const values = ['9007199254740993', '9007199254740992', '18014398509481985'].map(
+    (ms) => seams.callArm(`Tool 'x' completed successfully in ${ms}ms`)[2],
+  );
+  assert.equal(seams.durationText(values), 'min=9007199254740992 p50=9007199254740993 max=18014398509481985');
+  assert.equal(seams.p50([9, 51]), 9);
+});
+
+test('a bucket key keeps two pairs apart when a part holds a NUL (P1, ruled as Python)', async () => {
+  const seams = await import('../dist/mcpreportseams.js');
+  assert.notEqual(seams.pairKey('a\u0000b', 'c'), seams.pairKey('a', 'b\u0000c'));
+  assert.equal(seams.pairKey('a', 'b'), seams.pairKey('a', 'b'));
+});

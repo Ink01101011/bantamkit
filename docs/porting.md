@@ -5790,6 +5790,26 @@ every Python answer that moved has a row in `docs/python-1.0.0-migration.md` and
   the side's literal); `test/updatecheck.test.mjs` and `test/selfupdate.test.mjs` 4 of 136
   (V1 / V4, U1 / U4, U2 / U3, the mode); the pytest tests of rows 80-82, 4 of 74.
 
+**The mcp report (M1-M4, P1, the float window) and one restored answer.**
+
+| divergence (J97-1, J97-3) | ruled | what moved |
+|---|---|---|
+| M1, non-ASCII digits in a duration or stamp | Node | Python: `_MR_TS`, `_MR_CALL_OK`, `_MR_CALL_FAIL` (and the shim's own `_TS`, `_CALL_*`, read when a caller rebinds one) spell `[0-9]` |
+| M2, a host-log line nested past the parser's limit | Node (counted) | Python: `mr_loads_or_null` answers `None` for a `RecursionError` too |
+| M3, CR / U+2028 / U+2029 inside a capture | Node | Python: the three call patterns spell JavaScript's `.` as `[^\n\r\u2028\u2029]` |
+| M4, a duration past 2^53 | Python (exact) | Node: `callArm` keeps such a duration as a `BigInt` (`exactMs`; a `number` below 2^53); `p50` compares with `<` and `>` |
+| P1, a bucket key over parts holding a NUL | Python (distinct) | Node: `pairKey` is `a`'s length, a NUL, `a` and `b`, injective as the tuple is |
+| a float window a direct caller passes | Node (`250`) | Python: `mr_number_text` prints a `float` through `_js_str` |
+
+- *Restored (J97-P's finding 3).* `mcpreport.escape_ascii(5)` answered `''` since J97-3 (the
+  generated function); at 885af931 the hand-written loop raised `TypeError: 'int' object is not
+  iterable`. The shim hands anything that is not a `str` to that loop (`_escape_ascii_of`), so
+  `5`, `None` and `bytes` raise what they raised and a list of characters is escaped as it was
+  (measured equal to v0.40.0's module on five inputs). `test_mcpreport_seams.py`
+  (`test_escape_ascii_of_a_non_string_answers_as_the_hand_written_loop`), red on d40748d7.
+- *Red, before the change.* This lib and its pins over d40748d7's code: `--suite mcpreport` FAIL,
+  14 of 102; `test/mcpreport.test.mjs` 2 of 25 (M4, P1); `test_mcpreport_seams.py` 5 of 11.
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**

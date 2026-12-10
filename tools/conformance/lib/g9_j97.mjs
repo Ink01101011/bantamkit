@@ -353,6 +353,8 @@ function observeCli(ctx, root, st, spec, idx) {
 
 // ------------------------------------------------------------------------------ mcpreport specs
 
+// RULED 2026-12-10 (the owner; landed by J97-L): M1, M2 and M3 as Node, M4 as Python. The beds
+// below now agree; what each one was, kept for the record:
 const MW = {
   digits: 'a host-log line whose duration or timestamp is spelled in non-ASCII digits (Arabic-Indic, fullwidth): Python\'s `\\d` matches them (the call counts as completed / failed, the stamp parses), JS `\\d` is ASCII-only (the call counts as incomplete, the line as a lifecycle or unclassified record). Recommend: Node (ASCII `[0-9]`): the host writes ASCII.',
   deep: 'a host-log line nested 100,000 levels: Python dies with an uncaught RecursionError traceback (exit 1, no report); Node counts the line and reports. Recommend: Node (an unparsable line is counted, never fatal).',
@@ -368,9 +370,9 @@ const dbg = (m, o, s = SA, ts = at(o)) => hline({ debug: m, timestamp: ts, sessi
 const ok = (tool, start, ms, msText = String(ms)) => dbg(`Calling MCP tool: ${tool}`, start) + dbg(`Tool '${tool}' completed successfully in ${msText}ms`, start + ms);
 const done5 = dbg("Tool 'memory_save' completed successfully in 5ms", 5);
 const MCPR_BEDS = [
-  ['duration in Arabic-Indic digits', ok('memory_save', 0, 51, '٥١'), MW.digits],
-  ['failure seconds in fullwidth digits', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' failed after ２s: boom", 2000), MW.digits],
-  ['timestamp in Arabic-Indic digits', dbg('Calling MCP tool: memory_save', 0, SA, '٢٠٢٦-08-24T09:00:00.000Z') + done5, MW.digits],
+  ['duration in Arabic-Indic digits', ok('memory_save', 0, 51, '٥١')],
+  ['failure seconds in fullwidth digits', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' failed after ２s: boom", 2000)],
+  ['timestamp in Arabic-Indic digits', dbg('Calling MCP tool: memory_save', 0, SA, '٢٠٢٦-08-24T09:00:00.000Z') + done5],
   ['a 10^21 ms duration', ok('memory_save', 0, 5, '1000000000000000000000')],
   ['a 2^53+1 ms duration', ok('memory_save', 0, 5, '9007199254740993')],
   ['a tool name holding U+2028', ok('memory\u2028save', 0, 5)],
@@ -385,11 +387,11 @@ const MCPR_BEDS = [
   ['a line that is not UTF-8', Buffer.concat([Buffer.from('{"debug": "Calling MCP tool: memory_save\xff", "timestamp": "2026-08-24T09:00:00.000Z"}\n', 'latin1'), Buffer.from(ok('memory_save', 10, 5))])],
   ['CRLF line ends', ok('memory_save', 0, 5).replace(/\n/g, '\r\n')],
   ['a lone surrogate in a message', dbg('Calling MCP tool: memory_save\ud800', 0) + ok('memory_save', 10, 5)],
-  ['a line nested 100,000 levels', `{"x": ${'['.repeat(100000)}${']'.repeat(100000)}}\n${ok('memory_save', 0, 5)}`, MW.deep],
+  ['a line nested 100,000 levels', `{"x": ${'['.repeat(100000)}${']'.repeat(100000)}}\n${ok('memory_save', 0, 5)}`],
   ['a message ending in a newline', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' completed successfully in 5ms\n", 5)],
-  ['a failure message holding U+2028 after its colon', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' failed after 1s:\u2028' failed after 2s:", 1000), MW.lineSep],
-  ['a failure message holding CR after its colon', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' failed after 0s:\r' failed after 2s: x", 1000), MW.lineSep],
-  ['matched durations above 2^53 ms', ['9007199254740993', '9007199254740992', '18014398509481985'].map((ms, i) => ok('memory_save', i * 2000, 1, ms)).join(''), MW.bigDuration,
+  ['a failure message holding U+2028 after its colon', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' failed after 1s:\u2028' failed after 2s:", 1000)],
+  ['a failure message holding CR after its colon', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' failed after 0s:\r' failed after 2s: x", 1000)],
+  ['matched durations above 2^53 ms', ['9007199254740993', '9007199254740992', '18014398509481985'].map((ms, i) => ok('memory_save', i * 2000, 1, ms)).join(''), undefined,
     [0, 1, 2].map((i) => `${JSON.stringify({ v: 1, ts: at(i * 2000), tool: 'memory_save', outcome: 'saved', detail: {} })}\n`).join('')],
 ];
 function mcpreportSpecs() {

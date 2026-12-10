@@ -5691,13 +5691,19 @@ def uc_update_command(*_):
 
 
 # J97-3 (#316 G9): the mcp report's seams (`runtime-ts/src/mcpreportseams.ts`, not compiled).
-# Python is the reference: each is the hand-written `bantamkit/mcpreport.py` code it replaces,
-# moved here unchanged. M1-M3 and P1 are unruled.
+# Each is the hand-written `bantamkit/mcpreport.py` code it replaces, with M1-M4 and P1 as the
+# owner ruled them on 2026-12-10 (J97-L): ASCII digits and a capture that stops at CR, U+2028 and
+# U+2029 (M1, M3 as Node), a line past the parser's limit counted (M2 as Node), the integers the
+# host wrote (M4) and the tuple key (P1) as Python, and a float window printed as Node prints it.
 
-_MR_TS = _re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$")
-_MR_CALL_START = _re.compile(r"^Calling MCP tool: (.+)$")
-_MR_CALL_OK = _re.compile(r"^Tool '(.+)' completed successfully in (\d+)ms$")
-_MR_CALL_FAIL = _re.compile(r"^Tool '(.+)' failed after (\d+)s:")
+_MR_TS = _re.compile(
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z$"
+)
+#: JavaScript's `.`: anything but LF, CR, U+2028 and U+2029 (M3).
+_MR_ANY = "[^\n\r\u2028\u2029]"
+_MR_CALL_START = _re.compile(rf"^Calling MCP tool: ({_MR_ANY}+)$")
+_MR_CALL_OK = _re.compile(rf"^Tool '({_MR_ANY}+)' completed successfully in ([0-9]+)ms$")
+_MR_CALL_FAIL = _re.compile(rf"^Tool '({_MR_ANY}+)' failed after ([0-9]+)s:")
 _MR_ERROR_TOOL = _re.compile(r"^Error executing tool ([a-z0-9_]{1,64}):")
 
 
@@ -5713,11 +5719,11 @@ def mr_read_log_text(path, *_):
 
 def mr_loads_or_null(text, *_):
     """`loadsOrNull(text)`: the hand-written line parsers' `stdlib312.json_loads(text)`; `None` where
-    it raises `ValueError`. A `RecursionError` (a line nested past the interpreter's limit, M2)
-    raises out of the report as it did."""
+    it raises `ValueError` or `RecursionError` (a line nested past the interpreter's limit is
+    counted, M2 ruled as Node; it raised out of the report until J97-L)."""
     try:
         return _stdlib312().json_loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -5725,9 +5731,9 @@ _MR_DAYS_BEFORE_MONTH = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
 
 
 def mr_timestamp_ms(text, *_):
-    """`timestampMs(text)`: the hand-written `parse_timestamp`, whole: its match (`re` `\\d`, any
-    decimal digit, M1), `int()` of each group, and its integer arithmetic; `None` where it does not
-    match or a field is out of range."""
+    """`timestampMs(text)`: the hand-written `parse_timestamp`, whole: its match (ASCII digits
+    since J97-L, M1 ruled as Node; `\\d` took any decimal digit), `int()` of each group, and its
+    integer arithmetic; `None` where it does not match or a field is out of range."""
     m = _MR_TS.match(text)
     if m is None:
         return None
@@ -5743,10 +5749,10 @@ def mr_timestamp_ms(text, *_):
 
 
 def mr_call_arm(message, *_):
-    """`callArm(message)`: the hand-written `parse_host_line`'s three call patterns in order (`re`:
-    `\\d` any decimal digit, M1; `.` anything but LF, M3), the raw tool capture and `int()` of the
-    number: `["call-start", tool, None]`, `["call-ok", tool, ms]`, `["call-fail", tool, s * 1000]`,
-    or `None`."""
+    """`callArm(message)`: the hand-written `parse_host_line`'s three call patterns in order (`re`,
+    ASCII digits and JavaScript's `.` since J97-L: M1, M3 ruled as Node), the raw tool capture and
+    `int()` of the number: `["call-start", tool, None]`, `["call-ok", tool, ms]`,
+    `["call-fail", tool, s * 1000]`, or `None`."""
     hit = _MR_CALL_START.match(message)
     if hit is not None:
         return ["call-start", hit.group(1), None]
@@ -5793,7 +5799,10 @@ def mr_pair_key(a, b, *_):
 
 
 def mr_number_text(n, *_):
-    """`numberText(n)`: `f"{n}"`, as the hand-written `render` printed the window and durations."""
+    """`numberText(n)`: `f"{n}"`, as the hand-written `render` printed the window and durations,
+    but a `float` as JavaScript prints a number (`250.0` is `250`; ruled as Node 2026-12-10)."""
+    if type(n) is float:
+        return _js_str(n)
     return f"{n}"
 
 

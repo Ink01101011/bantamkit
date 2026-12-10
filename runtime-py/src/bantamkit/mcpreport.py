@@ -71,9 +71,9 @@ The analyst is `runtime-ts/src/mcpreport.ts` compiled by ts2py (`_generated/mcpr
 module is its shim. Where the two runtimes answer from their own libraries the TypeScript calls a
 seam of `runtime-ts/src/mcpreportseams.ts` (the read, the JSON parse, the stamp's digits, the call
 and error patterns, the sort, the median and the durations line, the bucket key, the printed
-window, the platform), each an adapter row whose Python half is the code this module held, so no
-answer moved: M1 and M2 of J97-1, M3, M4 and P1 of J97-3 are UNRULED and Python keeps its own
-(`docs/porting.md`, "G9 as it stands").
+window, the platform), each an adapter row whose Python half is the code this module held. M1
+and M2 of J97-1, M3, M4 and P1 of J97-3 are as the owner ruled them on 2026-12-10 (J97-L;
+`docs/porting.md`, "G9 as it stands").
 
 What stays here: the public names and their signatures, the six dataclasses (`HostRecord`,
 `HostCall`, `HostScan`, `Event`, `EventScan`, `Join`), `Path` in and out where the hand-written
@@ -123,17 +123,21 @@ REPORT_VERSION: int = _g.REPORT_VERSION
 #: an `escalate` followed by nine more calls are different facts about the same word.
 FOLLOW_UP_OUTCOMES = tuple(_g.FOLLOW_UP_OUTCOMES)
 
-#: The patterns, as the hand-written module spelled them. The generated module matches with the
-#: seams' copies of the same patterns (`_ts2py_adapters`); these are read only when a caller
+#: The patterns, as the hand-written module spelled them, with M1 and M3 as the owner ruled them
+#: on 2026-12-10 (J97-L): ASCII digits (`\d` took any decimal digit) and JavaScript's `.`, which
+#: stops at CR, U+2028 and U+2029 (Python's stopped only at LF). The generated module matches with
+#: the seams' copies of the same patterns (`_ts2py_adapters`); these are read only when a caller
 #: rebinds one here, through the bridges below. `\Z`, not `$`, for `_TOOL_TOKEN` (register
 #: (nnnn), job67 J67-9): an event-log `tool` of `"x\n"` is not a tool name.
 _TOOL_TOKEN = re.compile(r"^[a-z0-9_]{1,64}\Z")
 _SESSION_TOKEN = re.compile(r"^[A-Za-z0-9-]{1,64}$")
-_CALL_START = re.compile(r"^Calling MCP tool: (.+)$")
-_CALL_OK = re.compile(r"^Tool '(.+)' completed successfully in (\d+)ms$")
-_CALL_FAIL = re.compile(r"^Tool '(.+)' failed after (\d+)s:")
+_CALL_START = re.compile("^Calling MCP tool: ([^\n\r\u2028\u2029]+)$")
+_CALL_OK = re.compile("^Tool '([^\n\r\u2028\u2029]+)' completed successfully in ([0-9]+)ms$")
+_CALL_FAIL = re.compile("^Tool '([^\n\r\u2028\u2029]+)' failed after ([0-9]+)s:")
 _ERROR_TOOL = re.compile(r"^Error executing tool ([a-z0-9_]{1,64}):")
-_TS = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$")
+_TS = re.compile(
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z$"
+)
 _DAYS_BEFORE_MONTH = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
 
 #: The generated functions this module calls, held so that a caller's rebinding of the same
@@ -166,7 +170,7 @@ def parse_timestamp(text: str) -> int | None:
     `Date.parse` in Node accepts a different set again, and this is a compared field.
     One regex that admits exactly the host's spelling is the same function on both sides
     (the generated `parseTimestamp`, whose body is the `timestampMs` seam: this function's own
-    `re` `\\d`, `int()` and integer arithmetic, M1).
+    `re` with ASCII digits since J97-L (M1, ruled as Node), `int()` and integer arithmetic).
     """
     _sync()
     return _G_PARSE_TIMESTAMP(text)
@@ -436,9 +440,30 @@ def escape_ascii(text: str) -> str:
     touched: a backslash stays a backslash, so a Windows path reads as typed. Not
     `json.dumps`, which would also escape `\\` and `"`; not `ascii()`, which spells astral
     characters `\\U0001f600`.
+
+    Anything that is not a `str` is answered by the hand-written loop (`_escape_ascii_of`), as it
+    was before #316 G9 (J97-L restored it): `escape_ascii(5)` raises `TypeError` (`'int' object
+    is not iterable`), where the generated function answered `''`.
     """
     _sync()
+    if not isinstance(text, str):
+        return _escape_ascii_of(text)
     return _G_ESCAPE_ASCII(text)
+
+
+def _escape_ascii_of(text: _Any) -> str:
+    """The hand-written `escape_ascii` body of 885af931, for an argument that is not a `str`."""
+    out: list[str] = []
+    for char in text:
+        cp = ord(char)
+        if 0x20 <= cp <= 0x7E:
+            out.append(char)
+        elif cp > 0xFFFF:
+            cp -= 0x10000
+            out.append(f"\\u{0xD800 + (cp >> 10):04x}\\u{0xDC00 + (cp & 0x3FF):04x}")
+        else:
+            out.append(f"\\u{cp:04x}")
+    return "".join(out)
 
 
 def render(host: HostScan, events: EventScan, joined: Join) -> str:

@@ -2289,14 +2289,14 @@ module = "runtime-ts/src/mcpreportseams.ts"
 name = "loadsOrNull"
 py_name = "mr_loads_or_null"
 kind = "function"
-why = "Python is the reference: the parse of the hand-written `parse_host_line` / `parse_event_line`, `stdlib312.json_loads(text)`, `None` where it raises `ValueError`; anything else (a `RecursionError` past the interpreter's limit: M2, unruled) raises out of the report as it did. Node: pyjson's `parseJson` and `toJs`, any failure `null`. `--suite mcpreport` (M2's pin)."
+why = "Python is the reference: the parse of the hand-written `parse_host_line` / `parse_event_line`, `stdlib312.json_loads(text)`, `None` where it raises `ValueError`; and since J97-L where it raises `RecursionError` (a line nested past the interpreter's limit is counted, not fatal: M2, ruled as Node 2026-12-10; it raised out of the report before). Node: pyjson's `parseJson` and `toJs`, any failure `null`. `--suite mcpreport` (M2's bed, agreeing)."
 
 [[adapter]]
 module = "runtime-ts/src/mcpreportseams.ts"
 name = "timestampMs"
 py_name = "mr_timestamp_ms"
 kind = "function"
-why = "Python is the reference: the hand-written `parse_timestamp` whole, `re` with Python's `\\d` (any Unicode decimal digit), `int()` of each group and its integer arithmetic; Node's `\\d` is ASCII and `Number` (M1, unruled). Also the speed of a small report: the generated arithmetic over JS numbers was a third of it (J97-3's profile). `--suite mcpreport` (M1's pins)."
+why = "Python is the reference: the hand-written `parse_timestamp` whole, `re` with ASCII `[0-9]` since J97-L (M1, ruled as Node 2026-12-10; Python's `\\d` took any Unicode decimal digit), `int()` of each group and its integer arithmetic; Node: the same class and `Number`. Also the speed of a small report: the generated arithmetic over JS numbers was a third of it (J97-3's profile). `--suite mcpreport` (M1's pins)."
 
 [[adapter]]
 module = "runtime-ts/src/mcpreportseams.ts"
@@ -2310,7 +2310,7 @@ module = "runtime-ts/src/mcpreportseams.ts"
 name = "callArm"
 py_name = "mr_call_arm"
 kind = "function"
-why = "Python is the reference: the three call patterns of the hand-written `parse_host_line`, tried in its order with Python's `re` (`\\d` any decimal digit, M1; `.` anything but LF where JS also stops at CR, U+2028 and U+2029, M3; both unruled) and `int()` of the number. `--suite mcpreport` (M1, M3 pins)."
+why = "Python is the reference: the three call patterns of the hand-written `parse_host_line`, tried in its order with Python's `re`, spelled as JavaScript reads them since J97-L (M1, M3 ruled as Node 2026-12-10: `[0-9]`, and `[^\\n\\r\\u2028\\u2029]` for `.`), and `int()` of the number; Node keeps a duration past 2^53 as a `BigInt` (M4). `--suite mcpreport` (M1, M3 beds, agreeing)."
 
 [[adapter]]
 module = "runtime-ts/src/mcpreportseams.ts"
@@ -2324,7 +2324,7 @@ module = "runtime-ts/src/mcpreportseams.ts"
 name = "p50"
 py_name = "mr_p50"
 kind = "function"
-why = "Python is the reference: the hand-written `_p50`, `sorted(values)[(len(values) - 1) // 2]` over Python's integers; Node sorts doubles (M4, unruled: a duration above 2^53). `--suite mcpreport`."
+why = "Python is the reference: the hand-written `_p50`, `sorted(values)[(len(values) - 1) // 2]` over Python's integers; Node sorts the same exact values (a `BigInt` past 2^53; M4, ruled as Python 2026-12-10, J97-L). `--suite mcpreport`."
 
 [[adapter]]
 module = "runtime-ts/src/mcpreportseams.ts"
@@ -2332,14 +2332,14 @@ name = "durationText"
 py_name = "mr_duration_text"
 kind = "function"
 contract = "str"
-why = "Python is the reference: the hand-written `render`'s `min={min(v)} p50={_p50(v)} max={max(v)}` over Python's integers; Node's loops and `${n}` over doubles agree below 2^53 (M4, unruled). `--suite mcpreport` (M4's pin)."
+why = "Python is the reference: the hand-written `render`'s `min={min(v)} p50={_p50(v)} max={max(v)}` over Python's integers; Node's loops and `${n}` over the same exact values (a `BigInt` past 2^53; M4, ruled as Python 2026-12-10, J97-L). `--suite mcpreport` (M4's bed, agreeing)."
 
 [[adapter]]
 module = "runtime-ts/src/mcpreportseams.ts"
 name = "pairKey"
 py_name = "mr_pair_key"
 kind = "function"
-why = "Python is the reference: the tuple `(session, tool)` / `(tool, outcome)` the hand-written `pair_calls` and `render` keyed their dicts by; Node joins the two with a NUL, which merges two pairs whose parts hold one (P1, unruled; a log yields no such part, only a direct call does). `runtime-py/tests/test_mcpreport_seams.py`."
+why = "Python is the reference: the tuple `(session, tool)` / `(tool, outcome)` the hand-written `pair_calls` and `render` keyed their dicts by; Node keys `a`'s length, a NUL and the two, as distinct as the tuple (P1, ruled as Python 2026-12-10, J97-L; the NUL join it used merged two pairs whose parts hold one, which only a direct call can hand it). `runtime-py/tests/test_mcpreport_seams.py`."
 
 [[adapter]]
 module = "runtime-ts/src/mcpreportseams.ts"
@@ -2347,7 +2347,7 @@ name = "numberText"
 py_name = "mr_number_text"
 kind = "function"
 contract = "str"
-why = "Python is the reference: the f-string the hand-written `render` printed `window-ms` and each duration with, `format(n)`; JS `${n}` agrees on every integer and spells a float with no fraction without its `.0` (a log yields integers only; a direct call can hand either runtime a float). `runtime-py/tests/test_mcpreport_seams.py`."
+why = "The f-string the hand-written `render` printed `window-ms` and each duration with, `format(n)`, but a `float` through `_js_str` since J97-L (ruled as Node 2026-12-10: `250.0` prints `250`); JS `${n}` agrees on every integer (a log yields integers only; a direct call can hand either runtime a float). `runtime-py/tests/test_mcpreport_seams.py`."
 
 [[adapter]]
 module = "runtime-ts/src/mcpreportseams.ts"

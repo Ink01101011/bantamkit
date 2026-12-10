@@ -557,6 +557,19 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     spelling and the read-back refuses (`the update command exited 0 but did not install …`);
     0.40 stripped it to `0.36.0` and upgraded. Installer output of only U+0085 and spaces is
     printed (`\x85`); 0.40 printed `(nothing)`.
+83. **`--mcp-report` reads the host log's numbers and tool names as the npm package does** (owner
+    ruling of 2026-12-10, #316 G9 M1 / M3). Only ASCII digits are digits: a host line
+    `completed successfully in ٥١ms` is no completion (the call counts as incomplete) and a stamp
+    in Arabic-Indic digits is no stamp (the line is unclassified); 0.40 read both as numbers. A
+    failure message holding CR or U+2028 after its colon and a second `' failed after Ns:` beyond
+    it is a failed call of the tool before the first one; 0.40's capture ran on to the second, was
+    no tool name, and left the call incomplete.
+84. **`--mcp-report` counts a host-log line nested too deeply instead of failing** (owner ruling of
+    2026-12-10, #316 G9 M2). A line nested 100,000 levels deep is counted as unparsable and the
+    report is printed; 0.40 died with a `RecursionError` traceback (exit 1, no report).
+85. **`mcpreport.render` prints a float window as the npm package does** (owner ruling of
+    2026-12-10, #316 G9). `Join(250.0)` prints `window-ms: 250`; 0.40 printed `250.0`. A report
+    built from the logs only ever prints integers, where the two always agreed.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -778,6 +791,15 @@ Node v26.13.0, with the same input:
 21. **The update record is written with mode 0600** (owner ruling of 2026-12-10, #316 G9).
     `--update` wrote `~/.bantamkit/update-check.json` at the umask (0644 under the usual 022);
     it now writes it 0600, as the Python package always has.
+22. **`--mcp-report` prints a duration past 2^53 ms as the host wrote it** (owner ruling of
+    2026-12-10, #316 G9 M4). Matched durations of `9007199254740993`, `9007199254740992` and
+    `18014398509481985` ms printed `min=9007199254740992 p50=9007199254740992
+    max=18014398509481984` (doubles) and now print `min=9007199254740992 p50=9007199254740993
+    max=18014398509481985`, as the Python package does.
+23. **The report's buckets keep two pairs apart when a part holds a NUL** (owner ruling of
+    2026-12-10, #316 G9 P1). The `(session, tool)` and `(tool, outcome)` buckets were keyed by the
+    two parts joined with a NUL, so `("a\0b", "c")` and `("a", "b\0c")` shared one; they no longer
+    do. Only a direct call can reach it: no token a log yields holds a NUL.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

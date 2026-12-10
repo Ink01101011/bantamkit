@@ -4,9 +4,9 @@ hand-written `bantamkit/mcpreport.py` did.
 `mcpreport.ts` is compiled to `_generated/mcpreport.py`; where the two runtimes answer from their
 own libraries it calls a seam, an `[[adapter]]` row of `tools/ts2py-bantamkit/ts2py.toml` whose
 Python half is in `_ts2py_adapters.py`. Each test here holds one half to the hand-written answer,
-including the three places where Node answers differently and no ruling has been made (M3, M4 and
-P1, UNRULED; M1 and M2 are J97-1's, pinned in `tools/conformance/lib/g9_j97.pins.json` with M3 and
-M4's report-level answers).
+or, where the owner ruled a divergence on 2026-12-10 (J97-L), to the ruled one: M1, M2, M3 and
+the float window as Node, M4 and P1 as Python (report-level answers pinned in
+`tools/conformance/lib/g9_j97.pins.json`).
 """
 
 from __future__ import annotations
@@ -47,8 +47,9 @@ def test_timestamp_ms_is_the_hand_written_parse_timestamp() -> None:
     # a day past the month's end (February 30 is March 2).
     assert A.mr_timestamp_ms("2026-06-30T23:59:60.000Z") == reference("2026-07-01T00:00:00.000Z")
     assert A.mr_timestamp_ms("2026-02-30T00:00:00.000Z") == reference("2026-03-02T00:00:00.000Z")
-    # M1: any Unicode decimal digit is a digit here (JavaScript's `\d` is ASCII).
-    assert A.mr_timestamp_ms("٢٠٢٦-08-24T09:00:00.000Z") == reference("2026-08-24T09:00:00.000Z")
+    # M1, ruled as Node (J97-L): ASCII digits only; `\d` took any decimal digit until then.
+    assert A.mr_timestamp_ms("٢٠٢٦-08-24T09:00:00.000Z") is None
+    assert A.mr_timestamp_ms("２０２６-08-24T09:00:00.000Z") is None
     # Python's `$` matches before one final newline.
     assert A.mr_timestamp_ms("2026-08-24T09:00:00.000Z\n") == reference("2026-08-24T09:00:00.000Z")
     for bad in (
@@ -65,21 +66,26 @@ def test_timestamp_ms_is_the_hand_written_parse_timestamp() -> None:
         assert A.mr_timestamp_ms(bad) is None, bad
 
 
-def test_call_arm_m3_python_dot_crosses_u2028_and_cr() -> None:
-    """M3 (UNRULED): the failure arm's `(.+)` is greedy and Python's `.` crosses U+2028 and CR,
-    so a second `' failed after Ns:` beyond either is where the capture ends; JavaScript's stops
-    at the first quote (Node: `['call-fail', 'memory_save', 1000]`)."""
+def test_call_arm_m3_dot_stops_at_cr_and_u2028_as_javascripts() -> None:
+    """M3, ruled as Node (J97-L): the capture is JavaScript's `.`, which stops at CR, U+2028 and
+    U+2029, so a second `' failed after Ns:` beyond one is not where it ends. Until J97-L Python's
+    `.` crossed both and the capture (`memory_save' failed after 1s:\u2028`) was no tool name."""
     assert A.mr_call_arm("Tool 'memory_save' failed after 1s:\u2028' failed after 2s:") == [
         "call-fail",
-        "memory_save' failed after 1s:\u2028",
-        2000,
+        "memory_save",
+        1000,
     ]
     assert A.mr_call_arm("Tool 'memory_save' failed after 0s:\r' failed after 2s: x") == [
         "call-fail",
-        "memory_save' failed after 0s:\r",
-        2000,
+        "memory_save",
+        0,
     ]
-    # ... and the tool token then refuses it: the record is `other`.
+    assert A.mr_call_arm("Calling MCP tool: memory\u2029save") is None
+    nel = "memory\x85save"
+    assert A.mr_call_arm(f"Calling MCP tool: {nel}") == ["call-start", nel, None]
+    # M1, ruled as Node: ASCII digits only.
+    assert A.mr_call_arm("Tool 'x' completed successfully in ٥١ms") is None
+    assert A.mr_call_arm("Tool 'x' failed after ２s: boom") is None
     line = json.dumps(
         {
             "debug": "Tool 'memory_save' failed after 1s:\u2028' failed after 2s:",
@@ -87,7 +93,9 @@ def test_call_arm_m3_python_dot_crosses_u2028_and_cr() -> None:
             "sessionId": "s",
         }
     )
-    assert M.parse_host_line(line) == M.HostRecord(1787562000000, "s", "other")
+    assert M.parse_host_line(line) == M.HostRecord(
+        1787562000000, "s", "call-fail", "memory_save", 1000
+    )
     assert A.mr_call_arm("Calling MCP tool: memory_save") == ["call-start", "memory_save", None]
     assert A.mr_call_arm("Tool 'x' completed successfully in 12ms") == ["call-ok", "x", 12]
     assert A.mr_call_arm("Tool 'x' failed after 3s: boom") == ["call-fail", "x", 3000]
@@ -96,8 +104,9 @@ def test_call_arm_m3_python_dot_crosses_u2028_and_cr() -> None:
 
 
 def test_duration_text_m4_prints_the_integers_the_host_wrote() -> None:
-    """M4 (UNRULED): above 2^53 Python's integers are exact; Node orders and prints doubles
-    (`min=9007199254740992 p50=9007199254740992 max=18014398509481984`)."""
+    """M4, ruled as Python (J97-L): above 2^53 the integers the host wrote, exactly. Node
+    printed doubles (`min=9007199254740992 p50=9007199254740992 max=18014398509481984`) until
+    J97-L, and now carries a `BigInt` past 2^53."""
     values = [9007199254740993, 9007199254740992, 18014398509481985]
     assert (
         A.mr_duration_text(values)
@@ -108,9 +117,10 @@ def test_duration_text_m4_prints_the_integers_the_host_wrote() -> None:
 
 
 def test_pair_key_p1_keeps_parts_holding_nul_apart() -> None:
-    """P1 (UNRULED): the hand-written module keyed its buckets by a tuple; Node joins the two
-    parts with a NUL, so `("a\\0b", "c")` and `("a", "b\\0c")` share a bucket there. Only a
-    direct call can hand either runtime such a part: the tokens a log yields hold no NUL."""
+    """P1, ruled as Python (J97-L): the hand-written module keyed its buckets by a tuple; Node
+    joined the two parts with a NUL until J97-L, so `("a\\0b", "c")` and `("a", "b\\0c")`
+    shared a bucket there (now `a`'s length leads its key). Only a direct call can hand either
+    runtime such a part: the tokens a log yields hold no NUL."""
     assert A.mr_pair_key("a\x00b", "c") != A.mr_pair_key("a", "b\x00c")
     calls, incomplete, orphans = M.pair_calls(
         [
@@ -125,13 +135,16 @@ def test_pair_key_p1_keeps_parts_holding_nul_apart() -> None:
     ]
 
 
-def test_number_text_is_the_f_string_of_the_number() -> None:
-    """A window a direct caller passes as a float prints as Python prints it (`250.0`); Node
-    prints `250`. A report built from logs only ever prints integers."""
+def test_number_text_prints_a_float_as_javascript_does() -> None:
+    """A window a direct caller passes as a float prints as Node prints it (`250`, ruled
+    2026-12-10, J97-L; `250.0` until then). A report built from logs only ever prints integers."""
     assert A.mr_number_text(250) == "250"
-    assert A.mr_number_text(250.0) == "250.0"
+    assert A.mr_number_text(250.0) == "250"
+    assert A.mr_number_text(0.5) == "0.5"
+    assert A.mr_number_text(1e21) == "1e+21"
+    assert A.mr_number_text(2**60) == str(2**60)
     report = M.render(M.HostScan(None, "not-found"), M.EventScan(None, "off"), M.Join(250.0))
-    assert "window-ms: 250.0\n" in report
+    assert "window-ms: 250\n" in report
 
 
 def test_read_log_text_replaces_and_reads_universal_newlines(tmp_path: Path) -> None:
@@ -144,6 +157,8 @@ def test_read_log_text_replaces_and_reads_universal_newlines(tmp_path: Path) -> 
 
 def test_loads_or_null_is_stdlib312_json() -> None:
     assert A.mr_loads_or_null('{"x": NaN}')["x"] != 0
+    # M2, ruled as Node (J97-L): a line nested past the parser's limit is no record, not a raise.
+    assert A.mr_loads_or_null("[" * 100_000 + "]" * 100_000) is None
     assert A.mr_loads_or_null("{not json") is None
     assert A.mr_loads_or_null('{"a": 1, "a": 2}') == {"a": 2}
 
@@ -172,3 +187,16 @@ def test_escape_ascii_hands_back_a_plain_string() -> None:
         answer = M.escape_ascii(given)
         assert type(answer) is str and answer == str(given)
     assert M.escape_ascii(Text("é")) == "\\u00e9"
+
+
+def test_escape_ascii_of_a_non_string_answers_as_the_hand_written_loop() -> None:
+    """Restored by J97-L: before #316 G9 `escape_ascii` iterated its argument, so a non-`str`
+    raised what the loop raised (`escape_ascii(5)`: `TypeError`), where the generated function
+    answered `''`."""
+    import pytest
+
+    with pytest.raises(TypeError, match="'int' object is not iterable"):
+        M.escape_ascii(5)
+    with pytest.raises(TypeError, match="ord\\(\\) expected"):
+        M.escape_ascii(b"ab")
+    assert M.escape_ascii(["a", "\u00e9"]) == "a\\u00e9"

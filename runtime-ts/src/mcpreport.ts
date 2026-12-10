@@ -129,7 +129,8 @@ export const FOLLOW_UP_OUTCOMES: readonly string[] = [
  * event-log `tool` (`tools/conformance/suites/mcpreport.mjs`, the `newline-tool` bed).
  *
  * The three call patterns, the error pattern and the stamp's live in `mcpreportseams.ts` (#316
- * G9, J97-3): each runtime reads them with its own `\d` and `.` (M1, M3, unruled).
+ * G9, J97-3): ASCII digits and JavaScript's `.` on both runtimes (M1, M3, ruled as Node on
+ * 2026-12-10).
  */
 const TOOL_TOKEN = /^[a-z0-9_]{1,64}$/;
 const SESSION_TOKEN = /^[A-Za-z0-9-]{1,64}\n?$/;
@@ -145,8 +146,8 @@ const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
  * `Z`, six fractional digits, `2026-08-23` alone), and this is a compared field. A parser
  * that accepted more would put records on the timeline the host never put there. One regex
  * that admits exactly the host's spelling is the same function on both sides. It is
- * `timestampMs` of `mcpreportseams.ts` (#316 G9, J97-3): which characters are digits is each
- * runtime's own (M1), and the reference's integer arithmetic is the one it runs.
+ * `timestampMs` of `mcpreportseams.ts` (#316 G9, J97-3): ASCII digits on both runtimes (M1, ruled
+ * as Node 2026-12-10), and the reference's integer arithmetic is the one it runs.
  *
  * The arithmetic is done in integers: no `Date` object is constructed on the way IN, so no
  * local time zone can reach the answer. `formatTimestamp` is the event log's, which is
@@ -871,7 +872,8 @@ export function join(
 /**
  * The LOWER median (`p50`) and the durations line's three numbers (`durationText`) live in
  * `mcpreportseams.ts` (#316 G9, J97-3): a duration is whatever integer the host wrote, and above
- * 2^53 the two runtimes order and print it differently (M4, unruled).
+ * 2^53 both runtimes order and print it exactly (M4, ruled as Python 2026-12-10; Node carries a
+ * `BigInt` there).
  */
 export { p50 };
 
