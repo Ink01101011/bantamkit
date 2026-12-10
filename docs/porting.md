@@ -4878,9 +4878,10 @@ library (counted in J95-P's compiled-gate tree at fc6d335e).
 **Emitter rules.** G7 added four, `RULES.md` G7-1 to G7-4, each once, each with its test:
 `tools/ts2py/tests/g7_1.rs` (G7-1), `g7_2.rs` (G7-2 and the G7-3 check), `g7_4.rs` (G7-4).
 
-**Ruled on 2026-12-10 (owner, G7-1 to G7-4; landed in J98-1).** The four UNRULED pins (two
-matters: `sameStore` and the NUL cwd) and the five unruled moves below were with the owner since
-2026-12-05 (`.shiftwork/briefs-job98/RULINGS.md`). How the ruling's names map onto the cases:
+**Ruled on 2026-12-10 (owner, rulings G7-1 to G7-4; landed in J98-1).** These are the owner's
+ruling names in `.shiftwork/briefs-job98/RULINGS.md`, not the emitter rules `RULES.md` G7-1 to G7-4
+above. The four UNRULED pins (two matters: `sameStore` and the NUL cwd) and the five unruled moves
+below were with the owner until then. How the ruling's names map onto the cases:
 G7-1 is the `same-store/…` pin; G7-2 is the three `f1/<event>/cwd-holding-a-nul` pins; G7-3 is the
 unruled move C; G7-4 is the four unruled moves D. No case in `lib/hooks_j95.mjs` or
 `lib/g7_j95b.mjs` carries `ruling: UNRULED` any more.
