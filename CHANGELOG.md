@@ -647,7 +647,8 @@ summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the
 G7-1 of 2026-12-10, #316 G7, J98-1); entry 20 is the document reader's zip container (owner rulings
 G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2); entry 21 is its XML parser (owner rulings G8 DX1-DX4
 and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner ruling G8 DC6 of
-2026-12-10, J98-2). Each was measured on the 0.40.0 source and on this tree,
+2026-12-10, J98-2); entry 23 is the repo map's paths (owner ruling G8 of 2026-12-10, the repomap
+path calls, J98-3). Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -786,6 +787,16 @@ Node v26.13.0, with the same input:
     `café au lait` (0.40: `caf� au lait`). A `charset*="utf-8''"` (an empty RFC 2231 value) lets
     `IndexError: list index out of range` escape `extract`, and a UTF-16 RFC 2231 value cut short
     `UnicodeDecodeError`, as on Python (0.40 read both).
+23. **The repo map leaves `..` to the OS and reads an absolute `files` entry** (G8, the repomap path
+    calls: "Python, OS path semantics"). `repoMap` and `walkSources` join with `PurePath`'s rule
+    (`pyJoin`), not `path.join`, for the root, the walk and each `files` entry. Through a directory
+    symlink `other/link -> ../real`, the root `other/link/..` is the link target's parent: the walk
+    lists that tree (0.40 joined `other/link/../real` lexically to `other/real`, which is not there,
+    and listed only the root's own files); `files: ['link/../top.py']` under `other` reads the
+    `top.py` beside `real` and is labelled `link/../top.py` (0.40: unreadable); an absolute `files`
+    entry replaces the root and is read and labelled as given (0.40 appended it to the root, an
+    unreadable path). Paths without `..` or an absolute entry open the same files as before; a
+    `files` entry ending in a separator keeps it, as in 0.40 (the Python package drops it: not ruled).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

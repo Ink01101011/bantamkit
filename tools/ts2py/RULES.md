@@ -3268,3 +3268,16 @@ Pinned by `runtime-py/tests/test_shim_rebinds.py` (52 docread and 29 repomap reb
 f32caa4a's answers), `test_docread_seams.py` (the refusal context for six library errors, the
 class's module, hand-built parts, the fd count, the HTML head window, the optional members' error
 set) and `--suite ts2py`'s adapter members.
+
+## J98-3 (#316 G8: the owner's repomap rulings of 2026-12-10)
+
+No emitter rule and no runtime helper is new or changed.
+
+- `[[rebound]]` rows 27 -> 26: `repomap.ts` `path_join` is retired. The path calls were ruled
+  "Python, OS path semantics": `repomap.ts` joins with `pyJoin` (an existing `[[adapter]]` row,
+  `py_join`, `str(PurePath(...))`), the answer the shim's `Path(directory) / name` rebinding gave,
+  so the shim no longer rebinds anything for the join.
+- `[[adapter]]` rows 246 -> 247 (the `memory/pyfs.ts` rows 44 -> 45): `pyJoinKeepingTrailingSep` ->
+  `py_join_keeping_trailing_sep`, the scan's join of a `files` entry. The Python half is `py_join`;
+  the Node half is `pyJoin` with a trailing separator kept, as `path.join` kept it. That difference
+  is not ruled and is pinned UNRULED in `--suite repomap` (`files-entry-with-a-trailing-slash`).

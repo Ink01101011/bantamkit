@@ -43,6 +43,16 @@ def probes(root: str) -> dict:
         "walk-through-a-link-then-dotdot": lambda: repomap.walk_sources(os.path.join(root, "other", "link", "..")),
         "files-absolute-entry": lambda: repomap.repo_map(tree / "real", files=[str(tree / "other" / "c.py"), "a.py"]),
         "files-entry-through-a-link-then-dotdot": lambda: repomap.repo_map(tree / "other", files=["link/../top.py", "c.py"]),
+        "walk-through-a-link-into-a-subdir-then-dotdot-twice": lambda: repomap.walk_sources(
+            os.path.join(root, "other", "link") + "/sub/../.."
+        ),
+        "files-absolute-entry-through-a-link-then-dotdot": lambda: repomap.repo_map(
+            tree / "real", files=[f"{root}/other/link/../top.py", "a.py"]
+        ),
+        # The omissions, whose `size` is where the two differ (the listing is the same).
+        "files-entry-with-a-trailing-slash": lambda: [
+            [o.subject, o.count, o.size] for o in repomap.repo_map(tree / "real", files=["a.py/", "a.py"]).omissions
+        ],
         "root-holding-a-nul": lambda: repomap.repo_map(root + "/\x00x"),
         "files-entry-holding-a-nul": lambda: repomap.repo_map(tree / "real", files=["a\x00.py", "a.py"]),
         "budget-null": lambda: repomap.repo_map(tree / "real", budget=None),

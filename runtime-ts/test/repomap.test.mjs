@@ -751,6 +751,24 @@ test('the walk does not follow a directory symlink', symlinks, () => {
   assert.deepEqual(walkSources(root), ['real/a.py']);
 });
 
+test('a dotdot after a directory symlink is left to the OS (G8 ruling of 2026-12-10)', symlinks, () => {
+  // `path.join` would collapse `other/link/..` to `other` lexically; the OS reads the parent of
+  // the link's TARGET. The walk, a root and a `files` entry all ask the OS, and an absolute
+  // `files` entry is read and labelled as given (`pyJoin`, Python's `PurePath`).
+  const root = tree();
+  w(root, 'real/a.py', 'def alpha():\n  pass\n');
+  w(root, 'other/c.py', 'def gamma():\n  alpha()\n');
+  w(root, 'top.py', 'def top():\n  pass\n');
+  symlinkSync('../real', join(root, 'other', 'link'));
+  assert.deepEqual(walkSources(`${root}/other/link/..`), ['other/c.py', 'real/a.py', 'top.py']);
+  assert.deepEqual(walkSources(`${root}/other/link/sub/../..`), []);
+  assert.equal(repoMap(`${root}/other/link/..`).nodes, 3);
+  const viaLink = repoMap(join(root, 'other'), { files: ['link/../top.py'] });
+  assert.deepEqual(viaLink.ranked.map((e) => e.path), ['link/../top.py']);
+  const absolute = `${root}/other/link/../top.py`;
+  assert.deepEqual(repoMap(join(root, 'real'), { files: [absolute] }).ranked.map((e) => e.path), [absolute]);
+});
+
 test('the Dirent that looks like the answer is the wrong one', symlinks, () => {
   // THE PROBE THAT MAKES THE NODE ABOVE NON-VACUOUS. `os.walk(followlinks=False)` gives
   // CPython the whole rule for free, so J45-9's mutation 24 — delete the explicit `islink`

@@ -69,11 +69,6 @@ why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: 
 
 [[rebound]]
 module = "repomap.ts"
-name = "path_join"
-why = "J96-3: bantamkit/repomap.py rebinds `_generated.path_join` to `Path(a) / b`: the walk and the scan join as the hand-written Python did (a `..` is left to the file system, an absolute `files` entry replaces the root), where Node's `path.join` normalises; UNRULED, `--suite repomap`."
-
-[[rebound]]
-module = "repomap.ts"
 name = "language_of"
 why = "J96-X: the hand-written repomap module's `_scan_tree` read `language_of` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.language_of` (converted to the JS shapes), and this row makes the compiled module read it."
 
@@ -446,6 +441,13 @@ name = "pyJoin"
 py_name = "py_join"
 kind = "function"
 why = "Python is the reference: `pyJoin` is `PurePath(*parts)` (its doc comment), so `str(PurePath(*parts))`."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyJoinKeepingTrailingSep"
+py_name = "py_join_keeping_trailing_sep"
+kind = "function"
+why = "J98-3 (#316 G8): the repo map's `files` join. Python is the reference for `..` and an absolute entry (owner ruling of 2026-12-10, the repomap path calls), so the Python half is `py_join` (`str(PurePath(directory, name))`) under its own name; the Node half keeps a trailing separator `PurePath` drops, the one difference, UNRULED and pinned (`--suite repomap`, `files-entry-with-a-trailing-slash`)."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"

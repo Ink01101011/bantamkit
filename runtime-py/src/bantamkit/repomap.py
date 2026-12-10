@@ -300,22 +300,6 @@ def _references_js(references: dict[str, set[str]]) -> _JsMap:
 # --- Python's answers the TypeScript does not give, kept here (J96-3) ---------------------
 
 
-def _path_join(directory: str, name: str) -> str:
-    """`Path(directory) / name`: the join the walk and the scan see (`repomap.ts` `join`).
-
-    Rebound over the generated module's `path_join` (a `[[rebound]]` row in
-    `tools/ts2py-bantamkit/ts2py.toml`, so the compiled module reads it too). Node's
-    `path.join` normalises `..` lexically; the hand-written Python joined with `Path`, which
-    leaves `..` to the file system, and so walked the physical parent of a `link/..` root and
-    read an absolute `files` entry where it points. The two runtimes already differed there at
-    v0.40.0, nobody has ruled it, and this keeps Python's answer (UNRULED, `--suite repomap`,
-    `J96-3` cases)."""
-    return os.fspath(Path(directory) / name)
-
-
-_g.path_join = _path_join
-
-
 def _refuse_nul_root(top: str) -> None:
     # `os.walk` lets `scandir`'s ValueError out (its `onerror` sees only OSError); Node's
     # `readdirSync` throws and `walkSources` catches it, an empty walk.

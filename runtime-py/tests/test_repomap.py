@@ -656,6 +656,28 @@ def test_the_walk_does_not_follow_a_directory_symlink(tmp_path):
     assert walk_sources(tmp_path) == ["real/a.py"]
 
 
+def test_a_dotdot_after_a_directory_symlink_is_left_to_the_os(tmp_path):
+    # The G8 ruling of 2026-12-10 ("Python, OS path semantics"): the walk, a root and a `files`
+    # entry ask the OS, which reads the parent of the link's TARGET; an absolute `files` entry
+    # is read and labelled as given. Node answers the same since J98-3 (`pyJoin`).
+    (tmp_path / "real").mkdir()
+    (tmp_path / "other").mkdir()
+    (tmp_path / "real" / "a.py").write_text("def alpha():\n  pass\n", encoding="utf-8")
+    (tmp_path / "other" / "c.py").write_text("def gamma():\n  alpha()\n", encoding="utf-8")
+    (tmp_path / "top.py").write_text("def top():\n  pass\n", encoding="utf-8")
+    try:
+        os.symlink("../real", tmp_path / "other" / "link", target_is_directory=True)
+    except (OSError, NotImplementedError):  # pragma: no cover - unprivileged Windows
+        pytest.skip("this host does not allow creating a directory symlink")
+    assert walk_sources(f"{tmp_path}/other/link/..") == ["other/c.py", "real/a.py", "top.py"]
+    assert walk_sources(f"{tmp_path}/other/link/sub/../..") == []
+    assert repo_map(f"{tmp_path}/other/link/..").nodes == 3
+    via_link = repo_map(tmp_path / "other", files=["link/../top.py"])
+    assert [e.path for e in via_link.ranked] == ["link/../top.py"]
+    absolute = f"{tmp_path}/other/link/../top.py"
+    assert [e.path for e in repo_map(tmp_path / "real", files=[absolute]).ranked] == [absolute]
+
+
 # --------------------------------------------------------------------------------------
 # the repository's own sources
 

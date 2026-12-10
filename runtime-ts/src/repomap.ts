@@ -112,9 +112,8 @@
  * the disclosure of what it dropped is the defect the footer exists to close.
  */
 import { readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 
-import { pyReadText } from './memory/pyfs.js';
+import { pyJoin, pyJoinKeepingTrailingSep, pyReadText } from './memory/pyfs.js';
 import { cmpCodepoint } from './pysem.js';
 
 // --- pinned constants -------------------------------------------------------------
@@ -626,6 +625,14 @@ function namesIn(lines: readonly string[]): Set<string> {
  *
  * A directory whose listing throws is skipped whole, silently, because that is what
  * `os.walk`'s default `onerror=None` does.
+ *
+ * Every path handed to the file system here and in the scan is joined with `pyJoin`
+ * (`PurePath`), never `path.join`: a `..` is left to the OS (the parent of a link's TARGET, not
+ * of the link) and an absolute `files` entry replaces the root. Owner ruling of 2026-12-10 (#316 G8, the repomap path calls: "Python, OS path
+ * semantics"); before it `path.join` collapsed `link/..` lexically, so a root or a `files`
+ * entry through a link and back up named a directory that is not there. Labels are never the
+ * joined path: a walk label is the prefix and the name, a `files` label the entry as given.
+ * A `files` entry's trailing separator is kept on Node (`pyJoinKeepingTrailingSep`): unruled.
  */
 export function walkSources(root: string): string[] {
   const found: string[] = [];
@@ -644,7 +651,7 @@ export function walkSources(root: string): string[] {
       const isLink = entry.isSymbolicLink();
       if (isLink) {
         try {
-          isDir = statSync(join(dir, name)).isDirectory();
+          isDir = statSync(pyJoin(dir, name)).isDirectory();
         } catch {
           isDir = false;
         }
@@ -658,7 +665,7 @@ export function walkSources(root: string): string[] {
       files.push(name);
     }
     for (const name of sortedByCodePoint(files)) found.push(prefix + name);
-    for (const name of sortedByCodePoint(dirs)) descend(join(dir, name), `${prefix}${name}/`);
+    for (const name of sortedByCodePoint(dirs)) descend(pyJoin(dir, name), `${prefix}${name}/`);
   };
   descend(root, '');
   return sortedByCodePoint(found);
@@ -689,7 +696,7 @@ function scanTree(root: string, candidates: readonly string[]): Scanned {
   try {
     for (const rel of candidates) {
       const language = languageOf(rel);
-      const full = join(root, rel);
+      const full = pyJoinKeepingTrailingSep(root, rel);
       let size = 0;
       try {
         size = statSync(full).size;

@@ -5030,7 +5030,9 @@ Python's answer and nobody has ruled: 13 `UNRULED DIVERGENCE (J96-3)` cases in `
 pins equal to the v0.40.0 module's answers), beside 10 agreeing calls:
 - the join: a root or a `files` entry holding `link/..`, and an absolute `files` entry. Node's
   `path.join` normalises lexically; Python joins with `Path` (`_generated.path_join` rebound, a
-  `[[rebound]]` row so the compiled module reads it).
+  `[[rebound]]` row so the compiled module reads it). **Ruled "Python" (OS path semantics) by the
+  owner on 2026-12-10 and landed by J98-3 (below): `repomap.ts` joins with `pyJoin`, the rebound and
+  its row are gone.**
 - a NUL in the root or a `files` entry: CPython raises `ValueError`; Node catches the throw (an empty
   walk, an unreadable file).
 - `None` for `budget`, `damping`, `iterations` or `per_file`, `iterations=2.5`, `per_file=1.5`:
@@ -5477,6 +5479,37 @@ Pre-existing, outside every G8 row, found by the amplification probe: expat 2.6.
 document in a single-byte or UTF-16 encoding whose internal entity holds a reference and more than
 about 1,024 bytes (`<!ENTITY e "&d;&d;...">`, 342 references: "undefined entity"), where the port
 reads it; UTF-8 documents are read on both. Pinned nowhere, reported to the owner (J98-2).
+
+**J98-3: the owner's repomap rulings of 2026-12-10 landed.** RULINGS (G8, the 13 repomap calls):
+path (4) Python, OS path semantics; NUL (2) Node; options `None` (5) Node; non-integer (2) both
+refuse with one sentence. Each ruled call of `lib/repomap_j96.mjs` is in its `RULED` table: compared
+side to side with no `ruling:` and both sides held to ONE literal (`pin` in
+`lib/repomap_j96.pins.json`), red on the code before J98-3 (the new conformance tree over a2059e88's
+code: 12 failures for the path group).
+
+*Path (Python).* `walkSources` and the scan join with `pyJoin` (`PurePath`, `memory/pyfs.ts`) where
+they joined with `path.join`; on Python the generated module now calls the `py_join` adapter
+(`str(PurePath(...))`, what the shim's `Path(directory) / name` rebinding answered), so the shim's
+`_path_join`, its rebinding of `_generated.path_join` and the `[[rebound]]` row are retired. A
+`files` entry joins through `pyJoinKeepingTrailingSep`, a new `[[adapter]]` row (`ts2py.toml` rows:
+the path_join `[[rebound]]` out, one `[[adapter]]` in) whose Python half is `py_join`: `PurePath`
+also drops a trailing separator, which no ruled call names, so Node keeps it as 0.40 did and the
+difference is pinned NEW and UNRULED (`files-entry-with-a-trailing-slash`: `files: ['a.py/']`
+stats `a.py` on Python, its 39 bytes counted under `unknown-language`, and fails on Node, 0 bytes).
+Labels do not move: a walk label is the prefix and the name, a `files` label the entry as given
+(`link/../top.py`, an absolute entry as written). Two calls are new and ruled the same way
+(`walk-through-a-link-into-a-subdir-then-dotdot-twice`, `files-absolute-entry-through-a-link-then-dotdot`).
+
+The sweep (J98-3 scratch, `specs.py` / `run.py` / `run.mjs` / `classify.py`): 703 calls of
+`repo_map` and `walk_sources` over one tree (`other/link -> ../real`, a root-level `dl -> real`, a
+file link, a dangling link, a non-ASCII directory, a seven-definition file): 34 roots, each mapped
+and walked (plain, `/`, `//`, `/.`, through the link and up once and twice, relative to the cwd,
+missing, a file, NUL); 37 `files` lists under three roots, with and without a focus; every option
+over 21 values under four roots; 27 option combinations. Base (a2059e88) against the path change:
+Python 0 of 703 answers moved; Node 76 moved, every one to Python's base answer, none of them a call
+where the two agreed before (all hold a `..`, an absolute entry, or both). Cross-runtime differences
+are 180 of 703 after the path change, against 256 before; every one left is a NUL, an option, or the
+trailing separator.
 
 ## Concurrency
 
