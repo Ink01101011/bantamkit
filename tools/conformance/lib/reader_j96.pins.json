@@ -50,43 +50,27 @@
   }
  },
  "j96-comment-holds-double-dash.xlsx": {
-  "python": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "ERR DocumentReadError: j96-comment-holds-double-dash.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=2 rows=1:fb8e20fc2e4c3f24 omissions=[]"
   }
  },
  "j96-element-nesting-20000.xlsx": {
-  "python": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=1 rows=1:2d711642b726b044 omissions=[]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR RangeError: Maximum call stack size exceeded"
   }
  },
  "j96-entity-amplification-shared-strings.xlsx": {
-  "python": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "ERR DocumentReadError: j96-entity-amplification-shared-strings.xlsx is a zip but its xl/sharedStrings.xml is not well-formed XML, so this reader cannot parse it"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=10000000 rows=1:01f4a87c04b40af5 omissions=[]"
   }
  },
  "j96-entity-amplification-sheet.xlsx": {
-  "python": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "ERR DocumentReadError: j96-entity-amplification-sheet.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=10000000 rows=1:01f4a87c04b40af5 omissions=[]"
   }
  },
  "j96-local-name-differs.xlsx": {
@@ -108,13 +92,9 @@
   }
  },
  "j96-pi-target-XML.xlsx": {
-  "python": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "ERR DocumentReadError: j96-pi-target-XML.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=1 rows=1:2d711642b726b044 omissions=[]"
   }
  },
  "j96-rel-target-trailing-slash.xlsx": {
@@ -154,41 +134,25 @@
   }
  },
  "j96-xml-decl-shift_jis.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR ValueError: multi-byte encodings are not supported"
-  },
-  "node": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=6 rows=1:cf2abf0c5be326cb omissions=[]"
   }
  },
  "j96-xml-decl-utf-7.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR ValueError: multi-byte encodings are not supported"
-  },
-  "node": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "ERR LookupError: unknown encoding: utf-7"
   }
  },
  "j96-xml-decl-version-2.0.xlsx": {
-  "python": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=1 rows=1:2d711642b726b044 omissions=[]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR DocumentReadError: j96-xml-decl-version-2.0.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
   }
  },
  "j96-xml-decl-windows-874.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR LookupError: unknown encoding: windows-874"
-  },
-  "node": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=9 rows=1:6d420ffde81c1303 omissions=[]"
   }

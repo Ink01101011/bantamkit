@@ -5084,7 +5084,7 @@ half for the generated port of the TypeScript beside it, or drop the row and com
 | seam (`docseams.ts`) | Python half | divergences it holds (J96-1) |
 |---|---|---|
 | `ZipReader` (open / from / namelist / infolist / has / declaredSize / read), `isDamagedMember`, `isUnreadableOptional`, `crc32` | `zipfile.ZipFile`, `zlib` | DZ1-DZ3 (ruled 2026-12-10 and landed, J98-2 below) |
-| `parseXml`, `XmlElement` | `ET.fromstring` (expat) | DX1-DX7 |
+| `parseXml`, `XmlElement` | `ET.fromstring` (expat) | DX1-DX7 (ruled 2026-12-10; DX1-DX4, DX7, DX6 and DX5's Shift_JIS / UTF-7 landed, DX5's EUC-JP / GBK / Big5 not: J98-2 below) |
 | `htmlRows`, `unescape` | `HTMLParser` with the capped `unescape` | DH1 |
 | `mimeLeaves`, `decodeBody`, `decodeCharset`, `pyCodecModule`, `pyNormalizeEncoding` | `email` (default policy), `stdlib312.codec_decode` | DC1-DC6 |
 | `decodeQuotedPrintable`, `a2bUu`, `decodeUu` | `binascii`, `email.message._decode_uu` | none found |
@@ -5392,6 +5392,13 @@ db0b5f5e's code). Where the ruled side is Python, its pin is the J96-1 Python pi
 | DZ2 | `ZipReader.from` cuts a member name at its first NUL (`_sanitize_filename`) and keeps the whole name for the DZ1 check | Node | `xl/media/a\0b.png` listed whole (`what: "png"`) -> `xl/media/a` (`what: "?"`) |
 | DZ3 | a central name flagged UTF-8 that is not: `ZipNameNotUtf8` (a new `[[adapter]]` error-class row: `ts2py.toml` 245 -> 246 rows, the `docseams.ts` rows 49 -> 50, Python half `DocZipNameNotUtf8`, raised from `ZipFile()`'s `UnicodeDecodeError`), worded by `zipKind` / `openZip` | both | Python: `UnicodeDecodeError` out of `sniff` and `extract`; Node: read with U+FFFD -> both: `DocumentReadError: <file> is a zip but the name of one of its members (b'<bytes>') is flagged UTF-8 and is not UTF-8, so this reader cannot read it` (migration row 82) |
 | DZ4 | `normJoin` is CPython's `posixpath.normpath(posixpath.join(...))` statement for statement | Node | Target `worksheets/sheet1.xml/`: `has no xl/worksheets/sheet1.xml/` -> the sheet read |
+| DX1 | `parseXml` keeps expat's amplification guard (`XML_SetBillionLaughsAttackProtection*` defaults, expat 2.6.3: refused once direct + indirect bytes >= 8 MiB AND their ratio to direct > 100, a C `float` division). Direct: the document's own bytes up to the reference's `;` (text) or the start tag's `>` (attribute), BOM and a CRLF's CR counted, in the declared encoding's width; indirect: the UTF-8 bytes of every replacement text, each nested one again, charged BEFORE it is parsed | Node | `&g;` (10^7 characters) rendered, 10^9 cost 8.5 s / 2.6 GB then `RangeError: Invalid string length` -> `... is not well-formed XML, so this reader cannot parse it` at every depth, 93-118 ms / 130-157 MB (below) |
+| DX2 | `XmlElement.iter` walks an explicit stack, never `yield*` | Node | `RangeError: Maximum call stack size exceeded` near 5,000 levels -> read; 10^6 levels read |
+| DX3 | a comment ends at its first `--`, which must be `-->` (content, prolog, internal subset, entity text) | Node | `<!-- c -- d -->`, `<!-- c --->` read -> not well-formed |
+| DX4 | a processing-instruction target `xml` in any case is refused except the document's own lowercase declaration at its very start; `<?xml ...?>` in the internal subset or an entity's text too | Node | `<?XML x?>`, `<!DOCTYPE a [<?xml x?>]>` read -> not well-formed |
+| DX5 | a declaration naming Shift_JIS (labels `shift_jis`, `shift-jis`, `sjis`, `x-sjis`, `csshiftjis`, `ms932`, `windows-31j`) is decoded as Node's `TextDecoder` does, then parsed as characters (`_doc_xml_as_port_reads`, adapters.py): cp932 refusing the single bytes 0x80, 0xA0, 0xFD-0xFF and mapping 0x1A / 0x1C / 0x7F to U+001C / U+007F / U+001A, ICU's table. UTF-7 (`utf-7`, `utf7`, `u7`, `unicode-1-1-utf-7`, `csunicode11utf7`) answers Node's `LookupError: unknown encoding: <label>` | Python | `ValueError: multi-byte encodings are not supported` out of `extract` -> read (`日本`); UTF-7: -> `LookupError: unknown encoding: utf-7` (migration row 83) |
+| DX6 | a declaration naming windows-874 (`windows-874`, `dos-874`, `iso885911`) is decoded as cp874 reading its undefined bytes 0x81-0x9F as U+0081-U+009F, measured equal to Node's decoder, on every CPython (3.14's own `windows-874` alias is cp874, which refuses those bytes) | Python | `LookupError: unknown encoding: windows-874` (3.11-3.13) -> read (`ไทย`) (migration row 84) |
+| DX7 | the declaration's version is any run of `[A-Za-z0-9._-]`, empty included | Node | `version="2.0"` / `"1"` / `""` refused -> read; `"1:0"` refused on both still |
 
 The zip rows' edges are agreeing shapes now (`j98-zip-*` in `lib/reader_j96.mjs`): a local name
 not UTF-8, a local name differing in case, a local name differing on an encrypted member (the name
@@ -5399,6 +5406,41 @@ check first), a sheet whose name holds a NUL in both headers (listed cut, read) 
 (damaged), a media name flagged UTF-8 that is not (DZ3). `test_docread_seams.py` asks the
 `ZipReader` row's two halves the same calls over four zips for DZ1-DZ3 (`_j98_zips`), and the DZ4
 pin it carried as a known difference is gone (a known difference that stops differing fails it).
+
+The XML rows' edges are agreeing shapes as well (`j98-xml-*`: a comment ending `--->`, `--` in a
+shared-strings comment, `<!---->`, `<?xml x?>` in the internal subset, `<?xml-stylesheet?>`
+(read), `<?Xml?>` at the start, versions `""`, `1`, `1:0`, the 10^9 chain, a chain through an
+attribute, a chain under the threshold (read), 100,000 levels in a cell, `MS932`, Shift_JIS bytes
+0x7F / 0x1C / 0x80, Shift_JIS after a UTF-8 BOM, a windows-874 C1 byte, `dos-874`, `utf7`), and
+`test_docread_seams.py` asks `parseXml`'s two halves 15 more inputs. Measured (J98-2 scratch,
+`xmlcmp.py`): 283 hand-built comment / PI / version cases agree (125 differed on db0b5f5e); a
+seeded sweep of 20,283 mutated documents moved 146 Node answers, every one to Python's, and left
+no new difference (204 differ still, all present before: malformed markup Node's hand parser
+reads that expat refuses, outside every G8 row); the amplification boundary (binary-searched on
+the reference over 15 shapes: text, text after, attribute, CRLF, lone CR, BOM, two-byte and astral
+characters, UTF-16 with and without BOM, latin-1, cp1252, two references, an attribute inside an
+entity, character references; and the 8 MiB threshold side) is the same bit for bit, +-2 around
+every boundary, 165 cases. The Shift_JIS and windows-874 decoders were compared with Node 26's
+fatal `TextDecoder` over every 1- and 2-byte sequence, each also followed by `a` (131,328
+sequences each): 0 differ.
+
+DX5 NOT landed for EUC-JP, GBK and Big5: matching Node needs a decoder table the tree does not
+have, so those three stay UNRULED (`lib/reader_j96.mjs`, their pins unchanged). Measured against
+Node 26's `TextDecoder` (ICU): EUC-JP is the Shift_JIS decoder through the JIS row/cell
+conversion plus `euc_jp` for 0x8E / 0x8F, except 25 sequences ICU reads and CPython does not
+(0x8E 0xE0-0xE2, 0x8F 0xA2 0xB7, 0x8F 0xF3 0xA1 onward); GBK is `gb18030` with 0x80 as U+20AC
+except 20 sequences GB18030-2022 moved (0xA3A0, 0xA6D9-0xA6F3, 0xA8BC, 0xFE59-0xFEA0, the
+four-byte 0x8135F437); Big5 differs from `big5hkscs` / `big5` / `cp950` on 6,230 / 6,692 / 6,692
+two-byte sequences (ICU maps 0x81-0xA0 leads to the Private Use Area). Labels Node resolves to
+these encodings stay as they were, and so do the labels Python reads itself that Node maps to
+windows-874 (`tis-620`, `iso-8859-11`: 20 and 15 of 116 probe documents differ, before and
+after) and the labels Node does not know that Python routes to a multi-byte codec (`ms_kanji`,
+`cp932`: Node `LookupError`, Python `ValueError`).
+
+Pre-existing, outside every G8 row, found by the amplification probe: expat 2.6.3 refuses a
+document in a single-byte or UTF-16 encoding whose internal entity holds a reference and more than
+about 1,024 bytes (`<!ENTITY e "&d;&d;...">`, 342 references: "undefined entity"), where the port
+reads it; UTF-8 documents are read on both. Pinned nowhere, reported to the owner (J98-2).
 
 ## Concurrency
 

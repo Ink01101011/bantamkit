@@ -554,6 +554,20 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     is flagged UTF-8 and is not UTF-8, so this reader cannot read it`, the npm package's sentence
     too; 0.40 let `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 3: invalid
     start byte` escape both (the npm package read the workbook).
+83. **An XML part declared Shift_JIS is read, and one declared UTF-7 is refused as unknown, as the
+    npm package does** (owner ruling G8 DX5 of 2026-12-10, "Node"). `docread.extract` of an `.xlsx`
+    whose sheet starts `<?xml version="1.0" encoding="Shift_JIS"?>` (or `sjis`, `shift-jis`,
+    `x-sjis`, `csshiftjis`, `MS932`, `windows-31j`) reads its text (`日本`); 0.40 let `ValueError:
+    multi-byte encodings are not supported` escape. The bytes are decoded as the npm package's
+    decoder does (cp932, except that the single bytes 0x80, 0xA0 and 0xFD-0xFF are not well-formed
+    and 0x1A / 0x1C / 0x7F read as U+001C / U+007F / U+001A). Declared `UTF-7` (or `utf7`, `u7`,
+    `unicode-1-1-utf-7`, `csunicode11utf7`): `LookupError: unknown encoding: utf-7` (0.40:
+    `ValueError: multi-byte encodings are not supported`). EUC-JP, GBK and Big5 are unchanged.
+84. **An XML part declared windows-874 is read, on every Python** (owner ruling G8 DX6 of
+    2026-12-10, "Node"). `docread.extract` of an `.xlsx` whose sheet declares `windows-874` (or
+    `dos-874`, `iso885911`) reads its text (`ไทย`); 0.40 let `LookupError: unknown encoding:
+    windows-874` escape on CPython 3.11-3.13, and on 3.14 refused the bytes 0x81-0x9F cp874 has no
+    character for, which now read as U+0081-U+009F.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -610,7 +624,8 @@ refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply
 summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the touch repository facts
 (owner rulings of 2026-12-04, #316 G7, J95-4); entry 19 is the hook's same-store check (owner ruling
 G7-1 of 2026-12-10, #316 G7, J98-1); entry 20 is the document reader's zip container (owner rulings
-G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2). Each was measured on the 0.40.0 source and on this tree,
+G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2); entry 21 is its XML parser (owner rulings G8 DX1-DX4
+and DX7 of 2026-12-10, J98-2). Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -728,6 +743,17 @@ Node v26.13.0, with the same input:
     read (0.40: `... has no xl/worksheets/sheet1.xml/; it contains: ...`). A central-directory name
     flagged UTF-8 that is not UTF-8 is refused by `sniff` and `extract` in the sentence of Python
     entry 82; 0.40 read the workbook with U+FFFD in that name.
+21. **The document reader parses XML as the Python package does** (G8 DX1-DX4, DX7). An entity
+    chain that expands past expat's guard (8 MiB in all and more than 100 times the document's own
+    bytes) is refused: `extract` of an `.xlsx` whose cell holds `&g;` (10^7 characters) answers `...
+    its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it`, where 0.40
+    rendered the 10^7 characters and, at 10^9, spent 8.5 s and 2.6 GB before `RangeError: Invalid
+    string length` (now about 0.1 s and 150 MB). A sheet nested 20,000 (or 1,000,000) elements deep
+    is read (0.40: `RangeError: Maximum call stack size exceeded`). A comment holding `--` or ending
+    `--->`, a processing instruction whose target is `XML` in any case (or `<?xml ...?>` inside the
+    DOCTYPE's internal subset or an entity) are not well-formed (0.40 read them). A declaration's
+    version is any run of letters, digits, `.`, `_`, `-`, empty included: `version="2.0"` is read
+    (0.40: not well-formed).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

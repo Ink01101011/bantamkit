@@ -250,6 +250,20 @@ _XML = [
     b"<a/>", b'<a x="1" y="2"><b>t</b>tail<c/></a>', b"<?xml version='1.0'?><r>&lt;&amp;</r>",
     b'<w:d xmlns:w="urn:w"><w:p><w:t>hi</w:t></w:p></w:d>', b"<a>caf\xc3\xa9</a>", b"<a><b></a>",
     b"", b"<a>&#x41;&#66;</a>", b"<r><![CDATA[x<y]]></r>",
+    # J98-2, the G8 XML rulings (DX1-DX7), both sides alike since: expat's comment rule, the
+    # reserved `xml` target, any version, its amplification guard, depth, and the Shift_JIS /
+    # windows-874 / UTF-7 declarations the Python half decodes as the port does.
+    b"<a><!-- c -- d --></a>", b"<a><!-- c ---></a>", b"<a><!----></a>", b"<?XML x?><a/>",
+    b"<!DOCTYPE a [<?xml x?>]><a/>", b"<!DOCTYPE a [<!ENTITY e '<?xml x?>'>]><a>&e;</a>",
+    b'<?xml version="2.0"?><a/>', b'<?xml version=""?><a/>', b'<?xml version="1:0"?><a/>',
+    b"<!DOCTYPE a [<!ENTITY a 'aaaaaaaaaa'>"
+    + b"".join(b"<!ENTITY %c '%s'>" % (98 + i, b"&%c;" % (97 + i) * 10) for i in range(8))
+    + b"]><a>&i;</a>",
+    b"<a>" + b"<d>" * 30000 + b"</d>" * 30000 + b"</a>",
+    b'<?xml version="1.0" encoding="Shift_JIS"?><a>\x93\xfa\x96\x7b</a>',
+    b'<?xml version="1.0" encoding="ms932"?><a>a\x7f</a>',
+    b'<?xml version="1.0" encoding="windows-874"?><a>\xe4\x81</a>',
+    b'<?xml version="1.0" encoding="UTF-7"?><a/>',
 ]
 _HTML = [
     "<p>a</p><p>b</p>", "<table><tr><td>1</td><td>2</td></tr></table>", "x<br>y",
@@ -418,7 +432,7 @@ def _cases() -> list:
 
 
 def _renamed(data: bytes, old: bytes, new: bytes, count: int = -1) -> bytes:
-    """`data` with `old` replaced by the same-length `new` (`count` times: 1 is the local header)."""
+    """`data` with `old` replaced by the same-length `new` (`count` times; 1: the local header)."""
     assert len(old) == len(new)
     return data.replace(old, new, count)
 

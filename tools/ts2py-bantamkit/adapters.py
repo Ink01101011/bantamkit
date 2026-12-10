@@ -2357,9 +2357,78 @@ def doc_decode_uu(encoded, *_):
     return email.message._decode_uu(bytes(encoded))
 
 
-def doc_parse_xml(data, *_):
+# G8 DX5 / DX6 (ruled "Node" by the owner on 2026-12-10, landed in J98-2): a part whose XML
+# declaration names Shift_JIS or windows-874 (by a label Node's `TextDecoder` reads it under) is
+# decoded as the port decodes it, then parsed as characters; expat refused the first ("multi-byte
+# encodings are not supported") and, before CPython 3.14, had no codec for the second. Each decoder
+# is a CPython codec plus a rule, measured equal to Node 26's fatal `TextDecoder` over every 1- and
+# 2-byte sequence, alone and followed by `a`: Shift_JIS is cp932 that refuses the single bytes
+# 0x80, 0xA0, 0xFD-0xFF and maps 0x1A, 0x1C, 0x7F to U+001C, U+007F, U+001A (ICU's table);
+# windows-874 is cp874 that reads its undefined bytes 0x81-0x9F as U+0081-U+009F. A UTF-7
+# declaration answers the port's `LookupError` (it has no UTF-7 decoder). EUC-JP, GBK and Big5
+# would need tables the tree does not have (ICU's extensions, GB18030-2022's remapping, ICU's
+# Big5): they stay as expat answers them, pinned UNRULED (docs/porting.md, J98-2).
+_DOC_XML_DECL = _re.compile(
+    rb"<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*([\"'])[A-Za-z0-9._-]*\1"
+    rb"(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*([\"'])([A-Za-z][A-Za-z0-9._-]*)\2)?"
+    rb"(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*([\"'])(?:yes|no)\4)?[ \t\r\n]*\?>"
+)
+_DOC_SHIFT_JIS_LABELS = frozenset(
+    {"shift-jis", "sjis", "x-sjis", "csshiftjis", "ms932", "windows-31j"}
+)
+_DOC_WINDOWS_874_LABELS = frozenset({"windows-874", "dos-874", "iso885911"})
+_DOC_UTF7_LABELS = frozenset({"utf-7", "utf7", "u7", "unicode-1-1-utf-7", "csunicode11utf7"})
+_DOC_SJIS_SWAP = {0x1A: 0x1C, 0x1C: 0x7F, 0x7F: 0x1A}
+
+
+def _doc_decode_shift_jis(data):
+    text = data.decode("cp932")
+    if any(ch in text for ch in "\x80\uf8f0\uf8f1\uf8f2\uf8f3"):
+        raise UnicodeDecodeError("shift_jis", data, 0, 1, "no character for this byte")
+    return text.translate(_DOC_SJIS_SWAP)
+
+
+@_functools.lru_cache(maxsize=1)
+def _doc_windows_874_table():
+    import encodings.cp874
+
+    table = encodings.cp874.decoding_table
+    return "".join(
+        chr(i) if 0x80 <= i < 0xA0 and table[i] == "\ufffe" else table[i] for i in range(256)
+    )
+
+
+def _doc_xml_as_port_reads(data):
+    """The characters of `data` when its declaration names a DX5 / DX6 label, else None."""
+    body = data[3:] if data[:3] == b"\xef\xbb\xbf" else data
+    if body[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<"):
+        return None
+    if not body.startswith(b"<?xml"):
+        return None
+    match = _DOC_XML_DECL.match(body[:1024])
+    if match is None or match.group(3) is None:
+        return None
+    declared = match.group(3).decode("ascii").lower()
+    name = declared.replace("_", "-")
+    if name in _DOC_UTF7_LABELS:
+        raise DocXmlEncodingError(f"unknown encoding: {declared}")
     try:
-        return DocXmlElement(_ET.fromstring(bytes(data)))
+        if name in _DOC_SHIFT_JIS_LABELS:
+            return _doc_decode_shift_jis(body)
+        if name in _DOC_WINDOWS_874_LABELS:
+            import codecs
+
+            return codecs.charmap_decode(body, "strict", _doc_windows_874_table())[0]
+    except UnicodeDecodeError:
+        raise DocXmlParseError("not well-formed (invalid token)") from None
+    return None
+
+
+def doc_parse_xml(data, *_):
+    data = bytes(data)
+    text = _doc_xml_as_port_reads(data)
+    try:
+        return DocXmlElement(_ET.fromstring(data if text is None else text))
     except _ET.ParseError as error:
         raise DocXmlParseError(str(error)) from None
 

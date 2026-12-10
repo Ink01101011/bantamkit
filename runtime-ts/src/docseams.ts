@@ -1064,10 +1064,21 @@ export class XmlElement {
     return this.find(tag);
   }
 
-  /** `Element.iter(tag)`: this element and every descendant, document order. */
+  /**
+   * `Element.iter(tag)`: this element and every descendant, document order.
+   *
+   * An explicit stack, never `yield*` (G8 DX2, ruled "Python" by the owner on 2026-12-10, landed
+   * in J98-2): a generator per level threw `RangeError: Maximum call stack size exceeded` out of
+   * `extract` near 5,000 levels, where ET's `iter` walks any depth. Measured since: 1,000,000
+   * levels read on both runtimes.
+   */
   *iter(tag?: string): IterableIterator<XmlElement> {
-    if (tag === undefined || this.tag === tag) yield this;
-    for (const child of this.children) yield* child.iter(tag);
+    const stack: XmlElement[] = [this];
+    while (stack.length > 0) {
+      const node = stack.pop() as XmlElement;
+      if (tag === undefined || node.tag === tag) yield node;
+      for (let k = node.children.length - 1; k >= 0; k -= 1) stack.push(node.children[k] as XmlElement);
+    }
   }
 }
 
@@ -1112,10 +1123,53 @@ const CP1252_HIGH = [
   0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178,
 ];
 
+/**
+ * How the bytes of an XML part map onto the characters `decodeXmlSource` answers, for expat's
+ * DIRECT byte count (`parseXml`'s amplification guard): `unit` bytes a UTF-16 code unit (1 for a
+ * single-byte codec, 2 for UTF-16), or 0 for UTF-8 (the characters' own UTF-8 length), and the
+ * byte-order mark's bytes.
+ */
+interface XmlWidth {
+  unit: number;
+  bom: number;
+}
+
+/**
+ * Expat's billion-laughs guard (`XML_SetBillionLaughsAttackProtection*`, expat >= 2.4; CPython
+ * 3.12.13 ships 2.6.3), with its defaults: a document is refused once the bytes it has read
+ * DIRECTLY plus the bytes its entities expanded INDIRECTLY reach `AMPLIFICATION_THRESHOLD` AND
+ * that total over the direct bytes exceeds `AMPLIFICATION_FACTOR` (a C `float` division).
+ */
+const AMPLIFICATION_THRESHOLD = 8 * 1024 * 1024;
+const AMPLIFICATION_FACTOR = 100;
+
+/**
+ * The declared encodings (lower case, `_` as `-`) whose bytes the Python half decodes as this
+ * port's `TextDecoder` does before expat sees them (G8 DX5 / DX6, ruled "Node" by the owner on
+ * 2026-12-10, landed in J98-2; `_doc_xml_as_port_reads` in adapters.py): Shift_JIS and
+ * windows-874. Until J98-2 the reference refused the first ("multi-byte encodings are not
+ * supported") and had no codec for the second before CPython 3.14.
+ */
+const PORT_DECODED_XML_LABELS = new Set([
+  'shift-jis',
+  'sjis',
+  'x-sjis',
+  'csshiftjis',
+  'ms932',
+  'windows-31j',
+  'windows-874',
+  'dos-874',
+  'iso885911',
+]);
+
 // `<?xml version="1.0" encoding="..." standalone="..."?>` — the three in that order, or
 // expat's "XML declaration not well-formed".
+//
+// The version is any run of expat's pseudo-attribute characters, empty included (G8 DX7, ruled
+// "Python" by the owner on 2026-12-10, landed in J98-2): `version="2.0"`, `"1"`, `""` are read, as
+// expat reads them; until J98-2 only `1.x` was, and the rest refused as not well-formed.
 const XML_DECL =
-  /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])1\.[0-9]+\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])([A-Za-z][A-Za-z0-9._-]*)\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\4)?[ \t\r\n]*\?>/;
+  /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])[A-Za-z0-9._-]*\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])([A-Za-z][A-Za-z0-9._-]*)\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\4)?[ \t\r\n]*\?>/;
 
 /**
  * The bytes of an XML part as the characters expat hands ET.
@@ -1130,15 +1184,22 @@ const XML_DECL =
  * Every other name goes to `TextDecoder`, which has the single-byte codecs CPython has
  * (windows-125x, iso-8859-x, koi8) but not utf-7 — the docs/porting.md utf-7 row.
  */
-function decodeXmlSource(data: Uint8Array): string {
+function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0 }): string {
   let bytes = data;
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3);
+  width.unit = 1;
+  width.bom = 0;
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    bytes = bytes.subarray(3);
+    width.bom = 3;
+  }
   // A UTF-16 byte-order mark, or expat's BOM-less detection off the first `<`: `3C 00` is
   // little-endian, `00 3C` big-endian.
   const bom = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
   const bare16 = (bytes[0] === 0x3c && bytes[1] === 0x00) || (bytes[0] === 0x00 && bytes[1] === 0x3c);
   if (bom || bare16) {
     const order = bytes[0] === 0xff || bytes[0] === 0x3c ? 'utf-16le' : 'utf-16be';
+    width.unit = 2;
+    if (bom) width.bom = 2;
     try {
       return new TextDecoder(order, { fatal: true, ignoreBOM: !bom }).decode(bytes);
     } catch {
@@ -1154,6 +1215,7 @@ function decodeXmlSource(data: Uint8Array): string {
   }
   const name = (encoding ?? 'utf-8').replace(/_/g, '-');
   if (['utf-8', 'utf8'].includes(name)) {
+    width.unit = 0;
     const scan = utf8Scan(bytes, true);
     if (scan.invalidAt >= 0) throw new XmlParseError('not well-formed (invalid token)');
     return decodeUtf8(bytes);
@@ -1166,6 +1228,7 @@ function decodeXmlSource(data: Uint8Array): string {
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
   }
   if (['utf-16', 'utf16'].includes(name)) {
+    width.unit = 2;
     // No BOM: expat assumes the little-endian order (measured on the reference).
     return new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true }).decode(bytes);
   }
@@ -1185,12 +1248,17 @@ function decodeXmlSource(data: Uint8Array): string {
     }
     return out;
   }
-  let decoder: { decode(input: Uint8Array): string };
+  let decoder: { decode(input: Uint8Array): string; encoding: string };
   try {
     decoder = new TextDecoder(name, { fatal: true, ignoreBOM: true });
   } catch {
     throw new XmlEncodingError(encoding as string);
   }
+  // Expat's direct bytes: a UTF-16 code unit is 2; a Shift_JIS / windows-874 label the Python
+  // half decodes as this port does (G8 DX5 / DX6, `PORT_DECODED_XML_LABELS`) reaches expat as
+  // UTF-8; any other label is a single-byte codec there (a multi-byte one is refused before).
+  if (decoder.encoding === 'utf-16le' || decoder.encoding === 'utf-16be') width.unit = 2;
+  else if (decoder.encoding === 'utf-8' || PORT_DECODED_XML_LABELS.has(name)) width.unit = 0;
   try {
     return decoder.decode(bytes);
   } catch {
@@ -1260,6 +1328,32 @@ function undefinedEntity(name: string): string {
 }
 
 /**
+ * The end of the comment that opens at `at` (`<!--`), or `XmlParseError`. Expat's rule (G8 DX3,
+ * ruled "Python" by the owner on 2026-12-10, landed in J98-2): the first `--` inside a comment
+ * must be its close, so `<!-- c -- d -->` and `<!-- c --->` are not well-formed, in content, the
+ * prolog, the internal subset and an entity's text alike. Until J98-2 this port read to the first
+ * `-->`.
+ */
+function commentEnd(text: string, at: number): number {
+  const j = text.indexOf('--', at + 4);
+  if (j < 0) throw new XmlParseError('unterminated comment');
+  if (text[j + 2] !== '>') throw new XmlParseError('not well-formed (invalid token)');
+  return j + 3;
+}
+
+/**
+ * Whether the processing instruction at `at` (`<?`) names the reserved target `xml` in any case
+ * (G8 DX4, ruled "Python" by the owner on 2026-12-10, landed in J98-2). Expat reads only the
+ * document's own `<?xml ...?>` at its very start; any other (`<?XML x?>` at the start, `<?xml?>`
+ * in the internal subset or an entity's text) is not well-formed.
+ */
+function reservedPiTarget(text: string, at: number): boolean {
+  XML_NAME.lastIndex = at + 2;
+  const m = XML_NAME.exec(text);
+  return m !== null && m.index === at + 2 && m[0].toLowerCase() === 'xml';
+}
+
+/**
  * The internal subset of a `<!DOCTYPE ... [ ... ]>`: its `<!ENTITY name "value">`
  * declarations, and where the declaration ends.
  *
@@ -1298,14 +1392,13 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
     if (i >= n) throw new XmlParseError('unterminated declaration');
     if (src[i] === ']') break;
     if (src.startsWith('<!--', i)) {
-      const j = src.indexOf('-->', i + 4);
-      if (j < 0) throw new XmlParseError('unterminated comment');
-      i = j + 3;
+      i = commentEnd(src, i);
       continue;
     }
     if (src.startsWith('<?', i)) {
       const j = src.indexOf('?>', i + 2);
       if (j < 0) throw new XmlParseError('unterminated processing instruction');
+      if (reservedPiTarget(src, i)) throw new XmlParseError('XML or text declaration not at start of entity');
       i = j + 2;
       continue;
     }
@@ -1399,8 +1492,60 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
  * expanded is "recursive entity reference". Measured against `ET.fromstring` (job43 G2).
  */
 export function parseXml(data: Uint8Array): XmlElement {
-  const src = decodeXmlSource(data).replace(/\r\n?/g, '\n');
+  const width: XmlWidth = { unit: 0, bom: 0 };
+  const decoded = decodeXmlSource(data, width);
+  const src = decoded.replace(/\r\n?/g, '\n');
   if (NOT_XML_CHAR.test(src)) throw new XmlParseError('not well-formed (invalid token)');
+  // ---- G8 DX1 (ruled "Python" by the owner on 2026-12-10, landed in J98-2): expat's
+  // amplification guard. `direct` is what expat has read of the document when an entity is
+  // expanded (through the reference's `;` in text, through the start tag's `>` for an attribute),
+  // in the document's own bytes, a removed CR of a CRLF included; `indirect` is the UTF-8 bytes of
+  // every replacement text expanded so far, each nested expansion counted again, as expat's token
+  // accounting counts them. Each replacement is charged BEFORE it is parsed, so the work done is
+  // bounded by the guard itself: the 10^9-character chain is refused after one 10-byte entity,
+  // not after the expansion. Until J98-2 the port expanded everything (10^7 characters rendered;
+  // 10^9 cost 8.5 s and 2.6 GB, then `RangeError: Invalid string length`).
+  const removedCr: number[] = [];
+  if (decoded.includes('\r')) {
+    let out = 0;
+    for (let k = 0; k < decoded.length; k += 1) {
+      if (decoded[k] === '\r' && decoded[k + 1] === '\n') removedCr.push(out);
+      else out += 1;
+    }
+  }
+  let directPos = 0;
+  let directBytes = 0;
+  let crSeen = 0;
+  const directAt = (pos: number): number => {
+    if (pos < directPos) {
+      directPos = 0;
+      directBytes = 0;
+      crSeen = 0;
+    }
+    const piece = src.slice(directPos, pos);
+    directBytes += width.unit === 0 ? utf8Length(piece) : piece.length * width.unit;
+    directPos = pos;
+    while (crSeen < removedCr.length && (removedCr[crSeen] as number) < pos) crSeen += 1;
+    return width.bom + directBytes + crSeen * (width.unit === 0 ? 1 : width.unit);
+  };
+  let direct = 0;
+  let indirect = 0;
+  const entityBytes = new Map<string, number>();
+  const charge = (name: string): void => {
+    let n = entityBytes.get(name);
+    if (n === undefined) {
+      n = utf8Length(entities.get(name) as string);
+      entityBytes.set(name, n);
+    }
+    indirect += n;
+    const total = direct + indirect;
+    if (
+      total >= AMPLIFICATION_THRESHOLD &&
+      Math.fround(Math.fround(total) / Math.fround(direct)) > AMPLIFICATION_FACTOR
+    ) {
+      throw new XmlParseError('limit on input amplification factor (from DTD and entities) breached');
+    }
+  };
   const stack: { el: XmlElement; ns: Map<string, string> }[] = [];
   let root: XmlElement | undefined;
   let entities: EntityMap = NO_ENTITIES;
@@ -1417,6 +1562,7 @@ export function parseXml(data: Uint8Array): XmlElement {
   /** A declared entity in an attribute value: text only, no markup, no cycles. */
   const attrEntity = (name: string): string => {
     if (expanding.has(name)) throw new XmlParseError('recursive entity reference');
+    charge(name);
     const replacement = entities.get(name) as string;
     if (replacement.includes('<')) throw new XmlParseError('not well-formed (invalid token)');
     expanding.add(name);
@@ -1431,6 +1577,7 @@ export function parseXml(data: Uint8Array): XmlElement {
   /** A declared entity in a text run: its replacement text parsed here, at this depth. */
   const textEntity = (name: string): void => {
     if (expanding.has(name)) throw new XmlParseError('recursive entity reference');
+    charge(name);
     const depth = stack.length;
     expanding.add(name);
     try {
@@ -1441,7 +1588,8 @@ export function parseXml(data: Uint8Array): XmlElement {
     if (stack.length !== depth) throw new XmlParseError('asynchronous entity');
   };
   /** A run of character data: references expanded, declared entities parsed in place. */
-  const emitText = (run: string): void => {
+  /** `base`: where `run` starts in `src`, or -1 inside an entity's text (`direct` stays put). */
+  const emitText = (run: string, base: number): void => {
     if (run.includes(']]>')) throw new XmlParseError('not well-formed (invalid token)');
     let i = 0;
     for (;;) {
@@ -1457,6 +1605,7 @@ export function parseXml(data: Uint8Array): XmlElement {
         appendText(xmlUnescape(run.slice(i, semi + 1), entities, undefinedEntity));
       } else {
         appendText(xmlUnescape(run.slice(i, amp)));
+        if (base >= 0) direct = directAt(base + semi + 1);
         textEntity(body);
       }
       i = semi + 1;
@@ -1486,14 +1635,12 @@ export function parseXml(data: Uint8Array): XmlElement {
       if (text[i] !== '<') {
         const j = text.indexOf('<', i);
         const end = j < 0 ? n : j;
-        emitText(text.slice(i, end));
+        emitText(text.slice(i, end), inEntity ? -1 : i);
         i = end;
         continue;
       }
       if (text.startsWith('<!--', i)) {
-        const j = text.indexOf('-->', i + 4);
-        if (j < 0) fail('unterminated comment');
-        i = j + 3;
+        i = commentEnd(text, i);
         continue;
       }
       if (text.startsWith('<![CDATA[', i)) {
@@ -1506,9 +1653,11 @@ export function parseXml(data: Uint8Array): XmlElement {
       if (text.startsWith('<?', i)) {
         const j = text.indexOf('?>', i + 2);
         if (j < 0) fail('unterminated processing instruction');
-        // `<?xml ...?>` anywhere but the very start is "XML or text declaration not at
-        // start of entity"; at the start it was read by `decodeXmlSource` already.
-        if (i !== 0 && /^<\?xml(?![-.:A-Za-z0-9_])/i.test(text.slice(i, i + 6))) {
+        // `<?xml ...?>` anywhere but the very start of the document is "XML or text
+        // declaration not at start of entity"; at the start it was read by `decodeXmlSource`
+        // already. The target in any other case (`<?XML x?>`), at the start too, and any of
+        // them in an entity's text, is refused as well (DX4, `reservedPiTarget`).
+        if (reservedPiTarget(text, i) && (i !== 0 || inEntity || !text.startsWith('<?xml', i))) {
           fail('XML or text declaration not at start of entity');
         }
         i = j + 2;
@@ -1572,9 +1721,13 @@ export function parseXml(data: Uint8Array): XmlElement {
         if (close < 0) fail('unterminated attribute value');
         const value = text.slice(j + 1, close);
         if (value.includes('<')) fail("'<' in attribute value");
-        rawAttrs.push([am[0], xmlUnescape(value.replace(/[\t\n]/g, ' '), entities, attrEntity)]);
+        rawAttrs.push([am[0], value]);
         j = close + 1;
       }
+      // The values are expanded once the tag is read: expat accounts the whole start tag as
+      // direct bytes before it expands an entity in one of its attributes (DX1).
+      if (!inEntity && rawAttrs.some(([, value]) => value.includes('&'))) direct = directAt(j);
+      for (const pair of rawAttrs) pair[1] = xmlUnescape(pair[1].replace(/[\t\n]/g, ' '), entities, attrEntity);
       const parentNs = stack[stack.length - 1]?.ns ?? new Map<string, string>();
       let ns = parentNs;
       for (const [name, value] of rawAttrs) {

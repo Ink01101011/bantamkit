@@ -47,6 +47,15 @@ export const G8_RULINGS = {
   'j96-name-holds-a-nul.xlsx': { id: 'DZ2', side: 'Python' },
   'j96-name-utf8-flag-invalid-bytes.xlsx': { id: 'DZ3', side: 'neither (one reader error)' },
   'j96-rel-target-trailing-slash.xlsx': { id: 'DZ4', side: 'Python' },
+  'j96-entity-amplification-sheet.xlsx': { id: 'DX1', side: 'Python' },
+  'j96-entity-amplification-shared-strings.xlsx': { id: 'DX1', side: 'Python' },
+  'j96-element-nesting-20000.xlsx': { id: 'DX2', side: 'Python' },
+  'j96-comment-holds-double-dash.xlsx': { id: 'DX3', side: 'Python' },
+  'j96-pi-target-XML.xlsx': { id: 'DX4', side: 'Python' },
+  'j96-xml-decl-shift_jis.xlsx': { id: 'DX5', side: 'Node' },
+  'j96-xml-decl-utf-7.xlsx': { id: 'DX5', side: 'Node' },
+  'j96-xml-decl-windows-874.xlsx': { id: 'DX6', side: 'Node' },
+  'j96-xml-decl-version-2.0.xlsx': { id: 'DX7', side: 'Python' },
 };
 
 // ------------------------------------------------------------------ a raw zip writer
@@ -364,6 +373,44 @@ function j98ZipShapes() {
   };
 }
 
+/**
+ * J98-2: the edges of the XML rulings (G8 DX1-DX7), both runtimes answering alike since: expat's
+ * comment, reserved-target and version rules where the J96 shapes did not reach (a comment ending
+ * `--->`, `<?xml?>` inside the internal subset, versions `""` / `1` / `1:0`), the amplification
+ * guard at 10^9 characters and through an attribute, deep nesting inside a cell, and the
+ * Shift_JIS / windows-874 / UTF-7 decoders on the bytes where ICU's tables and CPython's codecs
+ * part (0x7F and 0x80 in Shift_JIS, the C1 bytes of windows-874, the `ms932` and `utf7` labels).
+ */
+function j98XmlShapes() {
+  const cell = (t) => sheet(cellRow(t));
+  const decl = (enc, body) =>
+    Buffer.concat([latin(`<?xml version="1.0" encoding="${enc}"?><worksheet ${NS}><sheetData>${cellRow('').split('<t></t>')[0]}<t>`), body, latin(`</t>${cellRow('').split('<t></t>')[1]}</sheetData></worksheet>`)]);
+  const deep = (n) => `${'<d>'.repeat(n)}${'</d>'.repeat(n)}`;
+  return {
+    'xml-comment-ends-three-dashes.xlsx': xmlBook(`<!-- c --->${cell('x')}`),
+    'xml-comment-double-dash-in-shared-strings.xlsx': xmlBook(sheet('<row r="1"><c r="A1" t="s"><v>0</v></c></row>'), `<sst ${NS}><si><t>a</t><!-- a -- b --></si></sst>`),
+    'xml-comment-empty.xlsx': xmlBook(`<!---->${cell('x')}`),
+    'xml-pi-xml-in-internal-subset.xlsx': xmlBook(`<!DOCTYPE worksheet [<?xml x?>]>${cell('x')}`),
+    'xml-pi-target-xml-stylesheet.xlsx': xmlBook(`<?xml-stylesheet href="a.css"?>${cell('x')}`),
+    'xml-pi-target-Xml-at-start.xlsx': xmlBook(`<?Xml version="1.0"?>${cell('x')}`),
+    'xml-decl-version-empty.xlsx': xmlBook(`<?xml version=""?>${cell('x')}`),
+    'xml-decl-version-1.xlsx': xmlBook(`<?xml version='1' encoding='utf-8'?>${cell('x')}`),
+    'xml-decl-version-colon.xlsx': xmlBook(`<?xml version="1:0"?>${cell('x')}`),
+    'xml-entity-amplification-1e9.xlsx': xmlBook(sheet(cellRow('&i;'), laughs(8))),
+    'xml-entity-amplification-attribute.xlsx': xmlBook(sheet('<row r="1"><c r="A1" s="&g;" t="inlineStr"><is><t>x</t></is></c></row>', laughs(6))),
+    'xml-entity-chain-under-the-threshold.xlsx': xmlBook(sheet(cellRow('&e;'), laughs(4))),
+    'xml-nesting-100000-in-a-cell.xlsx': xmlBook(sheet(`<row r="1"><c r="A1" t="inlineStr"><is><t>x</t>${deep(100000)}</is></c></row>`)),
+    'xml-decl-ms932.xlsx': xmlBook(decl('MS932', Buffer.from([0x93, 0xfa, 0x96, 0x7b]))),
+    'xml-decl-shift_jis-byte-7f.xlsx': xmlBook(decl('Shift_JIS', Buffer.from([0x61, 0x7f]))),
+    'xml-decl-shift_jis-byte-1c.xlsx': xmlBook(decl('Shift_JIS', Buffer.from([0x61, 0x1c]))),
+    'xml-decl-shift_jis-byte-80.xlsx': xmlBook(decl('Shift_JIS', Buffer.from([0x61, 0x80]))),
+    'xml-decl-shift_jis-after-a-bom.xlsx': xmlBook(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), decl('Shift_JIS', Buffer.from([0x93, 0xfa]))])),
+    'xml-decl-windows-874-c1-byte.xlsx': xmlBook(decl('windows-874', Buffer.from([0xe4, 0x81, 0x80]))),
+    'xml-decl-dos-874.xlsx': xmlBook(decl('dos-874', Buffer.from([0xe4, 0xb7, 0xc2]))),
+    'xml-decl-utf7-label.xlsx': xmlBook(decl('utf7', latin('+AGE-'))),
+  };
+}
+
 function zipShapes() {
   const plain = SHEET;
   const half = Math.floor(plain.length / 2);
@@ -477,9 +524,9 @@ function unruledShapes() {
       bytes: rawZip(book({}, decl('Shift_JIS', '日本', sjis))),
       why: 'an XML declaration naming a multi-byte codec: pyexpat raises `ValueError: multi-byte encodings are not supported`, which escapes `extract` as a bare ValueError; the port decodes through TextDecoder and reads `日本`. Same for EUC-JP, GBK and Big5 below. J96-1 recommends the port\'s reading, or a DocumentReadError on both.',
     },
-    'xml-decl-euc-jp.xlsx': { bytes: rawZip(book({}, decl('EUC-JP', '日本', eucjp))), why: 'as xml-decl-shift_jis.xlsx, for EUC-JP.' },
-    'xml-decl-gbk.xlsx': { bytes: rawZip(book({}, decl('GBK', '中文', gbk))), why: 'as xml-decl-shift_jis.xlsx, for GBK.' },
-    'xml-decl-big5.xlsx': { bytes: rawZip(book({}, decl('Big5', '中文', big5))), why: 'as xml-decl-shift_jis.xlsx, for Big5.' },
+    'xml-decl-euc-jp.xlsx': { bytes: rawZip(book({}, decl('EUC-JP', '日本', eucjp))), why: 'as xml-decl-shift_jis.xlsx, for EUC-JP. Ruled "Node" (G8 DX5, 2026-12-10) but NOT landed by J98-2: Node\'s ICU decoder reads 25 sequences CPython\'s codecs do not (0x8E 0xE0-0xE2, 0x8F 0xA2 0xB7, 0x8F 0xF3 0xA1 onward), a table the tree does not have; still UNRULED here.' },
+    'xml-decl-gbk.xlsx': { bytes: rawZip(book({}, decl('GBK', '中文', gbk))), why: 'as xml-decl-shift_jis.xlsx, for GBK. Ruled "Node" (G8 DX5, 2026-12-10) but NOT landed by J98-2: Node\'s gbk decoder follows GB18030-2022 (20 two- and four-byte sequences map elsewhere than CPython\'s gb18030, which is 2005), a table the tree does not have; still UNRULED here.' },
+    'xml-decl-big5.xlsx': { bytes: rawZip(book({}, decl('Big5', '中文', big5))), why: 'as xml-decl-shift_jis.xlsx, for Big5. Ruled "Node" (G8 DX5, 2026-12-10) but NOT landed by J98-2: Node\'s ICU Big5 differs from every CPython Big5 codec on over 6,000 two-byte sequences, a table the tree does not have; still UNRULED here.' },
     'xml-decl-utf-7.xlsx': {
       bytes: rawZip(book({}, Buffer.from(`<?xml version="1.0" encoding="UTF-7"?>${sheet(cellRow('x'))}`))),
       why: 'an XML declaration naming UTF-7: pyexpat raises `ValueError: multi-byte encodings are not supported`; the port raises `LookupError: unknown encoding: utf-7`. Both escape `extract`, as different classes. J96-1 recommends one DocumentReadError on both.',
@@ -589,6 +636,7 @@ export function j96Files() {
   for (const [k, v] of Object.entries(j96xShapes())) agree[`j96x-${k}`] = v;
   for (const [k, v] of Object.entries(zipShapes())) agree[`j96-zip-${k}`] = v;
   for (const [k, v] of Object.entries(j98ZipShapes())) agree[`j98-${k}`] = v;
+  for (const [k, v] of Object.entries(j98XmlShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(xmlShapes())) agree[`j96-xml-${k}.xlsx`] = xmlBook(v);
   for (const [k, v] of Object.entries(xmlEncodedShapes())) agree[`j96-${k}.xlsx`] = rawZip(book({}, v));
   for (const [k, v] of Object.entries(htmlShapes())) agree[`j96-html-${k}.html`] = Buffer.from(v, 'utf8');
