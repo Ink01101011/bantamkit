@@ -5025,7 +5025,8 @@ held as a Python int). 127 edge calls on the two Pythons alone (wrong types, `No
 `..`, astral text) answer the same values (one set's repr order differs).
 
 Where the hand-written Python and Node already answered differently at v0.40.0, the shim keeps
-Python's answer and nobody has ruled: 13 `UNRULED DIVERGENCE (J96-3)` cases in `--suite repomap`
+Python's answer and nobody has ruled (until the owner ruled all 13 on 2026-12-10, landed by J98-3
+below): 13 `UNRULED DIVERGENCE (J96-3)` cases in `--suite repomap`
 (`tools/conformance/lib/repomap_j96.mjs`, one literal per side in `repomap_j96.pins.json`, the Python
 pins equal to the v0.40.0 module's answers), beside 10 agreeing calls:
 - the join: a root or a `files` entry holding `link/..`, and an absolute `files` entry. Node's
@@ -5487,8 +5488,15 @@ reads it; UTF-8 documents are read on both. Pinned nowhere, reported to the owne
 path (4) Python, OS path semantics; NUL (2) Node; options `None` (5) Node; non-integer (2) both
 refuse with one sentence. Each ruled call of `lib/repomap_j96.mjs` is in its `RULED` table: compared
 side to side with no `ruling:` and both sides held to ONE literal (`pin` in
-`lib/repomap_j96.pins.json`), red on the code before J98-3 (the new conformance tree over a2059e88's
-code: 12 failures for the path group).
+`lib/repomap_j96.pins.json`), each group red on the code before its own commit (the new
+conformance tree run over the previous commit's code: path 12 failures over a2059e88, NUL 4, `None`
+10, non-integer 6). Where the ruled side is Python the literal is the J96-1 Python pin unchanged,
+where it is Node the J96-1 Node pin; the non-integer literal is the new sentence. Two NEW
+differences found on the way are not ruled and stay pinned UNRULED per side:
+`files-entry-with-a-trailing-slash` and `walk-holding-a-nul` (below). Four agreeing calls are new
+(`walk-through-a-link-into-a-subdir-then-dotdot-twice` and
+`files-absolute-entry-through-a-link-then-dotdot`, ruled; `iterations-2.5-empty-tree`,
+`per-file-1.5-nothing-to-cut`, plain): `--suite repomap` holds 29 J96-3 calls, 15 ruled, 2 UNRULED.
 
 *Path (Python).* `walkSources` and the scan join with `pyJoin` (`PurePath`, `memory/pyfs.ts`) where
 they joined with `path.join`; on Python the generated module now calls the `py_join` adapter
@@ -5568,6 +5576,26 @@ file to rank; over an empty tree every value below answers alike and echoes the 
 | `damping` | `"3"`, `"x"` | `TypeError: can't multiply sequence by non-int of type 'float'` | the map |
 | `budget` | `"3"`, `"x"` | `TypeError: '>' not supported between instances of 'int' and 'str'` | the map (a JS comparison) |
 | `budget` | NaN, `inf`, `-inf` | the map (same) | the map (same) |
+
+The whole of J98-3, a2059e88 against the last commit, over the same 703 calls: Python 90 answers
+moved, Node 114 (166 calls), none of them a call where the two agreed before; 163 of the 166 agree
+after, and the 3 that do not are `iterations=None` with `per_file=NaN` (no longer the `iterations`
+TypeError on Python, now the `per_file` NaN one, which is not ruled). Cross-runtime differences: 256
+before, 93 after, every one a NaN, an infinity, `2.0`, a string, the trailing separator or the
+direct `walk_sources` NUL above. `repo_map` and `walk_sources` over a copy of this repository
+(2,349 files, a focus) answer byte-identically before and after on each runtime (a sha256 of the
+text, the ranks, the omissions and the walk).
+
+Timings, interleaved, best of 9 (Node) and of 6 (Python) per row, ms, `repo_map(root)`, a2059e88
+against the last commit (CPython 3.12.13 pure, Node v26.13.0), while another job ran on the host:
+
+| input | Python before | Python after | Node before | Node after |
+|---|---|---|---|---|
+| repository copy (2,349 files, 886 nodes) | 1931.5 | 1918.4 | 401.3 | 394.8 |
+| `bantamkit` package (132 nodes) | 359.8 | 361.3 | 72.5 | 72.3 |
+
+The path change alone (its own run): 1947.7 / 1938.4 and 358.1 / 359.1 Python, 399.4 / 402.1 and
+73.3 / 73.6 Node. No row moved beyond run-to-run noise (under 1 %). The compiled build was not timed.
 
 ## Concurrency
 

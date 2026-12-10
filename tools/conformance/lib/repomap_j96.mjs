@@ -13,7 +13,8 @@
  *
  * J98-3: the owner ruled all 13 on 2026-12-10 (docs/porting.md, *G8 as it stands*). A ruled call
  * (`RULED`) is a plain comparison of the two sides and ONE literal (`pin`) both are held to, so a
- * change to both sides at once is still red. The calls not yet landed stay UNRULED as above.
+ * change to both sides at once is still red. All 13 are landed; two differences J98-3 found that
+ * no ruling names (`UNRULED_PROBES`) are pinned UNRULED as above.
  *
  * The tree: `real/a.py` (`alpha`, `Beta`), `real/sub/b.py` (uses both), `real/notdir` (a file),
  * `other/c.py`, `other/link -> ../real`, `top.py`. `BANTAMKIT_J96_RECORD=1` writes the pins.

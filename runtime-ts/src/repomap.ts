@@ -628,10 +628,11 @@ function namesIn(lines: readonly string[]): Set<string> {
  *
  * Every path handed to the file system here and in the scan is joined with `pyJoin`
  * (`PurePath`), never `path.join`: a `..` is left to the OS (the parent of a link's TARGET, not
- * of the link) and an absolute `files` entry replaces the root. Owner ruling of 2026-12-10 (#316 G8, the repomap path calls: "Python, OS path
- * semantics"); before it `path.join` collapsed `link/..` lexically, so a root or a `files`
- * entry through a link and back up named a directory that is not there. Labels are never the
- * joined path: a walk label is the prefix and the name, a `files` label the entry as given.
+ * of the link) and an absolute `files` entry replaces the root. Owner ruling of 2026-12-10 (#316
+ * G8, the repomap path calls: "Python, OS path semantics"); before it `path.join` collapsed
+ * `link/..` lexically, so a root or a `files` entry through a link and back up named a directory
+ * that is not there. Labels are never the joined path: a walk label is the prefix and the name, a
+ * `files` label the entry as given.
  * A `files` entry's trailing separator is kept on Node (`pyJoinKeepingTrailingSep`): unruled.
  */
 export function walkSources(root: string): string[] {
@@ -1148,7 +1149,9 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
   const focusPaths = sortedByCodePoint(new Set(focusIn.map((f) => String(f))));
   // Refused where the rounds would run (a tree with no node ranks nothing and answers as before):
   // there v0.40.0's Python raised `range()`'s TypeError and Node ran `ceil(iterations)` rounds.
-  if (nodes.length > 0 && isFraction(iterations)) throw new TypeError(nonIntegerRefusal('iterations', iterations));
+  if (nodes.length > 0 && isFraction(iterations)) {
+    throw new TypeError(nonIntegerRefusal('iterations', iterations));
+  }
   const scores = pagerank(nodes, edges, focusPaths, damping, iterations);
   const focusSet = new Set(focusPaths);
 
