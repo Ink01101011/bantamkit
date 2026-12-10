@@ -13,10 +13,14 @@ the changes 1.0.0 makes for Python users.
 Since 0.40.1, the last release, most of the Python package's core is generated from the same TypeScript the npm
 package runs (`bantamkit/_generated/`, #314, #315, #316). The public Python API is unchanged.
 The old hand-written Python skipped JavaScript semantics in a few places, so on the inputs below
-the PyPI package now gives a different answer than the 0.40 releases gave. In every entry the new answer is
-the one the npm package gives. In most entries that is the answer the npm package already gave;
-in entry 10 the npm package's answer changed as well (both runtimes now write one new sentence),
-and entry 13 is a ruled difference where the npm package answers otherwise. Each "before" answer was
+the PyPI package now gives a different answer than the 0.40 releases gave. In entries 1-79 the new
+answer is the one the npm package gives: in most of them the answer the npm package already gave; in
+entry 10 the npm package's answer changed as well (both runtimes now write one new sentence), and
+entry 13 is a ruled difference where the npm package answers otherwise. Entries 95-108 land the
+owner's rulings of 2026-12-10 on the update check, the MCP report and the host installer: each says
+whether the new answer is the npm package's, a sentence both packages now write, or Python's answer
+that the npm package moved to (*Changed (npm)*). Entry 109 is a Python bug fixed, and entry 110 is the
+release driver's decision on the recursion limit (Python only). Each "before" answer was
 measured on the released 0.40.0 source and each "after" answer on this tree, with the same
 input. 0.40.1 changed only the host install (`hostinstall`) and the version number from 0.40.0
 and gives the same "before" answers, so below "0.40" names both releases. The 1.0.0 Python migration note,
@@ -677,37 +681,40 @@ the line `bantamkit_status` and the session header print) and the version order
 (`selfupdate.compare_versions`) are compiled from `runtime-ts/src/updatecheck.ts` and
 `runtime-ts/src/versioncmp.ts` (#316 G9, J97-2); `bantamkit/updatecheck.py` keeps its public names
 and every name a caller could rebind over them, and `bantamkit.updatecheck` no longer imports
-`bantamkit.selfupdate` (the import cycle between the two is gone). The record is still read,
-parsed and trimmed by the Python code 0.40 ran, and versions still compare by Python's integers and
-code points. No answer changes: over 11,408 seeded calls and 1,877 edge calls the module answers
-what 0.40 answered, and where 0.40's Python and npm packages already answered differently (a
-version part past 2^53, a superscript or non-ASCII digit, NaN in a record, a stamp that ends in
-U+001C or U+0085) the Python package keeps its answer, unruled (`docs/porting.md`, *G9 as it
-stands*). The update line takes up to 3.2 microseconds longer a call; importing the four G9
-modules takes 1-4 ms less.
+`bantamkit.selfupdate` (the import cycle between the two is gone). The record is still read and
+parsed by the Python code 0.40 ran, and versions still compare exactly (Python's integers, and
+code points for text). Where 0.40's Python and npm packages answered differently (a version part
+past 2^53, a superscript or non-ASCII digit, NaN in a record, padding of U+001C-U+001F, U+0085 or
+U+FEFF, a record nested too deeply) the owner ruled on 2026-12-10, and the answers that moved are
+entries 95-97; otherwise, over 11,408 seeded calls and 1,877 edge calls, the module answers what
+0.40 answered. The update line takes up to 4.4 microseconds longer a call on the pure build (3.0
+compiled; J97-R); importing the four G9 modules takes 1-4 ms less.
 
 The MCP report (`--mcp-report`, `bantamkit.mcpreport`) is compiled from
 `runtime-ts/src/mcpreport.ts` (#316 G9, J97-3); `bantamkit/mcpreport.py` keeps its public names, its
 dataclasses and every name a caller could rebind over them. The logs are still read, parsed and
-stamped by the Python code 0.40 ran. No answer changes: over 36 report runs on real and synthetic
-host logs and 12,425 direct answers the module answers what 0.40 answered, and where 0.40's Python
-and npm packages already answered differently (non-ASCII digits, a line nested 100,000 deep, a
-U+2028 or CR inside a failure message, durations above 2^53 ms) the Python package keeps its
-answer, unruled (`docs/porting.md`, *G9 as it stands*). A report over 5,000 calls takes 106 ms
+stamped by the Python code 0.40 ran. Where 0.40's Python and npm packages answered differently
+(non-ASCII digits, a line nested 100,000 deep, a U+2028 or CR inside a failure message, durations
+above 2^53 ms, a float window) the owner ruled on 2026-12-10: the answers that moved are entries
+98-100, and durations above 2^53 ms keep Python's exact integers (the npm package moved to them);
+otherwise, over 36 report runs on real and synthetic host logs and 12,425 direct answers, the module
+answers what 0.40 answered. A report over 5,000 calls takes 106 ms
 instead of 1,328 (63 ms compiled; 29 ms instead of 248 on Node); a 20-call report takes 0.22 ms
 longer on the pure build and as long as before compiled (J97-P).
 
 The host installer (`--install <host>`, `--install-hooks`, `--remove-hooks`,
 `bantamkit.hostinstall`) is compiled from `runtime-ts/src/hostinstall.ts` (#316 G9, J97-4);
 `bantamkit/hostinstall.py` keeps its public names, its exception classes and every name a caller
-could rebind over them. Host configs are still read, backed up and written by the Python code 0.40
-ran, `this_command` still answers what it answered (the base interpreter included), and the claude
-CLI is still asked the same way. No answer changes: over 231 runs of the installer on synthetic
+could rebind over them. Host configs are still backed up and written by the Python code 0.40 ran,
+and the claude CLI is still asked the same way. Where 0.40's Python and npm packages answered
+differently (a file that is not UTF-8, holds only U+001C-U+001F or U+0085, has bare CR line ends or
+is nested too deeply, a `null` server table or hook entry, a directory that cannot be searched, a
+command line ending in U+001C-U+001F, U+0085 or U+FEFF, the quoting of an unknown host) the owner
+ruled on 2026-12-10, and the answers that moved are entries 101-108 (the `TypeError` of a bad
+argument stays each package's own); `this_command` from a virtual environment names that
+environment's interpreter (entry 109). Otherwise, over 231 runs of the installer on synthetic
 configs and copies of real ones and 697 direct calls, the bytes written, the backups, modes and
-links and every printed line are what 0.40 wrote and printed, and where 0.40's Python and npm
-packages already answered differently (a command line ending in U+001C-U+001F, U+0085 or U+FEFF,
-the quoting of an unknown host, the `TypeError` of a bad argument) the Python package keeps its
-answer, unruled (`docs/porting.md`, *G9 as it stands*). A hooks install + remove takes 0.16 ms
+links and every printed line are what 0.40 wrote and printed. A hooks install + remove takes 0.16 ms
 longer on the pure build (1.78 ms instead of 1.62) and 0.09 ms longer compiled (J97-P).
 
 The `--update` decision (everything after the package index answered: the version read from
@@ -715,13 +722,11 @@ pip's report, the record, the comparison, the route, the installer's report and 
 compiled from `runtime-ts/src/selfupdatecore.ts` (#316 G9, J97-5); `bantamkit/selfupdate.py`
 keeps its public names, `UpdateRefused`, `Origin` and every name a caller could rebind over them,
 and the index request, the installer spawn and the read-back stay the hand-written Python 0.40
-ran. No answer changes: over 993 direct calls and 60 `--update` runs with a stub package manager,
-the sentences, exit codes, the order of stdout and stderr, the installer's argv and the record's
-bytes and mode (0600) are what 0.40 printed and wrote, and where the npm package answers
-differently (the U+0085 / U+FEFF strip, the record's mode) the Python package keeps its answer,
-unruled (`docs/porting.md`, *G9 as it stands*). An index answer nested 9995-9997 deep raises
-`RecursionError` on the compiled build of CPython 3.12 instead of being refused, as the update
-record has since J97-2 (unruled). `--update` decides 0.01 ms slower on the pure build.
+ran. Over 993 direct calls and 60 `--update` runs with a stub package manager, the sentences,
+exit codes, the order of stdout and stderr, the installer's argv and the record's bytes and mode
+(0600, now on both packages) are what 0.40 printed and wrote, but for the whitespace stripped from
+the index's version and the installer's words (entry 97, ruled 2026-12-10) and the nestings past
+the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure build.
 
 ### Changed (npm)
 

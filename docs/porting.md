@@ -5368,9 +5368,10 @@ or runtime helper is new; eight adapter rows and five `[[rebound]]` rows are (`t
 - *Seams.* What a version part is and how two keys order (`versionseams.ts`), and the read, the
   parse, the trim, the `{name}` fill, the update command and the record key (`updateseams.ts`) are
   not compiled: each is an adapter row whose Python half is the hand-written code. So V1-V4 and
-  U1-U4 (J97-1, `tools/conformance/lib/g9_j97.pins.json`, UNRULED) keep Python's answers, and the
+  U1-U4 (J97-1, `tools/conformance/lib/g9_j97.pins.json`, UNRULED) kept Python's answers, and the
   pins did not move. Where a ruling later says "as Node" for one of them, that row is the one to
-  swap for a compiled port.
+  swap for a compiled port. (Ruled 2026-12-10; J97-L landed the rulings, *G9: the owner rulings of
+  2026-12-10 landed* below.)
 - *The shim.* `bantamkit/updatecheck.py` keeps every public name of the hand-written module (31,
   counted with `vars()` at e2aabb5f, `test_every_public_name_of_the_hand_written_module_is_still_there`),
   `UpdateStatus`, `_home` / `record_path` (read by the shim, so a rebinding reaches them as before),
@@ -5447,7 +5448,7 @@ one retired, and twenty `[[rebound]]` rows are new (`tools/ts2py/RULES.md`, *J97
   tuple), a printed number (`f"{n}"`) and the platform are `runtime-ts/src/mcpreportseams.ts`, not
   compiled: each is an adapter row whose Python half is the hand-written code. M1 and M2 (J97-1)
   keep Python's answers and their pins did not move. Three divergences J97-1's beds did not reach
-  are held the same way and pinned UNRULED in `tools/conformance/lib/g9_j97.pins.json` (three new
+  are held the same way (ruled 2026-12-10 and landed by J97-L, below) and pinned UNRULED in `tools/conformance/lib/g9_j97.pins.json` (three new
   `--suite mcpreport` pins; the 19 recorded before are byte-identical):
   - *M3:* a failure message with U+2028 or CR after its colon and a second `' failed after Ns:`
     beyond it. Python's `.` crosses both, so the greedy capture is no tool name and the call is
@@ -5649,7 +5650,8 @@ runtime rule is new; thirteen adapter rows and three `[[rebound]]` rows are adde
   994-9,997 deep on 3.12 is left as it was; an index answer nested 992 or more deep on 3.11, 9,998
   or more on 3.12, 9,999 on 3.13, 9,995-9,997 on the compiled build (D16) is refused as not
   JSON.
-- *UNRULED, new, reported (D16):* CPython 3.12 parses JSON against a fixed C recursion budget
+- *UNRULED, new, reported (D16; accepted by the owner 2026-12-10 as a documented compiled-build
+  difference; since J97-X the index answer in the band is refused as not JSON, row 110):* CPython 3.12 parses JSON against a fixed C recursion budget
   (`sys.setrecursionlimit` does not move it), and the compiled build's native frames spend 2-3 of
   it: an index answer nested 9995-9997 deep is refused (`... not with a version ...`) on the pure
   build and at dfa1f2b3, and a `RecursionError` on the compiled build (9996-9997 for
