@@ -5913,6 +5913,28 @@ Reported, not closed: Node's `install` costs 0.28 ms more a call on a 40 KB conf
 decode, the shared trim and the depth scan read the whole text), Node's version comparison 0.07
 us more a pair (the `BigInt` key). The compiled build was not timed.
 
+### G9: the review's findings fixed (#316 G9, J97-X)
+
+J97-R reviewed `feat/316-g9` at 6edb3d10 (`.shiftwork/briefs-job97/J97-X.md` lists its findings).
+J97-X fixed them, one commit each.
+
+**S1, no G9 call moves the recursion limit.** `_hi_level`, `_su_level` and `_headroom`'s raise are
+gone; *G9 as it stands* (*Depth*, under J97-4 and J97-5) says what holds D12's 988 without them and
+which three narrow bands moved from an answer to a refusal (a driver decision the owner may revisit;
+migration row 110). `grep setrecursionlimit` over the shims, the adapters and `_generated/` finds
+nothing.
+
+**S2, `importlib.reload` of a shim answers as a fresh import.** A shim hands a name a caller rebinds
+on it to its generated module (`_resync`), and a reload re-ran the shim against that same module, so
+it captured the rebound values and the bridges back into itself: `hostinstall` answered every call
+with `RecursionError` after a plain reload (its first call had bridged `entry_for`), and
+`selfupdate`, `updatecheck`, `mcpreport` and the G8 `docread` and `repomap` did after a rebinding,
+keeping the rebound constants (`UPDATE_NEVER`, `PROGRAM`, `DEFAULT_WINDOW_MS`, `MIN_REFERENCE_LENGTH`)
+besides. Each of the six now keeps the generated module's names as first imported on that module
+(`__bantamkit_generated__`) and puts them back before it captures any. The G7 `hookadapter` binds
+nothing of its generated module at import and answered after a reload already.
+`test_shim_reload.py` (12 cases, each in its own interpreter; 7 red at 6edb3d10).
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**

@@ -100,6 +100,19 @@ from ._generated import _ts2py_adapters as _adapters
 from ._generated import mcpreport as _g
 from ._generated._ts2py_runtime import _JS_UNDEFINED
 
+# J97-X (S2): the generated module's names as first imported, kept on it. `_resync` sets a name a
+# caller rebinds here on the generated module (a constant, or a bridge back into this module), and
+# `importlib.reload` re-runs this file against it: every capture below (`_G_*`, the constants, the
+# originals `_resync` compares with) must read the generated names, not what a rebinding left there,
+# or a reload calls its own bridge (`RecursionError`) and keeps the rebound values. So they are put
+# back first, and a reload answers as a fresh import.
+for _name, _value in vars(_g).setdefault(
+    "__bantamkit_generated__", {k: v for k, v in vars(_g).items() if not k.startswith("__")}
+).items():
+    if vars(_g).get(_name) is not _value:
+        setattr(_g, _name, _value)
+del _name, _value
+
 #: Overrides the platform default for the host-log root. The default is only KNOWN on
 #: macOS (see `default_host_log_root`), so this is what makes the analyst usable at all
 #: on Linux and Windows -- and what lets a test run against a fixture tree.
