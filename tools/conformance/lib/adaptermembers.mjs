@@ -45,7 +45,6 @@ const DICTS = [
   // shapes, which `parse_json` builds.
   { file: 'src/pyjson.ts', type: 'PyJsDocument', provider: 'parse_json_js' },
   { file: 'src/pyjson.ts', provider: 'parse_json' },
-  { file: 'src/touch/recallfile.ts', provider: 'file_links' },
   { file: 'src/touch/context.ts', provider: 'component._context_in' },
   // J93-3 (#316 G5): the `{id, score, sha}` entries `rank` answers (`experiment_rank`).
   { file: 'src/experiment.ts', provider: 'experiment_rank' },
@@ -53,6 +52,12 @@ const DICTS = [
   { file: 'node_modules/@types/node/child_process.d.ts', provider: 'spawn_sync' },
   // J94-8 (#316 G6): the `{top, gitdir, id}` repository `findRepo` answers (`find_repo`).
   { file: 'src/touch/repo.ts', provider: 'find_repo' },
+  // J95-7B (#316 G7): the hook dispatch's process steps (`hookio.ts`, not compiled): the
+  // auto-compact child's `{status, out}` and the dream child's `{stdout, status, signal, ...}`.
+  { file: 'src/hookio.ts', type: 'CompactChild', provider: 'hook_compact_child' },
+  { file: 'src/hookio.ts', type: 'DreamChild', provider: 'hook_dream_child' },
+  // The node-only update signal's `{line, state, probe}` (RULING Q2.4: the Python row's constant).
+  { file: 'src/hookio.ts', type: 'UpdateSignal', provider: 'hook_update_signal' },
 ];
 
 /**

@@ -509,5 +509,10 @@ export async function run(ctx) {
     notes.push(`${session} storage block (python): ${JSON.stringify(storageBlock(textOf('python', session, statusId[session])))}`);
   }
   notes.push(`${sessions.length} sessions, both runtimes, over identical paths under ${root}`);
+  // J95-6 (#316 G7): direct calls of the native resolver, `realDir` and the export's file
+  // text, generated in `hooknative.ts` (lib/g7_j95b.mjs). `--j95b-record=<file>` re-pins them.
+  const j95b = await (await import('../lib/g7_j95b.mjs')).j95bSuite(ctx, 'storage-tiers');
+  cases.push(...j95b.cases);
+  notes.push(...j95b.notes);
   return { cases, notes };
 }

@@ -126,13 +126,11 @@ __all__ = [
     "dump_js_value",
     "dump_json",
     "encode_basestring_ascii",
-    "extract_refs",
     "cmp_codepoint",
     "create_hash",
     "ensure_bantamkit_gitignore",
     "exists_sync",
     "extra_of",
-    "fact_refs",
     "format_fact",
     "fstat_sync",
     "gunzip_sync",
@@ -203,8 +201,7 @@ __all__ = [
     "retentionFs",
     "skillreportDeps",
     "spawn_retention_child",
-    "touch_reducer",
-    "native_memory_dir",
+    "hook_message",
     "has_bantamkit_hooks",
     "process_cwd",
     "unlink_sync",
@@ -229,15 +226,11 @@ __all__ = [
     "py_slot_groups",
     "py_sub_spaces",
     "py_unresolved_terms",
-    "file_links",
-    "frame",
     "load_skill",
+    "load_lang",
     "path_resolve",
     "py_home",
     "py_lower",
-    "via_enabled",
-    "via_label",
-    "via_pick",
     "py_has_alnum",
     "py_is_alpha",
     "py_starts_with_space",
@@ -367,18 +360,6 @@ def assets_root():
     return str(_assets_root())
 
 
-def _checked_path(path, what):
-    if not isinstance(path, str):
-        raise TypeError(f"ts2py: {what} of anything but a string path is outside the subset")
-    if "\0" in path or any(0xD800 <= ord(c) <= 0xDFFF for c in path):
-        # Node refuses a NUL with its own TypeError and encodes a lone surrogate as U+FFFD; CPython
-        # refuses the one and maps some of the other to bytes. Neither is modelled.
-        raise TypeError(
-            f"ts2py: {what} of a path holding NUL or a lone surrogate is outside the subset"
-        )
-    return path
-
-
 def exists_sync(path, *_):
     """`fs.existsSync(path)`: true when the path can be stat'ed (symlinks followed), false on any
     error, never a raise; a non-string argument (null, a number) is false, as Node answers it."""
@@ -401,7 +382,11 @@ def read_file_sync(path, encoding=_JS_UNDEFINED, *_):
         return read_file_bytes(path)
     if encoding not in ("utf8", "utf-8"):
         raise TypeError("ts2py: fs.readFileSync with an encoding but 'utf8' is outside the subset")
-    with open(_checked_path(path, "fs.readFileSync"), "rb") as handle:
+    # J95-F (F1, S2 ruled as Node): a NUL is the TypeError Node throws (`ERR_INVALID_ARG_VALUE`,
+    # before any system call), which a generated `catch` takes as Node's; no `os` call is made.
+    # J95-X (F1): a lone surrogate is the name the OS receives from Node (`_node_path`: U+FFFD where
+    # Python cannot encode it), as every other fs adapter answers, not a ts2py refusal.
+    with open(_node_path(path, "fs.readFileSync"), "rb") as handle:
         data = handle.read()
     return data.decode("utf-8", "replace")
 
@@ -653,7 +638,8 @@ class Stats(_JsObject):
     """`fs.Stats` from `statSync`/`lstatSync`/`fstatSync`: `size`, `mtimeMs` (libuv's seconds and
     nanoseconds as Node combines them, `sec * 1e3 + nsec / 1e6`), `ino` (J90-P4: libuv's `st_ino`
     as a double, which the hot index's held-head check reads), and the type tests. On Windows a
-    junction is a symbolic link to `lstat`, as libuv reports one."""
+    junction is a symbolic link to `lstat`, as libuv reports one: `lstat_sync` builds `_NtStats`
+    there (J95-J), whose `isDirectory()` is then false too."""
 
     _js_name = "Stats"
     _js_own = frozenset({"size", "mtimeMs", "ino", "isDirectory", "isFile", "isSymbolicLink"})
@@ -709,6 +695,37 @@ class BigIntStats(Stats):
         fields["ino"] = _JsBigInt(st.st_ino)
 
 
+class _NtStats(Stats):
+    """`Stats` of a Windows `lstatSync` that libuv reports as a link (J95-J; J95-F, W2: only a
+    reparse point `fs__readlink_handle` reads, see `_nt_readlink`; its size is the target's WTF-8
+    length, `stat_info.EndOfFile.QuadPart = target_length`). libuv
+    reports a symlink or a directory junction to `lstat` as `S_IFLNK` (src/win/fs.c,
+    `fs__stat_assign_statbuf`), so Node's `isDirectory()` / `isFile()` are false and
+    `isSymbolicLink()` true; CPython's `os.lstat` sets `S_IFLNK` only for
+    `IO_REPARSE_TAG_SYMLINK` and reports a junction as `S_IFDIR`. Here every name-surrogate
+    reparse point (`_nt_link`, J94-OF's test: a symlink, a junction) is a link and neither a
+    directory nor a file. Only `lstat_sync` builds it, and only on Windows, so the POSIX `Stats`
+    is unchanged and `statSync` (which follows the link to its target) keeps `Stats`. Unmeasured
+    on Windows until CI runs the nt-only test."""
+
+    def isDirectory(self, *_):
+        return False
+
+    def isFile(self, *_):
+        return False
+
+    def isSymbolicLink(self, *_):
+        return True
+
+
+class _NtBigIntStats(BigIntStats):
+    """`BigIntStats` of a Windows `lstatSync(path, {bigint: true})`: `_NtStats`' type tests."""
+
+    isDirectory = _NtStats.isDirectory
+    isFile = _NtStats.isFile
+    isSymbolicLink = _NtStats.isSymbolicLink
+
+
 def stat_sync(path, *rest):
     """`fs.statSync(path)`: `os.stat` (symlinks followed); a failure is CPython's OSError. J89-4a:
     `{bigint: true}` (or `false`) as the one option, the BigInt fields (`BigIntStats`)."""
@@ -726,7 +743,8 @@ def stat_sync(path, *rest):
 
 def lstat_sync(path, *rest):
     """`fs.lstatSync(path)`: `os.lstat`; a failure is CPython's OSError. J90-3: `{bigint: true}`
-    (or `false`) as the one option, the BigInt fields (`BigIntStats`), as `statSync` takes it."""
+    (or `false`) as the one option, the BigInt fields (`BigIntStats`), as `statSync` takes it.
+    J95-J: on Windows the type tests answer a junction as a link (`_NtStats`)."""
     bigint = False
     if rest:
         options = rest[0]
@@ -735,7 +753,28 @@ def lstat_sync(path, *rest):
         if not (only and "bigint" in options):
             raise TypeError("ts2py: fs.lstatSync options other than bigint are outside the subset")
         bigint = _js_truthy(options["bigint"])
-    st = _os.lstat(_node_path(path, "fs.lstatSync"))
+    p = _node_path(path, "fs.lstatSync")
+    st = _os.lstat(p)
+    if _os.name == "nt" and getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT:
+        # J95-F (W2, owner ruling 2026-12-05: libuv exactly). libuv 1.52.1 src/win/fs.c
+        # `fs__stat_handle`: "If reading the link fails, the reparse point is not a symlink and
+        # needs to be treated as a regular file" (`if (fs__readlink_handle(handle, NULL,
+        # &target_length) != 0) return -1;`), and `fs__stat_impl` then "opened a reparse point but
+        # it was not a symlink. Try again." (`fs__stat_impl(req, 0)`: a stat that follows it).
+        point = _nt_reparse_point(p)
+        target = None if point is None else _nt_readlink_data(*point)
+        if target is None:
+            st = _os.stat(p)
+            return BigIntStats(st) if bigint else Stats(st)
+        link = _NtBigIntStats(st) if bigint else _NtStats(st)
+        # libuv's `target_length`: the WTF-8 bytes of a wide target, and for a WSL symlink the
+        # target bytes themselves (J95-X: an invalid byte is one byte there, not U+FFFD's three).
+        if point[0] == _IO_REPARSE_TAG_LX_SYMLINK:
+            size = len(bytes(point[1]))
+        else:
+            size = len(target.encode("utf-8", "surrogatepass"))
+        link.__dict__["size"] = _JsBigInt(size) if bigint else size
+        return link
     return BigIntStats(st) if bigint else Stats(st)
 
 
@@ -849,6 +888,154 @@ def _nt_link(st):
     )
 
 
+_FILE_ATTRIBUTE_DEVICE = 0x40
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_IO_REPARSE_TAG_APPEXECLINK = 0x8000001B
+_IO_REPARSE_TAG_LX_SYMLINK = 0xA000001D
+
+
+def _nt_drive_form(w):
+    # `\??\<drive>:` then the end or `\`
+    return (
+        len(w) >= 6
+        and w[:4] == "\\??\\"
+        and ("A" <= w[4] <= "Z" or "a" <= w[4] <= "z")
+        and w[5] == ":"
+        and (len(w) == 6 or w[6] == "\\")
+    )
+
+
+def _nt_readlink_data(tag, data):
+    """libuv 1.52.1 src/win/fs.c `fs__readlink_handle`, ported branch for branch, over a reparse
+    point already read (`tag`, and `data`: the substitute name for a symlink or a junction, the
+    string list for an app execution alias, the target bytes for a WSL symlink). The target
+    string libuv answers, or None where it fails (`ERROR_SYMLINK_NOT_SUPPORTED`):
+      - IO_REPARSE_TAG_SYMLINK: any target; `\\??\\<drive>:` loses `\\??\\`, `\\??\\UNC\\`
+        becomes `\\\\`, any other form is returned unmodified;
+      - IO_REPARSE_TAG_LX_SYMLINK: "Real (Linux) symlink", the target bytes;
+      - IO_REPARSE_TAG_MOUNT_POINT: "Only treat junctions that look like \\??\\<drive>:\\ as
+        symlink" (a volume mount point `\\??\\Volume{<guid>}` fails), then "Remove leading
+        \\??\\";
+      - IO_REPARSE_TAG_APPEXECLINK: "String #3 in the list has the target filename", which must be
+        an absolute `<drive>:\\` path; fewer strings, an empty one or a relative one fail;
+      - any other tag: "Reparse tag does not indicate a symlink."
+    """
+    if tag == _IO_REPARSE_TAG_SYMLINK:
+        w = data
+        if len(w) >= 4 and w[:4] == "\\??\\":
+            if _nt_drive_form(w):
+                w = w[4:]
+            elif len(w) >= 8 and w[4:7].upper() == "UNC" and w[7] == "\\":
+                w = "\\" + w[7:]
+        return w
+    if tag == _IO_REPARSE_TAG_LX_SYMLINK:
+        # libuv hands the target bytes over as they are and Node makes a string of them as UTF-8
+        # (J95-X: one U+FFFD per maximal invalid subpart, not a surrogateescape code point).
+        return bytes(data).decode("utf-8", "replace")
+    if tag == _IO_REPARSE_TAG_MOUNT_POINT:
+        return data[4:] if _nt_drive_form(data) else None
+    if tag == _IO_REPARSE_TAG_APPEXECLINK:
+        strings = list(data)
+        if len(strings) < 3 or strings[0] == "" or strings[1] == "" or strings[2] == "":
+            return None
+        w = strings[2]
+        ok = len(w) >= 3 and ("a" <= w[0] <= "z" or "A" <= w[0] <= "Z") and w[1:3] == ":\\"
+        return w if ok else None
+    return None
+
+
+_NT_KERNEL32 = []
+
+
+def _nt_kernel32():
+    """kernel32 with `CreateFileW`, `DeviceIoControl` and `CloseHandle` declared (J95-X): a HANDLE
+    travels as a pointer-sized `HANDLE`, not ctypes' default C `int`, and each answer is read as
+    the type Windows returns. Built once, on first use; Windows only."""
+    if not _NT_KERNEL32:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.DeviceIoControl.argtypes = (
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        )
+        kernel32.DeviceIoControl.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        _NT_KERNEL32.append(kernel32)
+    return _NT_KERNEL32[0]
+
+
+def _nt_reparse_point(path):
+    """(tag, data) of the reparse point at `path`, read as libuv reads it (`CreateFileW` with
+    FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, then `DeviceIoControl
+    (FSCTL_GET_REPARSE_POINT)` into a MAXIMUM_REPARSE_DATA_BUFFER_SIZE buffer), or None where
+    either fails. Windows only; unmeasured here (a test replaces it)."""
+    import ctypes
+    import struct
+    from ctypes import wintypes
+
+    kernel32 = _nt_kernel32()
+    handle = kernel32.CreateFileW(path, 0, 0x7, None, 3, 0x00200000 | 0x02000000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    try:
+        buf = ctypes.create_string_buffer(16 * 1024)
+        got = wintypes.DWORD(0)
+        if not kernel32.DeviceIoControl(
+            handle, 0x000900A8, None, 0, buf, len(buf), ctypes.byref(got), None
+        ):
+            return None
+        raw = buf.raw[: got.value]
+    finally:
+        kernel32.CloseHandle(handle)
+    tag, length = struct.unpack_from("<IH", raw, 0)
+
+    def name(base, offset, size):
+        return raw[base + offset : base + offset + size].decode("utf-16-le", "surrogatepass")
+
+    if tag == _IO_REPARSE_TAG_SYMLINK:
+        offset, size = struct.unpack_from("<HH", raw, 8)
+        return tag, name(20, offset, size)
+    if tag == _IO_REPARSE_TAG_MOUNT_POINT:
+        offset, size = struct.unpack_from("<HH", raw, 8)
+        return tag, name(16, offset, size)
+    if tag == _IO_REPARSE_TAG_APPEXECLINK:
+        (count,) = struct.unpack_from("<I", raw, 8)
+        strings = raw[12:].decode("utf-16-le", "surrogatepass").split("\0")
+        return tag, (strings if count >= 3 else [])
+    if tag == _IO_REPARSE_TAG_LX_SYMLINK:
+        return tag, raw[12 : 8 + length]
+    return tag, None
+
+
+def _nt_readlink(path):
+    """The target libuv's `fs__readlink_handle` answers for `path`, or None (not a link to
+    libuv: `lstatSync` follows it, `readlinkSync` fails)."""
+    point = _nt_reparse_point(path)
+    return None if point is None else _nt_readlink_data(*point)
+
+
 def _remove_all(path):
     """`std::filesystem::remove_all(path)` as Node's `binding.rmSync` calls it, ported from
     libc++'s `remove_all_impl` (J94-8; J94-4 had the first failure stop the walk, which libc++
@@ -922,7 +1109,9 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
     `recursive` (Node v26, src/node_file.cc): a missing path is nothing to do; else
     `std::filesystem::remove_all` once (`maxRetries` 0), which `_remove_all` ports, a missing
     path (ENOENT) answering as done and the failure the walk ends with raised as CPython's
-    OSError. Any other options are outside the subset."""
+    OSError. Any other options are outside the subset. J95-J: on Windows `{force: true}` removes a
+    directory junction as the link (Node: `lstatSync` calls it a link, so no ERR_FS_EISDIR), where
+    `os.lstat`'s `S_IFDIR` raised IsADirectoryError."""
     if (
         isinstance(options, dict)
         and len(options) == 2
@@ -945,7 +1134,16 @@ def rm_sync(path, options=_JS_UNDEFINED, *_):
     except FileNotFoundError:
         return _JS_UNDEFINED
     if _stat.S_ISDIR(st.st_mode):
-        raise IsADirectoryError(_errno.EISDIR, _os.strerror(_errno.EISDIR), path)
+        if not (_os.name == "nt" and _nt_link(st)):
+            raise IsADirectoryError(_errno.EISDIR, _os.strerror(_errno.EISDIR), path)
+        # J95-J: a junction (`S_IFDIR` to CPython) is a link to Node's `lstatSync` and
+        # `file_type::junction` to MSVC's `symlink_status`, so Node removes it as the link,
+        # `_remove_all`'s way (unmeasured on Windows)
+        try:
+            _os.rmdir(path)
+        except FileNotFoundError:
+            pass
+        return _JS_UNDEFINED
     try:
         _os.unlink(path)
     except FileNotFoundError:
@@ -1063,10 +1261,14 @@ def read_sync(fd, buffer, offset, length, position, *_):
 
 def append_file_sync(path, data, *rest):
     """`fs.appendFileSync(path, buffer)`: opened `a` (mode 0o666, binary), the whole buffer written
-    (Node loops until it is), closed."""
+    (Node loops until it is), closed. J95-6: `(path, string)` too, the string's UTF-8 as Node's
+    default encoding writes it (a lone surrogate as U+FFFD's three bytes)."""
+    if not rest and isinstance(data, str):
+        data = _node_utf8(data)
     if rest or not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError(
-            "ts2py: fs.appendFileSync of anything but (path, buffer) is outside the subset"
+            "ts2py: fs.appendFileSync of anything but (path, buffer) or (path, string) is outside"
+            " the subset"
         )
     fd = _os.open(_node_path(path, "fs.appendFileSync"), _OPEN_FLAGS["a"] | _BINARY, 0o666)
     try:
@@ -1295,6 +1497,15 @@ def buffer_alloc(size, *rest):
     return bytearray(size)
 
 
+def buffer_alloc_unsafe(size, *rest):
+    """`Buffer.allocUnsafe(size)` (J95-2): `size` writable bytes whose contents Node leaves
+    unspecified; zero bytes here (`bytearray`), one of the contents Node may hand out. The one
+    caller keeps only the bytes `readSync` filled."""
+    if rest or isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise TypeError("ts2py: Buffer.allocUnsafe of anything but a count is outside the subset")
+    return bytearray(size)
+
+
 def process_env_all():
     """`process.env` as a value (only read): this process's environment as a plain object."""
     return dict(_os.environ)
@@ -1470,8 +1681,8 @@ _HASHES = {"sha256": _hashlib.sha256, "sha1": _hashlib.sha1}
 
 
 class Hash(_JsObject):
-    """`crypto.createHash('sha256' | 'sha1')`: `update(string, 'utf8')` or `update(buffer)`, then
-    `digest('hex')` once."""
+    """`crypto.createHash('sha256' | 'sha1')`: `update(string[, 'utf8'])`, `update(string,
+    'latin1')` (J95-7B) or `update(buffer)`, then `digest('hex')` once."""
 
     _js_name = "Hash"
     _js_own = frozenset({"update", "digest"})
@@ -1494,10 +1705,14 @@ class Hash(_JsObject):
             # J89-5a: a Buffer is hashed as its bytes (queries.ts: a sidecar, a fact file).
             self._live().update(data)
             return self
-        if not isinstance(data, str) or encoding not in ("utf8", "utf-8"):
+        if isinstance(data, str) and encoding == "latin1":
+            # J95-7B: Node's latin1 writes the low byte of each UTF-16 code unit (`_latin1`).
+            self._live().update(_latin1(data))
+            return self
+        if not isinstance(data, str) or encoding not in (_JS_UNDEFINED, "utf8", "utf-8"):
             raise TypeError(
-                "ts2py: hash.update of anything but a 'utf8' string or a Buffer is outside the"
-                " subset"
+                "ts2py: hash.update of anything but a string ('utf8', the default, or 'latin1')"
+                " or a Buffer is outside the subset"
             )
         # Node's UTF-8, a lone surrogate as U+FFFD, under the G2 path policy (`_os_char`): a POSIX
         # surrogateescape code point is the real byte it stands for.
@@ -1510,6 +1725,25 @@ class Hash(_JsObject):
         out = self._live().hexdigest()
         object.__setattr__(self, "_js_hash", None)
         return out
+
+
+def _latin1(text):
+    """A string's bytes as Node's `latin1` encoding writes them: the low byte of each UTF-16 code
+    unit (an astral character is two units, a surrogate pair)."""
+    try:
+        return text.encode("latin-1")
+    except UnicodeEncodeError:
+        pass
+    out = bytearray()
+    for ch in text:
+        code = ord(ch)
+        if code > 0xFFFF:
+            code -= 0x10000
+            out.append((0xD800 + (code >> 10)) & 0xFF)
+            out.append((0xDC00 + (code & 0x3FF)) & 0xFF)
+        else:
+            out.append(code & 0xFF)
+    return bytes(out)
 
 
 def _hash_bytes(text):
@@ -1631,12 +1865,6 @@ def __getattr__(name):
         # J94-4: the compiled codec's refusal class, so `instanceof FactParseError` in a module
         # compiled in another call is `isinstance` of the class the codec raises.
         from .factfile import FactParseError as value
-    elif name in ("QUERY_IGNORED", "RECALL_NEEDS_QUERY_OR_FILE"):
-        # J89-6: the two recall-file sentences component.ts says (the skill layer's label,
-        # `SKILL_LAYER`, was here until J94-6 compiled memory/skills.ts).
-        from ..touch import recallfile as _recallfile
-
-        value = getattr(_recallfile, name)
     elif name == "AssetNotFound":
         # J93-4: a subclass of the reference's class and of `_JsError`, so a compiled `catch` holds
         # it and a Python caller it escapes to still sees `bantamkit.assets.AssetNotFound`.
@@ -2545,17 +2773,40 @@ def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
     """`fs.writeFileSync(path, string, 'utf8')`: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode
     0o666 under the umask, binary), every byte of the string's UTF-8 written (Node loops until it
     is), closed. J94-8: `(path, buffer)` with no options, the buffer's bytes written the same
-    way. Another encoding or an options object is outside the subset."""
+    way. J95-6: `(path, string, {flag: 'wx'})`, opened `wx` (O_EXCL added: a path that is there,
+    a dangling link included, raises EEXIST and nothing is written), the string's UTF-8 as Node's
+    default encoding writes it. J95-7B: `(path, string)` with no options is `'utf8'`, Node's
+    default; `(fd, string)` writes the string's UTF-8 at the descriptor's position, looping to the
+    end as Node's `writeFileSync` loops, and leaves the descriptor open (Node neither opens,
+    truncates nor closes a descriptor it was handed). Another encoding or options object is
+    outside the subset."""
+    flags = _OPEN_FLAGS["w"]
+    if (
+        not rest
+        and options is _JS_UNDEFINED
+        and isinstance(path, int)
+        and not isinstance(path, bool)
+        and isinstance(data, str)
+    ):
+        view = memoryview(_node_utf8(data))
+        while len(view):
+            view = view[_os.write(path, view) :]
+        return _JS_UNDEFINED
     if not rest and options is _JS_UNDEFINED and isinstance(data, (bytes, bytearray, memoryview)):
         payload = bytes(data)
+    elif not rest and options is _JS_UNDEFINED and isinstance(data, str):
+        payload = _node_utf8(data)
+    elif not rest and isinstance(data, str) and options == {"flag": "wx"}:
+        payload = _node_utf8(data)
+        flags = _OPEN_FLAGS["wx"]
     elif rest or not isinstance(data, str) or options not in ("utf8", "utf-8"):
         raise TypeError(
-            "ts2py: fs.writeFileSync of anything but (path, string, 'utf8') or (path, buffer)"
-            " is outside the subset"
+            "ts2py: fs.writeFileSync of anything but (path, string[, 'utf8']), (path, string,"
+            " {flag: 'wx'}), (path, buffer) or (fd, string) is outside the subset"
         )
     else:
         payload = _node_utf8(data)
-    fd = _os.open(_node_path(path, "fs.writeFileSync"), _OPEN_FLAGS["w"] | _BINARY, 0o666)
+    fd = _os.open(_node_path(path, "fs.writeFileSync"), flags | _BINARY, 0o666)
     try:
         view = memoryview(payload)
         while len(view):
@@ -2691,10 +2942,104 @@ def py_stat_is_file(path, *_):
     return _stat.S_ISREG(mode)
 
 
+class _PyResolveRuntimeError(_JsError, RuntimeError):
+    """J95-X: a `RuntimeError` out of `Path.resolve()` (3.12's symlink loop) with JS's Error face,
+    as `pyResolve`'s `PyRuntimeError` (name `RuntimeError`) is on Node: a compiled `catch` holds it
+    and a Python caller it escapes to still sees a `RuntimeError` with the same text."""
+
+    _js_name = "RuntimeError"
+    name = "RuntimeError"
+
+
+# A traceback names these as CPython's own classes (`RuntimeError: ...`, `ValueError: ...`), the
+# line v0.40.0's hook log carried for an uncaught one.
+_PyResolveRuntimeError.__module__ = "builtins"
+_PyResolveRuntimeError.__qualname__ = "RuntimeError"
+
+
+class _PyResolveValueError(_JsError, ValueError):
+    """J95-X: a `ValueError` out of `Path.resolve()` (an embedded NUL) with JS's Error face, so a
+    compiled `catch` holds it as v0.40.0's `except Exception` did; still a `ValueError` outside."""
+
+    _js_name = "ValueError"
+    name = "ValueError"
+
+
+_PyResolveValueError.__module__ = "builtins"
+_PyResolveValueError.__qualname__ = "ValueError"
+
+
+def _posix_joinrealpath_node(path, rest, seen):
+    """CPython 3.12 `posixpath._joinrealpath` (strict=False), statement for statement as
+    `joinRealpath` (pyfs.ts) ports it, with each `lstat`/`readlink` handed the name as Node's fs
+    writes it (`_os_text`: an unencodable lone surrogate is U+FFFD), the string itself kept."""
+    if rest.startswith("/"):
+        rest = rest[1:]
+        path = "/"
+    while rest:
+        name, _sep, rest = rest.partition("/")
+        if not name or name == ".":
+            continue
+        if name == "..":
+            if path:
+                path, name = _os.path.split(path)
+                if name == "..":
+                    path = _os.path.join(path, "..", "..")
+            else:
+                path = ".."
+            continue
+        newpath = _os.path.join(path, name)
+        try:
+            is_link = _stat.S_ISLNK(_os.lstat(_os_text(newpath)).st_mode)
+        except OSError:
+            is_link = False
+        if not is_link:
+            path = newpath
+            continue
+        if newpath in seen:
+            path = seen[newpath]
+            if path is not None:
+                continue
+            return _os.path.join(newpath, rest), False
+        seen[newpath] = None
+        path, ok = _posix_joinrealpath_node(path, _os.readlink(_os_text(newpath)), seen)
+        if not ok:
+            return _os.path.join(path, rest), False
+        seen[newpath] = path
+    return path, True
+
+
+def _posix_resolve_node(path):
+    """`Path(path).resolve()` (3.12, strict=False) of a POSIX path holding a lone surrogate CPython
+    cannot encode: the walk and the loop check on the names Node's fs receives (`pyResolve`'s, the
+    G2 path policy), the caller's characters kept in the answer as Node keeps them."""
+    resolved = _os.path.abspath(_posix_joinrealpath_node("", path, {})[0])
+    try:
+        _os.stat(_os_text(resolved))
+    except OSError as e:
+        if e.errno == _errno.ELOOP:
+            raise RuntimeError(f"Symlink loop from {resolved!r}") from None
+    return resolved
+
+
 def py_resolve(path, *_):
     """`pyResolve` (pyfs.ts): `str(Path(path).resolve())`, which it ports (`strict=False`) — 3.12's,
-    whose symlink loop raises `RuntimeError` (`stdlib312.path_resolve`)."""
-    return str(_stdlib312().path_resolve(path))
+    whose symlink loop raises `RuntimeError` (`stdlib312.path_resolve`).
+
+    J95-X (F1, and v0.40.0's answers restored): a POSIX path holding a lone surrogate CPython cannot
+    encode reaches the OS as Node's fs hands it over (`_posix_resolve_node`), as every fs adapter's
+    path does, where CPython raised `UnicodeEncodeError`. A `RuntimeError` (a symlink loop) or a
+    `ValueError` (an embedded NUL) leaves as the same class with JS's Error face, so a generated
+    `catch` holds it where v0.40.0's `except Exception` held it (J95-7B's catch takes JS errors
+    and `OSError` only)."""
+    try:
+        if _os.name != "nt" and isinstance(path, str) and _os_text(path) != path:
+            return _posix_resolve_node(path)
+        return str(_stdlib312().path_resolve(path))
+    except RuntimeError as error:
+        raise _PyResolveRuntimeError(str(error)) from None
+    except ValueError as error:
+        raise _PyResolveValueError(str(error)) from None
 
 
 def py_stat_is_dir(path, *_):
@@ -2997,17 +3342,6 @@ def py_lower(text, *_):
     return _js_m_toLowerCase(text)
 
 
-def frame(prompt, *_):
-    """`frame` (replynative.ts): `bantamkit.replynative.frame`, which replynative.ts ports (#292),
-    the call the G3 `fireOn` row made before memory/skills.ts was compiled (J94-6). A `str`
-    answers a `str` (the row's `str` contract); anything else is refused."""
-    if not isinstance(prompt, str):
-        raise TypeError("ts2py: frame of anything but a string is outside the subset")
-    from ..replynative import frame as _frame
-
-    return str(_frame(prompt))
-
-
 def load_skill(name, *_):
     """`loadSkill` (assets.ts): `bantamkit.assets.load_skill`."""
     from ..assets import load_skill as _load
@@ -3015,64 +3349,18 @@ def load_skill(name, *_):
     return _load(name)
 
 
-def via_enabled(*_):
-    """`viaEnabled` (touch/context.ts): `touch.context.via_enabled`, read every call."""
-    from ..touch import context as _context
+def load_lang(name, *_):
+    """`loadLang` (assets.ts): `bantamkit.assets.load_lang`, which it mirrors (J95-1C); a missing
+    asset is the `AssetNotFound` row's class (a subclass of the reference's), same message."""
+    from ..assets import AssetNotFound as _AssetNotFound
+    from ..assets import load_lang as _load
 
-    return _context.via_enabled()
-
-
-def via_pick(graph, paths, exclude, weigh, *_):
-    """`viaPick` (touch/context.ts): `touch.context.via_pick`; `(fact, path)` as an array."""
-    from ..touch import context as _context
-
-    got = _context.via_pick(graph, list(paths), set(exclude), weigh)
-    return None if got is None else [got[0], got[1]]
-
-
-def via_label(path, graph, *_):
-    """`viaLabel` (touch/context.ts): `touch.context.via_label`."""
-    from ..touch import context as _context
-
-    return _context.via_label(path, graph)
-
-
-def file_links(file, layers, *_):
-    """`fileLinks` (touch/recallfile.ts): the repository half of the reference's `recall_file`,
-    its calls in its order, on the hand-written touch modules; the layers as the Python layers."""
-    from ..memory.component import _python_layers
-    from ..memory.store import utc_now
-    from ..storage.tiers import current_cwd
-    from ..touch import recallfile as rf
-    from ..touch.graph import TouchGraph
-    from ..touch.log import TouchLog
-    from ..touch.refs import FileSet, shortest_suffix
-    from ..touch.repo import find_repo, ls_files
-
-    def ended(said):
-        return {"said": said, "history": "", "names": [], "none": ""}
-
-    cwd = current_cwd()
-    repo = None if cwd is None else find_repo(cwd)
-    if repo is None:
-        return ended(rf.FILE_NOT_IN_REPO)
-    home = _pathlib.Path.home()
-    graph = TouchGraph(home, repo).load(_python_layers(layers))
-    if graph is None:
-        graph = {"files": ls_files(repo) or [], "strong": {}, "weak": {}}
-    fs = FileSet([f for f in graph["files"] if isinstance(f, str)])
-    want = rf.normalize_file(file)
-    found = fs.matches(want)
-    if not found:
-        return ended(rf.FILE_UNKNOWN.format(file=want))
-    if len(found) > 1:
-        return ended(rf.ambiguous(want, found, fs))
-    path = found[0]
-    suffix = shortest_suffix(path, fs)
-    history = rf.history_line(repo, path, TouchLog(home, repo.id).read(), suffix)
-    names = rf.linked_names(graph, path, utc_now())
-    none = f"{history}\n\n{rf.FILE_NO_FACTS.format(suffix=suffix)}"
-    return {"said": None, "history": history, "names": list(names), "none": none}
+    try:
+        return _load(name)
+    except _AssetNotFound as error:
+        if isinstance(error, _JsError):
+            raise
+        raise _asset_not_found(error) from None
 
 
 # ---------------------------------------------------------------- J90-2 (#316 G4): lock, hotindex
@@ -3195,22 +3483,6 @@ def dump_js_value(value, options=_JS_UNDEFINED, float_key=_JS_UNDEFINED, *_):
         ensure_ascii=opt("ensureAscii", True) is not False,
         separators=None if separators is None else (separators[0], separators[1]),
     )
-
-
-def extract_refs(text, *_):
-    """`extractRefs` (runtime-ts/src/touch/refs.ts): `bantamkit.touch.refs.extract_refs`, which it
-    ports (#200)."""
-    from ..touch.refs import extract_refs as reference
-
-    return reference(text)
-
-
-def fact_refs(description, keywords, body, *_):
-    """`factRefs` (runtime-ts/src/touch/refs.ts): `bantamkit.touch.refs.fact_refs`, which it ports
-    (#200), the keywords as a list."""
-    from ..touch.refs import fact_refs as reference
-
-    return reference(description, list(keywords), body)
 
 
 # ---------------------------------------------------------------- J90-3 (#316 G4): coldindex,
@@ -3428,28 +3700,180 @@ def spawn_retention_child(cwd, home, *_):
     else:
         kwargs["start_new_session"] = True
     try:
+        # J95-X (F1): each argv string as Node's spawn writes it (`_os_text`: an unencodable lone
+        # surrogate is U+FFFD), where CPython's own encode raised and the spawn answered False.
         subprocess.Popen(
-            [sys.executable, "-m", "bantamkit.storage.retention", cwd, home], **kwargs
+            [sys.executable, "-m", "bantamkit.storage.retention", _os_text(cwd), _os_text(home)],
+            **kwargs,
         )
     except Exception:  # noqa: BLE001 - a spawn this cannot make is never a failed session
         return False
     return True
 
 
-def touch_reducer(rows, *_):
-    """`touchReducer` (runtime-ts/src/touch/log.ts): `bantamkit.touch.log.touch_reducer`, which it
-    ports (#200; `--suite touch-log` compares the two); the reference's retention folded with it."""
-    from ..touch.log import touch_reducer as _reducer
+def hook_message(error, *_):
+    """`message` (runtime-ts/src/hookmessage.ts): the text a hook arm logs for a caught error,
+    the hand-written hook's `_message`, `str(e) or e.__class__.__name__`: CPython's sentence for
+    an OSError, as the ruled `nativeError` row keeps it (J95-6)."""
+    return str(error) or error.__class__.__name__
 
-    return _reducer(rows)
 
 
-def native_memory_dir(home, *_):
-    """`nativeMemoryDir` (runtime-ts/src/hookadapter.ts): `bantamkit.hookadapter.native_memory_dir`,
-    which it ports (RULING Q1.2 without the transcript branch, J69-7)."""
-    from ..hookadapter import native_memory_dir as _resolve
+# ---------------------------------------------------------- J95-7 (#316 G7): hookio.ts
 
-    return _resolve(home)
+
+def hook_write_stdout(text, *_):
+    """`writeStdout` (runtime-ts/src/hookio.ts): the hand-written hook's `_emit`/`_emit_text`, the
+    text's strict UTF-8 bytes on `sys.stdout.buffer`, flushed."""
+    import sys as _sys
+
+    _sys.stdout.buffer.write(text.encode("utf-8"))
+    _sys.stdout.buffer.flush()
+    return _JS_UNDEFINED
+
+
+def hook_set_env(name, value, *_):
+    """`setEnv` (runtime-ts/src/hookio.ts): `os.environ[name] = value`."""
+    _os.environ[name] = value
+    return _JS_UNDEFINED
+
+
+def hook_update_signal(home, warn, *_):
+    """`updateSignal` (runtime-ts/src/hookio.ts): node-only by ruling Q2.4, no line."""
+    return {"line": None, "state": None, "probe": "node-only"}
+
+
+def _hook_decoded(raw):
+    if raw is None:
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", "replace")
+    return str(raw)
+
+
+def hook_compact_child(store_root, budget, reserve, *_):
+    """`compactChild` (runtime-ts/src/hookio.ts): `python -m bantamkit.memory compact`, the
+    hand-written `_compact_if_needed`'s child: utf-8 with replacement, bounded at 8 s."""
+    import subprocess as _subprocess
+    import sys as _sys
+
+    command = [
+        _sys.executable,
+        "-m",
+        "bantamkit.memory",
+        "compact",
+        "--store",
+        str(store_root),
+        "--budget",
+        _js_str(budget),
+        "--reserve",
+        _js_str(reserve),
+    ]
+    try:
+        done = _subprocess.run(  # argv list, no shell, all values ours
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8.0,
+            check=False,
+        )
+        status = done.returncode
+        out = f"{done.stdout or ''}{done.stderr or ''}".strip()
+    except _subprocess.TimeoutExpired as e:
+        status = None
+        out = f"{_hook_decoded(e.stdout)}{_hook_decoded(e.stderr)}".strip()
+    except OSError as e:
+        status = None
+        out = str(e) or e.__class__.__name__
+    return {"status": status, "out": out}
+
+
+def hook_dream_child(cwd, *_):
+    """`dreamChild` (runtime-ts/src/hookio.ts): `python -c _DREAM_CHILD cwd`, the hand-written
+    `_maybe_dream`'s child and fields, bounded by the hand-written hook's own `_dream_timeout_ms`
+    (read from there, so the env name stays out of this module, which `memory/divergence.py`'s
+    writer-lever scan reads)."""
+    import signal as _signal
+    import subprocess as _subprocess
+    import sys as _sys
+
+    from bantamkit.hookadapter import _DREAM_CHILD, _dream_timeout_ms
+
+    status = None
+    sig = None
+    timed_out = False
+    stdout = ""
+    stderr = ""
+    try:
+        done = _subprocess.run(  # argv list, no shell, the script is ours
+            # J95-X (F1): the cwd as Node's spawn writes an argv string (`_os_text`: an unencodable
+            # lone surrogate is U+FFFD), where CPython's own encode raised `UnicodeEncodeError`.
+            [_sys.executable, "-c", _DREAM_CHILD, _os_text(cwd)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_dream_timeout_ms() / 1000.0,
+            check=False,
+        )
+        status = done.returncode
+        stdout, stderr = done.stdout or "", done.stderr or ""
+        if status is not None and status < 0:
+            try:
+                sig = _signal.Signals(-status).name
+            except ValueError:
+                sig = None
+    except _subprocess.TimeoutExpired as e:
+        timed_out = True
+        stdout, stderr = _hook_decoded(e.stdout), _hook_decoded(e.stderr)
+    except OSError as e:
+        stderr = str(e) or e.__class__.__name__
+    return {
+        "stdout": stdout,
+        "status": status,
+        "signal": sig,
+        "timedOut": timed_out,
+        "error": stderr.strip()[:400],
+    }
+
+
+def hook_context_weight(*_):
+    """`contextWeight` (runtime-ts/src/hookio.ts): the shim's `retrieval.W_CONTEXT`, read now."""
+    from bantamkit.memory import retrieval as _retrieval
+
+    return _retrieval.W_CONTEXT
+
+
+def hook_native_realpath(filename, *_):
+    """`nativeRealpath` (runtime-ts/src/hookio.ts): `os.path.realpath`; on Windows `realDir`, as
+    Node answers there (J95-F, owner ruling 2026-12-05 "win32 realpath as Node"): the native
+    realpath, else `path.resolve`. Unmeasured on Windows."""
+    if _os.name == "nt":
+        try:
+            return realpath_sync_native(filename)
+        except Exception:  # noqa: BLE001 - `realDir`'s bare catch
+            return path_resolve(filename)
+    return _os.path.realpath(filename)
+
+
+def hook_same_store(store, profile, *_):
+    """`sameStore` (runtime-ts/src/hookio.ts): `os.path.realpath` of both, compared. J95-X (F1): of
+    each path as the OS receives it (`_os_text`, the G2 path policy `py_realpath` follows), so a cwd
+    holding a lone surrogate CPython cannot encode no longer raises `UnicodeEncodeError` here."""
+    return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
+
+
+def hook_cut_out(text, n, *_):
+    """`cutOut` (runtime-ts/src/hookio.ts): the first `n` code points (job62 row 7)."""
+    return text[: int(n)]
+
+
+def hook_prompt_chars(prompt, *_):
+    """`promptChars` (runtime-ts/src/hookio.ts): `len(prompt)`, code points (the ruled
+    `promptFingerprint.chars` row; J95-7B)."""
+    return len(prompt)
 
 
 def has_bantamkit_hooks(path, *_):
@@ -3690,42 +4114,251 @@ def py_os_error_at(error, path, *_):
     return str(OSError(error.errno, error.strerror, str(path)))
 
 
-def spawn_sync(command, options=_JS_UNDEFINED, *rest):
-    """`spawnSync(command, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`,
-    where shiftwork.ts runs a relay probe: Python is the reference, `shiftwork.py`'s
-    `_probe_passes`, `subprocess.run(command, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL,
-    timeout=timeout / 1000)` (which kills the shell with SIGKILL at the timeout, as the port's
-    `killSignal` asks since J93-2). Answers `{status}` with the exit status, or `{status: null,
-    error}` when the shell could not start or ran past the timeout."""
+def spawn_sync(command, args=_JS_UNDEFINED, options=_JS_UNDEFINED, *rest):
+    """`spawnSync` in the three calls the subset makes, each answered as the object Node returns
+    (`status`, `signal`, `error`, `stdout` where the call reads it):
+
+    - `spawnSync(command, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`,
+      where shiftwork.ts runs a relay probe: Python is the reference, `shiftwork.py`'s
+      `_probe_passes`, `subprocess.run(command, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL,
+      timeout=timeout / 1000)` (which kills the shell with SIGKILL at the timeout, as the port's
+      `killSignal` asks since J93-2). Answers `{status}` with the exit status, or `{status: null,
+      error}` when the shell could not start or ran past the timeout.
+    - J95-4 (touch/repo `gitRuns`): `spawnSync(file, argv, {env, timeout, windowsHide: true,
+      stdio: 'ignore'})`: `_spawn_quiet`.
+    - J95-4 (touch/repo `git`): `spawnSync(file, argv, {cwd, env, timeout, windowsHide: true,
+      encoding: 'buffer', maxBuffer})`: `_spawn_capped`.
+    """
     import subprocess as _subprocess
 
-    keys = {"shell", "cwd", "stdio", "timeout", "killSignal"}
+    if options is _JS_UNDEFINED and isinstance(args, dict):
+        options = args
+        keys = {"shell", "cwd", "stdio", "timeout", "killSignal"}
+        if (
+            rest
+            or not isinstance(command, str)
+            or set(options) != keys
+            or options["shell"] is not True
+            or options["stdio"] != "ignore"
+            or options["killSignal"] != "SIGKILL"
+        ):
+            raise TypeError(
+                "ts2py: spawnSync of anything but a relay probe's call is outside the subset"
+            )
+        try:
+            done = _subprocess.run(
+                command,
+                shell=True,
+                cwd=options["cwd"],
+                stdin=_subprocess.DEVNULL,
+                stdout=_subprocess.DEVNULL,
+                stderr=_subprocess.DEVNULL,
+                timeout=options["timeout"] / 1000,
+                check=False,
+            )
+        except (OSError, _subprocess.SubprocessError) as error:
+            return {"status": None, "error": error}
+        return {"status": done.returncode}
     if (
         rest
         or not isinstance(command, str)
+        or not isinstance(args, list)
+        or not all(isinstance(a, str) for a in args)
         or not isinstance(options, dict)
-        or set(options) != keys
-        or options["shell"] is not True
-        or options["stdio"] != "ignore"
-        or options["killSignal"] != "SIGKILL"
+        or not isinstance(options.get("env"), dict)
+        or options.get("windowsHide") is not True
+        or type(options.get("timeout")) not in (int, float)
     ):
-        raise TypeError(
-            "ts2py: spawnSync of anything but a relay probe's call is outside the subset"
+        raise TypeError("ts2py: spawnSync of anything but git's calls is outside the subset")
+    env = {str(k): str(v) for k, v in options["env"].items()}
+    if set(options) == {"env", "timeout", "windowsHide", "stdio"} and options["stdio"] == "ignore":
+        return _spawn_quiet([command, *args], env, options["timeout"])
+    if (
+        set(options) == {"cwd", "env", "timeout", "windowsHide", "encoding", "maxBuffer"}
+        and options["encoding"] == "buffer"
+        and isinstance(options["cwd"], str)
+        and type(options["maxBuffer"]) in (int, float)
+    ):
+        return _spawn_capped(
+            [command, *args], options["cwd"], env, options["timeout"], options["maxBuffer"]
         )
+    raise TypeError("ts2py: spawnSync of anything but git's calls is outside the subset")
+
+
+# Win32 `CREATE_NO_WINDOW`: what Node's `windowsHide: true` sets for a console child (#208 N3).
+_CREATE_NO_WINDOW = 0x08000000
+
+
+def _no_window():
+    """The spawn kwargs for `windowsHide: true`: `creationflags=CREATE_NO_WINDOW` on win32 (so a
+    git child never flashes a console window, #208 N3), nothing elsewhere (platform-checked: the
+    argument is Windows-only)."""
+    import subprocess as _subprocess
+    import sys as _sys
+
+    if _sys.platform == "win32":
+        return {"creationflags": getattr(_subprocess, "CREATE_NO_WINDOW", _CREATE_NO_WINDOW)}
+    return {}
+
+
+def _spawn_error(code):
+    """An OSError of the errno named `code`, as Node's `spawnSync` sets `error` (its `code` is
+    what a compiled read of `r.error.code` answers)."""
+    number = getattr(_errno, code)
+    return OSError(number, f"spawnSync {code}")
+
+
+def _signal_name(returncode):
+    """Node's `signal` for a child a signal ended (a negative `returncode`), else None."""
+    import signal as _signal
+
+    if returncode >= 0:
+        return None
     try:
-        done = _subprocess.run(
-            command,
-            shell=True,
-            cwd=options["cwd"],
+        return _signal.Signals(-returncode).name
+    except ValueError:
+        return f"SIG{-returncode}"
+
+
+def _spawn_quiet(argv, env, timeout):
+    """`spawnSync(argv[0], argv[1:], {env, timeout, windowsHide: true, stdio: 'ignore'})`: the
+    reference's `_git_runs` (`subprocess.run`, every stream DEVNULL, `timeout / 1000`). Past the
+    timeout the child is killed and the answer is Node's `{status: null, signal, error: ETIMEDOUT}`;
+    a spawn that fails is `{status: null, error}` with the OSError (`code` its errno's name);
+    otherwise `{status, signal}` (a signal: `status` null and its name)."""
+    import subprocess as _subprocess
+
+    try:
+        done = _subprocess.run(  # argv list, no shell
+            argv,
             stdin=_subprocess.DEVNULL,
             stdout=_subprocess.DEVNULL,
             stderr=_subprocess.DEVNULL,
-            timeout=options["timeout"] / 1000,
+            timeout=timeout / 1000,
+            env=env,
             check=False,
+            **_no_window(),
         )
-    except (OSError, _subprocess.SubprocessError) as error:
-        return {"status": None, "error": error}
-    return {"status": done.returncode}
+    except _subprocess.TimeoutExpired:
+        return {"status": None, "signal": "SIGKILL", "error": _spawn_error("ETIMEDOUT")}
+    except OSError as error:
+        return {"status": None, "signal": None, "error": error}
+    signal = _signal_name(done.returncode)
+    return {"status": None if signal else done.returncode, "signal": signal}
+
+
+def _spawn_capped(argv, cwd, env, timeout, cap):
+    """`spawnSync(argv[0], argv[1:], {cwd, env, timeout, windowsHide: true, encoding: 'buffer',
+    maxBuffer: cap})`, as Node bounds it (J95-4, owner ruling 2026-12-04 Q15): stdin empty, stdout
+    and stderr each read to at most `cap` bytes; one byte more kills the child and answers
+    `{status: null, error: ENOBUFS}` (no unbounded read), running past `timeout` ms kills it and
+    answers `{status: null, signal, error: ETIMEDOUT}`, a spawn that fails `{status: null, error}`;
+    otherwise `{status, signal, stdout}` with stdout the bytes read (a Buffer). The child is always
+    reaped before the answer."""
+    import subprocess as _subprocess
+    import threading as _threading
+
+    try:
+        child = _subprocess.Popen(  # argv list, no shell
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=_subprocess.DEVNULL,
+            stdout=_subprocess.PIPE,
+            stderr=_subprocess.PIPE,
+            **_no_window(),
+        )
+    except OSError as error:
+        return {"status": None, "signal": None, "error": error, "stdout": None}
+    over = _threading.Event()
+    held = [bytearray(), bytearray()]
+
+    def drain(stream, buf):
+        try:
+            while True:
+                chunk = stream.read1(65536)
+                if not chunk:
+                    return
+                buf += chunk
+                if len(buf) > cap:
+                    over.set()
+                    return
+        except (OSError, ValueError):
+            return
+
+    readers = [
+        _threading.Thread(target=drain, args=(child.stdout, held[0]), daemon=True),
+        _threading.Thread(target=drain, args=(child.stderr, held[1]), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    deadline = _time.monotonic() + timeout / 1000
+    timed_out = False
+    for reader in readers:
+        while reader.is_alive() and not over.is_set():
+            left = deadline - _time.monotonic()
+            if left <= 0:
+                timed_out = True
+                break
+            reader.join(min(left, 0.05))
+        if timed_out or over.is_set():
+            break
+    if not timed_out and not over.is_set():
+        try:
+            child.wait(max(deadline - _time.monotonic(), 0))
+        except _subprocess.TimeoutExpired:
+            timed_out = True
+    killed = timed_out or over.is_set()
+    if killed:
+        child.kill()
+    child.wait()
+    for reader in readers:
+        # A killed child's grandchild can hold a pipe open: give the readers a moment, never wait
+        # on them (the reference's `subprocess.run` only waits for the killed child itself).
+        reader.join(0.2 if killed else None)
+    if not any(reader.is_alive() for reader in readers):
+        child.stdout.close()
+        child.stderr.close()
+    # Every answer holds the four members `git()` reads, `error` undefined when there is none (as
+    # Node leaves it); a killed child's partial `stdout` is the bytes read so far.
+    if over.is_set():
+        return {
+            "status": None,
+            "signal": None,
+            "error": _spawn_error("ENOBUFS"),
+            "stdout": bytes(held[0]),
+        }
+    if timed_out:
+        return {
+            "status": None,
+            "signal": "SIGKILL",
+            "error": _spawn_error("ETIMEDOUT"),
+            "stdout": bytes(held[0]),
+        }
+    signal = _signal_name(child.returncode)
+    return {
+        "status": None if signal else child.returncode,
+        "signal": signal,
+        "error": _JS_UNDEFINED,
+        "stdout": bytes(held[0]),
+    }
+
+
+def access_sync(path, mode=_JS_UNDEFINED, *rest):
+    """`fs.accessSync(path, X_OK)` (J95-4, touch/repo's stat walk, POSIX only): `access(2)` with
+    the real uid, which `os.access` calls. A path that cannot be stat'ed raises that OSError
+    (ENOENT, ENOTDIR, as Node's binding gets them); one this user may not execute is EACCES. J95-6:
+    `R_OK` (4) too (hooknative's `readableFile`), one this user may not read being EACCES. Only the
+    `X_OK` (1) and `R_OK` (4) modes are in the subset."""
+    if rest or isinstance(mode, bool) or mode not in (1, 4):
+        raise TypeError(
+            "ts2py: fs.accessSync with a mode other than X_OK or R_OK is outside the subset"
+        )
+    target = _node_path(path, "fs.accessSync")
+    _os.stat(target)
+    if not _os.access(target, _os.X_OK if mode == 1 else _os.R_OK):
+        raise OSError(_errno.EACCES, _os.strerror(_errno.EACCES), path)
+    return _JS_UNDEFINED
 
 
 def load_schema(name, *_):
@@ -3912,6 +4545,30 @@ class Dirent(_JsObject):
         return self._js_kind == "link"
 
 
+def _dirent_kind_nt(entry):
+    """`_dirent_kind` on Windows (J95-J, owner ruling 2026-12-04: fix before 1.0.0). libuv's
+    `scandir` types an entry with FILE_ATTRIBUTE_REPARSE_POINT `UV__DT_LINK` (src/win/fs.c), so
+    Node's `Dirent` answers a junction `isSymbolicLink()`; CPython's `DirEntry.is_symlink()` is
+    true only for IO_REPARSE_TAG_SYMLINK and `is_dir(follow_symlinks=False)` true for a junction.
+    A name-surrogate reparse point (`_nt_link`, J94-OF's test) is a link here, read from
+    `entry.stat(follow_symlinks=False)`, which on Windows is the entry's cached find data (no
+    system call). Unmeasured on Windows until CI runs the nt-only test."""
+    # J95-F (W1, owner ruling 2026-12-05): libuv 1.52.1 src/win/fs.c `fs__scandir`, exactly:
+    #   if (info->FileAttributes & FILE_ATTRIBUTE_DEVICE) dirent->d_type = UV__DT_CHAR;
+    #   else if (info->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) dirent->d_type = UV__DT_LINK;
+    #   else if (info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) dirent->d_type = UV__DT_DIR;
+    #   else dirent->d_type = UV__DT_FILE;
+    # ANY reparse point is a link (a cloud placeholder, a dedup file, an app execution alias).
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    if attributes & _FILE_ATTRIBUTE_DEVICE:
+        return "other"
+    if attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+        return "link"
+    if attributes & _FILE_ATTRIBUTE_DIRECTORY:
+        return "dir"
+    return "file"
+
+
 def _dirent_kind(entry):
     if entry.is_symlink():
         return "link"
@@ -3926,8 +4583,9 @@ def _readdir_dirents(path):
     """`fs.readdirSync(path, {withFileTypes: true})`: a `Dirent` per entry in the directory's own
     order, each name decoded as `readdir_sync` decodes it (UTF-8 with U+FFFD; on Windows each lone
     surrogate U+FFFD)."""
+    kind = _dirent_kind_nt if _os.name == "nt" else _dirent_kind
     with _os.scandir(path) as it:
-        entries = [(entry.name, _dirent_kind(entry)) for entry in it]
+        entries = [(entry.name, kind(entry)) for entry in it]
     if "".join(name for name, _ in entries).isascii():
         return [Dirent(name, kind) for name, kind in entries]
     if _os.name == "nt":
@@ -4058,64 +4716,6 @@ def py_lstrip(s, *_):
     return s.lstrip()
 
 
-def is_agent_id(s, *_):
-    """`isAgentId(s)` (runtime-ts/src/touch/log.ts, `AGENT_ID.test(s)`): Python is the reference,
-    `bantamkit.touch.log.AGENT_ID.fullmatch(s)` (`[A-Za-z0-9_-]{1,64}`, the whole string)."""
-    from bantamkit.touch.log import AGENT_ID
-
-    if type(s) is not str:
-        raise TypeError("ts2py: isAgentId of anything but a string is outside the subset")
-    return AGENT_ID.fullmatch(s) is not None
-
-
-def _repo_out(repo):
-    """A hand-written `bantamkit.touch.repo.Repo` as the plain object `findRepo` answers."""
-    if repo is None:
-        return None
-    return {"top": repo.top, "gitdir": repo.gitdir, "id": repo.id}
-
-
-def find_repo(cwd, *_):
-    """`findRepo(cwd)` (runtime-ts/src/touch/repo.ts, G7, not compiled): Python is the reference,
-    `bantamkit.touch.repo.find_repo`, its `Repo` answered as the plain object `{top, gitdir, id}`
-    the TypeScript returns (null for none)."""
-    from bantamkit.touch.repo import find_repo as _find
-
-    if type(cwd) is not str:
-        raise TypeError("ts2py: findRepo of anything but a string is outside the subset")
-    return _repo_out(_find(cwd))
-
-
-def rel_path(repo, p, *_):
-    """`relPath(repo, p)` (runtime-ts/src/touch/repo.ts): Python is the reference,
-    `bantamkit.touch.repo.relpath` of the `Repo` the plain object names."""
-    from bantamkit.touch.repo import Repo, relpath
-
-    if not isinstance(repo, dict) or type(p) is not str:
-        raise TypeError("ts2py: relPath of anything but a repo and a string is outside the subset")
-    return relpath(Repo(top=repo["top"], gitdir=repo["gitdir"], id=repo["id"]), p)
-
-
-class TouchLog(_JsObject):
-    """`new TouchLog(home, repoId).read()` (runtime-ts/src/touch/log.ts, G7, not compiled): Python
-    is the reference, `bantamkit.touch.log.TouchLog(home, repo_id).read()`, the rows as the dicts
-    it reads them as."""
-
-    _js_name = "TouchLog"
-    _js_own = frozenset({"read"})
-    _js_own_methods = frozenset({"read"})
-
-    def __init__(self, home=_JS_UNDEFINED, repo_id=_JS_UNDEFINED, *_):
-        from bantamkit.touch.log import TouchLog as _Log
-
-        if type(home) is not str or type(repo_id) is not str:
-            raise TypeError("ts2py: a TouchLog of anything but two strings is outside the subset")
-        object.__setattr__(self, "_js_log", _Log(home, repo_id))
-
-    def read(self, *_):
-        return self._js_log.read()
-
-
 def path_is_absolute(p, *_):
     """`path.isAbsolute(p)`: lib/path.js. POSIX: the first character is `/`. Windows: the first
     character is `/` or `\\`, or a drive letter, `:` and one of them (`win32.isAbsolute`, ported
@@ -4160,7 +4760,15 @@ def readlink_sync(path, *rest):
         raise TypeError("ts2py: fs.readlinkSync options are outside the subset")
     p = _node_path(path, "fs.readlinkSync")
     if _os.name == "nt":
-        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in _os.readlink(p))
+        # J95-F (W3, owner ruling 2026-12-05): libuv's `fs__readlink_handle` answer (`\\??\\`
+        # stripped from a drive-letter target, `\\??\\UNC\\` read as `\\\\`), where CPython's
+        # `os.readlink` answers `\\\\?\\C:\\t`. A reparse point it does not read is EINVAL
+        # (`ERROR_SYMLINK_NOT_SUPPORTED`; unmeasured on Windows).
+        _os.lstat(p)  # a missing path fails as CPython words it
+        target = _nt_readlink(p)
+        if target is None:
+            raise OSError(_errno.EINVAL, "Invalid argument", p)
+        return "".join("�" if 0xD800 <= ord(c) <= 0xDFFF else c for c in target)
     return _os.readlink(_os.fsencode(p)).decode("utf-8", "replace")
 
 
@@ -4176,3 +4784,16 @@ def is_os_error(e, *_):
     if isinstance(e, _JsError):
         return isinstance(e.__dict__.get("code"), str)
     return False
+
+
+def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
+    """`resolveEventLogPath(env, store, start)` (runtime-ts/src/mcpreport.ts, G9, not compiled):
+    Python is the reference, `bantamkit.mcpreport.resolve_event_log_path`, an undefined argument
+    handed over as None and its `Path` answered as the string `pyJoin` spells (`str(Path)`), None
+    as null (J95-2)."""
+    from bantamkit.mcpreport import resolve_event_log_path as _resolve
+
+    store = None if store is _JS_UNDEFINED else store
+    start = None if start is _JS_UNDEFINED else start
+    got = _resolve(env, store=store, start=start)
+    return None if got is None else str(got)

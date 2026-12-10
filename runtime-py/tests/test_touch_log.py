@@ -254,24 +254,46 @@ def test_git_on_path_never_counts_a_batch_file(tmp_path):
     ids=["timeout", "spawn-error", "signal"],
 )
 def test_git_on_path_retries_incomplete_probes(tmp_path, monkeypatch, first):
+    """#347: a spawn error or a signal is never kept; a timeout is kept `GIT_PROBE_TIMEOUT_TTL_S`
+    (owner ruling 2026-12-04 Q13 (a)), in memory and on disk, then retried.
+
+    platform-checked: no process is started; `subprocess.run` (the generated module's spawn
+    adapter's call) is replaced, and the candidate is a plain file the stat walk finds
+    (`windows=False`).
+    """
+    import os
+
     from bantamkit.touch import repo
 
-    candidate = tmp_path / "git"
-    candidate.touch()
+    (tmp_path / "git").write_text("x", encoding="utf-8")
+    (tmp_path / "git").chmod(0o755)
     state = tmp_path / "state"
-    monkeypatch.setattr(repo, "_GIT_FOUND", {})
-    monkeypatch.setattr(repo, "_git_candidate", lambda *args: str(candidate))
+    repo._forget_probes()
     run = Mock(side_effect=[first, subprocess.CompletedProcess(["git"], 0)])
-    monkeypatch.setattr(repo.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
+    timeout = isinstance(first, subprocess.TimeoutExpired)
 
-    assert git_on_path(str(tmp_path), state_dir=str(state)) is False
-    assert not (state / GIT_PROBE_FILE).exists()
-    assert git_on_path(str(tmp_path), state_dir=str(state)) is True
-    assert json.loads((state / GIT_PROBE_FILE).read_text(encoding="utf-8"))["ok"] is True
-    assert git_on_path(str(tmp_path), state_dir=str(state)) is True
-    monkeypatch.setattr(repo, "_GIT_FOUND", {})
-    assert git_on_path(str(tmp_path), state_dir=str(state)) is True
+    assert git_on_path(str(tmp_path), "", False, str(state)) is False
+    f = state / GIT_PROBE_FILE
+    if timeout:
+        kept = json.loads(f.read_text(encoding="utf-8"))
+        assert kept["timeout"] is True and "ok" not in kept and len(kept["key"]) == 16
+        assert git_on_path(str(tmp_path), "", False, str(state)) is False  # kept in memory
+        repo._forget_probes()
+        assert git_on_path(str(tmp_path), "", False, str(state)) is False  # kept on disk
+        assert run.call_count == 1
+        old = f.stat().st_mtime - repo.GIT_PROBE_TIMEOUT_TTL_S - 5
+        os.utime(f, (old, old))
+        repo._forget_probes()  # the in-memory entry is as old as the file
+    else:
+        assert not f.exists()
+    assert git_on_path(str(tmp_path), "", False, str(state)) is True
+    assert json.loads(f.read_text(encoding="utf-8"))["ok"] is True
+    assert git_on_path(str(tmp_path), "", False, str(state)) is True
+    repo._forget_probes()
+    assert git_on_path(str(tmp_path), "", False, str(state)) is True
     assert run.call_count == 2  # completed results still use both caches
+    repo._forget_probes()
 
 
 def _fake_git(d: Path, code: int) -> Path:
@@ -346,10 +368,14 @@ def test_git_probe_keys_the_path_entry_as_written(tmp_path):
 def test_git_spawns_hide_the_console_window_on_windows(monkeypatch):
     """#208 N3: both git spawns pass `CREATE_NO_WINDOW` on win32 (`windowsHide`), none on POSIX.
 
-    platform-checked: no process is started; `subprocess.run` is replaced and only its kwargs
+    platform-checked: no process is started; `subprocess.run` (the probe) and `subprocess.Popen`
+    (`git`), which the generated module's spawn adapter calls, are replaced and only their kwargs
     are read, with `sys.platform` set to each value in turn.
     """
-    import bantamkit.touch.repo as repo_mod
+    import io
+
+    from bantamkit._generated import _ts2py_adapters as adapters
+    from bantamkit.touch import repo as repo_mod
 
     seen: list[dict] = []
 
@@ -357,15 +383,31 @@ def test_git_spawns_hide_the_console_window_on_windows(monkeypatch):
         seen.append(kw)
         return subprocess.CompletedProcess(argv, 0, b"", b"")
 
-    monkeypatch.setattr(repo_mod.subprocess, "run", fake_run)
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            seen.append(kw)
+            self.stdout, self.stderr, self.returncode = io.BytesIO(), io.BytesIO(), 0
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "Popen", FakePopen)
     r = repo_mod.Repo("/nowhere", "/nowhere/.git", "0" * 16)
-    monkeypatch.setattr(repo_mod.sys, "platform", "win32")
-    assert repo_mod._git_runs("/x/git") is True
+    probe = {"env": {}, "timeout": 2000, "windowsHide": True, "stdio": "ignore"}
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert adapters.spawn_sync("/x/git", ["--version"], probe)["status"] == 0
     assert repo_mod.git(r, ["status"]) == ""
     assert [k.get("creationflags") for k in seen] == [0x08000000, 0x08000000]
     seen.clear()
-    monkeypatch.setattr(repo_mod.sys, "platform", "darwin")
-    repo_mod._git_runs("/x/git")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    adapters.spawn_sync("/x/git", ["--version"], probe)
     repo_mod.git(r, ["status"])
     assert ["creationflags" in k for k in seen] == [False, False]
 

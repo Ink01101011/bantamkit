@@ -52,138 +52,67 @@ could hold borrowed text, so no code path can print one -- the same guard
 `mcpreport.py` uses against the host's log, applied here to bantamkit's own, because the
 log is a file on disk that anything can append to.
 
-THE CROSS-RUNTIME CONTRACT IS `docs/statusline.md`. `runtime-ts/src/statusline.ts`
-emits the same bytes and `tools/conformance/suites/statusline.mjs` compares the two as
-processes. Change the rendering there and in both runtimes, or not at all.
+THE CROSS-RUNTIME CONTRACT IS `docs/statusline.md`. Since #316 G7 (J95-2) this module is a
+shim: the line is computed by `bantamkit/_generated/statusline.py`, compiled from
+`runtime-ts/src/statusline.ts` by `tools/ts2py`, so a change to the rendering is a change to the
+TypeScript and a regeneration (`docs/porting.md`, *Generated modules*). The shim keeps the Python
+names: `Reading` a frozen dataclass, `parse` a list of tuples, `read_tail` bytes of a `Path`.
+`tools/conformance/suites/statusline.mjs` still compares the two runtimes as processes.
 """
 
 from __future__ import annotations
 
-import re
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from bantamkit.mcpreport import resolve_event_log_path
+from bantamkit._generated import statusline as _g
 
-from . import stdlib312 as _stdlib312
+#: How many of the log's most recent records the line describes (`statusline.ts`, `WINDOW`).
+WINDOW: int = _g.WINDOW
 
-#: How many of the log's most recent records the line describes.
-#:
-#: The bar answers "what is happening now", not "what has ever happened" -- that second
-#: question is `--mcp-report`'s and it reads both generations to answer it. A fixed
-#: window also makes the two counts on the line bounded, so the rendered string cannot
-#: grow with the size of somebody's log.
-WINDOW = 50
-
-#: The most bytes read off the end of the log, ever.
-#:
-#: The log rotates itself at 1 MiB (`eventlog.CAP_BYTES`), so under bantamkit's own
-#: default this branch never fires. It fires when `BANTAMKIT_EVENT_LOG` names a LITERAL
-#: path -- an operator can point that at anything, and a redraw path may not be at the
-#: mercy of how big that anything is. A partial first line is discarded, so the tail is
-#: parsed identically whether or not it was truncated.
-#:
-#: The rotated generation `<path>.1` is NOT read at all. It is history, and history is
-#: the analyst's job; a bar that reached back into it would report a fault the current
-#: session has already replaced.
-TAIL_BYTES = 262144
+#: The most bytes read off the end of the log, ever. The rotated generation `<path>.1` is NOT
+#: read at all.
+TAIL_BYTES: int = _g.TAIL_BYTES
 
 #: Every `outcome` `docs/eventlog.md` defines, and nothing else is renderable.
-#:
-#: A closed set, not a shape check: this is the guard that keeps an appended line from
-#: putting text of its own choosing on the operator's status bar.
-OUTCOMES = frozenset(
-    {
-        # memory_save
-        "saved",
-        "duplicate",
-        "refused-validation",
-        "refused-budget",
-        # memory_recall
-        "answered",
-        "empty-no-match",
-        "empty-unreadable-layer",
-        "empty-nothing-saved",
-        # validate_json
-        "valid",
-        "invalid",
-        # shiftwork_clock_in
-        "brief",
-        "escalate",
-        "success",
-        "error",
-        # shiftwork_clock_out / shiftwork_status
-        "ok",
-        "status",
-        # build_identity
-        "complete",
-        "partial",
-        # any handler that fell over
-        "raised",
-    }
-)
+OUTCOMES: frozenset[str] = frozenset(_g.OUTCOMES._items)
 
 #: The three outcomes that mean BANTAMKIT is in trouble, rather than the caller's input.
-#:
-#: * `raised` -- a handler fell over. There is no reading of that which is fine.
-#: * `refused-budget` -- the store's index budget stopped a save. This is the same
-#:   pressure `docs/status.md`'s `index-budget-low` warns about one step earlier; by the
-#:   time it is in the log the refusal has already happened.
-#: * `empty-unreadable-layer` -- a bound memory layer could not be listed. That is
-#:   `docs/status.md`'s `memory-layer-unreadable`, observed from the outside.
-#:
-#: Deliberately NOT here: `refused-validation` (the caller handed over a bad memory),
-#: `error` and `escalate` (the shiftwork register composing a refusal about a checkpoint,
-#: which is the tool working), `invalid` (a schema said no, which is the answer), and
-#: every `empty-*` that is simply nothing to recall. A bar that turned orange because a
-#: user typo'd a fact name is a bar the user learns to ignore.
-ADVERSE = ("raised", "refused-budget", "empty-unreadable-layer")
+ADVERSE: tuple[str, ...] = tuple(_g.ADVERSE)
 
-#: The host's log validates tool names with exactly this and so does `mcpreport.py`.
-#: `\Z`, not `$`: Python's `$` also matches before a trailing newline, so `"x\n"` passed and
-#: rendered a two-line status line where the port (JS `$`) dropped the record (register
-#: (nnnn), fixed in job67 J67-9; `tools/conformance/suites/statusline.mjs`, `newline-tool`).
-_TOOL = re.compile(r"^[a-z0-9_]{1,64}\Z")
+#: The host's log validates tool names with exactly this, and so does `mcpreport.py`.
+_TOOL = _g._TOOL
 
 #: U+1F7E2 / U+1F7E0 are the same two `docs/status.md` pins; U+26AA is this file's.
-ACTIVE = "bantamkit Active 🟢"
-DEGRADED = "bantamkit Degraded 🟠"
-UNKNOWN = "bantamkit Unknown ⚪"
+ACTIVE: str = _g.ACTIVE
+DEGRADED: str = _g.DEGRADED
+UNKNOWN: str = _g.UNKNOWN
 
 #: The separator. One space, U+00B7, one space.
-SEP = " · "
+SEP: str = _g.SEP
 
 #: The widest the line may be, in terminal columns (#189).
-#:
-#: Status bars are commonly ~80 columns. Every fixed part, every count (bounded by
-#: `WINDOW`) and every outcome (a closed vocabulary) fits well inside it; the one part that
-#: does not is the tool name, which `_TOOL` lets run to 64 characters. When the line would
-#: be wider, `render` shortens the TOOL -- never the outcome, the part an operator acts on
-#: -- and marks the cut with `ELLIPSIS`. A line that already fits is never touched.
-WIDTH = 80
+WIDTH: int = _g.WIDTH
 
 #: U+2026, one column: the mark a shortened tool name ends in.
-ELLIPSIS = "\u2026"
+ELLIPSIS: str = _g.ELLIPSIS
 
 #: The three state emoji: East-Asian Wide, two columns each. Every other character is one.
-_WIDE = frozenset({0x1F7E2, 0x1F7E0, 0x26AA})
+_WIDE = frozenset(_g._WIDE._items)
+
+#: Every reason the UNKNOWN state can carry. A closed set, like `OUTCOMES`.
+OFF: str = _g.OFF
+ABSENT: str = _g.ABSENT
+UNREADABLE: str = _g.UNREADABLE
+EMPTY: str = _g.EMPTY
+SURPRISE: str = _g.SURPRISE
 
 
 def columns(line: str) -> int:
-    """Terminal columns of a rendered line.
-
-    Not a general width function: the line can only hold ASCII, U+00B7, U+2026 and the
-    three emoji, so the three are the whole wide set.
-    """
-    return sum(2 if ord(ch) in _WIDE else 1 for ch in line)
-
-
-#: Every reason the UNKNOWN state can carry. A closed set, like `OUTCOMES`.
-OFF = "event log off"
-ABSENT = "no event log yet"
-UNREADABLE = "event log unreadable"
-EMPTY = "event log empty"
-SURPRISE = "state unavailable"
+    """Terminal columns of a rendered line: the three state emoji count two, every other
+    code point one (`statusline.ts`, `columns`)."""
+    return int(_g.columns(line))
 
 
 @dataclass(frozen=True)
@@ -209,140 +138,71 @@ class Reading:
     """Why the state is unknown. Empty otherwise."""
 
 
-def _unknown(reason: str) -> Reading:
-    return Reading(state="unknown", reason=reason)
+def _reading(got: dict) -> Reading:
+    return Reading(
+        state=got["state"],
+        events=int(got["events"]),
+        problems=int(got["problems"]),
+        tool=got["tool"],
+        outcome=got["outcome"],
+        reason=got["reason"],
+    )
 
 
-def read_tail(path: Path) -> bytes:
-    """The last `TAIL_BYTES` of `path`, with a partial leading line discarded.
-
-    Opened in BINARY mode and never decoded as a whole: the log is UTF-8 by contract but
-    a truncated tail can start mid-codepoint, and a `UnicodeDecodeError` on the whole
-    buffer would throw away every intact record behind it. Each line is decoded on its
-    own inside `parse`, so one bad line costs one record.
+def read_tail(path: Path | str) -> bytes:
+    """The last `TAIL_BYTES` of `path`, with a partial leading line discarded: the bytes the
+    size `fstat` reported when the file was opened (`statusline.ts`, `readTail`).
 
     Raises `OSError` -- the caller turns that into a rendered state.
     """
-    with open(path, "rb") as handle:
-        handle.seek(0, 2)
-        size = handle.tell()
-        start = size - TAIL_BYTES if size > TAIL_BYTES else 0
-        handle.seek(start)
-        data = handle.read()
-    if start:
-        cut = data.find(b"\n")
-        data = b"" if cut < 0 else data[cut + 1 :]
-    return data
+    return bytes(_g.read_tail(os.fspath(path)))
 
 
 def parse(data: bytes) -> list[tuple[str, str]]:
     """`(tool, outcome)` for every line that is a record this module is willing to render.
 
-    THIS IS THE LEAK GUARD AND IT IS STRUCTURAL, NOT A FILTER. What comes back is a list
-    of pairs of validated tokens; there is no field here that can hold a path, a memory
-    body, a query, or a `detail` value, so no later code CAN print one. A record with an
-    unknown outcome, a tool that is not `^[a-z0-9_]{1,64}$`, a non-object body, or
-    unparseable JSON is dropped whole -- it is not rendered under some fallback spelling,
-    because a fallback spelling is a way for the file's own bytes to reach the bar.
+    THIS IS THE LEAK GUARD AND IT IS STRUCTURAL, NOT A FILTER (`statusline.ts`, `parse`).
     """
-    pairs: list[tuple[str, str]] = []
-    for raw in data.split(b"\n"):
-        if not raw:
-            continue
-        try:
-            record = _stdlib312.json_loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            continue
-        if not isinstance(record, dict):
-            continue
-        tool = record.get("tool")
-        outcome = record.get("outcome")
-        if not isinstance(tool, str) or not isinstance(outcome, str):
-            continue
-        if _TOOL.match(tool) is None or outcome not in OUTCOMES:
-            continue
-        pairs.append((tool, outcome))
-    return pairs
+    return [(tool, outcome) for tool, outcome in _g.parse(data)]
 
 
 def summarise(pairs: list[tuple[str, str]]) -> Reading:
-    """The window's state: degraded if it holds an `ADVERSE` outcome, else active.
-
-    The record the line NAMES is the most recent adverse one when degraded, and simply
-    the most recent one when active. Naming the last record while degraded would hide the
-    fault behind whatever happened to run after it.
-    """
-    window = pairs[-WINDOW:]
-    if not window:
-        return _unknown(EMPTY)
-    problems = [pair for pair in window if pair[1] in ADVERSE]
-    tool, outcome = problems[-1] if problems else window[-1]
-    return Reading(
-        state="degraded" if problems else "active",
-        events=len(window),
-        problems=len(problems),
-        tool=tool,
-        outcome=outcome,
-    )
+    """The window's state: degraded if it holds an `ADVERSE` outcome, else active."""
+    return _reading(_g.summarise([[tool, outcome] for tool, outcome in pairs]))
 
 
-def probe(
-    env: dict[str, str], store: str | None = None, start: str | None = None
-) -> Reading:
-    """Resolve the log the same way the server would, read it, and summarise it.
-
-    `resolve_event_log_path` is reused rather than reimplemented so there is ONE
-    vocabulary for `BANTAMKIT_EVENT_LOG` in this runtime and not a second copy that can
-    drift. It DESIGNATES a store path without creating one, so drawing a status bar never
-    brings a memory store into existence.
-    """
-    try:
-        path = resolve_event_log_path(env, store=store, start=start)
-    except Exception:  # noqa: BLE001 - a redraw path renders, it does not raise
-        return _unknown(UNREADABLE)
-    if path is None:
-        return _unknown(OFF)
-    try:
-        data = read_tail(path)
-    except FileNotFoundError:
-        return _unknown(ABSENT)
-    except OSError:
-        return _unknown(UNREADABLE)
-    return summarise(parse(data))
+def probe(env: dict[str, str], store: str | None = None, start: str | None = None) -> Reading:
+    """Resolve the log the same way the server would, read it, and summarise it."""
+    return _reading(_g.probe(env, store, start))
 
 
 def render(reading: Reading) -> str:
-    """The one line, without its newline. Never empty, never multi-line.
-
-    An empty line would make the host's bar flicker between one row and none, which is
-    worse than any wording; that is why the unknown state has a rendering at all.
-    """
-    if reading.state == "unknown":
-        return f"{UNKNOWN}{SEP}{reading.reason}"
-    events = f"{reading.events} event" + ("" if reading.events == 1 else "s")
-    head = f"{ACTIVE}{SEP}{events}{SEP}"
-    if reading.state == "degraded":
-        problems = f"{reading.problems} problem" + ("" if reading.problems == 1 else "s")
-        head = f"{DEGRADED}{SEP}{events}{SEP}{problems}{SEP}"
-    line = f"{head}{reading.tool} {reading.outcome}"
-    over = columns(line) - WIDTH
-    if over <= 0:
-        return line
-    # Tool names are ASCII by `_TOOL`, so one character is one column here.
-    keep = max(0, len(reading.tool) - over - len(ELLIPSIS))
-    return f"{head}{reading.tool[:keep]}{ELLIPSIS} {reading.outcome}"
+    """The one line, without its newline. Never empty, never multi-line."""
+    return str(
+        _g.render(
+            {
+                "state": reading.state,
+                "events": reading.events,
+                "problems": reading.problems,
+                "tool": reading.tool,
+                "outcome": reading.outcome,
+                "reason": reading.reason,
+            }
+        )
+    )
 
 
-def status_line(
-    env: dict[str, str], store: str | None = None, start: str | None = None
-) -> str:
+def status_line(env: dict[str, str], store: str | None = None, start: str | None = None) -> str:
     """The total entry point: a string for every input, including inputs that are wrong.
 
-    The `except Exception` is not laziness, it is the contract. This runs on somebody's
-    redraw path with no operator watching; the failure this must not have is a traceback
-    where a status bar should be.
+    The generated `statusLine` catches what a JS `catch` catches in the generated code (a JS
+    error, an `OSError`); anything else Python raises inside it (an adapter's refusal, a
+    recursion limit) is caught here instead, as Node's bare `catch` catches any throw and as
+    the hand-written module's `except Exception` did. This runs on somebody's redraw path with
+    no operator watching; the failure it must not have is a traceback where a status bar
+    should be.
     """
     try:
-        return render(probe(env, store=store, start=start))
+        return str(_g.status_line(env, store, start))
     except Exception:  # noqa: BLE001 - see the docstring
         return f"{UNKNOWN}{SEP}{SURPRISE}"

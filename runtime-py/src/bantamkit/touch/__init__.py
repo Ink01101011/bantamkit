@@ -58,8 +58,10 @@ from .refs import (  # noqa: F401
     shortest_suffix,
 )
 from .repo import (  # noqa: F401
+    GIT_MAX_BUFFER,
     GIT_PATHEXT_DEFAULT,
     GIT_PROBE_FILE,
+    GIT_PROBE_TIMEOUT_TTL_S,
     GIT_PROBE_TTL_S,
     GIT_TIMEOUT_MS,
     Repo,

@@ -652,7 +652,14 @@ The adapter has both halves: `runtime-ts/src/hookadapter.ts` (`bantamkit-mcp --h
 `tools/hooks/bantamkit-hook.mjs` is a four-line shim onto it, kept because existing
 registrations name it) and `runtime-py/src/bantamkit/hookadapter.py` (`python -m
 bantamkit.mcpserver --hook`, since job62). `node tools/conformance/run.mjs --suite hooks`
-compares them as real processes.
+compares them as real processes. **AMENDED 2026-12-05 (#316 G7, J95-7B):** the Python dispatch is
+no longer written by hand: `bantamkit/_generated/hookadapter.py` is compiled from
+`runtime-ts/src/hookadapter.ts` (the sync core, every arm), and `bantamkit/hookadapter.py` is the
+hand-written shell over it (stdin read whole and decoded once, the SessionStart skills-line
+loader; owner ruling Q2), the twin of `runtime-ts/src/hookshell.ts`. The process steps the core
+cannot hold (stdout, the compaction and dream children, the update probe) are
+`runtime-ts/src/hookio.ts` on Node and adapter rows on Python (`docs/porting.md`, *G7: the hook
+dispatch generated*). Where the two still answer apart is `docs/porting.md`, *G7 as it stands*.
 
 Every decision appends one line to `~/.bantamkit/hooks/hook-log.jsonl` — `event`, `action`,
 `bytes`, `ms` — so "it fires and it is cheap" is a number you can rerun:
@@ -1231,10 +1238,10 @@ refused is nudged, which is the point of the change. A `memory_save` call still 
 sees no change: nothing is written to its directory, nothing is injected, and its store is not
 touched by this arm. The mirror is only a hook feature.
 
-## Two defects this hook carries on stdout, measured rather than suspected (job62, J62-8)
+## Two defects this hook carried on stdout, measured rather than suspected (job62, J62-8)
 
-Both are in `docs/porting.md`'s divergence table, written there **as defects rather than as
-designs**: each is one line per runtime to repair, the repair lands in both runtimes or in
+The first is still in `docs/porting.md`'s divergence table (the second was repaired in J95-7,
+below); both were written there **as defects rather than as designs**: each is one line per runtime to repair, the repair lands in both runtimes or in
 neither, and when it lands the conformance rulings that record them go STALE and redden. That
 is the design — a case beats a sentence precisely because it expires.
 
@@ -1245,11 +1252,13 @@ is the design — a case beats a sentence precisely because it expires.
    a project directory holding eight emoji with `--index-budget 300`: `additionalContext` is
    **667 code points on the reference and 659 on the port** — the port's text is a strict
    prefix of the reference's, and eight code points of the model's context are dropped.
-2. **Two open checkpoints written in the same millisecond break their tie differently.** The
-   port sorts filenames with `localeCompare` (ICU collation), the reference by code point.
-   MEASURED: the reference steers the summariser at `checkpoint-Banana.json` and the port at
+2. **Two open checkpoints written in the same millisecond broke their tie differently.** The
+   port sorted filenames with `localeCompare` (ICU collation), the reference by code point.
+   MEASURED: the reference steered the summariser at `checkpoint-Banana.json` and the port at
    `checkpoint-apple.json` — on stdout, in `PreCompact`'s `Open shiftwork checkpoint:` line,
-   and in the log's `checkpoint`. Two runtimes, one summariser, two different jobs.
+   and in the log's `checkpoint`. REPAIRED in both runtimes by the owner's ruling of 2026-12-04
+   (Q12, #316 G7 J95-7): the tie is broken by code point (`cmpCodepoint`) on both, so both
+   steer at `checkpoint-Banana.json`, and the row has left the divergence table.
 
 ## Seeding the profile layer
 

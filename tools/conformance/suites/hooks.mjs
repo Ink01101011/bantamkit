@@ -29,8 +29,8 @@
  * refuses to return until `<home>/.bantamkit/hooks/hook-log.jsonl` exists under the throwaway
  * home it was given. Both `HOME` and `USERPROFILE` are set, always, on both sides.
  *
- * WHAT IS RULED AND WHAT IS NOT. Four differences are ruled here, and every one of them
- * carries the companion the rule demands:
+ * WHAT IS RULED AND WHAT IS NOT. Three differences are ruled here (four until J95-7 retired
+ * row 8, below), and every one of them carries the companion the rule demands:
  *
  *   - `nativeError`'s OS sentence — a REFUSAL, so the ruling is accompanied by a non-ruled
  *     case over the refusal BIT and by per-side literals, because a ruling only ever proves
@@ -38,9 +38,11 @@
  *   - `--install-hooks`' recorded command — a spelling, so no refusal companion; the rest of
  *     the written document is compared unruled with the one command masked.
  *   - the 600/400 cut on the compact child's output (`docs/porting.md`, job62 J62-9 row 7).
- *   - the `.shiftwork` scan's filename tie-break (row 8).
+ *   - the `.shiftwork` scan's filename tie-break (row 8): RETIRED by the owner's ruling of
+ *     2026-12-04, Q12, landed in J95-7 (#316 G7): both runtimes break the tie by code point
+ *     (`cmpCodepoint`), so the row-8 case is a compared case now, with its per-side literal.
  *
- * THE LAST TWO ARE NOT DELIBERATE, AND THE RULINGS SAY SO. They are latent parity bugs found
+ * THE LAST TWO WERE NOT DELIBERATE, AND THE RULINGS SAY SO. They are latent parity bugs found
  * by J62-3B, written down as documentation, and MEASURED here for the first time. A ruling is
  * how this harness pins a difference that exists; it is not an endorsement. Both rulings name
  * the repair and the unit that owns it, and both carry per-side literals so that a repair
@@ -333,6 +335,12 @@ function factsDiff(before, after) {
 export async function run(ctx) {
   const cases = [];
   const notes = [];
+  // #316 G7 prep (J95-1): raw-stdin hook processes over user-shaped git beds, pinned per side
+  // (lib/hooks_j95.mjs). `--j95-only=1` runs that block alone; `--j95-record=<file>` re-pins it.
+  const j95 = await (await import('../lib/hooks_j95.mjs')).j95Suite(ctx);
+  if (ctx.options && (ctx.options['j95-only'] || ctx.options['j95-record'])) return j95;
+  cases.push(...j95.cases);
+  notes.push(...j95.notes);
   const root = join(ctx.scratch, 'hooks');
   mkdirSync(root, { recursive: true });
 
@@ -2340,34 +2348,27 @@ export async function run(ctx) {
       actual: { files: readdirSync(dir).sort(), distinctMtimes: new Set(mtimes).size },
     });
 
+    // RULING Q12 (owner, 2026-12-04; landed in J95-7, #316 G7): ROW 8 IS RETIRED. The port's
+    // tie-break was `localeCompare` (ICU collation) and steered the summariser at
+    // `checkpoint-apple.json` while the reference steered it at `checkpoint-Banana.json`; both
+    // now break the tie by code point (`cmpCodepoint`, Python's `sorted()` order), so this is a
+    // compared case, and the literal below pins the ruled answer on each side.
     cases.push({
-      name: 'row8: which checkpoint wins a tie — ICU collation against a code-point sort',
+      name: 'row8: which checkpoint wins a tie — code point on both sides (Q12)',
       kind: 'string',
       expected: String(py.last['checkpoint']),
       actual: String(nd.last['checkpoint']),
-      ruling:
-        'RULED DIFFERENT AND IT IS A BUG, recorded rather than endorsed — `docs/porting.md` ' +
-        'row 8 (job62, J62-3B; the row itself is J62-9’s to write). The `.shiftwork` scan ' +
-        'orders candidates newest-first and breaks a tie on the filename: the port uses ' +
-        '`String.prototype.localeCompare`, which is ICU collation, and the reference uses a ' +
-        'plain code-point sort. MEASURED here for the first time: given two OPEN checkpoints ' +
-        'written in the same millisecond, the port steers the summariser at ' +
-        '`checkpoint-apple.json` and the reference at `checkpoint-Banana.json` — two different ' +
-        'jobs, on stdout, with nothing saying so. The repair is one line on the port ' +
-        '(`a.file < b.file ? -1 : a.file > b.file ? 1 : 0`), it lands in BOTH runtimes or in ' +
-        'neither, and when it lands this ruling goes stale and reddens. The unruled companion ' +
-        'below pins that the SCAN agrees — only the tie-break does not.',
     });
     cases.push({
       name: 'row8: PINNED PER SIDE: which file each runtime actually chose, against this file',
       kind: 'json',
-      expected: { python: 'checkpoint-Banana.json', node: 'checkpoint-apple.json' },
+      expected: { python: 'checkpoint-Banana.json', node: 'checkpoint-Banana.json' },
       actual: {
         python: String(py.last['checkpoint']).split('/').pop(),
         node: String(nd.last['checkpoint']).split('/').pop(),
       },
     });
-    // Everything the ruling does not license: the scan read the same number of files, skipped
+    // The rest of the scan: the scan read the same number of files, skipped
     // the same number, spent the same bytes, and stopped at the first open one.
     const scan = (r) => ({ cursor: r.last['cursor'], scanned: r.last['cpScanned'], skipped: r.last['cpSkipped'], bytesEqual: r.last['cpBytes'] > 0 });
     cases.push({

@@ -4,7 +4,7 @@
 compiled from `runtime-ts/src/storage/tiers.ts` by `tools/ts2py` (`docs/porting.md`, *Generated
 modules*); the TypeScript carries the contract: THREE TIERS (core always on; hook when a host
 settings file carries one of bantamkit's own hooks, `hostinstall.has_bantamkit_hooks`; host data
-when the native resolver answers a directory, `hookadapter.native_memory_dir`), each probe silent,
+when the native resolver answers a directory, `hooknative.native_memory_dir`), each probe silent,
 and the status lines:
 
     storage: core on; hooks on|off; host data on|off

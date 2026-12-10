@@ -1,0 +1,659 @@
+{
+ "reply-native statusLine/no state file": {
+  "pin": {
+   "ok": "reply-native: off"
+  }
+ },
+ "reply-native statusLine/fixed th": {
+  "pin": {
+   "ok": "reply-native: fixed th; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (885 bytes)"
+  }
+ },
+ "reply-native statusLine/state not JSON": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/state an array": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/state with a BOM": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/state not UTF-8": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/state a directory": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native frame/quoted two BMP chars": {
+  "pin": {
+   "ok": "x y"
+  }
+ },
+ "reply-native frame/quoted one BMP char kept": {
+  "pin": {
+   "ok": "x'é'y"
+  }
+ },
+ "reply-native frame/quoted astral plus one": {
+  "pin": {
+   "ok": "x y"
+  }
+ },
+ "reply-native classify/thai beside a quoted emoji": {
+  "pin": {
+   "ok": "th"
+  }
+ },
+ "reply-native frame/a single astral character in single quotes": {
+  "pin": {
+   "ok": "x'😀'y"
+  }
+ },
+ "touch-summary capBytes/ascii under": {
+  "pin": {
+   "ok": "abc"
+  }
+ },
+ "touch-summary capBytes/thai cut inside a character": {
+  "pin": {
+   "ok": "ก"
+  }
+ },
+ "touch-summary capBytes/astral cut": {
+  "pin": {
+   "ok": "a"
+  }
+ },
+ "touch-summary capBytes/zero": {
+  "pin": {
+   "ok": ""
+  }
+ },
+ "touch-summary capBytes/a lone surrogate under the cap": {
+  "pin": {
+   "ok": "a\udc80b"
+  }
+ },
+ "touch-summary capBytes/a lone surrogate cut": {
+  "pin": {
+   "ok": "a�"
+  }
+ },
+ "touch-summary lastSessionLine/an edited path with a lone surrogate": {
+  "pin": {
+   "ok": "[bantamkit touch] last session here (2026-11-01, just now): edited 1 file — Src/\udc80.ts"
+  }
+ },
+ "touch-summary compactLine/an edited path with a lone surrogate": {
+  "pin": {
+   "ok": "[bantamkit touch] edited in this session before compaction: a\ud800.ts"
+  }
+ },
+ "touch-summary lastSessionLine/now not a ledger stamp": {
+  "pin": {
+   "threw": "RangeError"
+  }
+ },
+ "touch-graph sha16Text/ascii": {
+  "pin": {
+   "ok": "ba7816bf8f01cfea"
+  }
+ },
+ "touch-graph sha16Text/thai and astral": {
+  "pin": {
+   "ok": "ef13034ffeff8cc9"
+  }
+ },
+ "touch-graph sha16Text/a lone surrogate": {
+  "pin": {
+   "ok": "726cb45cf5207825"
+  }
+ },
+ "touch-graph sha16Text/a lone low surrogate U+DC80 (J95-5)": {
+  "pin": {
+   "ok": "05087813392efc16"
+  }
+ },
+ "touch-graph normalizeFile/windows separators and spaces": {
+  "pin": {
+   "ok": "src/a.ts"
+  }
+ },
+ "touch-graph normalizeFile/U+FEFF and U+0085 around": {
+  "pin": {
+   "ok": "﻿src/a.ts"
+  }
+ },
+ "touch-graph lastTouch/latest of several": {
+  "pin": {
+   "ok": [
+    "junk",
+    "read"
+   ]
+  }
+ },
+ "touch-graph lastTouch/none": {
+  "pin": {
+   "ok": null
+  }
+ },
+ "touch-graph linkedNames/strong then weak by weight": {
+  "pin": {
+   "ok": [
+    "f1",
+    "f2",
+    "f3",
+    "f4"
+   ]
+  }
+ },
+ "touch-graph linkedNames/path not in the graph": {
+  "pin": {
+   "ok": []
+  }
+ },
+ "touch-graph historyLine/a touched file with a commit (J95-5)": {
+  "pin": {
+   "ok": "[file] a.ts — last touched 2026-11-03 (edit); last commit 60cf29d two\twith tab é"
+  }
+ },
+ "touch-graph historyLine/never touched, never committed (J95-5)": {
+  "pin": {
+   "ok": "[file] nope.md — last touched never"
+  }
+ },
+ "touch-graph ambiguous/seven matches, five shown (J95-5)": {
+  "pin": {
+   "ok": "\"a.ts\" matches 7 tracked files: B/a.ts, b/a.ts, q/a.ts, x/a.ts, y/a.ts (+2). Pass a longer suffix."
+  }
+ },
+ "touch-graph linkedNames/a strong entry that is a string (J95-5)": {
+  "pin": {
+   "ok": []
+  }
+ },
+ "touch-graph linkedNames/now not a ledger stamp (J95-5)": {
+  "pin": {
+   "ok": [
+    "f1",
+    "f2",
+    "f3",
+    "f4"
+   ]
+  }
+ },
+ "touch-graph linkedNames/strong and weak as arrays (J95-5)": {
+  "pin": {
+   "ok": []
+  }
+ },
+ "touch-graph linkedNames/a strong entry that is a number (J95-5)": {
+  "pin": {
+   "ok": []
+  }
+ },
+ "touch-graph linkedNames/a weak entry that is a list (J95-5)": {
+  "pin": {
+   "ok": []
+  }
+ },
+ "touch-log isAgentId/plain": {
+  "pin": {
+   "ok": true
+  }
+ },
+ "touch-log isAgentId/trailing newline": {
+  "pin": {
+   "ok": false
+  }
+ },
+ "touch-log isAgentId/64 kept": {
+  "pin": {
+   "ok": true
+  }
+ },
+ "touch-log isAgentId/65 refused": {
+  "pin": {
+   "ok": false
+  }
+ },
+ "touch-log isAgentId/empty": {
+  "pin": {
+   "ok": false
+  }
+ },
+ "touch-log isAgentId/arabic-indic digit": {
+  "pin": {
+   "ok": false
+  }
+ },
+ "touch-log isAgentId/fullwidth letter": {
+  "pin": {
+   "ok": false
+  }
+ },
+ "statusline columns/emoji states are two wide": {
+  "pin": {
+   "ok": 19
+  }
+ },
+ "statusline columns/combining mark": {
+  "pin": {
+   "ok": 3
+  }
+ },
+ "statusline columns/thai and CJK": {
+  "pin": {
+   "ok": 8
+  }
+ },
+ "statusline parse/CRLF and a blank line": {
+  "pin": {
+   "ok": [
+    [
+     "memory_recall",
+     "ok"
+    ],
+    [
+     "x",
+     "raised"
+    ]
+   ]
+  }
+ },
+ "statusline parse/invalid UTF-8 line dropped": {
+  "pin": {
+   "ok": [
+    [
+     "b",
+     "ok"
+    ]
+   ]
+  }
+ },
+ "statusline parse/non-string outcome": {
+  "pin": {
+   "ok": []
+  }
+ },
+ "statusline render/healthy": {
+  "pin": {
+   "ok": "bantamkit Active 🟢 · 3 events · memory_recall ok"
+  }
+ },
+ "statusline render/degraded": {
+  "pin": {
+   "ok": "bantamkit Degraded 🟠 · 2 events · 1 problem · memory_save refused-budget"
+  }
+ },
+ "statusline render/empty": {
+  "pin": {
+   "ok": "bantamkit Unknown ⚪ · event log empty"
+  }
+ },
+ "statusline parse/a UTF-8 BOM before a record (J95-2)": {
+  "pin": {
+   "ok": [
+    [
+     "memory_save",
+     "saved"
+    ],
+    [
+     "b",
+     "ok"
+    ]
+   ]
+  }
+ },
+ "statusline parse/NaN and Infinity in a record (J95-2)": {
+  "pin": {
+   "ok": [
+    [
+     "c",
+     "ok"
+    ]
+   ]
+  }
+ },
+ "statusline render/a line nested 100,000 deep (J95-2)": {
+  "pin": {
+   "ok": "bantamkit Degraded 🟠 · 1 event · 1 problem · memory_recall raised"
+  }
+ },
+ "statusline columns/astral and lone surrogates count one each (J95-2)": {
+  "pin": {
+   "ok": 12
+  }
+ },
+ "reply-native statusLine/latest, invalid lang": {
+  "pin": {
+   "ok": "reply-native: latest; last UserPromptSubmit at 2026-11-01T00:00:00Z: nothing injected (invalid-lang); BANTAMKIT_REPLY_LANG=th-TH invalid, fell back to latest"
+  }
+ },
+ "reply-native statusLine/nothing injected, no reason": {
+  "pin": {
+   "ok": "reply-native: latest; last UserPromptSubmit at 2026-11-01T00:00:00Z: nothing injected (nothing to inject)"
+  }
+ },
+ "reply-native statusLine/a record missing parts": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/fixed with no lang": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/parts a string": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/mode null": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/bytes a float": {
+  "pin": {
+   "ok": "reply-native: latest; last UserPromptSubmit at 2026-11-01T00:00:00Z: injected core+th (1.5 bytes)"
+  }
+ },
+ "reply-native statusLine/rawLang false": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/invalid UTF-8 inside a value": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "reply-native statusLine/fixed with lang null": {
+  "pin": {
+   "ok": "reply-native: the last record is unreadable"
+  }
+ },
+ "touch-refs headPrint/HEAD with CRLF": {
+  "pin": {
+   "ok": "b2e20e52a27bb421"
+  }
+ },
+ "touch-refs headPrint/HEAD with an invalid byte": {
+  "pin": {
+   "ok": "009835753855fd68"
+  }
+ },
+ "touch-refs headPrint/HEAD with a CR inside": {
+  "pin": {
+   "ok": "a79a047a25032f79"
+  }
+ },
+ "touch-refs git/output over 64 MiB": {
+  "pin": {
+   "ok": null
+  }
+ },
+ "touch-log boundBody/ASCII stamps fold the older half (J95-3)": {
+  "pin": {
+   "ok": "eyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTAwIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTAxIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTAyIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTAzIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTA0IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTA1IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTA2IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTA3IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTA4IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTA5IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTEwIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTExIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTEyIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTEzIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTE0IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTE1IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTE2IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTE3IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTE4IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYTE5IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjAwIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjAxIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjAyIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjAzIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjA0IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjA1IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjA2IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjA3IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjA4IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjA5IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjEwIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjExIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjEyIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjEzIiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjE0IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjE1IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjE2IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjE3IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjE4IiwibiI6MX0KeyJ0cyI6IjIwMjYtMTEtMDJUMDA6MDA6MDBaIiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjE5IiwibiI6MX0K"
+  }
+ },
+ "touch-log boundBody/a ts above U+FFFF against a cut in U+E000-U+FFFF (J95-3)": {
+  "pin": {
+   "ok": "eyJ0cyI6IkHvv70iLCJzZXNzaW9uIjoiIiwic2VxIjowLCJvcCI6ImZvbGRlZCIsInBhdGgiOiJiMDAiLCJuIjoxfQp7InRzIjoiQe+/vSIsInNlc3Npb24iOiIiLCJzZXEiOjAsIm9wIjoiZm9sZGVkIiwicGF0aCI6ImIwMSIsIm4iOjF9CnsidHMiOiJB77+9Iiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjAyIiwibiI6MX0KeyJ0cyI6IkHvv70iLCJzZXNzaW9uIjoiIiwic2VxIjowLCJvcCI6ImZvbGRlZCIsInBhdGgiOiJiMDMiLCJuIjoxfQp7InRzIjoiQe+/vSIsInNlc3Npb24iOiIiLCJzZXEiOjAsIm9wIjoiZm9sZGVkIiwicGF0aCI6ImIwNCIsIm4iOjF9CnsidHMiOiJB77+9Iiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjA1IiwibiI6MX0KeyJ0cyI6IkHvv70iLCJzZXNzaW9uIjoiIiwic2VxIjowLCJvcCI6ImZvbGRlZCIsInBhdGgiOiJiMDYiLCJuIjoxfQp7InRzIjoiQe+/vSIsInNlc3Npb24iOiIiLCJzZXEiOjAsIm9wIjoiZm9sZGVkIiwicGF0aCI6ImIwNyIsIm4iOjF9CnsidHMiOiJB77+9Iiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjA4IiwibiI6MX0KeyJ0cyI6IkHvv70iLCJzZXNzaW9uIjoiIiwic2VxIjowLCJvcCI6ImZvbGRlZCIsInBhdGgiOiJiMDkiLCJuIjoxfQp7InRzIjoiQe+/vSIsInNlc3Npb24iOiIiLCJzZXEiOjAsIm9wIjoiZm9sZGVkIiwicGF0aCI6ImIxMCIsIm4iOjF9CnsidHMiOiJB77+9Iiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjExIiwibiI6MX0KeyJ0cyI6IkHvv70iLCJzZXNzaW9uIjoiIiwic2VxIjowLCJvcCI6ImZvbGRlZCIsInBhdGgiOiJiMTIiLCJuIjoxfQp7InRzIjoiQe+/vSIsInNlc3Npb24iOiIiLCJzZXEiOjAsIm9wIjoiZm9sZGVkIiwicGF0aCI6ImIxMyIsIm4iOjF9CnsidHMiOiJB77+9Iiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjE0IiwibiI6MX0KeyJ0cyI6IkHvv70iLCJzZXNzaW9uIjoiIiwic2VxIjowLCJvcCI6ImZvbGRlZCIsInBhdGgiOiJiMTUiLCJuIjoxfQp7InRzIjoiQe+/vSIsInNlc3Npb24iOiIiLCJzZXEiOjAsIm9wIjoiZm9sZGVkIiwicGF0aCI6ImIxNiIsIm4iOjF9CnsidHMiOiJB77+9Iiwic2Vzc2lvbiI6IiIsInNlcSI6MCwib3AiOiJmb2xkZWQiLCJwYXRoIjoiYjE3IiwibiI6MX0KeyJ0cyI6IkHvv70iLCJzZXNzaW9uIjoiIiwic2VxIjowLCJvcCI6ImZvbGRlZCIsInBhdGgiOiJiMTgiLCJuIjoxfQp7InRzIjoiQe+/vSIsInNlc3Npb24iOiIiLCJzZXEiOjAsIm9wIjoiZm9sZGVkIiwicGF0aCI6ImIxOSIsIm4iOjF9CnsidHMiOiJB8J+YgCIsInNlc3Npb24iOiJzIiwic2VxIjowLCJvcCI6InJlYWQiLCJwYXRoIjoiYTAwIn0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjEsIm9wIjoicmVhZCIsInBhdGgiOiJhMDEifQp7InRzIjoiQfCfmIAiLCJzZXNzaW9uIjoicyIsInNlcSI6Miwib3AiOiJyZWFkIiwicGF0aCI6ImEwMiJ9CnsidHMiOiJB8J+YgCIsInNlc3Npb24iOiJzIiwic2VxIjozLCJvcCI6InJlYWQiLCJwYXRoIjoiYTAzIn0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjQsIm9wIjoicmVhZCIsInBhdGgiOiJhMDQifQp7InRzIjoiQfCfmIAiLCJzZXNzaW9uIjoicyIsInNlcSI6NSwib3AiOiJyZWFkIiwicGF0aCI6ImEwNSJ9CnsidHMiOiJB8J+YgCIsInNlc3Npb24iOiJzIiwic2VxIjo2LCJvcCI6InJlYWQiLCJwYXRoIjoiYTA2In0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjcsIm9wIjoicmVhZCIsInBhdGgiOiJhMDcifQp7InRzIjoiQfCfmIAiLCJzZXNzaW9uIjoicyIsInNlcSI6OCwib3AiOiJyZWFkIiwicGF0aCI6ImEwOCJ9CnsidHMiOiJB8J+YgCIsInNlc3Npb24iOiJzIiwic2VxIjo5LCJvcCI6InJlYWQiLCJwYXRoIjoiYTA5In0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjEwLCJvcCI6InJlYWQiLCJwYXRoIjoiYTEwIn0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjExLCJvcCI6InJlYWQiLCJwYXRoIjoiYTExIn0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjEyLCJvcCI6InJlYWQiLCJwYXRoIjoiYTEyIn0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjEzLCJvcCI6InJlYWQiLCJwYXRoIjoiYTEzIn0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjE0LCJvcCI6InJlYWQiLCJwYXRoIjoiYTE0In0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjE1LCJvcCI6InJlYWQiLCJwYXRoIjoiYTE1In0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjE2LCJvcCI6InJlYWQiLCJwYXRoIjoiYTE2In0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjE3LCJvcCI6InJlYWQiLCJwYXRoIjoiYTE3In0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjE4LCJvcCI6InJlYWQiLCJwYXRoIjoiYTE4In0KeyJ0cyI6IkHwn5iAIiwic2Vzc2lvbiI6InMiLCJzZXEiOjE5LCJvcCI6InJlYWQiLCJwYXRoIjoiYTE5In0K"
+  }
+ },
+ "touch-log tail/integer seqs (J95-3)": {
+  "pin": {
+   "ok": [
+    [
+     {
+      "ts": "t",
+      "session": "s1",
+      "seq": 2,
+      "op": "read",
+      "path": "a"
+     },
+     {
+      "ts": "t",
+      "session": "s1",
+      "seq": 9007199254740991,
+      "op": "read",
+      "path": "b"
+     }
+    ],
+    0
+   ]
+  }
+ },
+ "touch-log tail/a seq JSON.parse reads as a float: 1e20 and -0 (J95-3)": {
+  "pin": {
+   "ok": [
+    [
+     {
+      "ts": "t",
+      "session": "s1",
+      "seq": 100000000000000000000,
+      "op": "edit",
+      "path": "a"
+     },
+     {
+      "ts": "t",
+      "session": "s1",
+      "seq": 0,
+      "op": "edit",
+      "path": "b"
+     },
+     {
+      "ts": "t",
+      "session": "s1",
+      "seq": 3,
+      "op": "edit",
+      "path": "c"
+     }
+    ],
+    0
+   ]
+  }
+ },
+ "touch-log currentSeq/an integer (J95-3)": {
+  "pin": {
+   "ok": 3
+  }
+ },
+ "touch-log currentSeq/3.0 (J95-3)": {
+  "pin": {
+   "ok": 3
+  }
+ },
+ "touch-log currentSeq/1e20 (J95-3)": {
+  "pin": {
+   "ok": 100000000000000000000
+  }
+ },
+ "touch-refs findRepo/a subdirectory (J95-4)": {
+  "pin": {
+   "ok": "<HOME>"
+  }
+ },
+ "touch-refs findRepo/a cwd holding a NUL (J95-4)": {
+  "pin": {
+   "ok": "<HOME>"
+  }
+ },
+ "touch-refs findRepo/a cwd holding a lone high surrogate (J95-4)": {
+  "pin": {
+   "ok": "<HOME>"
+  }
+ },
+ "touch-refs relPath/a file in the repository (J95-4)": {
+  "pin": {
+   "ok": "Src/a.ts"
+  }
+ },
+ "touch-refs relPath/a path holding a NUL (J95-4)": {
+  "pin": {
+   "ok": "Src/a\u0000b.ts"
+  }
+ },
+ "touch-turn changed/a moved triple (J95-4)": {
+  "pin": {
+   "ok": [
+    "a",
+    "b",
+    "c"
+   ]
+  }
+ },
+ "touch-turn changed/true against 1 (J95-4)": {
+  "pin": {
+   "ok": [
+    "a"
+   ]
+  }
+ },
+ "touch-turn changed/a null entry against none (J95-4)": {
+  "pin": {
+   "ok": [
+    "a"
+   ]
+  }
+ },
+ "touch-turn saveTurn/word keys (J95-4)": {
+  "pin": {
+   "ok": "{\"seq\":7,\"status\":{\"a\":[\"??\",\"2\",1],\"b\":[\"M \",\"1\",2]}}"
+  }
+ },
+ "touch-turn saveTurn/integer-like keys (J95-4)": {
+  "pin": {
+   "ok": "{\"seq\":7,\"status\":{\"2\":[\"??\",\"2\",1],\"10\":[\"M \",\"1\",2],\"a\":[\" M\",\"3\",3]}}"
+  }
+ },
+ "touch-turn loadTurn/a plain turn (J95-4)": {
+  "pin": {
+   "ok": "[7,[[\"a\",[\"M \",\"1\",2]]]]"
+  }
+ },
+ "touch-turn loadTurn/NaN in an entry (J95-4)": {
+  "pin": {
+   "ok": "null"
+  }
+ },
+ "touch-turn loadTurn/integer-like keys (J95-4)": {
+  "pin": {
+   "ok": "[1,[[\"2\",2],[\"10\",1],[\"a\",3]]]"
+  }
+ },
+ "storage-tiers realDir/a directory spelled as the disk spells it (J95-6)": {
+  "pin": {
+   "ok": "<HOME>/Dir"
+  }
+ },
+ "storage-tiers realDir/a directory spelled in another case (Q1, J95-6)": {
+  "pin": {
+   "ok": "<HOME>/Dir"
+  }
+ },
+ "storage-tiers realDir/NFC given, NFD on disk (Q1, J95-6)": {
+  "pin": {
+   "ok": "<HOME>/café"
+  }
+ },
+ "storage-tiers realDir/a link to a directory (J95-6)": {
+  "pin": {
+   "ok": "<HOME>/Dir"
+  }
+ },
+ "storage-tiers realDir/a dangling link (J95-6)": {
+  "pin": {
+   "ok": "<HOME>/Dangling"
+  }
+ },
+ "storage-tiers realDir/a path holding a NUL (J95-6)": {
+  "pin": {
+   "ok": "<HOME>/Dir\u0000x"
+  }
+ },
+ "storage-tiers nativeMemoryDir/a plain override (J95-6)": {
+  "pin": {
+   "ok": "/x/native"
+  }
+ },
+ "storage-tiers nativeMemoryDir/an override edged with U+0085 (J95-6)": {
+  "pin": {
+   "ok": "/x/native"
+  }
+ },
+ "storage-tiers nativeMemoryDir/an override edged with U+FEFF (J95-6)": {
+  "pin": {
+   "ok": "/x/native"
+  }
+ },
+ "storage-tiers nativeMemoryDir/settings naming a readable index (J95-6)": {
+  "pin": {
+   "ok": "<HOME>/nat"
+  }
+ },
+ "storage-tiers nativeMemoryDir/settings holding NaN (J95-6)": {
+  "pin": {
+   "ok": null
+  }
+ },
+ "storage-tiers nativeFactText/a plain description (J95-6)": {
+  "pin": {
+   "ok": "---\nname: alpha\ndescription: \"say \\\"hi\\\"\\tก\"\nmetadata:\n  node_type: memory\n  type: user\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `alpha` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
+  }
+ },
+ "storage-tiers nativeFactText/a description holding a lone surrogate (J95-6)": {
+  "pin": {
+   "ok": "---\nname: alpha\ndescription: \"a\\udc80b\"\nmetadata:\n  node_type: memory\n  type: user\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `alpha` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
+  }
+ },
+ "storage-tiers realDir/an NFD directory given as NFD stays NFD (Q1, J95-F)": {
+  "pin": {
+   "ok": "<HOME>/café"
+  }
+ },
+ "storage-tiers realDir/a missing NFD directory stays NFD (Q1, J95-F)": {
+  "pin": {
+   "ok": "<HOME>/nope/café"
+  }
+ },
+ "touch-summary ageText/NaN seconds (J95-X, unruled move)": {
+  "pin": {
+   "ok": "NaN d ago"
+  }
+ },
+ "touch-summary ageText/Infinity seconds (J95-X, unruled move)": {
+  "pin": {
+   "ok": "Infinity d ago"
+  }
+ },
+ "touch-summary capBytes/a NaN cap (J95-X, unruled move)": {
+  "pin": {
+   "ok": ""
+  }
+ },
+ "touch-summary window/seq 2**60 and 2**60 - 1 (J95-X, unruled move)": {
+  "pin": {
+   "ok": []
+  }
+ },
+ "touch-refs relPath/a dangling symlink in the repository (J95-X, unruled move)": {
+  "pin": {
+   "ok": "dangle"
+  }
+ }
+}

@@ -37,6 +37,36 @@ module = "skillpromote.ts"
 name = "rewrite_dir_atomic"
 why = "J94-8: bantamkit/skillpromote.py routes the copy refresh's rewrite through its own `rewrite_dir_atomic` (tests/test_skillpromote.py patches it to fail the swap)."
 
+[[rebound]]
+module = "statusline.ts"
+name = "probe"
+why = "J95-2: tests/test_statusline.py replaces the generated `probe` with one that raises, to show `statusLine`'s outer catch renders the UNKNOWN state."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "session_line"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.session_line`: the skills line, its module imported on SessionStart only (#206 Task 11)."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "random_bytes"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.random_bytes`: the ledger temp name through the `secrets.token_hex` seam tests patch."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "via_enabled"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.via_enabled`: the `via_enabled` seam tests patch on `bantamkit.hookadapter`."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "mode"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.mode`: reply-native: a non-UTF-8 env value reads as U+FFFD, the hand-written answer."
+
+[[rebound]]
+module = "hookadapter.ts"
+name = "parse_frontmatter"
+why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: the mirror reads frontmatter with PyYAML, the hand-written answer (#228)."
+
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
 # hand-written function is faithful: Python IS the reference (the TypeScript is a port of a
@@ -100,6 +130,13 @@ name = "BantamError"
 py_name = "BantamError"
 kind = "error-class"
 why = "Python is the reference: errors.ts says its `BantamError` is the base the Python runtime exposes as `bantamkit.client.BantamError`. The adapter is that class with JS's Error face (`message`, and an own `name` that is the constructing class's name, as `this.name = new.target.name` sets it), built lazily so modules that never use it do not import `bantamkit.client`."
+
+[[adapter]]
+module = "node:fs"
+name = "accessSync"
+py_name = "access_sync"
+kind = "function"
+why = "Node builtin, J95-4 (touch/repo `gitCandidate`, POSIX only): `fs.accessSync(path, fs.constants.X_OK)` is libuv's `uv_fs_access`, `access(2)` with the real uid, which `os.access(path, os.X_OK)` calls; a refusal is Node's EACCES (or ENOENT, ENOTDIR), raised here as the OSError of that errno so a compiled `catch` sees an fs error. Only the `X_OK` mode (1) is in the subset. `--suite touch-bound` (the stat walk over a non-executable `git` and an executable one) compares it."
 
 [[adapter]]
 module = "node:fs"
@@ -936,47 +973,9 @@ py_name = "load_skill"
 kind = "function"
 why = "Python is the reference: `loadSkill` mirrors `bantamkit.assets.load_skill` (its doc comment); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function."
 
-[[adapter]]
-module = "runtime-ts/src/touch/context.ts"
-name = "viaEnabled"
-py_name = "via_enabled"
-kind = "function"
-why = "Python is the reference: `viaEnabled` ports `touch.context.via_enabled` (#200 E3), `BANTAMKIT_VIA` then the module's `VIA_ON`, read every call; the adapter is that function, so a test that patches `VIA_ON` is honoured."
-
-[[adapter]]
-module = "runtime-ts/src/touch/context.ts"
-name = "viaPick"
-py_name = "via_pick"
-kind = "function"
-why = "Python is the reference: `viaPick` ports `touch.context.via_pick` (#200 E3; `--suite hooks` compares the via admission). The adapter is that function over the graph the hook built, the window as a list, the excluded names as the Python set the `Set` stands for, and the compiled `weigh` closure called as is; its `(fact, path)` answers as a two-element array."
-
-[[adapter]]
-module = "runtime-ts/src/touch/context.ts"
-name = "viaLabel"
-py_name = "via_label"
-kind = "function"
-why = "Python is the reference: `viaLabel` ports `touch.context.via_label`; the adapter is that function."
-
-[[adapter]]
-module = "runtime-ts/src/touch/recallfile.ts"
-name = "fileLinks"
-py_name = "file_links"
-kind = "function"
-why = "Python is the reference: `fileLinks` is the repository half of component.py's `recall_file`, moved out of component.ts statement for statement (its doc comment): `current_cwd`, `find_repo`, `TouchGraph.load` over the layers, `ls_files`, `FileSet.matches`, `recallfile`'s sentences, `shortest_suffix`, `history_line` over the touch log and `linked_names`. The adapter makes those calls on the hand-written touch modules in that order; the layers cross as the Python layers they stand for (`wire.mjs`'s `memory-recall-file` session compares the two servers)."
-
-[[adapter]]
-module = "runtime-ts/src/touch/recallfile.ts"
-name = "QUERY_IGNORED"
-py_name = "QUERY_IGNORED"
-kind = "constant"
-why = "Python is the reference: `touch.recallfile.QUERY_IGNORED`, the same sentence the port declares."
-
-[[adapter]]
-module = "runtime-ts/src/touch/recallfile.ts"
-name = "RECALL_NEEDS_QUERY_OR_FILE"
-py_name = "RECALL_NEEDS_QUERY_OR_FILE"
-kind = "constant"
-why = "Python is the reference: `touch.recallfile.RECALL_NEEDS_QUERY_OR_FILE`, the same sentence the port declares."
+# J95-5 (#316 G7): touch/recallfile.ts is compiled in the G1-G7 call, so its rows `fileLinks`,
+# `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone: component.py imports them
+# from the generated `.recallfile` (tools/ts2py/RULES.md, *J95-5*).
 
 # J90-2 (#316 G4: storage/lock, storage/hotindex generated).
 [[adapter]]
@@ -998,20 +997,6 @@ name = "dumpJsValue"
 py_name = "dump_js_value"
 kind = "function"
 why = "Python is the reference: `dumpJsValue(v, options, floatKey)` is `dumpJson(fromJs(v), options)` with `floatKey` of a top-level plain object written as a float, and `dumpJson` is `json.dumps` (the `dumpJson` row). The adapter is `json.dumps` of the value as `fromJs` reads it: a number that is a safe integer and not -0 an int, any other a float; a Map or a plain object a dict keyed by `String(key)`; an array a list; null and undefined None; a BigInt an int (`dump_js_value`). The reference's `hotindex.dumps` is that call over the same data (`--suite storage-index` compares every index file byte for byte; `g4.rs` holds the conversion to Node's output)."
-
-[[adapter]]
-module = "runtime-ts/src/touch/refs.ts"
-name = "extractRefs"
-py_name = "extract_refs"
-kind = "function"
-why = "Python is the reference: touch/refs.ts is the port of `bantamkit.touch.refs` (#200; `REF_RE` is the same source text), so the adapter is `touch.refs.extract_refs`, the function the reference's hot index called; `--suite touch-refs` compares the two."
-
-[[adapter]]
-module = "runtime-ts/src/touch/refs.ts"
-name = "factRefs"
-py_name = "fact_refs"
-kind = "function"
-why = "Python is the reference: `touch.refs.fact_refs`, the function the reference's hot index called (`--suite touch-refs`); the keywords arrive as a list of strings."
 
 # J90-3 (#316 G4: storage/coldindex, storage/retention, storage/tiers generated).
 [[adapter]]
@@ -1081,18 +1066,81 @@ kind = "function"
 why = "Python is the reference: the reference's `maybe_spawn` started `python -m bantamkit.storage.retention <cwd> <home>` with `subprocess.Popen` (stdio to the null device, a new session on POSIX, a detached process group on Windows) where Node spawns `retention-child.js` detached with `stdio: 'ignore'`; each starts its own runtime's child, which claims the day and runs the same sweep. True once started (Node: false when the child script is missing); a failure raises, which `maybeSpawn` answers `failed`. `test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin."
 
 [[adapter]]
-module = "runtime-ts/src/touch/log.ts"
-name = "touchReducer"
-py_name = "touch_reducer"
+module = "runtime-ts/src/hookio.ts"
+name = "writeStdout"
+py_name = "hook_write_stdout"
 kind = "function"
-why = "Python is the reference: touch/log.ts is the port of `bantamkit.touch.log` (#200), so the adapter is `touch.log.touch_reducer`, the reducer the reference's retention folded touch logs with; `--suite touch-log` compares the two."
+why = "J95-7: the one object (or the plain steering text) a hook writes on stdout. Node's `process.stdout.write`; the hand-written hook's `_emit`/`_emit_text`: `sys.stdout.buffer` written with the text's strict UTF-8 encoding and flushed (never `print`: CRLF on Windows, a console code page). A text that holds a lone surrogate raises there as it did (UnicodeEncodeError), where Node writes U+FFFD."
 
 [[adapter]]
-module = "runtime-ts/src/hookadapter.ts"
-name = "nativeMemoryDir"
-py_name = "native_memory_dir"
+module = "runtime-ts/src/hookio.ts"
+name = "setEnv"
+py_name = "hook_set_env"
 kind = "function"
-why = "Python is the reference: hookadapter.ts ports `bantamkit.hookadapter` (RULING Q1.2, branches 1 and 2 only, J69-7), so the adapter is `hookadapter.native_memory_dir`, the resolver the reference's `host_data_tier` asked; `--suite storage-tiers` and `--suite hooks` compare the two."
+why = "J95-7: the winning registration's store pin applied to this process (J50-1), `process.env[name] = value` on Node and `os.environ[name] = value` on the reference, as the hand-written `_apply_registration_store_pin` wrote it."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "updateSignal"
+py_name = "hook_update_signal"
+kind = "function"
+why = "J95-7, RULING Q2.4: the stale-install line is node-only (the kept install is an npm install, the probe a Node script, `HERE`/`DIST`/`UPDATE_PROBE` are `import.meta.url` paths). The Python half is the hand-written hook's answer: no line, and the log fields `updateState: null`, `updateProbe: \"node-only\"`, `updateBytes: 0`."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "compactChild"
+py_name = "hook_compact_child"
+kind = "function"
+why = "J95-7: the auto-compact child is each runtime's own memory CLI, `cli.js compact` on Node and `python -m bantamkit.memory compact` on the reference (the hand-written `_compact_if_needed`'s subprocess, utf-8 with replacement, 8 s bound, a timeout's partial output kept), whose printed lines `--suite memory` compares."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "dreamChild"
+py_name = "hook_dream_child"
+kind = "function"
+why = "J95-7: the dream preview child, `node -e` on Node and `python -c _DREAM_CHILD` on the reference, each over its own `Memory.layered(cwd).dream_outcome(True)` (DRY RUN, J50-2A), bounded by its own reading of `BANTAMKIT_DREAM_TIMEOUT_MS` (the hand-written `_dream_timeout_ms`). The fields are the hand-written `_maybe_dream`'s: a negative return code is the status with the signal's name, a timeout is `timedOut` with no status."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "contextWeight"
+py_name = "hook_context_weight"
+kind = "function"
+why = "J95-7: `retrieval.W_CONTEXT` read at call time. An `export let` the eval sets through `setContextWeight` on Node; on the reference the eval and the tests assign the shim's `bantamkit.memory.retrieval.W_CONTEXT`, which is what this reads."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "nativeRealpath"
+py_name = "hook_native_realpath"
+kind = "function"
+why = "J95-7: the native-mirror check's realpath, `os.path.realpath` on the reference (the hand-written `_mirror_native_write`), the J74-4 component-for-component port of it on Node (`realDir` on win32, where the reference's is `ntpath.realpath`: a win32 difference kept as each runtime had it, unmeasured here)."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "sameStore"
+py_name = "hook_same_store"
+kind = "function"
+why = "J95-7: SessionStart's \"the project store is the profile store\", `os.path.realpath` of both on the reference, `path.resolve` of both on Node (a symlinked profile is one store there and two here). The owner ruled it as Node on 2026-12-05 09:20; J95-F did not land that (Node's answer exports the profile into the host's native memory) and it is back with the owner: each runtime keeps its own answer, pinned UNRULED (`--suite hooks` `J95-1 same-store/project-store-a-link-to-the-profile-store`). J95-X: each path reaches `realpath` as the OS receives it (`_os_text`), so a cwd holding a lone surrogate no longer raises here (F1); the answer itself is unchanged."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "cutOut"
+py_name = "hook_cut_out"
+kind = "function"
+why = "J95-7: the auto-compact report's cut, `text[:n]` (code points) on the reference and `text.slice(0, n)` (UTF-16 units) on Node: the ruled job62 row 7 (`--suite hooks` `row7`), kept until a ruling repairs it in both."
+
+[[adapter]]
+module = "runtime-ts/src/hookio.ts"
+name = "promptChars"
+py_name = "hook_prompt_chars"
+kind = "function"
+why = "J95-7B: the prompt fingerprint's `chars`, `len(prompt)` (code points) on the reference and `prompt.length` (UTF-16 units) on Node: the ruled `promptFingerprint.chars` row (`--suite hooks` `prompt-fingerprint`), row 7's class, kept until a ruling repairs it in both."
+
+[[adapter]]
+module = "runtime-ts/src/hookmessage.ts"
+name = "message"
+py_name = "hook_message"
+kind = "function"
+why = "J95-6: the text a hook arm logs for a caught error, `String(e.message || e)` on Node, `str(e) or e.__class__.__name__` on the reference (the hand-written hook's `_message`). A caught fs error is CPython's OSError in the compiled code and libuv's Error in Node, so each runtime keeps its own standard library's sentence: the ruled `nativeError` row of docs/porting.md (job62), `--suite hooks` `native-missing-dir: nativeError carries each runtime's own OS sentence` and its refusal-bit companions."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstall.ts"
@@ -1207,7 +1255,7 @@ module = "node:child_process"
 name = "spawnSync"
 py_name = "spawn_sync"
 kind = "function"
-why = "Python is the reference: `probePasses` is the port of `shiftwork.py`'s `_probe_passes`, and the only call is `spawnSync(probe, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`. The adapter is the reference's `subprocess.run(probe, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL, timeout=timeout / 1000)`, which kills the shell with SIGKILL at the timeout (J93-2 gave Node the same signal), answered as `{status}` or `{status: null, error}` for a shell that could not start or ran past the timeout; any other call is refused. `--suite shiftwork` (relay/*, `settled/relay-probe-ignores-sigterm` under BANTAMKIT_CONFORMANCE_SLOW=1) compares the answers."
+why = "Three calls, any other refused. (1) Python is the reference: `probePasses` is the port of `shiftwork.py`'s `_probe_passes`, `spawnSync(probe, {shell: true, cwd, stdio: 'ignore', timeout, killSignal: 'SIGKILL'})`; the adapter is the reference's `subprocess.run(probe, shell=True, cwd=cwd, stdin/stdout/stderr DEVNULL, timeout=timeout / 1000)`, which kills the shell with SIGKILL at the timeout (J93-2 gave Node the same signal), answered as `{status}` or `{status: null, error}` for a shell that could not start or ran past the timeout; `--suite shiftwork` (relay/*, `settled/relay-probe-ignores-sigterm` under BANTAMKIT_CONFORMANCE_SLOW=1) compares the answers. (2) J95-4, touch/repo `gitRuns`: `spawnSync(file, argv, {env, timeout, windowsHide: true, stdio: 'ignore'})` is the reference's `_git_runs` (`subprocess.run`, every stream DEVNULL, `CREATE_NO_WINDOW` on win32 for `windowsHide`), answered as Node's object: past the timeout `{status: null, signal, error}` with `error.code` `ETIMEDOUT`, a failed spawn `{status: null, error}` (the OSError: `code` its errno's name, `ENOENT`, `EACCES`, `ENOEXEC`), a signal `{status: null, signal}`, else `{status}`. (3) J95-4, touch/repo `git`: `spawnSync('git', argv, {cwd, env, timeout, windowsHide: true, encoding: 'buffer', maxBuffer})`: stdin empty (Node's closed pipe), stdout and stderr each read to at most `maxBuffer` bytes by a reader thread, one byte more kills and reaps the child and answers `error.code` `ENOBUFS` (Node's maxBuffer; owner ruling 2026-12-04 Q15: the hand-written `git` read without a bound), past the timeout `ETIMEDOUT`, else `{status, signal, error, stdout}` with `error` undefined and stdout a Buffer. Node signals SIGTERM at the timeout and this adapter SIGKILL (the reference's `subprocess.run`); `touch/repo.ts` reads only whether `signal` and `error` are set and `error.code`, so no answer differs. `--suite touch-probe-retry` (a git that hangs, a git that exits), `--suite touch-refs` (`git/output over 64 MiB`, `lsFiles`, `renames`) and `--suite touch-turn` (`git status`) compare the answers; Windows unmeasured."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -1372,14 +1420,6 @@ contract = "bool"
 why = "Python is the reference: `pyHasAlnum` is `any(c.isalnum() for c in s)` (skillaudit.py's `_has_content`), with `pyNfkcLower`'s Unicode-version drift (RULES.md, J94-5: the code points Node's `[\\p{L}\\p{N}]` and CPython's `isalnum` class differently). An exact `bool` for a `str`, anything else refused (TypeError)."
 
 # J94-6 (#316 G6: memory/skills generated).
-[[adapter]]
-module = "runtime-ts/src/replynative.ts"
-name = "frame"
-py_name = "frame"
-kind = "function"
-contract = "str"
-why = "Python is the reference: replynative.ts is the port of `bantamkit.replynative` (its header: every regex written to mean the same thing in Python `re`), and `frame(prompt)` is that module's `frame`, the call the G3 `fireOn` row made on it before memory/skills.ts was compiled (J89-6). The adapter is that function; a prompt that is not a `str` is refused (TypeError), as a `str` contract asks. `--suite reply-native` and `--suite hooks` compare the frame; `--suite skill-layer` and the `#301` trigger tests the fire it feeds."
-
 # J94-7 (#316 G6: skilldraftcore generated, the synchronous half of skilldraft).
 [[adapter]]
 module = "node:os"
@@ -1420,36 +1460,6 @@ contract = "str"
 why = "Python is the reference: `pyLstrip` is CPython's `str.lstrip()` with no argument (pysem.ts measured its 29-character set against `str.isspace()`, as for `pyStrip`); the hand-written skillmine's `is_correction` called `.lstrip()`. An exact `str` for a `str`, anything else refused (TypeError)."
 
 [[adapter]]
-module = "runtime-ts/src/touch/log.ts"
-name = "isAgentId"
-py_name = "is_agent_id"
-kind = "function"
-contract = "bool"
-why = "Python is the reference: `isAgentId` is `AGENT_ID.test(s)`, `/^[A-Za-z0-9_-]{1,64}$/`, the port of touch/log.py's `AGENT_ID.fullmatch(s)` (ASCII classes, `$` the end of the input without the m flag, as `fullmatch` is); touch/log.ts is G7 and not compiled. The #266 join reads it: `--suite skill-install` and `--suite skill-improve` compare the agent-attributed uses."
-
-[[adapter]]
-module = "runtime-ts/src/touch/repo.ts"
-name = "findRepo"
-py_name = "find_repo"
-kind = "function"
-why = "Python is the reference: touch/repo.ts ports touch/repo.py (G7, not compiled); `find_repo`'s frozen `Repo` is answered as the plain object `{top, gitdir, id}` the TypeScript returns, null for none. `--suite skill-miner` compares `repo_key` and the session pieces' repositories."
-
-[[adapter]]
-module = "runtime-ts/src/touch/repo.ts"
-name = "relPath"
-py_name = "rel_path"
-kind = "function"
-why = "Python is the reference: `relPath` ports touch/repo.py's `relpath(repo, path)`, called with the `Repo` the plain object names (the one `findRepo` answered). The hand-written skillmine called `relpath` on the same repository and path."
-
-[[adapter]]
-module = "runtime-ts/src/touch/log.ts"
-name = "TouchLog"
-py_name = "TouchLog"
-kind = "class"
-methods = ["read"]
-why = "Python is the reference: touch/log.ts ports touch/log.py (G7, not compiled); `new TouchLog(home, repoId).read()` is `TouchLog(home, repo_id).read()`, the rows the dicts it decodes, as the hand-written skillmine read them. Only `read` is reached."
-
-[[adapter]]
 module = "node:path"
 name = "isAbsolute"
 py_name = "path_is_absolute"
@@ -1478,3 +1488,28 @@ py_name = "is_os_error"
 kind = "function"
 contract = "bool"
 why = "Node builtin semantics: `e instanceof Error && typeof e.code === 'string'`, true for every fs failure (an errno `code`) and a Node argument error (`ERR_*`). In the generated Python an fs failure is CPython's OSError, which no compiled class test (`isinstance(e, _JsError)`) sees, so the test is an adapter: any OSError (a Node fs failure always carries a `code`; an OSError without a named errno only comes from a hand-written test seam, which the hand-written modules caught as they caught every OSError), or a JS Error with a string `code`. The hand-written skillpromote tested `isinstance(e, OSError)`. `--suite skill-promote` (the copy fallback on EPERM/EACCES, a refused link) and `--suite skill-improve` (a rollback whose history file is missing)."
+
+# J95-2 (#316 G7: statusline.ts generated).
+[[adapter]]
+name = "Buffer.allocUnsafe"
+py_name = "buffer_alloc_unsafe"
+kind = "function"
+why = "Node global, `(size)`: a writable buffer of `size` bytes whose contents are unspecified (Node hands out pool memory). The adapter answers `size` zero bytes (a `bytearray`, as `Buffer.alloc`), one of the contents Node may hand out; the one caller (statusline's `readTail`) reads into it with `readSync` and keeps only `subarray(0, filled)`, so no unwritten byte ever reaches an answer. `--suite statusline` (tail cut and kept, the 256 KiB bound)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreport.ts"
+name = "resolveEventLogPath"
+py_name = "resolve_event_log_path"
+kind = "function"
+why = "Python is the reference: mcpreport.ts ports mcpreport.py (G9, not compiled); `resolveEventLogPath(env, store, start)` is `bantamkit.mcpreport.resolve_event_log_path(env, store=, start=)` (an undefined argument is None), its `Path` answered as the string the TypeScript's `pyJoin` spells (`str(Path)`), None as null. The hand-written statusline called it the same way. `--suite statusline` (off, absent, default, literal and unreadable logs) and `--suite mcp-report`."
+
+# J95-1C (#316 G7: replynative.ts, touch/refs.ts and touch/summary.ts generated). The rows that
+# reached them from G3-G6 and J95-3 are gone (`frame`, `extractRefs`, `factRefs`, `FileSet`,
+# `shortestSuffix`): the modules are compiled in the same call.
+[[adapter]]
+module = "runtime-ts/src/assets.ts"
+name = "loadLang"
+py_name = "load_lang"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `loadLang` mirrors `bantamkit.assets.load_lang` (its doc comment: `assets/langs/<name>.md`, the trailing CR/LF run stripped); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function; a missing asset is the `AssetNotFound` row's class (a subclass of the reference's), same message, so replynative.ts's `e instanceof AssetNotFound` holds it. The hand-written replynative called `load_lang` the same way. `--suite reply-native` (`plan` over the real pack, a missing pack, over budget)."

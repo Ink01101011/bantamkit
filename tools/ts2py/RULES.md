@@ -446,11 +446,11 @@ and compares every answer (a file, a directory, a symlink to one, invalid UTF-8,
 
 | TypeScript | Python | Why it is the same function | Measurement |
 |---|---|---|---|
-| `statSync`, `lstatSync`, `fstatSync`, `Stats` (`node:fs`) | `os.stat` / `os.lstat` / `os.fstat` as a `Stats` (`size`, `mtimeMs` = `sec * 1e3 + nsec / 1e6`, `isDirectory` / `isFile` / `isSymbolicLink` from `st_mode`; a Windows junction is a link) | libuv's stat fields as Node combines them | fs probe: sizes, types, a symlink both ways, ENOENT / ENOTDIR / ERR_INVALID_ARG_VALUE codes |
+| `statSync`, `lstatSync`, `fstatSync`, `Stats` (`node:fs`) | `os.stat` / `os.lstat` / `os.fstat` as a `Stats` (`size`, `mtimeMs` = `sec * 1e3 + nsec / 1e6`, `isDirectory` / `isFile` / `isSymbolicLink` from `st_mode`. CORRECTED (J95-J): on Windows a `lstatSync` answer (`_NtStats` / `_NtBigIntStats`) types a name-surrogate reparse point (`_nt_link`: a symlink, a directory junction) as a link and as neither a directory nor a file, as libuv's `lstat` reports `S_IFLNK`; CPython's `os.lstat` reports a junction `S_IFDIR`, so `isDirectory()` was true for it as well as `isSymbolicLink()`. `statSync` follows the junction to its target, a directory, on both sides; `fstatSync` cannot see one. CORRECTED AGAIN (J95-F, owner rulings W2/W3 2026-12-05): a reparse point is a link to `lstatSync` only where libuv's `fs__readlink_handle` reads it (a symlink, any target; a WSL symlink; a junction to `\??\<drive>:`; an app execution alias naming an absolute `<drive>:\` target), its size the target's WTF-8 length; any other (a volume mount point, another name surrogate, a cloud placeholder) is followed (`fs__stat_impl(req, 0)`), and `readlinkSync` answers `fs__readlink_handle`'s string (`\??\` stripped, `\??\UNC\` read as `\\`), EINVAL where it reads none. The reparse buffer is read with `DeviceIoControl(FSCTL_GET_REPARSE_POINT)` through ctypes (`_nt_reparse_point`). Unmeasured on Windows) | libuv's stat fields as Node combines them; libuv 1.52.1 `src/win/fs.c` `fs__stat_assign_statbuf` ("symlinks and mount points, both of which are treated as POSIX symlinks") | fs probe: sizes, types, a symlink both ways, ENOENT / ENOTDIR / ERR_INVALID_ARG_VALUE codes; J95-J: faked Windows `lstat` results (`test_ts2py_rm_sync_windows.py`, red on the old type tests) and a real junction where `os.name == "nt"` |
 | `readdirSync` | `os.listdir` of the path as `os.fsencode` encodes it, names decoded with U+FFFD | Node decodes entry names as UTF-8 with replacement; directory order either way | fs probe |
 | `mkdirSync(p, {recursive: true})` | `os.makedirs(exist_ok=True)` | EEXIST for a file in the way, ENOTDIR for a file on the path | fs probe |
 | `renameSync`, `linkSync` | `os.replace`, `os.link` | rename(2) replacing the target; link(2) | fs probe (EEXIST for a second link) |
-| `rmSync(p, {force: true})` | unlink, ENOENT ignored, a directory refused | Node's `rm` of a file without `recursive` | fs probe |
+| `rmSync(p, {force: true})` | unlink, ENOENT ignored, a directory refused; J95-J: on Windows a name-surrogate reparse point that `os.lstat` reports `S_IFDIR` (a junction) is removed as the link (`os.rmdir`), not refused (unmeasured on Windows) | Node's `rm` of a file without `recursive`; for a junction, `validateRmOptionsSync`'s `lstatSync(...).isDirectory()` is false and MSVC's `symlink_status` is `file_type::junction`, so `std::filesystem::remove` removes it | fs probe; J95-J faked Windows `lstat` |
 | `openSync`, `closeSync`, `writeSync`, `readSync`, `appendFileSync` | `os.open` with `stringToFlags`'s bits, mode 0o666, O_BINARY on Windows; one `os.write`; `os.pread`; an `a`-mode loop | the syscalls Node's binding makes | fs probe (EEXIST for `wx` twice, a pread at 4 and past EOF); `test_write_over_and_rotate_write_temp_then_rename` and its Node twin (the order and mode of a crash-safe write); J88-RF F1: `writeSync` answers a short count as write(2) does, and `logsegment.ts`'s `writeAll` loops on it, so a short write is never renamed into place (`test_a_short_write_renames_nothing_over_the_log` and its Node twin) |
 | `readFileSync(p)` with no encoding | the bytes (`open(p, 'rb')`) | a Buffer | fs probe (EISDIR for a directory) |
 | `dirname`, `basename` (`node:path`) | lib/path.js `posix` / `win32` ported | the same statements | 60,000 random paths over separators, dots, drive letters, colons and non-ASCII: 0 disagreements on each of the four functions |
@@ -887,7 +887,7 @@ retired (above); no "#316 G4 not generated" row remains.
 | `retentionFs` (`storage/retentionfs.ts`, new: retention.ts's object and `fsyncDir` moved out unchanged) | one object: `writeArchive(target, data)` is the reference's `_write_archive` (`gzip_sync(data)` made before the temp is opened since J90-3F, as Node's; temp, write, `os.fsync`, `os.replace`, the directory fsynced on POSIX, the temp removed on a failure); `syncs` counts | Python is the reference; `os.*` looked up when called (`test_the_archive_reaches_the_disk_before_any_original_is_deleted` patches `os.fsync` / `os.unlink`, unchanged). Three Python tests that swapped `_write_archive` swap `retention_fs.writeArchive`, as Node's tests swap `retentionFs.writeArchive` |
 | `spawnRetentionChild` (`storage/retentionspawn.ts`, new: maybeSpawn's spawn, `import.meta` and `CHILD` moved out unchanged) | `subprocess.Popen([sys.executable, "-m", "bantamkit.storage.retention", cwd, home])`, stdio to the null device, a new session (POSIX) or a detached process group (Windows); False on any failure | Python is the reference: each runtime starts its own child, which claims the day and runs the same sweep (`test_the_spawned_child_runs_detached_against_the_given_home` and its Node twin) |
 | `touchReducer` (`touch/log.ts`) | `touch.log.touch_reducer` | Python is the reference (#200; `--suite touch-log`) |
-| `nativeMemoryDir` (`hookadapter.ts`), `hasBantamkitHooks` (`hostinstall.ts`) | `hookadapter.native_memory_dir`, `hostinstall.has_bantamkit_hooks(Path(p))` | Python is the reference: the probes the reference's tiers called (`--suite storage-tiers`, `hooks`, `install`) |
+| `nativeMemoryDir` (`hookadapter.ts`; row gone in J95-6: `hooknative.ts` is compiled in the call), `hasBantamkitHooks` (`hostinstall.ts`) | `hookadapter.native_memory_dir`, `hostinstall.has_bantamkit_hooks(Path(p))` | Python is the reference: the probes the reference's tiers called (`--suite storage-tiers`, `hooks`, `install`) |
 | `process.cwd()` (Node global) | `os.getcwd()` (a deleted directory FileNotFoundError, which a compiled `catch` sees) | the reference's `current_cwd` |
 
 **The child's async half stays in Node.** `childMain` awaited the experience miner (`skillmine`'s
@@ -1883,7 +1883,7 @@ off-by-one bound, an ignored offset, and `includes` taking the string path).
 |---|---|---|---|
 | `fs.realpathSync` (new) | Node v26's JS `realpathSync` ported statement for statement on POSIX: `path.resolve`, an `lstat` walk from `/`, a link `stat`ed then `readlink`ed once per `dev:ino` (decoded as Node decodes a name), resolved against the part before it and the walk restarted, `reachedPipeOrSocket` stopping it; CPython's strict `ntpath.realpath` on Windows (unmeasured) | Node builtin | `j94_5.rs` probe against Node (live, relative, absolute, dangling and looping links, `cross -> deep/..`, a link to a FIFO with a tail, a missing tail, a file used as a directory); red as `os.path.realpath(strict=True)` and without the pipe stop |
 | `fs.realpathSync.native` (new, G6-11) | `_realpath_native` (the `nodeRealpath` row's realpath(3) through ctypes) of the path as `_node_path` hands it over | Node builtin; owner ruling 2026-11-29 (J94-1 item 25, paths: Python as Node) for the case-variant spelling | `j94_5.rs` probe; `--suite skill-host` `case/gather-cwd-a-case-variant-of-the-home` (the hand-written Python, `os.path.realpath`, listed a `project` root there; Node and the generated Python do not); red as the non-strict `os.path.realpath` |
-| `fs.readdirSync(p, {withFileTypes: true})` (widened), `fs.Dirent` (new class) | `os.scandir`: `name`, and the type from `is_symlink()`, `is_dir(follow_symlinks=False)`, `is_file(follow_symlinks=False)` (`d_type`, an `lstat` where the directory reports none); a non-ASCII listing decoded as the `readdirSync` row decodes it | Node builtin (`getDirents`) | `j94_5.rs` probe (a file, a directory, links to each, a dangling link, a FIFO, accented and astral names; APFS refuses a name that is not UTF-8, so the decode is the `readdirSync` row's, not re-measured); red when a link is typed by what it names, and with no link type |
+| `fs.readdirSync(p, {withFileTypes: true})` (widened), `fs.Dirent` (new class) | `os.scandir`: `name`, and the type from `is_symlink()`, `is_dir(follow_symlinks=False)`, `is_file(follow_symlinks=False)` (`d_type`, an `lstat` where the directory reports none); a non-ASCII listing decoded as the `readdirSync` row decodes it. CORRECTED (J95-J): on Windows an entry that is a name-surrogate reparse point (`_nt_link` of `entry.stat(follow_symlinks=False)`, the entry's cached find data, no system call) is a link, where `DirEntry.is_symlink()` is false and `is_dir(follow_symlinks=False)` true for a junction (CPython 3.11 through 3.14); libuv's `scandir` types an entry with FILE_ATTRIBUTE_REPARSE_POINT `UV__DT_LINK`. CORRECTED AGAIN (J95-F, owner ruling W1 2026-12-05): ANY reparse point is a link, in libuv's order (FILE_ATTRIBUTE_DEVICE, then FILE_ATTRIBUTE_REPARSE_POINT, then FILE_ATTRIBUTE_DIRECTORY, else a file), so a cloud placeholder, a dedup file and an app execution alias are links too. Unmeasured on Windows (faked find data in `test_ts2py_rm_sync_windows.py`, red on J95-J's test) | Node builtin (`getDirents`); libuv 1.52.1 `src/win/fs.c` `fs__scandir` | `j94_5.rs` probe (a file, a directory, links to each, a dangling link, a FIFO, accented and astral names; APFS refuses a name that is not UTF-8, so the decode is the `readdirSync` row's, not re-measured); red when a link is typed by what it names, and with no link type |
 | `pyStartsWithSpace`, `pyIsAlpha`, `pyHasAlnum` (`pysem.ts`, new, `contract = "bool"`) | `s[:1].isspace()`, `ch.isalpha()`, `any(c.isalnum() for c in s)`; anything but a `str` refused (TypeError) | Python is the reference: skillaudit.py's fold test, `_is_letter` and `_has_content` | every code point but the surrogates, Node v26.13.0 (Unicode 17.0) against CPython 3.12.13 (15.0.0): the space test 29 and 29, equal; `\p{L}` 145,672 against `isalpha` 136,104 and `[\p{L}\p{N}]` 147,596 against `isalnum` 137,935, and every one of the 9,568 and 9,661 that differ is unassigned in CPython's tables (the `pyNfkcLower` drift); `--suite skillaudit` (the phrase and fold cases) |
 
 Moved: `_generated/skillhost.py` and `_generated/skillaudit.py` (new), `_generated/_ts2py_runtime.py`
@@ -2545,3 +2545,492 @@ reused or skipped. `docs/porting.md`, *G6 as it stands*, has the adapter rows in
 | G6-17 | a dispatched method's answer stays optimistic in a type-fact round | J94-7P rules |
 | G6-18 | a template literal of five safe parts or more is one `"".join` | J94-9P rules |
 
+
+## J95-2 (#316 G7: `statusline.ts`, the `--statusline` line, generated)
+
+`statusline.ts` is compiled in the G1-G7 call (the G1-G6 call with `statusline.ts` appended) to
+`_generated/statusline.py`; `bantamkit/statusline.py` is now the Python surface over it: the
+constants (`OUTCOMES` and `_WIDE` frozensets, `ADVERSE` a tuple, `_TOOL` the generated pattern),
+`Reading` the frozen dataclass it was (the generated plain object converted at the crossing),
+`parse` a list of tuples, `read_tail` the bytes of a `Path` or string, `status_line` the generated
+`statusLine` inside an `except Exception` (see below). The TypeScript was not changed.
+
+The first compile counted **2 refusals**, no rule; both closed by an adapter row:
+
+- `import { resolveEventLogPath } from './mcpreport.js'` (mcpreport is G9, hand-written): a row.
+- `Buffer.allocUnsafe(length)`: a row.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| (none) | no emitter or runtime rule: the module compiles with the G1-G6 rules as they stand | F4 and `test_ts2py_fresh.py` (the bytes); `tools/ts2py-bantamkit/tests/j95_2.rs` (the tail read against Node, each piece red under a mutation); `--suite statusline` |
+
+**The outer catch.** The generated `statusLine`'s `catch {}` catches what a compiled catch
+catches (a JS error, an `OSError`, `_js_catch`); a Python exception of another class (an adapter's
+`TypeError` refusal, a recursion limit) is a bug the generated code lets through. Node's bare
+`catch` takes ANY throw and the hand-written `status_line` caught `Exception`, so the shim keeps
+that `except Exception` around the generated call: `--statusline` still never prints a
+traceback. `tests/test_statusline.py` replaces the generated `probe` (a `[[rebound]]` row, so it is
+read at call time compiled too) with one raising a `RuntimeError` (the shim's catch) and with one
+throwing a JS `Error` (the generated catch).
+
+**`readTail`, measured (the prep's open question).** The generated tail read is Node's: it reads
+the size `fstat` reported at the open and no more, with `pread` (`readSync` at a position), where
+the hand-written one seeked to the end and read to EOF. Answers after generation (three-way
+probe, scratch `j95-2/edge`; Node v26.13.0, the hand-written module at af1efcb8, the generated):
+a regular file, a file of exactly 262,144 bytes, one longer with and without a newline in the
+cut, a directory (`EISDIR` on the read: `event log unreadable`), a file the caller cannot read,
+a dangling link (`no event log yet`), a link loop, a path under a file (`ENOTDIR`) and
+`/dev/null`: the three agree. **Moved toward Node:** a FIFO with a writer, `event log
+unreadable` (`seek` refused) → `event log empty` (the fstat size is 0); `/dev/zero`, which the
+hand-written module read without end (2.4 GB resident after 3 s, killed, no line) →
+`event log empty`; a log appended to while it is read: the appended bytes are no longer read
+(not deterministic, not pinned). Neither device is a supported `BANTAMKIT_EVENT_LOG`.
+
+**`columns()`** counts code points, as the TypeScript's `for...of`: an astral character and a
+lone surrogate are one column each, the three state emoji two (pinned in `--suite statusline`,
+`columns/astral and lone surrogates count one each (J95-2)`).
+
+**Moved toward Node (never pinned before; the J95-2 report lists them; accepted by the owner as
+Node on 2026-12-04, recorded by J95-D in `docs/porting.md`, *G7: the status line answers
+accepted*, and migration row 76).** Lines of the
+event log the hand-written `parse` read differently from Node, found by the three-way probe (the
+seeded J95-1B sweeps, 3 × 3,000 and 6,000 calls, found none):
+- a record line starting with a UTF-8 BOM: `TextDecoder` drops it and the record counts; the
+  hand-written `bytes.decode` kept U+FEFF and `json.loads` refused the line;
+- `NaN`, `Infinity`, `-Infinity` in a record: `JSON.parse` refuses the line; `json.loads` read it
+  and the record counted;
+- a line nested past CPython's recursion limit (100,000 `[`): dropped as unparseable; the
+  hand-written `json.loads` raised `RecursionError` out of `parse`, so the whole line was
+  `state unavailable`.
+Pinned equal in `--suite statusline` (three `(J95-2)` specs, each red with the hand-written module
+back: 6 cases). On the Python API only (a `Reading` built by hand; `parse` admits ASCII tools
+only, so no log reaches it): `render` shortens a non-ASCII tool by UTF-16 units, as Node, where the
+hand-written one counted code points.
+
+### Adapters (J95-2, #316 G7: `statusline`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `Buffer.allocUnsafe` (global, new) | `bytearray(size)` | Node's contents are unspecified (pool memory); zero bytes are one of them, and the one caller keeps only the bytes `readSync` filled (`subarray(0, filled)`) | `tests/j95_2.rs` (Node's answer over five files, a directory and a missing path; a one-short buffer and a position-blind read red); `--suite statusline` |
+| `resolveEventLogPath` (`mcpreport.ts`, G9, new) | `bantamkit.mcpreport.resolve_event_log_path(env, store=, start=)`, an undefined argument as None, its `Path` as `str(Path)`, None as null | Python is the reference: mcpreport.ts ports mcpreport.py, and `pyJoin` spells the path as `str(Path)`; the hand-written statusline called it the same way | `--suite statusline` (off, absent, default, literal, unreadable), `--suite mcp-report` |
+
+One `[[rebound]]` row: `statusline.ts` `probe` (the test above).
+
+Moved: `_generated/statusline.py` (new) and `_generated/_ts2py_adapters.py` (the two rows). Every
+other generated module recompiles byte for byte.
+
+## J95-3 (#316 G7: `touch/log.ts` and `touch/context.ts`, the touch log and the touch context, generated)
+
+`touch/log.ts` and `touch/context.ts` are compiled in the G1-G7 call (after `statusline.ts`) to
+`_generated/log.py` and `_generated/context.py`. `bantamkit/touch/log.py` and
+`bantamkit/touch/context.py` are now the Python surface over them:
+
+- `touch.log`: the constants as Python values (`TOUCH_OPS` a dict), `USE_HEADER` and `AGENT_ID`
+  kept as compiled `re` patterns (`AGENT_ID.fullmatch(s)` answers as the generated `is_agent_id(s)`,
+  which the shim now also exports), `TouchLog` with `path` a `pathlib.Path`, `skipped` read through
+  and `_seg()` (touch/graph reads both) over the generated class, `use_names` pairs as tuples, and
+  `touch_reducer` answering `n` as an `int` (the generated reducer answers a JS number: an
+  integral `-0` read from a line is the float `-0.0` until the shim turns it back).
+- `touch.context`: `TouchContext` the frozen dataclass it was, `context_weights` a dict of floats
+  (the generated `Map` of JS numbers converted at the crossing; a `now` that is not a ledger stamp
+  raises `usage._parse`'s ValueError before the call, as before), `via_pick` taking a Python `set`
+  and answering a tuple. `VIA_ON` and `CONTEXT_WEAK_SHARE` stay module globals: the module's class
+  forwards an assignment of either to the generated module (as `memory/retrieval.py` does for
+  `W_CONTEXT`), whose functions read them at call time, so `monkeypatch.setattr(context,
+  "VIA_ON", True)`, `tools/eval/recall/score_touch.py`'s `overrides` and the generated
+  `component` (the recall's via path) all see the assignment.
+
+The six G6 adapter rows that reached the hand-written modules are gone (`touchReducer`,
+`isAgentId`, `TouchLog`, `viaEnabled`, `viaPick`, `viaLabel`): `retention`, `skillminecore` and
+`component` import the generated modules directly (their import lines moved; `component`'s
+`viaPick` answer is now a typed array, so `pick[0]` is indexed directly).
+
+The first compile counted these refusals; each closed as said:
+
+- `import fs from 'node:fs'` / `import path from 'node:path'` (default imports): respelled
+  `import * as`, as `storage/logsegment.ts`.
+- `rows.map(dumpsLine)`: respelled `rows.map((r) => dumpsLine(r))`.
+- `Object.prototype.hasOwnProperty.call(o, k)` (twice): respelled `Object.hasOwn(o, k)` (G1-18).
+- `Math.pow(0.5, age / USAGE_HALF_LIFE_DAYS)` (context): respelled `pyPow` (pysem.ts, the
+  existing adapter; `Math.pow(0.5, y)` and CPython agreed on 30,000 of 30,000 doubles, J89-2).
+- `FileSet`, `shortestSuffix` from `./refs.js` (touch/refs.ts is generated in J95-1C): two rows.
+- `memory/dream.ts` `scan.tail`: with `TouchLog.tail` in the call, ts2py takes `x.tail` for the
+  method (J86-R); respelled `scan[TAIL]`, a key held in a binding (J94-5's `labelOf`). `dream.py`
+  moves by that line and its source hash; the same own-property read.
+- `fs.writeFileSync(tmp, JSON.stringify(...))` (nextSeq) was not refused at compile time but at
+  run time by the adapter (a string with no encoding is outside its subset): respelled with
+  `'utf8'`, Node's default for a string.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G7-1 | an arrow callback with a parameter spelled `_` (`rows.map((_, i) => i)`) catches the extra arguments in `*_js_extra`, not `*_`: `lambda _, i, *_:` repeats a parameter name and Python refuses the whole module at import. A callback without such a parameter keeps `*_`, so no committed module moved. The rule covers the two places ts2py appends `*_` after source parameters: an arrow callback and (J95-X) a class constructor, where `constructor(_: number, b: number)` was written `def __init__(self, _, b, *_)`, a `SyntaxError` when the module imports; it is now `def __init__(self, _, b, *_js_extra)`. A module function, a method and a nested function append nothing or `*_js_extra` already, so a `_` parameter there was never repeated | `tools/ts2py/tests/g7_1.rs` (`fixtures/g7_1_probe.ts` against what Node printed, the constructor pair included; the module written with `*_` back raises `SyntaxError: duplicate argument '_'`) |
+
+**What the generated Python answers apart from the hand-written one** (found by the J95-3
+three-way sweep; each pinned UNRULED in fcbe56e7, flipped to agreeing by this unit, red with the
+hand-written module back; ruled by the owner 2026-12-04, Q17-Q19, Python as Node):
+- (Q17) a bound's cut compares `ts` by code point (`cmpCodepoint`), where the hand-written
+  `bound_body` went through `storage.logsegment._is_old`, generated since J88-2 and so UTF-16
+  units; they part only when one `ts` holds a character above U+FFFF and the other one in
+  U+E000-U+FFFF. v0.40.0's Python compared by code point, so against the release nothing moves;
+- (Q18, Q19) `tail` keeps a row whose `seq` is an integral number the parser reads as a float
+  (`1e20`, `-0`) and `current_seq` reads `{"seq":3.0}` as 3 and `{"seq":1e20}` as 1e20, where the
+  hand-written `_int` refused a float. Against v0.40.0 (`json.loads`, so `-0` was the int 0):
+  `-0` was already kept; the `1e20` row and the two counters move (migration row 65).
+`tail` reads the size `fstat` reported (as J95-2's `readTail`), not to EOF.
+
+### Adapters (J95-3, #316 G7: `touch/log`, `touch/context`)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `FileSet` (`touch/refs.ts`, G7, not yet compiled; new) | `bantamkit.touch.refs.FileSet(files)`, held opaque | Python is the reference: refs.ts ports refs.py; the one caller (`viaLabel`) hands it to `shortestSuffix`, as the hand-written `via_label` built it | `--suite touch-context` (labels), `--suite touch-refs` |
+| `shortestSuffix` (`touch/refs.ts`; new) | `bantamkit.touch.refs.shortest_suffix(path, fs)` over the held `FileSet` | as above | `--suite touch-context` (labels), `--suite touch-refs` |
+
+Moved: `_generated/log.py` and `_generated/context.py` (new), `_ts2py_adapters.py` (six bodies
+out, two in), `component.py`, `retention.py`, `skillminecore.py` (import lines; `component`'s
+`pick` reads), `dream.py` (the `scan[TAIL]` read and its source hash). Every other generated
+module recompiles byte for byte.
+
+## J95-1C (#316 G7: `touch/refs.ts`, `replynative.ts` and `touch/summary.ts` generated)
+
+`touch/refs.ts`, `replynative.ts` and `touch/summary.ts` are compiled in the G1-G7 call (after
+`touch/context.ts`) to `_generated/refs.py`, `_generated/replynative.py` and
+`_generated/summary.py`. `bantamkit/touch/refs.py`, `bantamkit/replynative.py` and
+`bantamkit/touch/summary.py` are now the Python surface over them:
+
+- `touch.refs`: `REF_RE` and `URL_RE` the generated compiled patterns, `FileSet` the generated
+  class built from any iterable (its `files` the generated Set: `in`, `len` and `.has` work),
+  `resolve_ref` answering a tuple, `fact_refs` taking any
+  iterable of keywords.
+- `replynative`: `Mode` and `Plan` the frozen dataclasses they were (converted at the crossing);
+  `mode` replaces a lone surrogate in either variable by U+FFFD before the generated call, as
+  Node's decoding of the same env bytes does (the `mode/non-UTF-8 REPLY_LANG` golden, S7);
+  `status_line` keeps an `except Exception` around the generated call, as `statusline.py` does
+  (J95-2): the generated `catch {}` lets a Python exception of another class through.
+- `touch.summary`: the constants as ints, `previous_session` a tuple; `shift_ts` checks its `ts` with `usage._parse` first, so
+  a bad stamp still raises that ValueError sentence.
+
+The first compile counted these refusals; each closed as said:
+
+- `touch/refs.ts` `text.replace(URL_RE, (m) => ...)` and `blanked.matchAll(REF_RE)`: a `replace`
+  callback and `matchAll` are outside the subset. Respelled with `split` by the same source text
+  with groups (`URL_SPLIT`, `REF_SPLIT`; a split by a regex with groups answers the text between
+  the matches and each match's groups, scanning as `matchAll` does, and neither pattern matches
+  the empty string). `REF_SPLIT`'s lookbehind sees the text before the scan position on both
+  engines (`_js_split_regex` searches the whole subject from that position).
+- `Object.prototype.hasOwnProperty.call(renames, k)`: respelled `Object.hasOwn` (G1-18, G6-12).
+- `renames instanceof Map`: G7-2 below.
+- `memory/dream.ts` `scan.matches`: with `FileSet.matches` in the call, ts2py takes `x.matches`
+  for the method (J86-R); respelled `scan[MATCHES]`, a key held in a binding, as J95-3's
+  `scan[TAIL]`. `dream.py` moves by that line and its source hash.
+- `replynative.ts` `new RegExp(src, 'g')` (flags), the tag rule's backreference
+  (`<(tag)...>[\s\S]*?</\1>`), `[\s\S]` inside a class, `.search` and `m.index`: the STRIP rules
+  are regex literals now; the tag rule is a scan (`stripTags`: the next opening tag by
+  `TAG_OPEN.exec`, its closing tag by `indexOf`, an unclosed tag blanking to the end, as `$`
+  did); the code fence's `[\s\S]*?` is `[\u0000-\uffff]*?` (every UTF-16 unit, which is what
+  `[\s\S]` matches without `u`); `m.index` is read as `m[INDEX]`.
+- `replynative.ts` a local `mode` shadowing the module function `mode`: renamed `kind`.
+- `touch/summary.ts` `(b & 0xc0) === 0x80` (`&` is outside the subset): respelled as the range
+  `b >= 0x80 && b < 0xc0` (`isContinuation`), the same set of bytes.
+- `touch/summary.ts` `edited`: not a refusal but a cost. `if (!out.includes(p)) out.push(p)` over
+  every edit row scanned `out` per row, quadratic once generated (`summary.last_session_line`
+  over a 4,297-row real log: 64.8 ms against the hand-written 16.1); respelled with a `Set` of the
+  paths kept, the same SameValueZero test, first appearance kept.
+  `touch/refs.ts` `extractRefs` and `factRefs` deduped the same way; respelled the same.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G7-2 | `x instanceof Map`, the builtin (not a compiled class, a local or a scoped name), is `_js_instanceof(x, _JsMap)`: every Map the subset makes is a `_JsMap` and nothing else is one | `tools/ts2py/tests/g7_2.rs` (`fixtures/g7_2_probe.ts` against what Node printed: a Map, a plain object, a Set, an array, a string, `null`, and `resolveRef`'s Map-or-object read; the test written against `_JsSet` goes red) |
+| G7-3 | (a check, no emitter change) a quantifier over a class in a regex without the `u` flag counts UTF-16 units, as JS: ts2py matches every regex over `_js_code_units`, so `'[^'\n]{2,}'` takes one astral character (two units). A `u` regex stays refused ("regex flags other than g") | `tools/ts2py/tests/g7_2.rs` (the same probe: eight subjects through `'[^'\n]{2,}'`, the code-point respelling and `^[^x]$`; the runtime's `_js_code_units` made the identity goes red; a `u` literal is refused) |
+
+**The owner rulings this unit lands** (2026-12-04; J95-1B's sweep pinned each UNRULED, now each a
+compared case of `lib/g7_j95b.mjs` both sides pass):
+
+- Q9 (S1), Python's answer: `frame`'s single-quote rule counts code points. Without `u` the TS
+  spells it `'(?![\ud800-\udbff][\udc00-\udfff]')[^'\n]{2,}'`: a span that is exactly one
+  surrogate pair is not taken. Node moved (it blanked `'😀'`).
+- Q11 (S6): a `reply-native.json` record not of the written shape (`mode`, `event`, `ts` strings,
+  `parts` an array of strings, `bytes` a number, `lang`/`rawLang`/`reason` a string or null,
+  `lang` a string when `mode` is `fixed`) or not strict UTF-8 is unreadable on both runtimes
+  (`stateRecord`, `TextDecoder` `fatal`).
+- Q8 (S5), the `capBytes` half: `capBytes` never refuses a lone surrogate; it counts as U+FFFD's
+  three bytes (Buffer.from's encoding). Python moved; the summary lines naming such a path now
+  answer as Node at the function level. The hook-process pin
+  (`session-start/after-a-lone-low-surrogate-row`, J95-4/J95-7) keeps its answer: hookadapter's
+  `_touch_summary` drops a line that cannot be encoded, as the summary's refusal dropped it.
+- Q10 (S4): `lastSessionLine` with a `now` that is not a ledger stamp throws
+  `RangeError: not a ledger timestamp: "<now>"` on both (Python raised ValueError with the stamp
+  in single quotes; Node answered `NaN d ago`). The generated `_JsRangeError` is a ValueError.
+  `touch_ref.run_j95b` names a generated error by its JS class (`_js_name`), as
+  `ts2py_codec_ref._err` does.
+
+### Adapters (J95-1C)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `loadLang` (`assets.ts`, new) | `bantamkit.assets.load_lang(name)`, `AssetNotFound` as the JS `AssetNotFound` (`_asset_not_found`, as `loadSchema`) | Python is the reference: assets.ts ports assets.py, which the hand-written `plan` called the same way | `--suite reply-native` (plan), `test_replynative.py` |
+
+Rows gone: `extractRefs`, `factRefs`, `FileSet`, `shortestSuffix` (`touch/refs.ts`) and `frame`
+(`replynative.ts`): `context`, `hotindex`, `skills` and `skillminecore` import the generated
+modules directly.
+
+Moved: `_generated/refs.py`, `_generated/replynative.py`, `_generated/summary.py` (new),
+`_ts2py_adapters.py` (five bodies out, one in), `context.py`, `hotindex.py`, `skills.py`,
+`skillminecore.py` (import lines; `context`'s `shortest_suffix` answer wrapped in `_js_str`),
+`dream.py` (the `scan[MATCHES]` read and its source hash). Every other generated module recompiles
+byte for byte.
+
+## J95-4 (#316 G7: `touch/repo.ts` and `touch/bashturn.ts` generated)
+
+`touch/repo.ts` and `touch/bashturn.ts` are compiled in the G1-G7 call (after `touch/summary.ts`)
+to `_generated/repo.py` and `_generated/bashturn.py`. `bantamkit/touch/repo.py` and
+`bantamkit/touch/bashturn.py` are now the Python surface over them:
+
+- `touch.repo`: the constants as ints and strings; `Repo` stays the frozen dataclass (the
+  generated functions take and answer the plain object `{top, gitdir, id}`, converted at the
+  crossing); `renames` answers a `dict`; `_forget_probes()` empties the two in-memory probe caches
+  (tests only). `find_repo` and `relpath` kept the hand-written answer for a NUL or a cwd the OS
+  cannot encode (finding F1 below) until F1 was landed as Node in J95-F (owner rulings of 2026-12-05).
+- `touch.bashturn`: `snapshot` answers a `dict` (the generated `Map` converted); `changed`,
+  `save_turn` and `load_turn` stayed hand-written (findings F2-F4 below) until F2-F4 were
+  landed as Node in J95-F (owner rulings of 2026-12-05).
+
+The first compile counted these refusals; each closed as said:
+
+- `import fs from 'node:fs'` / `import path from 'node:path'` (default imports): respelled
+  `import * as`.
+- `path.join(common, ...head.slice(5).split('/'))` (a spread argument): `joinParts(base, parts)`,
+  a loop of two-argument joins, the same path (`path.join` normalises once either way).
+- `process.platform === 'win32'`: respelled `path.sep === '\\'`, true exactly on win32.
+- `fs.constants.X_OK` ("unsupported global fs"): the constant `X_OK = 1`, its value on every OS.
+- `fs.accessSync`: a new adapter row (below).
+- `s.normalize('NFC')`: G7-4 below.
+- `bashturn.ts` `Object.create(null)` as the turn file's `status`: respelled
+  `Object.fromEntries(sorted entries)` (a plain object: the integer-like key order is the JS one,
+  see F3); `Math.random()` in the temp name: respelled `randomBytes(4).toString('hex')`.
+
+| # | Rule | Pinned by |
+|---|---|---|
+| G7-4 | `s.normalize('NFC')` and `s.normalize()` are `_js_m_normalize`: CPython's `unicodedata.normalize('NFC', s)`, with Node's answer where CPython's tables are older than Node v26.13.0's (ICU, Unicode 17.0). Measured over every code point: CPython 3.11, 3.12 and 3.13 compose 20 pairs Node composes (the Unicode 16.0 compositions of Todhri, Tulu-Tigalari, Gurung Khema and Kirat Rai; 3.14: 0), and give canonical combining class 0 to marks Node classes (56 code points on 3.11, 46 on 3.12 and 3.13, 34 on 3.14; their union, 56 in 23 ranges, is the table). A string holding none of those code points (an ASCII fast path first) is CPython's NFC; one holding any is decomposed, reordered and composed with the tables. Any other form is refused at run time (TypeError). `touch/repo.ts`'s `relPath` uses it (owner ruling Q1) | `tools/ts2py/tests/g7_4.rs` (`fixtures/g7_4_probe.ts` against what Node printed: eleven examples and a digest of 4,000 seeded strings over those code points, Hangul and a lone surrogate; green on 3.11, 3.12, 3.13 and 3.14; red with the tables switched off; `'NFD'` refused). A 100,000-string seeded corpus (J95-4 scratch `g74/`) answered as Node on all four interpreters, where plain CPython NFC was apart on 13,763 / 11,137 / 11,137 / 8,201 |
+
+**The owner rulings this unit lands** (2026-12-04; each a compared case both sides pass, red with
+the old answer back on the side that moved):
+
+- Q1, the spelling: both runtimes answer the on-disk letter case (Python's realpath is the
+  `realpathSync.native` adapter), `relPath` NFC-normalised (G7-4), a `.git` file's BOM stripped
+  (the generated `trim`). `--suite hooks` `post-edit/file-path-in-another-case`,
+  `cwd-in-another-case`, `gitfile-with-a-bom`, `nfd-name-on-disk-given-nfc`.
+- Q7: `relPath` answers null for a file name holding a lone surrogate, high or low
+  (`wellFormedText`: the text survives a UTF-8 round trip), so no touch row is written.
+  `post-edit/name-lone-high-surrogate`, `post-edit/name-lone-low-surrogate`.
+- Q13 policy (a): a probe whose `git --version` ran past `GIT_TIMEOUT_MS` (Node's `ETIMEDOUT`) is
+  kept `GIT_PROBE_TIMEOUT_TTL_S` (60 s) in memory and on disk (`{"key", "timeout": true}`); a
+  spawn error or a signal is still not kept (#347). `--suite touch-probe-retry`.
+- Q14: `headPrint` reads `.git/HEAD` raw (`readFileSync(...).toString('utf8')`, no newline
+  translation). `--suite touch-refs` `headPrint/HEAD with a CR inside`.
+- Q15: `git()` passes `maxBuffer: GIT_MAX_BUFFER` (64 MiB, Node's default made explicit) and
+  answers null past it. `--suite touch-refs` `git/output over 64 MiB`.
+
+**Findings, pinned UNRULED until J95-F** (each landed as Node in J95-F (owner rulings of 2026-12-05), now a compared case; `lib/g7_j95b.mjs`, the `(J95-4)` specs, each beside an agreeing
+neighbour; the shims keep the hand-written answer, the generated module answers Node's): F1 a cwd
+or file path holding a NUL, or a cwd U+D800-U+DC7F / U+DD00-U+DFFF the OS cannot encode, is no
+repository / outside it in Python, Node answers the repository above it (`touch-refs`); F2
+`changed` compares entries with Python `!=` (`true` == `1`, `null` == absent), Node by
+`JSON.stringify`; F3 `save_turn` writes keys in code-point order (`sort_keys`), Node integer-like
+keys first; F4 `load_turn` reads `NaN` and keeps the file's key order, Node refuses `NaN` and puts
+integer-like keys first (`touch-turn`).
+
+### Adapters (J95-4)
+
+| Import | Python | Faithful because | Measured |
+|---|---|---|---|
+| `spawnSync` (`node:child_process`), the two `touch/repo.ts` calls | the probe `{env, timeout, windowsHide, stdio: 'ignore'}`: `subprocess.run` with every stream DEVNULL (`_spawn_quiet`); `git()` `{cwd, env, timeout, windowsHide, encoding: 'buffer', maxBuffer}`: `Popen`, stdout and stderr each drained by a thread to at most `maxBuffer` bytes (`_spawn_capped`), the child killed and reaped on the cap or the timeout. Answers: past the timeout `{status: null, signal, error: ETIMEDOUT}`, past the cap `{status: null, error: ENOBUFS}` (one byte over; exactly the cap is no error, as Node), a spawn that fails `{status: null, error}` (the OSError: `code` its errno's name, G2-4), else `{status, signal, error: undefined, stdout: bytes}`; `windowsHide` is `CREATE_NO_WINDOW` on win32 (#208 N3) | Node's `spawnSync` measured on v26.13.0: a timeout sets `error.code` ETIMEDOUT and `signal` SIGTERM (`git()` and the probe read only `error`); an overflow of stdout or stderr ENOBUFS; a signal no error | `--suite touch-probe-retry`, `--suite touch-refs` (`git/output over 64 MiB`), `--suite touch-turn`, `--suite hooks`; `test_touch_log.py` (`test_git_on_path_retries_incomplete_probes`, `test_git_spawns_hide_the_console_window_on_windows`) |
+| `accessSync` (`node:fs`, new) | `access_sync(path, mode)`: `X_OK` (1) only; `os.stat` (ENOENT and friends raise as Node), then EACCES when `os.access(path, X_OK)` is false | POSIX `access(2)` is what Node calls | `test_touch_log.py` (the PATH walk tests) |
+
+Rows gone: `findRepo` and `relPath` (`touch/repo.ts`): generated. `realpathSync.native` (G6-11)
+stays, now read by the generated `findRepo` / `relPath` / `headPrint`.
+
+Moved: `_generated/repo.py`, `_generated/bashturn.py` (new), `_ts2py_adapters.py` (`find_repo` /
+`rel_path` out; `spawn_sync`'s two new shapes and `access_sync` in), `_ts2py_runtime.py`
+(`_js_m_normalize` and its tables), `skillminecore.py` (its import line: `from .repo import
+find_repo, rel_path`). Every other generated module recompiles byte for byte.
+
+## J95-5 (#316 G7: `touch/graph.ts` and `touch/recallfile.ts` generated)
+
+`touch/graph.ts` and `touch/recallfile.ts` are compiled in the G1-G7 call (after
+`touch/bashturn.ts`) to `_generated/graph.py` and `_generated/recallfile.py`. No emitter rule is
+new. `bantamkit/touch/graph.py` and `bantamkit/touch/recallfile.py` are now the Python surface over
+them:
+
+- `touch.graph`: the constants as ints; `build_strong` and `build_weak` answer `dict`s (the
+  generated `Map`s converted, in their order); `TouchGraph(home, repo)` keeps `home` (a `Path`),
+  `repo` (the `Repo` dataclass), `path` (a `Path`) and `log` (the `TouchLog` shim) over the
+  generated class (`_js`), and its `load` / `strong_print` take the reference's `(label, store)` /
+  `(label, store, writable)` layers: each store is handed over as an object whose `index()` is the
+  Python store's, answered as the hot index shim's generated core (`HotIndex._js`), a generated
+  object as it is, or any other index (a test's stand-in with `dir`, `refresh`, `head_print`,
+  `docs`) wrapped so the generated graph reads `dir` as a string, `headPrint()` and `docs()` as a
+  `Map`; `writable` is `bool(...)`, as the hand-written `_layer` read it.
+- `touch.recallfile`: the sentences as strings, `AMBIGUOUS_SHOWN` an int, `last_touch` a tuple,
+  `history_line` over a `Repo`; `linked_names` kept the hand-written refusals (F5, F6 below) until J95-F.
+- `touch/index.ts` (the barrel) is NOT compiled: its stem `index` is `storage/index.ts`'s in the
+  same call, and ts2py names a module after its stem (refused: "not a distinct Python
+  identifier"). Its Python counterpart stays the hand-written `touch/__init__.py`, which
+  re-exports the shims' names (`relpath`, the `Repo` dataclass), not the generated ones; a barrel
+  holds no behaviour.
+
+The first compile counted these refusals; each closed as said, no Node answer moved:
+
+- `import fs from 'node:fs'` / `import path from 'node:path'`: respelled `import * as`.
+- An assignment inside an expression (`out.set(k, (bucket = []))`, four times): respelled as an
+  `if` block that assigns, then sets.
+- `Boolean(layer[2])`: respelled `layer[2] ? true : false` (`_js_truthy`, JS's ToBoolean).
+- The private method `TouchGraph.refs`: renamed `layerRefs`. A class method's name is a method
+  name to the whole call, so `refs` made `hotindex.ts`'s `parsed.refs` (a property read) a refusal
+  ("method read as a value").
+- `normalizeFile`'s `.replaceAll('\\', '/')`: `split('\\').join('/')` (the J94-3 respelling).
+- `linkedNames`' `Math.pow`: `pyPow` (the J95-3 respelling; `0.5 ** x` for `x >= 0`).
+- `fill`'s `template.replace(/\{([a-z]+)\}/g, callback)` compiled but is refused at run time (a
+  replace callback is outside the subset): respelled as `split` by the grouped placeholder, each
+  key at an odd index, the same matches left to right (probed on both runtimes: `$&`, a `{key}`
+  value, nested braces, an unknown key, the empty template).
+- `sha16Text`'s `createHash('sha256').update(text, 'utf8')`: `update(Buffer.from(text, 'utf8'))`,
+  the same bytes on Node. The `hash_hex` lowering of the first spelling hashes a string under the
+  G2 path policy (a U+DC80..U+DCFF code point is the byte it stands for in a POSIX file name);
+  `sha16Text` hashes text, not a path, so owner ruling Q8 wants U+FFFD for every lone surrogate,
+  which `buffer_from` writes.
+
+**The owner ruling this unit lands** (2026-12-04): Q8, the `sha16Text` half (J95-1C landed
+`capBytes`): `sha16Text` never refuses a lone surrogate, which hashes as U+FFFD (EF BF BD), Node's
+answer (Python moved: the hand-written `sha16_text` raised UnicodeEncodeError). `--suite
+touch-graph` `sha16Text/a lone surrogate` (the J95-1B pin, now a compared case with a literal per
+side) and `sha16Text/a lone low surrogate U+DC80 (J95-5)` (new: red under the `hash_hex` path
+policy).
+
+**Findings, pinned UNRULED until J95-F** (each landed as Node in J95-F (owner rulings of 2026-12-05), now a compared case; `lib/g7_j95b.mjs`, the `(J95-5)` specs in `touch-graph`, beside the
+agreeing `linkedNames` specs; the shim keeps the hand-written answer, the generated module, which
+the generated component's `memory_recall file=` calls, answers Node's): F5 `linked_names` with a
+`now` that is not a ledger stamp raises ValueError in Python, Node answers (every weak weight
+NaN); F6 `linked_names` over a graph whose `strong` / `weak` is not a mapping, whose strong entry
+for the path is not iterable, or whose weak entry is a non-empty non-mapping raises in Python
+(AttributeError, TypeError), Node answers no edge from it.
+
+`touch-graph` also gains three agreeing direct specs (`historyLine/a touched file with a commit
+(J95-5)`, `historyLine/never touched, never committed (J95-5)`, `ambiguous/seven matches, five
+shown (J95-5)`): `wire` reached `historyLine` and `ambiguous` only through `memory_recall
+file=`, and a mutation of the generated subject cut or of `AMBIGUOUS_SHOWN` stayed green there.
+
+### Adapters (J95-5)
+
+No row added. Rows gone: `fileLinks`, `QUERY_IGNORED`, `RECALL_NEEDS_QUERY_OR_FILE`
+(`touch/recallfile.ts`, since J89-6): the module is compiled in the call, so the generated
+component imports them from `.recallfile`, and the ~30-line hand-written `file_links` body (the
+reference's `recall_file` calls on the hand-written touch modules) and the two sentences' lazy
+lookup are gone from `adapters.py`. `lib/adaptermembers.mjs` loses its `file_links` provider row.
+
+Moved: `_generated/graph.py`, `_generated/recallfile.py` (new), `_ts2py_adapters.py`
+(`file_links` and the two sentences out), `component.py` (its import lines: `from .recallfile
+import QUERY_IGNORED, RECALL_NEEDS_QUERY_OR_FILE, file_links`). Every other generated module
+recompiles byte for byte.
+
+## J95-6 (#316 G7: `hooknative.ts` split out of `hookadapter.ts` and generated)
+
+`runtime-ts/src/hooknative.ts` is new: `hookadapter.ts`'s `realDir`, the native resolver
+(`resolveNativeMemory(home, transcriptPath)`, `nativeMemoryDir`, `readableFile`, the `NATIVE_*`
+constants) and A's export into the host's own auto-memory (`exportToNative`, `nativeFactText`,
+`collapseWhitespace`, the index line, `rankBySessionDropRule`, `tolerantFacts`), moved unchanged.
+The line is the import graph: `storage/tiers.ts` imports `nativeMemoryDir` from it, so the
+capability tiers no longer import the hook dispatcher, and the 14-module G7 component
+(`hookadapter`, `storage/tiers` and the twelve skill modules) is gone; no G7 module is in a cycle
+(scratch `scc-before.txt` / `scc-after.txt`). The mirror (`mirrorNativeWrite`, its YAML read and
+`pyRealpath`) stays in `hookadapter.ts`: it is dispatch (J95-7). `hookadapter.ts` re-exports
+`nativeMemoryDir`; `cli.ts` imports it from `hooknative.ts`. `hooknative.ts` is compiled in the
+G1-G7 call (after `touch/recallfile.ts`) to `_generated/hooknative.py`. No emitter rule is new.
+
+Respelled for the compiler, no Node answer moved: `fs.constants.R_OK` is the literal `4` (refused:
+a member of `fs.constants`); `collapseWhitespace`'s class `[ \t\n\r\f\v]` is
+`[ \t\n\r\u000c\u000b]` (refused: `\f` and `\v` inside a class). `message(e)` moved to
+`runtime-ts/src/hookmessage.ts`, which is NOT compiled: its Python half is an adapter row, so the
+ruled nativeError sentence (CPython's `str(OSError)` here, Node's `e.message` there) stays per side.
+`nativeFactText` is exported, for its direct-call pin only.
+
+`bantamkit/hooknative.py` is the shim; `hookadapter.py` imports every moved name from it (each
+stays importable from `bantamkit.hookadapter`). `NativeMemory` / `NativeExport` stay dataclasses,
+converted at the crossing. The generated `realDir`, `readableFile`, `collapseWhitespace`, index
+line and `exportToNative` answer; the shim kept the hand-written answer where the generated one
+would move a Python answer to Node's without a ruling (the sweep below), until J95-F removed
+every such hold (S1-S5 landed as Node in J95-F (owner rulings of 2026-12-05)):
+
+- `_resolve_native_memory` and `native_memory_dir` stay the hand-written resolver (S3, S4).
+  `storage/tiers.py` rebinds the generated tiers' `native_memory_dir` to it (a `[[rebound]]` row,
+  so compiled code reads it at call time too), so `bantamkit_status`'s host-data tier keeps it.
+- `_real_dir` keeps `os.path.realpath` for a path the native realpath cannot resolve (it does not
+  exist; S1) and for a NUL or an unencodable lone surrogate (S2).
+- `_native_fact_text` keeps `json.dumps(ensure_ascii=False)` for a description holding a lone
+  surrogate (S5).
+
+**The owner ruling this unit lands** (2026-12-04): Q1, the `realDir` half. `realDir` answers the
+directory as the disk spells it (realpath(3), the `realpath_sync_native` adapter J95-4 added), so
+HOME given in another case, or NFC where the disk holds NFD, names the store the disk names.
+Python moved (the hand-written `_real_dir` was `os.path.realpath`, which keeps the spelling
+given); Node did not. An absolute directory is not NFC-normalised (only `relPath` is, J95-4):
+normalising one would make Node's own profile root (NFC, from HOME) differ from the store root it
+resolves on disk (NFD). `--suite hooks` `realdir/home-in-another-case/SessionStart` and
+`realdir/home-nfc-given-nfd-on-disk/SessionStart` (new; the `/Stop` pair agree before and after),
+`--suite storage-tiers` `realDir/a directory spelled in another case (Q1, J95-6)` and
+`realDir/NFC given, NFD on disk (Q1, J95-6)`: red with the hand-written `_real_dir`.
+
+**Findings, pinned UNRULED until J95-F** (each landed as Node in J95-F (owner rulings of 2026-12-05), now a compared case; `lib/g7_j95b.mjs`, the `(J95-6)` specs in `storage-tiers`, each
+beside an agreeing neighbour; the shim keeps the hand-written answer): S1 `realDir` of a dangling
+link (Python follows it to the target, Node answers the link; a missing name below a link the
+same); S2 `realDir` of a path holding a NUL (Python ValueError, Node the path); S3 an override or
+`autoMemoryDirectory` edged with U+0085 / U+001C-U+001F (`str.strip` strips them, JS `trim` does
+not) or U+FEFF (the reverse); S4 a `settings.json` holding `NaN` / `Infinity` (CPython's `json`
+reads it and the directory answers; `JSON.parse` refuses: no settings answer, host data off on
+Node); S5 `nativeFactText` of a description holding a lone surrogate (written raw, against
+`JSON.stringify`'s `\udc80`; the export never hands one over).
+
+### Adapters (J95-6)
+
+Row gone: `nativeMemoryDir` (`hookadapter.ts`): `hooknative.ts` is compiled in the call, so the
+generated tiers import it from `.hooknative`; it existed only because the tiers imported the
+dispatcher. Row added: `message` (`hookmessage.ts`, `hook_message`: `str(error)`, or the class
+name when that is empty) and a `[[rebound]]` row (`storage/tiers.ts`, `native_memory_dir`).
+Widened: `appendFileSync(path, string)` (UTF-8, as `_node_utf8` encodes it), `writeFileSync(path,
+string, {flag: 'wx'})`, `accessSync(p, 4)` (R_OK beside X_OK). `lib/adaptermembers.mjs` is
+unchanged (no provider row named the removed function).
+
+Moved: `_generated/hooknative.py` (new), `_generated/tiers.py` (its import of
+`native_memory_dir` and the rebound binding), `_ts2py_adapters.py` (`native_memory_dir` out,
+`hook_message` in, the three widened rows). Every other generated module recompiles byte for byte.
+
+## J95-7B (#316 G7: `hookadapter.ts` generated, the hook dispatch's sync core)
+
+`runtime-ts/src/hookadapter.ts` is compiled in the G1-G7 call (`_generated/hookadapter.py`); its
+process steps stay in `hookio.ts` (not compiled) behind adapter rows. No emitter rule is new and no
+emitter rule changed: every other generated module recompiles byte for byte (`_ts2py_adapters.py`
+aside, re-emitted with the rows below).
+
+### Adapters (J95-7B)
+
+New rows (`hookio.ts`, kind `function`), each so a runtime keeps its own answer:
+`promptChars` → `hook_prompt_chars` (the ruled `promptFingerprint.chars`: UTF-16 units on Node,
+code points on Python) and `mirrorRefusal` → `hook_mirror_refusal` (Node catches every error the
+mirror's save throws; Python re-raises an `OSError`, the hand-written answer, held for J95-F: owner
+ruling H3 of 2026-12-05 is "as Node"; J95-F removed the row).
+
+Widened (`tools/ts2py-bantamkit/adapters.py`, probe `tests/j95_7b.rs` against Node v26.13.0, each
+piece red under a mutation): `write_file_sync(fd, string)` writes the string's UTF-8 (a lone
+surrogate as U+FFFD) at the descriptor's position and leaves it open, and `(path, string)` with no
+options is `'utf8'`; `Hash.update(string)` with no encoding is `'utf8'`, and with `'latin1'` takes
+each UTF-16 unit's low byte.
+
+`ref/ts2py_ref.py` and `lib/adaptermembers.mjs` gained the dict producers `hook_compact_child`
+(`CompactChild`), `hook_dream_child` (`DreamChild`) and `hook_update_signal` (`UpdateSignal`).
+
+Sixteen `[[rebound]]` rows (`hookadapter.ts`): every name `bantamkit/hookadapter.py` rebinds on the
+generated module (`find_repo`, `rel_path`, `changed`, `save_turn`, `load_turn`,
+`resolve_native_memory`, `real_dir`, `native_memory_dir`, `session_line`, `random_bytes`,
+`hook_write_stdout`, `via_enabled`, `mode`, `parse_frontmatter`, `compact_line`,
+`last_session_line`). Without them the pure build read the rebinds and the compiled build did not
+(mypyc binds imports early): the compiled gate failed the reply-native non-UTF-8 test, the
+`via_enabled` seam test and the `after-a-lone-low-surrogate-row` pin, and passes with them.

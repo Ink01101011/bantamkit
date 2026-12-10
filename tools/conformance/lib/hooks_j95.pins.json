@@ -1,0 +1,1517 @@
+{
+ "post-edit/canonical": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/relative-file-from-process-cwd": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/symlinked-cwd": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Link\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/linked-worktree": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID WT>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-WT\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/bare-repo-cwd": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Bare.git\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/no-git-on-path": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/file-outside-repo": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "stdin/bom-before-object": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/invalid-utf8-in-a-string": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}"
+   }
+  }
+ },
+ "stdin/lone-surrogate-escape-in-prompt": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}"
+   }
+  }
+ },
+ "stdin/truncated-object": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/unknown-event": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Notification",
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/big-non-ascii-prompt-no-store": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}"
+   }
+  }
+ },
+ "post-edit/name-not-on-disk": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Gone.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/name-with-a-newline": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/a\\nb.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/name-astral": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/😀.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/name-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "usage-event/skill-string": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"Skill\",\"server\":\"builtin\",\"tool_use_id\":\"tu1\",\"detail\":\"pdf\"}\n"
+   }
+  }
+ },
+ "usage-event/skill-number-and-big-tool-use-id": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"Skill\",\"server\":\"builtin\",\"tool_use_id\":\"1e+21\",\"detail\":\"7\"}\n"
+   }
+  }
+ },
+ "usage-event/skill-array": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"Skill\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"a,,2.5\"}\n"
+   }
+  }
+ },
+ "usage-event/skill-object-null-tool-use-id": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"Skill\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"[object Object]\"}\n"
+   }
+  }
+ },
+ "usage-event/agent-empty-type": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"Agent\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"general-purpose\"}\n"
+   }
+  }
+ },
+ "usage-event/agent-zero-type": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"Agent\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"general-purpose\"}\n"
+   }
+  }
+ },
+ "usage-event/mcp-tool": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"mcp__bantamkit__memory_recall\",\"server\":\"bantamkit\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "usage-event/no-tool-name": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "usage-event/session-number": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":12,\"project\":\"-nonexistent-j95-x\",\"tool\":\"Bash\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "usage-event/windows-cwd": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"C--Users-me-proj\",\"tool\":\"Bash\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "usage-event/tool-input-array": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"Skill\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/file-path-in-another-case": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/cwd-in-another-case": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-proj-src\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/gitfile-with-a-bom": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID WT>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-WT\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/nfd-name-on-disk-given-nfc": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"café/x.txt\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "pre-read/nul-in-file-path": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {}
+  }
+ },
+ "post-edit/cwd-is-an-array": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "usage-event/tool-name-a-number": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "post-edit/name-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "session-start/after-a-lone-low-surrogate-row": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit touch] last session here (2026-01-01, <AGE>): edited 1 file — Src/\\udc80.ts; commits: init\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj",
+     "bytes": 450,
+     "touchBytes": 104,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/\\udc80.ts\"}\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/post-edit/file-path-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/a\\u0000b.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/post-edit/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-a\\u0000b\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/pre-read/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "PreToolUse",
+     "action": "record",
+     "file": "<BED>/Proj/Src/Main.ts",
+     "size": 2
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.json": "{\"reads\":{\"s1|<BED>/Proj/Src/Main.ts||\":{\"sig\":\"<MTIME>|2\",<AT>,\"count\":1,\"refused\":false,\"transcript\":\"s1\",\"file\":\"<BED>/Proj/Src/Main.ts\"}}}"
+   }
+  }
+ },
+ "f1/post-bash/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-a\\u0000b\",\"tool\":\"Bash\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/pre-bash/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {}
+  }
+ },
+ "f1/pre-compact/cwd-holding-a-nul": {
+  "pin": {
+   "exit": 0,
+   "stdout": "Preserve verbatim: every number the user was shown, every decision the user made, and any pending operator step.",
+   "log": [
+    {
+     "event": "PreCompact",
+     "trigger": "auto",
+     "ledgerFiles": 0,
+     "capped": 0,
+     "listed": 0,
+     "checkpoint": null,
+     "cursor": null,
+     "cpScanned": 0,
+     "cpSkipped": 0,
+     "cpBytes": 0,
+     "bytes": 112
+    }
+   ],
+   "files": {}
+  }
+ },
+ "f1/session-start/cwd-holding-a-nul": {
+  "py": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "warn": "lstat: embedded null character in path"
+    },
+    {
+     "event": "SessionStart",
+     "warn": "queries: lstat: embedded null character in path"
+    },
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj/a\u0000b",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "warn": "[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
+    },
+    {
+     "event": "SessionStart",
+     "warn": "queries: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
+    },
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj/a\u0000b",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/user-prompt/cwd-holding-a-nul": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "error",
+     "error": "ValueError: lstat: embedded null character in path"
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "error",
+     "error": "OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>/P...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/stop/cwd-holding-a-nul": {
+  "py": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "unresolved-store",
+     "error": "lstat: embedded null character in path"
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "unresolved-store",
+     "error": "[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>/Proj/a\\x...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/session-start/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj/Src/x\ud800y",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/user-prompt/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/pre-read/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "PreToolUse",
+     "action": "record",
+     "file": "<BED>/Proj/README.md",
+     "size": 2
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.json": "{\"reads\":{\"s1|<BED>/Proj/README.md||\":{\"sig\":\"<MTIME>|2\",<AT>,\"count\":1,\"refused\":false,\"transcript\":\"s1\",\"file\":\"<BED>/Proj/README.md\"}}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/post-edit/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{<TS>,\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/tool-metrics/events.jsonl": "{<TS>,\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-Src-x\\ud800y\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/stop/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-preview",
+     "dryRun": true,
+     "status": "nothing-to-consolidate",
+     "wouldMerge": 0,
+     "wouldConsume": 0,
+     "wouldAbsolutise": 0,
+     "wouldSupersede": 0,
+     "changes": 0,
+     "indexBefore": 0,
+     "indexProjected": 0,
+     "budget": 24000,
+     "storeMoved": false
+    }
+   ],
+   "files": {
+    "hooks/dream-state.json": "{<FINGERPRINT>,<AT>,\"status\":\"nothing-to-consolidate\",\"dryRun\":true}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/pre-compact/cwd-holding-a-lone-high-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "Preserve verbatim: every number the user was shown, every decision the user made, and any pending operator step.",
+   "log": [
+    {
+     "event": "PreCompact",
+     "trigger": "auto",
+     "ledgerFiles": 0,
+     "capped": 0,
+     "listed": 0,
+     "checkpoint": null,
+     "cursor": null,
+     "cpScanned": 0,
+     "cpSkipped": 0,
+     "cpBytes": 0,
+     "bytes": 112
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/session-start/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj/Src/x\udc80y",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/user-prompt/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "none",
+     "status": "empty-nothing-saved",
+     "candidates": 0
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/pre-read/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "PreToolUse",
+     "action": "record",
+     "file": "<BED>/Proj/README.md",
+     "size": 2
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.json": "{\"reads\":{\"s1|<BED>/Proj/README.md||\":{\"sig\":\"<MTIME>|2\",<AT>,\"count\":1,\"refused\":false,\"transcript\":\"s1\",\"file\":\"<BED>/Proj/README.md\"}}}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/post-edit/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "hooks/git-probe.json": "<probe>",
+    "hooks/ledger-s1.seq.json": "{\"seq\":1}",
+    "touch/<ID Proj>.jsonl": "{<TS>,\"session\":\"s1\",\"seq\":1,\"op\":\"edit\",\"path\":\"Src/Main.ts\"}\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/tool-metrics/events.jsonl": "{<TS>,\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj-Src-x\\udc80y\",\"tool\":\"Edit\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "f1/stop/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-preview",
+     "dryRun": true,
+     "status": "nothing-to-consolidate",
+     "wouldMerge": 0,
+     "wouldConsume": 0,
+     "wouldAbsolutise": 0,
+     "wouldSupersede": 0,
+     "changes": 0,
+     "indexBefore": 0,
+     "indexProjected": 0,
+     "budget": 24000,
+     "storeMoved": false
+    }
+   ],
+   "files": {
+    "hooks/dream-state.json": "{<FINGERPRINT>,<AT>,\"status\":\"nothing-to-consolidate\",\"dryRun\":true}",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "f1/pre-compact/cwd-holding-a-lone-low-surrogate": {
+  "pin": {
+   "exit": 0,
+   "stdout": "Preserve verbatim: every number the user was shown, every decision the user made, and any pending operator step.",
+   "log": [
+    {
+     "event": "PreCompact",
+     "trigger": "auto",
+     "ledgerFiles": 0,
+     "capped": 0,
+     "listed": 0,
+     "checkpoint": null,
+     "cursor": null,
+     "cpScanned": 0,
+     "cpSkipped": 0,
+     "cpBytes": 0,
+     "bytes": 112
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "b/session-start/cwd-in-a-symlink-loop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "warn": "Symlink loop from '<BED>/loop/x'"
+    },
+    {
+     "event": "SessionStart",
+     "warn": "queries: Symlink loop from '<BED>/loop/x'"
+    },
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/loop/x",
+     "bytes": 344,
+     "touchBytes": 0,
+     "profileFacts": 0,
+     "profileInjected": 0,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "unknown",
+     "nativeTried": [
+      "env",
+      "settings",
+      "transcript"
+     ],
+     "nativeDir": null,
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "b/user-prompt/cwd-in-a-symlink-loop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "error",
+     "error": "RuntimeError: Symlink loop from '<BED>/loop/x'"
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "b/stop/cwd-in-a-symlink-loop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "unresolved-store",
+     "error": "Symlink loop from '<BED>/loop/x'"
+    }
+   ],
+   "files": {
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "stdin/nan-in-the-payload": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/infinity-in-the-payload": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "usage-event/tool-name-a-list": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "usage-event/tool-name-an-object": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": null,
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"-nonexistent-j95-x\",\"tool\":\"?\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "mirror/an-oserror-out-of-the-save": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "action": "mirror-refused",
+     "event": "PostToolUse",
+     "file": "<BED>/host/memory/lesson-one.md",
+     "nativeBranch": "transcript",
+     "name": "lesson-one",
+     "reason": "[Errno 21] Is a directory: '<BED>/Proj/.bantamkit/memory/index.md.<PID>.<RAND>.tmp' -> '<BED>/Proj/.bantamkit/memory/index.md'"
+    }
+   ],
+   "files": {
+    "~claude/tool-metrics/events.jsonl": "{\"ts\":\"<TS>\",\"session\":\"s1\",\"project\":\"<BED-SLUG>-Proj\",\"tool\":\"Write\",\"server\":\"builtin\",\"tool_use_id\":\"\",\"detail\":\"\"}\n"
+   }
+  }
+ },
+ "stdin/empty": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/top-level-array": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/event-null": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": null,
+     "action": "ignored"
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/multibyte-split-across-64k-pipe-chunks": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "parse-error",
+     "bytesOver": 0,
+     "sha256IsOfTheInput": true
+    }
+   ],
+   "files": {}
+  }
+ },
+ "stdin/big-non-ascii-prompt-split-across-64k-pipe-chunks": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"[bantamkit recall — memories that match this prompt; call mcp__bantamkit__memory_recall with {\\\"query\\\":\\\"<name>\\\"} for the body]\\n[profile] [saving-memory] (feedback) how the hook keeps saving memory\"}}",
+   "log": [
+    {
+     "event": "UserPromptSubmit",
+     "action": "inject",
+     "hits": 1,
+     "bytes": 197,
+     "source": "profile",
+     "session": "s1",
+     "prompt": {
+      "sha256": "6e9f19616823f969372c9359cafcbca27aeb2d9482c5674532109c191f5d7cc2",
+      "chars": 108000,
+      "bytes": 323926
+     },
+     "injected": [
+      {
+       "name": "saving-memory",
+       "layer": "profile",
+       "type": "feedback",
+       "score": 5
+      }
+     ],
+     "dropped": 0,
+     "suppressed": []
+    }
+   ],
+   "files": {
+    "hooks/ledger-s1.json": "{\"reads\":{},\"injected\":{\"s1\":{\"saving-memory\":\"<ISO>\"}}}",
+    "memory/facts/saving-memory.md": "---\nname: saving-memory\ndescription: how the hook keeps saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{\"checked_at\":\"<ISO>\",\"npm\":{\"latest\":\"0.0.0\"}}"
+   }
+  }
+ },
+ "realdir/home-in-another-case/SessionStart": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<HOME>",
+     "bytes": 614,
+     "touchBytes": 0,
+     "profileFacts": 1,
+     "profileInjected": 1,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "settings",
+     "nativeTried": [
+      "env"
+     ],
+     "nativeDir": "<HOME>/native",
+     "nativeExported": 1,
+     "nativeFiles": 1,
+     "nativeIndexLines": 1,
+     "nativeBytes": 531,
+     "nativeIndexBytes": 62,
+     "nativeSkipped": [],
+     "nativeIndex": "present",
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n\n## bantamkit\n\n- [a-fact](a-fact.md) — hook probe fact about saving memory\n",
+    "~native/a-fact.md": "---\nname: a-fact\ndescription: \"hook probe fact about saving memory\"\nmetadata:\n  node_type: memory\n  type: feedback\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `a-fact` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
+   }
+  }
+ },
+ "realdir/home-in-another-case/Stop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "single-layer",
+     "root": "<HOME>/.bantamkit/memory"
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n"
+   }
+  }
+ },
+ "realdir/home-in-another-case/cwd-on-disk/SessionStart": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<HOME>",
+     "bytes": 614,
+     "touchBytes": 0,
+     "profileFacts": 1,
+     "profileInjected": 1,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "settings",
+     "nativeTried": [
+      "env"
+     ],
+     "nativeDir": "<HOME>/native",
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n"
+   }
+  }
+ },
+ "realdir/home-in-another-case/cwd-on-disk/Stop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "single-layer",
+     "root": "<HOME>/.bantamkit/memory"
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n"
+   }
+  }
+ },
+ "realdir/home-nfc-given-nfd-on-disk/SessionStart": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<HOME>",
+     "bytes": 614,
+     "touchBytes": 0,
+     "profileFacts": 1,
+     "profileInjected": 1,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "settings",
+     "nativeTried": [
+      "env"
+     ],
+     "nativeDir": "<HOME>/native",
+     "nativeExported": 1,
+     "nativeFiles": 1,
+     "nativeIndexLines": 1,
+     "nativeBytes": 531,
+     "nativeIndexBytes": 62,
+     "nativeSkipped": [],
+     "nativeIndex": "present",
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n\n## bantamkit\n\n- [a-fact](a-fact.md) — hook probe fact about saving memory\n",
+    "~native/a-fact.md": "---\nname: a-fact\ndescription: \"hook probe fact about saving memory\"\nmetadata:\n  node_type: memory\n  type: feedback\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `a-fact` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
+   }
+  }
+ },
+ "realdir/home-nfc-given-nfd-on-disk/Stop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "single-layer",
+     "root": "<HOME>/.bantamkit/memory"
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n"
+   }
+  }
+ },
+ "realdir/home-nfc-given-nfd-on-disk/cwd-on-disk/SessionStart": {
+  "pin": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[a-fact]] (feedback) — hook probe fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<HOME>",
+     "bytes": 614,
+     "touchBytes": 0,
+     "profileFacts": 1,
+     "profileInjected": 1,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "settings",
+     "nativeTried": [
+      "env"
+     ],
+     "nativeDir": "<HOME>/native",
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n"
+   }
+  }
+ },
+ "realdir/home-nfc-given-nfd-on-disk/cwd-on-disk/Stop": {
+  "pin": {
+   "exit": 0,
+   "stdout": "",
+   "log": [
+    {
+     "event": "Stop",
+     "action": "dream-skip",
+     "reason": "single-layer",
+     "root": "<HOME>/.bantamkit/memory"
+    }
+   ],
+   "files": {
+    "memory/facts/a-fact.md": "---\nname: a-fact\ndescription: hook probe fact about saving memory\ntype: feedback\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n"
+   }
+  }
+ },
+ "same-store/project-store-a-link-to-the-profile-store": {
+  "py": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[prof-fact]] (user) — a profile fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj",
+     "bytes": 612,
+     "touchBytes": 0,
+     "profileFacts": 1,
+     "profileInjected": 1,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "settings",
+     "nativeTried": [
+      "env"
+     ],
+     "nativeDir": "<HOME>/native",
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "memory/facts/prof-fact.md": "---\nname: prof-fact\ndescription: a profile fact about saving memory\ntype: user\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n"
+   }
+  },
+  "nd": {
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit profile memory — 1 fact learned across projects]\\n- [[prof-fact]] (user) — a profile fact about saving memory\\n\\n[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\\n\\n[bantamkit] 1 of 1 facts have no likely-prompt queries yet; call mcp__bantamkit__memory_queries with {} to list them and write their queries.\"}}",
+   "log": [
+    {
+     "event": "SessionStart",
+     "source": "startup",
+     "cwd": "<BED>/Proj",
+     "bytes": 612,
+     "touchBytes": 0,
+     "profileFacts": 1,
+     "profileInjected": 1,
+     "profileDropped": [],
+     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
+     "nativeBranch": "settings",
+     "nativeTried": [
+      "env"
+     ],
+     "nativeDir": "<HOME>/native",
+     "nativeExported": 1,
+     "nativeFiles": 1,
+     "nativeIndexLines": 1,
+     "nativeBytes": 537,
+     "nativeIndexBytes": 67,
+     "nativeSkipped": [],
+     "nativeIndex": "present",
+     "storeScope": null,
+     "skillAuditBytes": 0,
+     "skillProposeBytes": 0,
+     "updateState": null,
+     "updateProbe": "<RULED>",
+     "updateBytes": 0
+    }
+   ],
+   "files": {
+    "memory/facts/prof-fact.md": "---\nname: prof-fact\ndescription: a profile fact about saving memory\ntype: user\ncreated: 2026-01-01\n---\nbody text\n",
+    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}",
+    "~claude/settings.json": "{\"autoMemoryDirectory\":\"<HOME>/native\"}",
+    "~native/MEMORY.md": "# idx\n\n## bantamkit\n\n- [prof-fact](prof-fact.md) — a profile fact about saving memory\n",
+    "~native/prof-fact.md": "---\nname: prof-fact\ndescription: \"a profile fact about saving memory\"\nmetadata:\n  node_type: memory\n  type: user\n  source: bantamkit\n---\n\nExported from bantamkit's project memory store. The body of this fact is not here: call\n`mcp__bantamkit__memory_recall` with the name `prof-fact` to read it.\n\nWritten once, only because the name was absent from this directory. bantamkit never\nrewrites and never deletes an entry here, so whatever the host does to this file stands.\n"
+   }
+  }
+ }
+}
