@@ -5646,12 +5646,13 @@ runtime rule is new; thirteen adapter rows and three `[[rebound]]` rows are adde
   NOT_JSON refusal and one out of the record's `json.dumps` writes nothing (the update answers as
   for a record it cannot write). **Three narrow bands moved from an answer to a refusal (a driver
   decision, J97-X, the owner may revisit; migration row 110):** a record nested 992-993 levels
-  deep on 3.12 pure (991-992 compiled) is left as it was where 2ea1bd8e and 6edb3d10 wrote it;
+  deep on 3.12 pure (993 on the compiled build) is left as it was where 2ea1bd8e and 6edb3d10 wrote it;
   an index answer nested 990-991 deep on 3.11 is refused as not JSON where it was read. Past them
   the answer was a `RecursionError` traceback and is now the same refusal: a record nested
   994-9,997 deep on 3.12 is left as it was; an index answer nested 992 or more deep on 3.11, 9,998
-  or more on 3.12, 9,999 on 3.13, 9,995-9,997 on the compiled build (D16) is refused as not
-  JSON.
+  or more on 3.12, 9,999 on 3.13, 9,994 or more on the compiled build (D16) is refused as not
+  JSON (the compiled bands measured at 9b5d2c3f against the 6edb3d10 compiled build: a record
+  written to 993 levels then, to 992 now; an index answer a `RecursionError` from 9,994 then).
 - *UNRULED, new, reported (D16; accepted by the owner 2026-12-10 as a documented compiled-build
   difference; since J97-X the index answer in the band is refused as not JSON, row 110; measured
   on CPython 3.12 only: 3.11 counts Python frames instead, 3.13 has its own budget and 3.14 none,

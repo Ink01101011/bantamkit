@@ -632,7 +632,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     leave a raised limit behind for a program calling it from two threads, and on Python 3.11
     could crash a thread with a small stack. Where a nesting meets the limit now, the answer is a
     refusal and never a traceback: `--update` leaves an update record nested 992-993 levels deep
-    as it was (Python 3.12; it was rewritten) and refuses an index answer nested 990-991 levels
+    as it was (Python 3.12, 993 on the compiled build; it was rewritten) and refuses an index answer nested 990-991 levels
     deep as not JSON on Python 3.11 (it was read); deeper records and answers, which died with a
     `RecursionError` traceback, get the same answers. On Python 3.11 `--install`,
     `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested

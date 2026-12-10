@@ -131,7 +131,7 @@ def test_an_index_answer_the_parser_cannot_nest_is_not_json(home, monkeypatch):
 def test_a_record_the_encoder_cannot_nest_is_left_as_it_was(home, monkeypatch):
     """J97-X (S1, a driver decision the owner may revisit): a `RecursionError` out of the
     record's `json.dumps` writes nothing, as an unwritable record writes nothing; the update
-    itself answers. It was a traceback, and on 3.12 a record nested 992-993 levels (991-992
+    itself answers. It was a traceback, and on 3.12 a record nested 992-993 levels (993
     compiled) was written at the hand-written depth (`_su_level`)."""
     path = home / ".bantamkit" / "update-check.json"
     body = '{"npm": {"latest": "0.41.0", "checked_at": "2026-12-01"}}\n'
