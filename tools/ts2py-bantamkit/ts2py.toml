@@ -2219,14 +2219,14 @@ module = "runtime-ts/src/versionseams.ts"
 name = "versionKey"
 py_name = "vc_version_key"
 kind = "function"
-why = "Python is the reference: `versionKey` ports `selfupdate._version_key` (its doc comment); the Python half is that function: `str.split('.')`, `part.isdigit()` and an exact `int(part)` (`(0, n, '')`, else `(1, 0, part)`), raising `ValueError` where `int()` refuses a digit `isdigit()` admits (V2) and reading non-ASCII digits as numbers (V3), where Node reads `/^\\d+$/` and `Number` (V1-V3, unruled). `--suite updatecheck` (J97-1's `compare` specs), `--suite version`."
+why = "One rule on both runtimes since the owner ruled V1-V3 on 2026-12-10 (J97-L): `str.split('.')`, a part of ASCII digits only (`part.isascii() and part.isdigit()`, V2 / V3 as Node; `isdigit()` alone took superscripts, which `int()` then refused, and other scripts' digits) is `(0, int(part), '')`, exact past 2**53 (V1 as Python; Node reads a `BigInt` now), else `(1, 0, part)`. A seam because each runtime builds its own exact integer. `--suite updatecheck` (J97-1's `compare` specs, agreeing), `--suite version`."
 
 [[adapter]]
 module = "runtime-ts/src/versionseams.ts"
 name = "compareKeys"
 py_name = "vc_compare_keys"
 kind = "function"
-why = "Python is the reference: the rest of the hand-written `compare_versions` after its two `_version_key` calls, unchanged: pad the shorter with `(0, 0, '')`, then -1 / 0 / 1 by list order (kind, the exact `int`, the text by code point) in one comparison; Node compares doubles (V1) and UTF-16 code units (V4, unruled) part by part. One seam for the whole order, not one per part: the generated loop around a per-part seam cost the Python comparator 2.5x its hand-written time (J97-2 perf). `--suite updatecheck`, `--suite version`."
+why = "The rest of the hand-written `compare_versions` after its two `_version_key` calls, unchanged: pad the shorter with `(0, 0, '')`, then -1 / 0 / 1 by list order (kind, the exact `int`, the text by code point) in one comparison; Node compares `BigInt`s and code points (V1, V4 ruled as Python on 2026-12-10, J97-L) part by part. One seam for the whole order, not one per part: the generated loop around a per-part seam cost the Python comparator 2.5x its hand-written time (J97-2 perf). `--suite updatecheck`, `--suite version`."
 
 [[adapter]]
 module = "runtime-ts/src/updateseams.ts"
@@ -2240,7 +2240,7 @@ module = "runtime-ts/src/updateseams.ts"
 name = "parseRecordText"
 py_name = "uc_parse_record_text"
 kind = "function"
-why = "Python is the reference: the parse of the hand-written `load_record`, `stdlib312.json_loads(text)` (CPython 3.12's json, which reads NaN / Infinity: U1), `[True, value]`, or `[False, None]` where it raises `ValueError`; anything else (a `RecursionError` past the interpreter's limit: U4) raises out of the reader as it did. Node: `JSON.parse`. Both unruled. `--suite updatecheck`."
+why = "The parse of the hand-written `load_record`, `stdlib312.json_loads(text)`, `[True, value]`, as the owner ruled U1 and U4 on 2026-12-10 (J97-L): `NaN` / `Infinity` refused through `parse_constant` (U1 as Node's `JSON.parse`), and `[False, None]` for a `ValueError`, a `RecursionError` and a text nested deeper than 9,997 levels (U4: neither raises; Node checks the same depth after `JSON.parse`). `--suite updatecheck`."
 
 [[adapter]]
 module = "runtime-ts/src/updateseams.ts"
@@ -2248,7 +2248,7 @@ name = "trimText"
 py_name = "uc_trim_text"
 kind = "function"
 contract = "str"
-why = "Python is the reference: `str.strip()`, which the hand-written `_latest_in` and `_checked_date` applied to a `latest` / `checked_at` already known to be a string; it strips U+001C-001F and U+0085 and keeps U+FEFF, where `String.prototype.trim` does the opposite (U2, U3, unruled). `--suite updatecheck`."
+why = "One set on both runtimes since the owner ruled U2 (as Node) and U3 (as Python) on 2026-12-10 (J97-L): `str.strip(chars)` with the whitespace both `str.strip()` and `String.prototype.trim` strip (not U+001C-001F or U+0085, not U+FEFF), applied by the hand-written `_latest_in` and `_checked_date` to a string. Node strips the same set by code unit. `--suite updatecheck`."
 
 [[adapter]]
 module = "runtime-ts/src/updateseams.ts"
@@ -2592,14 +2592,14 @@ name = "indexVersion"
 py_name = "su_index_version"
 kind = "function"
 contract = "str"
-why = "Divergent by construction (J65-19, #135): the version at `install[0].metadata.version` of pip's report, `str.strip()`ped, or `''`, the hand-written path; Node reads `version` at the top level of `npm view --json` and `trim()`s it. `--suite cli`, `runtime-py/tests/test_selfupdate.py` (every garbage shape)."
+why = "Divergent by construction (J65-19, #135): the version at `install[0].metadata.version` of pip's report, or `''`, the hand-written path; Node reads `version` at the top level of `npm view --json`. Both strip it of the whitespace both runtimes strip (`uc_trim_text`, U2 / U3 ruled 2026-12-10, J97-L). `--suite cli`, `runtime-py/tests/test_selfupdate.py` (every garbage shape), `test_selfupdate_seams.py`."
 
 [[adapter]]
 module = "runtime-ts/src/selfupdateseams.ts"
 name = "recordUpdate"
 py_name = "su_record_update"
 kind = "function"
-why = "Python is the reference: the hand-written `record_update(latest)` read from `bantamkit.selfupdate` at call time (the `pypi` key, the `distribution` entry, `now or <stamp>`, `json.dumps(indent=2, ensure_ascii=False)`, `tempfile.mkstemp` (0600) and `os.replace`); Node writes its own record (`npm`, `package`, the umask). `--suite updatecheck` (the write arms), `runtime-py/tests/test_selfupdate.py`."
+why = "Python is the reference: the hand-written `record_update(latest)` read from `bantamkit.selfupdate` at call time (the `pypi` key, the `distribution` entry, `now or <stamp>`, `json.dumps(indent=2, ensure_ascii=False)`, `tempfile.mkstemp` (0600) and `os.replace`); Node writes its own record (`npm`, `package`, 0600 since J97-L: the owner's ruling of 2026-12-10). `--suite updatecheck` (the write arms), `runtime-py/tests/test_selfupdate.py`."
 
 [[adapter]]
 module = "runtime-ts/src/selfupdateseams.ts"
@@ -2613,7 +2613,7 @@ module = "runtime-ts/src/selfupdateseams.ts"
 name = "printedOrNull"
 py_name = "su_printed_or_null"
 kind = "function"
-why = "Python is the reference: `output.strip()`, or `None` where it is falsy, the hand-written `output.strip() or NO_OUTPUT` (`str.strip` strips U+001C-U+001F and U+0085 and keeps U+FEFF, `trim()` the opposite: U2 / U3 of J97-1, unruled). `--suite cli`."
+why = "The hand-written `output.strip() or NO_OUTPUT`, stripped of the whitespace both runtimes strip (`uc_trim_text`; U2 / U3 of J97-1, ruled 2026-12-10, J97-L: `str.strip()` also took U+001C-U+001F and U+0085 and `trim()` U+FEFF), or `None` where that is empty. `--suite cli`, `test_selfupdate_seams.py`."
 
 [[adapter]]
 module = "runtime-ts/src/selfupdateseams.ts"

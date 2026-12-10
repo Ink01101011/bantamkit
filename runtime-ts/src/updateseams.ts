@@ -10,10 +10,9 @@
  *
  * - `readRecordText`: the one read, `readFileSync` and a fatal UTF-8 decode that strips one BOM
  *   -> `Path.read_text(encoding='utf-8-sig')`; which failure is "absent" is the OS's answer;
- * - `parseRecordText`: `JSON.parse` -> `stdlib312.json_loads` (U1: NaN / Infinity, which only
- *   Python accepts; U4: a record nested past CPython's recursion limit RAISES there);
- * - `trimText`: `String.prototype.trim` -> `str.strip` (U2: U+001C-001F and U+0085, which only
- *   Python strips; U3: U+FEFF, which only JS trims);
+ * - `parseRecordText`: `JSON.parse` -> `stdlib312.json_loads` refusing `NaN` / `Infinity`, and
+ *   a nesting check on both;
+ * - `trimText`: one explicit set of whitespace on both;
  * - `fill`: the `{name}` substitution of the five sentences -> `str.format` (equal on the shipped
  *   templates; a caller who rebinds a template on the Python shim gets `str.format`'s answer);
  * - `updateCommand`: what `UPDATE_AVAILABLE` tells the operator to run, each runtime's own
@@ -21,11 +20,12 @@
  *   interpreter*, ruled);
  * - `RECORD_KEY`: the record key each runtime reads, `npm` here and `pypi` there (ruled, J57-5).
  *
- * U1-U4 are J97-1's, UNRULED, pinned in `tools/conformance/lib/g9_j97.pins.json`. Every function
- * below is code moved out of `updatecheck.ts` unchanged, or a new name around code that was there
- * (`readRecordText`, `parseRecordText`, `trimText`, `RECORD_KEY`): Node's answers are the same (`npm test`,
- * `--suite updatecheck`). Where a ruling later says "as Node" for one of them, the row for that
- * seam is the one to swap for a compiled port.
+ * U1-U4 are J97-1's, RULED by the owner on 2026-12-10 and landed by J97-L: U1 as Node (a record
+ * holding NaN / Infinity is unreadable), U2 as Node and U3 as Python (`trimText` strips only the
+ * whitespace both `trim()` and `str.strip()` strip: not U+001C-001F or U+0085, which only Python
+ * stripped, and not U+FEFF, which only JS trimmed), U4 neither raises (a record nested deeper than
+ * `RECORD_DEPTH_LIMIT` is unreadable on both; Python raised `RecursionError` past CPython's limit,
+ * Node read any depth). Pinned by `--suite updatecheck` (J97-1's specs, now agreeing).
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -77,18 +77,75 @@ export function readRecordText(path: string): [boolean, string | null] {
   }
 }
 
-/** `[true, value]` for text that is JSON, `[false, null]` for text that is not. */
+/**
+ * The deepest nesting of arrays and objects a record may have (U4, ruled 2026-12-10: neither
+ * runtime raises; a record nested past the limit is unreadable on both). It is the depth CPython
+ * 3.12's `json` reads before it raises `RecursionError` (measured: 9,997 levels read, 9,998
+ * raise), so no record the reference read before is refused now; `JSON.parse` has no such limit
+ * and read 200,000 levels.
+ */
+const RECORD_DEPTH_LIMIT = 9997;
+
+/** Whether `text` (JSON that parsed) nests arrays and objects deeper than `limit`. */
+function nestedDeeperThan(text: string, limit: number): boolean {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c) i += 1;
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if (c === 0x5b || c === 0x7b) {
+      depth += 1;
+      if (depth > limit) return true;
+    } else if (c === 0x5d || c === 0x7d) depth -= 1;
+  }
+  return false;
+}
+
+/**
+ * `[true, value]` for text that is JSON, `[false, null]` for text that is not, or that nests
+ * deeper than `RECORD_DEPTH_LIMIT` (U4).
+ */
 export function parseRecordText(text: string): [boolean, unknown] {
+  let value: unknown;
   try {
-    return [true, JSON.parse(text)];
+    value = JSON.parse(text);
   } catch {
     return [false, null];
   }
+  if (nestedDeeperThan(text, RECORD_DEPTH_LIMIT)) return [false, null];
+  return [true, value];
 }
 
-/** The whitespace a record's strings are trimmed of before their shape is checked. */
+/**
+ * Whether the code unit `c` is whitespace to both `String.prototype.trim` and CPython's
+ * `str.strip()`: U+001C-001F and U+0085 (only Python strips them) are not (U2 as Node), nor is
+ * U+FEFF (only JS trims it; U3 as Python).
+ */
+function bothStrip(c: number): boolean {
+  return (
+    (c >= 0x09 && c <= 0x0d) ||
+    c === 0x20 ||
+    c === 0xa0 ||
+    c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x202f ||
+    c === 0x205f ||
+    c === 0x3000
+  );
+}
+
+/** The whitespace a record's strings are trimmed of before their shape is checked (`bothStrip`). */
 export function trimText(text: string): string {
-  return text.trim();
+  let start = 0;
+  let end = text.length;
+  while (start < end && bothStrip(text.charCodeAt(start))) start += 1;
+  while (end > start && bothStrip(text.charCodeAt(end - 1))) end -= 1;
+  return start === 0 && end === text.length ? text : text.slice(start, end);
 }
 
 /**

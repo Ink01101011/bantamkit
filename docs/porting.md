@@ -5747,6 +5747,49 @@ tree (49754c2e's code) and its compiled build.
   wide members, integers past 2^53) identical on 57ed4824 and this tree; J97-2's 11,408 calls
   and J97-5's 997 answers identical (neither module changed).
 
+### G9: the owner rulings of 2026-12-10 landed (#316 G9, J97-L)
+
+The owner ruled every G9 divergence on 2026-12-10 (`.shiftwork/briefs-job97/RULINGS-2026-12-10.md`,
+"ตามคำแนะนำทั้งหมด" to the driver's table). J97-L landed them: each seam that held one runtime's
+answer now gives the ruled answer on both, the pins in `tools/conformance/lib/g9_j97.pins.json`
+moved from UNRULED to agreeing (or to `ruling:` cases where the ruling keeps a difference), and
+every Python answer that moved has a row in `docs/python-1.0.0-migration.md` and an entry in
+`CHANGELOG.md` (*Changed (Python)*), every npm answer one in *Changed (npm)*.
+
+**The version compare and the update record (V1-V4, U1-U4, the record's mode, D16).**
+
+| divergence (J97-1) | ruled | what moved |
+|---|---|---|
+| V1, a part past 2^53 | Python (exact) | Node: `versionKey` reads a `BigInt` (`versionseams.ts`); `99999999999999999999` < `100000000000000000000` |
+| V2, a superscript part | Node (ASCII digits) | Python: `vc_version_key` takes a part as a number only when `part.isascii() and part.isdigit()`; `1.²` is text (`1`), not `ValueError` |
+| V3, other scripts' digits | Node | Python: the same test; `1.٣` / `1.𝟗` are text (`1`), not `0` |
+| V4, text across the BMP | Python (code points) | Node: `compareKeys` orders text by code point (`byCodePoint`, the rule of `pysem.cmpCodepoint`) |
+| U1, `NaN` / `Infinity` in the record | Node (unreadable) | Python: `uc_parse_record_text` refuses the three constants through `parse_constant` |
+| U2, U+001C-001F / U+0085 padding | Node (kept, so unreadable) | Python: `uc_trim_text` strips one explicit set, the whitespace both `str.strip()` and `trim()` strip |
+| U3, U+FEFF padding | Python (kept, so unreadable) | Node: `trimText` strips the same set by code unit |
+| U4, a record nested past the limit | neither raises: `unreadable` on both | Python: `RecursionError` is `[False, None]`; both: a record nested deeper than 9,997 levels is unreadable |
+| the record's mode | 0600 on both | Node: `writeFileSync(..., { mode: 0o600 })` |
+| D16, the compiled build's JSON budget | accepted, documented | `docs/install.md`, the README and `runtime-py/README.md` no longer claim the two builds answer every call identically |
+
+- *The limit (U4).* "Past the limit" needed a number both runtimes can hold: 9,997 levels, the
+  depth CPython 3.12's `json` reads before it raises (measured, 9,998 raises), so no record the
+  reference read before is refused now. Node's `JSON.parse` has no limit (200,000 levels read);
+  it now refuses past 9,997 (`nestedDeeperThan`, after the parse). Python checks the same depth
+  first (a bracket count in C, a walk only when there are more brackets than the limit) and also
+  catches `RecursionError`, so a caller whose own frames use up CPython's budget earlier (under
+  pytest the pure build stops below 9,996), the compiled build (D16) and 3.11 (whose `json`
+  recurses against the interpreter's limit) answer `unreadable` where Node still reads. That
+  window, 3.11's above all (about 1,000 levels on Python, 9,997 on Node), is not closed: neither
+  runtime raises, which is the ruling, and no writer writes such a record.
+- *`--update` too.* U2 / U3 were J97-5's two `selfupdate` strips as well (the version in the
+  index's answer and the installer's words; `selfupdateseams.ts` named them): both now use
+  `trimText` / `uc_trim_text`. Not moved: the index answer's parse (`NaN` in pip's or npm's
+  answer, and past CPython's budget, which D16 covers), which no ruling names.
+- *Red, before the change.* This lib, its re-recorded pins and the new tests over d40748d7's code:
+  `--suite updatecheck` FAIL, 72 of 501 (the 34 specs that moved: their differential case, or
+  the side's literal); `test/updatecheck.test.mjs` and `test/selfupdate.test.mjs` 4 of 136
+  (V1 / V4, U1 / U4, U2 / U3, the mode); the pytest tests of rows 80-82, 4 of 74.
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**

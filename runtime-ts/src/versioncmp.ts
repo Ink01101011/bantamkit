@@ -8,9 +8,9 @@
  * binding and `updatecheck.ts` imports it, so there is still one function.
  *
  * What a part IS (`versionKey`) and how two keys order (`compareKeys`: the padding, then the
- * first part that differs) are the seams in `versionseams.ts` (V1-V4 of J97-1, unruled: each
- * runtime keeps its own number and string semantics there). What is compiled is the rule that
- * holds them together: both keys built first, then ordered.
+ * first part that differs) are the seams in `versionseams.ts` (V1-V4 of J97-1, ruled by the
+ * owner on 2026-12-10: one rule, each runtime's own exact integer). What is compiled is the rule
+ * that holds them together: both keys built first, then ordered.
  */
 import { compareKeys, versionKey } from './versionseams.js';
 

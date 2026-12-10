@@ -38,13 +38,17 @@ def _update(installed="0.35.1", shape="registry", output="done", code=0, found="
     )
 
 
-def test_the_version_and_the_installer_words_are_stripped_by_str_strip(home):
-    """U2 / U3 of J97-1 (unruled): `str.strip` takes U+0085 and keeps U+FEFF, `trim()` the
-    opposite."""
-    assert U.latest_from_index_payload(_report("\x850.36.0\x85")) == "0.36.0"
-    assert U.latest_from_index_payload(_report("﻿0.36.0")) == "﻿0.36.0"
-    assert _update(output=" \x85 ").split("\n")[3] == U.NO_OUTPUT
-    assert _update(output="﻿").split("\n")[3] == "﻿"
+def test_the_version_and_the_installer_words_are_stripped_of_the_shared_whitespace(home):
+    """U2 / U3 of J97-1, ruled 2026-12-10 (J97-L): only the whitespace both `str.strip()` and JS
+    `trim()` strip. U+0085 and U+001C-001F are kept (U2 as Node; `str.strip()` took them until
+    J97-L), and so is U+FEFF (U3 as Python)."""
+    assert U.latest_from_index_payload(_report("\x850.36.0\x85")) == "\x850.36.0\x85"
+    assert U.latest_from_index_payload(_report("\x1c0.36.0")) == "\x1c0.36.0"
+    assert U.latest_from_index_payload(_report("\ufeff0.36.0")) == "\ufeff0.36.0"
+    assert U.latest_from_index_payload(_report(" \u3000\u20280.36.0\t\xa0")) == "0.36.0"
+    assert _update(output=" \x85 ").split("\n")[3] == "\x85"
+    assert _update(output=" \u2028 ").split("\n")[3] == U.NO_OUTPUT
+    assert _update(output="\ufeff").split("\n")[3] == "\ufeff"
 
 
 def test_the_index_answer_is_read_at_pips_path_with_pythons_json(home):

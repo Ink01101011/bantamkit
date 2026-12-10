@@ -410,6 +410,9 @@ function mcpreportSpecs() {
 
 // ------------------------------------------------------------------------------ direct calls
 
+// RULED 2026-12-10 (the owner; landed by J97-L): V1 and V4 as Python, V2 and V3 as Node, U1 and U2
+// as Node, U3 as Python, U4 neither raises (a record nested past the limit is unreadable on both).
+// The specs below now agree; what each one was, kept for the record:
 const UW = {
   nonFinite: 'a record holding NaN / Infinity anywhere: Python\'s `json` reads it and answers from the record; Node\'s `JSON.parse` refuses, so the record is `unreadable`. Recommend: Node (unreadable): the writers never write either.',
   stripChars: 'a `latest` padded with U+001C or U+0085: Python\'s `strip()` removes them and answers; Node\'s `trim()` keeps them, the version check fails, `unreadable`. Recommend: Node (only the whitespace both agree on).',
@@ -423,19 +426,19 @@ const UW = {
 const CMP = [
   ['0.9.0', '0.10.0'], ['0.30', '0.30.0'], ['0.31.0', '0.31.0rc1'], ['0.31.0-rc.1', '0.31.0'], ['1.0.0+build', '1.0.0'], ['01.0', '1.0'],
   ['1.a', '1.B'], ['1..0', '1.0'], ['', ''], ['', '0'], ['1.0a', '1.0b'], ['v1.0', '1.0'], [' 1.0', '1.0'], ['1.0\n', '1.0'], ['1.-1', '1.0'], ['1.1e3', '1.1000'], ['1.0x10', '1.16'], ['1.Ⅻ', '1.12'],
-  ['99999999999999999999', '100000000000000000000', UW.bigInt], ['9007199254740993', '9007199254740992', UW.bigInt],
-  ['1.²', '1.2', UW.superscript], ['1.٣', '1.3', UW.unicodeDigit], ['1.𝟗', '1.9', UW.unicodeDigit], ['1.\uffff', '1.😀', UW.utf16Order],
+  ['99999999999999999999', '100000000000000000000'], ['9007199254740993', '9007199254740992'],
+  ['1.²', '1.2'], ['1.٣', '1.3'], ['1.𝟗', '1.9'], ['1.\uffff', '1.😀'],
 ];
 const rec = (v, d = '2026-11-01T00:00:00Z') => JSON.stringify({ pypi: { latest: v, checked_at: d }, npm: { latest: v, checked_at: d } });
 const RECORDS = [
-  ['NaN inside an entry', '{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z","x":NaN},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z","x":NaN}}', UW.nonFinite],
-  ['Infinity beside the entries', '{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"n":Infinity}', UW.nonFinite],
+  ['NaN inside an entry', '{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z","x":NaN},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z","x":NaN}}'],
+  ['Infinity beside the entries', '{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"n":Infinity}'],
   ['nested 5,000 levels', `{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"x":${'['.repeat(5000)}${']'.repeat(5000)}}`],
-  ['nested 200,000 levels', `{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"x":${'['.repeat(200000)}${']'.repeat(200000)}}`, UW.deep],
-  ['latest led by U+001C', rec('\x1c0.41.0'), UW.stripChars],
-  ['latest ending in U+0085', rec('0.41.0\x85'), UW.stripChars],
-  ['latest led by U+FEFF', rec('\ufeff0.41.0'), UW.feff],
-  ['checked_at led by U+FEFF', rec('0.41.0', '\ufeff2026-11-01T00:00:00Z'), UW.feff],
+  ['nested 200,000 levels', `{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"x":${'['.repeat(200000)}${']'.repeat(200000)}}`],
+  ['latest led by U+001C', rec('\x1c0.41.0')],
+  ['latest ending in U+0085', rec('0.41.0\x85')],
+  ['latest led by U+FEFF', rec('\ufeff0.41.0')],
+  ['checked_at led by U+FEFF', rec('0.41.0', '\ufeff2026-11-01T00:00:00Z')],
   ['latest led by NBSP', rec('\u00a00.41.0')],
   ['latest in Arabic-Indic digits', rec('0.٤١.0')],
   ['checked_at in Arabic-Indic digits', rec('0.41.0', '٢٠٢٦-11-01')],

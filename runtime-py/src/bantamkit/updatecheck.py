@@ -122,8 +122,8 @@ The reader is `runtime-ts/src/updatecheck.ts` compiled by ts2py (`_generated/upd
 over `_generated/versioncmp.py`); this module is its shim. The read, the JSON parse, the strip,
 the `str.format` and the update command are the seams of `runtime-ts/src/updateseams.ts` (the
 version key and part order those of `versionseams.ts`), each an adapter row whose Python half is
-the code this module and `selfupdate` held, so no answer moved: U1-U4 and V1-V4 of J97-1 are
-UNRULED and Python keeps its own (`docs/porting.md`, "G9 as it stands").
+the code this module and `selfupdate` held. U1-U4 and V1-V4 of J97-1 are as the owner ruled
+them on 2026-12-10 (J97-L; `docs/porting.md`, "G9 as it stands").
 
 What stays here: the public names and their signatures, `UpdateStatus`, the path
 (`_home() / RECORD_DIR / RECORD_NAME`, a `Path`, never Node's normalising join), the command
@@ -264,8 +264,9 @@ def load_record(path: Path | None = None) -> tuple[str, dict[str, Any] | None]:
     halves are this function's old body (`Path.read_text(encoding='utf-8-sig')`,
     `stdlib312.json_loads`): `ENOENT` and `ENOTDIR` are ABSENT, every other `OSError` and
     undecodable bytes or bad JSON UNREADABLE, a leading BOM accepted; its doc comment, and
-    `updateseams.ts`'s, carry the argument and the J62-16 amendment. A record nested past the
-    interpreter's recursion limit raises `RecursionError`, as it did (U4, unruled).
+    `updateseams.ts`'s, carry the argument and the J62-16 amendment. A record holding `NaN` or
+    `Infinity` (U1), or nested deeper than 9,997 levels or past the interpreter's limit (U4), is
+    UNREADABLE (ruled 2026-12-10, J97-L; the last raised `RecursionError` before).
     """
     _sync()
     target = record_path() if path is None else Path(path)

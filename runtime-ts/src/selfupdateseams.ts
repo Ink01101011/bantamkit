@@ -18,13 +18,14 @@
  *   `ROUTES` table, `ROUTES.get(shape, NO_RECORDED_ROUTE)` and its `route.format(...)`;
  * - `parseIndexText`, `indexVersion`: the index answer's parse and the JSON path the version sits
  *   at (the top level of `npm view --json` here, `install[0].metadata.version` of pip's report
- *   there; divergent by construction, J65-19) -> `stdlib312.json_loads` and that path, `str.strip`;
+ *   there; divergent by construction, J65-19) -> `stdlib312.json_loads` and that path; the version
+ *   is trimmed of the whitespace both runtimes strip (`updateseams.trimText`, U2 / U3 ruled);
  * - `recordUpdate`: the update record's write (its key, its entry, its stamp, its bytes, its mode,
- *   the temp file and the rename) -> `record_update` (`tempfile.mkstemp`, so 0600 where this side
- *   writes at the umask; `json.dumps(indent=2, ensure_ascii=False)`; `now or <stamp>`);
+ *   the temp file and the rename) -> `record_update` (`tempfile.mkstemp`, 0600, and 0600 here too
+ *   since J97-L, ruled 2026-12-10; `json.dumps(indent=2, ensure_ascii=False)`; `now or <stamp>`);
  * - `renderCommand`: the command as one line -> `shlex.join`;
  * - `printedOrNull`, `exitedNonZero`, `joinLines`, `originShape`: the installer's words trimmed
- *   (`str.strip`, whose whitespace differs from `trim()`: U2 / U3 of J97-1), the exit test
+ *   (`updateseams.trimText` on both since J97-L: U2 / U3 of J97-1, ruled 2026-12-10), the exit test
  *   (`code != 0`), the report's lines (`"\n".join`) and the shape read off an `Origin`
  *   (`origin.shape`, an attribute of the frozen dataclass).
  *
@@ -38,6 +39,7 @@ import { dirname, join } from 'node:path';
 
 import { PACKAGE, shlexJoin } from './npminstall.js';
 import { KEY as RECORD_KEY, loadRecord, recordPath, SOURCE_RECORD } from './updatecheck.js';
+import { trimText } from './updateseams.js';
 
 /**
  * A refusal carrying the sentence the operator should read. Never a stack trace.
@@ -184,7 +186,7 @@ export function indexVersion(payload: unknown): string {
   let version = '';
   if (typeof payload === 'object' && payload !== null && !Array.isArray(payload)) {
     const raw = (payload as Record<string, unknown>)['version'];
-    if (typeof raw === 'string') version = raw.trim();
+    if (typeof raw === 'string') version = trimText(raw);
   }
   return version;
 }
@@ -196,7 +198,7 @@ export function renderCommand(command: readonly string[]): string {
 
 /** The installer's words trimmed, or `null` when it printed nothing but whitespace. */
 export function printedOrNull(output: string): string | null {
-  const trimmed = output.trim();
+  const trimmed = trimText(output);
   return trimmed === '' ? null : trimmed;
 }
 
@@ -247,8 +249,8 @@ function stamp(): string {
  * is a status line that still says `never checked`.
  *
  * A SEAM SINCE J97-5: the record's key (`npm` / `pypi`), its entry (`package` / `distribution`),
- * its stamp (`??` here, `or` there), its bytes and its mode (the umask here, `mkstemp`'s 0600
- * there) are each runtime's own.
+ * its stamp (`??` here, `or` there) and its bytes are each runtime's own. Its mode is 0600 on both
+ * (ruled 2026-12-10, J97-L: Node wrote at the umask, about 0644, where `mkstemp` gives 0600).
  */
 export function recordUpdate(latest: string, now?: string): boolean {
   const path = recordPath();
@@ -268,7 +270,7 @@ export function recordUpdate(latest: string, now?: string): boolean {
   payload[RECORD_KEY] = { package: PACKAGE, latest, checked_at: at };
   const temporary = join(directory, `.update-check-${process.pid}-${Date.now()}.json`);
   try {
-    writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     renameSync(temporary, path);
   } catch {
     try {

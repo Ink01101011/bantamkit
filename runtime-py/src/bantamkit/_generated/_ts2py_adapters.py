@@ -4561,7 +4561,7 @@ def is_os_error(e, *_):
 def vc_version_key(version, *_):
     key = []
     for part in version.split("."):
-        if part.isdigit():
+        if part.isascii() and part.isdigit():
             key.append((0, int(part), ""))
         else:
             key.append((1, 0, part))
@@ -4594,15 +4594,55 @@ def uc_read_record_text(path, *_):
     return [True, text]
 
 
+_UC_DEPTH_LIMIT = 9997
+
+
+def _uc_nested_deeper_than(text, limit):
+    if text.count("[") + text.count("{") <= limit:
+        return False
+    depth = 0
+    in_string = False
+    escaped = False
+    for c in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c == "[" or c == "{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif c == "]" or c == "}":
+            depth -= 1
+    return False
+
+
+def _uc_no_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
 def uc_parse_record_text(text, *_):
+    if type(text) is str and _uc_nested_deeper_than(text, _UC_DEPTH_LIMIT):
+        return [False, None]
     try:
-        return [True, _stdlib312().json_loads(text)]
-    except ValueError:
+        return [True, _stdlib312().json_loads(text, parse_constant=_uc_no_constant)]
+    except (ValueError, RecursionError):
         return [False, None]
 
 
+_UC_BOTH_STRIP = (
+    "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
+
 def uc_trim_text(text, *_):
-    return text.strip()
+    return text.strip(_UC_BOTH_STRIP)
 
 
 def uc_fill(template, values, *_):
@@ -4989,7 +5029,7 @@ def su_index_version(payload, *_):
         first = install[0] if isinstance(install, list) and install else None
         meta = first.get("metadata") if isinstance(first, dict) else None
         if isinstance(meta, dict) and isinstance(meta.get("version"), str):
-            version = meta["version"].strip()
+            version = uc_trim_text(meta["version"])
     return version
 
 
@@ -5002,7 +5042,7 @@ def su_render_command(command, *_):
 
 
 def su_printed_or_null(output, *_):
-    return output.strip() or None
+    return uc_trim_text(output) or None
 
 
 def su_exited_non_zero(code, *_):

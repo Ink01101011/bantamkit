@@ -194,6 +194,48 @@ def test_the_ten_ordering_that_a_string_compare_gets_backwards(home):
     assert updatecheck.update_status("0.10.0").state == STATE_AHEAD
 
 
+def test_version_parts_compare_as_the_owner_ruled_v1_to_v4():
+    """V1-V4 of J97-1, ruled 2026-12-10 (J97-L). A part of ASCII digits only is a number (V2 and
+    V3 as Node: a superscript raised `ValueError` and `٣` / `𝟗` were numbers until J97-L), read
+    exactly (V1); text orders by code point (V4)."""
+    compare = selfupdate.compare_versions
+    assert compare("1.\u00b2", "1.2") == 1
+    assert compare("1.\u0663", "1.3") == 1
+    assert compare("1.\U0001d7d7", "1.9") == 1
+    assert compare("1.\u00b2", "1.\u00b2") == 0
+    assert compare("99999999999999999999", "100000000000000000000") == -1
+    assert compare("9007199254740993", "9007199254740992") == 1
+    assert compare("1.\uffff", "1.\U0001f600") == -1
+
+
+def test_a_record_holding_nan_or_nested_past_the_limit_is_unreadable_and_nothing_raises(home):
+    """U1 (as Node: `NaN` / `Infinity` were read until J97-L) and U4 (neither raises: a record
+    nested past 9,997 levels raised `RecursionError` until J97-L), ruled 2026-12-10."""
+    entry = '"pypi":{"latest":"0.36.0","checked_at":"2026-09-19T21:04:11Z"}'
+    for constant in ("NaN", "Infinity", "-Infinity"):
+        write_record(home, f'{{{entry},"x":{constant}}}')
+        assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE, constant
+    write_record(home, f'{{{entry},"x":1e400}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    write_record(home, f'{{{entry},"x":{"[" * 9000}{"]" * 9000}}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    for depth in (9997, 200_000):
+        write_record(home, f'{{{entry},"x":{"[" * depth}{"]" * depth}}}')
+        assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE, depth
+    write_record(home, f'{{{entry},"x":"{"[" * 20_000}"}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+
+
+def test_a_record_string_is_trimmed_of_the_whitespace_both_runtimes_strip(home):
+    """U2 (as Node: U+001C-001F and U+0085 were stripped until J97-L) and U3 (as Python: U+FEFF
+    is kept), ruled 2026-12-10."""
+    write_record(home, record(pypi="\u3000 0.36.0\u2028"))
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    for pad in ("\ufeff", "\x85", "\x1c", "\x1f"):
+        write_record(home, record(pypi=f"{pad}0.36.0"))
+        assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE, repr(pad)
+
+
 def test_padding_makes_an_unpadded_release_agree(home):
     """`0.36` and `0.36.0` are one release on either registry, so they are `current`."""
     write_record(home, record(pypi="0.36"))

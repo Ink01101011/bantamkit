@@ -249,6 +249,44 @@ test('the ten ordering that a string compare gets backwards', () => {
   });
 });
 
+test('version parts compare as the owner ruled V1-V4 (2026-12-10, J97-L)', () => {
+  // V1 (as Python): a numeric part is exact, so parts past 2**53 no longer tie.
+  assert.equal(vcCompareVersions('99999999999999999999', '100000000000000000000'), -1);
+  assert.equal(vcCompareVersions('9007199254740993', '9007199254740992'), 1);
+  // V2 / V3 (as Node, unchanged here): only ASCII digits are a number.
+  assert.equal(vcCompareVersions('1.\u00b2', '1.2'), 1);
+  assert.equal(vcCompareVersions('1.\u0663', '1.3'), 1);
+  // V4 (as Python): text parts by code point, not UTF-16 unit.
+  assert.equal(vcCompareVersions('1.\uffff', '1.\u{1f600}'), -1);
+  assert.equal(vcCompareVersions('1.\u{1f600}', '1.\uffff'), 1);
+  assert.equal(vcCompareVersions('1.a\u{1f600}', '1.a\u{1f600}'), 0);
+});
+
+test('a record nested past the limit, or holding NaN, is unreadable and never throws (U1, U4)', () => {
+  withHome((home) => {
+    const entry = '"npm":{"latest":"0.36.0","checked_at":"2026-09-19T21:04:11Z"}';
+    writeRecord(home, `{${entry},"x":${'['.repeat(9996)}${']'.repeat(9996)}}`);
+    assert.equal(updateStatus('0.36.0').state, STATE_CURRENT);
+    writeRecord(home, `{${entry},"x":${'['.repeat(9997)}${']'.repeat(9997)}}`);
+    assert.equal(updateStatus('0.36.0').state, STATE_UNREADABLE);
+    writeRecord(home, `{${entry},"x":"${'['.repeat(20000)}"}`);
+    assert.equal(updateStatus('0.36.0').state, STATE_CURRENT);
+    writeRecord(home, `{${entry},"x":NaN}`);
+    assert.equal(updateStatus('0.36.0').state, STATE_UNREADABLE);
+  });
+});
+
+test('a record string is trimmed of the whitespace both runtimes strip (U2, U3)', () => {
+  withHome((home) => {
+    writeRecord(home, record({ npm: '\u3000 0.36.0\u2028' }));
+    assert.equal(updateStatus('0.36.0').state, STATE_CURRENT);
+    for (const pad of ['\ufeff', '\u0085', '\u001c']) {
+      writeRecord(home, record({ npm: `${pad}0.36.0` }));
+      assert.equal(updateStatus('0.36.0').state, STATE_UNREADABLE, JSON.stringify(pad));
+    }
+  });
+});
+
 test('padding makes an unpadded release agree', () => {
   // `0.36` and `0.36.0` are one release on either registry, so they are `current`.
   withHome((home) => {

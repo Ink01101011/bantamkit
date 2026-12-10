@@ -5551,17 +5551,19 @@ def is_os_error(e, *_):
 
 
 # J97-2 (#316 G9): the version compare's seams (`runtime-ts/src/versionseams.ts`, not compiled).
-# Python is the reference: the hand-written `selfupdate._version_key` and the tuple order its
-# `compare_versions` took, moved here unchanged. V1-V4 (J97-1) are unruled.
+# The hand-written `selfupdate._version_key` and the tuple order its `compare_versions` took,
+# with V1-V4 (J97-1) as the owner ruled them on 2026-12-10 (J97-L): a number is ASCII digits only
+# (V2, V3 as Node) and exact (V1 as Python); text orders by code point (V4 as Python).
 
 
 def vc_version_key(version, *_):
-    """`versionKey(version)`: the hand-written `selfupdate._version_key`. Split on `.`; a part
-    `str.isdigit()` admits is `(0, int(part), '')` (exact past 2**53; `int()` raises `ValueError`
-    on a superscript), anything else `(1, 0, part)`."""
+    """`versionKey(version)`: split on `.`; a part of ASCII digits only is `(0, int(part), '')`
+    (exact past 2**53), anything else `(1, 0, part)`. Until J97-L `str.isdigit()` decided, so a
+    superscript raised `ValueError` from `int()` and `٣` / `𝟗` were numbers (V2, V3, ruled as
+    Node)."""
     key = []
     for part in version.split("."):
-        if part.isdigit():
+        if part.isascii() and part.isdigit():
             key.append((0, int(part), ""))
         else:
             key.append((1, 0, part))
@@ -5585,8 +5587,9 @@ def vc_compare_keys(left, right, *_):
 
 
 # J97-2 (#316 G9): the update check's seams (`runtime-ts/src/updateseams.ts`, not compiled).
-# Python is the reference: the hand-written `bantamkit/updatecheck.py`'s own calls. U1-U4 (J97-1)
-# are unruled.
+# The hand-written `bantamkit/updatecheck.py`'s own calls, with U1-U4 (J97-1) as the owner ruled
+# them on 2026-12-10 (J97-L): NaN / Infinity unreadable (U1 as Node), one whitespace set (U2 as
+# Node, U3 as Python), and no raise: a record nested past `_UC_DEPTH_LIMIT` is unreadable (U4).
 
 #: `RECORD_KEY`: the record key this runtime reads (ruled, J57-5); Node reads `npm`.
 UC_RECORD_KEY = "pypi"
@@ -5606,19 +5609,67 @@ def uc_read_record_text(path, *_):
     return [True, text]
 
 
+#: `RECORD_DEPTH_LIMIT`: the deepest nesting a record may have (U4); CPython 3.12's `json` reads
+#: 9,997 levels and raises `RecursionError` at 9,998.
+_UC_DEPTH_LIMIT = 9997
+
+
+def _uc_nested_deeper_than(text, limit):
+    """Whether `text` nests arrays and objects deeper than `limit` (`nestedDeeperThan`). The
+    bracket count answers most texts in C; only a text with more brackets than `limit` is walked."""
+    if text.count("[") + text.count("{") <= limit:
+        return False
+    depth = 0
+    in_string = False
+    escaped = False
+    for c in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c == "[" or c == "{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif c == "]" or c == "}":
+            depth -= 1
+    return False
+
+
+def _uc_no_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
 def uc_parse_record_text(text, *_):
     """`parseRecordText(text)` -> `[parsed, value]`: the hand-written `load_record`'s parse,
-    `stdlib312.json_loads(text)` (NaN and Infinity read, U1); `[False, None]` where it raises
-    `ValueError`. Anything else (a `RecursionError`, U4) raises out of the reader as it did."""
+    `stdlib312.json_loads(text)`, with `NaN`, `Infinity` and `-Infinity` refused (U1, as
+    `JSON.parse`), and `[False, None]` for a text nested deeper than `_UC_DEPTH_LIMIT` or one
+    the parser raises `ValueError` or `RecursionError` on (U4: neither runtime raises)."""
+    if type(text) is str and _uc_nested_deeper_than(text, _UC_DEPTH_LIMIT):
+        return [False, None]
     try:
-        return [True, _stdlib312().json_loads(text)]
-    except ValueError:
+        return [True, _stdlib312().json_loads(text, parse_constant=_uc_no_constant)]
+    except (ValueError, RecursionError):
         return [False, None]
 
 
+#: The whitespace both `str.strip()` and JS `trim()` strip (`bothStrip`): not U+001C-001F or
+#: U+0085 (U2, as Node), not U+FEFF (U3, as Python).
+_UC_BOTH_STRIP = (
+    "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
+
 def uc_trim_text(text, *_):
-    """`trimText(text)`: `str.strip()`, as the hand-written `_latest_in` / `_checked_date` (U2, U3)."""
-    return text.strip()
+    """`trimText(text)`: `text.strip(_UC_BOTH_STRIP)`. Until J97-L `str.strip()`, which also
+    stripped U+001C-001F and U+0085 (U2)."""
+    return text.strip(_UC_BOTH_STRIP)
 
 
 def uc_fill(template, values, *_):
@@ -6120,14 +6171,15 @@ def su_parse_index_text(text, *_):
 
 
 def su_index_version(payload, *_):
-    """`indexVersion(payload)`: the version at `install[0].metadata.version`, stripped, or `''`."""
+    """`indexVersion(payload)`: the version at `install[0].metadata.version`, stripped of the
+    whitespace both runtimes strip (`uc_trim_text`; `str.strip()` until J97-L, U2 / U3), or `''`."""
     version = ""
     if isinstance(payload, dict):
         install = payload.get("install")
         first = install[0] if isinstance(install, list) and install else None
         meta = first.get("metadata") if isinstance(first, dict) else None
         if isinstance(meta, dict) and isinstance(meta.get("version"), str):
-            version = meta["version"].strip()
+            version = uc_trim_text(meta["version"])
     return version
 
 
@@ -6142,8 +6194,9 @@ def su_render_command(command, *_):
 
 
 def su_printed_or_null(output, *_):
-    """`printedOrNull(output)`: `output.strip()`, or `None` where it is falsy."""
-    return output.strip() or None
+    """`printedOrNull(output)`: `output` stripped of the whitespace both runtimes strip
+    (`uc_trim_text`; `str.strip()` until J97-L, U2 / U3), or `None` where that is empty."""
+    return uc_trim_text(output) or None
 
 
 def su_exited_non_zero(code, *_):

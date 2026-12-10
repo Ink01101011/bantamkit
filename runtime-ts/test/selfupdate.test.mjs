@@ -26,7 +26,7 @@ import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { createHook } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1429,6 +1429,18 @@ test('the stamp is UTC and shaped the way the reader slices it', () => {
   const written = record.npm.checked_at;
   assert.match(written, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, written);
   assert.equal(updateStatus('0.31.0').state, 'current');
+});
+
+test('the record is written 0600 whatever the umask (ruled 2026-12-10, J97-L)', () => {
+  // As the reference's `mkstemp`: Node wrote at the umask (0644 under 022) until J97-L.
+  clearRecord();
+  const before = process.umask(0o022);
+  try {
+    assert.equal(recordUpdate('0.31.0', '2026-09-19T21:04:11Z'), true);
+  } finally {
+    process.umask(before);
+  }
+  assert.equal(statSync(join(FILE_HOME, '.bantamkit', 'update-check.json')).mode & 0o777, 0o600);
 });
 
 test('the writer leaves no temporary file behind', () => {

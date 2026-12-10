@@ -38,8 +38,8 @@
  *
  * COMPILED TO PYTHON (#316 G9, J97-2): `_generated/updatecheck.py`, under the shim
  * `bantamkit/updatecheck.py`. The read, the JSON parse, the trim and the update command are
- * `updateseams.ts` (not compiled), where each runtime keeps its own answer: U1-U4 of J97-1 are
- * UNRULED and the Python half of each row is the hand-written reader's own code.
+ * `updateseams.ts` (not compiled), where each runtime answers from its own library: U1-U4 of
+ * J97-1 are as the owner ruled them on 2026-12-10, one answer on both (J97-L).
  *
  * NO NEW DEPENDENCY: `node:os`, `node:path` and the two modules above (`node:fs` and `node:url`
  * are reached through `updateseams.ts`). The `str.format` substitution the reference gets from
