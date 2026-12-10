@@ -34,6 +34,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { j99Suite } from '../lib/g11_j99.mjs';
+
 export const name = 'validate';
 export const summary = 'the validator: every sentence a schema failure can produce';
 
@@ -1421,5 +1423,11 @@ export async function run(ctx) {
   });
   notes.push(`#145: ${ASSET_CASES.length} asset-loader names, each compared and pinned as a literal on each side`);
 
+  // J99-1 (#316 G11 prep): the public answers no case above compared, and the pinned divergences.
+  {
+    const j99 = await j99Suite(ctx, 'validate');
+    cases.push(...j99.cases);
+    notes.push(...j99.notes);
+  }
   return { cases, notes };
 }
