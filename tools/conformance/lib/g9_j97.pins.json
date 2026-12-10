@@ -3,26 +3,24 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 51 1b366689d0f22169"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 51 1b366689d0f22169"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 51 1b366689d0f22169"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 51 1b366689d0f22169"
    },
    "stub": ""
   }
@@ -32,12 +30,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
+   "stderr": "error: <H>/<CONFIG>/Claude/claude_desktop_config.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 3 921491ed691e6b4d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 3 921491ed691e6b4d"
    },
    "stub": ""
   },
@@ -45,12 +42,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
+   "stderr": "error: <H>/<CONFIG>/Claude/claude_desktop_config.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 3 921491ed691e6b4d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 3 921491ed691e6b4d"
    },
    "stub": ""
   }
@@ -60,12 +56,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: claude-desktop already has a bantamkit entry with different settings\n  file    : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  current : {\"args\": [], \"command\": \"/old/bin\"}\n  proposed: {\"args\": <ARGS>, \"command\": \"<EXE>\"}\n  re-run with --force to replace it\n",
+   "stderr": "error: claude-desktop already has a bantamkit entry with different settings\n  file    : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  current : {\"args\": [], \"command\": \"/old/bin\"}\n  proposed: {\"args\": <ARGS>, \"command\": \"<EXE>\"}\n  re-run with --force to replace it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 74 1893f1901a657fec"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 74 1893f1901a657fec"
    },
    "stub": ""
   },
@@ -73,12 +68,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: claude-desktop already has a bantamkit entry with different settings\n  file    : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  current : {\"args\": [], \"command\": \"/old/bin\"}\n  proposed: {\"args\": <ARGS>, \"command\": \"<EXE>\"}\n  re-run with --force to replace it\n",
+   "stderr": "error: claude-desktop already has a bantamkit entry with different settings\n  file    : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  current : {\"args\": [], \"command\": \"/old/bin\"}\n  proposed: {\"args\": <ARGS>, \"command\": \"<EXE>\"}\n  re-run with --force to replace it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 74 1893f1901a657fec"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 74 1893f1901a657fec"
    },
    "stub": ""
   }
@@ -87,26 +81,24 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "bantamkit is already installed in claude-desktop and matches\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n",
+   "stdout": "bantamkit is already installed in claude-desktop and matches\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 51 1b366689d0f22169"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 51 1b366689d0f22169"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "bantamkit is already installed in claude-desktop and matches\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n",
+   "stdout": "bantamkit is already installed in claude-desktop and matches\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 51 1b366689d0f22169"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 51 1b366689d0f22169"
    },
    "stub": ""
   }
@@ -116,12 +108,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 2, column 3)\n",
+   "stderr": "error: <H>/<CONFIG>/Claude/claude_desktop_config.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 2, column 3)\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 125 c09088ae64e68286"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 125 c09088ae64e68286"
    },
    "stub": ""
   },
@@ -129,12 +120,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 2, column 3)\n",
+   "stderr": "error: <H>/<CONFIG>/Claude/claude_desktop_config.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 2, column 3)\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 125 c09088ae64e68286"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 125 c09088ae64e68286"
    },
    "stub": ""
   }
@@ -144,12 +134,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json has a 'mcpServers' that is not an object; refusing to touch it\n",
+   "stderr": "error: <H>/<CONFIG>/Claude/claude_desktop_config.json has a 'mcpServers' that is not an object; refusing to touch it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 37 17286d16252d907d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 37 17286d16252d907d"
    },
    "stub": ""
   },
@@ -157,12 +146,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json has a 'mcpServers' that is not an object; refusing to touch it\n",
+   "stderr": "error: <H>/<CONFIG>/Claude/claude_desktop_config.json has a 'mcpServers' that is not an object; refusing to touch it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 37 17286d16252d907d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 37 17286d16252d907d"
    },
    "stub": ""
   }
@@ -171,28 +159,26 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 176 32dfdb12fa0a95ea",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 104 8621eface8ce310d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 176 32dfdb12fa0a95ea",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 104 8621eface8ce310d"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 176 32dfdb12fa0a95ea",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 104 8621eface8ce310d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 176 32dfdb12fa0a95ea",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 104 8621eface8ce310d"
    },
    "stub": ""
   }
@@ -202,12 +188,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json is not UTF-8, so this refuses to touch it\n",
+   "stderr": "error: <H>/<CONFIG>/Claude/claude_desktop_config.json is not UTF-8, so this refuses to touch it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 43 90c55c0623be2826"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 43 90c55c0623be2826"
    },
    "stub": ""
   },
@@ -215,12 +200,11 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Claude/claude_desktop_config.json is not UTF-8, so this refuses to touch it\n",
+   "stderr": "error: <H>/<CONFIG>/Claude/claude_desktop_config.json is not UTF-8, so this refuses to touch it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 43 90c55c0623be2826"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 43 90c55c0623be2826"
    },
    "stub": ""
   }
@@ -229,28 +213,26 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 237 6d6cd52700c6fe27",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 151 7bccfae8cafc28d2"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 237 6d6cd52700c6fe27",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 151 7bccfae8cafc28d2"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 237 6d6cd52700c6fe27",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 151 7bccfae8cafc28d2"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 237 6d6cd52700c6fe27",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 151 7bccfae8cafc28d2"
    },
    "stub": ""
   }
@@ -259,28 +241,26 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 444 51 1b366689d0f22169",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 444 19 372a7f8c1e988f58"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 444 51 1b366689d0f22169",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 444 19 372a7f8c1e988f58"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 444 51 1b366689d0f22169",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 444 19 372a7f8c1e988f58"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 444 51 1b366689d0f22169",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 444 19 372a7f8c1e988f58"
    },
    "stub": ""
   }
@@ -289,14 +269,13 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "link 755 -> <H>/real/cfg.json",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "link 755 -> <H>/real/cfg.json",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 90 b5f8cf0661d252dc"
    },
@@ -305,14 +284,13 @@
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "link 755 -> <H>/real/cfg.json",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "link 755 -> <H>/real/cfg.json",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 90 b5f8cf0661d252dc"
    },
@@ -323,28 +301,26 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 126 ca0c64e1f9081517",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 126 ca0c64e1f9081517",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/Library/Application Support/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into claude-desktop\n  file   : <H>/<CONFIG>/Claude/claude_desktop_config.json\n  key    : mcpServers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Claude": "dir 755",
-    "Library/Application Support/Claude/claude_desktop_config.json": "file 644 126 ca0c64e1f9081517",
-    "Library/Application Support/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Claude": "dir 755",
+    "<CONFIG>/Claude/claude_desktop_config.json": "file 644 126 ca0c64e1f9081517",
+    "<CONFIG>/Claude/claude_desktop_config.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
    },
    "stub": ""
   }
@@ -461,28 +437,26 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 48 29054569cc1bef67"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 48 29054569cc1bef67"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 48 29054569cc1bef67"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 48 29054569cc1bef67"
    },
    "stub": ""
   }
@@ -492,13 +466,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
+   "stderr": "error: <H>/<CONFIG>/Code/User/mcp.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 3 921491ed691e6b4d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 3 921491ed691e6b4d"
    },
    "stub": ""
   },
@@ -506,13 +479,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
+   "stderr": "error: <H>/<CONFIG>/Code/User/mcp.json is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM (decode using utf-8-sig) (line 1, column 1)\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 3 921491ed691e6b4d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 3 921491ed691e6b4d"
    },
    "stub": ""
   }
@@ -522,13 +494,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: copilot already has a bantamkit entry with different settings\n  file    : <H>/Library/Application Support/Code/User/mcp.json\n  current : {\"args\": [], \"command\": \"/old/bin\"}\n  proposed: {\"args\": <ARGS>, \"command\": \"<EXE>\", \"type\": \"stdio\"}\n  re-run with --force to replace it\n",
+   "stderr": "error: copilot already has a bantamkit entry with different settings\n  file    : <H>/<CONFIG>/Code/User/mcp.json\n  current : {\"args\": [], \"command\": \"/old/bin\"}\n  proposed: {\"args\": <ARGS>, \"command\": \"<EXE>\", \"type\": \"stdio\"}\n  re-run with --force to replace it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 74 1893f1901a657fec"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 74 1893f1901a657fec"
    },
    "stub": ""
   },
@@ -536,13 +507,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: copilot already has a bantamkit entry with different settings\n  file    : <H>/Library/Application Support/Code/User/mcp.json\n  current : {\"args\": [], \"command\": \"/old/bin\"}\n  proposed: {\"args\": <ARGS>, \"command\": \"<EXE>\", \"type\": \"stdio\"}\n  re-run with --force to replace it\n",
+   "stderr": "error: copilot already has a bantamkit entry with different settings\n  file    : <H>/<CONFIG>/Code/User/mcp.json\n  current : {\"args\": [], \"command\": \"/old/bin\"}\n  proposed: {\"args\": <ARGS>, \"command\": \"<EXE>\", \"type\": \"stdio\"}\n  re-run with --force to replace it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 74 1893f1901a657fec"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 74 1893f1901a657fec"
    },
    "stub": ""
   }
@@ -551,28 +521,26 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "bantamkit is already installed in copilot and matches\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n",
+   "stdout": "bantamkit is already installed in copilot and matches\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 48 29054569cc1bef67"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 48 29054569cc1bef67"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "bantamkit is already installed in copilot and matches\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n",
+   "stdout": "bantamkit is already installed in copilot and matches\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 48 29054569cc1bef67"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 48 29054569cc1bef67"
    },
    "stub": ""
   }
@@ -582,13 +550,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 2, column 3)\n",
+   "stderr": "error: <H>/<CONFIG>/Code/User/mcp.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 2, column 3)\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 125 c09088ae64e68286"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 125 c09088ae64e68286"
    },
    "stub": ""
   },
@@ -596,13 +563,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 2, column 3)\n",
+   "stderr": "error: <H>/<CONFIG>/Code/User/mcp.json is not valid JSON, so this refuses to touch it: Expecting property name enclosed in double quotes (line 2, column 3)\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 125 c09088ae64e68286"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 125 c09088ae64e68286"
    },
    "stub": ""
   }
@@ -612,13 +578,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json has a 'servers' that is not an object; refusing to touch it\n",
+   "stderr": "error: <H>/<CONFIG>/Code/User/mcp.json has a 'servers' that is not an object; refusing to touch it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 37 17286d16252d907d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 37 17286d16252d907d"
    },
    "stub": ""
   },
@@ -626,13 +591,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json has a 'servers' that is not an object; refusing to touch it\n",
+   "stderr": "error: <H>/<CONFIG>/Code/User/mcp.json has a 'servers' that is not an object; refusing to touch it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 37 17286d16252d907d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 37 17286d16252d907d"
    },
    "stub": ""
   }
@@ -641,30 +605,28 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 176 bb6516313932ed72",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 104 8621eface8ce310d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 176 bb6516313932ed72",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 104 8621eface8ce310d"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 176 bb6516313932ed72",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 104 8621eface8ce310d"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 176 bb6516313932ed72",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 104 8621eface8ce310d"
    },
    "stub": ""
   }
@@ -674,13 +636,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json is not UTF-8, so this refuses to touch it\n",
+   "stderr": "error: <H>/<CONFIG>/Code/User/mcp.json is not UTF-8, so this refuses to touch it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 43 90c55c0623be2826"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 43 90c55c0623be2826"
    },
    "stub": ""
   },
@@ -688,13 +649,12 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: <H>/Library/Application Support/Code/User/mcp.json is not UTF-8, so this refuses to touch it\n",
+   "stderr": "error: <H>/<CONFIG>/Code/User/mcp.json is not UTF-8, so this refuses to touch it\n",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 43 90c55c0623be2826"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 43 90c55c0623be2826"
    },
    "stub": ""
   }
@@ -703,30 +663,28 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 237 dc0181749a6d930c",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 151 7bccfae8cafc28d2"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 237 dc0181749a6d930c",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 151 7bccfae8cafc28d2"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 237 dc0181749a6d930c",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 151 7bccfae8cafc28d2"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 237 dc0181749a6d930c",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 151 7bccfae8cafc28d2"
    },
    "stub": ""
   }
@@ -735,30 +693,28 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 444 68 0cbccd23481f914f",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 444 19 372a7f8c1e988f58"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 444 68 0cbccd23481f914f",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 444 19 372a7f8c1e988f58"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 444 68 0cbccd23481f914f",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 444 19 372a7f8c1e988f58"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 444 68 0cbccd23481f914f",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 444 19 372a7f8c1e988f58"
    },
    "stub": ""
   }
@@ -767,15 +723,14 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "link 755 -> <H>/real/cfg.json",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "link 755 -> <H>/real/cfg.json",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 109 6c458e1c3f391ff9"
    },
@@ -784,15 +739,14 @@
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "link 755 -> <H>/real/cfg.json",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "link 755 -> <H>/real/cfg.json",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 40 542522f5e54f5a5c",
     "real": "dir 755",
     "real/cfg.json": "file 644 109 6c458e1c3f391ff9"
    },
@@ -803,30 +757,28 @@
   "py": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 149 ad0200150dd57148",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 149 ad0200150dd57148",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
    },
    "stub": ""
   },
   "node": {
    "exit": 0,
    "signal": null,
-   "stdout": "installed bantamkit into copilot\n  file   : <H>/Library/Application Support/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/Library/Application Support/Code/User/mcp.json.backup-<DATE>\n",
+   "stdout": "installed bantamkit into copilot\n  file   : <H>/<CONFIG>/Code/User/mcp.json\n  key    : servers\n  command: <CMD>\n  backup : <H>/<CONFIG>/Code/User/mcp.json.backup-<DATE>\n",
    "stderr": "",
    "files": {
-    "Library": "dir 755",
-    "Library/Application Support": "dir 755",
-    "Library/Application Support/Code": "dir 755",
-    "Library/Application Support/Code/User": "dir 755",
-    "Library/Application Support/Code/User/mcp.json": "file 644 149 ad0200150dd57148",
-    "Library/Application Support/Code/User/mcp.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
+    "<CONFIG>": "dir 755",
+    "<CONFIG>/Code": "dir 755",
+    "<CONFIG>/Code/User": "dir 755",
+    "<CONFIG>/Code/User/mcp.json": "file 644 149 ad0200150dd57148",
+    "<CONFIG>/Code/User/mcp.json.backup-<DATE>": "file 644 80 f3190245b24ec287"
    },
    "stub": ""
   }

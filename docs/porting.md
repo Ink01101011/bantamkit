@@ -6003,6 +6003,31 @@ The scan alone is 1.68 ms of the 766 KB read (`json.loads` of it: 1.82). A confi
 brackets is answered by the bracket count, as before. `updatecheck`'s U4 prescan
 (`_uc_nested_deeper_than`) reads records, a few hundred bytes, and is unchanged.
 
+**S6, the G9 pins off macOS.** `g9_j97.mjs` seeded `copilot` and `claude-desktop` under
+`Library/Application Support` and its pins spelled that path, so `--suite install` failed on the
+ubuntu runner (CI runs ubuntu and windows only). The seeds now go where `host_config_path` /
+`configPath` write on the platform the harness runs on (`Library/Application Support`, `.config`,
+`AppData/Roaming` under the sandbox's `APPDATA`), the masks spell that directory `<CONFIG>`, its
+ancestors are left out of a snapshot and a snapshot's names are in code-point order; re-recorded,
+24 pins changed and every change is that spelling (no pin added or removed). Measured on macOS, and
+on macOS with the platform faked to Linux (Node's `process.platform`, Python's `platform.system()`,
+in the harness and in every process it starts): `--suite install` 455, `mcpreport` 135,
+`updatecheck` 528 cases, 0 failures; the pins before this change fail 48 cases there.
+`test_shim_rebinds_hostinstall.py` runs off macOS too: on Linux its answers are read back in the
+record's spelling of the two config paths and held to the same record (3 passed with the platform
+faked to Linux; skipped on Windows only).
+- *Withheld on win32* (`process.platform === 'win32'`, each with a note, as `hooks_j95.mjs` and
+  `repomap_j96.mjs` withhold theirs): the 123 `--suite install` and 23 `--suite mcpreport`
+  command-line specs (each runtime runs under `#!/bin/sh` stubs on a `:`-joined PATH, and the beds
+  seed POSIX modes and symlinks and reopen them with `/bin/chmod`), the 4 direct `install(...)`
+  calls that write a file (the answer names the path), and the 3 `recordUpdate mode` specs (a
+  umask). What runs there: the 5 other direct `install` calls and `this_command`, the 10 direct
+  `mcpreport` specs and the 106 other `updatecheck` specs (measured with the platform faked to
+  win32 and `TEMP` set: 71, 66 and 517 cases, 0 failures).
+- *Unmeasured:* a real Linux or Windows run of these suites (the fake moves only the two platform
+  reads; a real Linux `realpath`, a real Windows path, `\`, `APPDATA` and file modes are not
+  exercised here).
+
 **S7, the direct calls answer as at 2ea1bd8e outside the generated subset.** No ruling moved these,
 so each is the base answer again, at the shim edge (`test_hostinstall_seams.py`,
 `test_mcpreport_seams.py`; 23 of the new cases red at 6edb3d10):

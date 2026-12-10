@@ -24,6 +24,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import platform
 import re
 import sys
 import tempfile
@@ -36,10 +37,20 @@ from bantamkit.storage import tiers as T
 
 RECORD = Path(__file__).parent / "data" / "rebinds" / "82fc1f3c-hostinstall.json"
 
-# The record is macOS's answers (the host paths under `Library/Application Support`, a `#!/bin/sh`
-# stub `claude`, POSIX modes in the scratch HOME), so the comparison runs where it was recorded.
+# The record is macOS's answers: the host paths under `Library/Application Support`, a `#!/bin/sh`
+# stub `claude`, POSIX modes in the scratch HOME. On Linux the installer writes the same files under
+# `.config` (`host_config_path` reads `platform.system()`), so the answers are read back in macOS's
+# spelling there (`_scrub`) and held to the same record (J97-X, S6). Windows has neither the stub nor
+# the modes, and spells its paths with `\`: not run there.
 pytestmark = pytest.mark.skipif(
-    sys.platform != "darwin", reason="the record holds macOS's host paths, stub and modes"
+    sys.platform == "win32", reason="the record holds a POSIX stub `claude`, POSIX modes and paths"
+)
+
+#: Where `host_config_path` puts `copilot` and `claude-desktop` on Linux, and the record's (macOS's)
+#: spelling of the same files.
+_LINUX_TO_RECORDED = (
+    (".config/Code/User/", "Library/Application Support/Code/User/"),
+    (".config/Claude/", "Library/Application Support/Claude/"),
 )
 
 HOOKED = {
@@ -209,7 +220,14 @@ def _scrub(value: object, root: Path) -> object:
     # (the base one, resolved, before), recorded as the same <PY>.
     text = text.replace(os.path.abspath(sys.executable), "<PY>")
     text = text.replace(datetime.date.today().isoformat(), "<TODAY>")
-    return json.loads(text)
+    if platform.system() == "Linux":
+        for linux, recorded in _LINUX_TO_RECORDED:
+            text = text.replace(linux, recorded)
+    out = json.loads(text)
+    if platform.system() == "Linux" and isinstance(out, dict) and isinstance(out.get("files"), list):
+        # `files` is in path order, which the spelling moved: back in the order macOS's paths sort.
+        out["files"] = sorted(out["files"], key=lambda entry: Path(entry[0]).parts)
+    return out
 
 
 def answers() -> dict[str, object]:

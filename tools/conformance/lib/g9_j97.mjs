@@ -100,7 +100,9 @@ function snapshot(home, mask) {
       const p = join(d, n);
       const st = lstatSync(p);
       const mode = (st.mode & 0o7777).toString(8);
-      const key = mask(r);
+      const placed = configRel(r);
+      if (placed === null) { walk(p, r); continue; }
+      const key = mask(placed);
       if (st.isSymbolicLink()) out[key] = `link ${mode} -> ${mask(readlinkSync(p))}`;
       else if (st.isDirectory()) {
         out[key] = `dir ${mode}`;
@@ -112,7 +114,9 @@ function snapshot(home, mask) {
       }
     }
   })(home, '');
-  return out;
+  // In code-point order of the masked names, so `<CONFIG>`'s place does not depend on the platform's
+  // spelling of it (J97-X, S6).
+  return Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]]));
 }
 
 // ------------------------------------------------------------------------------ masking
@@ -153,7 +157,7 @@ function masker(ctx, home) {
   const [pyExe, pyReal] = PY_EXE;
   const cliJs = join(ctx.runtimeTs, 'dist', 'cli.js');
   const pairs = [
-    [home, '<H>'], [`${pyExe} -m bantamkit.mcpserver`, '<CMD>'], [`${pyReal} -m bantamkit.mcpserver`, '<CMD>'], [`${process.execPath} ${cliJs}`, '<CMD>'],
+    [join(home, CONFIG_ROOT), '<H>/<CONFIG>'], [home, '<H>'], [`${pyExe} -m bantamkit.mcpserver`, '<CMD>'], [`${pyReal} -m bantamkit.mcpserver`, '<CMD>'], [`${process.execPath} ${cliJs}`, '<CMD>'],
     [JSON.stringify(pyExe).slice(1, -1), '<EXE>'], [JSON.stringify(pyReal).slice(1, -1), '<EXE>'], [JSON.stringify(process.execPath).slice(1, -1), '<EXE>'],
     ['["-m", "bantamkit.mcpserver"]', '<ARGS>'], [`[${JSON.stringify(cliJs)}]`, '<ARGS>'], ['[<EXE>] [-m] [bantamkit.mcpserver]', '[<EXE>] <ARGS>'], [`[<EXE>] [${cliJs}]`, '[<EXE>] <ARGS>'],
     [pyExe, '<EXE>'], [pyReal, '<EXE>'], [process.execPath, '<EXE>'],
@@ -176,11 +180,24 @@ function crashLine(stderr) {
 
 // ------------------------------------------------------------------------------ install specs
 
+// J97-X (S6): where `--install copilot` / `claude-desktop` write is per platform (`host_config_path`,
+// `configPath`: `Library/Application Support` on macOS, `.config` on Linux, `%APPDATA%` on Windows,
+// which the sandbox points at `<home>/AppData/Roaming`). The seeds go there, and the masks spell
+// that directory `<CONFIG>` (its ancestors, `Library` and `AppData`, are left out of a snapshot), so
+// one pin holds on every platform.
+const CONFIG_ROOT = { darwin: 'Library/Application Support', win32: 'AppData/Roaming' }[process.platform] ?? '.config';
 const FILE_PATHS = {
   cursor: '.cursor/mcp.json',
-  copilot: 'Library/Application Support/Code/User/mcp.json',
-  'claude-desktop': 'Library/Application Support/Claude/claude_desktop_config.json',
+  copilot: `${CONFIG_ROOT}/Code/User/mcp.json`,
+  'claude-desktop': `${CONFIG_ROOT}/Claude/claude_desktop_config.json`,
 };
+/** A path relative to a sandbox HOME, its platform's config directory spelled `<CONFIG>`; `null`
+ * for an ancestor of that directory (`Library`, `AppData`), which no other platform has. */
+function configRel(rel) {
+  if (rel === CONFIG_ROOT || rel.startsWith(`${CONFIG_ROOT}/`)) return `<CONFIG>${rel.slice(CONFIG_ROOT.length)}`;
+  if (CONFIG_ROOT.startsWith(`${rel}/`)) return null;
+  return rel;
+}
 const SETTINGS = '.claude/settings.json';
 
 const W = {
@@ -378,7 +395,7 @@ function installDirectSpecs() {
   return [
     ...INSTALL_CALLS.map(([host, command, args, ruled]) => ({
       name: `install(${JSON.stringify(host)}, ${JSON.stringify(command)}, ${JSON.stringify(args)})`,
-      fn: 'install', args: [host, command, args], ...(ruled ? { ruled } : {}),
+      fn: 'install', args: [host, command, args], writes: host === 'cursor' && args !== null, ...(ruled ? { ruled } : {}),
     })),
     // J97-X: `this_command` from a virtual environment (J97-L, CHANGELOG 109) names the
     // interpreter it runs under, as Node's `thisCommand` names `process.execPath`: each side's
@@ -675,14 +692,19 @@ export async function j97Suite(ctx, suite) {
   let specs;
   let observed;
   if (suite === 'install' || suite === 'mcpreport') {
-    const st = stubs(root);
-    specs = suite === 'install' ? installSpecs() : mcpreportSpecs().map((s) => ({ ...s, argv: ['--mcp-report', '--store', '<STORE>'] }));
+    // J97-X (S6): the command-line specs run each runtime under `/bin/sh` stubs on a `:`-joined PATH,
+    // seed POSIX modes and symlinks and reopen them with `/bin/chmod`: withheld on Windows (as
+    // `hooks_j95.mjs` withholds its hook processes), where only the direct calls that name no path run.
+    const posix = process.platform !== 'win32';
+    if (!posix) notes.push(`J97-X: the ${suite} command-line specs (POSIX stubs, modes, symlinks) are withheld on win32; ${suite === 'install' ? 'the direct calls that write no file run' : 'the direct calls run'}`);
+    const st = posix ? stubs(root) : null;
+    specs = !posix ? [] : suite === 'install' ? installSpecs() : mcpreportSpecs().map((s) => ({ ...s, argv: ['--mcp-report', '--store', '<STORE>'] }));
     observed = specs.map((spec, i) => {
       const s = spec.argv.includes('<STORE>') ? { ...spec, argv: ['--mcp-report', '--store', join(root, String(i), 'store-unused')] } : spec;
       return observeCli(ctx, root, st, s, i);
     });
     if (suite === 'install') {
-      const direct = installDirectSpecs();
+      const direct = installDirectSpecs().filter((s) => posix || !s.writes);
       specs = [...specs, ...direct];
       observed = [...observed, ...(await observeInstallDirect(ctx, direct, root))];
     }
