@@ -1923,6 +1923,13 @@ why = "Python is the reference: `ZipFile.read`'s `RuntimeError` family (its doc 
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
+name = "ZipNameNotUtf8"
+py_name = "DocZipNameNotUtf8"
+kind = "error-class"
+why = "G8 DZ3 (ruled \"neither\" on 2026-12-10, J98-2): `ZipFile()`'s `UnicodeDecodeError` for a central-directory name flagged UTF-8 that is not, restated with the name's bytes (`raw`) so `zipKind` / `openZip` word one refusal on both runtimes."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
 name = "ZipMethodUnsupported"
 py_name = "DocZipMethodUnsupported"
 kind = "error-class"

@@ -409,8 +409,34 @@ def _cases() -> list:
     cases += [["zip", [_b(good), "declaredSize", n]] for n in ("x.bin", "nope")]
     cases += [["zip", [_b(good), "read", n]] for n in ("d/a.xml", "x.bin", "nope")]
     cases += [["zip", [_b(stored), "read", "s.txt"]], ["zip", [_b(b"not a zip"), "namelist"]]]
+    # J98-2 (G8 DZ1-DZ3, ruled 2026-12-10): the local-header name check, the NUL cut and a name
+    # flagged UTF-8 that is not, each on the `ZipReader` row's two halves.
+    for data, calls in _j98_zips():
+        cases += [["zip", [_b(data), *call]] for call in calls]
     cases += [["zip", [_b(good), "close"]]]
     return cases
+
+
+def _renamed(data: bytes, old: bytes, new: bytes, count: int = -1) -> bytes:
+    """`data` with `old` replaced by the same-length `new` (`count` times: 1 is the local header)."""
+    assert len(old) == len(new)
+    return data.replace(old, new, count)
+
+
+def _j98_zips() -> list[tuple[bytes, list[list]]]:
+    """Zips for the J98-2 zip rulings and the calls asked of each."""
+    base = _zip([("xl/a.xml", b"<a/>"), ("xl/media/a_b.png", b"png"), ("x/\u00e9.xml", b"<e/>")])
+    local_differs = _renamed(base, b"xl/a.xml", b"xl/b.xml", 1)
+    nul = _renamed(base, b"a_b.png", b"a\x00b.png")
+    not_utf8 = _renamed(base, "\u00e9".encode(), b"\xff\xfe")
+    local_not_utf8 = _renamed(base, "\u00e9".encode(), b"\xff\xfe", 1)
+    every = [["namelist"], ["infolist"], ["has", "xl/media/a"], ["read", "xl/a.xml"]]
+    return [
+        (local_differs, [["namelist"], ["read", "xl/a.xml"], ["read", "x/\u00e9.xml"]]),
+        (nul, every + [["read", "xl/media/a"], ["declaredSize", "xl/media/a"]]),
+        (not_utf8, every),
+        (local_not_utf8, [["namelist"], ["read", "x/\u00e9.xml"], ["read", "xl/a.xml"]]),
+    ]
 
 
 # Seam answers this probe found differing between the two halves, each kept per side by the seam
@@ -420,9 +446,6 @@ KNOWN: set[str] = {
     # reader: every use (`numFmtId`, a style index, a shared-string index, a part key) is a
     # lookup both sides miss at that size, and none is printed.
     "pyInt('999999999999999999999999999999',): node 1e+30 python 999999999999999999999999999999",
-    # DZ4 (J96-1, pinned in `reader_j96.pins.json`): a rel Target ending in `/`.
-    "normJoin('xl', 'worksheets/sheet1.xml/'): node 'xl/worksheets/sheet1.xml/' python "
-    "'xl/worksheets/sheet1.xml'",
     # NEW in J96-4, UNRULED: Node's `posix.join` normalises the `.rels` path of a member whose
     # name carries `.` or `..` segments, `posixpath.join` does not. Reachable only through a
     # crafted package: a `/`-rooted sheet Target is used as written, so a zip holding a member

@@ -110,6 +110,7 @@ __all__ = [
     "DocXmlParseError",
     "DocZipMemberUnreadable",
     "DocZipMethodUnsupported",
+    "DocZipNameNotUtf8",
     "DocZipReader",
     "doc_a2b_uu",
     "doc_bytes_repr",
@@ -1975,6 +1976,35 @@ class DocZipMemberUnreadable(_JsError, RuntimeError):
 
 DocZipMemberUnreadable.__name__ = "ZipMemberUnreadable"
 
+
+class DocZipNameNotUtf8(_JsError, ValueError):
+    """`ZipNameNotUtf8` (G8 DZ3, J98-2): `ZipFile()`'s `UnicodeDecodeError` for a central-directory
+    name flagged UTF-8 that is not, restated with the name's bytes (`raw`) for the reader's
+    one refusal sentence. Raised `from None` in that error's handler, so it is the context."""
+
+    _js_name = "ZipNameNotUtf8"
+    _js_own = frozenset({"raw", "message", "name"})
+    _js_own_methods = frozenset()
+    name = "ZipNameNotUtf8"
+
+    def __init__(self, raw=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, f"a member name flagged UTF-8 is not UTF-8: {bytes(raw)!r}")
+        self.raw = bytes(raw)
+
+
+DocZipNameNotUtf8.__name__ = "ZipNameNotUtf8"
+
+
+def _doc_zip_file(source):
+    """`ZipFile(source)`, its central-directory errors restated: `BadZipFile`, and (G8 DZ3) the
+    `UnicodeDecodeError` of a name flagged UTF-8 that is not."""
+    try:
+        return _zipfile.ZipFile(source)
+    except _zipfile.BadZipFile as error:
+        raise DocBadZipFile(str(error)) from None
+    except UnicodeDecodeError as error:
+        raise DocZipNameNotUtf8(error.object) from None
+
 # The classes that restate a library exception (raised `from None` in its handler, so the library
 # exception is their `__context__`): what `doc_refusal_from` chains a refusal to (J96-X).
 _DOC_RESTATED = (
@@ -1983,6 +2013,7 @@ _DOC_RESTATED = (
     DocZlibError,
     DocZipKeyError,
     DocZipMemberUnreadable,
+    DocZipNameNotUtf8,
 )
 # The library's own classes, for an error no `Doc*` class restated.
 _DOC_LIBRARY = (_zipfile.BadZipFile, _zlib.error, _ET.ParseError, KeyError, RuntimeError)
@@ -2065,17 +2096,11 @@ class DocZipReader(_JsObject):
 
     @staticmethod
     def open(path, *_):
-        try:
-            return DocZipReader(_zipfile.ZipFile(py_join(path)))
-        except _zipfile.BadZipFile as error:
-            raise DocBadZipFile(str(error)) from None
+        return DocZipReader(_doc_zip_file(py_join(path)))
 
     @staticmethod
     def _from(data, path_name=_JS_UNDEFINED, *_):
-        try:
-            return DocZipReader(_zipfile.ZipFile(_io.BytesIO(bytes(data))))
-        except _zipfile.BadZipFile as error:
-            raise DocBadZipFile(str(error)) from None
+        return DocZipReader(_doc_zip_file(_io.BytesIO(bytes(data))))
 
     def namelist(self, *_):
         return list(self._zf.namelist())

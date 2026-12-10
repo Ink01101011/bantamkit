@@ -90,33 +90,21 @@
   }
  },
  "j96-local-name-differs.xlsx": {
-  "python": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "ERR DocumentReadError: j96-local-name-differs.xlsx is a zip but its xl/worksheets/sheet1.xml is damaged (File name in directory 'xl/worksheets/sheet1.xml' and header b'xl/worksheets/OTHER.xml' differ.), so this reader cannot read it"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[]"
   }
  },
  "j96-name-holds-a-nul.xlsx": {
-  "python": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":1,\"where\":[],\"what\":\"?\",\"facts\":{}}]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":1,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
   }
  },
  "j96-name-utf8-flag-invalid-bytes.xlsx": {
-  "python": {
-   "sniff": "ERR UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 3: invalid start byte",
-   "extract": "ERR UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 3: invalid start byte"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[]"
+  "pin": {
+   "sniff": "ERR DocumentReadError: j96-name-utf8-flag-invalid-bytes.xlsx is a zip but the name of one of its members (b'bad\\xff\\xfename.xml') is flagged UTF-8 and is not UTF-8, so this reader cannot read it",
+   "extract": "ERR DocumentReadError: j96-name-utf8-flag-invalid-bytes.xlsx is a zip but the name of one of its members (b'bad\\xff\\xfename.xml') is flagged UTF-8 and is not UTF-8, so this reader cannot read it"
   }
  },
  "j96-pi-target-XML.xlsx": {
@@ -130,13 +118,9 @@
   }
  },
  "j96-rel-target-trailing-slash.xlsx": {
-  "python": {
+  "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR DocumentReadError: j96-rel-target-trailing-slash.xlsx is a zip but has no xl/worksheets/sheet1.xml/; it contains: [Content_Types].xml, xl/_rels/workbook.xml.rels, xl/workbook.xml, xl/worksheets/sheet1.xml"
   }
  },
  "j96-xml-decl-big5.xlsx": {

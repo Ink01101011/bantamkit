@@ -5083,12 +5083,12 @@ half for the generated port of the TypeScript beside it, or drop the row and com
 
 | seam (`docseams.ts`) | Python half | divergences it holds (J96-1) |
 |---|---|---|
-| `ZipReader` (open / from / namelist / infolist / has / declaredSize / read), `isDamagedMember`, `isUnreadableOptional`, `crc32` | `zipfile.ZipFile`, `zlib` | DZ1-DZ3 |
+| `ZipReader` (open / from / namelist / infolist / has / declaredSize / read), `isDamagedMember`, `isUnreadableOptional`, `crc32` | `zipfile.ZipFile`, `zlib` | DZ1-DZ3 (ruled 2026-12-10 and landed, J98-2 below) |
 | `parseXml`, `XmlElement` | `ET.fromstring` (expat) | DX1-DX7 |
 | `htmlRows`, `unescape` | `HTMLParser` with the capped `unescape` | DH1 |
 | `mimeLeaves`, `decodeBody`, `decodeCharset`, `pyCodecModule`, `pyNormalizeEncoding` | `email` (default policy), `stdlib312.codec_decode` | DC1-DC6 |
 | `decodeQuotedPrintable`, `a2bUu`, `decodeUu` | `binascii`, `email.message._decode_uu` | none found |
-| `normJoin`, `relsMemberOf`, `posixDirname` | `posixpath` | DZ4; NEW: `relsMemberOf` of a member named with `.` / `..` segments (below) |
+| `normJoin`, `relsMemberOf`, `posixDirname` | `posixpath` | DZ4; NEW: `relsMemberOf` of a member named with `.` / `..` segments (below); both ruled 2026-12-10 and landed (J98-2 below) |
 | `utf8Scan`, `decodeUtf8`, `utf8Length`, `utf8Cut`, `bytesRepr`, `pySplit`, `pySplitlines`, `pyInt`, `htmlHead` | the CPython call the hand-written reader made | none (`pyInt` past 2**53 differs and is unobservable) |
 | `statPath`, `readPrefix`, `fileSize`, `isOsError`, `errorMessage`, `readPythonOnly` | `pathlib` / `os` through `stdlib312`, `str(exc)`, the pdf and textutil arms | — (`readPythonOnly` is roadmap decision 1, not a divergence) |
 
@@ -5371,6 +5371,34 @@ unchanged (no module added). The compiled build of e8e11dee: `53 of 53 compile-s
 extensions` (that gate run failed one test, the encoding gate over `test_shim_rebinds.py`, which
 d9a08590 fixed); under that build `test_shim_rebinds.py` and `test_docread_seams.py` pass (77), so each
 restored name binds in compiled code too (the generated `docread` / `repomap` load from `.so`).
+
+
+**J98-2: the owner's G8 rulings of 2026-12-10 landed.** RULINGS (G8): DZ1 Python, DZ2 Python,
+DZ3 neither (one reader error on both), DZ4 Python; DX1 Python, DX2 Python, DX3 / DX4 / DX7
+Python, DX5 / DX6 Node; DC1 / DC2 ruled different ("no decoder on Node"), DC3-DC5 Node (UTF-8),
+DC6 Python; DH1: the reader follows CPython 3.12's `HTMLParser` (as ported) on every Python; the
+`.rels` path of a `.` / `..` member name: Node. The 42 private helpers no longer rebindable (J96-X
+item 2) and the `docx small` cost (+5-7 us a read, J96-X) are ACCEPTED: nothing changes for them.
+
+Each ruled file of `lib/reader_j96.mjs` is now in its `ruled` set (`G8_RULINGS`): compared side
+to side with no `ruling:` (any difference fails) and held to ONE literal per side (`pin` in
+`lib/reader_j96.pins.json`), red on the code before J98-2 (the new conformance tree run over
+db0b5f5e's code). Where the ruled side is Python, its pin is the J96-1 Python pin unchanged
+(Python did not move); where it is Node, the J96-1 Node pin.
+
+| row | what moved | runtime | before -> after |
+|---|---|---|---|
+| DZ1 | `ZipReader.read` checks the LOCAL header's name (decoded under the local flag bit 11, strictly) against the central `orig_filename`, before the encrypted check, as `ZipFile.open` does | Node | rendered the sheet -> `... is damaged (File name in directory '<name>' and header b'<local>' differ.), so this reader cannot read it`; a local name flagged UTF-8 that is not lets `UnicodeDecodeError` escape, as on Python |
+| DZ2 | `ZipReader.from` cuts a member name at its first NUL (`_sanitize_filename`) and keeps the whole name for the DZ1 check | Node | `xl/media/a\0b.png` listed whole (`what: "png"`) -> `xl/media/a` (`what: "?"`) |
+| DZ3 | a central name flagged UTF-8 that is not: `ZipNameNotUtf8` (a new `[[adapter]]` error-class row: `ts2py.toml` 245 -> 246 rows, the `docseams.ts` rows 49 -> 50, Python half `DocZipNameNotUtf8`, raised from `ZipFile()`'s `UnicodeDecodeError`), worded by `zipKind` / `openZip` | both | Python: `UnicodeDecodeError` out of `sniff` and `extract`; Node: read with U+FFFD -> both: `DocumentReadError: <file> is a zip but the name of one of its members (b'<bytes>') is flagged UTF-8 and is not UTF-8, so this reader cannot read it` (migration row 82) |
+| DZ4 | `normJoin` is CPython's `posixpath.normpath(posixpath.join(...))` statement for statement | Node | Target `worksheets/sheet1.xml/`: `has no xl/worksheets/sheet1.xml/` -> the sheet read |
+
+The zip rows' edges are agreeing shapes now (`j98-zip-*` in `lib/reader_j96.mjs`): a local name
+not UTF-8, a local name differing in case, a local name differing on an encrypted member (the name
+check first), a sheet whose name holds a NUL in both headers (listed cut, read) and in one only
+(damaged), a media name flagged UTF-8 that is not (DZ3). `test_docread_seams.py` asks the
+`ZipReader` row's two halves the same calls over four zips for DZ1-DZ3 (`_j98_zips`), and the DZ4
+pin it carried as a known difference is gone (a known difference that stops differing fails it).
 
 ## Concurrency
 

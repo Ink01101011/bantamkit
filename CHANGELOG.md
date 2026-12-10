@@ -547,6 +547,13 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `touch.summary.cap_bytes("abc", nan)` answers `""` (0.40: TypeError); `touch.context.window`
     over rows with `seq` `2**60` and `2**60 - 1` at `2**60` answers `[]` (0.40:
     `['Src/a.ts', 'b']`), since the npm package's numbers are doubles.
+82. **A zip member name flagged UTF-8 that is not UTF-8 is refused in the reader's words** (owner
+    ruling G8 DZ3 of 2026-12-10, "neither"). `docread.sniff` and `docread.extract` of an `.xlsx`
+    whose central directory holds the name `bad\xff\xfename.xml` with flag bit 11 raise
+    `DocumentReadError: <file> is a zip but the name of one of its members (b'bad\xff\xfename.xml')
+    is flagged UTF-8 and is not UTF-8, so this reader cannot read it`, the npm package's sentence
+    too; 0.40 let `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 3: invalid
+    start byte` escape both (the npm package read the workbook).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -602,7 +609,8 @@ Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatte
 refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply-native and the touch
 summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the touch repository facts
 (owner rulings of 2026-12-04, #316 G7, J95-4); entry 19 is the hook's same-store check (owner ruling
-G7-1 of 2026-12-10, #316 G7, J98-1). Each was measured on the 0.40.0 source and on this tree,
+G7-1 of 2026-12-10, #316 G7, J98-1); entry 20 is the document reader's zip container (owner rulings
+G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2). Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -709,6 +717,17 @@ Node v26.13.0, with the same input:
     profile fact: `prof-fact.md` and an index line in `MEMORY.md`, `nativeExported: 1`), because
     the hook compared the two paths as text. It now compares them after resolving links, as the
     Python package does, so it is one store and nothing is exported (G7-1).
+20. **The document reader reads a zip as the Python package does** (G8 DZ1, DZ2, DZ4; DZ3 one new
+    refusal). `extract` of an `.xlsx` whose sheet's LOCAL header names another file
+    (`xl/worksheets/OTHER.xml`) refuses it (`... its xl/worksheets/sheet1.xml is damaged (File name
+    in directory 'xl/worksheets/sheet1.xml' and header b'xl/worksheets/OTHER.xml' differ.), so this
+    reader cannot read it`); 0.40 rendered the sheet. A local name flagged UTF-8 that is not lets
+    `UnicodeDecodeError` escape, as on Python. A member name holding a NUL is cut there
+    (`xl/media/a\0b.png` is the media item `xl/media/a`, `what: "?"`; 0.40: `png`). A relationship
+    Target ending in `/` (`worksheets/sheet1.xml/`) names `xl/worksheets/sheet1.xml` and the sheet is
+    read (0.40: `... has no xl/worksheets/sheet1.xml/; it contains: ...`). A central-directory name
+    flagged UTF-8 that is not UTF-8 is refused by `sniff` and `extract` in the sentence of Python
+    entry 82; 0.40 read the workbook with U+FFFD in that name.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

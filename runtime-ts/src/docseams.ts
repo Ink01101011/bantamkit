@@ -35,7 +35,7 @@ import { CODEC_ALIASES, CODEC_MODULES, MULTI_BYTE_SINGLES, SINGLE_BYTE_TABLES } 
 import { DocumentReadError } from './docerror.js';
 import { columnIndex, type Document } from './docread.js';
 import { HTML5_ENTITIES } from './htmlentities.js';
-import { PyOSError, pyJoin, pyName } from './memory/pyfs.js';
+import { PyOSError, PyUnicodeDecodeError, pyDecodeUtf8, pyJoin, pyName } from './memory/pyfs.js';
 import { PY_WS_CLASS, pyRepr, pyStrip } from './pysem.js';
 
 /** `str(Path(p))` (`docread.ts`'s `pyPathStr`). */
@@ -633,6 +633,8 @@ export class BadZipFile extends Error {
 
 interface ZipEntry {
   filename: string;
+  /** `ZipInfo.orig_filename`: the name as the central directory decodes it, before the NUL cut. */
+  origFilename: string;
   method: number;
   flags: number;
   crc: number;
@@ -661,11 +663,29 @@ export function crc32(buf: Uint8Array): number {
 const CP437_HIGH =
   'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\xa0';
 
+/**
+ * A member name as `zipfile` decodes it: strict UTF-8 under flag bit 11 (`UnicodeDecodeError`,
+ * `PyUnicodeDecodeError` here, when it is not), code page 437 otherwise.
+ */
 function decodeZipName(raw: Uint8Array, flags: number): string {
-  if (flags & 0x800) return decodeUtf8(raw);
+  if (flags & 0x800) return pyDecodeUtf8(raw);
   let out = '';
   for (const b of raw) out += b < 0x80 ? String.fromCharCode(b) : CP437_HIGH[b - 0x80];
   return out;
+}
+
+/**
+ * A central-directory member name flagged UTF-8 (bit 11) that is not UTF-8 (G8 DZ3, ruled
+ * "neither" by the owner on 2026-12-10, landed in J98-2). `zipfile` raises `UnicodeDecodeError`
+ * out of `ZipFile()` for it, which escaped `sniff` and `extract` on Python, and this reader
+ * decoded the name with U+FFFD and read the package on Node; both now stop at the archive and
+ * `docread.ts` words the refusal (`nameNotUtf8`). `raw` is the name's bytes, for the sentence.
+ */
+export class ZipNameNotUtf8 extends Error {
+  constructor(readonly raw: Uint8Array) {
+    super(`a member name flagged UTF-8 is not UTF-8: ${bytesRepr(raw)}`);
+    this.name = 'ZipNameNotUtf8';
+  }
 }
 
 
@@ -745,7 +765,19 @@ export class ZipReader {
       const extraLen = data.readUInt16LE(pos + 30);
       const commentLen = data.readUInt16LE(pos + 32);
       let headerOffset = data.readUInt32LE(pos + 42);
-      const filename = decodeZipName(data.subarray(pos + 46, pos + 46 + nameLen), flags);
+      const rawName = data.subarray(pos + 46, pos + 46 + nameLen);
+      let origFilename: string;
+      try {
+        origFilename = decodeZipName(rawName, flags);
+      } catch (err) {
+        if (err instanceof PyUnicodeDecodeError) throw new ZipNameNotUtf8(Buffer.from(rawName));
+        throw err;
+      }
+      // `_sanitize_filename` (G8 DZ2, ruled "Python" on 2026-12-10, J98-2): `ZipInfo` cuts the
+      // name at its first NUL, so `xl/media/a\0b.png` is listed, looked up and counted as
+      // `xl/media/a`; `orig_filename` keeps the whole name for the local-header check in `read`.
+      const nul = origFilename.indexOf('\0');
+      const filename = nul >= 0 ? origFilename.slice(0, nul) : origFilename;
       // zip64 extra field: the 0xFFFFFFFF sentinels are replaced in this order.
       let extra = pos + 46 + nameLen;
       const extraEnd = extra + extraLen;
@@ -768,7 +800,7 @@ export class ZipReader {
         }
         extra += 4 + len;
       }
-      entries.push({ filename, method, flags, crc, compressedSize, fileSize, headerOffset });
+      entries.push({ filename, origFilename, method, flags, crc, compressedSize, fileSize, headerOffset });
       pos += 46 + nameLen + extraLen + commentLen;
     }
     return new ZipReader(data, entries, concat, pathName);
@@ -815,11 +847,24 @@ export class ZipReader {
     if (at + 30 > data.length || data.readUInt32LE(at) !== 0x04034b50) {
       throw new BadZipFile('Bad magic number for file header');
     }
+    const nameLen = data.readUInt16LE(at + 26);
+    const extraLen = data.readUInt16LE(at + 28);
+    // `ZipFile.open`'s local-header check (G8 DZ1, ruled "Python" by the owner on 2026-12-10,
+    // landed in J98-2): the name the LOCAL header carries, decoded under the LOCAL header's own
+    // flag bit 11 (strictly: a `UnicodeDecodeError` escapes, as there), must be the central
+    // directory's `orig_filename`, or the member is `BadZipFile` ("is damaged" in `readMember`'s
+    // words). Before the encrypted check, as `open` orders them. Until J98-2 this reader never
+    // read the local name and rendered a member whose local header named another file.
+    const localName = decodeZipName(data.subarray(at + 30, at + 30 + nameLen), data.readUInt16LE(at + 6));
+    if (localName !== entry.origFilename) {
+      throw new BadZipFile(
+        `File name in directory ${pyRepr(entry.origFilename)} and header ` +
+          `${bytesRepr(data.subarray(at + 30, at + 30 + nameLen))} differ.`,
+      );
+    }
     // `RuntimeError("File 'x' is encrypted, password required for extraction")`, raised
     // off the central directory's flag before the data is touched. `readMember` words it.
     if (entry.flags & 0x1) throw new ZipMemberUnreadable(name);
-    const nameLen = data.readUInt16LE(at + 26);
-    const extraLen = data.readUInt16LE(at + 28);
     const start = at + 30 + nameLen + extraLen;
     const raw = data.subarray(start, start + entry.compressedSize);
     let out: Buffer;
@@ -2321,9 +2366,29 @@ export function relsMemberOf(member: string): string {
   return posix.join(posix.dirname(member), '_rels', posix.basename(member) + '.rels');
 }
 
-/** `posixpath.normpath(posixpath.join(base, target))` (DZ4: a trailing `/`, unruled). */
+/**
+ * `posixpath.normpath(posixpath.join(base, target))`, statement for statement (G8 DZ4, ruled
+ * "Python" by the owner on 2026-12-10, landed in J98-2). Until J98-2 this was
+ * `posix.normalize(posix.join(base, target))`, which keeps a trailing `/` (a rel Target
+ * `worksheets/sheet1.xml/` named no member here and the sheet there) and folds a leading `//`.
+ */
 export function normJoin(base: string, target: string): string {
-  return posix.normalize(posix.join(base, target));
+  let path = base;
+  if (target.startsWith('/')) path = target;
+  else if (path === '' || path.endsWith('/')) path += target;
+  else path += `/${target}`;
+  if (path === '') return '.';
+  let initial = path.startsWith('/') ? 1 : 0;
+  if (initial && path.startsWith('//') && !path.startsWith('///')) initial = 2;
+  const comps: string[] = [];
+  for (const comp of path.split('/')) {
+    if (comp === '' || comp === '.') continue;
+    if (comp !== '..' || (!initial && comps.length === 0) || (comps.length > 0 && comps[comps.length - 1] === '..')) {
+      comps.push(comp);
+    } else if (comps.length > 0) comps.pop();
+  }
+  const out = '/'.repeat(initial) + comps.join('/');
+  return out || '.';
 }
 
 /** `posixpath.dirname(member)`. */

@@ -17,6 +17,10 @@
  *     differ. Not ruled in docs/porting.md and not fixed: the owner rules each one. They go
  *     through the reference's `summaries` route (rows by digest), because one of them renders
  *     a 10,000,000-byte row on the port.
+ *   - `ruled` (J98-2): a shape of `unruled` the owner RULED on 2026-12-10 (`G8_RULINGS` below;
+ *     docs/porting.md, *G8 as it stands*), now answered alike: compared side to side (the full
+ *     answer, no `ruling:`) and held to ONE literal (`pin` in `reader_j96.pins.json`) on each
+ *     side, so the ruled answer cannot move on either runtime, or on both at once.
  *
  * `BANTAMKIT_J96_RECORD=<file>` makes the suite write the observed per-side answers as a pins
  * file instead of comparing them (the J95 `--j95b-record` idea, as an environment variable
@@ -32,6 +36,18 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const PINS = join(HERE, 'reader_j96.pins.json');
 export const UNRULED_J96 = 'UNRULED DIVERGENCE (J96-1): not ruled in docs/porting.md and not fixed; ';
 export const UNRULED_J96P = 'UNRULED DIVERGENCE (J96-P): not ruled in docs/porting.md and not fixed; ';
+
+/**
+ * The owner's rulings of 2026-12-10 on the shapes below (G8; landed in J98-2): the row id and
+ * the side whose answer both runtimes now give ("neither": one new answer on both). A file named
+ * here leaves `unruled` for `ruled`.
+ */
+export const G8_RULINGS = {
+  'j96-local-name-differs.xlsx': { id: 'DZ1', side: 'Python' },
+  'j96-name-holds-a-nul.xlsx': { id: 'DZ2', side: 'Python' },
+  'j96-name-utf8-flag-invalid-bytes.xlsx': { id: 'DZ3', side: 'neither (one reader error)' },
+  'j96-rel-target-trailing-slash.xlsx': { id: 'DZ4', side: 'Python' },
+};
 
 // ------------------------------------------------------------------ a raw zip writer
 //
@@ -330,6 +346,24 @@ function textShapes() {
 }
 
 /** Zip shapes both readers answer alike. */
+/**
+ * J98-2: the edges of the zip rulings (G8 DZ1-DZ3), both runtimes answering alike since. The
+ * local-header check decodes the LOCAL name strictly under its flag bit 11 (a `UnicodeDecodeError`
+ * escapes on both, as CPython's `ZipFile.open` lets it), runs before the encrypted check, and
+ * compares against the central name BEFORE its NUL cut, so a sheet whose name holds a NUL in
+ * both headers is listed cut and read.
+ */
+function j98ZipShapes() {
+  return {
+    'zip-local-name-not-utf8.xlsx': rawZip(book({ lname: latin('xl/worksheets/sheet\xff.xml'), flags: 0x800 })),
+    'zip-local-name-differs-encrypted.xlsx': rawZip(book({ lname: 'xl/worksheets/OTHER.xml', flags: 0x1 })),
+    'zip-local-name-differs-in-case.xlsx': rawZip(book({ lname: 'xl/worksheets/SHEET1.xml' })),
+    'zip-sheet-name-holds-a-nul.xlsx': rawZip(book({ cname: latin(`${SH}\x00junk`), lname: latin(`${SH}\x00junk`) })),
+    'zip-sheet-name-nul-local-differs.xlsx': rawZip(book({ cname: latin(`${SH}\x00junk`), lname: latin(`${SH}\x00JUNK`) })),
+    'zip-media-name-not-utf8-flagged.xlsx': rawZip([...book(), member(latin('xl/media/\xc3.png'), 'x', { flags: 0x800 })]),
+  };
+}
+
 function zipShapes() {
   const plain = SHEET;
   const half = Math.floor(plain.length / 2);
@@ -517,7 +551,6 @@ function unruledShapesJ96P() {
   };
 }
 
-/** Every file this lib adds, as `{agree: {name: bytes}, unruled: {name: {bytes, why, unit}}}`. */
 /**
  * J96-X: two Python halves no case could tell from a wrong one (J96-R's mutations M1 and M3).
  *
@@ -547,10 +580,15 @@ function j96xShapes() {
   };
 }
 
+/**
+ * Every file this lib adds, as `{agree: {name: bytes}, unruled: {name: {bytes, why, unit}},
+ * ruled: {name: {bytes, why, unit, id, side}}}`.
+ */
 export function j96Files() {
   const agree = {};
   for (const [k, v] of Object.entries(j96xShapes())) agree[`j96x-${k}`] = v;
   for (const [k, v] of Object.entries(zipShapes())) agree[`j96-zip-${k}`] = v;
+  for (const [k, v] of Object.entries(j98ZipShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(xmlShapes())) agree[`j96-xml-${k}.xlsx`] = xmlBook(v);
   for (const [k, v] of Object.entries(xmlEncodedShapes())) agree[`j96-${k}.xlsx`] = rawZip(book({}, v));
   for (const [k, v] of Object.entries(htmlShapes())) agree[`j96-html-${k}.html`] = Buffer.from(v, 'utf8');
@@ -564,9 +602,15 @@ export function j96Files() {
   // (`stdlib312.codec_decode`) the label falls back to UTF-8 (migration row 79).
   agree['j96p-mime-charset-holds-a-nul.mht'] = mime(`charset="UTF-8${String.fromCharCode(0)}"`, 'caf=C3=A9');
   const unruled = {};
-  for (const [k, v] of Object.entries(unruledShapes())) unruled[`j96-${k}`] = { ...v, unit: 'J96-1' };
-  for (const [k, v] of Object.entries(unruledShapesJ96P())) unruled[`j96p-${k}`] = { ...v, unit: 'J96-P' };
-  return { agree, unruled };
+  const ruled = {};
+  const place = (name, v) => {
+    const r = G8_RULINGS[name];
+    if (r === undefined) unruled[name] = v;
+    else ruled[name] = { ...v, ...r };
+  };
+  for (const [k, v] of Object.entries(unruledShapes())) place(`j96-${k}`, { ...v, unit: 'J96-1' });
+  for (const [k, v] of Object.entries(unruledShapesJ96P())) place(`j96p-${k}`, { ...v, unit: 'J96-P' });
+  return { agree, unruled, ruled };
 }
 
 /**

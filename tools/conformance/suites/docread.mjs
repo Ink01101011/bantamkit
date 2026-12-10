@@ -1657,19 +1657,43 @@ export async function run(ctx) {
   // differ. Through the reference's `summaries` route, because the entity-amplification files
   // render a 10,000,000-byte row on the port. Not ruled in docs/porting.md and not fixed: the
   // owner rules each one.
+  //
+  // J98-2: the shapes the owner RULED on 2026-12-10 (`G8_RULINGS`) run through the same route,
+  // after the unruled ones. Each is compared side to side (no `ruling:`, so any difference is a
+  // failure) and each side is held to the one literal `pin` the two now share.
   const j96Names = Object.keys(j96.unruled).sort();
-  for (const n of j96Names) writeFileSync(join(bed, n), j96.unruled[n].bytes);
-  const j96Py = ctx.runPython(REF, { paths: [], summaries: j96Names.map((n) => join(bed, n)), pages: [] }).summaries;
-  const j96Node = j96Names.map((n) => ({
+  const j96Ruled = Object.keys(j96.ruled).sort();
+  const j96All = [...j96Names, ...j96Ruled];
+  const j96Bytes = (n) => (j96.unruled[n] ?? j96.ruled[n]).bytes;
+  for (const n of j96All) writeFileSync(join(bed, n), j96Bytes(n));
+  const j96Py = ctx.runPython(REF, { paths: [], summaries: j96All.map((n) => join(bed, n)), pages: [] }).summaries;
+  const j96Node = j96All.map((n) => ({
     sniff: attempt(() => container(docread.sniff(join(bed, n)))),
     extract: attempt(() => summary(docread.extract(join(bed, n)))),
   }));
   const j96Observed = {};
-  j96Names.forEach((n, i) => {
-    j96Observed[n] = { python: j96Brief(j96Py[i]), node: j96Brief(j96Node[i]) };
+  j96All.forEach((n, i) => {
+    const python = j96Brief(j96Py[i]);
+    const node = j96Brief(j96Node[i]);
+    // A ruled file records one literal when the sides agree, and both when they do not (so a
+    // record never hides a ruled answer that came apart).
+    j96Observed[n] = j96.ruled[n] && JSON.stringify(python) === JSON.stringify(node) ? { pin: python } : { python, node };
   });
-  if (j96Record(j96Observed)) notes.push(`J96-1: pins RECORDED for ${j96Names.length} unruled files, nothing compared`);
+  if (j96Record(j96Observed)) notes.push(`J96-1: pins RECORDED for ${j96All.length} unruled and ruled files, nothing compared`);
   const j96Pinned = j96Pins();
+  j96Ruled.forEach((n) => {
+    const i = j96All.indexOf(n);
+    const { id, side, unit } = j96.ruled[n];
+    cases.push({ name: `ruled ${id} (${side}): ${n}: both runtimes answer alike`, kind: 'json', expected: j96Py[i], actual: j96Node[i] });
+    for (const [label, observed] of [['reference', j96Brief(j96Py[i])], ['port', j96Brief(j96Node[i])]]) {
+      cases.push({
+        name: `${n}: the ${label} answers as ruled (G8 ${id}, ${side}; ${unit} pin)`,
+        kind: 'json',
+        expected: j96Pinned[n]?.pin ?? '<no pin recorded>',
+        actual: observed,
+      });
+    }
+  });
   j96Names.forEach((n, i) => {
     const unit = j96.unruled[n].unit;
     const prefix = unit === 'J96-P' ? UNRULED_J96P : UNRULED_J96;
@@ -1686,6 +1710,7 @@ export async function run(ctx) {
   const j96pCount = j96Names.filter((n) => j96.unruled[n].unit === 'J96-P').length;
   notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length - j96pCount} UNRULED DIVERGENCE files pinned per side`);
   notes.push(`J96-P: ${j96pCount} UNRULED DIVERGENCE files pinned per side (the .rels path of a member named with . segments)`);
+  notes.push(`J98-2: ${j96Ruled.length} files the owner ruled on 2026-12-10 (G8), compared side to side and held to one literal each`);
 
   notes.push(
     `${names.length} files: ${readBoth} read on both sides, ${refusedBoth} refused on both, ${ruled} ruled ` +
