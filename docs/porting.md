@@ -5691,6 +5691,62 @@ noise in both directions.
 compiled, 1 interpreted)` on the platform wheel. The regenerate commands above gain
 `selfupdatecore.ts`.
 
+**J97-P: the G9 perf residue.** Every row the units left above noise was measured again, interleaved,
+best of 7 (median in brackets where it matters), one process per tree and workload, sandboxed
+environment, scratch HOME, bytecode compiled in every tree; CPython 3.12.13, Node v26.13.0, macOS
+arm64. Before G9 = 885af931 (pure, its compiled build, Node); the units = 57ed4824; after = this
+tree (49754c2e's code) and its compiled build.
+
+| workload | pure: before G9 / units / J97-P | compiled: before G9 / units / J97-P | Node: before G9 / units / J97-P |
+|---|---|---|---|
+| a report over 20 calls | 0.351 / 0.629 / 0.569 | 0.348 / 0.383 / 0.348 | 0.208 / 0.193 / 0.193 |
+| import `bantamkit.mcpreport` alone | 92.5 / 91.5 / 91.0 | 93.8 / 95.5 / 93.2 | 8.6 / 8.9 / 8.9 |
+| `--install cursor` | 0.981 / 1.061 / 1.014 | 0.993 / 1.011 / 1.019 | 0.984 / 0.956 / 0.951 |
+| hooks install + remove | 1.621 / 1.853 / 1.780 | 1.650 / 1.803 / 1.743 | 1.602 / 1.576 / 1.607 |
+| `update`, up to date | 0.163 / 0.177 / 0.178 | 0.165 / 0.172 / 0.173 | 0.144 / 0.142 / 0.141 |
+| `update`, available, declined | 0.167 / 0.178 / 0.180 | 0.167 / 0.174 / 0.174 | 0.147 / 0.149 / 0.151 |
+| update line, record present | 0.0200 / 0.0226 / 0.0225 | 0.0200 / 0.0216 / 0.0218 | 0.0135 / 0.0138 / 0.0135 |
+| update line, record absent | 0.0043 / 0.0050 / 0.0052 | 0.0042 / 0.0052 / 0.0051 | 0.0036 / 0.0038 / 0.0039 |
+| import `bantamkit.mcpserver` | 312.0 / 315.5 / 314.5 | 313.9 / 316.8 / 316.5 | - |
+
+- *Inside noise, left alone:* the lone `mcpreport` import (J97-3's 97.0 -> 110.5 does not
+  reproduce: 92.5 / 91.5, medians 93.6 / 94.3) and the `mcpserver` import (medians 316-323 in every
+  tree). The compiled `--install cursor` row moved 0.993 -> 1.052 in the first measurement and
+  0.993 -> 1.011 in this one: within its run-to-run spread.
+- *The small report, closed compiled, a third closed pure.* Stages (unprofiled, us, before G9 /
+  units / J97-P): host log scan 178 / 279 / 266, pairing 16 / 64 / 54, join 32 / 104 / 93, render
+  38 / 124 / 83. `escapeAscii` was most of render (2.0 us before G9, 18.2 us at 57ed4824 for one
+  78-character path); it now answers a printable-ASCII text by one regex test. `pairCalls` and
+  `render` read each record field once and `join` sorts only groups of two or more
+  (`tools/ts2py/RULES.md`, *J97-P*). What remains pure (+0.22 ms) is the generated Python's value
+  reads: 1,727 `_js_get` calls per report (pairing 459, render 291, the host-line parse 280),
+  plus `_js_le` and `_JsSet` adds. The next option is the guarded inline expansion of `_js_get`
+  at those sites, an emitter rule J90-P6 and J94-9P declined for its wheel size; the compiled
+  build, which most installs run, is already back to before G9.
+- *Hooks and install, partly closed.* J97-4's conversion (`_tagged` / `_untagged`, 80,000 /
+  79,600 calls per 200 hooks runs) fell to 24,000 / 22,400: the read seam now tags only the
+  member the installer reads (`readConfig(path, member, within)`) and holds the rest as
+  `json.loads` read it, written back unchanged. Body only, ms (`perf/prof_hooks.py`): hooks
+  1.15 before G9, 1.34 at 57ed4824, 1.29 now; install 0.52, 0.58, 0.56. What remains is the
+  generated plan over tagged values (`_planned_hooks`, `_without_ours`, `_entry_without_markers`),
+  1.6x the `pathlib` parses (4,600 against 2,800 per 200 runs) and the `_hi_level` frame walks.
+  Closing it means a seam that plans the hooks over CPython values, which is moving the plan back
+  into hand-written Python: not done. Reported: +0.16 ms pure, +0.09 ms compiled, per install or
+  remove.
+- *`update` and the update line, reported, not closed.* `update` is 0.011 ms slower pure and
+  0.007 ms compiled, once per `--update` (which also asks the package index): two `_su_level`
+  walks (0.65 us each) and the generated decision. The SessionStart line is 2.5 us slower with a
+  record and 0.9 us without, once per session. Not worth a seam or an emitter rule each.
+- *Answers:* J97-3's direct calls (13,422 answers over 430 keys) identical on 885af931,
+  57ed4824 and this tree; its 36 CLI runs identical on the three Python trees, Node unchanged;
+  J97-4's 231 installer runs (and the 5 + 5 path variants) identical on 57ed4824 and this tree
+  but for the source text of generated frames in the 20 crash tracebacks (last lines equal), its
+  697 direct calls and 1,371 depth cases (3.12.13 and 3.11.15) identical, Python against Node as
+  J97-4 recorded; 152 J97-P edge calls (`escape_ascii` on `str` subclasses and non-strings,
+  rebound `_read_config` / `_read_hooks` / `_write_config` / `ENTRY` / `config_key`, deep and
+  wide members, integers past 2^53) identical on 57ed4824 and this tree; J97-2's 11,408 calls
+  and J97-5's 997 answers identical (neither module changed).
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**

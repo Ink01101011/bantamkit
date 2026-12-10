@@ -3527,3 +3527,36 @@ answers and the record left in a scratch HOME), `test_selfupdate_seams.py` (U2 /
 and `NaN`, the installer's unpacking and `code`, the refusal class, the depth), `test_selfupdate.py`
 (its network gate's allow-lists gain the shim's names), `--suite updatecheck`, `--suite version`
 and `--suite install` (J97-1's pins unchanged) and `--suite ts2py`.
+
+## J97-P (#316 G9: the G9 perf residue)
+
+No emitter or runtime rule is new or changed, and no `[[adapter]]` or `[[rebound]]` row is added
+(298 and 83). Two rows change what their Python half does, behind the same TypeScript call:
+
+- `readConfig` -> `hi_read_config` gains two optional arguments, `member` and `within`
+  (`hostinstallseams.ts`; Node ignores them). `install` passes the host's server key and `ENTRY`,
+  `installHooks` / `removeHooks` pass `hooks`. The Python half reads the file with `_read_config`
+  as before and tags only that member (and, under it, only the `within` entry) as `PyValue`s; every
+  other value is held as `json.loads` read it, `{"t": "held", "v": value}`, which no generated code
+  reads (`_hi_document`). `writeConfig` -> `hi_write_config` hands a held value to `_write_config`
+  as it is (`_hi_untagged`; held values sit only in the top-level dict and the focused member's
+  dict). The shim's `_untag` copies a held value (`_untag(_tag(v))`), so a rebound `_read_hooks`
+  is handed a copy, as before. When `_read_config` is rebound (the shim's `_READ_CONFIG` is not the
+  reader), the whole answer is tagged, as before, so a reader answering values `json.loads` never
+  builds fails where it failed.
+- `probeSettings` -> `hi_probe_settings` gains `member`; `hasBantamkitHooks` passes `hooks`, and
+  the read is `readConfig`'s.
+
+Pinned by `runtime-py/tests/test_hostinstall_seams.py`
+(`test_the_members_nothing_reads_are_written_back_as_read`: integers past 2^53, `1.0`, `-0.0`,
+non-ASCII text and key order outside the member and beside the entry; red when a held value is
+written as its tag), `test_shim_rebinds_hostinstall.py` (a rebound `_read_config` and
+`_read_hooks`), `--suite install`, `--suite hooks`, and J97-4's sweeps (docs/porting.md, *G9 as
+it stands*, J97-P).
+
+`mcpreport.ts` is respelled, behaviour-neutral, in four places the generated Python paid for:
+`escapeAscii` answers a text whose code units are all printable ASCII by one regex test
+(`/^[\x20-\x7e]*$/`, lowered by the existing regex rules) and `text + ''` (a plain string, as the
+walk built; `test_mcpreport_seams.py::test_escape_ascii_hands_back_a_plain_string`, red with the
+`+ ''` dropped); `pairCalls` and `render` read each record field once; `join` sorts a group only
+when it holds more than one value. Node's answers are unchanged (`npm test`, `--suite mcpreport`).

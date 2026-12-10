@@ -604,8 +604,8 @@ host logs and 12,425 direct answers the module answers what 0.40 answered, and w
 and npm packages already answered differently (non-ASCII digits, a line nested 100,000 deep, a
 U+2028 or CR inside a failure message, durations above 2^53 ms) the Python package keeps its
 answer, unruled (`docs/porting.md`, *G9 as it stands*). A report over 5,000 calls takes 106 ms
-instead of 1,328 (63 ms compiled; 29 ms instead of 248 on Node); a 20-call report takes 0.29 ms
-longer on the pure build.
+instead of 1,328 (63 ms compiled; 29 ms instead of 248 on Node); a 20-call report takes 0.22 ms
+longer on the pure build and as long as before compiled (J97-P).
 
 The host installer (`--install <host>`, `--install-hooks`, `--remove-hooks`,
 `bantamkit.hostinstall`) is compiled from `runtime-ts/src/hostinstall.ts` (#316 G9, J97-4);
@@ -617,8 +617,8 @@ configs and copies of real ones and 697 direct calls, the bytes written, the bac
 links and every printed line are what 0.40 wrote and printed, and where 0.40's Python and npm
 packages already answered differently (a command line ending in U+001C-U+001F, U+0085 or U+FEFF,
 the quoting of an unknown host, the `TypeError` of a bad argument) the Python package keeps its
-answer, unruled (`docs/porting.md`, *G9 as it stands*). A hooks install + remove takes 0.19 ms
-longer on the pure build (1.85 ms instead of 1.66) and 0.17 ms longer compiled.
+answer, unruled (`docs/porting.md`, *G9 as it stands*). A hooks install + remove takes 0.16 ms
+longer on the pure build (1.78 ms instead of 1.62) and 0.09 ms longer compiled (J97-P).
 
 The `--update` decision (everything after the package index answered: the version read from
 pip's report, the record, the comparison, the route, the installer's report and the read-back) is
