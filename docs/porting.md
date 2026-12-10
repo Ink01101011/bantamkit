@@ -5038,7 +5038,8 @@ pins equal to the v0.40.0 module's answers), beside 10 agreeing calls:
   the shim's NUL checks in `repo_map` are gone.**
 - `None` for `budget`, `damping`, `iterations` or `per_file`, `iterations=2.5`, `per_file=1.5`:
   Python raises the TypeError it computed into (or echoes `None` on an empty tree); `??` and JS
-  arithmetic take them on Node.
+  arithmetic take them on Node. **`None` ruled "Node" by the owner on 2026-12-10 and landed by J98-3 (below):
+  `None` is the default on both.**
 
 Timings, interleaved, best of 7, ms, a copy of this repository (2,327 files, 870 ranked) and
 `runtime-py/src/bantamkit` (CPython 3.12.13, Node v26.13.0; the compiled build of 96890fca):
@@ -5520,6 +5521,15 @@ Python 88). Python 14 of 703 answers moved, each to Node's answer; Node 0. NEW a
 direct `walk_sources` call over a root holding a NUL still raises on Python (`_refuse_nul_root`
 kept for it) and answers `[]` on Node; the ruling names `repo_map`, so it is pinned UNRULED
 (`walk-holding-a-nul`).
+
+*Options `None` (Node).* The shim reads `None` for `budget`, `damping`, `iterations` or `per_file`
+as the option's default (the values `repo_map`'s signature holds, `_OPTION_DEFAULTS`) before
+anything else, so the map is the default's and `RepoMap` reports the default (Python migration row
+89, CHANGELOG Python 89). Python 41 of 703 answers moved, Node 0: 35 to Node's answer, and 6
+option combinations (`iterations=None` with `per_file=1.5` or `NaN`) from the `iterations` TypeError
+to the `per_file` one, the next difference in line (1.5: the non-integer ruling below; NaN: not
+ruled). `pagerank` and `select_definitions` called directly are not named by the ruling and keep
+their answers to `None`.
 
 ## Concurrency
 

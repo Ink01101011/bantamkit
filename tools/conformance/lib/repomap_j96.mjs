@@ -28,9 +28,6 @@ const REF = join(HERE, '..', 'ref', 'repomap_j96_ref.py');
 const UNRULED = 'UNRULED DIVERGENCE (J96-3): not ruled in docs/porting.md and not fixed; the shim keeps the hand-written Python answer; ';
 
 const NUL = 'a path holding a NUL: Node\'s fs throws and the port catches it (an empty walk, an unreadable file); CPython raises `ValueError` out of `repo_map`.';
-const NULL_OPTION = (what) =>
-  `\`${what}\` is Python's None / JS null: \`??\` reads null as the default on Node; the hand-written Python computed with None and raised (or echoed it on an empty tree).`;
-
 const RULED_PATH =
   'RULED "Python" by the owner on 2026-12-10 (#316 G8, the repomap path calls; landed in J98-3): OS path semantics. Node joins with `pyJoin` ' +
   "(`PurePath`) instead of `path.join`, so a `..` reaches the OS (a link's target's parent) and an absolute `files` entry is read and labelled " +
@@ -39,6 +36,10 @@ const RULED_PATH =
 const RULED_NUL =
   'RULED "Node" by the owner on 2026-12-10 (#316 G8, the repomap NUL calls; landed in J98-3): `repo_map` over a root holding a NUL ' +
   'answers an empty map, and a `files` entry holding one is counted unreadable; no `ValueError` escapes on Python.';
+
+const RULED_NONE =
+  'RULED "Node" by the owner on 2026-12-10 (#316 G8, the repomap `None` options; landed in J98-3): Python\'s `None` (JS `null`) for ' +
+  '`budget`, `damping`, `iterations` or `per_file` is the default, and the answer reports the default.';
 
 /** Ruled calls: both sides compared, and both held to one literal (`pin`). */
 export const RULED = {
@@ -51,6 +52,11 @@ export const RULED = {
   'files-absolute-entry-through-a-link-then-dotdot': RULED_PATH,
   'root-holding-a-nul': RULED_NUL,
   'files-entry-holding-a-nul': RULED_NUL,
+  'budget-null': RULED_NONE,
+  'damping-null': RULED_NONE,
+  'iterations-null': RULED_NONE,
+  'per-file-null': RULED_NONE,
+  'budget-null-empty-tree': RULED_NONE,
 };
 
 export const UNRULED_PROBES = {
@@ -62,11 +68,6 @@ export const UNRULED_PROBES = {
   // J98-3, NEW: not one of the 13. The NUL ruling names `repo_map`; a direct `walk_sources` call still
   // lets CPython's ValueError out where Node answers an empty walk.
   'walk-holding-a-nul': `${NUL} A direct \`walk_sources\` call; the ruling names \`repo_map\` (J98-3).`,
-  'budget-null': NULL_OPTION('budget'),
-  'damping-null': NULL_OPTION('damping'),
-  'iterations-null': NULL_OPTION('iterations'),
-  'per-file-null': NULL_OPTION('perFile'),
-  'budget-null-empty-tree': NULL_OPTION('budget'),
   'iterations-2.5':
     '`iterations: 2.5`: Node runs three rounds (`round < 2.5`); the hand-written Python raised `range()`\'s TypeError.',
   'per-file-1.5':

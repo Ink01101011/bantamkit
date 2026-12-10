@@ -421,6 +421,11 @@ def pagerank(
     return [float(s) for s in ranks]
 
 
+# What an omitted option is (the defaults below, fixed when this module is imported); `None` reads
+# as the same.
+_OPTION_DEFAULTS = (DEFAULT_BUDGET, DAMPING, ITERATIONS, MAX_DEFINITIONS_PER_FILE)
+
+
 def repo_map(
     root: str | os.PathLike[str],
     focus: list[str] | tuple[str, ...] = (),
@@ -432,6 +437,17 @@ def repo_map(
 ) -> RepoMap:
     """Scan `root`, rank its files against `focus`, and render a listing within `budget`
     (`repomap.ts`, `repoMap`). `budget` is UTF-8 BYTES of the listing."""
+    # `None` for an option is that option's default, and the answer reports the default (owner
+    # ruling G8 of 2026-12-10, "Node": `??` there). v0.40.0 computed with `None` and raised, or
+    # echoed it on an empty tree.
+    if budget is None:
+        budget = _OPTION_DEFAULTS[0]
+    if damping is None:
+        damping = _OPTION_DEFAULTS[1]
+    if iterations is None:
+        iterations = _OPTION_DEFAULTS[2]
+    if per_file is None:
+        per_file = _OPTION_DEFAULTS[3]
     base = Path(root)
     top = os.fspath(base)
     focus_in = [str(f) for f in focus]

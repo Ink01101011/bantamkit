@@ -693,6 +693,16 @@ def test_a_nul_in_the_root_or_a_files_entry_is_not_refused(tmp_path):
         walk_sources(f"{tmp_path}/\x00x")
 
 
+@pytest.mark.parametrize("option", ["budget", "damping", "iterations", "per_file"])
+def test_none_for_an_option_is_its_default(tmp_path, option):
+    # The G8 ruling of 2026-12-10 ("Node", where `??` reads null as the default): the answer is the
+    # default's, and reports the default. v0.40.0 computed with None and raised a TypeError.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\ny = Beta()\n", encoding="utf-8")
+    assert repo_map(tmp_path, **{option: None}) == repo_map(tmp_path)
+    assert repo_map(tmp_path / "missing", budget=None).budget == DEFAULT_BUDGET
+
+
 # --------------------------------------------------------------------------------------
 # the repository's own sources
 

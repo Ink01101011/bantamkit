@@ -595,6 +595,14 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     holding a NUL is counted under `unreadable-bytes` and the rest of the list is mapped (0.40:
     `ValueError: stat: embedded null character in path`). A direct `walk_sources` call over such a
     root still raises (not ruled).
+89. **`None` for a repo-map option is its default** (owner ruling G8 of 2026-12-10, the repomap
+    `None` options: "Node"). `repo_map(root, budget=None)`, `damping=None`, `iterations=None` or
+    `per_file=None` maps the tree as if the option were omitted and reports the default
+    (`budget` 4000, `damping` 0.2, `iterations` 30, `per_file` 4). 0.40 raised a `TypeError`
+    (`'>' not supported between instances of 'int' and 'NoneType'`, `unsupported operand type(s)
+    for *: 'NoneType' and 'float'`, `'NoneType' object cannot be interpreted as an integer`, `'<='
+    not supported between instances of 'NoneType' and 'int'`), or over an empty tree answered
+    `budget=None`.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

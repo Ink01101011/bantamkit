@@ -23,6 +23,21 @@
  "files-entry-holding-a-nul": {
   "pin": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n# omitted: unreadable-bytes=1\",\"ranked\":[[\"a.py\",1000000000]],\"nodes\":1,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
  },
+ "budget-null": {
+  "pin": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545454545],[\"sub/b.py\",454545454]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
+ },
+ "damping-null": {
+  "pin": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545454545],[\"sub/b.py\",454545454]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
+ },
+ "iterations-null": {
+  "pin": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545454545],[\"sub/b.py\",454545454]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
+ },
+ "per-file-null": {
+  "pin": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545454545],[\"sub/b.py\",454545454]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
+ },
+ "budget-null-empty-tree": {
+  "pin": "{\"ok\":{\"text\":\"\",\"ranked\":[],\"nodes\":0,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
+ },
  "files-entry-with-a-trailing-slash": {
   "python": "{\"ok\":[[\"unknown-language\",1,39]]}",
   "node": "{\"ok\":[[\"unknown-language\",1,0]]}"
@@ -30,26 +45,6 @@
  "walk-holding-a-nul": {
   "python": "{\"raise\":\"ValueError: scandir: embedded null character in path\"}",
   "node": "{\"ok\":[]}"
- },
- "budget-null": {
-  "python": "{\"raise\":\"TypeError: '>' not supported between instances of 'int' and 'NoneType'\"}",
-  "node": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545454545],[\"sub/b.py\",454545454]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
- },
- "damping-null": {
-  "python": "{\"raise\":\"TypeError: unsupported operand type(s) for *: 'NoneType' and 'float'\"}",
-  "node": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545454545],[\"sub/b.py\",454545454]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
- },
- "iterations-null": {
-  "python": "{\"raise\":\"TypeError: 'NoneType' object cannot be interpreted as an integer\"}",
-  "node": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545454545],[\"sub/b.py\",454545454]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
- },
- "per-file-null": {
-  "python": "{\"raise\":\"TypeError: '<=' not supported between instances of 'NoneType' and 'int'\"}",
-  "node": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545454545],[\"sub/b.py\",454545454]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
- },
- "budget-null-empty-tree": {
-  "python": "{\"ok\":{\"text\":\"\",\"ranked\":[],\"nodes\":0,\"budget\":null,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}",
-  "node": "{\"ok\":{\"text\":\"\",\"ranked\":[],\"nodes\":0,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
  },
  "iterations-2.5": {
   "python": "{\"raise\":\"TypeError: 'float' object cannot be interpreted as an integer\"}",

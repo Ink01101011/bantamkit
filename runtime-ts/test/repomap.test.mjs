@@ -780,6 +780,17 @@ test('a NUL in the root or a files entry is an empty map or an unreadable file (
   assert.deepEqual(result.omissions.map((o) => [o.subject, o.count, o.size]), [['unreadable-bytes', 1, 0]]);
 });
 
+test('null for an option is its default and the answer reports it (G8 ruling of 2026-12-10)', () => {
+  const root = tree();
+  w(root, 'a.py', 'def alpha():\n  pass\nclass Beta:\n  pass\n');
+  w(root, 'b.py', 'x = alpha()\ny = Beta()\n');
+  const plain = repoMap(root);
+  for (const option of ['budget', 'damping', 'iterations', 'perFile']) {
+    assert.deepEqual(repoMap(root, { [option]: null }), plain, option);
+  }
+  assert.equal(repoMap(join(root, 'missing'), { budget: null }).budget, 4000);
+});
+
 test('the Dirent that looks like the answer is the wrong one', symlinks, () => {
   // THE PROBE THAT MAKES THE NODE ABOVE NON-VACUOUS. `os.walk(followlinks=False)` gives
   // CPython the whole rule for free, so J45-9's mutation 24 — delete the explicit `islink`
