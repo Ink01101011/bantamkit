@@ -13,7 +13,8 @@
  *   - RULED_ELSEWHERE: a difference the owner already ruled (the CJK residual, iso-2022-jp,
  *     hz, iso-2022-kr, utf-7); a `ruling:` case quoting that ruling, STALE if they agree.
  *   - G8_RULED_DIFFERENT (J98-2): the owner's G8 rulings DC1 / DC2 of 2026-12-10, "no decoder on
- *     Node": always a `ruling:` case, so a run where the two agree is STALE.
+ *     Node": always a `ruling:` case, so a run where the two agree is STALE, and (J98-X) one
+ *     literal per side in `charsets_j96.pins.json`, so either side moving is red.
  *   - UNRULED: a difference nobody ruled. A `ruling: UNRULED DIVERGENCE (J96-1)` case, and one
  *     literal per side (`charsets_j96.pins.json`, a digest of the module's answers) so either
  *     side moving is red while the two still differ. Empty since J98-2: DC1 / DC2 went to
@@ -101,6 +102,17 @@ export function j96CharsetCases(ctx, docread, modules) {
     const name = `j96 sweep ${m}: ${corpus.length} byte strings through the reader's charset decode`;
     if (G8_RULED_DIFFERENT[m] !== undefined) {
       cases.push({ name: `ruling: ${name}`, kind: 'json', expected: reference, actual: port, ruling: G8_RULED_DIFFERENT[m] });
+      // J98-X: the ruling case proves only that the sides still differ; each side is also held to
+      // its literal (the digests J96-1 recorded), so either side moving is red (as G7-2's are).
+      observed[m] = { python: digest(reference), node: digest(port) };
+      for (const side of ['python', 'node']) {
+        cases.push({
+          name: `j96 sweep ${m}: the ${side === 'python' ? 'reference' : 'port'} answers as pinned (G8 DC1 / DC2, ruled different)`,
+          kind: 'string',
+          expected: pins[m]?.[side] ?? '<no pin recorded>',
+          actual: observed[m][side],
+        });
+      }
     } else if (UNRULED_MODULES[m] !== undefined) {
       cases.push({ name: `ruling: ${name}`, kind: 'json', expected: reference, actual: port, ruling: UNRULED + UNRULED_MODULES[m] });
       observed[m] = { python: digest(reference), node: digest(port) };
@@ -127,7 +139,7 @@ export function j96CharsetCases(ctx, docread, modules) {
   const unruled = Object.keys(UNRULED_MODULES).length;
   const note =
     `J96-1 sweep: ${modules.length} modules x ${inputs.length} byte strings (+ a CPython-encoded sample where the codec has one), ` +
-    `reference CPython ${py.version}; ${Object.keys(G8_RULED_DIFFERENT).length} modules ruled different (G8 DC1 / DC2, J98-2), ` +
+    `reference CPython ${py.version}; ${Object.keys(G8_RULED_DIFFERENT).length} modules ruled different and pinned per side (G8 DC1 / DC2, J98-2), ` +
     `${unruled} modules UNRULED and pinned per side${recording ? ' (pins RECORDED, nothing compared)' : ''}`;
   return { cases, note };
 }

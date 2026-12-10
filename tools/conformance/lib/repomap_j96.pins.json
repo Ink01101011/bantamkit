@@ -44,6 +44,12 @@
  "per-file-1.5": {
   "pin": "{\"raise\":\"TypeError: per_file must be an integer; got 1.5\"}"
  },
+ "iterations-2.5-empty-tree": {
+  "pin": "{\"ok\":{\"text\":\"\",\"ranked\":[],\"nodes\":0,\"budget\":4000,\"damping\":0.2,\"iterations\":2.5,\"perFile\":4}}"
+ },
+ "per-file-1.5-nothing-to-cut": {
+  "pin": "{\"ok\":{\"text\":\"c.py\\n  1 def gamma\",\"ranked\":[[\"c.py\",1000000000]],\"nodes\":1,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":1.5}}"
+ },
  "files-entry-with-a-trailing-slash": {
   "python": "{\"ok\":[[\"unknown-language\",1,39]]}",
   "node": "{\"ok\":[[\"unknown-language\",1,0]]}"

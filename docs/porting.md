@@ -5406,7 +5406,7 @@ db0b5f5e's code). Where the ruled side is Python, its pin is the J96-1 Python pi
 | DX5 | a declaration naming Shift_JIS (labels `shift_jis`, `shift-jis`, `sjis`, `x-sjis`, `csshiftjis`, `ms932`, `windows-31j`) is decoded as Node's `TextDecoder` does, then parsed as characters (`_doc_xml_as_port_reads`, adapters.py): cp932 refusing the single bytes 0x80, 0xA0, 0xFD-0xFF and mapping 0x1A / 0x1C / 0x7F to U+001C / U+007F / U+001A, ICU's table. UTF-7 (`utf-7`, `utf7`, `u7`, `unicode-1-1-utf-7`, `csunicode11utf7`) answers Node's `LookupError: unknown encoding: <label>` | Python | `ValueError: multi-byte encodings are not supported` out of `extract` -> read (`日本`); UTF-7: -> `LookupError: unknown encoding: utf-7` (migration row 83) |
 | DX6 | a declaration naming windows-874 (`windows-874`, `dos-874`, `iso885911`) is decoded as cp874 reading its undefined bytes 0x81-0x9F as U+0081-U+009F, measured equal to Node's decoder, on every CPython (3.14's own `windows-874` alias is cp874, which refuses those bytes) | Python | `LookupError: unknown encoding: windows-874` (3.11-3.13) -> read (`ไทย`) (migration row 84) |
 | DX7 | the declaration's version is any run of `[A-Za-z0-9._-]`, empty included | Node | `version="2.0"` / `"1"` / `""` refused -> read; `"1:0"` refused on both still |
-| DC1 / DC2 | nothing: `johab`, `cp950`, the four JIS X 0213 modules and the five `iso2022_jp_*` beyond 0208 stay as they are; `lib/charsets_j96.mjs` moves them from UNRULED to `G8_RULED_DIFFERENT`, a `ruling:` case each ("no decoder on Node"), STALE if they ever agree, their per-side pins dropped | neither | unchanged (ruled different) |
+| DC1 / DC2 | nothing: `johab`, `cp950`, the four JIS X 0213 modules and the five `iso2022_jp_*` beyond 0208 stay as they are; `lib/charsets_j96.mjs` moves them from UNRULED to `G8_RULED_DIFFERENT`, a `ruling:` case each ("no decoder on Node"), STALE if they ever agree; J98-2 dropped their per-side pins and J98-X restored them (`charsets_j96.pins.json`, the J96-1 digests unchanged), so either side moving is red | neither | unchanged (ruled different) |
 | DC3-DC5 | `_decoded_payload` (docread.py) reads `unicode_escape`, `raw_unicode_escape`, `charmap` and `punycode` as UTF-8 with replacement (`_UTF8_READ_MODULES`; J90-P8F's 3.12 punycode check is gone with it) | Python | `caf\u00e9` under `unicode_escape`: `café` -> `caf\u00e9`, a lone surrogate's `UnicodeEncodeError` out of `extract` -> read; `charmap` latin-1 -> UTF-8; `punycode` `bücher` -> `bcher-kva` (migration row 85) |
 | DC6 | `contentCharset` reads `get_content_charset()` as `policy.default` does: `renderedContentType` is `email._header_value_parser.parse_content_type_header` ported statement for statement (CFWS and nested comments, quoted pairs, encoded words in quoted strings and phrases with `q` / `b` and a port of `binascii.a2b_base64` in both modes, RFC 2231 sections, the extended-value hacks, `MimeParameters.params` and `__str__`, `utils._sanitize`), then compat32's `_parseparam`, `utils.decode_params` and `get_content_charset`'s RFC 2231 triple (`policyParam`) | Node | `charset="c\p1252"`, `charset=cp1252 (comment)`: `caf�` -> `café`; `charset='cp1252'`, `charset=""cp1252""`: `café` -> `caf�`; `rfc2231-charset.eml`: `caf� au lait` -> `café au lait`; `charset*="utf-8''"` read -> `IndexError` escapes, as on Python |
 | `.rels` of a `.` / `..` member name | `doc_rels_member_of` (adapters.py): a member with a `.` or `..` segment is looked up at Node's `posix.join(posix.dirname(m), '_rels', posix.basename(m) + '.rels')`, Node's `normalize` / `dirname` / `basename` / `join` ported statement for statement (`_node_posix_*`); every other member keeps `posixpath.join` | Python | `xl/./worksheets/sheet1.xml`: `xl/./worksheets/_rels/sheet1.xml.rels` -> `xl/worksheets/_rels/sheet1.xml.rels` (migration row 87) |
@@ -5497,6 +5497,8 @@ differences found on the way are not ruled and stay pinned UNRULED per side:
 (`walk-through-a-link-into-a-subdir-then-dotdot-twice` and
 `files-absolute-entry-through-a-link-then-dotdot`, ruled; `iterations-2.5-empty-tree`,
 `per-file-1.5-nothing-to-cut`, plain): `--suite repomap` holds 29 J96-3 calls, 15 ruled, 2 UNRULED.
+J98-X moved the last two into `RULED` as the non-integer ruling's other edge, each held to one
+literal too: 17 ruled, 2 UNRULED.
 
 *Path (Python).* `walkSources` and the scan join with `pyJoin` (`PurePath`, `memory/pyfs.ts`) where
 they joined with `path.join`; on Python the generated module now calls the `py_join` adapter
@@ -5549,7 +5551,8 @@ refused: a FINITE number that is not an integer (`isFraction`: `2.5`, `1.5`, `0.
 only where v0.40.0's Python raised, so no call that agreed moves: `iterations` when the tree has a
 node to rank, `per_file` when it is above 0 and a ranked file holds more definitions than it
 (`selectDefinitions`' own test). Over an empty tree, or with nothing to cut, both still answer and
-echo the value (`iterations-2.5-empty-tree`, `per-file-1.5-nothing-to-cut`, agreeing cases).
+echo the value (`iterations-2.5-empty-tree`, `per-file-1.5-nothing-to-cut`; agreeing cases, each
+held to one literal since J98-X).
 `pagerank` and `select_definitions` called directly are not named and keep their answers. CHANGELOG
 Python 90 and npm 24, Python migration row 90. Sweep (the None sweep against this one): 38 of 703
 calls moved, on both runtimes, every one a call where the two disagreed before and agree after; no

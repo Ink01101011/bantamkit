@@ -65,6 +65,10 @@ export const RULED = {
   'budget-null-empty-tree': RULED_NONE,
   'iterations-2.5': RULED_FRACTION,
   'per-file-1.5': RULED_FRACTION,
+  // J98-X: the ruling's other edge, where it refuses nothing (no node to rank, no file to cut):
+  // both still answer, alike, and report the value given; held to one literal too.
+  'iterations-2.5-empty-tree': RULED_FRACTION,
+  'per-file-1.5-nothing-to-cut': RULED_FRACTION,
 };
 
 export const UNRULED_PROBES = {
@@ -88,10 +92,8 @@ const AGREE = [
   'files-a-directory-and-under-a-file',
   'per-file-2.0',
   'iterations-negative',
-  // J98-3: where the non-integer ruling refuses nothing (no node to rank, no file to cut), both
-  // still answer, alike.
-  'iterations-2.5-empty-tree',
-  'per-file-1.5-nothing-to-cut',
+  // (`iterations-2.5-empty-tree` and `per-file-1.5-nothing-to-cut`, J98-3, were here until J98-X
+  // moved them to `RULED`, so each is held to a literal.)
 ];
 
 function build(root) {
