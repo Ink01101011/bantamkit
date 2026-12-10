@@ -5954,6 +5954,25 @@ generated comparator) and the Python half of every seam it imports, as `test_upd
 (`__import__`, `import_module`). Red on each of the three plants, on a scratch copy and in the test
 itself.
 
+**Perf, the depth scan.** `_nested_deeper_than` (D12's prescan in `_read_config`) walked every
+character of a config with more than 988 brackets in a Python loop. It is now one C-level pass a
+step: a text with an escaped quote loses its strings to one regex, the bytes are cut to quotes and
+brackets (`bytes.translate`), `""` is dropped, a quote then remains only around a string holding a
+bracket and what it holds goes (`split`), and the depth is the running sum of the bracket steps
+(`itertools.accumulate` over a signed `array`). Exact against the walk on 1,000,180 fuzzed cases
+on CPython 3.11, 3.12, 3.13 and 3.14 and in `test_hostinstall_seams.py` (red under each of three
+mutations of the scan). `_read_config` / a no-op `install("cursor", …)`, pure build, CPython
+3.12.13, best of 300 (30 KB) and 30 (764 KB) calls, ms:
+
+| config | 2ea1bd8e (no scan) | 58af1d1f (the walk) | J97-X |
+|---|---|---|---|
+| 35 KB, 1,502 brackets | 0.358 / 0.365 | 1.552 / 1.587 | 0.570 / 0.613 |
+| 766 KB, 12,452 brackets | 5.449 / 5.534 | 27.446 / 28.207 | 8.611 / 8.872 |
+
+The scan alone is 1.68 ms of the 766 KB read (`json.loads` of it: 1.82). A config with at most 988
+brackets is answered by the bracket count, as before. `updatecheck`'s U4 prescan
+(`_uc_nested_deeper_than`) reads records, a few hundred bytes, and is unchanged.
+
 **S7, the direct calls answer as at 2ea1bd8e outside the generated subset.** No ruling moved these,
 so each is the base answer again, at the shim edge (`test_hostinstall_seams.py`,
 `test_mcpreport_seams.py`; 23 of the new cases red at 6edb3d10):

@@ -65,8 +65,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+from array import array as _array
 from collections.abc import Callable
 from datetime import date
+from itertools import accumulate as _accumulate
 from pathlib import Path
 from typing import Any as _Any
 
@@ -184,31 +186,36 @@ def _too_deep(path: object) -> InstallError:
     )
 
 
+#: The bytes `_nested_deeper_than` reads: a quote and the four brackets (every other byte goes), the
+#: four brackets, and each bracket's step (+1 opens, -1, as a signed byte, closes).
+_NOT_SYNTAX = bytes(range(256)).translate(None, b'"[]{}')
+_NOT_BRACKET = bytes(range(256)).translate(None, b"[]{}")
+_STEP = bytes.maketrans(b"[{]}", b"\x01\x01\xff\xff")
+#: A JSON string, from its quote to its closing quote or the end of the text.
+_JSON_STRING = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?', re.DOTALL)
+
+
 def _nested_deeper_than(text: str, limit: int) -> bool:
     """Whether the JSON text opens more than `limit` arrays and objects at once, strings skipped.
-    Read off the text, so both runtimes answer it before either parser recurses."""
-    if text.count("[") + text.count("{") <= limit:
+    Read off the text, so both runtimes answer it before either parser recurses.
+
+    Each step is one C-level pass (J97-X, perf; the walk it replaced was a Python loop over every
+    character, 28 ms for a 764 KB config): a text with an escaped quote loses its strings to one
+    regex; the bytes are cut to the quotes and brackets; `""` is dropped (an empty string, or the
+    end of one string and the start of the next: no bracket changes side), which leaves a quote
+    only around a string holding a bracket; what is inside those goes; and the depth is the
+    running sum of the bracket steps. Fuzzed against the character walk (J97-X)."""
+    if '\\"' in text:
+        text = _JSON_STRING.sub("", text)
+    syntax = text.encode("utf-8", "surrogatepass").translate(None, _NOT_SYNTAX)
+    if syntax.count(b"[") + syntax.count(b"{") <= limit:
         return False
-    depth = 0
-    in_string = False
-    escaped = False
-    for char in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-        elif char == '"':
-            in_string = True
-        elif char == "[" or char == "{":
-            depth += 1
-            if depth > limit:
-                return True
-        elif char == "]" or char == "}":
-            depth -= 1
-    return False
+    syntax = syntax.replace(b'""', b"")
+    if b'"' in syntax:
+        syntax = b"".join(syntax.split(b'"')[::2])
+        if syntax.count(b"[") + syntax.count(b"{") <= limit:
+            return False
+    return max(_accumulate(_array("b", syntax.translate(_STEP, _NOT_BRACKET)))) > limit
 
 
 def _read_config(path: Path) -> dict:
@@ -256,7 +263,7 @@ def _read_config(path: Path) -> dict:
         # raised for the call), so this spells `json.loads` for a `str` -- its BOM refusal, then
         # the default decoder -- in place, and a file nested as deep reads on 3.11 as it did at
         # 2ea1bd8e. Errors are pinned to 3.12's text as `json_loads` pins them.
-        if text.startswith("﻿"):
+        if text.startswith("\ufeff"):
             raise json.JSONDecodeError("Unexpected UTF-8 BOM (decode using utf-8-sig)", text, 0)
         loaded = json._default_decoder.decode(text)
     except json.JSONDecodeError as raw_exc:

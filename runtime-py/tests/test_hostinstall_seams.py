@@ -499,3 +499,48 @@ def test_this_command_from_a_venv_names_the_venv_interpreter(
     assert M.this_command() == (os.path.abspath(link), ["-m", "bantamkit.mcpserver"])
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "base"))
     assert M.this_command() == (str(base.resolve()), ["-m", "bantamkit.mcpserver"])
+
+
+def _walk_deeper_than(text: str, limit: int) -> bool:
+    """The character walk `_nested_deeper_than` was until J97-X: the reference it is held to."""
+    depth = 0
+    in_string = escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
+
+
+def test_the_depth_scan_answers_what_the_character_walk_answered() -> None:
+    """J97-X (perf): the C-level scan (one regex for a text with an escaped quote, then byte
+    translations and a running sum) answers every text as the character walk did: 20,000 seeded
+    texts over the characters that matter (quotes, backslashes, brackets, a NUL, a lone
+    surrogate, astral and CJK text) at five limits, and nestings around 988 inside and beside
+    strings that hold brackets and escapes."""
+    rnd = random.Random(97)
+    alphabet = ['[', ']', '{', '}', '"', "\\", "a", " ", "\n", ",", ":", "é", "\x00", "\ud800",
+                "\U0001f600", "字"]
+    for _ in range(20_000):
+        text = "".join(rnd.choice(alphabet) for _ in range(rnd.choice([0, 1, 2, 5, 10, 30, 80])))
+        for limit in (0, 1, 2, 3, 5):
+            want = _walk_deeper_than(text, limit)
+            assert M._nested_deeper_than(text, limit) is want, (text, limit)
+    for depth in (986, 987, 988, 989, 990):
+        body = "[" * depth + "]" * depth
+        for text in (body, '{"x": ' + body + "}", '{"k\\"[": ' + body + ', "s": "[[[\\\\"}',
+                     '{"a": "]]]]", "b": ' + body + "}"):
+            for limit in (987, 988, 989):
+                assert M._nested_deeper_than(text, limit) is _walk_deeper_than(text, limit)
