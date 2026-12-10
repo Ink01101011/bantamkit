@@ -5860,6 +5860,41 @@ every Python answer that moved has a row in `docs/python-1.0.0-migration.md` and
   install` FAIL, 67 of 452; `test/hostinstall.test.mjs` 6 of 142; `test_hostinstall_seams.py` 23 of
   36.
 
+**Measured (J97-L; CPython 3.12.13, Node v26.13.0, macOS arm64), d40748d7 against this tree, each
+runtime against itself.** The earlier units' sweep scripts were gone from scratch, so these are
+new sweeps over the same surfaces, not reruns of J97-2-J97-5's counts:
+- *The installer from the command line:* 60 seeds (whitespace-only files, BOMs, bare CR, the
+  indents, U+2028 in strings and keys, four kinds of bytes that are not UTF-8, nestings 900-20,000,
+  null tables and hook entries, a directory of mode 000, a parent that is a file, a read-only
+  directory) under `--install cursor`, `--install copilot`, `--install cursor --force`,
+  `--install-hooks --yes` and `--remove-hooks --yes`: 600 runs per tree and runtime, 2,400 in
+  all, the Python launcher and the tree path masked in the bytes. 174 of 1,200 pairs differ, every
+  one a ruled row (D1, D2/D3, D4, D5, D7, D8, D9, D11, D12, D13); no file is written differently on
+  any other seed.
+- *Direct calls:* `compare_versions` over 3,481 pairs, `update_status` over 642 records,
+  the index answer, the installer's words, `parse_host_line` / `parse_event_line` over 451 lines,
+  `parse_timestamp`, `escape_ascii`: 5,091 Python and 5,087 Node calls per tree; 698 and 109
+  differ, all V1-V4, U1-U4, M1-M4 or the restored `escape_ascii`. `hostinstall` directly
+  (`config_key`, `entry_for`, `install` over hosts, commands, args, seeds and `--force`,
+  `hook_command`, `_is_ours`, `_without_ours`): 1,786 Python calls; 626 differ, 360 the unknown
+  host's quoting and 266 the D15 line, no file's bytes. `update(...)` with stub seams (no
+  installer runs): 336 calls, 90 differ, all U2 or V2/V3.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (pure Python, bytecode
+compiled in both trees; sandboxed HOME):
+
+| workload | Python before | Python after | Node before | Node after |
+|---|---|---|---|---|
+| `compare_versions`, 3,481 pairs | 1.94 | 1.91 | 0.72 | 0.98 |
+| `update_status`, 96 records | 2.04 | 2.10 | 1.33 | 1.45 |
+| `parse_host_line`, 4,500 lines | 10.68 | 7.86 | 4.15 | 4.06 |
+| `install` over a 200-server config, 10 times | 15.16 | 15.98 | 15.19 | 18.02 |
+| `install_hooks` over 50 foreign hooks, 5 times | 6.41 | 6.32 | 4.59 | 4.75 |
+
+Reported, not closed: Node's `install` costs 0.28 ms more a call on a 40 KB config (the strict
+decode, the shared trim and the depth scan read the whole text), Node's version comparison 0.07
+us more a pair (the `BigInt` key). The compiled build was not timed.
+
 ## Concurrency
 
 Measured, not assumed: 12 pipelined saves all land in order; a recall behind a save **sees**
