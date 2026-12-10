@@ -54,6 +54,7 @@ def probes(root: str) -> dict:
             [o.subject, o.count, o.size] for o in repomap.repo_map(tree / "real", files=["a.py/", "a.py"]).omissions
         ],
         "root-holding-a-nul": lambda: repomap.repo_map(root + "/\x00x"),
+        "walk-holding-a-nul": lambda: repomap.walk_sources(root + "/\x00x"),
         "files-entry-holding-a-nul": lambda: repomap.repo_map(tree / "real", files=["a\x00.py", "a.py"]),
         "budget-null": lambda: repomap.repo_map(tree / "real", budget=None),
         "damping-null": lambda: repomap.repo_map(tree / "real", damping=None),

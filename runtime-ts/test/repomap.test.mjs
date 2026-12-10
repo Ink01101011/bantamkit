@@ -769,6 +769,17 @@ test('a dotdot after a directory symlink is left to the OS (G8 ruling of 2026-12
   assert.deepEqual(repoMap(join(root, 'real'), { files: [absolute] }).ranked.map((e) => e.path), [absolute]);
 });
 
+test('a NUL in the root or a files entry is an empty map or an unreadable file (G8 ruling of 2026-12-10)', () => {
+  const root = tree();
+  w(root, 'a.py', 'def alpha():\n  pass\n');
+  const empty = repoMap(`${root}/\u0000x`);
+  assert.deepEqual([empty.text, empty.nodes, empty.ranked], ['', 0, []]);
+  assert.deepEqual(walkSources(`${root}/\u0000x`), []);
+  const result = repoMap(root, { files: ['a\u0000.py', 'a.py'] });
+  assert.deepEqual(result.ranked.map((e) => e.path), ['a.py']);
+  assert.deepEqual(result.omissions.map((o) => [o.subject, o.count, o.size]), [['unreadable-bytes', 1, 0]]);
+});
+
 test('the Dirent that looks like the answer is the wrong one', symlinks, () => {
   // THE PROBE THAT MAKES THE NODE ABOVE NON-VACUOUS. `os.walk(followlinks=False)` gives
   // CPython the whole rule for free, so J45-9's mutation 24 — delete the explicit `islink`

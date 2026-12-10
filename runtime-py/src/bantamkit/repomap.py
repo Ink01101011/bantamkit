@@ -302,7 +302,9 @@ def _references_js(references: dict[str, set[str]]) -> _JsMap:
 
 def _refuse_nul_root(top: str) -> None:
     # `os.walk` lets `scandir`'s ValueError out (its `onerror` sees only OSError); Node's
-    # `readdirSync` throws and `walkSources` catches it, an empty walk.
+    # `readdirSync` throws and `walkSources` catches it, an empty walk. Kept for a direct
+    # `walk_sources` call only: the G8 ruling of 2026-12-10 ("Node") names `repo_map`'s root
+    # and `files` entries, not this function, which still differs (unruled, J98-3).
     if "\x00" in top:
         os.scandir(top)
 
@@ -433,20 +435,18 @@ def repo_map(
     base = Path(root)
     top = os.fspath(base)
     focus_in = [str(f) for f in focus]
+    # A NUL in the root or a `files` entry is not refused (owner ruling G8 of 2026-12-10, "Node"):
+    # the generated walk catches the listing's ValueError (an empty map) and the scan counts the
+    # entry unreadable, as Node does; v0.40.0 let `ValueError` out of `repo_map`.
     if files is None:
-        _refuse_nul_root(top)
         candidates = None
     else:
         candidates = sorted(files, key=_by_code_point)
         # What the hand-written scan raised before it read anything: `language_of` of an entry
-        # that is not a `str`, `stat` of a path holding a NUL (Node's `statSync` throws and the
-        # scan counts the file unreadable).
+        # that is not a `str`.
         for rel in candidates:
             if not isinstance(rel, str):
                 rel.rfind(".")
-            full = base / rel
-            if "\x00" in os.fspath(full):
-                full.stat()
     # A value the hand-written module could not compute with is not handed to the generated
     # one (where `??` reads None as the default and JS coerces the rest); it raises below
     # exactly where the hand-written module raised, or is echoed where that module echoed it.

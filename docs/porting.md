@@ -5034,7 +5034,8 @@ pins equal to the v0.40.0 module's answers), beside 10 agreeing calls:
   owner on 2026-12-10 and landed by J98-3 (below): `repomap.ts` joins with `pyJoin`, the rebound and
   its row are gone.**
 - a NUL in the root or a `files` entry: CPython raises `ValueError`; Node catches the throw (an empty
-  walk, an unreadable file).
+  walk, an unreadable file). **Ruled "Node" by the owner on 2026-12-10 and landed by J98-3 (below):
+  the shim's NUL checks in `repo_map` are gone.**
 - `None` for `budget`, `damping`, `iterations` or `per_file`, `iterations=2.5`, `per_file=1.5`:
   Python raises the TypeError it computed into (or echoes `None` on an empty tree); `??` and JS
   arithmetic take them on Node.
@@ -5510,6 +5511,15 @@ Python 0 of 703 answers moved; Node 76 moved, every one to Python's base answer,
 where the two agreed before (all hold a `..`, an absolute entry, or both). Cross-runtime differences
 are 180 of 703 after the path change, against 256 before; every one left is a NUL, an option, or the
 trailing separator.
+
+*NUL (Node).* `repo_map` no longer raises for a NUL in the root (`_refuse_nul_root`) or a `files`
+entry (`Path.stat()`): the generated walk catches the listing's `ValueError` (its `catch` lowers to
+`except Exception`) and answers an empty map; the scan's `stat` and read of the entry fail inside
+their `catch` and count it under `unreadable-bytes`, as on Node (Python migration row 88, CHANGELOG
+Python 88). Python 14 of 703 answers moved, each to Node's answer; Node 0. NEW and not ruled: a
+direct `walk_sources` call over a root holding a NUL still raises on Python (`_refuse_nul_root`
+kept for it) and answers `[]` on Node; the ruling names `repo_map`, so it is pinned UNRULED
+(`walk-holding-a-nul`).
 
 ## Concurrency
 

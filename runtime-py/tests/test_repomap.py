@@ -678,6 +678,21 @@ def test_a_dotdot_after_a_directory_symlink_is_left_to_the_os(tmp_path):
     assert [e.path for e in repo_map(tmp_path / "real", files=[absolute]).ranked] == [absolute]
 
 
+def test_a_nul_in_the_root_or_a_files_entry_is_not_refused(tmp_path):
+    # The G8 ruling of 2026-12-10 ("Node"): the root's listing and the entry's `stat` / read fail,
+    # and `repo_map` answers as Node does (an empty map; the entry counted unreadable). v0.40.0
+    # let CPython's `ValueError: embedded null character in path` out.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\n", encoding="utf-8")
+    empty = repo_map(f"{tmp_path}/\x00x")
+    assert (empty.text, empty.nodes, empty.ranked) == ("", 0, ())
+    result = repo_map(tmp_path, files=["a\x00.py", "a.py"])
+    assert [e.path for e in result.ranked] == ["a.py"]
+    assert [(o.subject, o.count, o.size) for o in result.omissions] == [(OMIT_UNREADABLE, 1, 0)]
+    # A direct `walk_sources` call is not named by the ruling and still raises (unruled, J98-3).
+    with pytest.raises(ValueError, match="embedded null character"):
+        walk_sources(f"{tmp_path}/\x00x")
+
+
 # --------------------------------------------------------------------------------------
 # the repository's own sources
 

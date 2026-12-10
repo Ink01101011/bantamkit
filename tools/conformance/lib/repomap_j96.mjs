@@ -36,6 +36,10 @@ const RULED_PATH =
   "(`PurePath`) instead of `path.join`, so a `..` reaches the OS (a link's target's parent) and an absolute `files` entry is read and labelled " +
   'as given, as Python does.';
 
+const RULED_NUL =
+  'RULED "Node" by the owner on 2026-12-10 (#316 G8, the repomap NUL calls; landed in J98-3): `repo_map` over a root holding a NUL ' +
+  'answers an empty map, and a `files` entry holding one is counted unreadable; no `ValueError` escapes on Python.';
+
 /** Ruled calls: both sides compared, and both held to one literal (`pin`). */
 export const RULED = {
   'root-through-a-link-then-dotdot': RULED_PATH,
@@ -45,6 +49,8 @@ export const RULED = {
   // J98-3: the same ruling one level deeper, and an absolute entry through a link and back up.
   'walk-through-a-link-into-a-subdir-then-dotdot-twice': RULED_PATH,
   'files-absolute-entry-through-a-link-then-dotdot': RULED_PATH,
+  'root-holding-a-nul': RULED_NUL,
+  'files-entry-holding-a-nul': RULED_NUL,
 };
 
 export const UNRULED_PROBES = {
@@ -53,8 +59,9 @@ export const UNRULED_PROBES = {
   // `a.py/` is stat'ed as `a.py` on Python (its size under `unknown-language`) and fails on Node.
   'files-entry-with-a-trailing-slash':
     'a `files` entry ending in `/`: `PurePath` (Python) drops the separator and stats the file; Node keeps it (`ENOTDIR`, size 0), as 0.40 did. Not ruled (J98-3).',
-  'root-holding-a-nul': NUL,
-  'files-entry-holding-a-nul': NUL,
+  // J98-3, NEW: not one of the 13. The NUL ruling names `repo_map`; a direct `walk_sources` call still
+  // lets CPython's ValueError out where Node answers an empty walk.
+  'walk-holding-a-nul': `${NUL} A direct \`walk_sources\` call; the ruling names \`repo_map\` (J98-3).`,
   'budget-null': NULL_OPTION('budget'),
   'damping-null': NULL_OPTION('damping'),
   'iterations-null': NULL_OPTION('iterations'),
@@ -102,6 +109,7 @@ function nodeProbes(rm, root) {
     'files-entry-with-a-trailing-slash': () =>
       map(join(root, 'real'), { files: ['a.py/', 'a.py'] }).omissions.map((o) => [o.subject, o.count, o.size]),
     'root-holding-a-nul': () => map(`${root}/\u0000x`),
+    'walk-holding-a-nul': () => rm.walkSources(`${root}/\u0000x`),
     'files-entry-holding-a-nul': () => map(join(root, 'real'), { files: ['a\u0000.py', 'a.py'] }),
     'budget-null': () => map(join(root, 'real'), { budget: null }),
     'damping-null': () => map(join(root, 'real'), { damping: null }),

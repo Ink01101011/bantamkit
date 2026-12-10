@@ -589,6 +589,12 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `xl/worksheets/_rels/sheet1.xml.rels` (0.40: `xl/./worksheets/_rels/sheet1.xml.rels`), so the
     part's `media` omission counts the image in a package that keeps them there, and no longer in
     one that keeps them at the path as written. Members without such a segment are unchanged.
+88. **The repo map answers for a path holding a NUL instead of raising** (owner ruling G8 of
+    2026-12-10, the repomap NUL calls: "Node"). `repo_map(root)` over a root holding a NUL answers an
+    empty map (0.40: `ValueError: scandir: embedded null character in path`); a `files` entry
+    holding a NUL is counted under `unreadable-bytes` and the rest of the list is mapped (0.40:
+    `ValueError: stat: embedded null character in path`). A direct `walk_sources` call over such a
+    root still raises (not ruled).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

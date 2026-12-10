@@ -17,17 +17,19 @@
  "files-absolute-entry-through-a-link-then-dotdot": {
   "pin": "{\"ok\":{\"text\":\"<root>/other/link/../top.py\\n  1 const k\\n\\na.py\\n  1 def alpha\\n  3 class Beta\",\"ranked\":[[\"<root>/other/link/../top.py\",500000000],[\"a.py\",500000000]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
  },
+ "root-holding-a-nul": {
+  "pin": "{\"ok\":{\"text\":\"\",\"ranked\":[],\"nodes\":0,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
+ },
+ "files-entry-holding-a-nul": {
+  "pin": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n# omitted: unreadable-bytes=1\",\"ranked\":[[\"a.py\",1000000000]],\"nodes\":1,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
+ },
  "files-entry-with-a-trailing-slash": {
   "python": "{\"ok\":[[\"unknown-language\",1,39]]}",
   "node": "{\"ok\":[[\"unknown-language\",1,0]]}"
  },
- "root-holding-a-nul": {
+ "walk-holding-a-nul": {
   "python": "{\"raise\":\"ValueError: scandir: embedded null character in path\"}",
-  "node": "{\"ok\":{\"text\":\"\",\"ranked\":[],\"nodes\":0,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
- },
- "files-entry-holding-a-nul": {
-  "python": "{\"raise\":\"ValueError: stat: embedded null character in path\"}",
-  "node": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n# omitted: unreadable-bytes=1\",\"ranked\":[[\"a.py\",1000000000]],\"nodes\":1,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
+  "node": "{\"ok\":[]}"
  },
  "budget-null": {
   "python": "{\"raise\":\"TypeError: '>' not supported between instances of 'int' and 'NoneType'\"}",
