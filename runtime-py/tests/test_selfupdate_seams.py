@@ -162,3 +162,24 @@ def test_an_index_answer_nested_near_the_c_limit_is_still_refused(home):
         U.latest_from_index_payload(nested)
     with pytest.raises(U.UpdateRefused, match="not with a version"):
         U.update("0.35.1", U.Origin("registry", ""), fetch=lambda c, t: nested)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes and umask")
+@pytest.mark.parametrize(
+    ("umask", "mode"), [(0o022, 0o600), (0o077, 0o600), (0o000, 0o600), (0o277, 0o400)]
+)
+def test_the_record_is_written_0600_less_the_umask(home, umask, mode):
+    """The record's mode, pinned (J97-X): `mkstemp`'s 0600, which the process umask still masks
+    (an owner bit it clears is cleared: 0400 under 0277), as Node's `writeFileSync(..., {mode:
+    0o600})` answers since J97-L (`test/selfupdate.test.mjs`)."""
+    import os
+
+    path = home / ".bantamkit" / "update-check.json"
+    path.write_text('{"pypi": {"latest": "0.1.0"}}', encoding="utf-8")
+    path.chmod(0o644)
+    before = os.umask(umask)
+    try:
+        assert U.record_update("1.2.3", "2026-12-11") is True
+    finally:
+        os.umask(before)
+    assert path.stat().st_mode & 0o777 == mode

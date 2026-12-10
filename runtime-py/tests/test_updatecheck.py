@@ -226,6 +226,59 @@ def test_a_record_holding_nan_or_nested_past_the_limit_is_unreadable_and_nothing
     assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
 
 
+def _parser_spy(monkeypatch, answer):
+    """The record parser U4 guards (`stdlib312.json_loads`, as the adapter reaches it), replaced
+    by `answer`; each call's recursion limit is kept in the returned list."""
+    from bantamkit import stdlib312
+
+    limits: list[int] = []
+
+    def spy(text, **kw):
+        limits.append(sys.getrecursionlimit())
+        return answer(text, **kw)
+
+    monkeypatch.setattr(stdlib312, "json_loads", spy)
+    return limits
+
+
+def test_u4_a_record_past_the_limit_is_never_parsed(home, monkeypatch):
+    """U4's prescan, pinned on its own (J97-X): a record nested 9,998 levels is `unreadable` before
+    the parser sees it. The parser here would read it, so without the prescan this is `current` on
+    every CPython (3.14's own parser reads 100,000 levels, and only the prescan holds U4 there)."""
+    calls = _parser_spy(monkeypatch, lambda text, **kw: json.loads(record()))
+    deep = 9997
+    write_record(home, f'{{"x":{"[" * deep}{"]" * deep}}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE
+    assert calls == []
+    write_record(home, f'{{"x":{"[" * (deep - 1)}{"]" * (deep - 1)}}}')
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    assert len(calls) == 1
+
+
+def test_u4_a_parser_recursion_error_is_unreadable(home, monkeypatch):
+    """U4's handler, pinned on its own (J97-X): a `RecursionError` from the parser is `unreadable`
+    and nothing raises, whatever this interpreter's own parser would reach."""
+
+    def deep(text, **kw):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    calls = _parser_spy(monkeypatch, deep)
+    write_record(home, record())
+    assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE
+    assert len(calls) == 1
+
+
+def test_u4_the_record_is_parsed_at_the_callers_recursion_limit(home, monkeypatch):
+    """U4 without moving the limit (J97-X, S1): the parser runs at the limit the caller set, and
+    the limit is the same afterwards."""
+    calls = _parser_spy(monkeypatch, json.loads)
+    before = sys.getrecursionlimit()
+    write_record(home, record())
+    assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
+    assert calls == [before]
+    assert sys.getrecursionlimit() == before
+
+
 def test_a_record_string_is_trimmed_of_the_whitespace_both_runtimes_strip(home):
     """U2 (as Node: U+001C-001F and U+0085 were stripped until J97-L) and U3 (as Python: U+FEFF
     is kept), ruled 2026-12-10."""

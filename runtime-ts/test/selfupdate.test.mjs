@@ -1431,16 +1431,21 @@ test('the stamp is UTC and shaped the way the reader slices it', () => {
   assert.equal(updateStatus('0.31.0').state, 'current');
 });
 
-test('the record is written 0600 whatever the umask (ruled 2026-12-10, J97-L)', () => {
-  // As the reference's `mkstemp`: Node wrote at the umask (0644 under 022) until J97-L.
-  clearRecord();
-  const before = process.umask(0o022);
-  try {
-    assert.equal(recordUpdate('0.31.0', '2026-09-19T21:04:11Z'), true);
-  } finally {
-    process.umask(before);
+test('the record is written 0600 less the umask (ruled 2026-12-10, J97-L)', () => {
+  // As the reference's `mkstemp`: 0600, which the umask still masks (an owner bit it clears is
+  // cleared, 0400 under 0277, on both runtimes: `test_selfupdate_seams.py`). Node wrote at the
+  // umask (0644 under 022) until J97-L. Not "whatever the umask" (J97-X).
+  for (const [umask, mode] of [[0o022, 0o600], [0o077, 0o600], [0o000, 0o600], [0o277, 0o400]]) {
+    clearRecord();
+    const before = process.umask(umask);
+    try {
+      assert.equal(recordUpdate('0.31.0', '2026-09-19T21:04:11Z'), true);
+    } finally {
+      process.umask(before);
+    }
+    const file = join(FILE_HOME, '.bantamkit', 'update-check.json');
+    assert.equal(statSync(file).mode & 0o777, mode, umask.toString(8));
   }
-  assert.equal(statSync(join(FILE_HOME, '.bantamkit', 'update-check.json')).mode & 0o777, 0o600);
 });
 
 test('the writer leaves no temporary file behind', () => {

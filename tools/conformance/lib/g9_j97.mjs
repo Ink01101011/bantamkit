@@ -375,12 +375,29 @@ const INSTALL_CALLS = [
   ['cursor', '/w\u001f', []],
 ];
 function installDirectSpecs() {
-  return INSTALL_CALLS.map(([host, command, args, ruled]) => ({
-    name: `install(${JSON.stringify(host)}, ${JSON.stringify(command)}, ${JSON.stringify(args)})`,
-    fn: 'install', args: [host, command, args], ...(ruled ? { ruled } : {}),
-  }));
+  return [
+    ...INSTALL_CALLS.map(([host, command, args, ruled]) => ({
+      name: `install(${JSON.stringify(host)}, ${JSON.stringify(command)}, ${JSON.stringify(args)})`,
+      fn: 'install', args: [host, command, args], ...(ruled ? { ruled } : {}),
+    })),
+    // J97-X: `this_command` from a virtual environment (J97-L, CHANGELOG 109) names the
+    // interpreter it runs under, as Node's `thisCommand` names `process.execPath`: each side's
+    // answer is classified against its own interpreter and entry, so the base interpreter the
+    // Python package named before 1.0.0 reads `the base interpreter` and fails the case.
+    { name: 'this_command() from the harness interpreter', fn: 'this_command', args: [] },
+  ];
+}
+function classifyCommand(ctx, side, answer) {
+  if (!answer.ok) return answer;
+  const [command, args] = side === 'py' ? answer.ok : [answer.ok.command, answer.ok.args];
+  const [pyExe, pyReal] = PY_EXE;
+  const own = side === 'py' ? pyExe : process.execPath;
+  const entry = side === 'py' ? JSON.stringify(['-m', 'bantamkit.mcpserver']) : JSON.stringify([join(ctx.runtimeTs, 'dist', 'cli.js')]);
+  const which = command === own ? 'the interpreter it runs under' : side === 'py' && command === pyReal ? 'the base interpreter' : `another: ${command}`;
+  return { ok: [which, JSON.stringify(args) === entry ? 'its own entry' : `other args: ${JSON.stringify(args)}`] };
 }
 async function observeInstallDirect(ctx, specs, root) {
+  PY_EXE ??= spawnSync(ctx.python, ['-c', 'import os,sys;print(os.path.abspath(sys.executable));print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim().split('\n');
   const homes = { py: join(root, 'direct', 'py'), node: join(root, 'direct', 'node') };
   for (const h of Object.values(homes)) mkdirSync(h, { recursive: true });
   const answer = ctx.runPython(REF, { calls: specs.map((s) => ({ fn: s.fn, args: s.args })) }, { HOME: homes.py, USERPROFILE: homes.py });
@@ -393,10 +410,11 @@ async function observeInstallDirect(ctx, specs, root) {
     return specs.map((s, i) => {
       let node;
       try {
-        node = { ok: hi.install(...s.args, true) };
+        node = { ok: s.fn === 'this_command' ? hi.thisCommand() : hi.install(...s.args, true) };
       } catch (e) {
         node = { threw: e.constructor.name, message: e.message };
       }
+      if (s.fn === 'this_command') return { py: classifyCommand(ctx, 'py', answer.results[i]), node: classifyCommand(ctx, 'node', node) };
       return { py: mask('py', answer.results[i]), node: mask('node', node) };
     });
   } finally {
@@ -468,6 +486,40 @@ function mcpreportSpecs() {
   }));
 }
 
+// J97-X: the float window (ruled as Node 2026-12-10, CHANGELOG 100) as a case: `build_report`'s
+// `window-ms:` line for a window of each number, given to Python as `float(text)` and to Node as
+// `Number(text)`.
+const WINDOWS = ['250', '2.5', '1e21', '-0', 'NaN', 'Infinity'];
+// J97-X: P1 (ruled as Python 2026-12-10, CHANGELOG 34 (npm)) as a case: whether two `(session,
+// tool)` / `(tool, outcome)` pairs get one key. The command line cannot reach it (a host-log tool
+// and session are `[a-z0-9_]` / id tokens, so neither holds a NUL), so the seam is asked directly:
+// Python's `mr_pair_key`, Node's `pairKey`.
+const PAIRS = [[['a\u0000b', 'c'], ['a', 'b\u0000c']], [['a', 'b'], ['a', 'b']], [['', 'a\u0000'], ['\u0000a', '']], [['ab', ''], ['a', 'b']]];
+function mcprDirectSpecs() {
+  return [
+    ...WINDOWS.map((w) => ({ name: `build_report window ${w}`, fn: 'window', args: [w] })),
+    ...PAIRS.map(([x, y]) => ({ name: `pairKey${JSON.stringify(x)} is pairKey${JSON.stringify(y)}`.replace(/\\u0000/g, '\\0'), fn: 'pair_key', args: [x, y] })),
+  ];
+}
+async function observeMcprDirect(ctx, specs, root) {
+  const logs = join(root, 'direct-hostlogs');
+  mkdirSync(logs, { recursive: true });
+  const answer = ctx.runPython(REF, { calls: specs.map((s) => ({ fn: s.fn, args: [...s.args, logs] })) }, { HOME: root, USERPROFILE: root });
+  const mr = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'mcpreport.js')).href);
+  const seams = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'mcpreportseams.js')).href);
+  return specs.map((s, i) => {
+    let node;
+    if (s.fn === 'pair_key') return { py: answer.results[i], node: { ok: seams.pairKey(...s.args[0]) === seams.pairKey(...s.args[1]) } };
+    try {
+      const out = mr.buildReport({ BANTAMKIT_HOST_LOG_ROOT: logs }, null, { windowMs: Number(s.args[0]), platform: 'darwin' });
+      node = { ok: out.split('\n').filter((l) => l.startsWith('window-ms:')) };
+    } catch (e) {
+      node = { threw: e.constructor.name };
+    }
+    return { py: answer.results[i], node };
+  });
+}
+
 // ------------------------------------------------------------------------------ direct calls
 
 // RULED 2026-12-10 (the owner; landed by J97-L): V1 and V4 as Python, V2 and V3 as Node, U1 and U2
@@ -512,9 +564,24 @@ const RECORDS = [
   ['a numeric checked_at', '{"checked_at":20261101,"pypi":{"latest":"0.41.0"},"npm":{"latest":"0.41.0"}}'],
 ];
 
+// J97-X: U2 / U3 in `--update` as cases (ruled 2026-12-10, CHANGELOG 97): the index's version and
+// the installer's words keep U+FEFF (U3, as Python) and U+0085 (U2, as Node) and lose only the
+// whitespace both runtimes strip. `update("0.40.0", ...)` over a stub index (pip's report / npm's
+// view, each runtime's own) and an installer that prints the given words; the command it names is
+// each runtime's own and masked.
+const UPDATES = [
+  ['\ufeff0.41.0', 'ok'], ['\u00850.41.0', 'ok'], [' \u3000\u20280.41.0\t', 'ok'], ['0.41.0', '\ufeff'], ['0.41.0', ' \u0085 '], ['0.41.0', ' \u2028 '],
+];
+// J97-X: the record's mode as a case (ruled 2026-12-10, CHANGELOG 32 (npm)): 0600, less the umask.
+const UMASKS = ['022', '077', '277'];
+const maskUpdate = (text) => String(text).replace(/(updating from the package index: |did not install [^:\n]*: )[^\n]*/g, '$1<CMD>');
+
 function directSpecs(dir) {
   mkdirSync(dir, { recursive: true });
   const specs = CMP.map(([a, b, why]) => ({ name: `compareVersions(${JSON.stringify(a)}, ${JSON.stringify(b)})`, fn: 'compare', args: [a, b], why }));
+  const esc = (t) => JSON.stringify(t).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  for (const [version, words] of UPDATES) specs.push({ name: `update/index ${esc(version)}/installer printed ${esc(words)}`, fn: 'update', args: [version, words] });
+  if (process.platform !== 'win32') for (const umask of UMASKS) specs.push({ name: `recordUpdate mode under umask ${umask}`, fn: 'record_mode', args: [umask, '0.41.0'] });
   RECORDS.forEach(([name, text, why], i) => {
     const p = join(dir, `record-${i}.json`);
     writeFileSync(p, text);
@@ -527,15 +594,44 @@ function directSpecs(dir) {
 async function observeDirect(ctx, specs, home) {
   const answer = ctx.runPython(REF, { calls: specs.map((s) => ({ fn: s.fn, args: s.args })) }, { HOME: home, USERPROFILE: home });
   const uc = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'updatecheck.js')).href);
-  return specs.map((s, i) => {
+  const su = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'selfupdate.js')).href);
+  const nodeHome = join(home, '..', 'node-home');
+  mkdirSync(join(nodeHome, '.bantamkit'), { recursive: true });
+  const out = [];
+  for (const [i, s] of specs.entries()) {
     let node;
     try {
-      node = s.fn === 'compare' ? { ok: uc.compareVersions(...s.args) } : { ok: (({ state, line }) => [state, line])(uc.updateStatus(...s.args)) };
+      if (s.fn === 'compare') node = { ok: uc.compareVersions(...s.args) };
+      else if (s.fn === 'status') node = { ok: (({ state, line }) => [state, line])(uc.updateStatus(...s.args)) };
+      else if (s.fn === 'update') {
+        const [version, words] = s.args;
+        node = { ok: await su.update('0.40.0', { shape: 'registry', source: '/x' }, { fetch: async () => JSON.stringify({ name: 'bantamkit-mcp', version }), installer: () => [0, words], environment: { root: '/opt/x', global: false }, installedVersion: () => '0.41.0' }) };
+      } else {
+        const saved = process.env.HOME;
+        const path = join(nodeHome, '.bantamkit', 'update-check.json');
+        rmSync(path, { force: true });
+        process.env.HOME = nodeHome;
+        const before = process.umask(parseInt(s.args[0], 8));
+        let wrote;
+        try {
+          wrote = su.recordUpdate(s.args[1], '2026-12-11T00:00:00Z');
+        } finally {
+          process.umask(before);
+          process.env.HOME = saved;
+        }
+        node = { ok: [wrote, (lstatSync(path).mode & 0o777).toString(8)] };
+      }
     } catch (e) {
-      node = { threw: e.constructor.name };
+      node = s.fn === 'update' ? { threw: e.constructor.name, message: e.message } : { threw: e.constructor.name };
     }
-    return { py: answer.results[i], node };
-  });
+    let py = answer.results[i];
+    if (s.fn === 'update') {
+      py = py.ok !== undefined ? { ok: maskUpdate(py.ok) } : { ...py, message: maskUpdate(py.message) };
+      node = node.ok !== undefined ? { ok: maskUpdate(node.ok) } : { ...node, message: maskUpdate(node.message) };
+    }
+    out.push({ py, node });
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------------------ the cases
@@ -593,6 +689,9 @@ export async function j97Suite(ctx, suite) {
     if (suite === 'mcpreport') {
       // the store path names the bed's directory, which the masker does not know about
       for (const o of observed) for (const side of ['py', 'node']) o[side].stdout = o[side].stdout.split(root).join('<ROOT>');
+      const direct = mcprDirectSpecs();
+      specs = [...specs, ...direct];
+      observed = [...observed, ...(await observeMcprDirect(ctx, direct, root))];
     }
   } else if (suite === 'updatecheck') {
     const home = join(root, 'home');

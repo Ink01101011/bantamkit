@@ -5959,6 +5959,31 @@ generated comparator) and the Python half of every seam it imports, as `test_upd
 (`__import__`, `import_module`). Red on each of the three plants, on a scratch copy and in the test
 itself.
 
+**Tests that could not fail (J97-R note 3).**
+- *U4 on Python, by its three parts* (`test_updatecheck.py::test_u4_*`): the prescan (a record
+  nested 9,998 levels is `unreadable` and the parser is never called; the parser is replaced by one
+  that would read it), the handler (a parser raising `RecursionError` is `unreadable`) and the limit
+  (the parser runs at the caller's limit, and it is the same afterwards). Each goes red under its
+  own mutation of `uc_parse_record_text` (the prescan removed, `RecursionError` dropped from the
+  handler, the limit raised around the parse) on CPython 3.11, 3.12, 3.13 and 3.14; the U4 test
+  before could not see the first two on 3.12, nor any on 3.11-3.13.
+- *The record's mode*: `test_selfupdate_seams.py::test_the_record_is_written_0600_less_the_umask`
+  (0600 under 022, 077 and 000, 0400 under 0277; red when the write lets the umask's 0644
+  through). Node's test said "0600 whatever the umask", which is not so on either runtime (a umask
+  that clears an owner bit clears it: 0400 under 0277); it now says so and tests the four.
+- *Conformance cases* (`tools/conformance/lib/g9_j97.mjs`, 20 new pins; the earlier pins are
+  byte-identical): P1 as four `pairKey[...] is pairKey[...]` cases of `--suite mcpreport` (the
+  seam asked directly: a host-log tool or session cannot hold a NUL, so the command line cannot
+  reach it); the float window as six `build_report window ...` cases (`250`, `2.5`, `1e21`, `-0`,
+  `NaN`, `Infinity`); the record's mode as three `recordUpdate mode under umask ...` cases of
+  `--suite updatecheck` (POSIX only); U2 / U3 in `--update` as six `update/index .../installer
+  printed ...` cases (the command each runtime names masked); the `this_command` venv branch as
+  `--suite install`'s `this_command() from the harness interpreter` (each side classified against
+  its own interpreter and entry). Each goes red under its mutation, run on a scratch copy of the
+  tree: Node's `pairKey` joined on a NUL (4 failures), Python's float window printed by `repr` (8),
+  `this_command` resolving the venv's link (2), Node's record written without `mode` (2), Node's
+  index version `trim()`med (2).
+
 **Perf, the depth scan.** `_nested_deeper_than` (D12's prescan in `_read_config`) walked every
 character of a config with more than 988 brackets in a Python loop. It is now one C-level pass a
 step: a text with an escaped quote loses its strings to one regex, the bytes are cut to quotes and

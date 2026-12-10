@@ -3199,6 +3199,20 @@
    "message": "unknown host 'it's'; choose one of: claude, claude-desktop, copilot, cursor"
   }
  },
+ "install::this_command() from the harness interpreter": {
+  "py": {
+   "ok": [
+    "the interpreter it runs under",
+    "its own entry"
+   ]
+  },
+  "node": {
+   "ok": [
+    "the interpreter it runs under",
+    "its own entry"
+   ]
+  }
+ },
  "mcpreport::--mcp-report/CRLF line ends": {
   "py": {
    "exit": 0,
@@ -3613,6 +3627,110 @@
    "stub": ""
   }
  },
+ "mcpreport::build_report window -0": {
+  "py": {
+   "ok": [
+    "window-ms: 0"
+   ]
+  },
+  "node": {
+   "ok": [
+    "window-ms: 0"
+   ]
+  }
+ },
+ "mcpreport::build_report window 1e21": {
+  "py": {
+   "ok": [
+    "window-ms: 1e+21"
+   ]
+  },
+  "node": {
+   "ok": [
+    "window-ms: 1e+21"
+   ]
+  }
+ },
+ "mcpreport::build_report window 2.5": {
+  "py": {
+   "ok": [
+    "window-ms: 2.5"
+   ]
+  },
+  "node": {
+   "ok": [
+    "window-ms: 2.5"
+   ]
+  }
+ },
+ "mcpreport::build_report window 250": {
+  "py": {
+   "ok": [
+    "window-ms: 250"
+   ]
+  },
+  "node": {
+   "ok": [
+    "window-ms: 250"
+   ]
+  }
+ },
+ "mcpreport::build_report window Infinity": {
+  "py": {
+   "ok": [
+    "window-ms: Infinity"
+   ]
+  },
+  "node": {
+   "ok": [
+    "window-ms: Infinity"
+   ]
+  }
+ },
+ "mcpreport::build_report window NaN": {
+  "py": {
+   "ok": [
+    "window-ms: NaN"
+   ]
+  },
+  "node": {
+   "ok": [
+    "window-ms: NaN"
+   ]
+  }
+ },
+ "mcpreport::pairKey[\"\",\"a\\0\"] is pairKey[\"\\0a\",\"\"]": {
+  "py": {
+   "ok": false
+  },
+  "node": {
+   "ok": false
+  }
+ },
+ "mcpreport::pairKey[\"a\",\"b\"] is pairKey[\"a\",\"b\"]": {
+  "py": {
+   "ok": true
+  },
+  "node": {
+   "ok": true
+  }
+ },
+ "mcpreport::pairKey[\"a\\0b\",\"c\"] is pairKey[\"a\",\"b\\0c\"]": {
+  "py": {
+   "ok": false
+  },
+  "node": {
+   "ok": false
+  }
+ },
+ "mcpreport::pairKey[\"ab\",\"\"] is pairKey[\"a\",\"b\"]": {
+  "py": {
+   "ok": false
+  },
+  "node": {
+   "ok": false
+  }
+ },
  "updatecheck::compareVersions(\" 1.0\", \"1.0\")": {
   "py": {
    "ok": 1
@@ -3803,6 +3921,100 @@
   },
   "node": {
    "ok": 1
+  }
+ },
+ "updatecheck::recordUpdate mode under umask 022": {
+  "py": {
+   "ok": [
+    "true",
+    "600"
+   ]
+  },
+  "node": {
+   "ok": [
+    "true",
+    "600"
+   ]
+  }
+ },
+ "updatecheck::recordUpdate mode under umask 077": {
+  "py": {
+   "ok": [
+    "true",
+    "600"
+   ]
+  },
+  "node": {
+   "ok": [
+    "true",
+    "600"
+   ]
+  }
+ },
+ "updatecheck::recordUpdate mode under umask 277": {
+  "py": {
+   "ok": [
+    "true",
+    "400"
+   ]
+  },
+  "node": {
+   "ok": [
+    "true",
+    "400"
+   ]
+  }
+ },
+ "updatecheck::update/index \" \\u3000\\u20280.41.0\\t\"/installer printed \"ok\"": {
+  "py": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\nok\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  },
+  "node": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\nok\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  }
+ },
+ "updatecheck::update/index \"0.41.0\"/installer printed \" \\u0085 \"": {
+  "py": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  },
+  "node": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  }
+ },
+ "updatecheck::update/index \"0.41.0\"/installer printed \" \\u2028 \"": {
+  "py": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n(nothing)\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  },
+  "node": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n(nothing)\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  }
+ },
+ "updatecheck::update/index \"0.41.0\"/installer printed \"\\ufeff\"": {
+  "py": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n﻿\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  },
+  "node": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\n﻿\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  }
+ },
+ "updatecheck::update/index \"\\u00850.41.0\"/installer printed \"ok\"": {
+  "py": {
+   "threw": "UpdateRefused",
+   "message": "the update command exited 0 but did not install 0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not 0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
+  },
+  "node": {
+   "threw": "UpdateRefused",
+   "message": "the update command exited 0 but did not install 0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not 0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
+  }
+ },
+ "updatecheck::update/index \"\\ufeff0.41.0\"/installer printed \"ok\"": {
+  "py": {
+   "threw": "UpdateRefused",
+   "message": "the update command exited 0 but did not install ﻿0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not ﻿0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
+  },
+  "node": {
+   "threw": "UpdateRefused",
+   "message": "the update command exited 0 but did not install ﻿0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not ﻿0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
   }
  },
  "updatecheck::updateStatus/Infinity beside the entries/npm/0.40.1": {
