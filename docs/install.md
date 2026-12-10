@@ -162,7 +162,8 @@ on 2026-12-10): CPython 3.12 parses JSON against a fixed C recursion budget, and
 build's native frames spend two or three levels of it, so a JSON text nested about 9,995 levels
 deep (an update record, or a package-index answer to `--update`) that the pure build still reads
 or refuses as `not a version` is unreadable, or refused as not JSON (a `RecursionError` until
-J97-X), on the compiled build (`docs/porting.md`, *G9 as it stands*). Otherwise only speed differs: measured on macOS
+J97-X), on the compiled build (`docs/porting.md`, *G9 as it stands*; measured on CPython 3.12
+only). Otherwise only speed differs: measured on macOS
 arm64 in J90-P7/P7B (`docs/porting.md`), the compiled build is at or below the hand-written
 Python of 9c6bc181 on every measured path, 3.11–3.14.
 
@@ -497,6 +498,15 @@ replace it`. Measured on Cursor: exit 1, then exit 0 with a `.backup-<date>` bes
 ```bash
 npx -y bantamkit-mcp@latest --install cursor --force
 ```
+
+**An entry recorded from a virtual environment before 1.0.0 needs `--force` once.** `python -m
+bantamkit.mcpserver --install <host>` run from a venv now records that venv's interpreter
+(`<venv>/bin/python`), where 0.40 recorded the base interpreter the venv links to. A host file
+written by the older install therefore holds different settings, and a plain re-run refuses with
+`already has a bantamkit entry with different settings … re-run with --force to replace it` (exit
+1). Re-run it with `--force`: the old file is kept as a `.backup-<date>` beside it. The
+`bantamkit-mcp` console script, and an interpreter outside a venv, record what they recorded, so
+their entries need nothing.
 
 **What the writer promises about YOUR file (job65: #118, #129, #136, #138).** Each is gated in
 `tools/conformance/suites/install.mjs` (the `install-foreign-bytes`, `install-non-finite`,

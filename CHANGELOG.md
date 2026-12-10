@@ -550,7 +550,9 @@ both runtimes give now (the user root alone), and the owner accepted that answer
 96. **The update record is read as the npm package reads it** (owner ruling of 2026-12-10, #316 G9
     U1, U2, U4). `~/.bantamkit/update-check.json` holding `NaN` or `Infinity` anywhere is
     unreadable (`update: the update record could not be read.`); 0.40 read it and answered from
-    it. A `latest` or `checked_at` padded with U+001C-U+001F or U+0085 is no longer stripped of
+    it. So `--update` (`selfupdate.record_update`) replaces a record holding `NaN` or nested past
+    the limit with a fresh one, dropping its `npm` entry and its record-level `checked_at`; 0.40
+    kept them beside the new `pypi` entry (`NaN`) or raised `RecursionError` (nested). A `latest` or `checked_at` padded with U+001C-U+001F or U+0085 is no longer stripped of
     them, so the record is unreadable; 0.40 stripped them. A record nested deeper than 9,997
     levels (or than the interpreter can parse) is unreadable; 0.40 raised `RecursionError` out of
     `update_status` and the `bantamkit_status` tool. A `latest` led by U+FEFF is still unreadable
@@ -597,11 +599,14 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `null` was dropped.
 106. **A host file nested more than 988 levels deep is refused** (owner ruling of 2026-12-10, #316
     G9 D12): `<path> is nested too deeply (more than 988 levels), so this refuses to touch it` on
-    both packages. It died with a `RecursionError` traceback from 989 levels, except where the
-    nesting sat inside the bantamkit entry (`--install`) or under `hooks` (`--remove-hooks`),
-    which were written up to 992 levels and are refused from 989 now. A direct call from deep in a
-    caller's stack gets the file written or this refusal, never a `RecursionError` (on Python 3.11
-    see entry 110).
+    both packages, for a file that is not valid JSON as well (it was `is not valid JSON` with the
+    parser's line and column). 0.40 wrote a file up to a depth that hung on the interpreter and
+    the shape and died with a `RecursionError` traceback past it, counting the top-level object
+    as a level, from the command line: on Python 3.12 up to 988 levels, up to 992 where the
+    nesting sat inside the bantamkit entry (`--install`) or under `hooks` (`--remove-hooks`); on
+    3.13 and 3.14 up to 992 levels in every shape. Each of 989-992 is refused now. A direct call
+    from deep in a caller's stack gets the file written or this refusal, never a
+    `RecursionError` (on Python 3.11 see entry 110).
 107. **A host directory that cannot be searched, and a parent that is a file, are refused**
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: [Errno 13] ...` and
     `cannot write <path>: [Errno 17] ...` (exit 1); both died with a `PermissionError` /
@@ -880,7 +885,8 @@ Node v26.13.0, with the same input:
 39. **A host file nested more than 988 levels deep is refused** (owner ruling of 2026-12-10, #316
     G9 D12): `<path> is nested too deeply (more than 988 levels), so this refuses to touch it`.
     From about 1,550 levels it died with a `RangeError`; 989-1,550 levels were written, and are
-    refused now, as the Python package refuses them.
+    refused now, as the Python package refuses them. A file that is not valid JSON and nests past
+    988 levels is refused as nested too deeply too, not as invalid JSON.
 40. **A host directory that cannot be searched, and a parent that is a file, are refused**
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
     said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with

@@ -5429,7 +5429,9 @@ Reported, not closed: the update line costs 0.8-3.2 us more a call (the generate
 value reads and `@_js_late` calls; a `_sync()` that ran its loop on every call cost 0.58 us twice a
 line and now costs 0.013 us; the comparator went 0.0015 -> 0.0007 ms by making the whole order one
 seam; the date prefix is a test and a slice). Importing the four modules costs 1-4 ms less. The
-SessionStart path reads the line once per session.
+SessionStart path reads the line once per session. J97-R's re-measurement of the SessionStart
+update line at 6edb3d10 (record present, against 2ea1bd8e): +4.4 us pure and +3.0 us compiled a
+call, past the 0.8-3.2 us above, which stands corrected.
 
 **The compiled build counts.** The compile set is 55 modules (54 generated and `_ts2py_runtime`);
 `build_identity` answers `none (0 compiled, 56 interpreted)` on a checkout and `mypyc (55
@@ -5651,7 +5653,9 @@ runtime rule is new; thirteen adapter rows and three `[[rebound]]` rows are adde
   or more on 3.12, 9,999 on 3.13, 9,995-9,997 on the compiled build (D16) is refused as not
   JSON.
 - *UNRULED, new, reported (D16; accepted by the owner 2026-12-10 as a documented compiled-build
-  difference; since J97-X the index answer in the band is refused as not JSON, row 110):* CPython 3.12 parses JSON against a fixed C recursion budget
+  difference; since J97-X the index answer in the band is refused as not JSON, row 110; measured
+  on CPython 3.12 only: 3.11 counts Python frames instead, 3.13 has its own budget and 3.14 none,
+  and the compiled build was not measured there):* CPython 3.12 parses JSON against a fixed C recursion budget
   (`sys.setrecursionlimit` does not move it), and the compiled build's native frames spend 2-3 of
   it: an index answer nested 9995-9997 deep is refused (`... not with a version ...`) on the pure
   build and at dfa1f2b3, and a `RecursionError` on the compiled build (9996-9997 for
@@ -5734,7 +5738,8 @@ tree (49754c2e's code) and its compiled build.
 - *Inside noise, left alone:* the lone `mcpreport` import (J97-3's 97.0 -> 110.5 does not
   reproduce: 92.5 / 91.5, medians 93.6 / 94.3) and the `mcpserver` import (medians 316-323 in every
   tree). The compiled `--install cursor` row moved 0.993 -> 1.052 in the first measurement and
-  0.993 -> 1.011 in this one: within its run-to-run spread.
+  0.993 -> 1.011 in this one: within its run-to-run spread. J97-R measured it at 6edb3d10 against
+  2ea1bd8e as +0.03-0.04 ms compiled, which this row reads as.
 - *The small report, closed compiled, a third closed pure.* Stages (unprofiled, us, before G9 /
   units / J97-P): host log scan 178 / 279 / 266, pairing 16 / 64 / 54, join 32 / 104 / 93, render
   38 / 124 / 83. `escapeAscii` was most of render (2.0 us before G9, 18.2 us at 57ed4824 for one
@@ -5878,7 +5883,7 @@ every Python answer that moved has a row in `docs/python-1.0.0-migration.md` and
   Node has no environment for a link to find.
 - *Red, before the change.* This lib, its pins and reference over d40748d7's code: `--suite
   install` FAIL, 67 of 452; `test/hostinstall.test.mjs` 6 of 142; `test_hostinstall_seams.py` 23 of
-  36.
+  33.
 
 **Measured (J97-L; CPython 3.12.13, Node v26.13.0, macOS arm64), d40748d7 against this tree, each
 runtime against itself.** The earlier units' sweep scripts were gone from scratch, so these are
