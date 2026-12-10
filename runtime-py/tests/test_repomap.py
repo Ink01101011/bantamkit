@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -656,6 +657,11 @@ def test_the_walk_does_not_follow_a_directory_symlink(tmp_path):
     assert walk_sources(tmp_path) == ["real/a.py"]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Win32 collapses `link\\..` lexically before the OS sees the link (as the Node twin "
+    "and the repomap_j96 block, which skip win32)",
+)
 def test_a_dotdot_after_a_directory_symlink_is_left_to_the_os(tmp_path):
     # The G8 ruling of 2026-12-10 ("Python, OS path semantics"): the walk, a root and a `files`
     # entry ask the OS, which reads the parent of the link's TARGET; an absolute `files` entry
