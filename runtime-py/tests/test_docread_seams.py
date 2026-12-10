@@ -51,16 +51,29 @@ def _zip(entries: list[tuple[str, bytes]], method: int = zipfile.ZIP_DEFLATED) -
 
 
 # The Node half: each case is [seam, args]; bytes travel as {"b": base64}, and every answer comes
-# back in one plain shape (Buffer -> {"b"}, an XmlElement -> its tree, a throw -> {"raised"}).
+# back in one plain shape (Buffer -> {"b"}, an XmlElement -> its tree, a throw -> {"raised": [its
+# class name, its message]}). J98-X: a raise used to be compared by the fact of it (`{"raised":
+# true}`), so a half that raised the wrong class or sentence (Python DZ3, the UTF-7 label, Node's
+# amplification guard) still matched; and an XmlElement is shaped as a FLAT list of its elements
+# in document order (`{"tree": [[depth, tag, attrs, text], ...]}`), walked without recursion on
+# both sides, so a 30,000-deep document is compared by its tree rather than by the probe's own
+# stack overflow (which both `JSON.stringify` and `json.loads` hit on a nested shape).
 _NODE = r"""
 import * as s from %s;
 const cases = JSON.parse(await new Promise((ok) => {
   let t = ''; process.stdin.on('data', (c) => (t += c)); process.stdin.on('end', () => ok(t));
 }));
 const arg = (a) => (a && typeof a === 'object' && 'b' in a ? Buffer.from(a.b, 'base64') : a);
-const tree = (e) => ({
-  tag: e.tag, attrs: [...e.attrs.entries()], text: e.text, children: e.children.map(tree),
-});
+const tree = (root) => {
+  const flat = [];
+  const todo = [[root, 0]];
+  while (todo.length) {
+    const [e, depth] = todo.pop();
+    flat.push([depth, e.tag, [...e.attrs.entries()], e.text]);
+    for (let i = e.children.length - 1; i >= 0; i--) todo.push([e.children[i], depth + 1]);
+  }
+  return { tree: flat };
+};
 const shape = (v) => {
   if (v instanceof Uint8Array) return { b: Buffer.from(v).toString('base64') };
   if (v instanceof Map) return { map: [...v.entries()].map(([k, x]) => [k, shape(x)]) };
@@ -93,11 +106,12 @@ const out = cases.map(([seam, args]) => {
     }
     return shape(s[seam](...a));
   } catch (err) {
-    // The reader's own refusal is compared by its sentence; any other raise by the fact of it.
-    if (seam === 'sheetTally' && err instanceof Error && err.name === 'DocumentReadError') {
-      return { raised: err.message };
-    }
-    return { raised: true };
+    // Every raise is compared by its class (the JS `name`, or the constructor's name for a
+    // subclass that keeps `Error`'s) and its message, without the parser's position (` at offset
+    // N`), which the reader never shows (`parsePart`).
+    if (!(err instanceof Error)) return { raised: [typeof err, String(err)] };
+    const cls = err.name === 'Error' && err.constructor !== Error ? err.constructor.name : err.name;
+    return { raised: [cls, err.message.replace(/ at offset \d+$/, '')] };
   }
 });
 process.stdout.write(JSON.stringify(out));
@@ -133,16 +147,58 @@ _PY = {
 }
 
 
+def _py_tree(root) -> dict:
+    """An element's tree as the Node half shapes it: flat, in document order (see `_NODE`)."""
+    flat = []
+    todo = [(root, 0)]
+    while todo:
+        e, depth = todo.pop()
+        flat.append([depth, e.tag, [list(kv) for kv in e._element.attrib.items()], e.text])
+        todo.extend((c, depth + 1) for c in reversed(e.children))
+    return {"tree": flat}
+
+
+def _raised(error: BaseException) -> dict:
+    """A raise as the Node half reports one: the JS `name` an adapter error class carries (the
+    class name of any other) and the message as Python prints it (`str`), without expat's position
+    (`: line L, column C`), which the reader never shows (`parsePart`)."""
+    name = error.name if isinstance(error, A._JsError) else type(error).__name__
+    message = str(error)
+    return {"raised": [name, __import__("re").sub(r": line \d+, column \d+$", "", message)]}
+
+
+# A port class that stands for a Python one under another name: the port's `BinasciiError`
+# (docseams.ts) is `binascii.Error` (named `Error`) and the `ValueError` `_decode_uu` raises for a
+# missing `begin` line, both of which `get_payload` catches as a `ValueError`.
+_SAME_CLASS = {("BinasciiError", "Error"), ("BinasciiError", "ValueError")}
+
+
+def _quoted_key_error(n_cls: str, n_msg: str, p_cls: str, p_msg: str) -> bool:
+    """`ZipReader.read` / `declaredSize` of a missing member: the Python half restates
+    `zipfile`'s `KeyError` as a `RangeError` from the KeyError's `str`, which wraps the sentence in
+    double quotes; Node's sentence is bare. Unobservable in the reader, which asks `has` before a
+    read and catches only the class (`isUnreadableOptional`); held to exactly this difference."""
+    return n_cls == p_cls == "RangeError" and p_msg == f'"{n_msg}"'
+
+
+def _same(node, python) -> bool:
+    if node == python:
+        return True
+    if not (isinstance(node, dict) and isinstance(python, dict)):
+        return False
+    if set(node) != {"raised"} or set(python) != {"raised"}:
+        return False
+    (n_cls, n_msg), (p_cls, p_msg) = node["raised"], python["raised"]
+    if _quoted_key_error(n_cls, n_msg, p_cls, p_msg):
+        return True
+    return (n_cls, p_cls) in _SAME_CLASS and n_msg == p_msg
+
+
 def _py_shape(value):
     if isinstance(value, (bytes, bytearray, memoryview)):
         return {"b": base64.b64encode(bytes(value)).decode()}
     if isinstance(value, A.DocXmlElement):
-        return {
-            "tag": value.tag,
-            "attrs": [list(kv) for kv in value._element.attrib.items()],
-            "text": value.text,
-            "children": [_py_shape(c) for c in value.children],
-        }
+        return _py_tree(value)
     if isinstance(value, (list, tuple)) or type(value).__name__ == "generator":
         return [_py_shape(v) for v in value]
     if isinstance(value, dict):
@@ -185,10 +241,7 @@ def _python(cases: list) -> list:
                 value = _PY[seam](*real)
             out.append(_py_shape(value))
         except Exception as error:  # noqa: BLE001 - a raise on either side is the answer compared
-            if seam == "sheetTally" and type(error).__name__ == "DocumentReadError":
-                out.append({"raised": str(error)})
-                continue
-            out.append({"raised": True})
+            out.append(_raised(error))
     return out
 
 
@@ -211,7 +264,7 @@ def _compare(cases: list) -> list[str]:
     return [
         f"{seam}{tuple(args)!r}: node {n!r} python {p!r}"
         for (seam, args), n, p in zip(cases, node, python, strict=True)
-        if n != p
+        if not _same(n, p)
     ]
 
 
@@ -403,11 +456,33 @@ def _cases() -> list:
     cases += [["decodeCharset", [_b(t), label]] for t in _TEXTS for label in simple]
     cases += [["decodeBody", [_b(t), label]] for t in _TEXTS for label in simple]
     cases += [["decodeBody", [None, "utf-8"]], ["decodeBody", [_b(b"x"), None]]]
+    # J98-X: G8 DC3-DC5 (ruled "Node (UTF-8)"): the text codecs the reader reads as UTF-8, on
+    # bytes each codec would read otherwise or refuse (an escape, a lone surrogate's escape, a
+    # truncated escape, punycode digits, a latin-1 byte).
+    utf8_read = ["unicode_escape", "raw_unicode_escape", "charmap", "punycode"]
+    escapes = [b"caf\\u00e9", b"\\ud800", b"\\x", b"abc-def", "caf\u00e9".encode() + b" \xe9"]
+    for seam in ("decodeCharset", "decodeBody"):
+        cases += [[seam, [_b(t), label]] for t in _TEXTS + escapes for label in utf8_read]
     cases += [["crc32", [_b(b)]] for b in (b"", b"a", b"hello world", bytes(range(256)) * 9)]
     cases += [["decodeQuotedPrintable", [_b(b)]] for b in _QP]
     cases += [["a2bUu", [_b(b)]] for b in _UU]
     cases += [["decodeUu", [_b(b)]] for b in _UU_BODIES]
     cases += [["parseXml", [_b(b)]] for b in _XML]
+    # J98-X: G8 DX2 (ruled "Python": an iterative walk; Node must not overflow): each walk the
+    # reader runs over a part, on a tree 30,000 elements deep.
+    deep = "<x>" * 30000 + "</x>" * 30000
+    cases += [
+        ["paragraphRows", [_b(
+            f'<w:document xmlns:w="{_NS_W}"><w:body><w:p><w:r><w:t>a</w:t></w:r>{deep}</w:p>'
+            f"<w:p><w:r><w:t>b</w:t></w:r></w:p></w:body></w:document>".encode()
+        )]],
+        ["sharedStringTexts", [_b(f'<sst xmlns="{_NS_S}"><si><t>a</t>{deep}</si></sst>'.encode())]],
+        ["sheetTally", [
+            _b(_sheet([[f'r="A1" t="inlineStr"><is><t>a</t>{deep}</is></c>',
+                        'r="B1"><v>2</v></c>']])),
+            [], [], {"remaining": 1 << 24, "total": 0, "dropped": 0},
+        ]],
+    ]  # fmt: skip
     cases += [["unescape", [s]] for s in _HTML] + [["htmlRows", [s]] for s in _HTML]
     cases += [["mimeLeaves", [_b(b)]] for b in _MIME]
     cases += [["normJoin", list(p)] for p in _PATHS]
@@ -460,6 +535,13 @@ KNOWN: set[str] = {
     # reader: every use (`numFmtId`, a style index, a shared-string index, a part key) is a
     # lookup both sides miss at that size, and none is printed.
     "pyInt('999999999999999999999999999999',): node 1e+30 python 999999999999999999999999999999",
+    # J98-X, seen once the probe compared a raise's sentence: `<?XML x?>` (G8 DX4's reserved target
+    # in another case) is refused by both halves as an `XmlParseError`, in expat's words on Python
+    # and the port's own on Node. Unobservable in the reader: `parsePart` words the refusal with
+    # no parser phrase, on purpose (docread.ts), and every other caller only catches the class.
+    "parseXml({'b': 'PD9YTUwgeD8+PGEvPg=='},): node {'raised': ['XmlParseError', 'XML or text "
+    "declaration not at start of entity']} python {'raised': ['XmlParseError', 'not well-formed "
+    "(invalid token)']}",
     # (Until J98-2 also `relsMemberOf` of a member named with `.` / `..` segments, found by
     # J96-4: ruled "Node" by the owner on 2026-12-10, both halves answer alike since.)
 }

@@ -743,6 +743,36 @@ def test_the_html_parser_is_cpython_3_12_13s_verbatim():
     assert issubclass(docread._HtmlText, _htmlparser312.HTMLParser)
 
 
+# Every path the reader's parser takes: text with a reference, a comment, a table, an attribute
+# with a reference, a processing instruction, a declaration, script content, an end tag with junk.
+_EVERY_PATH = (
+    '<!DOCTYPE html><p>a &amp; b</p><!-- c --><table><tr><td>1</td><td x="&lt;">2</td></tr>'
+    "</table><?pi?><script>s</script></p junk><![CDATA[d]]><br/>e"
+)
+
+
+def test_the_reader_never_parses_with_the_interpreters_own_html_parser(monkeypatch):
+    """G8 DH1 held by BEHAVIOUR on every Python, the 3.11 and 3.12 CI runs included: there the
+    interpreter's own `HTMLParser` answers as 3.12.13's (3.11.15 and 3.12.13 differ only in how
+    `__init__` / `reset` reach the base class), so `HTML_312` cannot tell a reader that went back
+    to it from the vendored one. Every method the interpreter's `html.parser.HTMLParser` defines
+    is made to raise, and the reader still reads (J98-X; J98-R's P-DH1 revert goes red here)."""
+    import html.parser
+
+    def reached(*_args, **_kwargs):
+        raise AssertionError("the interpreter's own html.parser.HTMLParser was reached")
+
+    stdlib = html.parser.HTMLParser
+    names = [n for n, v in vars(stdlib).items() if callable(v) and not n.startswith("__")]
+    assert len(names) > 10, names
+    expected = ("a & b", "1\t2", "e")
+    assert docread.html_rows(_EVERY_PATH) == expected
+    for name in names:
+        monkeypatch.setattr(stdlib, name, reached)
+    assert docread.html_rows(_EVERY_PATH) == expected
+    assert docread.html_rows(HTML_312[0][0]) == HTML_312[0][1]
+
+
 def test_a_plain_html_file_is_read(tmp_path):
     path = tmp_path / "page.html"
     path.write_bytes(b"<html><body><h1>Title &amp; more</h1><p>Body</p></body></html>")
