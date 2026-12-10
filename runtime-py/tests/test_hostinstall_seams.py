@@ -11,6 +11,9 @@ on both runtimes; the tests below hold the ruled answers.
 from __future__ import annotations
 
 import json
+import random
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -94,8 +97,17 @@ def _install(n: int) -> str:
 def test_a_file_nested_past_the_limit_is_refused_and_nothing_raises(home: Path) -> None:
     """D12, ruled 2026-12-10 (J97-L): one refusal on both runtimes for a file nested more than 988
     levels, the depth CPython 3.12 read and wrote from the command line before the ruling; until
-    then a `RecursionError` traceback (Python, from ~990) or a `RangeError` (Node, from ~1550)."""
-    assert _install(988).startswith("installed bantamkit into cursor")
+    then a `RecursionError` traceback (Python, from ~990) or a `RangeError` (Node, from ~1550).
+
+    J97-X (S1): the call no longer raises the recursion limit, so on CPython 3.11, whose C parser
+    counts the caller's frames, a file this deep under a deep caller (pytest's) is refused with
+    the same sentence; 3.12 and later read it at any caller depth and write it without recursing
+    (`_dumps_flat`)."""
+    if sys.version_info >= (3, 12):
+        assert _install(988).startswith("installed bantamkit into cursor")
+    else:
+        with pytest.raises(M.InstallError, match="is nested too deeply"):
+            _install(988)
     for n in (989, 5_000, 100_000):
         with pytest.raises(M.InstallError) as raised:
             _install(n)
@@ -112,6 +124,131 @@ def test_a_file_nested_past_the_limit_is_refused_and_nothing_raises(home: Path) 
     with pytest.raises(M.InstallError, match="is nested too deeply"):
         M.remove_hooks(yes=True)
     assert M.has_bantamkit_hooks(settings) is False
+
+
+def _deep(n: int, call):
+    """`call()` with `n` frames of this test's own below it."""
+    return call() if n == 0 else _deep(n - 1, call)
+
+
+def test_no_call_moves_the_recursion_limit(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """J97-X (S1): `_headroom` raised the process-wide recursion limit for every install and hook
+    flag, and `_hi_level` raised it again around each read, write and comparison; two calls
+    overlapping in two threads left a raised limit behind (2084 after a 1000 start, J97-R), and
+    CPython 3.11 died of SIGBUS in a 512 KiB thread where it had raised `RecursionError`. Seen from
+    inside the write, from three threads at once (one host each), and after."""
+    limit = sys.getrecursionlimit()
+    seen: list[int] = []
+    hosts = ("claude-desktop", "copilot", "cursor")
+    gate = threading.Barrier(len(hosts))
+    real = M._write_config
+
+    def write(path, data):
+        seen.append(sys.getrecursionlimit())
+        real(path, data)
+
+    monkeypatch.setattr(M, "_write_config", write)
+    for host in hosts:
+        path = M.host_config_path(host)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_nested(900), encoding="utf-8")
+    failed: list[BaseException] = []
+
+    def one(host: str) -> None:
+        try:
+            gate.wait()
+            for _ in range(3):
+                M.install(host, "/b", [], force=True)
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            failed.append(exc)
+
+    threads = [threading.Thread(target=one, args=(host,)) for host in hosts]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert failed == []
+    M.install_hooks(yes=True, tell=lambda line: None)
+    M.remove_hooks(yes=True, tell=lambda line: None)
+    M.has_bantamkit_hooks(M.claude_settings_path())
+    assert seen and set(seen) == {limit}
+    assert sys.getrecursionlimit() == limit
+
+
+def test_a_deep_caller_gets_the_file_written_or_the_refusal(home: Path) -> None:
+    """J97-X (S1, a driver decision the owner may revisit): with no limit raised for the call, a
+    caller deep in its own stack meets the parsers' limits sooner. The answer is the bytes a
+    shallow caller writes, or the "nested too deeply" refusal (CPython 3.11, whose C parser counts
+    the caller's frames), never a `RecursionError`."""
+    written = None
+    if sys.version_info >= (3, 12):
+        _install(988)
+        written = M.host_config_path("cursor").read_bytes()
+    for depth in (300, 800):
+        try:
+            answer = _deep(depth, lambda: _install(988))
+        except M.InstallError as refused:
+            assert sys.version_info < (3, 12)
+            assert "is nested too deeply (more than 988 levels)" in str(refused)
+        else:
+            assert answer.startswith("installed bantamkit into cursor")
+            assert M.host_config_path("cursor").read_bytes() == written
+
+
+def test_the_flat_dump_is_json_dumps() -> None:
+    """`_dumps_flat`, asked where `json.dumps(indent=...)` met the recursion limit, spells what
+    `json.dumps` spells: every scalar and key kind, `NaN` / `Infinity`, subclasses, tuples, empty
+    containers, a circular list, an unserialisable value or key (J97-X: 20,000 seeded cases on
+    3.11-3.14 in the unit's scratch; 3,000 here)."""
+    rnd = random.Random(97)
+
+    class S(str):
+        pass
+
+    class F(float):
+        pass
+
+    leaves = [
+        None, True, False, 0, -7, 10**30, 1.5, -0.0, 1e300, float("nan"), float("inf"),
+        float("-inf"), "", "ไทย 🎉", 'q"\\\n\x1f\u2028', S("s"), F(2.5), (), [], {}, (1, "t"),
+    ]
+    keys = ["k", "", 3, -1, 2.5, float("nan"), True, False, None, S("s"), "ไทย"]
+
+    def value(level: int):
+        roll = rnd.random()
+        if level > 5 or roll < 0.4:
+            return rnd.choice(leaves)
+        if roll < 0.7:
+            return [value(level + 1) for _ in range(rnd.randint(0, 3))]
+        return {rnd.choice(keys): value(level + 1) for _ in range(rnd.randint(0, 3))}
+
+    def both(data, indent):
+        answers = []
+        for dump in (lambda: json.dumps(data, indent=indent, ensure_ascii=False),
+                     lambda: M._dumps_flat(data, indent)):
+            try:
+                answers.append(dump())
+            except (TypeError, ValueError) as exc:
+                answers.append((type(exc), str(exc)))
+        return answers
+
+    for _ in range(3000):
+        data = value(0)
+        indent = rnd.choice(["  ", "\t", "    ", ""])
+        first, second = both(data, indent)
+        assert first == second
+    loop: list = [1]
+    loop.append(loop)
+    for odd in ({"a": {1, 2}}, [b"x"], {(1,): 1}, {"x": loop}):
+        first, second = both(odd, "  ")
+        assert first == second and type(first) is tuple
+    deep: list = []
+    for _ in range(986):  # 987 lists, so the file is 988 levels deep
+        deep = [deep]
+    opened = "".join("\n" + "  " * level + "[" for level in range(2, 987))
+    closed = "".join("\n" + "  " * level + "]" for level in range(986, 0, -1))
+    inner = "\n" + "  " * 987 + "[]"
+    assert M._dumps_flat({"x": deep}, "  ") == '{\n  "x": [' + opened + inner + closed + "\n}"
 
 
 @pytest.mark.parametrize(

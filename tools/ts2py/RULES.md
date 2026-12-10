@@ -3421,10 +3421,12 @@ one asked):
   `backup` -> `hi_backup_target` / `hi_backup`, `probeSettings` -> `hi_probe_settings` (the
   hand-written `has_bantamkit_hooks`' read and its four caught classes; a `str` from the generated
   tiers is a `Path`, as the retired row made it; a caller's own object is handed on as given).
-  The read and the write run at the hand-written stack depth (`_hi_level`: the interpreted frames
-  between the shim's entry and the call are given back to the recursion limit for the call, and
-  taken away after it), so a file nested ~990 deep is read and written where 82fc1f3c read and
-  wrote it.
+  No seam moves the recursion limit (J97-X, S1: `_hi_level`, which gave the interpreted frames
+  between the shim's entry and the call back to the limit, and the shim's `_headroom` are gone).
+  `_read_config` spells `json.loads` two frames shorter and `_dump_host_json` falls back to an
+  iterative spelling of `json.dumps` (`_dumps_flat`) where the encoder meets the limit, so the
+  command line reads and writes a file nested 988 deep on 3.12-3.14 and, on 3.11, as deep as
+  2ea1bd8e did.
 - The launcher: `ownCommand` -> `hi_own_command` (`this_command`), `ownHookCommand` ->
   `hi_own_hook_command` (`_own_hook_command`), `hookLine` -> `hi_hook_line` (`hook_command`),
   `claudeAdd` -> `hi_claude_add` (`_install_via_claude_cli`: D10).
@@ -3506,11 +3508,10 @@ Thirteen rows added (285 `[[adapter]]` rows -> 298), each with its `why`, all fr
   `su_printed_or_null` (`str.strip() or None`: U3), `exitedNonZero` -> `su_exited_non_zero`
   (`!= 0`, so `False` is success and `True` a failure as before), `joinLines` -> `su_join_lines`.
 
-The parse and the record run at the hand-written stack depth (`_su_level`: the interpreted frames
-between the shim's `update` or `latest_from_index_payload` and the call are given back to the
-recursion limit for the call and taken away after it, as `_hi_level` does for J97-4), so an index
-answer or a record nested near the limit stops where dfa1f2b3 stopped (measured on CPython 3.12.13
-and 3.11.15).
+No seam moves the recursion limit (J97-X, S1: `_su_level` is gone). `su_parse_index_text` answers
+`[False, None]` for a `RecursionError` as for a `ValueError` (the NOT_JSON refusal), and the
+hand-written `record_update` writes nothing where its `json.dumps` raises one, as for a record it
+cannot write.
 
 ### `[[rebound]]` rows (J97-5)
 

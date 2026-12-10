@@ -593,8 +593,9 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     G9 D12): `<path> is nested too deeply (more than 988 levels), so this refuses to touch it` on
     both packages. It died with a `RecursionError` traceback from 989 levels, except where the
     nesting sat inside the bantamkit entry (`--install`) or under `hooks` (`--remove-hooks`),
-    which were written up to 992 levels and are refused from 989 now. A direct call from deep in a caller's stack no
-    longer meets the recursion limit below that depth.
+    which were written up to 992 levels and are refused from 989 now. A direct call from deep in a
+    caller's stack gets the file written or this refusal, never a `RecursionError` (on Python 3.11
+    see entry 110).
 107. **A host directory that cannot be searched, and a parent that is a file, are refused**
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: [Errno 13] ...` and
     `cannot write <path>: [Errno 17] ...` (exit 1); both died with a `PermissionError` /
@@ -612,6 +613,17 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     with different settings` and asks for `--force`, which replaces it (backup taken);
     `--install-hooks` replaces its own hook entries without `--force`. The `bantamkit-mcp` console
     script, and an interpreter outside a venv, record what they recorded.
+110. **Nothing in the update or the install moves the interpreter's recursion limit** (#316 G9,
+    J97-X; the release driver's decision, which the owner may revisit). The Python package raised
+    `sys.getrecursionlimit()` for the whole process while it installed or updated, which could
+    leave a raised limit behind for a program calling it from two threads, and on Python 3.11
+    could crash a thread with a small stack. Where a nesting meets the limit now, the answer is a
+    refusal and never a traceback: `--update` leaves an update record nested 992-993 levels deep
+    as it was (Python 3.12; it was rewritten) and refuses an index answer nested 990-991 levels
+    deep as not JSON on Python 3.11 (it was read); deeper records and answers, which died with a
+    `RecursionError` traceback, get the same answers. On Python 3.11 `--install`,
+    `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested
+    too deeply (entry 106), where it died with a `RecursionError` traceback.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

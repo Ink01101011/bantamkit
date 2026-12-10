@@ -161,8 +161,8 @@ conformance suites run against each — with one documented exception (D16, acce
 on 2026-12-10): CPython 3.12 parses JSON against a fixed C recursion budget, and the compiled
 build's native frames spend two or three levels of it, so a JSON text nested about 9,995 levels
 deep (an update record, or a package-index answer to `--update`) that the pure build still reads
-or refuses as `not a version` is unreadable, or a `RecursionError`, on the compiled build
-(`docs/porting.md`, *G9 as it stands*). Otherwise only speed differs: measured on macOS
+or refuses as `not a version` is unreadable, or refused as not JSON (a `RecursionError` until
+J97-X), on the compiled build (`docs/porting.md`, *G9 as it stands*). Otherwise only speed differs: measured on macOS
 arm64 in J90-P7/P7B (`docs/porting.md`), the compiled build is at or below the hand-written
 Python of 9c6bc181 on every measured path, 3.11–3.14.
 

@@ -77,40 +77,77 @@ def test_a_refusal_is_the_hand_written_class(home):
     assert "with git pull." in str(caught.value)
 
 
-def _frames_to(code) -> int:
-    frame, count = sys._getframe(1), 0
-    while frame is not None and frame.f_code is not code:
-        count, frame = count + 1, frame.f_back
-    return count
-
-
-def test_the_record_and_the_parse_run_at_the_hand_written_depth(home, monkeypatch):
-    """The hand-written `update` called `record_update` itself, and `latest_from_index_payload`
-    called `json_loads` itself; the frames the generated decision put between are given back to
-    the recursion limit for those calls (`_su_level`), so a record or an answer nested near the
-    limit stops at the depth it stopped at (991 levels written at dfa1f2b3 on 3.12.13, 989
-    without)."""
+def test_the_recursion_limit_is_never_moved(home, monkeypatch):
+    """J97-X (S1): nothing on `update`'s path sets the process-wide recursion limit. `_su_level`
+    raised it for the record and the parse, and two calls overlapping in two threads left the
+    raised limit behind (1003 after a 1000 start, J97-R). Seen from inside both seams."""
     limit = sys.getrecursionlimit()
-    seen: dict[str, int] = {}
-    update_code = U.update.__code__
+    seen: list[int] = []
+    real_record, real = U.record_update, U._stdlib312
 
     def record(latest, now=None):
-        seen["record"] = _frames_to(update_code) - (sys.getrecursionlimit() - limit)
-        return True
-
-    real = U._stdlib312
+        seen.append(sys.getrecursionlimit())
+        return real_record(latest, now)
 
     class Spy:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
         @staticmethod
         def json_loads(text):
-            seen.setdefault("parse", _frames_to(update_code) - (sys.getrecursionlimit() - limit))
+            seen.append(sys.getrecursionlimit())
             return real.json_loads(text)
 
     monkeypatch.setattr(U, "record_update", record)
-    monkeypatch.setattr(U, "_stdlib312", Spy)
+    monkeypatch.setattr(U, "_stdlib312", Spy())
     _update(installed="0.36.0")
-    assert seen == {"record": 1, "parse": 2}
+    assert seen == [limit, limit]
     assert sys.getrecursionlimit() == limit
+
+
+def test_an_index_answer_the_parser_cannot_nest_is_not_json(home, monkeypatch):
+    """J97-X (S1, a driver decision the owner may revisit): a `RecursionError` out of the index
+    parse is the NOT_JSON refusal, never a traceback. It was a traceback past the interpreter's
+    limit (3.11 from ~992 levels, 3.12 from 9,998, the compiled build from 9,995), and between
+    989 and 991 levels on 3.11 an answer read at the hand-written depth (`_su_level`)."""
+    real = U._stdlib312
+
+    class Deep:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        @staticmethod
+        def json_loads(text):
+            raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+
+    monkeypatch.setattr(U, "_stdlib312", Deep())
+    with pytest.raises(U.UpdateRefused, match="not JSON") as caught:
+        _update()
+    assert caught.value.__cause__ is None
+    with pytest.raises(U.UpdateRefused, match="not JSON"):
+        U.latest_from_index_payload("[]")
+
+
+def test_a_record_the_encoder_cannot_nest_is_left_as_it_was(home, monkeypatch):
+    """J97-X (S1, a driver decision the owner may revisit): a `RecursionError` out of the
+    record's `json.dumps` writes nothing, as an unwritable record writes nothing; the update
+    itself answers. It was a traceback, and on 3.12 a record nested 992-993 levels (991-992
+    compiled) was written at the hand-written depth (`_su_level`)."""
+    path = home / ".bantamkit" / "update-check.json"
+    body = '{"npm": {"latest": "0.41.0", "checked_at": "2026-12-01"}}\n'
+    path.write_text(body)
+    real = U.json.dumps
+
+    def dumps(value, **kwargs):
+        if kwargs.get("indent") == 2:
+            raise RecursionError("maximum recursion depth exceeded")
+        return real(value, **kwargs)
+
+    monkeypatch.setattr(U.json, "dumps", dumps)
+    assert U.record_update("0.42.0", now="2026-12-11T00:00:00Z") is False
+    assert path.read_text() == body
+    assert isinstance(_update(installed="0.36.0"), str)
+    assert path.read_text() == body
 
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="CPython 3.12's C recursion budget")

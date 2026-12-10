@@ -16,7 +16,6 @@ import pathlib as _pathlib
 import re as _re
 import secrets as _secrets
 import stat as _stat
-import sys as _sys
 import time as _time
 import typing as _typing
 import unicodedata as _unicodedata
@@ -4765,32 +4764,6 @@ def _hostinstall():
     return _HOSTINSTALL
 
 
-def _hi_level(call, *args):
-    module = _hostinstall()
-    entries = module._ENTRY_CODES
-    between = 0
-    frame = _sys._getframe(0)
-    while frame is not None:
-        code = frame.f_code
-        if code in entries:
-            break
-        if code.co_filename not in module._BETWEEN_FILES:
-            between = 0
-            break
-        between += 1
-        frame = frame.f_back
-    else:
-        between = 0
-    if not between:
-        return call(*args)
-    limit = _sys.getrecursionlimit()
-    _sys.setrecursionlimit(limit + between)
-    try:
-        return call(*args)
-    finally:
-        _sys.setrecursionlimit(limit)
-
-
 def hi_config_path(host, *_):
     return str(_hostinstall().host_config_path(host))
 
@@ -4802,7 +4775,7 @@ def hi_settings_path(*_):
 def hi_read_config(path, member=_JS_UNDEFINED, within=_JS_UNDEFINED, *_):
     module = _hostinstall()
     reader = module._read_config
-    return _hi_document(module, reader, _hi_level(reader, _pathlib.Path(path)), member, within)
+    return _hi_document(module, reader, reader(_pathlib.Path(path)), member, within)
 
 
 def _hi_held_dict(loaded, member, within=_JS_UNDEFINED, tag=None):
@@ -4833,7 +4806,7 @@ def _hi_document(module, reader, loaded, member, within=_JS_UNDEFINED):
 
 
 def hi_write_config(path, data, *_):
-    _hi_level(_hostinstall()._write_config, _pathlib.Path(path), _hi_untagged(data))
+    _hostinstall()._write_config(_pathlib.Path(path), _hi_untagged(data))
     return _JS_UNDEFINED
 
 
@@ -4914,23 +4887,19 @@ def hi_keeps_entry(trimmed, *_):
 
 
 def hi_same_entry(existing, wanted, *_):
-    return bool(_hi_level(_operator_eq, _hi_plain(existing), wanted))
+    return bool(_hi_plain(existing) == wanted)
 
 
 def hi_entry_text(existing, *_):
-    return _hi_level(_hi_sorted_text, _hi_plain(existing))
+    return _hi_sorted_text(_hi_plain(existing))
 
 
 def hi_wanted_text(wanted, *_):
-    return _hi_level(_hi_sorted_text, wanted)
+    return _hi_sorted_text(wanted)
 
 
 def _hi_sorted_text(value):
     return _json.dumps(value, sort_keys=True)
-
-
-def _operator_eq(a, b):
-    return a == b
 
 
 def hi_lift(value, *_):
@@ -4951,7 +4920,7 @@ def hi_probe_settings(path, member=_JS_UNDEFINED, *_):
         target = path
     try:
         reader = module._read_config
-        return _hi_document(module, reader, _hi_level(reader, target), member)
+        return _hi_document(module, reader, reader(target), member)
     except (module.InstallError, OSError, ValueError, RecursionError):
         return None
 
@@ -4978,34 +4947,6 @@ def _selfupdate():
             import bantamkit.selfupdate as module
         _SELFUPDATE = module
     return _SELFUPDATE
-
-
-def _su_level(call, *args, had=None):
-    module = _selfupdate()
-    entries = module._LEVEL_ENTRIES
-    between = 0
-    frame = _sys._getframe(0)
-    while frame is not None:
-        code = frame.f_code
-        if code in entries:
-            if code is had:
-                between -= 1
-            break
-        if code.co_filename not in module._BETWEEN_FILES:
-            between = 0
-            break
-        between += 1
-        frame = frame.f_back
-    else:
-        between = 0
-    if not between:
-        return call(*args)
-    limit = _sys.getrecursionlimit()
-    _sys.setrecursionlimit(limit + between)
-    try:
-        return call(*args)
-    finally:
-        _sys.setrecursionlimit(limit)
 
 
 def su_refusal(message, *_):
@@ -5041,9 +4982,8 @@ def su_origin_shape(origin, *_):
 
 def su_parse_index_text(text, *_):
     try:
-        module = _selfupdate()
-        return [True, _su_level(module._stdlib312.json_loads, text, had=module._LEVEL_UPDATE)]
-    except ValueError:
+        return [True, _selfupdate()._stdlib312.json_loads(text)]
+    except (ValueError, RecursionError):
         return [False, None]
 
 
@@ -5059,7 +4999,7 @@ def su_index_version(payload, *_):
 
 
 def su_record_update(latest, *_):
-    return _su_level(_selfupdate().record_update, latest)
+    return _selfupdate().record_update(latest)
 
 
 def su_render_command(command, *_):

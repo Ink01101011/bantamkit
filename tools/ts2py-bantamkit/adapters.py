@@ -15,7 +15,6 @@ import pathlib as _pathlib
 import re as _re
 import secrets as _secrets
 import stat as _stat
-import sys as _sys
 import time as _time
 import typing as _typing
 import unicodedata as _unicodedata
@@ -5834,43 +5833,6 @@ def _hostinstall():
     return _HOSTINSTALL
 
 
-def _hi_level(call, *args):
-    """`call(*args)` at the recursion depth the hand-written module called it at.
-
-    The hand-written `install`, `install_hooks`, `remove_hooks` and `has_bantamkit_hooks` called
-    `_read_config` / `_write_config` / `==` / `json.dumps` themselves; the shim's function now
-    calls the generated one, which calls the seam, and each of those interpreted frames moved the
-    depth at which a host file nested ~990 deep stops being read or written (a `RecursionError`
-    two levels sooner: `--install cursor` wrote 987 levels at 82fc1f3c and 985 without this).
-    So the frames between the shim's entry and the call (the generated module's and this module's,
-    this function's own included; none where they are compiled) are given back to the limit for the call, and taken
-    away after it. Outside such an entry (the generated tiers' path, which had the same frames
-    before) the call is as it is."""
-    module = _hostinstall()
-    entries = module._ENTRY_CODES
-    between = 0
-    frame = _sys._getframe(0)
-    while frame is not None:
-        code = frame.f_code
-        if code in entries:
-            break
-        if code.co_filename not in module._BETWEEN_FILES:
-            between = 0
-            break
-        between += 1
-        frame = frame.f_back
-    else:
-        between = 0
-    if not between:
-        return call(*args)
-    limit = _sys.getrecursionlimit()
-    _sys.setrecursionlimit(limit + between)
-    try:
-        return call(*args)
-    finally:
-        _sys.setrecursionlimit(limit)
-
-
 def hi_config_path(host, *_):
     """`configPath(host)`: the hand-written `host_config_path(host)`, as a `str`."""
     return str(_hostinstall().host_config_path(host))
@@ -5887,7 +5849,7 @@ def hi_read_config(path, member=_JS_UNDEFINED, within=_JS_UNDEFINED, *_):
     of it it reads), only that is tagged and every other value is held as read (`_hi_document`)."""
     module = _hostinstall()
     reader = module._read_config
-    return _hi_document(module, reader, _hi_level(reader, _pathlib.Path(path)), member, within)
+    return _hi_document(module, reader, reader(_pathlib.Path(path)), member, within)
 
 
 def _hi_held_dict(loaded, member, within=_JS_UNDEFINED, tag=None):
@@ -5932,7 +5894,7 @@ def _hi_document(module, reader, loaded, member, within=_JS_UNDEFINED):
 def hi_write_config(path, data, *_):
     """`writeConfig(path, data)`: the hand-written `_write_config(Path(path), data)` over the value
     untagged (D8 and D13 as ruled, J97-L; D14 its own OS text); a member `readConfig` held is its value as read."""
-    _hi_level(_hostinstall()._write_config, _pathlib.Path(path), _hi_untagged(data))
+    _hostinstall()._write_config(_pathlib.Path(path), _hi_untagged(data))
     return _JS_UNDEFINED
 
 
@@ -6043,25 +6005,21 @@ def hi_keeps_entry(trimmed, *_):
 
 def hi_same_entry(existing, wanted, *_):
     """`sameEntry(existing, wanted)`: the hand-written `existing == wanted`."""
-    return bool(_hi_level(_operator_eq, _hi_plain(existing), wanted))
+    return bool(_hi_plain(existing) == wanted)
 
 
 def hi_entry_text(existing, *_):
     """`entryText(existing)`: `json.dumps(existing, sort_keys=True)`."""
-    return _hi_level(_hi_sorted_text, _hi_plain(existing))
+    return _hi_sorted_text(_hi_plain(existing))
 
 
 def hi_wanted_text(wanted, *_):
     """`wantedText(wanted)`: `json.dumps(wanted, sort_keys=True)`."""
-    return _hi_level(_hi_sorted_text, wanted)
+    return _hi_sorted_text(wanted)
 
 
 def _hi_sorted_text(value):
     return _json.dumps(value, sort_keys=True)
-
-
-def _operator_eq(a, b):
-    return a == b
 
 
 def hi_lift(value, *_):
@@ -6089,7 +6047,7 @@ def hi_probe_settings(path, member=_JS_UNDEFINED, *_):
         target = path
     try:
         reader = module._read_config
-        return _hi_document(module, reader, _hi_level(reader, target), member)
+        return _hi_document(module, reader, reader(target), member)
     except (module.InstallError, OSError, ValueError, RecursionError):
         return None
 
@@ -6122,46 +6080,6 @@ def _selfupdate():
             import bantamkit.selfupdate as module
         _SELFUPDATE = module
     return _SELFUPDATE
-
-
-def _su_level(call, *args, had=None):
-    """`call(*args)` at the recursion depth the hand-written `update` called it at.
-
-    The hand-written `update` called `record_update` (whose `json.dumps(indent=2)` recurses in
-    Python) and `latest_from_index_payload` called `json_loads` themselves; the shim now calls the
-    generated decision, which calls the seam, and those interpreted frames moved the depth at which
-    a nested record stops being written (a record nested 990 deep: 991 levels written at dfa1f2b3,
-    989 without this, on 3.12). So the frames between the shim's entry and the call (the generated
-    module's and this module's, this function's own included; none where they are compiled) are
-    given back to the limit for the call, and taken away after it, as `_hi_level` does for
-    hostinstall. `had` is the entry under which the hand-written module had one frame of its own
-    between (`update` -> `latest_from_index_payload` -> `json_loads`), not given back. Outside
-    such an entry (a direct call of the generated module) the call is as it is."""
-    module = _selfupdate()
-    entries = module._LEVEL_ENTRIES
-    between = 0
-    frame = _sys._getframe(0)
-    while frame is not None:
-        code = frame.f_code
-        if code in entries:
-            if code is had:
-                between -= 1
-            break
-        if code.co_filename not in module._BETWEEN_FILES:
-            between = 0
-            break
-        between += 1
-        frame = frame.f_back
-    else:
-        between = 0
-    if not between:
-        return call(*args)
-    limit = _sys.getrecursionlimit()
-    _sys.setrecursionlimit(limit + between)
-    try:
-        return call(*args)
-    finally:
-        _sys.setrecursionlimit(limit)
 
 
 def su_refusal(message, *_):
@@ -6206,9 +6124,8 @@ def su_parse_index_text(text, *_):
     """`parseIndexText(text)` -> `[parsed, value]`: `stdlib312.json_loads(text)`, `[False, None]`
     where it raises `ValueError`; anything else raises as it did."""
     try:
-        module = _selfupdate()
-        return [True, _su_level(module._stdlib312.json_loads, text, had=module._LEVEL_UPDATE)]
-    except ValueError:
+        return [True, _selfupdate()._stdlib312.json_loads(text)]
+    except (ValueError, RecursionError):
         return [False, None]
 
 
@@ -6227,7 +6144,7 @@ def su_index_version(payload, *_):
 
 def su_record_update(latest, *_):
     """`recordUpdate(latest)`: the hand-written `record_update(latest)`."""
-    return _su_level(_selfupdate().record_update, latest)
+    return _selfupdate().record_update(latest)
 
 
 def su_render_command(command, *_):

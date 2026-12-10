@@ -5541,14 +5541,24 @@ twenty-three adapter rows are added, one retired, and twenty-eight `[[rebound]]`
     stays**, pending the reviewer's root cause.
   Held by `test_hostinstall_seams.py`.
 - *Depth.* The shim's entry, the generated function and the seam are interpreted frames the
-  hand-written `install` did not have, and they moved the depth at which a host file nested ~990
-  deep stops being written: `--install cursor` wrote a config nested 987 deep at 82fc1f3c and 985
-  before this was closed (a `RecursionError` traceback, exit 1). The seams of the read, the write
-  and the comparisons give those frames back to the recursion limit for the call (`_hi_level`;
-  none on the compiled build, where they are native). Measured equal to 82fc1f3c at every depth
-  930-1011 over twelve shapes (the top level, the entry, the hooks, `--remove-hooks`, the hook tier)
-  on CPython 3.12.13 and 3.11, from the command line (982-992) and on the compiled build. While a
-  read or write runs, the limit is that many frames higher for every thread.
+  hand-written `install` did not have. J97-4 gave them back to the recursion limit around each
+  read, write and comparison (`_hi_level`), and J97-L raised the limit for every install and hook
+  flag (`_headroom`); both raised it for the whole process, so two calls overlapping in two threads
+  left a raised limit behind (2084 after 1000, J97-R) and CPython 3.11 died of SIGBUS in a 512 KiB
+  thread where it had raised `RecursionError`. J97-X (S1) removed both: nothing in G9 sets the
+  limit. The D12 limit (988) is held without it: the host file's dump falls back to `_dumps_flat`,
+  `json.dumps(indent=...)` spelled with a stack of its own, where the encoder meets the limit (equal
+  to `json.dumps` over 20,000 seeded values on 3.11-3.14 and 3,000 in the tests), and
+  `_read_config` spells `json.loads` for a `str` two frames shorter (equal to
+  `stdlib312.json_loads` over 30,000 mutated texts on 3.11-3.14). From the command line every
+  shape (the top level, the entry, `--install-hooks`, `--remove-hooks`) is read and written up to
+  988 levels and refused past it on 3.12, 3.13 and 3.14, as at 6edb3d10. **Moved on 3.11 only (a
+  driver decision, J97-X, the owner may revisit):** CPython 3.11's C parser counts the caller's
+  frames, so a file nested 987-988 deep is refused there from the command line (`... is nested too
+  deeply ...`, exit 1), where 6edb3d10 wrote it and 2ea1bd8e died with a `RecursionError`
+  traceback; up to 986 it is written, as at 2ea1bd8e. A direct call from deep in a caller's stack
+  gets the file written (3.12 and later, any caller depth tried up to 900 frames) or that refusal
+  (3.11), never a `RecursionError` (`test_hostinstall_seams.py`).
 - *The shim.* `bantamkit/hostinstall.py` keeps every public name of the hand-written module (23,
   counted with `vars()` at 82fc1f3c) with its signature, every private name, the three refusal
   classes (the generated ones, named `bantamkit.hostinstall.*`), and the hand-written halves the
@@ -5628,10 +5638,17 @@ runtime rule is new; thirteen adapter rows and three `[[rebound]]` rows are adde
   hand-written `update` did not have: a record nested 990 deep was written 991 levels deep at
   dfa1f2b3 and 989 before this was closed (CPython 3.12.13). The parse and the record seams give
   those frames back to the recursion limit for the call (`_su_level`, as J97-4's `_hi_level`).
-  Measured equal to dfa1f2b3 by bisection, with 0 and 50 caller frames, on 3.12.13 and 3.11.15:
-  the index answer through `update` (9997 / 988 levels) and directly (9997 / 989), the record
-  (991 / 985). On the compiled build these frames are native and invisible to the frame walk;
-  there the record's limit is equal too (991 on 3.12.13).
+  J97-X (S1) removed `_su_level` (it raised the limit for the whole process, and overlapping calls
+  left it raised: 1003 after 1000, J97-R). A `RecursionError` out of the index parse is now the
+  NOT_JSON refusal and one out of the record's `json.dumps` writes nothing (the update answers as
+  for a record it cannot write). **Three narrow bands moved from an answer to a refusal (a driver
+  decision, J97-X, the owner may revisit; migration row 110):** a record nested 992-993 levels
+  deep on 3.12 pure (991-992 compiled) is left as it was where 2ea1bd8e and 6edb3d10 wrote it;
+  an index answer nested 990-991 deep on 3.11 is refused as not JSON where it was read. Past them
+  the answer was a `RecursionError` traceback and is now the same refusal: a record nested
+  994-9,997 deep on 3.12 is left as it was; an index answer nested 992 or more deep on 3.11, 9,998
+  or more on 3.12, 9,999 on 3.13, 9,995-9,997 on the compiled build (D16) is refused as not
+  JSON.
 - *UNRULED, new, reported (D16):* CPython 3.12 parses JSON against a fixed C recursion budget
   (`sys.setrecursionlimit` does not move it), and the compiled build's native frames spend 2-3 of
   it: an index answer nested 9995-9997 deep is refused (`... not with a version ...`) on the pure
@@ -5732,13 +5749,14 @@ tree (49754c2e's code) and its compiled build.
   `json.loads` read it, written back unchanged. Body only, ms (`perf/prof_hooks.py`): hooks
   1.15 before G9, 1.34 at 57ed4824, 1.29 now; install 0.52, 0.58, 0.56. What remains is the
   generated plan over tagged values (`_planned_hooks`, `_without_ours`, `_entry_without_markers`),
-  1.6x the `pathlib` parses (4,600 against 2,800 per 200 runs) and the `_hi_level` frame walks.
+  1.6x the `pathlib` parses (4,600 against 2,800 per 200 runs) and the `_hi_level` frame walks
+  (gone since J97-X).
   Closing it means a seam that plans the hooks over CPython values, which is moving the plan back
   into hand-written Python: not done. Reported: +0.16 ms pure, +0.09 ms compiled, per install or
   remove.
 - *`update` and the update line, reported, not closed.* `update` is 0.011 ms slower pure and
   0.007 ms compiled, once per `--update` (which also asks the package index): two `_su_level`
-  walks (0.65 us each) and the generated decision. The SessionStart line is 2.5 us slower with a
+  walks (0.65 us each, gone since J97-X) and the generated decision. The SessionStart line is 2.5 us slower with a
   record and 0.9 us without, once per session. Not worth a seam or an emitter rule each.
 - *Answers:* J97-3's direct calls (13,422 answers over 430 keys) identical on 885af931,
   57ed4824 and this tree; its 36 CLI runs identical on the three Python trees, Node unchanged;
@@ -5826,7 +5844,7 @@ every Python answer that moved has a row in `docs/python-1.0.0-migration.md` and
 | D9, a user's `null` hook entry | Node (kept) | Python: `keepsEntry` is `trimmed is not None` |
 | D10, a `claude` that cannot be run | Python's sentence | Node: spawn EACCES is "not on PATH" |
 | D11, a directory that cannot be searched | one "cannot read" refusal | both: the presence test refuses an OS error other than ENOENT / ENOTDIR / EBADF / ELOOP (`stdlib312.path_exists`'s set); the OS text is D14's |
-| D12, a file nested past the parsers | one "nested too deeply" refusal | both: `<path> is nested too deeply (more than 988 levels), so this refuses to touch it`, read off the text before parsing; Python also gives the call room on the stack (`_headroom`) and walks the non-finite test iteratively |
+| D12, a file nested past the parsers | one "nested too deeply" refusal | both: `<path> is nested too deeply (more than 988 levels), so this refuses to touch it`, read off the text before parsing; Python walks the non-finite test iteratively and, where `json.dumps` meets the recursion limit, dumps without recursing (`_dumps_flat`); nothing raises the recursion limit (J97-X; `_headroom` is gone), so on 3.11 a file nested 987-988 deep is refused from the command line (row 110) |
 | D13, a parent that is a file | one "cannot write" refusal | both: the mkdir inside the write's refusal; the OS text is D14's |
 | D14, the OS text in a refusal | each runtime's own | nothing: a `ruling:` case per bed (`RULED_D14`), D11 and D13 included |
 | D15, the `command:` line's trailing whitespace | Node | Python: `rstrip` of JavaScript's `\s` |

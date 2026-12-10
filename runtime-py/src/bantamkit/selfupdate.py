@@ -503,7 +503,7 @@ def record_update(latest: str, now: str | None = None) -> bool:
     payload[KEY] = {"distribution": DISTRIBUTION, "latest": latest, "checked_at": stamp}
     try:
         body = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return False
     try:
         handle, temporary = tempfile.mkstemp(
@@ -658,15 +658,6 @@ _BRIDGED = (
 
 _module = sys.modules[__name__]
 
-#: Where the hand-written module called `record_update` and `json_loads` from, and the files of the
-#: frames the generated decision put between (`_su_level` in the adapters gives them back to the
-#: recursion limit for those two calls, so a nested record or answer stops at the same depth).
-_LEVEL_UPDATE = update.__code__
-_LEVEL_ENTRIES = frozenset((_LEVEL_UPDATE, latest_from_index_payload.__code__))
-_BETWEEN_FILES = frozenset(
-    getattr(module, "__file__", None)
-    for module in (_g, sys.modules[_g.__name__.rpartition(".")[0] + "._ts2py_adapters"])
-)
 _ORIGINAL = {name: vars(_module)[name] for name in (*_SYNCED, *(n for n, _, _ in _BRIDGED))}
 _GENERATED_VALUES = {name: getattr(_g, name) for name in _SYNCED}
 _GENERATED = {target: getattr(_g, target) for _, target, _ in _BRIDGED}

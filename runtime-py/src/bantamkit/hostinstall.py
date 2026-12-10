@@ -164,33 +164,6 @@ _BOTH_SPACE = (
 _DEPTH_LIMIT = 988
 
 
-def _headroom() -> int | None:
-    """Room on the interpreter's stack for a file `_DEPTH_LIMIT` deep, whoever the caller is.
-
-    A file the read lets through is walked, compared and written (`json.dumps` with an indent
-    recurses in Python, a frame or two a level) below the caller's own frames, so a caller deep in
-    its own stack (a test runner, a host) met a `RecursionError` at a depth the command line
-    writes. The limit is raised, for the call, to the caller's depth plus twice the file's and a
-    margin, and only ever raised (J97-L, D12: one answer at every depth on both runtimes). Answers
-    the limit to restore, or `None`."""
-    depth = 0
-    frame = sys._getframe(1)
-    while frame is not None:
-        depth += 1
-        frame = frame.f_back
-    need = depth + 2 * _DEPTH_LIMIT + 100
-    limit = sys.getrecursionlimit()
-    if need <= limit:
-        return None
-    sys.setrecursionlimit(need)
-    return limit
-
-
-def _restore(limit: int | None) -> None:
-    if limit is not None:
-        sys.setrecursionlimit(limit)
-
-
 def _too_deep(path: object) -> InstallError:
     return InstallError(
         f"{path} is nested too deeply (more than {_DEPTH_LIMIT} levels), "
@@ -260,8 +233,17 @@ def _read_config(path: Path) -> dict:
     if _nested_deeper_than(text, _DEPTH_LIMIT):
         raise _too_deep(path)
     try:
-        loaded = _stdlib312.json_loads(text)
-    except json.JSONDecodeError as exc:
+        # `_stdlib312.json_loads(text)`, two frames shorter. CPython 3.11's C parser counts the
+        # caller's frames against the recursion limit, and the generated installer put two of
+        # its own between the command line and this read (J97-X, S1: the limit is no longer
+        # raised for the call), so this spells `json.loads` for a `str` -- its BOM refusal, then
+        # the default decoder -- in place, and a file nested as deep reads on 3.11 as it did at
+        # 2ea1bd8e. Errors are pinned to 3.12's text as `json_loads` pins them.
+        if text.startswith("﻿"):
+            raise json.JSONDecodeError("Unexpected UTF-8 BOM (decode using utf-8-sig)", text, 0)
+        loaded = json._default_decoder.decode(text)
+    except json.JSONDecodeError as raw_exc:
+        exc = _stdlib312.pin_json_error(raw_exc)
         raise InstallError(
             f"{path} is not valid JSON, so this refuses to touch it: {exc.msg} "
             f"(line {exc.lineno}, column {exc.colno})"
@@ -398,8 +380,110 @@ def _dump_host_json(data: dict, indent: str) -> str:
     back as `\\u0e44...`. `runtime-ts` reaches the same bytes from `dumpJson`'s ASCII output
     (`hostJsonText`), and `tools/conformance/suites/install.mjs` compares the two.
     """
-    text = json.dumps(data, indent=indent, ensure_ascii=False)
+    try:
+        text = json.dumps(data, indent=indent, ensure_ascii=False)
+    except RecursionError:
+        # `json.dumps` with an indent recurses in Python, a frame a level below the caller's
+        # own, so a file the read let through (`_DEPTH_LIMIT`) met the recursion limit on the
+        # way out from the command line. The same text, spelled without recursion (J97-X, S1:
+        # nothing in this module raises the process-wide recursion limit any more).
+        text = _dumps_flat(data, indent)
     return _LONE_SURROGATE.sub(lambda m: f"\\u{ord(m.group()):04x}", text)
+
+
+def _dumps_flat(data: object, indent: str) -> str:
+    """`json.dumps(data, indent=indent, ensure_ascii=False)`, walked with a stack of its own.
+
+    The pure-Python encoder's rules in its order (`json.encoder._make_iterencode` with the
+    separators `(",", ": ")` an indent implies): a string, `None`, `True`, `False`, an `int`
+    (`int.__repr__`), a `float` (`NaN`, `Infinity`, `-Infinity`, else `float.__repr__`), a list or
+    tuple, a dict (a key a `str`, or a `float`, `bool`, `None` or `int` spelled as the encoder
+    spells it, else `TypeError`), anything else `TypeError`; a container met again inside itself
+    is `ValueError("Circular reference detected")`. Asked only where `json.dumps` met the
+    recursion limit, so a shallower file's text is `json.dumps`' own; the two are compared in
+    `test_hostinstall.py`."""
+    encode = json.encoder.encode_basestring
+    out: list[str] = []
+    on_path: set[int] = set()
+    # ("value", v, level): write v; ("next", iterator, level, is_dict, first): the container's
+    # next item, or its close; ("close", id): the container is off the path.
+    stack: list[tuple] = [("value", data, 0)]
+    while stack:
+        item = stack.pop()
+        kind = item[0]
+        if kind == "close":
+            on_path.discard(item[1])
+            continue
+        if kind == "next":
+            _, it, level, is_dict, first = item
+            for entry in it:
+                lead = ("" if first else ",") + "\n" + indent * (level + 1)
+                if is_dict:
+                    key, value = entry
+                    out.append(lead + encode(_flat_key(key)) + ": ")
+                else:
+                    value = entry
+                    out.append(lead)
+                stack.append(("next", it, level, is_dict, False))
+                stack.append(("value", value, level + 1))
+                break
+            else:
+                out.append("\n" + indent * level + ("}" if is_dict else "]"))
+            continue
+        _, value, level = item
+        if isinstance(value, str):
+            out.append(encode(value))
+        elif value is None:
+            out.append("null")
+        elif value is True:
+            out.append("true")
+        elif value is False:
+            out.append("false")
+        elif isinstance(value, int):
+            out.append(int.__repr__(value))
+        elif isinstance(value, float):
+            out.append(_flat_float(value))
+        elif isinstance(value, (list, tuple, dict)):
+            is_dict = isinstance(value, dict)
+            if not value:
+                out.append("{}" if is_dict else "[]")
+                continue
+            marker = id(value)
+            if marker in on_path:
+                raise ValueError("Circular reference detected")
+            on_path.add(marker)
+            out.append("{" if is_dict else "[")
+            stack.append(("close", marker))
+            stack.append(("next", iter(value.items() if is_dict else value), level, is_dict, True))
+        else:
+            raise TypeError(f"Object of type {value.__class__.__name__} is not JSON serializable")
+    return "".join(out)
+
+
+def _flat_float(value: float) -> str:
+    if value != value:
+        return "NaN"
+    if value == math.inf:
+        return "Infinity"
+    if value == -math.inf:
+        return "-Infinity"
+    return float.__repr__(value)
+
+
+def _flat_key(key: object) -> str:
+    if isinstance(key, str):
+        return key
+    if isinstance(key, float):
+        return _flat_float(key)
+    if key is True:
+        return "true"
+    if key is False:
+        return "false"
+    if key is None:
+        return "null"
+    if isinstance(key, int):
+        return int.__repr__(key)
+    raise TypeError(f"keys must be str, int, float, bool or None, not {key.__class__.__name__}")
 
 
 def _backup_target(path: Path) -> Path:
@@ -478,11 +562,7 @@ def install(host: str, command: str, args: list[str], force: bool = False) -> st
     comparison is against the entry this run WOULD write, so a second run with the same
     command is a no-op that says so rather than a rewrite that looks like work.
     """
-    held = _headroom()
-    try:
-        return _G_INSTALL(host, command, args, force)
-    finally:
-        _restore(held)
+    return _G_INSTALL(host, command, args, force)
 
 
 def this_command() -> tuple[str, list[str]]:
@@ -856,11 +936,7 @@ def install_hooks(
     the same detected indent and literal non-ASCII through `_dump_host_json` (#118) — so the
     bytes this leaves and the bytes `--install` leaves are produced by one function (RULING Q3.5).
     """
-    held = _headroom()
-    try:
-        return _G_INSTALL_HOOKS({"ask": ask, "yes": yes, "tell": tell})
-    finally:
-        _restore(held)
+    return _G_INSTALL_HOOKS({"ask": ask, "yes": yes, "tell": tell})
 
 
 def remove_hooks(
@@ -895,11 +971,7 @@ def remove_hooks(
     launch, and calling it would put command resolution between an operator and the ability to
     undo. That is also why the plan this prints has no `command:` line.
     """
-    held = _headroom()
-    try:
-        return _G_REMOVE_HOOKS({"ask": ask, "yes": yes, "tell": tell})
-    finally:
-        _restore(held)
+    return _G_REMOVE_HOOKS({"ask": ask, "yes": yes, "tell": tell})
 
 
 def has_bantamkit_hooks(path: Path) -> bool:
@@ -1298,17 +1370,6 @@ class _Shim(type(sys)):  # type: ignore[misc]
         if name in _WATCHED:
             _resync()
 
-
-#: The entries whose seams are called at the hand-written depth (`_hi_level` in the adapters): the
-#: hand-written functions called `_read_config` / `_write_config` themselves, and the frames the
-#: generated module and the adapters put between are given back to the recursion limit for the call.
-_ENTRY_CODES = frozenset(
-    fn.__code__ for fn in (install, install_hooks, remove_hooks, has_bantamkit_hooks)
-)
-_BETWEEN_FILES = frozenset(
-    getattr(module, "__file__", None)
-    for module in (_g, sys.modules[_g.__name__.rpartition(".")[0] + "._ts2py_adapters"])
-)
 
 #: `_read_config` as written here. The read seam (`hi_read_config` in the adapters) hands the
 #: generated module only the one member of a host file it reads as tagged values, and holds the
