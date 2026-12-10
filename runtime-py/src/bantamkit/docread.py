@@ -867,18 +867,20 @@ def html_rows(markup: str) -> tuple[str, ...]:
 
 
 
+# G8 DC3-DC5 (ruled "Node", UTF-8, by the owner on 2026-12-10, landed in J98-2): the text codecs
+# a MIME label can name that are not character sets read the bytes as UTF-8, as the Node port
+# does (it has no decoder for them). Until J98-2 `unicode_escape` read `\u00e9` as `é` and let an
+# escaped lone surrogate raise `UnicodeEncodeError` out of `extract`, `raw_unicode_escape` read
+# latin-1 plus `\uXXXX`, `charmap` read latin-1, and `punycode` decoded the digits after the last
+# `-` (3.12's strict-ASCII check of J90-P8F, which this replaces).
+_UTF8_READ_MODULES = frozenset({"unicode_escape", "raw_unicode_escape", "charmap", "punycode"})
+
+
 def _decoded_payload(payload: bytes, charset: str) -> str:
     """`payload` as text under the `charset` label: how, never whether (`_decoded_body`)."""
     try:
-        if _stdlib312.codec_module(charset) == "punycode":
-            # J90-P8F: 3.12's punycode decoded every byte past the last `-` (all of them when
-            # there is none) as STRICT ASCII before it looked at `errors`, so non-ASCII there
-            # raised `UnicodeDecodeError` and the label fell back here. 3.13 decodes those as
-            # bytes and lets `errors="replace"` swallow them (`encodings/punycode.py`,
-            # `punycode_decode`): the same archive read as `''`. This is 3.12's check, asked
-            # first, so the label decides HOW and never WHETHER on every interpreter.
-            cut = payload.rfind(b"-")
-            (payload if cut == -1 else payload[cut + 1:]).decode("ascii")
+        if _stdlib312.codec_module(charset) in _UTF8_READ_MODULES:
+            return payload.decode("utf-8", errors="replace")
         # J90-P8F: the label resolves through CPython 3.12's registry (`stdlib312.codec_decode`),
         # the one `charsets.ts` holds: 3.13/3.14's added aliases are unknown labels here too.
         return _stdlib312.codec_decode(payload, charset, errors="replace")

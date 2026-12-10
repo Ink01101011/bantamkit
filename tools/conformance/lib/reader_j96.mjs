@@ -56,6 +56,11 @@ export const G8_RULINGS = {
   'j96-xml-decl-utf-7.xlsx': { id: 'DX5', side: 'Node' },
   'j96-xml-decl-windows-874.xlsx': { id: 'DX6', side: 'Node' },
   'j96-xml-decl-version-2.0.xlsx': { id: 'DX7', side: 'Python' },
+  'j96-charset-unicode-escape-lone-surrogate.mht': { id: 'DC3', side: 'Node (UTF-8)' },
+  'j96-charset-backslash-escape.mht': { id: 'DC6', side: 'Python' },
+  'j96-charset-trailing-comment.mht': { id: 'DC6', side: 'Python' },
+  'j96-charset-single-quotes.mht': { id: 'DC6', side: 'Python' },
+  'j96-charset-doubled-quotes.mht': { id: 'DC6', side: 'Python' },
 };
 
 // ------------------------------------------------------------------ a raw zip writer
@@ -411,6 +416,32 @@ function j98XmlShapes() {
   };
 }
 
+/**
+ * J98-2: the edges of the charset rulings, both runtimes answering alike since. DC6: the
+ * `Content-Type` parameters as `email.policy.default` parses and re-renders them before
+ * `get_param` reads them (a comment before the value, RFC 2231 `charset*` and its sections, an
+ * encoded word inside the quotes, a comment that never closes, a quote inside a comment, a
+ * duplicate name, the empty RFC 2231 value whose `IndexError` escapes `email`, a UTF-16 RFC 2231
+ * value whose `UnicodeDecodeError` does). DC3-DC5: the text codecs read as UTF-8.
+ */
+function j98CharsetShapes() {
+  return {
+    'charset-comment-before-the-value.mht': mime('charset=(c)cp1252', 'caf=E9'),
+    'charset-rfc2231.mht': mime("charset*=us-ascii'en'cp1252", 'caf=E9'),
+    'charset-rfc2231-sections.mht': mime('charset*0=cp; charset*1=1252', 'caf=E9'),
+    'charset-rfc2231-quoted.mht': mime(`charset*="utf-8''cp1252"`, 'caf=E9'),
+    'charset-encoded-word-in-quotes.mht': mime('charset="=?us-ascii?q?cp1252?="', 'caf=E9'),
+    'charset-comment-never-closes.mht': mime('charset=cp1252 (c', 'caf=E9'),
+    'charset-quote-in-a-comment.mht': mime('format=flowed (a"b); charset=cp1252', 'caf=E9'),
+    'charset-duplicate-name-unquoted.mht': mime('charset=cp1252; charset=utf-8', 'caf=E9'),
+    'charset-rfc2231-empty-value.mht': mime(`charset*="utf-8''"`, 'caf=E9'),
+    'charset-rfc2231-utf16-truncated.mht': mime("charset*=utf-16''%00c%00p", 'caf=E9'),
+    'charset-raw-unicode-escape.mht': mime('charset=raw_unicode_escape', 'caf\\u00e9 =C3=A9', 'quoted-printable'),
+    'charset-charmap.mht': mime('charset=charmap', 'caf=C3=A9 =E9'),
+    'charset-punycode.mht': mime('charset=punycode', 'abc-def'),
+  };
+}
+
 function zipShapes() {
   const plain = SHEET;
   const half = Math.floor(plain.length / 2);
@@ -637,6 +668,7 @@ export function j96Files() {
   for (const [k, v] of Object.entries(zipShapes())) agree[`j96-zip-${k}`] = v;
   for (const [k, v] of Object.entries(j98ZipShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(j98XmlShapes())) agree[`j98-${k}`] = v;
+  for (const [k, v] of Object.entries(j98CharsetShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(xmlShapes())) agree[`j96-xml-${k}.xlsx`] = xmlBook(v);
   for (const [k, v] of Object.entries(xmlEncodedShapes())) agree[`j96-${k}.xlsx`] = rawZip(book({}, v));
   for (const [k, v] of Object.entries(htmlShapes())) agree[`j96-html-${k}.html`] = Buffer.from(v, 'utf8');

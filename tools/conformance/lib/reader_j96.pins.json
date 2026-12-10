@@ -1,50 +1,30 @@
 {
  "j96-charset-backslash-escape.mht": {
-  "python": {
+  "pin": {
    "sniff": "mhtml: a MIME message / MHTML web archive",
    "extract": "mhtml parts=1 text_bytes=5 rows=1:850f7dc43910ff89 omissions=[]"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "mhtml parts=1 text_bytes=6 rows=1:fb1552c13c0c3496 omissions=[]"
   }
  },
  "j96-charset-doubled-quotes.mht": {
-  "python": {
+  "pin": {
    "sniff": "mhtml: a MIME message / MHTML web archive",
    "extract": "mhtml parts=1 text_bytes=6 rows=1:fb1552c13c0c3496 omissions=[]"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "mhtml parts=1 text_bytes=5 rows=1:850f7dc43910ff89 omissions=[]"
   }
  },
  "j96-charset-single-quotes.mht": {
-  "python": {
+  "pin": {
    "sniff": "mhtml: a MIME message / MHTML web archive",
    "extract": "mhtml parts=1 text_bytes=6 rows=1:fb1552c13c0c3496 omissions=[]"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "mhtml parts=1 text_bytes=5 rows=1:850f7dc43910ff89 omissions=[]"
   }
  },
  "j96-charset-trailing-comment.mht": {
-  "python": {
+  "pin": {
    "sniff": "mhtml: a MIME message / MHTML web archive",
    "extract": "mhtml parts=1 text_bytes=5 rows=1:850f7dc43910ff89 omissions=[]"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "mhtml parts=1 text_bytes=6 rows=1:fb1552c13c0c3496 omissions=[]"
   }
  },
  "j96-charset-unicode-escape-lone-surrogate.mht": {
-  "python": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "ERR UnicodeEncodeError: 'utf-8' codec can't encode character '\\ud800' in position 1: surrogates not allowed"
-  },
-  "node": {
+  "pin": {
    "sniff": "mhtml: a MIME message / MHTML web archive",
    "extract": "mhtml parts=1 text_bytes=8 rows=1:eacd54086458cabc omissions=[]"
   }

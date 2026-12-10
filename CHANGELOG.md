@@ -568,6 +568,14 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `dos-874`, `iso885911`) reads its text (`ไทย`); 0.40 let `LookupError: unknown encoding:
     windows-874` escape on CPython 3.11-3.13, and on 3.14 refused the bytes 0x81-0x9F cp874 has no
     character for, which now read as U+0081-U+009F.
+85. **A MIME part labelled with a text codec that is not a character set is read as UTF-8** (owner
+    rulings G8 DC3-DC5 of 2026-12-10, "Node (UTF-8)"). `docread.extract` of an MHTML / `.eml`
+    part labelled `charset=unicode_escape`, `raw_unicode_escape`, `charmap` or `punycode` decodes
+    its bytes as UTF-8 with replacement, as the npm package does: `caf\u00e9` under
+    `unicode_escape` reads `caf\u00e9` (0.40: `café`), and a body escaping a lone surrogate
+    (`A\ud800B`) is read (0.40 let `UnicodeEncodeError: 'utf-8' codec can't encode character
+    '\ud800' in position 1: surrogates not allowed` escape); `caf\xc3\xa9` under `charmap` reads
+    `café` (0.40: `cafÃ©`); `bcher-kva` under `punycode` reads `bcher-kva` (0.40: `bücher`).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -625,7 +633,8 @@ summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the
 (owner rulings of 2026-12-04, #316 G7, J95-4); entry 19 is the hook's same-store check (owner ruling
 G7-1 of 2026-12-10, #316 G7, J98-1); entry 20 is the document reader's zip container (owner rulings
 G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2); entry 21 is its XML parser (owner rulings G8 DX1-DX4
-and DX7 of 2026-12-10, J98-2). Each was measured on the 0.40.0 source and on this tree,
+and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner ruling G8 DC6 of
+2026-12-10, J98-2). Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -754,6 +763,16 @@ Node v26.13.0, with the same input:
     DOCTYPE's internal subset or an entity) are not well-formed (0.40 read them). A declaration's
     version is any run of letters, digits, `.`, `_`, `-`, empty included: `version="2.0"` is read
     (0.40: not well-formed).
+22. **The document reader reads a MIME part's `charset` as Python's `email.policy.default` does**
+    (G8 DC6). `Content-Type` is parsed and re-rendered the way that policy does before the
+    parameter is read: `charset="c\p1252"` is `cp1252` and `charset=cp1252 (comment)` is `cp1252`
+    (0.40 kept the backslash and the comment, found no codec and read `caf�`); `charset='cp1252'`
+    is no charset at all and `charset=""cp1252""` an empty one (0.40 stripped the quotes and read
+    `café`; both now read `caf�`); RFC 2231 values and sections (`charset*=us-ascii'en'cp1252`,
+    `charset*0=cp; charset*1=1252`) are joined, so the checked-in `rfc2231-charset.eml` reads
+    `café au lait` (0.40: `caf� au lait`). A `charset*="utf-8''"` (an empty RFC 2231 value) lets
+    `IndexError: list index out of range` escape `extract`, and a UTF-16 RFC 2231 value cut short
+    `UnicodeDecodeError`, as on Python (0.40 read both).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
