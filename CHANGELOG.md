@@ -566,7 +566,9 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     no tool name, and left the call incomplete.
 99. **`--mcp-report` counts a host-log line nested too deeply instead of failing** (owner ruling of
     2026-12-10, #316 G9 M2). A line nested 100,000 levels deep is counted as unparsable and the
-    report is printed; 0.40 died with a `RecursionError` traceback (exit 1, no report).
+    report is printed; 0.40 died with a `RecursionError` traceback (exit 1, no report). The same
+    holds for a line of bantamkit's own event log: it is counted in `event-records-unreadable`
+    (`mcpreport.parse_event_line` answers `None`), where 0.40 died with the same traceback.
 100. **`mcpreport.render` prints a float window as the npm package does** (owner ruling of
     2026-12-10, #316 G9). `Join(250.0)` prints `window-ms: 250`; 0.40 printed `250.0`. A report
     built from the logs only ever prints integers, where the two always agreed.

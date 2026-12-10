@@ -163,6 +163,22 @@ def test_loads_or_null_is_stdlib312_json() -> None:
     assert A.mr_loads_or_null('{"a": 1, "a": 2}') == {"a": 2}
 
 
+def test_an_event_log_line_nested_past_the_parser_is_one_unreadable_record(tmp_path: Path) -> None:
+    """M2 (ruled as Node, J97-L) reaches the event log too (J97-X, S3): `parse_event_line` reads
+    through the same `loadsOrNull`, so an event line nested past the parser answers `None` and
+    `scan_event_log` counts it unreadable; 0.40 and 2ea1bd8e raised `RecursionError` out of both
+    and `--mcp-report` died with a traceback (`--suite mcpreport`: `... an event-log line nested
+    100,000 levels`)."""
+    deep = '{"v": 1, "x": ' + "[" * 100_000 + "]" * 100_000 + "}"
+    assert M.parse_event_line(deep) is None
+    good = json.dumps({"v": 1, "ts": "2026-08-24T09:00:00.000Z", "tool": "memory_save",
+                       "outcome": "saved", "detail": {}})
+    log = tmp_path / "events.jsonl"
+    log.write_text(f"{deep}\n{good}\n", encoding="utf-8")
+    scan = M.scan_event_log(log)
+    assert (scan.records, scan.unreadable, len(scan.events)) == (2, 1, 1)
+
+
 def test_sorted_by_is_a_stable_python_sort() -> None:
     items = [[3, "b"], [1, "z"], [3, "a"], [1, "z"], [2, "\U0001f600"], [2, "\uffff"]]
     out = A.mr_sorted_by(items, lambda x: [x[0], x[1]])

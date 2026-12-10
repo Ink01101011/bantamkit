@@ -5816,7 +5816,7 @@ every Python answer that moved has a row in `docs/python-1.0.0-migration.md` and
 | divergence (J97-1, J97-3) | ruled | what moved |
 |---|---|---|
 | M1, non-ASCII digits in a duration or stamp | Node | Python: `_MR_TS`, `_MR_CALL_OK`, `_MR_CALL_FAIL` (and the shim's own `_TS`, `_CALL_*`, read when a caller rebinds one) spell `[0-9]` |
-| M2, a host-log line nested past the parser's limit | Node (counted) | Python: `mr_loads_or_null` answers `None` for a `RecursionError` too |
+| M2, a host-log line nested past the parser's limit | Node (counted) | Python: `mr_loads_or_null` answers `None` for a `RecursionError` too. The event log's line parser (`parse_event_line`, `scan_event_log`) reads through the same seam, so an event-log line nested past the parser is one unreadable record (`event-records-unreadable`) and `--mcp-report` prints its report, where 2ea1bd8e raised `RecursionError` (J97-X, S3; `--suite mcpreport`: `… an event-log line nested 100,000 levels`, `test_mcpreport_seams.py`) |
 | M3, CR / U+2028 / U+2029 inside a capture | Node | Python: the three call patterns spell JavaScript's `.` as `[^\n\r\u2028\u2029]` |
 | M4, a duration past 2^53 | Python (exact) | Node: `callArm` keeps such a duration as a `BigInt` (`exactMs`; a `number` below 2^53); `p50` compares with `<` and `>` |
 | P1, a bucket key over parts holding a NUL | Python (distinct) | Node: `pairKey` is `a`'s length, a NUL, `a` and `b`, injective as the tuple is |
@@ -5934,6 +5934,13 @@ besides. Each of the six now keeps the generated module's names as first importe
 (`__bantamkit_generated__`) and puts them back before it captures any. The G7 `hookadapter` binds
 nothing of its generated module at import and answered after a reload already.
 `test_shim_reload.py` (12 cases, each in its own interpreter; 7 red at 6edb3d10).
+
+**S3, the deep event-log line.** M2's seam (`mr_loads_or_null`) also reads the event log, so its
+ruling covers an event-log line nested past the parser: `parse_event_line` answers `None`,
+`scan_event_log` counts the line unreadable and `--mcp-report` prints its report, on both runtimes,
+where 2ea1bd8e raised `RecursionError` (a traceback, exit 1). Named in the M2 row above, migration
+row 99 and CHANGELOG entry 99; pinned by a new `--suite mcpreport` bed (its pins on both sides; the
+22 recorded before are byte-identical) and `test_mcpreport_seams.py`.
 
 ## Concurrency
 

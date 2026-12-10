@@ -446,6 +446,11 @@ const MCPR_BEDS = [
   ['a failure message holding CR after its colon', dbg('Calling MCP tool: memory_save', 0) + dbg("Tool 'memory_save' failed after 0s:\r' failed after 2s: x", 1000)],
   ['matched durations above 2^53 ms', ['9007199254740993', '9007199254740992', '18014398509481985'].map((ms, i) => ok('memory_save', i * 2000, 1, ms)).join(''), undefined,
     [0, 1, 2].map((i) => `${JSON.stringify({ v: 1, ts: at(i * 2000), tool: 'memory_save', outcome: 'saved', detail: {} })}\n`).join('')],
+  // J97-X (S3): M2 reaches the event log too. `parse_event_line` reads through the same
+  // `loadsOrNull`, so an event-log line nested past the parser is one unreadable record on both
+  // runtimes and the report is printed (Python died with a `RecursionError` traceback before G9).
+  ['an event-log line nested 100,000 levels', ok('memory_save', 0, 5), undefined,
+    `{"v": 1, "ts": "${at(0)}", "x": ${'['.repeat(100000)}${']'.repeat(100000)}}\n${JSON.stringify({ v: 1, ts: at(0), tool: 'memory_save', outcome: 'saved', detail: {} })}\n`],
 ];
 function mcpreportSpecs() {
   return MCPR_BEDS.map(([name, text, why, events]) => ({
