@@ -48,6 +48,7 @@ def _checkpoint(path: Path, ids=("A",)) -> Path:
         },
         "handoff": {"next_action": "n", "open_questions": [], "do_not": []},
         "history": [],
+        "retro": [],
     }
     path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return path
@@ -85,3 +86,55 @@ def test_351_item7_working_directory_checkpoint_is_refused_before_any_lock(tmp_p
     assert lock.read_text(encoding="utf-8") == "1\n"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["work", "work.lock"]
     assert list(work.iterdir()) == []
+
+
+# ------------------------------------------------------------------------------------ item 1
+
+
+def test_351_item1_temp_is_fsynced_before_the_rename_and_the_directory_after(tmp_path, monkeypatch):
+    """The checkpoint temp reaches the disk before its name replaces the checkpoint, and the
+    rename is made durable by fsyncing the directory. Mutation: write the temp with
+    `pyWriteTextExclusive` again (no fsync), or drop `pyFsyncDir`, and the order below breaks."""
+    import os
+    import stat
+
+    path = _checkpoint(tmp_path / "cp.json")
+    events = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd):
+        kind = "dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"
+        events.append(f"fsync {kind}")
+        return real_fsync(fd)
+
+    def replace(a, b, **kw):
+        events.append(f"replace {Path(b).name}")
+        return real_replace(a, b, **kw)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    assert _out(path)["result"] == "ok"
+    assert events == ["fsync file", "replace cp.json", "fsync dir"]
+
+
+def test_351_item1_a_failed_fsync_refuses_and_leaves_the_checkpoint(tmp_path, monkeypatch):
+    """An fsync that fails (EIO) is the write's failure: the existing `checkpoint unwritable`
+    sentence with the checkpoint's path, the temp removed, the checkpoint byte for byte."""
+    import errno
+    import os
+
+    path = _checkpoint(tmp_path / "cp.json")
+    before = path.read_bytes()
+
+    def fsync(fd):
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    answer = _out(path)
+    assert answer == {
+        "result": "error",
+        "reason": "checkpoint unwritable, last log line uncommitted: "
+        f"[Errno 5] {os.strerror(errno.EIO)}: {str(path)!r}",
+    }
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cp.json", "cp.json.log.jsonl"]

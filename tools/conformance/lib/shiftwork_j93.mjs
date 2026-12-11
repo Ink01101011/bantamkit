@@ -836,6 +836,30 @@ for (const [label, cp] of [['empty', ''], ['dot', '.'], ['dot-slash', './']]) {
   }
 }
 
+// ---- item 1: the checkpoint's temp is fsynced before the rename and its directory after it
+// (the house pattern, `retentionfs.ts`); a draft does the same for each brief and the checkpoint.
+// The trace names each fsync by the inode it reached; 2ea1bd8e traced the renames alone.
+const TEMP_OF = (name) => `${name}.<pid>.<random>.tmp`;
+add({
+  name: 'j101/fsync-clock-out-temp-then-directory',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('trace'), OUT(), FAULT('off')],
+  agree: true,
+  literal: [[2, (v) => v, [`fsync ${TEMP_OF('checkpoint.json')}`, `rename ${TEMP_OF('checkpoint.json')} -> checkpoint.json`, 'fsync .']]],
+});
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-fsync-each-temp-then-its-directory',
+    files: {},
+    calls: [FAULT('trace'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }, FAULT('off')],
+    agree: true,
+    literal: [[2, (v) => v, [`fsync ${TEMP_OF('b/a.md')}`, `rename ${TEMP_OF('b/a.md')} -> b/a.md`, 'fsync b', `fsync ${TEMP_OF('job.json')}`, `rename ${TEMP_OF('job.json')} -> job.json`, 'fsync .']]],
+  });
+}
+
 export const J93_SPECS = specs;
 export const J93_DRAFT_SPECS = draftSpecs;
 

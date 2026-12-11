@@ -104,8 +104,8 @@ import {
   pyLexists,
   pyMkdirParents,
   pyParent,
-  pyWriteBytesExclusive,
-  pyWriteTextExclusive,
+  pyFsyncDir,
+  pyWriteExclusiveSynced,
 } from './memory/pyfs.js';
 import { dumpJson, fromJs, parseJsonHostDepth, PyJSONDecodeError, toJs, type PyValue } from './pyjson.js';
 import { budget, refusal, type BudgetView, type Dimension } from './jobbudget.js';
@@ -1389,8 +1389,11 @@ function clockOutLocked(
   // caller could not write is, to the caller, the checkpoint.
   const tmp = `${real}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
-    pyWriteTextExclusive(tmp, `${dumpJson(doc, { indent: 2 })}\n`);
+    // #351 item 1: the temp is fsynced before the rename and the directory after it, so a power
+    // cut never leaves the name pointing at blocks that were not written (an empty checkpoint).
+    pyWriteExclusiveSynced(tmp, `${dumpJson(doc, { indent: 2 })}\n`, true);
     pyReplace(tmp, real);
+    pyFsyncDir(pyParent(real));
   } catch (e) {
     if (!(e instanceof PyOSError)) throw e;
     // `contextlib.suppress(OSError)` — the cleanup's own failure is not the story.
@@ -1538,8 +1541,9 @@ function landed(dest: string, data: string): void {
   pyMkdirParents(pyParent(dest));
   const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
-    pyWriteBytesExclusive(tmp, data);
+    pyWriteExclusiveSynced(tmp, data, false); // #351 item 1, as clock_out's temp
     pyReplace(tmp, dest);
+    pyFsyncDir(pyParent(dest));
   } catch (e) {
     try {
       pyUnlink(tmp);

@@ -4859,6 +4859,47 @@ def py_write_bytes_exclusive(path, text, *_):
     return _JS_UNDEFINED
 
 
+def py_write_exclusive_synced(path, text, newlines, *_):
+    """`pyWriteExclusiveSynced` (pyfs.ts, #351 item 1): `py_write_text_exclusive` (`newlines`) or
+    `py_write_bytes_exclusive`, then the buffer flushed and `os.fsync` of the descriptor before the
+    close, so the rename that follows publishes blocks that are on the disk. The OSError of the
+    open, the write or the fsync is CPython's own, as before."""
+    target = _pathlib.Path(path)
+    if newlines:
+        with target.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            _os.fsync(handle.fileno())
+    else:
+        with target.open("xb") as handle:
+            handle.write(text.encode("utf-8"))
+            handle.flush()
+            _os.fsync(handle.fileno())
+    return _JS_UNDEFINED
+
+
+def py_fsync_dir(directory, *_):
+    """`pyFsyncDir` (pyfs.ts, #351 item 1): the reference's `_fsync_dir` (retention), best effort:
+    POSIX only, the directory opened read-only and fsynced, any OSError swallowed; whether a sync
+    was made."""
+    if _os.name == "nt":
+        return False
+    try:
+        fd = _os.open(directory, _os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        _os.fsync(fd)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            _os.close(fd)
+        except OSError:
+            pass
+
+
 def py_read_bytes_equal(path, text, *_):
     """`pyReadBytesEqual` (pyfs.ts): `Path(path).read_bytes() == text.encode("utf-8")`, which it
     ports (`shiftwork.py`'s existing-brief test)."""

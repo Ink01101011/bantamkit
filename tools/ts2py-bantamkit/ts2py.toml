@@ -1360,6 +1360,20 @@ why = "Python is the reference: `pyWriteBytesExclusive` ports `Path.open('xb').w
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyWriteExclusiveSynced"
+py_name = "py_write_exclusive_synced"
+kind = "function"
+why = "Python is the reference (#351 item 1): `pyWriteExclusiveSynced` is `pyWriteTextExclusive` (`newlines` true) or `pyWriteBytesExclusive` followed by `os.fsync` of the descriptor before the close (its doc comment); the adapter is `Path.open('x'|'xb')`, `write`, `flush`, `os.fsync(handle.fileno())`, so the OSError of each step is CPython's own and the ENOSPC sentences keep their bytes. `--suite shiftwork` (`j101/fsync-*`) traces the fsync before the rename on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyFsyncDir"
+py_name = "py_fsync_dir"
+kind = "function"
+why = "Python is the reference (#351 item 1): `pyFsyncDir` is the house pattern's `fsyncDir` (retentionfs.ts, the reference's `_fsync_dir`): on POSIX the directory opened read-only and `os.fsync`ed, every OSError swallowed, nothing on Windows (a directory cannot be opened for fsync there); the adapter is that body. `--suite shiftwork` (`j101/fsync-*`) traces the directory sync after the rename on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyReadBytesEqual"
 py_name = "py_read_bytes_equal"
 kind = "function"

@@ -22,6 +22,7 @@ const checkpoint = (path, ids = ['A']) => {
     state: { repo: { branch: 'b', head_sha: 'abc1234', dirty: false }, artifacts: [], external: [] },
     handoff: { next_action: 'n', open_questions: [], do_not: [] },
     history: [],
+    retro: [],
   };
   writeFileSync(path, `${JSON.stringify(doc, null, 2)}\n`);
   return path;
@@ -60,5 +61,65 @@ test('#351 item 7: a checkpoint path of "" or "." is refused before any lock is 
   assert.equal(readFileSync(join(root, 'work.lock'), 'utf8'), '1\n');
   assert.deepEqual(readdirSync(root).sort(), ['work', 'work.lock']);
   assert.deepEqual(readdirSync(work), []);
+  rmSync(root, { recursive: true, force: true });
+});
+
+// ------------------------------------------------------------------------------------- item 1
+
+const fsMod = (await import('node:fs')).default;
+const { syncBuiltinESMExports } = await import('node:module');
+const swap = (patch) => {
+  const saved = Object.fromEntries(Object.keys(patch).map((k) => [k, fsMod[k]]));
+  Object.assign(fsMod, patch);
+  syncBuiltinESMExports();
+  return () => {
+    Object.assign(fsMod, saved);
+    syncBuiltinESMExports();
+  };
+};
+
+test('#351 item 1: the temp is fsynced before the rename and the directory after it', () => {
+  // Mutation: write the temp without `fsyncSync` or drop `pyFsyncDir`, and the order breaks.
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  const events = [];
+  const { fsyncSync, fstatSync, renameSync } = fsMod;
+  const restore = swap({
+    fsyncSync: (fd) => {
+      events.push(`fsync ${fstatSync(fd).isDirectory() ? 'dir' : 'file'}`);
+      return fsyncSync(fd);
+    },
+    renameSync: (a, b) => {
+      events.push(`replace ${String(b).split('/').pop()}`);
+      return renameSync(a, b);
+    },
+  });
+  try {
+    assert.equal(out(path).result, 'ok');
+  } finally {
+    restore();
+  }
+  assert.deepEqual(events, ['fsync file', 'replace cp.json', 'fsync dir']);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#351 item 1: a failed fsync refuses with the checkpoint path and leaves the checkpoint', () => {
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  const before = readFileSync(path);
+  const restore = swap({
+    fsyncSync: () => {
+      throw Object.assign(new Error('EIO: i/o error, fsync'), { code: 'EIO', errno: -5, syscall: 'fsync' });
+    },
+  });
+  let answer;
+  try {
+    answer = out(path);
+  } finally {
+    restore();
+  }
+  assert.deepEqual(answer, { result: 'error', reason: `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '${path}'` });
+  assert.deepEqual(readFileSync(path), before);
+  assert.deepEqual(readdirSync(root).sort(), ['cp.json', 'cp.json.log.jsonl']);
   rmSync(root, { recursive: true, force: true });
 });

@@ -57,6 +57,7 @@ import { randomBytes } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -825,6 +826,63 @@ export function pyWriteBytesExclusive(path: string, text: string): void {
     writeFileSync(path, Buffer.from(text, 'utf8'), { flag: 'wx' });
   } catch (e) {
     throw asPyOSError(e, path, undefined, 'crt');
+  }
+}
+
+/**
+ * #351 item 1: `pyWriteTextExclusive` (`durable` false: `pyWriteBytesExclusive`) made durable — the
+ * same O_EXCL create and the same bytes, then `os.fsync` of the file before it is closed, so the
+ * rename that follows never publishes a name whose blocks a power cut can still lose. Every byte
+ * is written or a `PyOSError` is thrown (CPython's buffered writer writes all or raises); a failed
+ * fsync is CPython's OSError with no filename, which the caller puts its own path into.
+ */
+export function pyWriteExclusiveSynced(path: string, text: string, newlines: boolean): void {
+  let fd: number;
+  try {
+    fd = openSync(path, 'wx', 0o666);
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+  try {
+    const data = Buffer.from(newlines ? pyNewlineOut(text) : text, 'utf8');
+    let done = 0;
+    while (done < data.length) {
+      const n = writeSync(fd, data, done, data.length - done);
+      if (n <= 0) throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO', errno: -5, syscall: 'write' });
+      done += n;
+    }
+    fsyncSync(fd);
+  } catch (e) {
+    throw asPyOSError(e, undefined, undefined, 'crt');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * #351 item 1: fsync a directory so a rename into it is durable — `retentionfs.ts`'s `fsyncDir`,
+ * the house pattern: POSIX only (Windows cannot open a directory for fsync), best effort, never
+ * throws. Answers whether a sync was made.
+ */
+export function pyFsyncDir(dir: string): boolean {
+  if (process.platform === 'win32') return false;
+  let fd: number;
+  try {
+    fd = openSync(dir, 'r');
+  } catch {
+    return false;
+  }
+  try {
+    fsyncSync(fd);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      /* best effort */
+    }
   }
 }
 

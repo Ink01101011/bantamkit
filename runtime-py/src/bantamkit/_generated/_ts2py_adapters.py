@@ -4018,6 +4018,40 @@ def py_write_bytes_exclusive(path, text, *_):
     return _JS_UNDEFINED
 
 
+def py_write_exclusive_synced(path, text, newlines, *_):
+    target = _pathlib.Path(path)
+    if newlines:
+        with target.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            _os.fsync(handle.fileno())
+    else:
+        with target.open("xb") as handle:
+            handle.write(text.encode("utf-8"))
+            handle.flush()
+            _os.fsync(handle.fileno())
+    return _JS_UNDEFINED
+
+
+def py_fsync_dir(directory, *_):
+    if _os.name == "nt":
+        return False
+    try:
+        fd = _os.open(directory, _os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        _os.fsync(fd)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            _os.close(fd)
+        except OSError:
+            pass
+
+
 def py_read_bytes_equal(path, text, *_):
     return _pathlib.Path(path).read_bytes() == text.encode("utf-8")
 
