@@ -1331,15 +1331,15 @@ async function runIn(ctx, home) {
       cases.push({ name: `J103-B1 #120 PINNED PER SIDE — ${side} skips the anchored file and names it`, kind: 'json', expected: [['zz-anchored.md'], ['reply names zz-anchored.md']], actual: skippedFiles(got) });
     }
 
-    // J100-1 (#334): A HAND-EDITED `!!set` VALUE, an existing difference pinned as it stands.
-    // `!!set` is a core-schema tag like the ruled `!!str 5` (codec.mjs), and Node refuses it the
-    // same way, by the `!` indicator; but PyYAML CONSTRUCTS a Python `set`, which the store then
-    // carries where #120's eight shapes carry a string or a list, so Python's answer depends on
-    // the field: a description is read and printed as `{'a'}`, an extra key is read, `keywords`
-    // is refused by the store's own check, and `links` raises `TypeError` out of recall and save.
-    // No ruling covers the Python half (docs/porting.md, "a hand-edited `!!set` value"), so the
-    // answers are compared under an UNRULED ruling and each side is pinned as a literal; a
-    // one-member set, because `str()` of a larger one prints in hash order.
+    // J100-1 (#334), J103-B5: A HAND-EDITED `!!set` VALUE. `!!set` is a core-schema tag like the
+    // ruled `!!str 5` (codec.mjs), and BOTH runtimes refuse the file by the `!` indicator with the
+    // codec's sentence (owner ruling Q4, 2026-12-11: Node's answer). Until J103-B5 this was an
+    // UNRULED difference: PyYAML (0.40.x, then J103-B1's named hold) built a Python `set`, so a
+    // description was read and printed as `{'a'}`, an extra key was read, `keywords` was refused by
+    // the store's own check, and `links` raised `TypeError: 'set' object is not iterable` out of
+    // recall and save (a regression since G3 85c59588; CLOSED). The answers are compared side to
+    // side, and each side is pinned to the refusal (the #120 refusal: recall raises, save skips the
+    // file and names it, the index omits it, the file is left as it was).
     {
       const SET = '!!set {a}';
       const q = 'zz set fact healthy';
@@ -1359,64 +1359,14 @@ async function runIn(ctx, home) {
                 ? unb64(r.index_text)
                 : `${r.status}${(r.skipped ?? []).map((x) => ` [skipped ${unb64(x.reason)}]`).join('')}`,
         ).concat([readOr(join(root, 'facts', 'zz-set.md'))]);
-      const UNRULED_SET =
-        'UNRULED DIVERGENCE (J100-1): not ruled in docs/porting.md and not fixed. A hand-edited ' +
-        '`!!set` value: Node refuses the file by the `!` indicator (the #120 refusal, as for the ' +
-        'ruled `!!str`), and Python reads a `set` that the store then answers per field. Pinned as ' +
-        'it stands; the owner has not chosen a side.';
-      // Each side's answer as measured on 2026-12-11 (base 2ea1bd8e); the file is unchanged on both.
       const refused = 'malformed fact file zz-set.md: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"';
-      const nodeAnswers = (file) => [
+      const answers = (file) => [
         `MemoryValidationError: ${refused}`,
         `MemoryValidationError: ${refused}`,
         `saved [skipped ${refused}]`,
         `MemoryValidationError: ${refused}`,
         file,
       ];
-      const files = Object.fromEntries(variants.map(([label, text]) => [label, text]));
-      const keywordsRefused = "fact 'zz-set' in zz-set.md: keywords must be a list of strings";
-      const SET_PINS = {
-        description: {
-          python: [
-            ["zz-set: {'a'}", 'healthy: about healthy'],
-            ["zz-set: {'a'}", 'healthy: about healthy'],
-            'saved',
-            "- [[fresh-fact]] (project) — a brand new subject\n- [[healthy]] (project) — about healthy\n- [[zz-set]] (project) — {'a'}\n",
-            files.description,
-          ],
-          node: nodeAnswers(files.description),
-        },
-        links: {
-          python: [
-            "TypeError: 'set' object is not iterable",
-            "TypeError: 'set' object is not iterable",
-            "TypeError: 'set' object is not iterable",
-            "TypeError: 'set' object is not iterable",
-            files.links,
-          ],
-          node: nodeAnswers(files.links),
-        },
-        keywords: {
-          python: [
-            `MemoryValidationError: ${keywordsRefused}`,
-            `MemoryValidationError: ${keywordsRefused}`,
-            `saved [skipped ${keywordsRefused}]`,
-            `MemoryValidationError: ${keywordsRefused}`,
-            files.keywords,
-          ],
-          node: nodeAnswers(files.keywords),
-        },
-        'an extra key': {
-          python: [
-            ['zz-set: zz set fact', 'healthy: about healthy'],
-            ['zz-set: zz set fact', 'healthy: about healthy'],
-            'saved',
-            '- [[fresh-fact]] (project) — a brand new subject\n- [[healthy]] (project) — about healthy\n- [[zz-set]] (project) — zz set fact\n',
-            files['an extra key'],
-          ],
-          node: nodeAnswers(files['an extra key']),
-        },
-      };
       variants.forEach(([label, text], i) => {
         const r = runBoth(`set-${i}`, { 'facts/healthy.md': factFile('healthy'), 'facts/zz-set.md': text }, [
           recall(q, null, false),
@@ -1424,12 +1374,12 @@ async function runIn(ctx, home) {
           save('project', 'fresh-fact', 'a brand new subject', 'body'),
           indexText(),
         ]);
-        cases.push({ name: `ruling: J100-1 a hand-edited !!set ${label} — the answers`, kind: 'json', expected: r.py, actual: r.nd, ruling: UNRULED_SET });
+        cases.push({ name: `J103-B5 a hand-edited !!set ${label}: both runtimes refuse the file — the answers`, kind: 'json', expected: r.py, actual: r.nd });
         for (const [side, got, root] of [['python', r.py, r.roots.py], ['node', r.nd, r.roots.node]]) {
           cases.push({
-            name: `J100-1 a hand-edited !!set ${label}: PINNED PER SIDE — ${side}'s recall, stamped recall, save, index text and the file after`,
+            name: `J103-B5 a hand-edited !!set ${label}: ${side} refuses it by the ! indicator — recall, stamped recall, save, index text and the file after`,
             kind: 'json',
-            expected: SET_PINS[label][side],
+            expected: answers(text),
             actual: show(got, root),
           });
         }
