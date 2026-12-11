@@ -775,6 +775,46 @@ To keep such a fact readable, rewrite its frontmatter in the plain form each ent
     object under two keys was written `a: &id001 2026-01-02` / `b: *id001`; it is now written in
     full under each key.
 
+Entries 194-197 land the same ruling for the grants config, and J102-A F19 (#316, J103-B2): the
+Python package reads `config.yaml` with the reader compiled from the npm package's
+(`runtime-ts/src/memory/grantconfig.ts`), not with PyYAML, and refuses a store pin naming another
+account's home as the npm package does. Each new answer is the npm package's. A config that is
+refused stops the MCP server at start (`invalid memory config <path>: <reason>`), as the npm
+package's did; the prompt hook then injects no recall and says so only in the hook log. To keep a grant,
+write `config.yaml` as one root `extra_stores:` key holding a block list (`- ../shared`) or a
+one-line flow list (`[../shared, ../other]`) of plain or quoted paths.
+
+194. **A grants config written with YAML the reader does not implement is refused, not granted.**
+    `extra_stores: &a [g]` granted `<config dir>/g` in 0.40; it is now `invalid memory config
+    <path>: extra_stores must be a list of paths`, and so is an aliased or tagged list (`*x`,
+    `!!seq [g]`). A merge key, a `!!map` root and a document on the `---` line are `a tag, an
+    anchor, an alias or a second document is outside this reader`; a `%YAML` or `%TAG` directive,
+    a flow mapping document and a quoted or explicit key are `expected a mapping`; a flow mapping
+    under another key (`a flow mapping is outside this
+    reader`), a flow sequence over lines and a comment touching `]` (`an unterminated flow
+    sequence`), a document end `...`, a nested mapping and a folded item (`line <n> is not a root
+    "key: value" mapping entry`), a BOM, a trailing comma, and an item on the line after its `-`.
+    An anchored or tagged item is read as its text (`- &x g`: `granted store does not exist:
+    <dir>/&x g`), and so is an escape (`"\x67"` is `x67`). Rewrite: the plain form above.
+195. **A refused grants config names the reader's reason, not PyYAML's.** `extra_stores:
+    [unclosed` was `invalid memory config <path>: while parsing a flow sequence` with PyYAML's
+    marks; it is now `invalid memory config <path>: an unterminated flow sequence`. A second
+    document, a block scalar, a list as a key, an empty flow item and a nested sequence are refused
+    in the reader's words; `"g\t"`, `"a\0b"`, `- !!str 3`, `- - g` and `- !!binary Zw==` name
+    the path the reader read (`gt`, `a0b`, `!!str 3`, `- g`, `!!binary Zw==`); a raw NUL in a
+    path is `extra_stores must be a list of paths` (was `unacceptable character #x0000`).
+196. **A grants config holding a value PyYAML could not construct is read.** `k: 2001-02-30`,
+    `2001-02-30: x`, `k: 2001-02-03 25:00:00` and a 5,000-digit int beside `extra_stores: [g]`
+    raised `ValueError` in 0.40 (1.0.0's branch refused them with that reason); `g` is now
+    granted. `extra_stores: [2001-02-30]` is `extra_stores must be a list of paths`. A flow
+    sequence nested 1,000 deep raised `RecursionError` in 0.40; it is now `a nested sequence is
+    outside this reader`, at any depth, in linear time.
+197. **A store pin naming another account's home is refused.** `BANTAMKIT_MEMORY_DIR=~root/mem`
+    resolved through passwd to `/var/root/mem` in 0.40 (then `Permission denied`), and `~root`
+    bound `/var/root`; both now raise `RuntimeError: Could not determine home directory.`, the
+    error an unknown user (`~nobody-here/mem`) always raised. `~` and `~<you>` are unchanged.
+    Rewrite: the absolute path, `/var/root/mem`.
+
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
 (#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
@@ -1088,6 +1128,19 @@ Node v26.13.0, with the same input:
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
     said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with
     an uncaught `Error`. The OS text after the colon is each package's own (D14).
+
+Entries 75 and 76 come with the grants config read moving to one reader on both packages (owner
+ruling R5, #316, J103-B2):
+
+75. **A grants config path holding a NUL is refused as not a list of paths.** `extra_stores:
+    [g<NUL>]` raised `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a
+    string, Uint8Array, or URL without null bytes. ...` out of `loadGrants`; it is now
+    `MemoryValidationError: invalid memory config <path>: extra_stores must be a list of paths`, the
+    Python package's answer since J89-5d (a crash is a bug).
+76. **A grants config nested deep enough to overflow the stack is refused by name.** A flow
+    sequence nested 20,000 deep (from about 4,400 levels, measured once) was `invalid memory config
+    <path>: Maximum call stack size exceeded`; it is now `... a nested sequence is outside this
+    reader`, as every shallower nesting already was. The reader no longer recurses.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

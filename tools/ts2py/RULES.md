@@ -618,7 +618,17 @@ measure apart from the save it sits in):
 `bantamkit.memory.layers`). No construct and no runtime helper was added: nine adapter rows and
 three TS refactors.
 
-**The config reader is not compiled, by ruling.** J89-5 stopped on it: layers.ts read `config.yaml`
+**J103-B2 (owner ruling R5, 2026-12-11): the config reader IS compiled now.** `grantconfig.ts` is in
+the G1-G4 call beside layers.ts; the two rows below are RETIRED (adapters 106/107, `yaml.safe_load`),
+and its one import outside the call, `resolveImplicitTag`, is a row onto the compiled codec
+(`_generated/pyyaml.py`). No rule was added: three TS rewrites with Node's answers unchanged (a
+`trimEnd()` as `/^---\s*$/`, a `\s` inside a class spelled out with `\x0b` / `\x0c`, and the flow
+sequence read in one pass instead of by recursion; 763,330 old/new Node calls equal but 3, where
+the old reader overflowed Node's stack). `pyExpanduser`'s row refuses `~<another user>` with
+CPython's unknown-user `RuntimeError`, as Node (J102-A F19). The text that follows is the J89-5b
+state, kept as the record.
+
+**WAS (J89-5b to J103-B2): the config reader is not compiled, by ruling.** J89-5 stopped on it: layers.ts read `config.yaml`
 with its own reduction of `yaml.safe_load`, so compiling it would have moved Python off PyYAML. The
 orchestrator ruled option (b): Python keeps PyYAML for the config, as #315's owner ruling kept it
 for fact files. The reader (`firstTokenTab`, `parseConfigDocument` and their helpers) moved, byte
@@ -629,8 +639,8 @@ reader's language — ...` in `--suite recall-strings`).
 
 | TypeScript | Python | Why it is the same function |
 |---|---|---|
-| `firstTokenTab` (`memory/grantconfig.ts`) | `yaml.safe_load(text)` (one load per text, shared with the next row); the 1-based `[line, column]` of the mark of a `ScannerError` whose problem is exactly `found character '\t' that cannot start any token`, else null; since J89-5d a `ValueError` (a scalar PyYAML resolves but cannot construct) or `RecursionError` from the load is held for the next row, not raised | Python is the reference (the ruling): it is the reference's `_token_tab`. Until J89-5d a non-YAML error left `loadGrants` raw from here, as it left `load_grants`; J89-5d ruled that a crash is a bug, so it is refused by name instead |
-| `parseConfigDocument` (`memory/grantconfig.ts`) | `yaml.safe_load(text)` converted: `None` `{kind: 'null'}`; a dict `{kind: 'mapping', entries}`, a Map of its `str` keys only (`data.get('extra_stores')` matches no other); a list entry `{kind: 'seq', items}`, each `str` item `{kind: 'str', value}` and any other `{kind: 'other', value: null}`; any other entry or document `{kind: 'other'...}`; a `yaml.YAMLError` a `_JsError` with `str(e)`; since J89-5d a held `ValueError` a `_JsError` with `str(e)`, a held `RecursionError` one with `the document is nested too deeply to read`, and a `str` item holding NUL `{kind: 'other'}` (a NUL names no path, so the list is not of paths) | Python is the reference: the compiled validator asks exactly the reference's questions (`is None`, `isinstance(dict)`, `isinstance(list)`, `all(isinstance(p, str))`) of the converted value, and interpolates `str(e)` as `{e}` |
+| ~~`firstTokenTab` (`memory/grantconfig.ts`)~~ RETIRED (J103-B2: compiled) | WAS: `yaml.safe_load(text)` (one load per text, shared with the next row); the 1-based `[line, column]` of the mark of a `ScannerError` whose problem is exactly `found character '\t' that cannot start any token`, else null; since J89-5d a `ValueError` (a scalar PyYAML resolves but cannot construct) or `RecursionError` from the load is held for the next row, not raised | Python is the reference (the ruling): it is the reference's `_token_tab`. Until J89-5d a non-YAML error left `loadGrants` raw from here, as it left `load_grants`; J89-5d ruled that a crash is a bug, so it is refused by name instead |
+| ~~`parseConfigDocument` (`memory/grantconfig.ts`)~~ RETIRED (J103-B2: compiled) | WAS: `yaml.safe_load(text)` converted: `None` `{kind: 'null'}`; a dict `{kind: 'mapping', entries}`, a Map of its `str` keys only (`data.get('extra_stores')` matches no other); a list entry `{kind: 'seq', items}`, each `str` item `{kind: 'str', value}` and any other `{kind: 'other', value: null}`; any other entry or document `{kind: 'other'...}`; a `yaml.YAMLError` a `_JsError` with `str(e)`; since J89-5d a held `ValueError` a `_JsError` with `str(e)`, a held `RecursionError` one with `the document is nested too deeply to read`, and a `str` item holding NUL `{kind: 'other'}` (a NUL names no path, so the list is not of paths) | Python is the reference: the compiled validator asks exactly the reference's questions (`is None`, `isinstance(dict)`, `isinstance(list)`, `all(isinstance(p, str))`) of the converted value, and interpolates `str(e)` as `{e}` |
 | `pyIsFile`, `pyResolve`, `pyStatIsDir`, `pyCwd`, `pyExpanduser`, `pyIsAbsolute` (`memory/pyfs.ts`) | `Path.is_file()`, `str(Path.resolve())`, `S_ISDIR(os.stat().st_mode)`, `str(Path.cwd())`, `str(Path.expanduser())`, `PurePath.is_absolute()`, of the path as given (no `_store_path`: the reference called pathlib on it directly, so a NUL in a granted path is still CPython's `ValueError` from `resolve`) | Python is the reference: each is the pathlib call its doc comment names |
 | `pyRepr` (`memory/pyfs.ts`) | `py_repr` (the J87-3 row) | pyfs.ts re-exports pysem.ts's `pyRepr` |
 

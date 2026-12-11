@@ -145,7 +145,11 @@ or a `ruling: UNRULED DIVERGENCE (J89-5b) load_grants — …` case (7: CPython 
 `load_grants` never caught), a non-ruled `J89-5b outcome bit per side: …` companion each, and the
 two per-side literals `LITERAL: J89-5b python|node: load_grants over the config family, every
 answer`; `recall-strings` 261 cases, 50 ruled, 0 failures. `ts2py` recompiles `layers.py` in the
-G1/G2/G3 call. **J89-5c generated the dream** (#316 G3 U3): the
+G1/G2/G3 call. **J103-B2 (owner ruling R5) retired the family's rulings:** `grantconfig.ts` is
+compiled too, so each document is an agreeing `J103-B2 config family, one reader: …` case with the
+per-side literals `LITERAL: J103-B2 python|node: …`, the scanner-diagnostics ruling and the
+`~someone-else` ruling (J102-A F19) are agreeing cases with a literal each; `recall-strings` 224
+cases, 0 ruled. **J89-5c generated the dream** (#316 G3 U3): the
 J89-2 `ruling: UNRULED DIVERGENCE absolutise: \`tonight\` spelled with U+0131` went STALE by design
 (ruled on J89-5: node is right) and is an agreeing `J89-5c absolutise: …` case with a literal per
 side, joined by U+0130 and `yeſterday` (U+017F); red against 053569d5's hand-written python (6

@@ -161,6 +161,26 @@ the rows above, and Node moved on none; Python and Node then differed on 95, the
 held `!!set` shape (J100-1, unruled here; J103-B5 settles it as Node's) and 9 controls that
 differed before (an empty or comment-only frontmatter, the pinned description-list ruling).
 
+| # | change | pinned by | recorded in `docs/porting.md` |
+|---|---|---|---|
+| 194 | the grants config (`config.yaml`) is read by the package's own reader, not PyYAML: a document using YAML it does not implement is refused where 0.40 granted it — an anchor or alias (`extra_stores: &a [g]`, `*x`), a merge key, a tag (`!!str g`, `!!seq [g]`), a `%YAML` / `%TAG` directive, a document end `...`, a flow mapping, a key nested under another key, a quoted or explicit (`? k`) key, a `\x` / `\u` escape, a flow sequence over lines, a comment touching `]`, a BOM, a trailing comma, a block item on the next line, a folded scalar (28 documents); `Memory.layered` raises and the MCP server refuses to start (`invalid memory config <path>: <reason>`) | `--suite recall-strings`: `J103-B2 config family, one reader: <document>` and `LITERAL: J103-B2 python: load_grants over the config family, every answer`; `test_memory_layers.py``::test_a_config_outside_the_readers_language_is_refused_as_node_does`, `…::test_a_config_only_pyyaml_read_no_longer_grants` | *J103-B2: the grants config by the generated reader* |
+| 195 | a config refused before is refused in the reader's sentence, not PyYAML's (`extra_stores: [unclosed` was `while parsing a flow sequence ...` with marks, now `an unterminated flow sequence`), or after reading another path (`- !!str 3` names `!!str 3`, `"g\t"` names `gt`, `"a\0b"` names `a0b`, `- - g` names `- g`, `- !!binary Zw==` names `!!binary Zw==`); a raw NUL in a grant is `extra_stores must be a list of paths` (was PyYAML's `unacceptable character #x0000`) | `--suite recall-strings` (as row 194) and `J103-B2 a config outside the reader's language: both give the reader's reason` with its literal | *J103-B2: the grants config by the generated reader* |
+| 196 | a config 0.40 raised on (`ValueError`, `RecursionError`) and J89-5d refused by CPython's reason is read as the reader reads it: an impossible date or hour under another key or as a key (`k: 2001-02-30`), and a 5,000-digit int, are not constructed (the reader asks only whether a value is a string), so the grant is GRANTED; an impossible date as a grant is `extra_stores must be a list of paths`; a flow sequence 1,000 (or 20,000) deep is `a nested sequence is outside this reader`, in milliseconds | `--suite recall-strings` (as row 194); `test_memory_layers.py` (the 1,000- and 20,000-deep nodes) | *J103-B2: the grants config by the generated reader* |
+| 197 | `BANTAMKIT_MEMORY_DIR=~<another user>/...` (`~root/mem`, `~root`) raises `RuntimeError: Could not determine home directory.`, as an unknown user always did; 0.40 resolved any account through passwd (`~root/mem` -> `/var/root/mem`). `~` and `~<you>` are unchanged | `--suite recall-strings`: `J103-B2 ~someone-else: …`, `J103-B2 BANTAMKIT_MEMORY_DIR=~someone-else: …` and their literals; `test_memory_layers.py``::test_a_pin_naming_another_account_is_refused_as_node_refuses_it` | *J103-B2: the grants config by the generated reader* |
+
+**How rows 194-197 were measured (J103-B2).** Owner ruling R5 (2026-12-11) moves the grants config
+off PyYAML too, and J102-A F19 the pin's `~<another user>`. "Before" is 0.40.0 (`git archive
+v0.40.0`, `runtime-py/src` alone on `sys.path`, CPython 3.12.13) over the 48 family documents, the
+scanner case, 1,000-, 5,000- and 20,000-deep sequences and three pins; it equals 8e8b7869 (the tree
+before J103-B2) except the seven J89-5d documents, where 0.40.0 raised `ValueError` /
+`RecursionError` and 8e8b7869 refused by CPython's reason. "After" is this tree. The sweep (1,633
+calls a side, `docs/porting.md`) moved Python on 881 calls, all in these rows, and Node on 2 (npm
+entries 75, 76); Python and Node then answer the same on every call. **To keep a grant:** write
+`config.yaml` in the plain form, one root `extra_stores:` key whose value is a block list
+(`- ../shared`) or a one-line flow list (`[../shared, ../other]`) of plain or quoted paths, comments
+and a leading `---` allowed; no anchors, tags, merge keys, flow mappings or escapes. **To pin
+another account's store,** write its absolute path (`/var/root/mem`), not `~root/mem`.
+
 **The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
 and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a
 missing directory and `..` (`briefs/nosuch/../F1.md`) is refused as not a file, where 0.40's npm

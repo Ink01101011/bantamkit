@@ -43,7 +43,7 @@ for these modules, and `tools/ts2py` (a Rust compiler built on oxc; its subset i
 |---|---|---|---|
 | `workplan.py` | `workplan.ts` | 1 — Core | `bantamkit/workplan.py` |
 | `pyyaml.py`, `factfile.py` | `memory/pyyaml.ts`, `memory/factfile.ts` | 1 — Core | `bantamkit/memory/factcodec.py` |
-| `store.py`, `native.py`, `retrieval.py`, `usage.py`, `queries.py`, `layers.py`, `dream.py`, `component.py`, `skills.py` (#316 G6) | `memory/*.ts`, same names | 1 — Core | `bantamkit/memory/<name>.py` |
+| `store.py`, `native.py`, `retrieval.py`, `usage.py`, `queries.py`, `layers.py`, `grantconfig.py` (J103-B2; read through `layers.py`), `dream.py`, `component.py`, `skills.py` (#316 G6) | `memory/*.ts`, same names | 1 — Core | `bantamkit/memory/<name>.py` |
 | `pricing.py`, `tokenledger.py`, `jobbudget.py` | `pricing.ts`, `tokenledger.ts`, `jobbudget.ts` | 1 — Core (token accounting) | `bantamkit/<name>.py` |
 | `logsegment.py` | `storage/logsegment.ts` | 1 — Core | `bantamkit/storage/logsegment.py` |
 | `lock.py`, `hotindex.py`, `nativefact.py` (J103-B1), `coldindex.py`, `retention.py`, `tiers.py` | `storage/*.ts`, same names | 1 — Core (the storage layer, #204) | `bantamkit/storage/<name>.py` |
