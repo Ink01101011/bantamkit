@@ -32,6 +32,9 @@
  *   runs, and this install's own -> `this_command`, `hook_command`, `_own_hook_command`. Ruled
  *   different (docs/porting.md, "--install's recorded command"): each runtime names its own
  *   launcher, and only Node has a kept install (`thisCommand` below, the `npx`-cache arm);
+ * - `olderCommands`: the commands an older release of THIS runtime wrote for the launcher that is
+ *   running now (#316 J103-A5) -> `_older_commands` (a virtual environment's base interpreter,
+ *   which `this_command` named until J97-L); none on Node (below, with its history);
  * - `quoted`: a name in a refusal between single quotes, as given (ruled as Node 2026-12-10; the
  *   hand-written `repr` until J97-L);
  * - `commandLine`: the report's `command:` line, trimmed at the end of JavaScript's `\s` (D15,
@@ -651,6 +654,37 @@ export function ownCommand(options: CommandOptions = {}): { command: string; arg
   if (code !== 0) throw new InstallError(`${refused}: ${lastLine(output)}`);
   if (!existsSync(cli)) throw new InstallError(`${refused} but left no ${cli}`);
   return { command: node, args: [cli] };
+}
+
+/** A command an older release of this runtime wrote into a host for the launcher running now. */
+export interface OlderCommand {
+  readonly command: string;
+  readonly args: string[];
+}
+
+/**
+ * The commands an OLDER RELEASE OF THIS RUNTIME wrote for the launcher that is running now, which
+ * `install` replaces without `--force` (#316 J103-A5). Each one is an entry this process's own
+ * launcher would have written before a fix changed the spelling, so it is ours and stale, never
+ * somebody else's. Hook entries need none of this: every command the Python package ever wrote
+ * for a hook names `bantamkit` and ends in ` --hook`, so `isLegacyOurs` already claims one without
+ * its marker (measured from a scratch venv on the starting SHA: seven entries, not eight).
+ *
+ * NONE ON NODE, AND THAT IS READ OFF THE HISTORY (`git log -L` over `thisCommand`):
+ *
+ *   - v0.29.0 to v0.33.x wrote `npx -y bantamkit-mcp` (73758e58). Its ARGS differ from every entry
+ *     written since, so it is not the same launcher's entry with another command: it is still the
+ *     ordinary "different settings" refusal;
+ *   - v0.34.0 (24c0e76a, J51-4) on wrote `<process.execPath> <dist/cli.js>`, the kept install's
+ *     `cli.js` on an `npx` cache (J51-9a), and that is what this release writes for the same
+ *     launcher. A different node binary or a moved `cli.js` is another launcher, not an older
+ *     spelling of this one.
+ *
+ * The Python half is `_older_commands()`: from a virtual environment, the base interpreter
+ * `this_command()` resolved the venv's link to until J97-L, with the same args.
+ */
+export function olderCommands(_options: CommandOptions = {}): OlderCommand[] {
+  return [];
 }
 
 /** The one command all seven hook entries run: `shlexJoin([command, ...args, '--hook'])`. */

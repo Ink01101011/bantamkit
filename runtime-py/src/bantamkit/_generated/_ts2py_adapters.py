@@ -5048,6 +5048,11 @@ def hi_own_hook_command(*_):
     return _hostinstall()._own_hook_command()
 
 
+def hi_older_commands(*_):
+    older = _hostinstall()._older_commands()
+    return [{"command": command, "args": list(args)} for command, args in older]
+
+
 def hi_hook_line(command, args, *_):
     return _hostinstall().hook_command(command, args)
 

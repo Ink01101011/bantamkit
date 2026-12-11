@@ -621,6 +621,35 @@ def this_command() -> tuple[str, list[str]]:
     return str(_stdlib312.path_resolve(Path(sys.executable))), ["-m", "bantamkit.mcpserver"]
 
 
+def _older_commands() -> list[tuple[str, list[str]]]:
+    """The commands an older release of this package wrote for the launcher running now.
+
+    #316 J103-A5. Until J97-L `this_command()` resolved a virtual environment's interpreter to the
+    base interpreter it links to (`str(Path(sys.executable).resolve())`, since #88), which cannot
+    import bantamkit. An entry with that command and this run's args is ours and stale, so
+    `install` replaces it without `--force` and says so (a hook entry it wrote is claimed already:
+    its command names `bantamkit` and ends in ` --hook`, `_is_legacy_ours`). Empty outside a
+    virtual environment, when the console script is what runs (its command never changed), and
+    when the two spellings are one string. An observation: any failure is no older command.
+    """
+    try:
+        argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
+        if (
+            argv0 is not None
+            and argv0.name.startswith("bantamkit-mcp")
+            and _stdlib312.path_exists(argv0)
+        ):
+            return []
+        if sys.prefix == sys.base_prefix:
+            return []
+        base = str(_stdlib312.path_resolve(Path(sys.executable)))
+        if base == os.path.abspath(sys.executable):
+            return []
+        return [(base, ["-m", "bantamkit.mcpserver"])]
+    except Exception:  # noqa: BLE001 - an observation; see the docstring
+        return []
+
+
 # ==============================================================================================
 # `--install-hooks` / `--remove-hooks` — the SEVEN hook entries in `~/.claude/settings.json`
 # ==============================================================================================

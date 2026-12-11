@@ -1016,3 +1016,20 @@ test('a claude on PATH that cannot be run is not on PATH (D10)', { skip: process
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// #316 J103-A5: the commands an older npm release wrote for the launcher running now. None: v0.29.0
+// to v0.33.x wrote `npx -y bantamkit-mcp` (other ARGS, so the ordinary "different settings"
+// refusal), and v0.34.0 on wrote `<process.execPath> <dist/cli.js>`, this release's own spelling.
+// The Python package's list is the base interpreter of its venv (J97-L); `install` replaces such an
+// entry without `--force`. Here an entry that differs only in its command is still refused.
+test('no older npm release wrote another command for this launcher, so nothing is migrated', async () => {
+  const seams = await import('../dist/hostinstallseams.js');
+  assert.deepEqual(seams.olderCommands(), []);
+  await withHome(async (hostinstall, root) => {
+    const path = join(root, '.cursor', 'mcp.json');
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ mcpServers: { bantamkit: { command: '/usr/bin/node', args: [CMD] } } }));
+    assert.throws(() => hostinstall.install('cursor', process.execPath, [CMD]), /different settings/);
+    assert.doesNotMatch(hostinstall.install('cursor', process.execPath, [CMD], true), /upgrade:/);
+  });
+});

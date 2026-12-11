@@ -2444,6 +2444,13 @@ why = "Ruled per runtime, as `ownCommand`: the hand-written `_own_hook_command()
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
+name = "olderCommands"
+py_name = "hi_older_commands"
+kind = "function"
+why = "Each runtime's own history (#316 J103-A5): the commands an older release of THIS runtime wrote for the launcher running now, which the generated `install` replaces without `--force`. Python: the hand-written `_older_commands()`, from a virtual environment the base interpreter `this_command()` resolved its link to until J97-L (`str(Path(sys.executable).resolve())`, args `-m bantamkit.mcpserver`), `[]` elsewhere and on any exception. Node: `[]`, since no older npm release wrote another command for the same launcher (`npx -y bantamkit-mcp` before v0.34.0 had other args). `--suite install` (the older-venv-entry cases, a real scratch venv)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
 name = "hookLine"
 py_name = "hi_hook_line"
 kind = "function"

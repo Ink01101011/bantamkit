@@ -509,6 +509,116 @@ def test_this_command_from_a_venv_names_the_venv_interpreter(
     assert M.this_command() == (str(base.resolve()), ["-m", "bantamkit.mcpserver"])
 
 
+def _fake_venv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
+    """A venv interpreter that is a link to a base one, as `this_command` reads it (J97-L)."""
+    base = tmp_path / "base" / "python3"
+    base.parent.mkdir()
+    base.write_text("", encoding="utf-8")
+    link = tmp_path / "venv" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(base)
+    monkeypatch.setattr(sys, "argv", ["-m"])
+    monkeypatch.setattr(sys, "executable", str(link))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    return base, link
+
+
+def test_the_older_command_from_a_venv_is_the_base_interpreter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#316 J103-A5: what `this_command` wrote from a venv until J97-L, and nothing elsewhere."""
+    base, _link = _fake_venv(monkeypatch, tmp_path)
+    assert M._older_commands() == [(str(base.resolve()), ["-m", "bantamkit.mcpserver"])]
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "base"))
+    assert M._older_commands() == []
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    script = tmp_path / "venv" / "bin" / "bantamkit-mcp"
+    script.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    assert M._older_commands() == []
+
+
+@pytest.mark.parametrize("host", ["cursor", "copilot", "claude-desktop"])
+def test_an_entry_an_older_release_wrote_from_this_venv_is_replaced(
+    home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str
+) -> None:
+    """#316 J103-A5: the entry differs from this run's only in naming the base interpreter, so it
+    is ours and stale: replaced without `--force`, with one line saying so. Any other command, or
+    the base interpreter with other args, is refused as before."""
+    import os
+
+    base, link = _fake_venv(monkeypatch, tmp_path)
+    args = ["-m", "bantamkit.mcpserver"]
+    path = M.host_config_path(host)
+    key = M.config_key(host)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    older = M.entry_for(host, str(base.resolve()), args)
+    path.write_text(json.dumps({key: {"bantamkit": older}}), encoding="utf-8")
+    report = M.install(host, os.path.abspath(link), args)
+    assert (
+        "  upgrade: replaced the entry an older bantamkit wrote here, which ran "
+        + str(base.resolve())
+    ) in report.splitlines()
+    assert json.loads(path.read_text(encoding="utf-8"))[key]["bantamkit"] == M.entry_for(
+        host, os.path.abspath(link), args
+    )
+    stale = str(base.resolve())
+    others = (M.entry_for(host, "/usr/bin/python3", args), M.entry_for(host, stale, []))
+    for other in others:
+        path.write_text(json.dumps({key: {"bantamkit": other}}), encoding="utf-8")
+        with pytest.raises(M.InstallError, match="different settings"):
+            M.install(host, os.path.abspath(link), args)
+
+
+def test_a_real_venv_migrates_the_entry_its_base_interpreter_wrote(tmp_path: Path) -> None:
+    """#316 J103-A5, end to end: a real scratch venv (no pip; this test's own site-packages through
+    a `.pth`), a scratch HOME, `python -m bantamkit.mcpserver --install cursor`. The entry 5dd8f340
+    wrote from that venv (the resolved base interpreter, J97-L's defect) is replaced with no
+    `--force`; an entry naming any other interpreter is still refused, and the file kept."""
+    import os
+    import subprocess
+    import sysconfig
+
+    venv = tmp_path / "venv"
+    subprocess.run(
+        [getattr(sys, "_base_executable", sys.executable), "-m", "venv", "--without-pip", venv],
+        check=True,
+        timeout=120,
+    )
+    python = venv / "bin" / "python"
+    site = subprocess.run(
+        [str(python), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+        check=True, capture_output=True, text=True, timeout=60,
+    ).stdout.strip()
+    Path(site, "zz-deps.pth").write_text(sysconfig.get_paths()["purelib"] + "\n", encoding="utf-8")
+    src = str(Path(M.__file__).resolve().parent.parent)
+    real = os.path.realpath(python)
+    assert real != str(python)
+    for command, want in ((real, 0), ("/usr/bin/python3", 1)):
+        home = tmp_path / f"home-{want}"
+        (home / ".cursor").mkdir(parents=True)
+        cfg = home / ".cursor" / "mcp.json"
+        older = {"command": command, "args": ["-m", "bantamkit.mcpserver"]}
+        seeded = json.dumps({"mcpServers": {"bantamkit": older}})
+        cfg.write_text(seeded, encoding="utf-8")
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "USERPROFILE": str(home)}
+        env["PYTHONPATH"] = src
+        done = subprocess.run(
+            [str(python), "-B", "-m", "bantamkit.mcpserver", "--install", "cursor"],
+            cwd=home, env=env, capture_output=True, text=True, timeout=120,
+        )
+        assert done.returncode == want, done.stderr
+        if want == 0:
+            line = f"  upgrade: replaced the entry an older bantamkit wrote here, which ran {real}"
+            assert line in done.stdout.splitlines()
+            entry = json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["bantamkit"]
+            assert entry == {"command": str(python), "args": ["-m", "bantamkit.mcpserver"]}
+        else:
+            assert "different settings" in done.stderr
+            assert cfg.read_text(encoding="utf-8") == seeded
+
+
 def _walk_deeper_than(text: str, limit: int) -> bool:
     """The character walk `_nested_deeper_than` was until J97-X: the reference it is held to."""
     depth = 0

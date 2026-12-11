@@ -6199,6 +6199,15 @@ def hi_own_hook_command(*_):
     return _hostinstall()._own_hook_command()
 
 
+def hi_older_commands(*_):
+    """`olderCommands(options)`: the hand-written `_older_commands()`, as `{command, args}` items:
+    the commands an older release of this package wrote for the launcher running now (#316
+    J103-A5; from a virtual environment, the base interpreter `this_command()` named until J97-L).
+    Node's is empty."""
+    older = _hostinstall()._older_commands()
+    return [{"command": command, "args": list(args)} for command, args in older]
+
+
 def hi_hook_line(command, args, *_):
     """`hookLine(command, args)`: the hand-written `hook_command(command, args)`, `shlex.join`."""
     return _hostinstall().hook_command(command, args)
