@@ -1061,6 +1061,26 @@ add({
   });
 }
 
+// ---- J101-X (item 4 of J101-R): a draft to `<existing>/` (a trailing separator) overwrote the
+// job there: `lexists` answered false (ENOTDIR) while the rename landed on the file itself. It is
+// now refused as the name without the separator is, and the job is left byte for byte.
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-to-an-existing-job-with-a-trailing-slash-is-refused',
+    files: ckpt(baseDoc()),
+    calls: [{ fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/checkpoint.json/', briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+    agree: true,
+    literal: [
+      [0, (v) => String(v.reason).endsWith('/checkpoint.json/ already exists; shiftwork_draft never overwrites a job'), true],
+      [0, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true],
+      [0, leftIn('b/a.md'), false],
+    ],
+  });
+}
+
 export const J93_SPECS = specs;
 export const J93_DRAFT_SPECS = draftSpecs;
 

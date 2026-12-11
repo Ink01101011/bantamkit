@@ -883,6 +883,11 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one being written) is now refused at
      once and left as it is: `checkpoint lock is a file no clock-out wrote, nothing written:
      <lock>` (a new sentence), from `clock_out` and `draft` alike.
+130. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X).
+     `draft(checkpoint='cp.json/', write=True)` beside an existing `cp.json` overwrote that job
+     (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR) while the rename landed on
+     `cp.json`. It now answers `checkpoint cp.json/ already exists; shiftwork_draft never
+     overwrites a job`, the answer `cp.json` gets, and writes nothing.
 
 ### Changed (npm)
 
@@ -1165,6 +1170,11 @@ Node v26.13.0, with the same input:
     clock-out writes (anything but empty, `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one
     being written) is now refused at once and left as it is: `checkpoint lock is a file no clock-out
     wrote, nothing written: <lock>` (a new sentence), from `clockOut` and `draft` alike.
+59. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X; the
+    Python package's entry 130). `draft({ checkpoint: 'cp.json/', write: true })` beside an existing
+    `cp.json` overwrote that job (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR)
+    while the rename landed on `cp.json`. It now answers `checkpoint cp.json/ already exists;
+    shiftwork_draft never overwrites a job`, the answer `cp.json` gets, and writes nothing.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

@@ -64,6 +64,20 @@ test('#351 item 7: a checkpoint path of "" or "." is refused before any lock is 
   rmSync(root, { recursive: true, force: true });
 });
 
+test('J101-X: a draft to an existing job with a trailing slash is refused', () => {
+  // Item 4 of J101-R. Mutation: drop the `pyLexists(real)` test in `draftWriteLocked`: `cp.json`
+  // holds the drafted job.
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  const before = readFileSync(path);
+  const cp = `${path}/`;
+  const drafted = toJs(sw.draft({ job: fromJs(JOB), tickets: fromJs([TICKET]), repo: fromJs(REPO), checkpoint: fromJs(cp), briefsDir: fromJs(join(root, 'b')), write: fromJs(true) }));
+  assert.deepEqual(drafted, { result: 'error', reason: `checkpoint ${cp} already exists; shiftwork_draft never overwrites a job`, written: [] });
+  assert.deepEqual(readFileSync(path), before);
+  assert.deepEqual(readdirSync(root), ['cp.json']);
+  rmSync(root, { recursive: true, force: true });
+});
+
 // ------------------------------------------------------------------------------------- item 1
 
 const fsMod = (await import('node:fs')).default;

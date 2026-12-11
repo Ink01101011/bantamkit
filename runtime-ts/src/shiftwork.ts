@@ -1914,7 +1914,9 @@ function draftWriteLocked(
   briefs: readonly DraftBrief[],
   answer: Map<string, PyValue>,
 ): PyValue {
-  if (pyLexists(checkpoint)) {
+  // J101-X (item 4 of J101-R): `cp.json/` does not exist to `lexists` (ENOTDIR) but resolves to
+  // `cp.json`, the file the rename lands on: the job there is refused, as by its own name.
+  if (pyLexists(checkpoint) || pyLexists(real)) {
     return draftError(`checkpoint ${checkpoint} already exists; shiftwork_draft never overwrites a job`, []);
   }
   const pending: { path: string; bytes: string }[] = [];

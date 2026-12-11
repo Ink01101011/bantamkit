@@ -218,6 +218,24 @@ def test_j101x_the_fsync_is_plain_fsync_off_darwin(tmp_path, monkeypatch):
     assert calls == ["fsync", "fsync"]
 
 
+def test_j101x_a_draft_to_an_existing_job_with_a_trailing_slash_is_refused(tmp_path):
+    """J101-X (item 4 of J101-R): `draft(checkpoint='cp.json/')` beside a job overwrote it:
+    `lexists('cp.json/')` is false (ENOTDIR) while the rename lands on `cp.json`. Mutation: drop
+    the `pyLexists(real)` test in `draftWriteLocked` and `cp.json` holds the drafted job."""
+    path = _checkpoint(tmp_path / "cp.json")
+    before = path.read_bytes()
+    cp = f"{path}/"
+    briefs = str(tmp_path / "b")
+    drafted = ops.draft(JOB, [TICKET], REPO, checkpoint=cp, briefs_dir=briefs, write=True)
+    assert drafted == {
+        "result": "error",
+        "reason": f"checkpoint {cp} already exists; shiftwork_draft never overwrites a job",
+        "written": [],
+    }
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cp.json"]
+
+
 # ------------------------------------------------------------------------------------ item 5
 
 
