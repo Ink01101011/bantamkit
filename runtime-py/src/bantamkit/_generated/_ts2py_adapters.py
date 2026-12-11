@@ -4625,3 +4625,36 @@ def pid_alive(pid, *_):
     except OSError:
         return None
     return True
+
+
+_LOCK_BEATS = {}
+_LOCK_BEAT_COUNT = [0]
+
+
+def beat_start(lock, every_ms, *_):
+    import threading as _threading
+
+    if isinstance(every_ms, bool) or not isinstance(every_ms, (int, float)) or not every_ms >= 1:
+        return 0
+    stop = _threading.Event()
+    seconds = int(every_ms) / 1000
+
+    def beat():
+        while not stop.wait(seconds):
+            try:
+                _os.utime(lock)
+            except OSError:
+                pass
+
+    _threading.Thread(target=beat, name="bantamkit-lock-beat", daemon=True).start()
+    _LOCK_BEAT_COUNT[0] += 1
+    handle = _LOCK_BEAT_COUNT[0]
+    _LOCK_BEATS[handle] = stop
+    return handle
+
+
+def beat_stop(handle, *_):
+    stop = _LOCK_BEATS.pop(handle, None)
+    if stop is not None:
+        stop.set()
+    return _JS_UNDEFINED

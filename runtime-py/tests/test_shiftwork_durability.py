@@ -308,3 +308,32 @@ def test_351_item3_a_holder_whose_lock_was_taken_writes_nothing(tmp_path, monkey
     ledger = Path(str(path) + ".log.jsonl").read_text(encoding="utf-8")
     lines = [json.loads(x) for x in ledger.splitlines()]
     assert lines[-1]["event"] == "uncommitted" and lines[-1]["unit"] == "A"
+
+
+# ------------------------------------------------------------------------------------ item 4
+
+
+def test_351_item4_a_holder_slower_than_the_window_keeps_its_lock_young(tmp_path, monkeypatch):
+    """A clock-out longer than the stale window lost its lock to the first waiter that judged it
+    by mtime. The holder now refreshes it every third of the window: here the rename sleeps three
+    windows (`LOCK_STALE_MS` = 300) and the lock is younger than one when it wakes. Mutation:
+    drop the `beatStart` in `acquireLock` and the lock is about 900 ms old."""
+    import os
+    import time
+
+    monkeypatch.setattr(ops, "LOCK_STALE_MS", 300)
+    path = _checkpoint(tmp_path / "cp.json")
+    lock = tmp_path / "cp.json.lock"
+    ages = []
+    real_replace = os.replace
+
+    def replace(a, b, *rest, **kw):
+        if str(b) == str(path):
+            time.sleep(0.9)
+            ages.append(time.time() - lock.stat().st_mtime)
+        return real_replace(a, b, *rest, **kw)
+
+    monkeypatch.setattr(os, "replace", replace)
+    assert _out(path)["result"] == "ok"
+    assert len(ages) == 1 and ages[0] < 0.3, ages
+    assert not lock.exists()

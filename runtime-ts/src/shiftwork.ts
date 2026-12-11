@@ -115,7 +115,7 @@ import { CANDIDATE_DIMENSIONS, spent } from './experiment.js';
 import { searchArchived } from './storage/retention.js';
 import { statStamp } from './storage/statstamp.js';
 // #351 (J101-1): what the lock asks of the host, an adapter module (not compiled).
-import { lockHostName, pidAlive } from './lockhost.js';
+import { beatStart, beatStop, lockHostName, pidAlive } from './lockhost.js';
 // J93-3 (#316 G5): the pure half, generated for Python; this module is the I/O half around it.
 import {
   accountingRefusal,
@@ -323,6 +323,12 @@ export interface ClockOptions {
    * tests monkeypatch the module constant instead. Nothing on the wire reads it.
    */
   lockWaitMs?: number;
+  /**
+   * #351 (J101-1) A TEST SEAM, like `lockWaitMs`: the stale window, `LOCK_STALE_MS` in the product.
+   * A waiter judges another holder's lock by it, and this holder's heartbeat refreshes its own
+   * lock every third of it. Python's `bantamkit.shiftwork.LOCK_STALE_MS` is handed in as it.
+   */
+  lockStaleMs?: number;
   /** #260: the units this one discovered, as `shiftwork_clock_out`'s `follow_ups` hands them. */
   followUps?: unknown;
   /** #261: `{adopt?, retire?}`, as `shiftwork_clock_out`'s `agreements` hands it. */
@@ -1138,7 +1144,7 @@ export function clockOut(
   if (here !== null) return here;
   const real = realTarget(path);
   const lock = `${real}.lock`;
-  const { held, refusal: locked } = acquireLock(lock, options.lockWaitMs ?? LOCK_WAIT_MS, LOCK_STALE_MS);
+  const { held, refusal: locked } = acquireLock(lock, options.lockWaitMs ?? LOCK_WAIT_MS, options.lockStaleMs ?? LOCK_STALE_MS);
   if (locked !== null) return locked;
   try {
     return clockOutLocked(path, real, unitId, status, handoffPatch, historyEntry, accounting, options, held);
@@ -1211,7 +1217,10 @@ function acquireLock(lock: string, waitMs: number, staleMs: number): { held: Hel
       }
       return { held: null, refusal: null };
     }
-    return { held: { path: lock, content }, refusal: null };
+    // #351 item 4: the heartbeat. A clock-out longer than the stale window lost its lock to the
+    // first waiter that judged it by its mtime; the holder now sets that mtime to now every third
+    // of the window, from a thread of its own, until it releases the lock.
+    return { held: { path: lock, content, beat: beatStart(lock, Math.floor(staleMs / 3)) }, refusal: null };
   }
 }
 
@@ -1222,6 +1231,8 @@ function acquireLock(lock: string, waitMs: number, staleMs: number): { held: Hel
 interface HeldLock {
   path: string;
   content: string;
+  /** #351 item 4: the heartbeat's handle (`beatStart`), stopped by `releaseLock`. */
+  beat: number;
 }
 
 /** Does `held`'s file still hold the bytes this process wrote? */
@@ -1235,7 +1246,9 @@ function stillHeld(held: HeldLock): boolean {
 
 /** Remove the lock, and only if it is still this process's: a lock it lost is the winner's. */
 function releaseLock(held: HeldLock | null): void {
-  if (held === null || !stillHeld(held)) return;
+  if (held === null) return;
+  beatStop(held.beat);
+  if (!stillHeld(held)) return;
   try {
     unlinkSync(held.path);
   } catch {

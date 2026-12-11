@@ -263,3 +263,35 @@ test('#351 item 3: a holder whose lock was taken writes nothing and leaves the o
   assert.equal(last.event, 'uncommitted');
   rmSync(root, { recursive: true, force: true });
 });
+
+// ------------------------------------------------------------------------------------- item 4
+
+test('#351 item 4: a holder slower than the window keeps its lock young', () => {
+  // Mutation: drop the `beatStart` in `acquireLock`: the lock is about 900 ms old when the
+  // rename, which sleeps three windows (`lockStaleMs` 300), wakes.
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  const lock = `${path}.lock`;
+  const { renameSync, statSync } = fsMod;
+  const ages = [];
+  const restore = swap({
+    renameSync: (a, b) => {
+      if (String(b) === path) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 900);
+        ages.push(Date.now() - statSync(lock).mtimeMs);
+      }
+      return renameSync(a, b);
+    },
+  });
+  let answer;
+  try {
+    answer = out(path, 'A', { lockStaleMs: 300 });
+  } finally {
+    restore();
+  }
+  assert.equal(answer.result, 'ok');
+  assert.equal(ages.length, 1);
+  assert.ok(ages[0] < 300, JSON.stringify(ages));
+  assert.equal(readdirSync(root).includes('cp.json.lock'), false);
+  rmSync(root, { recursive: true, force: true });
+});

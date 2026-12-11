@@ -1972,3 +1972,17 @@ name = "pidAlive"
 py_name = "pid_alive"
 kind = "function"
 why = "Node builtin (#351 item 2): `process.kill(pid, 0)` is kill(2) with signal 0, `os.kill(pid, 0)` the same call: ESRCH answers false (no such process), success or EPERM true (it exists), anything else null. On Windows neither side asks (null): CPython's `os.kill` there calls TerminateProcess for a signal that is not a console event, so it would kill the holder. A pid outside 1..2^31-1 is null on both, so kill(0) or kill(-1) is never sent. `--suite shiftwork` (`j101/lock-*`) holds both sides to the same answers for a reaped child's pid and a live one."
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "beatStart"
+py_name = "beat_start"
+kind = "function"
+why = "Node (#351 item 4): the holder's heartbeat, a worker thread that sets the lock's mtime to now (`utimesSync`) every `everyMs` until `beatStop`, while the main thread is blocked in the synchronous clock-out; the adapter is a daemon `threading.Thread` doing `os.utime(lock)` on `Event.wait(everyMs / 1000)`. Both answer a positive handle, 0 when no beat was started. Only the lock's mtime is observable; `--suite shiftwork`'s concurrency block holds a holder slower than a shortened stale window to keeping its lock on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "beatStop"
+py_name = "beat_stop"
+kind = "function"
+why = "Node (#351 item 4): stops the beat `beatStart` answered (the worker stops touching; the thread's Event is set); any other handle does nothing, on both sides."

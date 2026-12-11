@@ -213,6 +213,8 @@ export async function j101Concurrency(ctx, root, { leftoversChecked = true } = {
     ['mixed-16', { n: 16 }],
     ['mixed-40', { n: 40 }],
     ['herd-on-a-dead-lock-8-widened', { n: 8, widen: true, stalePlant: true, stale: 600 }],
+    ['holder-slower-than-the-window-python-8', { n: 8, slow: 'python', stale: 600 }],
+    ['holder-slower-than-the-window-node-8', { n: 8, slow: 'node', stale: 600 }],
   ];
   const cases = [];
   const notes = [];
