@@ -1040,7 +1040,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` and, G11, `experiment.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` and, G11, `experiment.ts` and `assets.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1070,7 +1070,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
   runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
-  runtime-ts/src/experiment.ts \
+  runtime-ts/src/experiment.ts runtime-ts/src/assets.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -6469,9 +6469,9 @@ masked by the suite; one sentence is F13, J103-G2).
 | C8 | 9 | an unread-page omission with `show_ops: 'x'` / `null`; omissions without `size`, `where`, `what`, `subject`; a part without `rows`; `document_page(..., 'nope')`; a part name `1` | raises: `ValueError: invalid literal for int() with base 10: 'x'`; `TypeError: int() argument must be ... not 'NoneType'`; `KeyError: 'size'` (`'where'`, `'what'`, `'subject'`, `'rows'`, `'nope'`); `TypeError: sequence item 1: expected str instance, int found` | defaults or prints: `ran NaN text-showing operator(s)`, `0 bytes`, `column(s) : `, `2 brand-new ()`, `a, 1, `; `BantamError: contract template wants field 'subject'`; `TypeError: Cannot read properties of undefined (reading 'length')`; `BantamError: contract missing key: nope` | no | **Node moves** to Python's raise where it defaults or prints NaN; **Python moves** to Node's `BantamError` for an unknown contract key (`document_page` next key) | Python's present sentences under the builtin names (`KeyError: 'size'`, ...); `contract missing key: nope` | J103-D5 |
 | C9 | 2 | `extract_json` / `schema_error` over `[` x 100,000 then `]` x 100,000 | `RecursionError: maximum recursion depth exceeded while decoding a JSON array from a unicode string` | `RangeError: Maximum call stack size exceeded` | no | **both move**: one "nested too deeply" refusal, read off the text before parsing, at J103-A3's fixed limit (G9 D12 style) | `the model output is nested too deeply (more than <A3's limit> levels)` | J103-DM (after job A) |
 | C10 | 1 | `extract_json('')` | `ValueError: no JSON object found in output` | `PyValueError: no JSON object found in output` | no (a JS error's `name` is a value) | **Node moves** to the builtin name `ValueError`. Caution for D4: `PyValueError` is shared across pyjson's callers; rename only what this path shows, and sweep | the present sentence, class `ValueError` | J103-D4 |
-| A1 | 2 | `BANTAMKIT_ASSETS=/x//y/`; `/x/y/.` | `/x/y` (pathlib-normalised `Path`) | `/x//y/`, `/x/y/.` (verbatim string) | the TYPE only (Q3b: Python keeps `Path`, Node a string; recorded language difference) | **Node moves** to Python's normalised VALUE | none | J103-D3 |
-| A2 | 2 | `load_tool('nameless')` (no `name`); `load_tool('list')` (`[1, 2]`) | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | a Tool with `name: undefined` (and every field undefined for the list) | no | **Node moves** to Python's raise | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | J103-D3 |
-| A3 | 12 | tool assets holding `NaN`, `12345678901234567890`, a BOM, `{"name": `, 100,000 levels; schemas `{"a": 1} x`, empty | CPython `json`: NaN read; the int exact; `JSONDecodeError: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: line 1 column 10 (char 9)`, `Extra data: line 1 column 10 (char 9)`; deep: `RecursionError` | `JSON.parse`: `SyntaxError` for NaN, the BOM, broken, trailing, empty (V8's sentences); the int rounded (`12345678901234567000`); deep: `RangeError` | no (pyjson carries the exact int) | **Node moves**: the loaders read through pyjson (CPython's answers) | CPython's `JSONDecodeError` sentences as pyjson prints them; deep nesting: the "nested too deeply" refusal of J103-A3 | J103-D3 (deep nesting: J103-DM) |
+| A1 | 2 | `BANTAMKIT_ASSETS=/x//y/`; `/x/y/.` | `/x/y` (pathlib-normalised `Path`) | `/x//y/`, `/x/y/.` (verbatim string) | the TYPE only (Q3b: Python keeps `Path`, Node a string; recorded language difference) | **Node moves** to Python's normalised VALUE | none | J103-D3: **landed** (Node answers Python's value; the type ruled Q3b; see *J103-D3* below) |
+| A2 | 2 | `load_tool('nameless')` (no `name`); `load_tool('list')` (`[1, 2]`) | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | a Tool with `name: undefined` (and every field undefined for the list) | no | **Node moves** to Python's raise | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | J103-D3: **landed** (both raise Python's; see *J103-D3* below) |
+| A3 | 12 | tool assets holding `NaN`, `12345678901234567890`, a BOM, `{"name": `, 100,000 levels; schemas `{"a": 1} x`, empty | CPython `json`: NaN read; the int exact; `JSONDecodeError: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: line 1 column 10 (char 9)`, `Extra data: line 1 column 10 (char 9)`; deep: `RecursionError` | `JSON.parse`: `SyntaxError` for NaN, the BOM, broken, trailing, empty (V8's sentences); the int rounded (`12345678901234567000`); deep: `RangeError` | no (pyjson carries the exact int) | **Node moves**: the loaders read through pyjson (CPython's answers) | CPython's `JSONDecodeError` sentences as pyjson prints them; deep nesting: the "nested too deeply" refusal of J103-A3 | J103-D3: **landed** but two parts (CPython's values and sentences on both; the class name of a malformed asset `SyntaxError` on Node until `shiftwork.ts` reads `PyJSONDecodeError`; deep nesting: J103-DM) |
 | X1 | 3 | `rank([{id:'a', sha:'x'}, {id:'b', score:'-1', ...}], 'minimize')`; an entry without `id`; ids `2` and `1` | `KeyError: 'score'`; `KeyError: 'id'`; sorts the int ids (`1`, then `2`) | sorts the scoreless entry as 0; `TypeError: b is not iterable`; `TypeError: a is not iterable` | no | **Node moves** to Python (a missing key raises; ids compared as Python compares them) | `KeyError: 'score'`; `KeyError: 'id'` | J103-D2: **landed** (both answer Python's; see *J103-D2* below) |
 | L1 | 2 | a 200 body `{"choices":[{"message":{"content":"caf\xe9"}}]}` (Latin-1 byte; once with `charset=iso-8859-1`) | `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 38: invalid continuation byte` escapes `chat` | answers `content: "caf�"` | no | **Node moves**: refuse (Python's answer, as one sentence) | `the model's answer is not UTF-8 (byte 0xe9 at 38)` | J103-G2 |
 | L2 | 3 | the OK body in UTF-16 (BOM, no BOM) and UTF-32 | answers (`json.loads(bytes)` detects the encoding): `content: "drafted"` | `JSONDecodeError: Expecting value: line 1 column 1 (char 0)` | no | **Node moves**: port the detection into pyjson | none | J103-G2 |
@@ -6540,3 +6540,53 @@ shapes move 92 of 492 fields, because the generated class constructs as JS's `Er
 (was `"('a', 'b')"`), the same for every subclass. The brief says none may move, and C7's accepted
 direction (Python's `str()` spelling) points the other way for `None`, so the row waits for the
 owner. The `BantamError` adapter row and its lazy `_JsError` hybrid stay as they were.
+
+### J103-D3: `assets` generated, A1-A3 enforced (A3 but two parts)
+
+**`assets` is generated.** `runtime-ts/src/assets.ts` is compiled in the G1-G9 call
+(`_generated/assets.py`); `bantamkit/assets.py` is a shim over it that keeps `assets_root` a
+`pathlib.Path`, `load_tool` a `Tool`, an int past 2**53 an `int`, and CPython's `JSONDecodeError` /
+`UnicodeDecodeError` classes. The six adapter rows that held the hand-written loaders (`assetsRoot`,
+`loadSkill` 125, `loadSchema` 159, `loadToolAsset` 160, `AssetNotFound`, `loadLang` 195) are
+DELETED: every generated importer is compiled in the same call. The pack is read through `pyfs`
+(`pyJoin`, `pyExists`, `pyReadText`) and `pyjson` (`parseJsonHostDepth`), so the answers are
+Python's by construction.
+
+**The seam is FORCED.** Where the installed package's own files are cannot be one source: Node reads
+`import.meta.url`, Python `__file__`, and each registry installs its own package (npm's pack sits one
+level above `dist/`, the wheel's beside `bantamkit/`). `runtime-ts/src/assetsseams.ts` (not
+compiled) holds `packagedAssetsDir` and `repoAssetsDir`, two `[[adapter]]` rows (`contract = "str"`);
+the order of the arms and the refusal are in `assets.ts`, once.
+
+**A1 (Node moved).** `BANTAMKIT_ASSETS` is spelled as `pathlib` spells it on both sides: `/x//y/` and
+`/x/y/.` read `/x/y`, a `..` is kept and resolved by the OS (through a symlink, `hop/../../loaders`
+finds what Python finds; `path.join` dropped `hop/..`). Ruled (Q3b, a LANGUAGE difference): the root
+is a `Path` on Python, a string on Node, because JS has no path type; the string values are equal
+(`--suite validate`: `J99-1 validate::assets_root/the return type`, `ruling:`, beside the enforced
+`assets_root/...` value cases). Also moved, the same mechanism (`Path.exists()` raises where it
+cannot look): a loader over a directory it cannot search throws `PermissionError: [Errno 13]
+Permission denied: <path>` on Node, where it said `... asset not found` (not a J99-1 row; measured
+by hand, CHANGELOG *Changed (npm)* 91).
+
+**A2 (Node moved).** `load_tool` reads each key as `data["name"]` does: `KeyError: 'name'` (or
+`'description'`, `'parameters'`), `TypeError: list indices must be integers or slices, not str`,
+`TypeError: string indices must be integers, not 'str'`, `TypeError: '<type>' object is not
+subscriptable`.
+
+**A3 (Node moved, two parts wait).** `NaN`, the infinities, the exact int and `__proto__` are
+CPython's; a malformed asset's sentence is CPython's (`Unexpected UTF-8 BOM (decode using
+utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: ...`, `Extra data: ...`). Two parts stay
+UNRULED pins: the class name (`JSONDecodeError` on Python, `SyntaxError` on Node), because
+`shiftwork.ts`'s `accountingSchema` reads the refusal by the name `SyntaxError` (J103-A3's file in
+wave 1; 144 of the sweep's 153 Python/Node differences); and 100,000 levels (`RecursionError` /
+`RangeError`), which waits for J103-A3's depth limit (J103-DM). No depth limit is added here.
+
+**Not fixed, reported.** `pyJoin('//')` answers `/` on Node where `str(PurePath('//'))` is `//`
+(`pyfs.ts`'s `parsePath`: `'//'.split('/')` gives three empty parts); a root override of exactly
+`//` (6 of the sweep's 500 spellings) is the only A1 input still apart. Fixing it moves other
+`pyfs` answers, so it is left to `pyfs.ts`'s owner.
+
+Python: values, `str()`, `repr()`, `args` and class names moved on none of the 4,061 sweep calls; the
+class hierarchy moved (`AssetNotFound` from the generated module, `KeyError` / `TypeError` the
+`pysem` subclasses: CHANGELOG *Changed (Python)* 221, migration row 221). Node: *Changed (npm)*
+91-93.

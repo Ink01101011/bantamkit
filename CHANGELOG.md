@@ -725,6 +725,18 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `TypeError`), true in 0.40, is now false: the class is a subclass that also carries the npm
     package's Error face (`name`, `message`). The npm package now gives the same answers
     (*Changed (npm)*, entry 90).
+221. **`bantamkit.assets`'s `AssetNotFound`, and `load_tool`'s `KeyError` / `TypeError`, are
+    classes of the generated module** (#316 G11, J103-D3: `bantamkit.assets` is compiled from
+    `runtime-ts/src/assets.ts`). Every loader returns the value 0.40 returned and raises the error
+    0.40 raised, with the same `str()`, `repr()`, `args` and class name (measured over the shipped
+    pack, J99-1's loader pack, 300 JSON bodies and 500 `BANTAMKIT_ASSETS` spellings); `assets_root()`
+    is still a `pathlib.Path`, a malformed JSON asset still raises `json.JSONDecodeError` and a
+    non-UTF-8 one `UnicodeDecodeError`. Only the class hierarchy moved: `AssetNotFound` is now
+    `bantamkit._generated.assets.AssetNotFound` (still a `BantamError`, still importable from
+    `bantamkit.assets`), and `load_tool`'s `KeyError('name')` / `TypeError(...)` over a manifest
+    without a key or not an object is a subclass of the builtin class (`except KeyError` still
+    catches it; `type(e) is KeyError` is now false). The npm package now gives the same answers
+    (*Changed (npm)*, entries 91-93).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1051,6 +1063,28 @@ Node v26.13.0, with the same input:
     string id tied with a numeric id threw `TypeError: a is not iterable` and now throws
     `TypeError: '<' not supported between instances of 'int' and 'str'`. Shift work validates its
     entries before ranking, so only a direct caller of `rank` sees these.
+91. **`assetsRoot()` and every asset loader read `BANTAMKIT_ASSETS` as the Python package does**
+    (#316 G11 A1, J103-D3; `assets.ts` is the one source both packages run). The override is
+    spelled as `pathlib` spells it: `/x//y/` and `/x/y/.` now give `/x/y` (they were returned
+    verbatim), and a `..` is kept and resolved by the OS, through a symlink if there is one (Node's
+    `path.join` dropped `link/..`, so a pack Python could not find was read). A loader over a
+    directory it cannot search now throws `PermissionError: [Errno 13] Permission denied: <path>`,
+    where it said `<kind> asset not found: <path>`. `assetsRoot()` is still a string (JS has no path
+    type; ruled Q3b).
+92. **`loadTool` over a manifest without a key, or that is not an object, throws as the Python
+    package does** (#316 G11 A2, J103-D3). It returned a tool whose fields were `undefined`; it now
+    throws `KeyError: 'name'` (or `'description'`, `'parameters'`), `TypeError: list indices must be
+    integers or slices, not str` for a list, `TypeError: string indices must be integers, not
+    'str'` for a string, and `TypeError: '<type>' object is not subscriptable` for `null` or a
+    number (`NoneType`, `int`, `float`, `bool`).
+93. **A JSON asset is read as CPython's `json` reads it** (#316 G11 A3, J103-D3). `NaN`,
+    `Infinity` and `-Infinity` are read (they were a `SyntaxError`); an integer past 2**53 is the
+    exact `BigInt` (it was rounded: `12345678901234567890` read `12345678901234567000`); a
+    malformed asset still throws a `SyntaxError`, now with CPython's sentence (`Unexpected UTF-8 BOM
+    (decode using utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: line 1 column 10 (char
+    9)`, `Extra data: line 1 column 10 (char 9)`) where it had V8's. The class name stays
+    `SyntaxError` until `shiftwork.ts` reads the refusal as `PyJSONDecodeError`; an asset nested
+    100,000 levels deep still throws `RangeError` (J103-A3's depth limit).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
