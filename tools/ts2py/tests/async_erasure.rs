@@ -130,7 +130,7 @@ fn accepted_forms_answer_like_node() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(js.contains("escaped failed: escaping"), "{js}");
     assert!(js.contains("chat end 3 6"), "{js}");
-    assert!(js.contains("|param S:q5|set"), "{js}");
+    assert!(js.contains("|param S:q5|set|maybe S:q6/no sender"), "{js}");
     assert_eq!(py, js, "the generated Python differs from Node");
 }
 

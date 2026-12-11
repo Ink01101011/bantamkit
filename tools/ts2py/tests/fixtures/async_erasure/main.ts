@@ -111,6 +111,22 @@ class Relay {
   }
 }
 
+// J103-CX (review F4): an async member tested against null and for truth, as a binding is.
+class Maybe {
+  send: Sampler | null;
+
+  constructor(send: Sampler | null) {
+    this.send = send;
+  }
+
+  async relay(q: string): Promise<string> {
+    if (this.send === null || !this.send) {
+      return 'no sender';
+    }
+    return `maybe ${await this.send(q)}`;
+  }
+}
+
 // J103-CX: a Promise-callable binding read where the subset allows it: tested against null or
 // for truth, bound to a binding annotated so, handed to a parameter annotated so.
 async function viaParam(s: Sampler, q: string): Promise<string> {
@@ -128,7 +144,8 @@ export async function askBoth(a: Asker, sample: Sampler | null): Promise<string>
   const w = await g('q4');
   const v = await viaParam(sample, 'q5');
   const t = sample ? 'set' : 'unset';
-  return `${x}|${y}|${z}|${w}|${v}|${t}`;
+  const m = `${await new Maybe(sample).relay('q6')}/${await new Maybe(null).relay('q7')}`;
+  return `${x}|${y}|${z}|${w}|${v}|${t}|${m}`;
 }
 
 export async function probe(): Promise<string> {

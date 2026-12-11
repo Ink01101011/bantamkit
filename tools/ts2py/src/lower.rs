@@ -4932,7 +4932,10 @@ impl<'s> Lowerer<'s> {
                     return self.refuse(m.span, "optional chaining");
                 }
                 // J103-C1: an async member is only ever called (`call` sees every call of it).
-                if self.ctx.async_members.contains(m.property.name.as_str()) {
+                // J103-CX: or read where `allow_async_read` allows it (a `null` or truth test).
+                if self.ctx.async_members.contains(m.property.name.as_str())
+                    && !self.async_read_ok.contains(&m.span)
+                {
                     return self.refuse(m.span, ASYNC_MEMBER_REFUSAL);
                 }
                 // J87-3: `Number.MAX_SAFE_INTEGER`, the constant; `process.env.NAME`, the adapter.

@@ -684,7 +684,9 @@ parameter annotated Promise-callable of a module-level function or class constru
 keeps only the parameters both annotate so). Any other read is refused: an alias without the
 annotation (`const g = s`), an array or object literal (`[s]`), an argument for a parameter not
 annotated so (`call(s)` where `call(cb: (x: number) => unknown)`). So compiled code never holds
-such a callable where a call of it would not be checked.
+such a callable where a call of it would not be checked. An async member is read the same way
+in a `null` / `undefined` comparison or a truth test (`if (this.send === null)`, `!this.send`,
+J103-CX review F4), and nowhere else.
 
 Under the rule an awaited call has run to its end, its effects and its throw included, before
 anything after the `await` runs, on Node and in Python alike, so effects happen in the same order
@@ -694,7 +696,7 @@ and the same exception escapes on both sides. Nothing in the subset can create o
 |---|---|
 | an async call that is not the operand of `await` (dropped, held in a binding, returned without `await`, inside a conditional that is awaited) | `async call anywhere but as the operand of await` |
 | an async function (or `promise = true` adapter) named but not called | `async function used as a value (it may only be called, as the operand of await)` |
-| an async member read but not called, or destructured | `async member read as a value (it may only be called, as the operand of await)` |
+| an async member read but not called (other than in a `null` / `undefined` comparison or a truth test), or destructured | `async member read as a value (it may only be called, as the operand of await)` |
 | J103-CX: a Promise-callable binding read anywhere the rule above does not allow | `Promise-callable binding read as a value (it may only be called, as the operand of await)` |
 | J103-CX: an object type written inside a function body, on a binding or in a cast (`as`, `satisfies`, `<T>`), with a member answering a `Promise` that no module-level declaration of the call declares async | `async member of an object type written inside a function (declare the type at module level)` |
 | `Promise` itself (`new Promise`, `Promise.all`, the name as a value) | `Promise (each async call is awaited where it is made)` |
