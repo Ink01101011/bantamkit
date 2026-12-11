@@ -337,3 +337,34 @@ def test_351_item4_a_holder_slower_than_the_window_keeps_its_lock_young(tmp_path
     assert _out(path)["result"] == "ok"
     assert len(ages) == 1 and ages[0] < 0.3, ages
     assert not lock.exists()
+
+
+# ------------------------------------------------------------------------------------ item 6
+
+
+def test_351_item6_only_a_dead_or_old_writers_temp_of_this_checkpoint_is_swept(tmp_path):
+    """A killed writer's `<checkpoint>.<pid>.<8 hex>.tmp` stayed forever. Under the lock it is now
+    removed when its pid is gone (`_dead_pid`) or it is older than the window; a live writer's
+    young temp (pid 1), another checkpoint's temp, a name off the pattern and a
+    directory are left. Mutation: drop `sweepLeftovers` and the dead writer's temp stays."""
+    import os
+    import time
+
+    path = _checkpoint(tmp_path / "cp.json")
+    dead, live = _dead_pid(), 1 if os.getpid() != 1 else 2
+    names = {
+        f"cp.json.{dead}.0badc0de.tmp": False,
+        f"cp.json.{live}.0badc0de.tmp": True,
+        f"cp.json.{live}.0badc0df.tmp": False,
+        f"other.json.{dead}.0badc0de.tmp": True,
+        f"cp.json.{dead}.notahex.tmp": True,
+    }
+    for name in names:
+        (tmp_path / name).write_text('{"half":', encoding="utf-8")
+    old = time.time() - 100
+    os.utime(tmp_path / f"cp.json.{live}.0badc0df.tmp", (old, old))
+    (tmp_path / f"cp.json.{dead}.0badc0dd.tmp").mkdir()
+    assert _out(path)["result"] == "ok"
+    for name, kept in names.items():
+        assert (tmp_path / name).exists() is kept, name
+    assert (tmp_path / f"cp.json.{dead}.0badc0dd.tmp").is_dir()

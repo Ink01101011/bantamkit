@@ -295,3 +295,30 @@ test('#351 item 4: a holder slower than the window keeps its lock young', () => 
   assert.equal(readdirSync(root).includes('cp.json.lock'), false);
   rmSync(root, { recursive: true, force: true });
 });
+
+// ------------------------------------------------------------------------------------- item 6
+
+test("#351 item 6: only a dead or old writer's temp of this checkpoint is swept", () => {
+  // Mutation: drop `sweepLeftovers`: the dead writer's temp stays.
+  const { utimesSync } = fsMod;
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  const dead = deadPid();
+  const live = process.pid === 1 ? 2 : 1;
+  const names = {
+    [`cp.json.${dead}.0badc0de.tmp`]: false,
+    [`cp.json.${live}.0badc0de.tmp`]: true,
+    [`cp.json.${live}.0badc0df.tmp`]: false,
+    [`other.json.${dead}.0badc0de.tmp`]: true,
+    [`cp.json.${dead}.notahex.tmp`]: true,
+  };
+  for (const name of Object.keys(names)) writeFileSync(join(root, name), '{"half":');
+  const old = Date.now() / 1000 - 100;
+  utimesSync(join(root, `cp.json.${live}.0badc0df.tmp`), old, old);
+  mkdirSync(join(root, `cp.json.${dead}.0badc0dd.tmp`));
+  assert.equal(out(path).result, 'ok');
+  const left = readdirSync(root);
+  for (const [name, kept] of Object.entries(names)) assert.equal(left.includes(name), kept, name);
+  assert.ok(left.includes(`cp.json.${dead}.0badc0dd.tmp`));
+  rmSync(root, { recursive: true, force: true });
+});

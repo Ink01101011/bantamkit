@@ -85,8 +85,8 @@ import { schemaError } from './contract.js';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   pyAppendText,
   pyExists,
@@ -1147,6 +1147,7 @@ export function clockOut(
   const { held, refusal: locked } = acquireLock(lock, options.lockWaitMs ?? LOCK_WAIT_MS, options.lockStaleMs ?? LOCK_STALE_MS);
   if (locked !== null) return locked;
   try {
+    if (held !== null) sweepLeftovers(real, lock, options.lockStaleMs ?? LOCK_STALE_MS);
     return clockOutLocked(path, real, unitId, status, handoffPatch, historyEntry, accounting, options, held);
   } finally {
     releaseLock(held);
@@ -1381,6 +1382,57 @@ function lockIsStale(seen: LockSeen, staleMs: number): boolean {
   if (holder.pid !== null && holder.host !== null && holder.host === lockHostName() && pidAlive(holder.pid) === false) return true;
   if (holder.legacy && pidAlive(holder.pid!) === true) return seen.ageMs > staleMs * LOCK_LEGACY_LIVE_WINDOWS;
   return seen.ageMs > staleMs;
+}
+
+const TEMP_HEX = /^[0-9a-f]{8}$/;
+
+/**
+ * #351 item 6: under the lock, remove what a killed writer of THIS checkpoint left: each
+ * `<checkpoint>.<pid>.<8 hex>.tmp` beside it (the exact name clock_out and draft give a temp, so
+ * no other file, and no other checkpoint's temp, matches) whose writer is provably dead
+ * (`pidAlive` false) or older than the stale window, and a `<lock>.steal` judged stale as a lock
+ * is. Why that is safe: every writer of this checkpoint, 1.0 or 0.40.x, creates its temp only
+ * while holding this lock, and this process holds it, so no temp here belongs to a writer that
+ * may still rename it; the one exception is a writer that LOST the lock while frozen, whose temp
+ * is younger than the window unless it was frozen past it, and whose rename, if its temp is gone,
+ * fails and answers its own refusal rather than overwrite the checkpoint. This process's own
+ * temps are never touched, nor anything that is not a regular file.
+ */
+function sweepLeftovers(real: string, lock: string, staleMs: number): void {
+  const dir = dirname(real);
+  const prefix = `${basename(real)}.`;
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue;
+    const middle = name.slice(prefix.length, name.length - 4);
+    const dot = middle.indexOf('.');
+    if (dot < 0) continue;
+    const pidText = middle.slice(0, dot);
+    if (!LOCK_PID.test(pidText) || !TEMP_HEX.test(middle.slice(dot + 1))) continue;
+    const pid = Number(pidText);
+    if (pid === process.pid) continue;
+    const file = join(dir, name);
+    try {
+      const st = lstatSync(file);
+      if (st.isFile() && (pidAlive(pid) === false || Date.now() - st.mtimeMs > staleMs)) unlinkSync(file);
+    } catch {
+      /* gone already, or the directory refuses: left as it is */
+    }
+  }
+  const marker = `${lock}.steal`;
+  const seen = lockSeen(marker);
+  if (seen !== null && lockIsStale(seen, staleMs)) {
+    try {
+      unlinkSync(marker);
+    } catch {
+      /* cleared by another */
+    }
+  }
 }
 
 /** Write `content` (ASCII) into the new lock `fd` and close it: whether all of it was written. */
@@ -1795,6 +1847,7 @@ function draftWrite(
   const { held, refusal: locked } = acquireLock(lock, LOCK_WAIT_MS, LOCK_STALE_MS);
   if (locked !== null) return draftError(text((locked as PyDict).v.get('reason')!), []);
   try {
+    if (held !== null) sweepLeftovers(real, lock, LOCK_STALE_MS);
     return draftWriteLocked(checkpoint, real, doc, briefs, answer);
   } finally {
     releaseLock(held);

@@ -218,7 +218,10 @@ add({
 add({
   name: 'lock/killed-writer-leftovers-are-ignored',
   files: ckpt(baseDoc()),
-  calls: [WRITE('checkpoint.json.4242.deadbeef.tmp', '{"half":'), WRITE('checkpoint.json.lock', '4242\n'), AGED('checkpoint.json.lock', 100), OUT(), ST()],
+  // J101-1: since #351 item 6 a killed writer's temp is removed under the lock when its pid is
+  // gone or it is older than the window; aged here so the answer does not hang on whether some
+  // process on the host happens to have pid 4242
+  calls: [WRITE('checkpoint.json.4242.deadbeef.tmp', '{"half":'), AGED('checkpoint.json.4242.deadbeef.tmp', 100), WRITE('checkpoint.json.lock', '4242\n'), AGED('checkpoint.json.lock', 100), OUT(), ST()],
   agree: true,
 });
 add({
@@ -948,6 +951,47 @@ lockSpec('0.40-lock-with-a-live-pid-past-one-window-is-waited-on', [LOCK('checkp
 lockSpec('0.40-lock-with-a-live-pid-past-ten-windows-is-taken', [LOCK('checkpoint.json.lock', 'live', 'none'), AGO('checkpoint.json.lock', 400)], 'ok');
 lockSpec('garbage-lock-is-waited-on', [WRITE('checkpoint.json.lock', 'not a pid\n')], 'locked');
 lockSpec('pid-zero-lock-is-waited-on', [WRITE('checkpoint.json.lock', '0\nh\n0123456789abcdef\n')], 'locked');
+
+// ---- item 6: under the lock, a killed writer's `<checkpoint>.<pid>.<8 hex>.tmp` is removed when
+// its pid is provably gone (99999999: past every host's pid_max, so kill(pid, 0) is ESRCH on both
+// runtimes) or it is older than the stale window; a live writer's young temp (pid 1, always
+// alive), another checkpoint's temp, a name that is not the pattern and a directory are left.
+// 2ea1bd8e left every one of them.
+const SWEEP_SETUP = [
+  WRITE('checkpoint.json.99999999.0badc0de.tmp', '{"half":'),
+  WRITE('checkpoint.json.1.0badc0de.tmp', '{"half":'),
+  WRITE('checkpoint.json.1.0badc0df.tmp', '{"half":'),
+  AGO('checkpoint.json.1.0badc0df.tmp', 100),
+  WRITE('other.json.99999999.0badc0de.tmp', '{"half":'),
+  WRITE('checkpoint.json.99999999.notahex.tmp', '{"half":'),
+  { fn: 'mkdir', path: 'checkpoint.json.99999999.0badc0dd.tmp' },
+];
+add({
+  name: 'j101/sweep-a-dead-or-old-writers-temp-only',
+  files: ckpt(baseDoc()),
+  calls: [...SWEEP_SETUP, OUT()],
+  agree: true,
+  literal: [
+    [SWEEP_SETUP.length, (v) => v.result, 'ok'],
+    [SWEEP_SETUP.length, leftIn('checkpoint.json.99999999.0badc0de.tmp'), false],
+    [SWEEP_SETUP.length, leftIn('checkpoint.json.1.0badc0df.tmp'), false],
+    [SWEEP_SETUP.length, leftIn('checkpoint.json.1.0badc0de.tmp'), true],
+    [SWEEP_SETUP.length, leftIn('other.json.99999999.0badc0de.tmp'), true],
+    [SWEEP_SETUP.length, leftIn('checkpoint.json.99999999.notahex.tmp'), true],
+  ],
+});
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-sweep-a-dead-writers-temp',
+    files: {},
+    calls: [WRITE('job.json.99999999.0badc0de.tmp', '{"half":'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+    agree: true,
+    literal: [[1, (v) => v.result, 'draft'], [1, leftIn('job.json.99999999.0badc0de.tmp'), false]],
+  });
+}
 
 export const J93_SPECS = specs;
 export const J93_DRAFT_SPECS = draftSpecs;
