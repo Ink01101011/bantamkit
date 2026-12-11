@@ -2110,5 +2110,17 @@
    0,
    "error: follow-up F1 names brief briefs/there/, which is not a file"
   ]
+ ],
+ "j101/draft-working-directory-checkpoint-dot": [
+  [
+   1,
+   "error: checkpoint . already exists; shiftwork_draft never overwrites a job"
+  ]
+ ],
+ "j101/draft-working-directory-checkpoint-dot-slash": [
+  [
+   1,
+   "error: checkpoint ./ already exists; shiftwork_draft never overwrites a job"
+  ]
  ]
 }

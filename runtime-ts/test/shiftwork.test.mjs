@@ -2352,7 +2352,9 @@ test('#116: a lock held by another writer refuses after the wait and writes noth
   assert.deepEqual(readFileSync(path), before, 'the checkpoint is byte-unchanged');
   assert.equal(existsSync(`${path}.log.jsonl`), false, 'no log line: the lock comes first');
   assert.equal(readFileSync(lock, 'utf8'), '1\n', "the other writer's lock is not ours to remove");
-  const old = (Date.now() - 30_000 - 1000) / 1000;
+  // #351 item 2 (J101-1): `1\n` is a 0.40.x lock whose pid (1) is alive, so it is stale only past
+  // LOCK_LEGACY_LIVE_WINDOWS (10) windows, no longer past one
+  const old = (Date.now() - 10 * 30_000 - 1000) / 1000;
   utimesSync(lock, old, old);
   assert.equal(j65Out(path, 'A', { lockWaitMs: 50 }).result, 'ok');
   assert.deepEqual(j65Leftovers(root), []);

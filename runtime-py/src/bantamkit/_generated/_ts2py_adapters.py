@@ -16,6 +16,7 @@ import pathlib as _pathlib
 import re as _re
 import secrets as _secrets
 import stat as _stat
+import sys as _sys
 import time as _time
 import typing as _typing
 import unicodedata as _unicodedata
@@ -1030,10 +1031,30 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
+_F_BARRIERFSYNC = 85  # <sys/fcntl.h> on darwin; the `fcntl` module does not name it
+
+
+def _uv_fsync(fd):
+    if _sys.platform == "darwin":
+        import fcntl as _fcntl
+
+        try:
+            _fcntl.fcntl(fd, _fcntl.F_FULLFSYNC)
+            return
+        except OSError:
+            pass
+        try:
+            _fcntl.fcntl(fd, _F_BARRIERFSYNC)
+            return
+        except OSError:
+            pass
+    _os.fsync(fd)
+
+
 def fsync_sync(fd, *_):
     if isinstance(fd, bool) or not isinstance(fd, int):
         raise TypeError("ts2py: fs.fsyncSync of anything but a descriptor is outside the subset")
-    _os.fsync(fd)
+    _uv_fsync(fd)
     return _JS_UNDEFINED
 
 
@@ -3833,7 +3854,7 @@ def _fsync_dir(directory):
     except OSError:
         return
     try:
-        _os.fsync(fd)
+        _uv_fsync(fd)
         retentionFs.syncs += 1
     except OSError:
         pass
@@ -3860,7 +3881,7 @@ class _RetentionFs(_JsObject):
             with open(tmp, "wb") as handle:
                 handle.write(gz)
                 handle.flush()
-                _os.fsync(handle.fileno())
+                _uv_fsync(handle.fileno())
                 self.syncs += 1
             _os.replace(tmp, target)
             _fsync_dir(directory)
@@ -4207,6 +4228,40 @@ def py_write_bytes_exclusive(path, text, *_):
     with _pathlib.Path(path).open("xb") as handle:
         handle.write(text.encode("utf-8"))
     return _JS_UNDEFINED
+
+
+def py_write_exclusive_synced(path, text, newlines, *_):
+    target = _pathlib.Path(path)
+    if newlines:
+        with target.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            _uv_fsync(handle.fileno())
+    else:
+        with target.open("xb") as handle:
+            handle.write(text.encode("utf-8"))
+            handle.flush()
+            _uv_fsync(handle.fileno())
+    return _JS_UNDEFINED
+
+
+def py_fsync_dir(directory, *_):
+    if _os.name == "nt":
+        return False
+    try:
+        fd = _os.open(directory, _os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        _uv_fsync(fd)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            _os.close(fd)
+        except OSError:
+            pass
 
 
 def py_read_bytes_equal(path, text, *_):
@@ -5208,3 +5263,66 @@ def su_exited_non_zero(code, *_):
 
 def su_join_lines(lines, *_):
     return "\n".join(lines)
+
+
+
+
+def lock_host_name(*_):
+    import socket as _socket
+
+    try:
+        return _socket.gethostname()
+    except OSError:
+        return ""
+
+
+def pid_alive(pid, *_):
+    if _os.name == "nt":
+        return None
+    if isinstance(pid, bool) or not isinstance(pid, (int, float)) or pid != int(pid):
+        return None
+    pid = int(pid)
+    if pid <= 0 or pid > 2147483647:
+        return None
+    try:
+        _os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+_LOCK_BEATS = {}
+_LOCK_BEAT_COUNT = [0]
+
+
+def beat_start(lock, every_ms, *_):
+    import threading as _threading
+
+    if isinstance(every_ms, bool) or not isinstance(every_ms, (int, float)) or not every_ms >= 1:
+        return 0
+    stop = _threading.Event()
+    seconds = int(every_ms) / 1000
+
+    def beat():
+        while not stop.wait(seconds):
+            try:
+                _os.utime(lock)
+            except OSError:
+                pass
+
+    _threading.Thread(target=beat, name="bantamkit-lock-beat", daemon=True).start()
+    _LOCK_BEAT_COUNT[0] += 1
+    handle = _LOCK_BEAT_COUNT[0]
+    _LOCK_BEATS[handle] = stop
+    return handle
+
+
+def beat_stop(handle, *_):
+    stop = _LOCK_BEATS.pop(handle, None)
+    if stop is not None:
+        stop.set()
+    return _JS_UNDEFINED
