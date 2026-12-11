@@ -2471,6 +2471,20 @@ code point alone and in three sigma contexts (`ΑΣ<c>`, `Α<c>Σ`, `ΑΣ<c>Α`)
 interpreter, 0 wrong and 0 raised on each; and `str.lower()` itself still maps 55 single code points
 apart from Node on 3.11 to 3.13 and 28 on 3.14.
 
+**A run of U+03A3 skips the walk (#334, J100-1).** Text heavy in U+03A3 lowered up to ~80x slower
+than `str.lower()` (all U+03A3: 0.32 s per million characters), because each one walked out both
+ways through `_js_sigma_class`. A U+03A3 followed directly by another is never final (U+03A3 is
+Cased on every CPython and not in `_JS_SIGMA_NODE`), so `_js_m_toLowerCase` now writes `σ` for it
+without a walk; the last of a run still walks. Answer-neutral by construction and by measure: the
+old helper against the new over every code point in twelve U+03A3 contexts and 400,000 seeded
+strings (an alphabet weighted to U+03A3, the table's 307 code points, case-ignorable marks and
+random code points), 13,744,768 strings on each of CPython 3.11.15, 3.12.13, 3.13.18 and 3.14.10, 0
+differ; the same fuzz against a helper writing `ς` there differs on 7,784,467. Timed on 3.12.13
+(pure, interleaved medians of 7): all U+03A3, 1 MB, 317 -> 38 ms (`str.lower()` 3.9 ms); Greek
+words, U+03A3-heavy, 1 MB, 110 -> 109 ms; random Greek, 1 MB, 22.2 -> 22.1 ms; a 63-character Thai
+and Latin string, 0.570 -> 0.567 µs; a 40-character Greek sentence, 2.52 -> 2.51 µs. Node is not
+touched (`toLowerCase()` is V8's).
+
 ### The component (#316 G3 U4, J89-6): generated, behind its shim
 
 Since J89-6 `bantamkit.memory.component` runs `_generated/component.py`, compiled from

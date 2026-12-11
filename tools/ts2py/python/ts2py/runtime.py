@@ -1776,9 +1776,19 @@ def _js_m_toLowerCase(receiver):
     parts = text.split("\u03a3")
     out = [_js_lower_no_sigma(parts[0])]
     at = len(parts[0])
-    for part in parts[1:]:
-        out.append("\u03c2" if _js_final_sigma(text, at) else "\u03c3")
-        out.append(_js_lower_no_sigma(part))
+    last = len(parts) - 1
+    for i in range(1, last + 1):
+        part = parts[i]
+        if part:
+            out.append("\u03c2" if _js_final_sigma(text, at) else "\u03c3")
+            out.append(_js_lower_no_sigma(part))
+        elif i < last:
+            # #334: the next code point is another U+03A3, which is Cased (class 2 on every
+            # CPython, and not in `_JS_SIGMA_NODE`), so this one is not final: no walk, no class
+            # lookup. All-U+03A3 text was ~80x `str.lower()` through the walk.
+            out.append("\u03c3")
+        else:
+            out.append("\u03c2" if _js_final_sigma(text, at) else "\u03c3")
         at += 1 + len(part)
     return "".join(out)
 
