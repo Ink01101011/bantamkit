@@ -26,7 +26,7 @@ test('parseJson reads 512 levels and throws the stack RangeError at the 513th op
     for (const n of [513, 1000, 1563, 9998]) {
       assert.throws(() => pyjson.parseJson(nest(n)), (e) => e instanceof RangeError && e.message === STACK);
     }
-    // The count is restored after a throw: the next read starts at depth 0.
+    // A throw leaves nothing behind: the next read is answered on its own.
     assert.doesNotThrow(() => pyjson.parseJson(nest(512)));
   }
   // A text malformed before the 513th opener keeps its own refusal, as `_json_too_deep` does.

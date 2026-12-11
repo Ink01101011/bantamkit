@@ -751,14 +751,18 @@ def test_the_source_writes_nothing_and_reaches_no_network():
         assert modules <= {"_ts2py_runtime", "_ts2py_adapters", "versioncmp"}, (name, modules)
         assert not any(isinstance(n, ast.Import) for n in ast.walk(tree)), name
         reached = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
-        adapters = {r for r in reached if r.startswith(("uc_", "vc_", "UC_"))}
-        assert adapters <= {"uc_fill", "uc_parse_record_text", "uc_read_record_text",
+        adapters = {r for r in reached if r.startswith(("uc_", "vc_", "UC_"))
+                    or r in {"nested_deeper_than", "PARSE_JSON_DEPTH"}}
+        assert adapters <= {"nested_deeper_than", "PARSE_JSON_DEPTH",
+                            "uc_fill", "uc_parse_record_text", "uc_read_record_text",
                             "uc_trim_text", "uc_update_command", "UC_RECORD_KEY",
                             "vc_compare_keys", "vc_version_key"}, adapters
         assert not (reached & writing), (name, reached & writing)
     halves = ast.parse((generated / "_ts2py_adapters.py").read_text(encoding="utf-8"))
     for node in halves.body:
-        if isinstance(node, ast.FunctionDef) and node.name.startswith(("uc_", "vc_")):
+        if isinstance(node, ast.FunctionDef) and (
+            node.name.startswith(("uc_", "vc_")) or node.name == "nested_deeper_than"
+        ):
             calls = {getattr(c.func, "attr", getattr(c.func, "id", None))
                      for c in ast.walk(node) if isinstance(c, ast.Call)}
             assert not (calls & writing), (node.name, calls & writing)

@@ -461,31 +461,6 @@ class StopScan {
   constructor(readonly at: number) {}
 }
 
-
-/** The depth the current decode may open to, and how deep it is (`decodeAt`). */
-let depthLimit = Infinity;
-let depth = 0;
-
-/** Run one decode with `limit` (`PARSE_JSON_DEPTH`, or `Infinity` for the host's own stack). */
-function decodeAt<T>(limit: number, decode: () => T): T {
-  const savedLimit = depthLimit;
-  const savedDepth = depth;
-  depthLimit = limit;
-  depth = 0;
-  try {
-    return decode();
-  } finally {
-    depthLimit = savedLimit;
-    depth = savedDepth;
-  }
-}
-
-/** One level deeper: an array or an object opened at a value position. */
-function enter(): void {
-  depth += 1;
-  if (depth > depthLimit) throw new RangeError('Maximum call stack size exceeded');
-}
-
 function scanOnce(s: string, idx: number): [PyValue, number] {
   if (idx >= s.length) throw new StopScan(idx);
   const nextchar = s[idx]!;
@@ -530,9 +505,8 @@ function scanValue(s: string, idx: number): [PyValue, number] {
   }
 }
 
-/** `JSONObject`, entered just past the `{`: one level deeper (`enter`), one back on each return. */
+/** `JSONObject`, entered just past the `{`. */
 function scanObject(s: string, start: number): [PyValue, number] {
-  enter();
   const pairs = new Map<string, PyValue>();
   let end = start;
   let nextchar = s.slice(end, end + 1);
@@ -541,10 +515,7 @@ function scanObject(s: string, start: number): [PyValue, number] {
       end = skipWs(s, end);
       nextchar = s.slice(end, end + 1);
     }
-    if (nextchar === '}') {
-      depth -= 1;
-      return [{ t: 'dict', v: pairs }, end + 1];
-    }
+    if (nextchar === '}') return [{ t: 'dict', v: pairs }, end + 1];
     if (nextchar !== '"') {
       throw new PyJSONDecodeError('Expecting property name enclosed in double quotes', s, end);
     }
@@ -581,13 +552,11 @@ function scanObject(s: string, start: number): [PyValue, number] {
       throw new PyJSONDecodeError('Expecting property name enclosed in double quotes', s, end - 1);
     }
   }
-  depth -= 1;
   return [{ t: 'dict', v: pairs }, end];
 }
 
-/** `JSONArray`, entered just past the `[`: one level deeper (`enter`), one back on each return. */
+/** `JSONArray`, entered just past the `[`. */
 function scanArray(s: string, start: number): [PyValue, number] {
-  enter();
   const values: PyValue[] = [];
   let end = start;
   let nextchar = s.slice(end, end + 1);
@@ -595,10 +564,7 @@ function scanArray(s: string, start: number): [PyValue, number] {
     end = skipWs(s, end + 1);
     nextchar = s.slice(end, end + 1);
   }
-  if (nextchar === ']') {
-    depth -= 1;
-    return [{ t: 'list', v: values }, end + 1];
-  }
+  if (nextchar === ']') return [{ t: 'list', v: values }, end + 1];
   for (;;) {
     const [value, afterValue] = scanValue(s, end);
     end = afterValue;
@@ -613,7 +579,6 @@ function scanArray(s: string, start: number): [PyValue, number] {
     if (sep !== ',') throw new PyJSONDecodeError("Expecting ',' delimiter", s, end - 1);
     end = skipWs(s, end);
   }
-  depth -= 1;
   return [{ t: 'list', v: values }, end];
 }
 
@@ -624,10 +589,6 @@ function scanArray(s: string, start: number): [PyValue, number] {
  * none either, and `extract_json` always enters on a `{` or a `[`.
  */
 export function rawDecode(s: string, idx = 0): [PyValue, number] {
-  return decodeAt(Infinity, () => rawDecodeAt(s, idx));
-}
-
-function rawDecodeAt(s: string, idx: number): [PyValue, number] {
   try {
     const [value, end] = scanOnce(s, idx);
     // Python's `end` counts CODEPOINTS. Converting here rather than threading a codepoint
@@ -653,12 +614,62 @@ function rawDecodeAt(s: string, idx: number): [PyValue, number] {
  * this port parsing one and then WRITING to it.
  *
  * AT MOST `PARSE_JSON_DEPTH` (512) DEEP (#316 J103-A3, F11): the depth its adapter, and so the
- * generated Python, reads on every CPython. Before, this read to its stack (1,562 cold) and the
+ * generated Python, reads on every CPython. A text that opens an array or object 513 deep, where
+ * the text before that opener is well-formed and wants a value there, throws the RangeError
+ * `Maximum call stack size exceeded` this recursive descent throws past its stack (1,562 cold),
+ * found by `jsonTooDeep` before the descent starts, as the adapter's `_json_too_deep` finds it, so
+ * the descent's frames are those of `parseJsonHostDepth`. Before, this read to its stack and the
  * band between the two was a ruled difference (J89-5d/5e). The hand-written readers whose Python
  * half is `json.loads` itself read through `parseJsonHostDepth`, which keeps the stack's depth.
  */
 export function parseJson(s: string): PyValue {
-  return decodeAt(PARSE_JSON_DEPTH, () => parseWhole(s));
+  if (jsonTooDeep(s)) throw new RangeError('Maximum call stack size exceeded');
+  return parseWhole(s);
+}
+
+/**
+ * Whether reading `text` without a depth limit would open an array or object
+ * `PARSE_JSON_DEPTH + 1` deep (#316 J103-A3): the adapter's `_json_too_deep`, ported. The text
+ * must be well-formed up to that opener, which is where a descent with `PARSE_JSON_DEPTH` levels
+ * stops; a text malformed before it is not too deep, and keeps its own refusal. Never recurses
+ * past `PARSE_JSON_DEPTH`: the prefix read is at most that deep.
+ */
+function jsonTooDeep(text: string): boolean {
+  let openers = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x5b || c === 0x7b) openers += 1;
+  }
+  if (openers <= PARSE_JSON_DEPTH) return false;
+  let level = 0;
+  let cut = -1;
+  for (let i = 0; i < text.length && cut < 0; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x22) {
+      // a string, to its closing quote or the end (`"(?:[^"\\]+|\\.)*"?`)
+      for (i += 1; i < text.length; i += 1) {
+        const d = text.charCodeAt(i);
+        if (d === 0x5c) i += 1;
+        else if (d === 0x22) break;
+      }
+    } else if (c === 0x5b || c === 0x7b) {
+      level += 1;
+      if (level > PARSE_JSON_DEPTH) cut = i;
+    } else if (c === 0x5d || c === 0x7d) {
+      level -= 1;
+      if (level < 0) return false;
+    }
+  }
+  if (cut < 0) return false;
+  // The opener at `cut` is reached exactly when the text before it is a well-formed prefix that
+  // wants a value there: reading that prefix stops at its end with `Expecting value`.
+  const prefix = text.slice(0, cut);
+  try {
+    parseWhole(prefix);
+  } catch (e) {
+    return e instanceof PyJSONDecodeError && e.msg === 'Expecting value' && e.pos === [...prefix].length;
+  }
+  return false;
 }
 
 function parseWhole(s: string): PyValue {
@@ -675,14 +686,14 @@ function parseWhole(s: string): PyValue {
 /**
  * `json.loads` read to the host's own depth: `parseJson` without `PARSE_JSON_DEPTH`, bounded only
  * by this stack, as `json.loads` is by CPython's (#316 G5, J93-4). The shift-work reader's (its
- * adapter is that plain `json.loads`): the checkpoint is refused past `CHECKPOINT_DEPTH` before
+ * adapter is that plain `json.loads`): the checkpoint is refused past `PARSE_JSON_DEPTH` before
  * this reads it (J103-A3), and a ledger line reads to the host's depth on both sides. Since #316
  * J103-A3 it is also the read of every hand-written module whose Python half calls `json.loads`
  * itself (`client`, `contract`, the MCP transport and argument model, `hostinstallseams`,
  * `mcpreportseams`), so the 512 of `parseJson` moved none of their answers.
  */
 export function parseJsonHostDepth(s: string): PyValue {
-  return decodeAt(Infinity, () => parseWhole(s));
+  return parseWhole(s);
 }
 
 /** What `parseJsonJs` answers: the document as `toJs` lowers it, and the top level's tags. */

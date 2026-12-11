@@ -2411,8 +2411,10 @@ the pure build, the compiled build, every CPython and Node.
   bracket scan outside strings that hostinstall's prescan uses (a backslash skips the next unit).
   512 is below every budget measured: 3.11 about 978 on the MCP path, 3.12 and 3.13 about 9,994,
   3.14 none, the compiled build two or three below the pure one, Node 1,562 cold.
-- **F11, the sidecar.** Node's `parseJson` counts the depth and throws its stack RangeError at the
-  513th opener, as the adapter does, so a sidecar nested 513 deep is malformed on both (the J89-5d
+- **F11, the sidecar.** Node's `parseJson` throws its stack RangeError at the 513th opener, as the
+  adapter does (`jsonTooDeep`, a port of `_json_too_deep`, run before the descent so the descent's
+  frames and so `parseJsonHostDepth`'s stack depth do not change: 1,562 cold, 6,896 warm, against
+  1,562 / 6,904 at the base, measured), so a sidecar nested 513 deep is malformed on both (the J89-5d
   / J89-5e ruling at 513 is closed). The other generated callers of `parseJson` move with it on
   Node, toward the Python answer they already had: the hook's previous-prompt transcript line
   (`hookadapter`), the retention line (`storage/tiers`) and the skill catalogue's state

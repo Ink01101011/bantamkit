@@ -692,6 +692,8 @@ SU_SEAMS = {
     "su_article", "su_exited_non_zero", "su_fill", "su_index_version", "su_join_lines",
     "su_origin_shape", "su_parse_index_text", "su_printed_or_null", "su_record_update",
     "su_refusal", "su_render_command", "su_route_template", "su_route_text",
+    # #316 J103-A3 (U7): the shared depth prescan and its limit, a seam and a constant.
+    "nested_deeper_than", "PARSE_JSON_DEPTH",
 }
 
 
@@ -727,7 +729,11 @@ def _decision_network(core: str, adapters: str) -> set[str]:
         "the decision's seams changed and this gate does not cover them: "
         f"{sorted(seams ^ SU_SEAMS)}"
     )
-    halves = {n.name: n for n in ast.parse(adapters).body if isinstance(n, ast.FunctionDef)}
+    body = ast.parse(adapters).body
+    halves = {n.name: n for n in body if isinstance(n, ast.FunctionDef)}
+    # A constant seam is an assignment, walked as one (`PARSE_JSON_DEPTH = _PARSE_JSON_DEPTH`).
+    halves |= {t.id: n for n in body if isinstance(n, ast.Assign) for t in n.targets
+               if isinstance(t, ast.Name) and t.id not in halves}
     for name in sorted(seams):
         reached |= {f"{name}: {r}" for r in _network_reached(halves[name])}
     return reached

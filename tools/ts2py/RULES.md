@@ -3585,9 +3585,12 @@ which may reach no writer, imports it):
 
 - `PARSE_JSON_DEPTH` -> `PARSE_JSON_DEPTH` (`kind = "constant"`): the `parseJson` adapter's own
   `_PARSE_JSON_DEPTH` (512, J89-5e), now public under that name too. Node's `pyjson.parseJson`
-  counts the same depth (a module counter saved and restored around each read; the 513th opener
-  throws the RangeError `Maximum call stack size exceeded`), so the `parseJson` row's answer past
-  512 is now Node's as well. `parseJsonHostDepth` and `rawDecode` keep the host's depth.
+  stops at the same depth: `jsonTooDeep`, a port of the adapter's `_json_too_deep` (the 513th
+  opener counts only when the text before it is a well-formed prefix wanting a value there), runs
+  before the descent and throws the RangeError `Maximum call stack size exceeded`, so the
+  descent's own frames are unchanged (a counter inside them cost Node's warm stack 6,904 -> 4,438
+  levels for `parseJsonHostDepth`, measured, and was dropped), and the `parseJson` row's answer
+  past 512 is now Node's as well. `parseJsonHostDepth` and `rawDecode` keep the host's depth.
 - `nestedDeeperThan` -> `nested_deeper_than` (`kind = "function"`): hostinstall's D12 bracket scan
   outside strings, shared; the Python half counts `[` and `{` with `str.count` first and walks only
   when there are more than `limit`. The generated `shiftwork` (`readValid`: the checkpoint,
