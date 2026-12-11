@@ -223,6 +223,11 @@ def run_calls(request: dict) -> dict:
                 results.append(
                     {"reply": b64(out.reply), "status": out.status, "repaired": mem.repaired}
                 )
+            elif op == "memory_recall_bare":
+                # C8 (#316 J103-A3): `Memory.recall()` with no argument at all, the query's default.
+                from bantamkit.memory.component import Memory
+
+                results.append({"hits": len(Memory(request["root"], **kwargs).recall())})
             else:
                 raise ValueError(f"unknown call op {op!r}")
         except BaseException as e:  # noqa: BLE001 — every failure is part of the comparison

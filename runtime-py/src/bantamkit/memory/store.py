@@ -845,7 +845,7 @@ class MemoryStore:
         _dup_exempt: tuple[str, ...] = (),
     ) -> SaveResult:
         """`_dup_exempt` is `merge`'s and nobody else's."""
-        got = self._core.save(
+        got = self._core.saveExempt(
             type, name, description, body, list(links), list(keywords), outcome, status,
             list(_dup_exempt),
         )

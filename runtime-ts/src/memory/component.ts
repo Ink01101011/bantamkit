@@ -233,21 +233,33 @@ export interface MemoryOptions {
   k?: number;
   indexBudget?: number;
   /**
-   * The clock, frozen. `Memory` in the reference takes no such argument — the store it wraps
-   * does, and the conformance harness freezes every layer's `_today` after construction.
-   * This is the same seam, reachable without touching a private field; the default is the
-   * store's own `date.today()`, so nothing about a real run changes.
-   */
-  today?: () => string;
-  /** The usage ledger's clock (#199), frozen the same way; the default is UTC now. */
-  now?: () => string;
-  /**
    * Claude Code's auto-memory directory AS THE CALLER RESOLVED IT (#199 J68-11, user ruling
    * A+B) — the hook through all three branches of RULING Q1.2, the MCP server through the
    * first two — or absent/`null`, and then there is no such layer. `layered` appends it LAST
    * and read-only (`NativeStore`). The reference's `native` argument.
    */
   native?: string | null;
+}
+
+/**
+ * The test seams `Memory` reads beside its options (#316 J103-A3, J102-C row 7): NOT part of
+ * the public options, and not exported from `index.ts`. `Memory` in the reference takes no such
+ * argument — the store it wraps does, and the conformance harness freezes every layer's `_today`
+ * after construction; Python's `Memory(...)` has neither keyword. A test (an untyped caller, or
+ * one that names this type from `dist/memory/component.js`) passes them in the same options
+ * object it always did, so nothing a caller sees moves; only the declared public surface lost
+ * them.
+ */
+export interface MemoryClocks extends MemoryOptions {
+  /** The clock, frozen; the default is the store's own `date.today()`. */
+  today?: () => string;
+  /** The usage ledger's clock (#199), frozen the same way; the default is UTC now. */
+  now?: () => string;
+}
+
+/** The seams of `options`, read where `Memory` builds its stores (`MemoryClocks`). */
+function clocksOf(options: MemoryOptions): MemoryClocks {
+  return options as MemoryClocks;
 }
 
 /** The read-only layers that are not bantamkit stores (`_READ_ONLY` in the reference). */
@@ -451,8 +463,8 @@ export class Memory {
       indexBudget: options.indexBudget ?? DEFAULT_INDEX_BUDGET,
       k,
       create: false,
-      ...(options.today ? { today: options.today } : {}),
-      ...(options.now ? { now: options.now } : {}),
+      ...(clocksOf(options).today ? { today: clocksOf(options).today } : {}),
+      ...(clocksOf(options).now ? { now: clocksOf(options).now } : {}),
     });
     this.k = k;
     this.layers = [['project', this.store, true]];
@@ -479,8 +491,8 @@ export class Memory {
     const mem = new Memory(binding.path, options, binding);
     mem.showLayers = true;
     const k = options.k ?? 3;
-    const today = options.today;
-    const now = options.now;
+    const today = clocksOf(options).today;
+    const now = clocksOf(options).now;
     for (const grant of loadGrants(binding.path)) {
       mem.layers.push([
         `extra:${layerLabel(grant)}`,
@@ -673,9 +685,13 @@ export class Memory {
    * seeded runs sent `k: 1`, and honouring it truncated recall to the single best-scoring
    * fact. The floor is the operator's configured default, not a constant, so a consumer who
    * really wants top-1 says so once at construction.
+   *
+   * `query` defaults to `null` as Python's does (#316 J103-A3, J102-C row 8): a `recall()` with
+   * no arguments is the `RECALL_NEEDS_QUERY_OR_FILE` refusal on both runtimes, where an untyped
+   * JS caller used to reach `pyStrip(undefined)`'s TypeError.
    */
   recall(
-    query: string | null,
+    query: string | null = null,
     k: number | null = null,
     minRatio = RECALL_MIN_SCORE_RATIO,
     includeArchived: boolean | null = null,

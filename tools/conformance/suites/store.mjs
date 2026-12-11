@@ -293,6 +293,14 @@ function runNode(store, request) {
         const [query, stamp] = call.args;
         const out = mem.recallOutcome(unb64(query), null, 0.0, stamp);
         results.push({ reply: b64(out.reply), status: out.status, repaired: mem.repaired });
+      } else if (call.op === 'memory_recall_bare') {
+        // C8 (#316 J103-A3): `Memory.recall()` with no argument at all, as an untyped caller
+        // writes it. Until J103-A3 the query had no default and this reached `pyStrip(undefined)`.
+        const mem = new request.component.Memory(request.root, {
+          ...(request.index_budget === null ? {} : { indexBudget: request.index_budget }),
+          ...(request.k === null ? {} : { k: request.k }),
+        });
+        results.push({ hits: mem.recall().length });
       } else {
         throw new Error(`unknown call op ${call.op}`);
       }
@@ -939,6 +947,11 @@ async function runIn(ctx, home) {
       save('project', 'empty-kw', 'keywords given but empty', 'b', [], []),
     ]);
     cases.push({ name: '#199 keywords: save, lookup, stamping recall, memory_save — answers, side to side', kind: 'json', expected: a.py, actual: a.nd });
+    // C8 (#316 J103-A3): `Memory.recall()` with no argument is the query's `null` default on both:
+    // the one MemoryValidationError sentence, on a store with facts in it.
+    const bare = runBoth({}, [save('project', 'one-fact', 'a fact to find', 'body'), { op: 'memory_recall_bare', args: [] }]);
+    cases.push({ name: 'C8 Memory.recall() with no argument — answers, side to side', kind: 'json', expected: bare.py, actual: bare.nd });
+    cases.push({ name: 'C8 LITERAL: Memory.recall() with no argument is the needs-a-query refusal', kind: 'json', expected: { type: 'MemoryValidationError', message: 'memory_recall needs a query or a file.' }, actual: bare.nd[1]?.error ? { type: bare.nd[1].error.type, message: unb64(bare.nd[1].error.message) } : bare.nd[1] });
     cases.push({ name: '#199 keywords: save, lookup, stamping recall, memory_save — tree, side to side', kind: 'bytes', expected: manifest(a.roots.py), actual: manifest(a.roots.node) });
     // #199 D5: the stamping recall no longer rewrites the file (WAS `last_recalled: '${TODAY}'`
     // here, and the case name said "kept by the stamp"); its use is a ledger line, below.
