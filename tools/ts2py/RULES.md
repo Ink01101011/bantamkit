@@ -3602,3 +3602,33 @@ a numeric id, a list or null entry, a str id tied with an int id), `--suite shif
 (experimentation), and J103-D2's sweep (3,165 calls: J99-1's experiment specs, 2,000 random entry
 lists, 300 sha forms and score strings, 500 random ledgers), pure Python against Node, base against
 new: Node moved on the 679 X1 inputs only, Python's value, class name, `str()` and `repr()` on none.
+
+## J103-D3 (#316 G11): `assets.ts` generated; the package's own directory as two adapter rows
+
+`runtime-ts/src/assets.ts` is compiled in the G1-G9 call (`_generated/assets.py`), so every
+generated importer of it (`component`, `pricing`, `replynative`, `shiftwork`) resolves `from
+.assets import ...` there, and the six rows that held `bantamkit.assets`'s hand-written loaders are
+deleted, not retargeted: `assetsRoot`, `loadSkill`, `loadSchema`, `loadToolAsset`, `AssetNotFound`
+and `loadLang`. `assets.ts` reads the pack through the shims Python already answers for: `pyJoin`
+(`str(PurePath(...))`), `pyExists` (`Path.exists()`), `pyReadText` (text mode, UTF-8) and
+`parseJsonHostDepth` (`json.loads`, no depth limit of its own); `loadTool` reads each key through
+`PyKeyError` / `PyTypeError` with CPython's subscript sentences.
+
+The one thing that cannot be one source is where the installed package's own files are: Node reads
+`import.meta.url`, Python `__file__`, and each registry installs its own package. That half is
+`runtime-ts/src/assetsseams.ts`, NOT compiled, and two rows (FORCED): `packagedAssetsDir` ->
+`packaged_assets_dir` (the pack shipped inside the package) and `repoAssetsDir` ->
+`repo_assets_dir` (the checkout's `assets/`, two levels above the realpath of the package), each
+`contract = "str"`. `parse_json_host_depth`'s adapter now keeps CPython's exception on the wrapper
+(`python_error`), as `py_read_text`'s does, so `bantamkit/assets.py` (the shim: `Path`, `Tool`, the
+`_JsBigInt` lowered to `int`) re-raises `json.JSONDecodeError` / `UnicodeDecodeError` as 0.40 did.
+`[[adapter]]` rows 297 -> 293. No emitter or runtime rule is new or changed; one regex is outside
+the subset (`/[/\\:\0]/`), so the bare-name check spells it as `[...'/\\:\u0000'].some(...)`.
+
+Measured: `--suite validate` (J99-1's loader specs, A1 and A2 enforced, A3 enforced but the class
+name of a malformed asset and the 100,000-deep case; new specs: four override spellings through
+every loader, a manifest without `parameters`, a str / null / 2.0 document, the infinities, ints at
+and past 2**53; the root's type ruled, Q3b) and J103-D3's sweep (4,061 calls: J99-1's loader pack,
+the shipped pack, 300 JSON bodies, 500 `BANTAMKIT_ASSETS` spellings with symlinks), pure Python and
+Node, base against new: Python's value, class name, `str()`, `repr()` and `args` moved on none (the
+class hierarchy only, CHANGELOG *Changed (Python)* 221); Node moved on A1-A3 inputs only.

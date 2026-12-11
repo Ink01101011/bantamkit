@@ -489,13 +489,6 @@ kind = "error-class"
 why = "Python is the reference: pysem.ts's `PyTypeError` is CPython's `TypeError` with the sentence given (`'<' not supported between instances of 'str' and 'int'`, which `rank`'s `pyLt` builds as CPython's `sorted` words it). The adapter is a `TypeError` with JS's Error face and CPython's class name, so `except TypeError` holds it and `repr()` reads `TypeError(...)`."
 
 [[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "assetsRoot"
-py_name = "assets_root"
-kind = "function"
-why = "Python is the reference: `assetsRoot` mirrors `bantamkit.assets.assets_root()` arm for arm (its doc comment); each runtime resolves its own pack. The adapter returns that path as a string."
-
-[[adapter]]
 module = "runtime-ts/src/errors.ts"
 name = "BantamError"
 py_name = "BantamError"
@@ -1344,13 +1337,6 @@ py_name = "py_lower"
 kind = "function"
 why = "`pyLower` stood for `str.lower()`, the call component.py's `normalize_name` made; on CPython 3.11 to 3.13 that is not Node's `toLowerCase()` for the 55 code points CPython's table has no lowercase for (U+1C89) or a final sigma beside a code point the two tables classify apart, so the adapter is the runtime's `_js_m_toLowerCase` (J89-7b), which answers as Node does on every code point and never refuses."
 
-[[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "loadSkill"
-py_name = "load_skill"
-kind = "function"
-why = "Python is the reference: `loadSkill` mirrors `bantamkit.assets.load_skill` (its doc comment); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function."
-
 # J95-5 (#316 G7): touch/recallfile.ts is compiled in the G1-G7 call, so its rows `fileLinks`,
 # `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone: component.py imports them
 # from the generated `.recallfile` (tools/ts2py/RULES.md, *J95-5*).
@@ -1578,28 +1564,6 @@ why = "Generated: workplan.ts is compiled to `_generated/workplan.py` (#314), in
 # TypeScript is its port, statement for statement), so the module's answers on disk do not move.
 # J93-4R: the three path spellings J93-4 kept per side (D1-D3) are ruled and compiled; no host
 # seam is left (`repoRoot` and the follow-up brief's test are shiftwork.ts's own).
-[[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "loadSchema"
-py_name = "load_schema"
-kind = "function"
-why = "Python is the reference: assets.ts mirrors `bantamkit.assets.load_schema` arm for arm (its doc comment), each runtime reading its own pack (`BANTAMKIT_ASSETS` honoured by both); the adapter is that function, a missing schema the reference's `AssetNotFound`."
-
-[[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "loadToolAsset"
-py_name = "load_tool_asset"
-kind = "function"
-why = "Python is the reference: assets.ts mirrors `bantamkit.assets.load_tool_asset` (its doc comment); the adapter is that function. The two failures the port spells with its own classes are raised as those: bytes that are not UTF-8 as `PyUnicodeDecodeError` (the `pyReadText` row's), text that is not JSON as the `SyntaxError` `JSON.parse` throws, each with CPython's message; `shiftwork.py` caught both as `ValueError` and answered `ACCOUNTING_SHAPE_UNREADABLE`, which `--suite shiftwork`'s trimmed and broken packs pin on both sides."
-
-[[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "AssetNotFound"
-py_name = "AssetNotFound"
-kind = "class"
-methods = []
-why = "Python is the reference: the port's `AssetNotFound` is `bantamkit.assets.AssetNotFound` (a `BantamError`). The adapter is a subclass of that class and of `_JsError`, built on first use as the `BantamError` row's is, which the `loadSchema` / `loadToolAsset` adapters raise for the reference's own (same message): a compiled `catch` holds it, and a Python caller it escapes to still catches `bantamkit.assets.AssetNotFound`. It is never constructed by compiled code."
-
 [[adapter]]
 module = "node:child_process"
 name = "spawnSync"
@@ -1836,13 +1800,26 @@ why = "Node global, `(size)`: a writable buffer of `size` bytes whose contents a
 # reached them from G3-G6 and J95-3 are gone (`frame`, `extractRefs`, `factRefs`, `FileSet`,
 # `shortestSuffix`): the modules are compiled in the same call. J97-3 (#316 G9): so is
 # `mcpreport.resolveEventLogPath`, which statusline imports (`mcpreport.ts` is compiled).
+
+# J103-D3 (#316 G11): assets.ts is compiled in the G1 call, so its six rows (`assetsRoot`,
+# `loadSkill`, `loadSchema`, `loadToolAsset`, `AssetNotFound`, `loadLang`) are gone: the generated
+# pricing, component, shiftwork and replynative import `_generated/assets.py` itself. What stays per
+# runtime is the seam `assetsseams.ts` (not compiled): where each runtime's own package keeps its pack.
 [[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "loadLang"
-py_name = "load_lang"
+module = "runtime-ts/src/assetsseams.ts"
+name = "packagedAssetsDir"
+py_name = "packaged_assets_dir"
 kind = "function"
 contract = "str"
-why = "Python is the reference: `loadLang` mirrors `bantamkit.assets.load_lang` (its doc comment: `assets/langs/<name>.md`, the trailing CR/LF run stripped); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function; a missing asset is the `AssetNotFound` row's class (a subclass of the reference's), same message, so replynative.ts's `e instanceof AssetNotFound` holds it. The hand-written replynative called `load_lang` the same way. `--suite reply-native` (`plan` over the real pack, a missing pack, over budget)."
+why = "FORCED (each registry installs its own package): the pack an installed package carries. Node's is `<pkg>/assets` beside `<pkg>/dist/`; the Python package's is `<site>/bantamkit/assets`, which the hand-written `assets_root()` spelled `Path(__file__).parent / \"assets\"`. The adapter is that path, as a string, off the `bantamkit` package directory. `runtime-ts/test/assets.test.mjs` builds Node's layouts; `runtime-py/tests/test_assets.py` Python's."
+
+[[adapter]]
+module = "runtime-ts/src/assetsseams.ts"
+name = "repoAssetsDir"
+py_name = "repo_assets_dir"
+kind = "function"
+contract = "str"
+why = "FORCED (each registry installs its own package): the repository's pack in a development checkout. Node's module is `<repo>/runtime-ts/dist/`, resolved through symlinks, two levels under the root; the Python package is `<repo>/runtime-py/src/bantamkit/`, three, which the hand-written `assets_root()` spelled `path_resolve(Path(__file__)).parents[3] / \"assets\"`. The adapter is that path, as a string, off `bantamkit/assets.py`."
 
 # J96-4 (#316 G8): docread's seams (`docseams.ts`, not compiled). Each Python half is the hand-written
 # reader's own code (`bantamkit/docread.py`), so no Python answer moves; docs/porting.md, "G8 as it stands".

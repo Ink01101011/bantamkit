@@ -37,7 +37,6 @@ from ._ts2py_runtime import (
     _JsMap,
     _JsObject,
     _JsRangeError,
-    _JsSyntaxError,
     _JsTypeError,
 )
 
@@ -152,7 +151,6 @@ __all__ = [
     "TextDecoder",
     "append_file_sync",
     "as_py_os_error",
-    "assets_root",
     "bantamkit_dir_for",
     "buffer_alloc",
     "buffer_byte_length",
@@ -264,9 +262,9 @@ __all__ = [
     "py_slot_groups",
     "py_sub_spaces",
     "py_unresolved_terms",
-    "load_skill",
-    "load_lang",
+    "packaged_assets_dir",
     "path_resolve",
+    "repo_assets_dir",
     "py_home",
     "py_lower",
     "py_has_alnum",
@@ -371,10 +369,13 @@ def process_env(name):
     return _os.environ.get(name, _JS_UNDEFINED)
 
 
-def assets_root():
-    from ..assets import assets_root as _assets_root
+def packaged_assets_dir(*_):
+    return str(_pathlib.Path(__file__).parent.parent / "assets")
 
-    return str(_assets_root())
+
+def repo_assets_dir(*_):
+    here = _pathlib.Path(__file__).parent.parent / "assets.py"
+    return str(_stdlib312().path_resolve(here).parents[3] / "assets")
 
 
 def exists_sync(path, *_):
@@ -1549,34 +1550,6 @@ def _lazy_bantam_error():
     )
 
 
-def _lazy_asset_not_found():
-    from ..assets import AssetNotFound as python_class
-
-    def __init__(self, message=_JS_UNDEFINED, *_):
-        _JsError.__init__(self, message)
-        self.name = type(self)._js_name
-
-    return type(
-        "AssetNotFound",
-        (_JsError, python_class),
-        {
-            "__doc__": "`AssetNotFound` (runtime-ts/src/assets.ts): bantamkit.assets.AssetNotFound "
-            "with JS's Error face, raised by the asset adapters for the reference's own.",
-            "__module__": __name__,
-            "_js_name": "AssetNotFound",
-            "_js_own": frozenset(),
-            "_js_own_methods": frozenset(),
-            "__init__": __init__,
-        },
-    )
-
-
-def _asset_not_found(error):
-    cls = globals().get("AssetNotFound") or __getattr__("AssetNotFound")
-    return cls(str(error))
-
-
-
 
 
 def _docread_module():
@@ -2433,8 +2406,6 @@ def __getattr__(name):
         from .factfile import VALID_OUTCOMES as value
     elif name == "FactParseError":
         from .factfile import FactParseError as value
-    elif name == "AssetNotFound":
-        value = _lazy_asset_not_found()
     else:
         value = None
     if value is not None:
@@ -3620,24 +3591,6 @@ def py_lower(text, *_):
     return _js_m_toLowerCase(text)
 
 
-def load_skill(name, *_):
-    from ..assets import load_skill as _load
-
-    return _load(name)
-
-
-def load_lang(name, *_):
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_lang as _load
-
-    try:
-        return _load(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-
-
 
 
 def performance_now(*_):
@@ -4187,7 +4140,9 @@ def parse_json_host_depth(text, *_):
     try:
         value = _stdlib312().json_loads(text)
     except _json.JSONDecodeError as error:
-        raise PyJSONDecodeError(str(error)) from None
+        wrapped = PyJSONDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
     return _tagged(value)
 
 
@@ -4427,36 +4382,6 @@ def access_sync(path, mode=_JS_UNDEFINED, *rest):
     if not _os.access(target, _os.X_OK if mode == 1 else _os.R_OK):
         raise OSError(_errno.EACCES, _os.strerror(_errno.EACCES), path)
     return _JS_UNDEFINED
-
-
-def load_schema(name, *_):
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_schema as _load_schema
-
-    try:
-        return _load_schema(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-
-
-def load_tool_asset(name, *_):
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_tool_asset as _load_tool_asset
-
-    try:
-        return _load_tool_asset(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-    except UnicodeDecodeError as error:
-        wrapped = PyUnicodeDecodeError(str(error))
-        wrapped.python_error = error
-        raise wrapped from None
-    except ValueError as error:
-        raise _JsSyntaxError(str(error)) from None
 
 
 class PyJsonSchemaUnsupported(_JsError):

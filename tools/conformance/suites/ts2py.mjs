@@ -225,6 +225,10 @@ const G1_SOURCES = [
   // `shiftworkcore.ts` and `shiftwork.ts` import it, so it is compiled in this call and the
   // import resolves here).
   'runtime-ts/src/experiment.ts',
+  // #316 G11 (J103-D3): the asset loader (`bantamkit/assets.py` is its shim; `assetsseams.ts`, where
+  // each runtime's own package keeps its pack, is adapter rows and is not compiled). pricing,
+  // component, shiftwork and replynative import it, so it is compiled in this call.
+  'runtime-ts/src/assets.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

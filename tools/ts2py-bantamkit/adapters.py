@@ -36,7 +36,6 @@ from __RUNTIME__ import (
     _JsMap,
     _JsObject,
     _JsRangeError,
-    _JsSyntaxError,
     _JsTypeError,
 )
 
@@ -168,7 +167,6 @@ __all__ = [
     "TextDecoder",
     "append_file_sync",
     "as_py_os_error",
-    "assets_root",
     "bantamkit_dir_for",
     "buffer_alloc",
     "buffer_byte_length",
@@ -280,9 +278,9 @@ __all__ = [
     "py_slot_groups",
     "py_sub_spaces",
     "py_unresolved_terms",
-    "load_skill",
-    "load_lang",
+    "packaged_assets_dir",
     "path_resolve",
+    "repo_assets_dir",
     "py_home",
     "py_lower",
     "py_has_alnum",
@@ -406,12 +404,21 @@ def process_env(name):
     return _os.environ.get(name, _JS_UNDEFINED)
 
 
-def assets_root():
-    """`assetsRoot` (runtime-ts/src/assets.ts): `bantamkit.assets.assets_root()`, which the
-    TypeScript mirrors arm for arm (its doc comment), as the string JS holds."""
-    from ..assets import assets_root as _assets_root
+def packaged_assets_dir(*_):
+    """`packagedAssetsDir` (runtime-ts/src/assetsseams.ts, J103-D3): the pack the installed Python
+    package carries, `<bantamkit>/assets`, as the hand-written `assets_root()` spelled it
+    (`Path(__file__).parent / "assets"` from `bantamkit/assets.py`). FORCED: each registry installs
+    its own package. This module is `bantamkit/_generated/_ts2py_adapters.py`."""
+    return str(_pathlib.Path(__file__).parent.parent / "assets")
 
-    return str(_assets_root())
+
+def repo_assets_dir(*_):
+    """`repoAssetsDir` (runtime-ts/src/assetsseams.ts, J103-D3): the repository's pack in a
+    development checkout, `<repo>/assets`, as the hand-written `assets_root()` spelled it
+    (`path_resolve(Path(__file__)).parents[3] / "assets"` from `<repo>/runtime-py/src/bantamkit/
+    assets.py`, resolved through symlinks). FORCED: each registry installs its own package."""
+    here = _pathlib.Path(__file__).parent.parent / "assets.py"
+    return str(_stdlib312().path_resolve(here).parents[3] / "assets")
 
 
 def exists_sync(path, *_):
@@ -1887,37 +1894,6 @@ def _lazy_bantam_error():
     )
 
 
-def _lazy_asset_not_found():
-    # J93-4: `AssetNotFound` (runtime-ts/src/assets.ts, a `BantamError`) as the reference's
-    # `bantamkit.assets.AssetNotFound` with JS's Error face, built on first use like `BantamError`.
-    from ..assets import AssetNotFound as python_class
-
-    def __init__(self, message=_JS_UNDEFINED, *_):
-        _JsError.__init__(self, message)
-        self.name = type(self)._js_name
-
-    return type(
-        "AssetNotFound",
-        (_JsError, python_class),
-        {
-            "__doc__": "`AssetNotFound` (runtime-ts/src/assets.ts): bantamkit.assets.AssetNotFound "
-            "with JS's Error face, raised by the asset adapters for the reference's own.",
-            "__module__": __name__,
-            "_js_name": "AssetNotFound",
-            "_js_own": frozenset(),
-            "_js_own_methods": frozenset(),
-            "__init__": __init__,
-        },
-    )
-
-
-def _asset_not_found(error):
-    # The reference's `AssetNotFound` as the adapter class, same message.
-    cls = globals().get("AssetNotFound") or __getattr__("AssetNotFound")
-    return cls(str(error))
-
-
-
 # --------------------------------------------------------------------------------------------
 # J96-4 (#316 G8): docread's seams (runtime-ts/src/docseams.ts, not compiled). Every function
 # here is the hand-written reader's own code (`bantamkit/docread.py`, imported on first use) or
@@ -2859,10 +2835,6 @@ def __getattr__(name):
         # J94-4: the compiled codec's refusal class, so `instanceof FactParseError` in a module
         # compiled in another call is `isinstance` of the class the codec raises.
         from .factfile import FactParseError as value
-    elif name == "AssetNotFound":
-        # J93-4: a subclass of the reference's class and of `_JsError`, so a compiled `catch` holds
-        # it and a Python caller it escapes to still sees `bantamkit.assets.AssetNotFound`.
-        value = _lazy_asset_not_found()
     else:
         value = None
     if value is not None:
@@ -4363,27 +4335,6 @@ def py_lower(text, *_):
     return _js_m_toLowerCase(text)
 
 
-def load_skill(name, *_):
-    """`loadSkill` (assets.ts): `bantamkit.assets.load_skill`."""
-    from ..assets import load_skill as _load
-
-    return _load(name)
-
-
-def load_lang(name, *_):
-    """`loadLang` (assets.ts): `bantamkit.assets.load_lang`, which it mirrors (J95-1C); a missing
-    asset is the `AssetNotFound` row's class (a subclass of the reference's), same message."""
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_lang as _load
-
-    try:
-        return _load(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-
-
 # ---------------------------------------------------------------- J90-2 (#316 G4): lock, hotindex
 
 
@@ -5056,7 +5007,11 @@ def parse_json_host_depth(text, *_):
     try:
         value = _stdlib312().json_loads(text)
     except _json.JSONDecodeError as error:
-        raise PyJSONDecodeError(str(error)) from None
+        wrapped = PyJSONDecodeError(str(error))
+        # J103-D3: the CPython error itself, so a Python surface over a generated module can raise
+        # the class its callers catch (`bantamkit.assets`), as `py_read_text`'s does.
+        wrapped.python_error = error
+        raise wrapped from None
     return _tagged(value)
 
 
@@ -5348,44 +5303,6 @@ def access_sync(path, mode=_JS_UNDEFINED, *rest):
     if not _os.access(target, _os.X_OK if mode == 1 else _os.R_OK):
         raise OSError(_errno.EACCES, _os.strerror(_errno.EACCES), path)
     return _JS_UNDEFINED
-
-
-def load_schema(name, *_):
-    """`loadSchema` (runtime-ts/src/assets.ts): `bantamkit.assets.load_schema`, which it mirrors arm
-    for arm (each runtime reads its own pack); a missing asset is the `AssetNotFound` row's class (a
-    subclass of the reference's), same message."""
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_schema as _load_schema
-
-    try:
-        return _load_schema(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-
-
-def load_tool_asset(name, *_):
-    """`loadToolAsset` (runtime-ts/src/assets.ts): `bantamkit.assets.load_tool_asset`, which it
-    mirrors. What the port throws past the two it shares with the reference (`AssetNotFound`, an
-    OS error) is the class a compiled `catch` reads: bytes that are not UTF-8 `PyUnicodeDecodeError`
-    (as `pyReadText` raises it), text that is not JSON the `SyntaxError` `JSON.parse` throws, each
-    with CPython's message (`shiftwork.py` caught the reference's two as `ValueError`)."""
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_tool_asset as _load_tool_asset
-
-    try:
-        return _load_tool_asset(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-    except UnicodeDecodeError as error:
-        wrapped = PyUnicodeDecodeError(str(error))
-        wrapped.python_error = error
-        raise wrapped from None
-    except ValueError as error:
-        raise _JsSyntaxError(str(error)) from None
 
 
 class PyJsonSchemaUnsupported(_JsError):

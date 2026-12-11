@@ -86,6 +86,24 @@ test('arm 1: BANTAMKIT_ASSETS wins verbatim, even when it does not exist', async
   }
 });
 
+test('arm 1: BANTAMKIT_ASSETS is read as pathlib reads it (J103-D3, A1)', async () => {
+  const mod = await moduleAt(scratch('arm1p'), 'dist');
+  const saved = process.env.BANTAMKIT_ASSETS;
+  try {
+    // `str(Path(env))`: a doubled or trailing separator and a `.` part dropped, a `..` KEPT (the OS
+    // resolves it, through a symlink if there is one), exactly two leading separators kept.
+    for (const [env, root] of [['/x//y/', '/x/y'], ['/x/y/.', '/x/y'], ['/x/./y', '/x/y'], ['/x/y/../z', '/x/y/../z'], ['//x', '//x'], ['///x', '/x'], ['rel//p/', 'rel/p']]) {
+      process.env.BANTAMKIT_ASSETS = env;
+      assert.equal(mod.assetsRoot(), root, env);
+    }
+    process.env.BANTAMKIT_ASSETS = '/x/y/../z';
+    assert.throws(() => mod.loadSkill('s'), { name: 'AssetNotFound', message: 'skill asset not found: /x/y/../z/skills/s.md' });
+  } finally {
+    if (saved === undefined) delete process.env.BANTAMKIT_ASSETS;
+    else process.env.BANTAMKIT_ASSETS = saved;
+  }
+});
+
 test('arm 2: the packaged pack sits one level above dist/ — the arm npx uses', async () => {
   const base = scratch('arm2');
   mkdirSync(join(base, 'assets'), { recursive: true });
@@ -258,4 +276,40 @@ test('job66/#145: every loader refuses a name that is not bare, before touching 
       message: 'tool asset name is not a bare name: ../schemas/x',
     });
   });
+});
+
+test('J103-D3 (A2, A3): a JSON asset reads as CPython json reads it; loadTool raises as data["name"] does', async () => {
+  const base = scratch('a3');
+  const mod = await import(pathToFileURL(join(dist, 'assets.js')).href);
+  for (const d of ['tools', 'schemas']) mkdirSync(join(base, d), { recursive: true });
+  const files = {
+    'tools/nan.json': '{"name": "n", "description": "d", "parameters": {"maximum": NaN, "minimum": -Infinity}}',
+    'tools/big.json': '{"name": "n", "description": "d", "parameters": {"a": 9007199254740992, "b": 12345678901234567890}}',
+    'tools/nameless.json': '{"description": "d", "parameters": {}}',
+    'tools/list.json': '[1, 2]',
+    'tools/null.json': 'null',
+    'tools/proto.json': '{"name": "p", "description": "d", "parameters": {"__proto__": {"x": 1}}}',
+    'schemas/bom.json': '\ufeff{}',
+    'schemas/trailing.json': '{"a": 1} x',
+  };
+  for (const [rel, text] of Object.entries(files)) writeFileSync(join(base, rel), text);
+  const saved = process.env.BANTAMKIT_ASSETS;
+  process.env.BANTAMKIT_ASSETS = base;
+  try {
+    const nan = mod.loadToolAsset('nan').parameters;
+    assert.ok(Number.isNaN(nan.maximum));
+    assert.equal(nan.minimum, -Infinity);
+    // an int a double holds is a number; one past 2**53 the exact BigInt
+    assert.deepEqual(mod.loadTool('big').parameters, { a: 9007199254740992, b: 12345678901234567890n });
+    assert.deepEqual(Object.keys(mod.loadToolAsset('proto').parameters), ['__proto__']);
+    assert.throws(() => mod.loadTool('nameless'), { name: 'KeyError', message: "'name'" });
+    assert.throws(() => mod.loadTool('list'), { name: 'TypeError', message: 'list indices must be integers or slices, not str' });
+    assert.throws(() => mod.loadTool('null'), { name: 'TypeError', message: "'NoneType' object is not subscriptable" });
+    // CPython's sentence; the class keeps the name shiftwork.ts reads (docs/porting.md, J103-D3)
+    assert.throws(() => mod.loadSchema('bom'), { name: 'SyntaxError', message: 'Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)' });
+    assert.throws(() => mod.loadSchema('trailing'), { name: 'SyntaxError', message: 'Extra data: line 1 column 10 (char 9)' });
+  } finally {
+    if (saved === undefined) delete process.env.BANTAMKIT_ASSETS;
+    else process.env.BANTAMKIT_ASSETS = saved;
+  }
 });
