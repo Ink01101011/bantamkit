@@ -18,7 +18,8 @@
  *   4. `repr(float)`, because every numeric sentence interpolates it and Python and JS
  *      disagree about when to use scientific notation and how wide an exponent is.
  *   5. `load_contract` against `yaml.safe_load` of the SHIPPED `assets/contracts/default.yaml`,
- *      key for key. That is the gate on reading a YAML file with no YAML engine.
+ *      key for key. That is the gate on reading a YAML file with no YAML engine (since J103-D4
+ *      both runtimes read it with the generated subset reader; PyYAML reads it as the witness).
  *   6. job66/#145: `load_tool`/`load_schema`/`load_skill` against `loadTool`/`loadSchema`/
  *      `loadSkill` over a pack built here, one name per case — which names are refused and
  *      in what sentence. A name that is not bare (`..`, `/`, `\`, a drive colon, a NUL)
@@ -774,8 +775,19 @@ export async function run(ctx) {
 
   // ---------------------------------------------- 5. the contract asset, key for key
 
-  const pyContract = ctx.runPython(REF, { op: 'contract', name: 'default' }).data;
+  const pyContractAnswer = ctx.runPython(REF, { op: 'contract', name: 'default' });
+  const pyContract = pyContractAnswer.data;
   const nodeContract = contract.loadContract();
+  // J103-D4: both runtimes read the contract with the generated subset reader, so the case that
+  // keeps the reader honest reads the shipped asset with `yaml.safe_load` too (PyYAML present).
+  if (pyContractAnswer.pyyaml !== null) {
+    cases.push({
+      name: 'load_contract/the shipped asset, read by yaml.safe_load',
+      kind: 'json',
+      expected: Object.fromEntries(Object.entries(pyContractAnswer.pyyaml).map(([k, v]) => [k, unb64(v)])),
+      actual: nodeContract,
+    });
+  }
   cases.push({
     name: 'load_contract/key-set',
     kind: 'string',

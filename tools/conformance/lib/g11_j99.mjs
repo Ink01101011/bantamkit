@@ -113,6 +113,34 @@ function packs(root, repoRoot) {
     'a key missing': lines.filter((l) => !l.startsWith('loop_warn:')).join('\n'),
     'a null name': swap('name', 'name: null'),
     'not UTF-8': Buffer.concat([Buffer.from(shipped), Buffer.from('extra: "caf\xe9"\n', 'latin1')]),
+    // J103-D4 (C1-C5 enforced: the generated subset reader on both runtimes): the shapes YAML
+    // refuses that the old Node reader read (C3's family), a BOM before a comment, a `#` right after
+    // the colon (YAML's null), an indicator opening a plain value, a non-mapping document, a key past
+    // YAML's 1024 characters, a `\U` escape past U+10FFFF and a character YAML does not allow.
+    'a tab before the colon': add('extra\t: "v"\n'),
+    'a tab after a quoted value': add('extra: "v"\t# c\n'),
+    'a tab inside a plain value': add('extra: a\tb\n'),
+    'a tab-only line': add('\t\n'),
+    'a tab inside a comment': add('extra: v # c\td\n'),
+    'a final colon in a plain value': add('extra: a:\n'),
+    'a colon without a space in a plain value': add('extra: a:b\n'),
+    'a NEL inside a plain value': add('extra: a\u0085b\n'),
+    'a U+2029 inside a plain value': add('extra: a\u2029b\n'),
+    'a U+2028 inside a comment': add('# a\u2028b: c\n'),
+    'a BOM before a comment': `\ufeff# c\n${shipped}`,
+    'a hash after the colon': add('extra: #x\n'),
+    'a sequence indicator value': add('extra: - a\n'),
+    'a reserved indicator value': add('extra: @a\n'),
+    'a sequence entry line': add('- extra: v\n'),
+    'a key holding a comment': add('extra #x: v\n'),
+    'a key of 1024 characters': add(`${'k'.repeat(1024)}: "v"\n`),
+    'a key of 1025 characters': add(`${'k'.repeat(1025)}: "v"\n`),
+    'a U escape past U+10FFFF': add('extra: "\\U00110000"\n'),
+    'a raw control character': add('extra: "a\x07b"\n'),
+    'a no-break space line': add('\u00a0\n'),
+    'a no-break space after a plain value': add('extra: a\u00a0\n'),
+    'a flow sequence document': '[a, b]\n',
+    'a scalar document': 'just text\n',
   };
   const TEMPLATES = {
     'positional {0}': 'parse_error: "got {0}"',
@@ -208,6 +236,11 @@ function directSpecs(dirs) {
   // ---- contract: the asset
   for (const key of Object.keys(dirs)) if (key.startsWith('contract:')) add(`load_contract/${key.slice(9)}`, 'load_contract', [], key);
   add('load_contract/a name that is not there', 'load_contract', ['nope'], 'contract:shipped');
+  // J103-D4: the contract's path is built as `pathlib` builds it (`pyJoin`, as the loaders since
+  // J103-D3): a `..` after a directory that is not there stays for the OS to refuse, and an absolute
+  // name replaces the pack (Node's `path.join` read `contracts/default.yaml` and `<pack>/contracts/x`).
+  add('load_contract/a name with .. after a missing directory', 'load_contract', ['nothere/../default'], 'contract:shipped', true);
+  add('load_contract/an absolute name', 'load_contract', ['/nonexistent-j103-d4/x'], 'contract:shipped', true);
   add('REQUIRED_KEYS', 'required_keys', []);
   for (const key of Object.keys(dirs)) if (key.startsWith('template:')) add(`parse_error_message template/${key.slice(9)}`, 'parse_error_message', ['D'], key);
   // ---- contract: the sentences, over the shipped pack
@@ -730,16 +763,9 @@ function casesFor(suite, specs, observed, pins, record, notes, how) {
  * key to its family's sentence.
  */
 const FAMILIES = {
-  C1: ['validate', 'a pack contract using YAML outside the Node reader\'s subset (a BOM, `---`/`...`, a block or folded scalar, single quotes, a flow collection, an anchor, a quoted key, a value over two lines, a plain int/null/bool/date value) is read by Python (`yaml.safe_load`) and refused by Node (`ContractParseError`); an operator with an edited BANTAMKIT_ASSETS pack would notice; recommended: Node (one reader, the subset, refusing by name), the owner to confirm for the Python agent library', [
-    'load_contract/a UTF-8 BOM first', 'load_contract/a --- start and a ... end', 'load_contract/a block scalar', 'load_contract/a folded scalar', 'load_contract/a single-quoted value', 'load_contract/a flow mapping value', 'load_contract/a flow sequence value', 'load_contract/an anchor and an alias', 'load_contract/a plain int value', 'load_contract/a plain null value', 'load_contract/a plain bool value', 'load_contract/a plain date value', 'load_contract/a quoted key', 'load_contract/a double-quoted value over two lines', 'load_contract/a plain value over two lines', 'load_contract/a null name']],
-  C2: ['validate', 'both refuse a malformed pack contract, Python with PyYAML\'s class (ComposerError/ParserError/ScannerError) and its multi-line sentence, Node with `ContractParseError` and one line naming the line number; recommended: Node\'s class and sentence', [
-    'load_contract/a second document', 'load_contract/content after the quote', 'load_contract/a key with no space after the colon', 'load_contract/an unknown escape', 'load_contract/a short hex escape', 'load_contract/an indented first key']],
-  C3: ['validate', 'Node reads a pack contract line YAML refuses (`extra: a: b`, a tab after the colon, U+2028 inside a plain value), Python raises PyYAML\'s ScannerError; recommended: Python (refuse), as a `ContractParseError` sentence', [
-    'load_contract/a plain value with a colon', 'load_contract/a tab after the colon', 'load_contract/a U+2028 inside a plain value']],
-  C4: ['validate', 'both read the pack contract but differently: a `yes:` key is the bool True on Python (YAML 1.1) and the string "yes" on Node; U+0085 inside a double-quoted value is folded to a space on Python and kept on Node; recommended: Node (a key is its text; a line breaks only at \\n)', [
-    'load_contract/a yes key', 'load_contract/a NEL inside a value']],
-  C5: ['validate', 'an empty, comment-only or sequence contract: Python raises TypeError ("argument of type \'NoneType\' is not iterable") or names every key missing, Node names every key missing or refuses the sequence with ContractParseError; recommended: neither crashes: the "missing key(s)" sentence for an empty document, Node\'s refusal for a non-mapping', [
-    'load_contract/an empty file', 'load_contract/only comments', 'load_contract/a sequence document']],
+  // C1-C5 (a pack contract outside the subset, malformed, refused by YAML only, read apart, or empty /
+  // a non-mapping) are enforced since J103-D4: `contractdoc.ts` is generated and both runtimes read a
+  // contract with it (docs/porting.md, J103-D4, has the subset in one table).
   C6: ['validate', 'a contract template is `str.format` on Python (positional and empty fields, `.attr`, `[i]`, `!r`, `:spec`, KeyError/IndexError/ValueError) and `{name}`-only `pyFormat` on Node (a BantamError for anything else, a lone `}` passed through); an operator editing a template would notice; recommended: neither exactly: `{name}` fields only (Node) and a lone brace refused (Python), one BantamError naming the template', [
     'parse_error_message template/positional {0}', 'parse_error_message template/empty {}', 'parse_error_message template/attribute {detail.x}', 'parse_error_message template/index {detail[0]}', 'parse_error_message template/conversion {detail!r}', 'parse_error_message template/format spec {detail:>12}', 'parse_error_message template/a lone }', 'parse_error_message template/a lone { at the end', 'parse_error_message template/an unknown field', 'parse_error_message template/a field holding a space']],
   C7: ['validate', 'a non-string detail or count is spelled by `str()` on Python (None, True, [\'a\', 1], {\'a\': 1}) and by `String()` on Node (null, true, a,1, [object Object]); a Python library caller passing an object would notice; recommended: Python (a `str()` runtime helper in generated code)', [

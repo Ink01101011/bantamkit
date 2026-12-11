@@ -128,7 +128,19 @@ def main() -> None:
         except BaseException as e:  # noqa: BLE001
             json.dump(caught(e), sys.stdout)
             return
-        json.dump({"data": {k: b64(v) for k, v in data.items()}}, sys.stdout)
+        # J103-D4: `load_contract` is the generated subset reader on both runtimes now, so the shipped
+        # asset is also read by `yaml.safe_load` (when PyYAML is installed): the subset's claim that
+        # what it reads, YAML reads to the same mapping.
+        try:
+            import yaml
+        except ImportError:  # pragma: no cover - PyYAML is a test-time witness only
+            pyyaml = None
+        else:
+            from bantamkit.assets import assets_root
+
+            text = (assets_root() / "contracts" / f"{payload['name']}.yaml").read_text(encoding="utf-8")
+            pyyaml = {str(k): b64(v) if isinstance(v, str) else repr(v) for k, v in yaml.safe_load(text).items()}
+        json.dump({"data": {k: b64(v) for k, v in data.items()}, "pyyaml": pyyaml}, sys.stdout)
         return
 
     if op == "asset_load":

@@ -3897,15 +3897,32 @@
  },
  "validate::load_contract/a --- start and a ... end": {
   "py": {
-   "ok": {
-    "n": 47,
-    "delta": {},
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 92 uses a tag, an anchor, an alias or a second document, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
    "message": "line 92 uses a tag, an anchor, an alias or a second document, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a BOM before a comment": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a NEL inside a plain value": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+0085, a YAML line break, outside a double-quoted value, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+0085, a YAML line break, outside a double-quoted value, which is outside this reader"
   }
  },
  "validate::load_contract/a NEL inside a value": {
@@ -3913,7 +3930,7 @@
    "ok": {
     "n": 48,
     "delta": {
-     "extra": "a b"
+     "extra": "ab"
     },
     "missing": []
    }
@@ -3948,19 +3965,34 @@
    }
   }
  },
- "validate::load_contract/a U+2028 inside a plain value": {
+ "validate::load_contract/a U escape past U+10FFFF": {
   "py": {
-   "threw": "ScannerError",
-   "message": "while scanning a simple key\n  in \"<unicode string>\", line 92, column 1:\n    b\n    ^\ncould not find expected ':'\n  in \"<unicode string>\", line 93, column 1:\n    \n    ^"
+   "threw": "ContractParseError",
+   "message": "line 91 has a malformed \\U escape, which is outside this reader"
   },
   "node": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": "a b"
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 has a malformed \\U escape, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a U+2028 inside a comment": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+2028, a YAML line break, outside a double-quoted value, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+2028, a YAML line break, outside a double-quoted value, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a U+2028 inside a plain value": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+2028, a YAML line break, outside a double-quoted value, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+2028, a YAML line break, outside a double-quoted value, which is outside this reader"
   }
  },
  "validate::load_contract/a U+2028 inside a value": {
@@ -3983,13 +4015,20 @@
    }
   }
  },
+ "validate::load_contract/a U+2029 inside a plain value": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+2029, a YAML line break, outside a double-quoted value, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+2029, a YAML line break, outside a double-quoted value, which is outside this reader"
+  }
+ },
  "validate::load_contract/a UTF-8 BOM first": {
   "py": {
-   "ok": {
-    "n": 47,
-    "delta": {},
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -3998,17 +4037,32 @@
  },
  "validate::load_contract/a block scalar": {
   "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 opens a block scalar or an empty value, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 opens a block scalar or an empty value, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a colon without a space in a plain value": {
+  "py": {
    "ok": {
     "n": 48,
     "delta": {
-     "extra": "a block\n"
+     "extra": "a:b"
     },
     "missing": []
    }
   },
   "node": {
-   "threw": "ContractParseError",
-   "message": "line 91 opens a block scalar or an empty value, which is outside this reader"
+   "ok": {
+    "n": 48,
+    "delta": {
+     "extra": "a:b"
+    },
+    "missing": []
+   }
   }
  },
  "validate::load_contract/a comment after the quote": {
@@ -4033,13 +4087,8 @@
  },
  "validate::load_contract/a double-quoted value over two lines": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": "one two"
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 has a double-quoted scalar that does not close on its own line, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4066,35 +4115,40 @@
    }
   }
  },
+ "validate::load_contract/a final colon in a plain value": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 has ': ' or a final ':' inside a plain value, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 has ': ' or a final ':' inside a plain value, which is outside this reader"
+  }
+ },
  "validate::load_contract/a flow mapping value": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": {
-      "a": 1
-     }
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 opens the value with a single quote, a flow collection, a tag, an anchor or an alias, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
    "message": "line 91 opens the value with a single quote, a flow collection, a tag, an anchor or an alias, which is outside this reader"
   }
  },
+ "validate::load_contract/a flow sequence document": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
+  }
+ },
  "validate::load_contract/a flow sequence value": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": [
-      "a",
-      "b"
-     ]
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 opens the value with a single quote, a flow collection, a tag, an anchor or an alias, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4103,13 +4157,18 @@
  },
  "validate::load_contract/a folded scalar": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": "folded text\n"
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 opens a block scalar or an empty value, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 opens a block scalar or an empty value, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a hash after the colon": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 opens a block scalar or an empty value, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4136,6 +4195,16 @@
    }
   }
  },
+ "validate::load_contract/a key holding a comment": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 is not a root \"key: value\" entry, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 is not a root \"key: value\" entry, which is outside this reader"
+  }
+ },
  "validate::load_contract/a key missing": {
   "py": {
    "threw": "BantamError",
@@ -4144,6 +4213,36 @@
   "node": {
    "threw": "BantamError",
    "message": "contract 'default' missing key(s): loop_warn"
+  }
+ },
+ "validate::load_contract/a key of 1024 characters": {
+  "py": {
+   "ok": {
+    "n": 48,
+    "delta": {
+     "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "v"
+    },
+    "missing": []
+   }
+  },
+  "node": {
+   "ok": {
+    "n": 48,
+    "delta": {
+     "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "v"
+    },
+    "missing": []
+   }
+  }
+ },
+ "validate::load_contract/a key of 1025 characters": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a key over 1024 characters, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a key over 1024 characters, which is outside this reader"
   }
  },
  "validate::load_contract/a key with a space before the colon": {
@@ -4168,8 +4267,8 @@
  },
  "validate::load_contract/a key with no space after the colon": {
   "py": {
-   "threw": "ScannerError",
-   "message": "while scanning a simple key\n  in \"<unicode string>\", line 91, column 1:\n    extra:\"v\"\n    ^\ncould not find expected ':'\n  in \"<unicode string>\", line 92, column 1:\n    \n    ^"
+   "threw": "ContractParseError",
+   "message": "line 91 is not a root \"key: value\" entry, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4186,15 +4285,50 @@
    "message": "contract asset not found: <ROOT>/packs/contract-0/contracts/nope.yaml"
   }
  },
- "validate::load_contract/a null name": {
+ "validate::load_contract/a name with .. after a missing directory": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: <ROOT>/packs/contract-0/contracts/nothere/../default.yaml"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: <ROOT>/packs/contract-0/contracts/nothere/../default.yaml"
+  }
+ },
+ "validate::load_contract/a no-break space after a plain value": {
   "py": {
    "ok": {
-    "n": 47,
+    "n": 48,
     "delta": {
-     "name": null
+     "extra": "a "
     },
     "missing": []
    }
+  },
+  "node": {
+   "ok": {
+    "n": 48,
+    "delta": {
+     "extra": "a "
+    },
+    "missing": []
+   }
+  }
+ },
+ "validate::load_contract/a no-break space line": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 is not a root \"key: value\" entry, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 is not a root \"key: value\" entry, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a null name": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 1 is a plain scalar resolving to tag:yaml.org,2002:null, and every contract value is a string; that is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4203,13 +4337,8 @@
  },
  "validate::load_contract/a plain bool value": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": true
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 is a plain scalar resolving to tag:yaml.org,2002:bool, and every contract value is a string; that is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4218,13 +4347,8 @@
  },
  "validate::load_contract/a plain date value": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": "date:2026-12-11"
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 is a plain scalar resolving to tag:yaml.org,2002:timestamp, and every contract value is a string; that is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4233,13 +4357,8 @@
  },
  "validate::load_contract/a plain int value": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": 5
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 is a plain scalar resolving to tag:yaml.org,2002:int, and every contract value is a string; that is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4248,13 +4367,8 @@
  },
  "validate::load_contract/a plain null value": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": null
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 is a plain scalar resolving to tag:yaml.org,2002:null, and every contract value is a string; that is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4263,13 +4377,8 @@
  },
  "validate::load_contract/a plain value over two lines": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": "one two"
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 92 is not a root \"key: value\" entry, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4278,17 +4387,12 @@
  },
  "validate::load_contract/a plain value with a colon": {
   "py": {
-   "threw": "ScannerError",
-   "message": "mapping values are not allowed here\n  in \"<unicode string>\", line 91, column 9:\n    extra: a: b\n            ^"
+   "threw": "ContractParseError",
+   "message": "line 91 has ': ' or a final ':' inside a plain value, which is outside this reader"
   },
   "node": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": "a: b"
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 has ': ' or a final ':' inside a plain value, which is outside this reader"
   }
  },
  "validate::load_contract/a plain value with a comment": {
@@ -4313,23 +4417,48 @@
  },
  "validate::load_contract/a quoted key": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "quoted key": "v"
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 is not a root \"key: value\" entry, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
    "message": "line 91 is not a root \"key: value\" entry, which is outside this reader"
   }
  },
+ "validate::load_contract/a raw control character": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+0007, a character YAML does not allow, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 holds U+0007, a character YAML does not allow, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a reserved indicator value": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 opens the value with the YAML indicator '@', which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 opens the value with the YAML indicator '@', which is outside this reader"
+  }
+ },
+ "validate::load_contract/a scalar document": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
+  }
+ },
  "validate::load_contract/a second document": {
   "py": {
-   "threw": "ComposerError",
-   "message": "expected a single document in the stream\n  in \"<unicode string>\", line 1, column 1:\n    name: default\n    ^\nbut found another document\n  in \"<unicode string>\", line 91, column 1:\n    ---\n    ^"
+   "threw": "ContractParseError",
+   "message": "line 91 uses a tag, an anchor, an alias or a second document, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4338,18 +4467,38 @@
  },
  "validate::load_contract/a sequence document": {
   "py": {
-   "threw": "BantamError",
-   "message": "contract 'default' missing key(s): schema_instruction, schema_retry, critique_feedback, parse_error, validation_error, json_answer_retry, loop_note, loop_warn, evidence_line, evidence_no_observation, evidence_empty, document_manifest_empty, document_manifest_part, document_manifest_header_row, document_manifest_first_row, document_manifest_last_row, document_manifest_package_media, document_manifest_omitted_media, document_manifest_omitted_blank, document_manifest_omitted_format, document_manifest_omitted_unread_page, document_manifest_unread_no_operator, document_manifest_unread_unmapped, document_manifest_unread_whitespace, document_manifest_unread_no_character, document_manifest_omitted_unmapped, document_manifest_omitted_other, document_page_header, document_page_next, document_page_end, document_page_truncated, document_unknown, document_offset_past_end, document_error, document_paste_preamble, document_paste_part, document_paste_complete, document_paste_truncated, document_paste_none, tool_failed, tool_arguments, tool_arguments_none, tool_argument_types, tool_argument_type"
+   "threw": "ContractParseError",
+   "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
    "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
   }
  },
+ "validate::load_contract/a sequence entry line": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 is not a root \"key: value\" entry, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 is not a root \"key: value\" entry, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a sequence indicator value": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 opens the value with the YAML indicator '-', which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 opens the value with the YAML indicator '-', which is outside this reader"
+  }
+ },
  "validate::load_contract/a short hex escape": {
   "py": {
-   "threw": "ScannerError",
-   "message": "while scanning a double-quoted scalar\n  in \"<unicode string>\", line 91, column 8:\n    extra: \"\\x4\"\n           ^\nexpected escape sequence of 2 hexadecimal numbers, but found '\"'\n  in \"<unicode string>\", line 91, column 11:\n    extra: \"\\x4\"\n              ^"
+   "threw": "ContractParseError",
+   "message": "line 91 has a malformed \\x escape, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4358,23 +4507,53 @@
  },
  "validate::load_contract/a single-quoted value": {
   "py": {
-   "ok": {
-    "n": 48,
-    "delta": {
-     "extra": "it's"
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 opens the value with a single quote, a flow collection, a tag, an anchor or an alias, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
    "message": "line 91 opens the value with a single quote, a flow collection, a tag, an anchor or an alias, which is outside this reader"
   }
  },
+ "validate::load_contract/a tab after a quoted value": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
+  }
+ },
  "validate::load_contract/a tab after the colon": {
   "py": {
-   "threw": "ScannerError",
-   "message": "while scanning for the next token\nfound character '\\t' that cannot start any token\n  in \"<unicode string>\", line 91, column 7:\n    extra:\t\"v\"\n          ^"
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a tab before the colon": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
+  }
+ },
+ "validate::load_contract/a tab inside a comment": {
+  "py": {
+   "ok": {
+    "n": 48,
+    "delta": {
+     "extra": "v"
+    },
+    "missing": []
+   }
   },
   "node": {
    "ok": {
@@ -4384,6 +4563,16 @@
     },
     "missing": []
    }
+  }
+ },
+ "validate::load_contract/a tab inside a plain value": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
   }
  },
  "validate::load_contract/a tab inside a quoted value": {
@@ -4406,12 +4595,22 @@
    }
   }
  },
+ "validate::load_contract/a tab-only line": {
+  "py": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
+  },
+  "node": {
+   "threw": "ContractParseError",
+   "message": "line 91 has a tab outside a double-quoted value or a comment, which is outside this reader"
+  }
+ },
  "validate::load_contract/a yes key": {
   "py": {
    "ok": {
     "n": 48,
     "delta": {
-     "True": "a yes key"
+     "yes": "a yes key"
     },
     "missing": []
    }
@@ -4426,16 +4625,20 @@
    }
   }
  },
+ "validate::load_contract/an absolute name": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: /nonexistent-j103-d4/x.yaml"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: /nonexistent-j103-d4/x.yaml"
+  }
+ },
  "validate::load_contract/an anchor and an alias": {
   "py": {
-   "ok": {
-    "n": 49,
-    "delta": {
-     "extra": "v",
-     "more": "v"
-    },
-    "missing": []
-   }
+   "threw": "ContractParseError",
+   "message": "line 91 opens the value with a single quote, a flow collection, a tag, an anchor or an alias, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4444,8 +4647,8 @@
  },
  "validate::load_contract/an empty file": {
   "py": {
-   "threw": "TypeError",
-   "message": "argument of type 'NoneType' is not iterable"
+   "threw": "BantamError",
+   "message": "contract 'default' missing key(s): schema_instruction, schema_retry, critique_feedback, parse_error, validation_error, json_answer_retry, loop_note, loop_warn, evidence_line, evidence_no_observation, evidence_empty, document_manifest_empty, document_manifest_part, document_manifest_header_row, document_manifest_first_row, document_manifest_last_row, document_manifest_package_media, document_manifest_omitted_media, document_manifest_omitted_blank, document_manifest_omitted_format, document_manifest_omitted_unread_page, document_manifest_unread_no_operator, document_manifest_unread_unmapped, document_manifest_unread_whitespace, document_manifest_unread_no_character, document_manifest_omitted_unmapped, document_manifest_omitted_other, document_page_header, document_page_next, document_page_end, document_page_truncated, document_unknown, document_offset_past_end, document_error, document_paste_preamble, document_paste_part, document_paste_complete, document_paste_truncated, document_paste_none, tool_failed, tool_arguments, tool_arguments_none, tool_argument_types, tool_argument_type"
   },
   "node": {
    "threw": "BantamError",
@@ -4454,8 +4657,8 @@
  },
  "validate::load_contract/an indented first key": {
   "py": {
-   "threw": "ParserError",
-   "message": "expected '<document start>', but found '<block mapping start>'\n  in \"<unicode string>\", line 2, column 1:\n    schema_instruction: \"Return ONLY ... \n    ^"
+   "threw": "ContractParseError",
+   "message": "line 1 is not a root \"key: value\" entry, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4464,8 +4667,8 @@
  },
  "validate::load_contract/an unknown escape": {
   "py": {
-   "threw": "ScannerError",
-   "message": "while scanning a double-quoted scalar\n  in \"<unicode string>\", line 91, column 8:\n    extra: \"\\q\"\n           ^\nfound unknown escape character 'q'\n  in \"<unicode string>\", line 91, column 10:\n    extra: \"\\q\"\n             ^"
+   "threw": "ContractParseError",
+   "message": "line 91 has an unknown escape \\q, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4474,8 +4677,8 @@
  },
  "validate::load_contract/content after the quote": {
   "py": {
-   "threw": "ParserError",
-   "message": "while parsing a block mapping\n  in \"<unicode string>\", line 1, column 1:\n    name: default\n    ^\nexpected <block end>, but found '<scalar>'\n  in \"<unicode string>\", line 91, column 12:\n    extra: \"v\" x\n               ^"
+   "threw": "ContractParseError",
+   "message": "line 91 has content after the closing quote, which is outside this reader"
   },
   "node": {
    "threw": "ContractParseError",
@@ -4510,8 +4713,8 @@
  },
  "validate::load_contract/only comments": {
   "py": {
-   "threw": "TypeError",
-   "message": "argument of type 'NoneType' is not iterable"
+   "threw": "BantamError",
+   "message": "contract 'default' missing key(s): schema_instruction, schema_retry, critique_feedback, parse_error, validation_error, json_answer_retry, loop_note, loop_warn, evidence_line, evidence_no_observation, evidence_empty, document_manifest_empty, document_manifest_part, document_manifest_header_row, document_manifest_first_row, document_manifest_last_row, document_manifest_package_media, document_manifest_omitted_media, document_manifest_omitted_blank, document_manifest_omitted_format, document_manifest_omitted_unread_page, document_manifest_unread_no_operator, document_manifest_unread_unmapped, document_manifest_unread_whitespace, document_manifest_unread_no_character, document_manifest_omitted_unmapped, document_manifest_omitted_other, document_page_header, document_page_next, document_page_end, document_page_truncated, document_unknown, document_offset_past_end, document_error, document_paste_preamble, document_paste_part, document_paste_complete, document_paste_truncated, document_paste_none, tool_failed, tool_arguments, tool_arguments_none, tool_argument_types, tool_argument_type"
   },
   "node": {
    "threw": "BantamError",
