@@ -909,7 +909,9 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      of that name made it wait 5 s and answer `checkpoint locked by another clock-out, nothing
      written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a directory: '..'` at
      once, the answer it gave otherwise, and touches nothing; `draft` answers its `already exists`
-     at once.
+     at once. A draft to `a/..` where `a` did not exist wrote its briefs and then answered
+     `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers `checkpoint
+     a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
 133. **A draft whose lock was taken writes no checkpoint** (#351, J101-X). `draft` renamed its
      checkpoint without checking that it still held the lock, so a draft frozen past the stale
      window could land over a job another writer had made meanwhile. It now checks, as `clock_out`
@@ -1223,7 +1225,9 @@ Node v26.13.0, with the same input:
      the path, so a held file of that name made it wait 5 s and answer `checkpoint locked by another
      clock-out, nothing written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a
      directory: '..'` at once, the answer it gave otherwise, and touches nothing; `draft` answers
-     its `already exists` at once.
+     its `already exists` at once. A draft to `a/..` where `a` did not exist wrote its briefs and
+     then answered `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers
+     `checkpoint a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
 302. **A draft whose lock was taken writes no checkpoint** (#351, J101-X; the Python package's entry
      133). `draft` renamed its checkpoint without checking that it still held the lock, so a draft
      frozen past the stale window could land over a job another writer had made meanwhile. It now
