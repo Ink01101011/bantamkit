@@ -202,7 +202,6 @@ __all__ = [
     "os_error_class_name",
     "parse_frontmatter",
     "parse_json",
-    "parse_native",
     "path_basename",
     "path_dirname",
     "path_join",
@@ -2953,92 +2952,6 @@ class _JsReadMap(_JsMap):
         raise TypeError("ts2py: writing a Map an index adapter answered is outside the subset")
 
 
-def _native_bantam_error(error):
-    """A `bantamkit.client.BantamError` the hand-written index raised, as the adapter's
-    `BantamError` (a JS Error a compiled `catch` holds) with the same message."""
-    # J89-5: the class already built when there is one. `__getattr__` builds a NEW class on every
-    # direct call, so a module that imported `BantamError` before the first restatement held a
-    # different class, and its `instanceof BantamError` was false for the restated error.
-    cls = globals().get("BantamError") or __getattr__("BantamError")
-    if isinstance(error, cls):
-        return error
-    return cls(str(error))
-
-
-def _native_meta(front):
-    """J90-2: the reference's `hotindex._secondary` read of a native frontmatter
-    (`load_frontmatter`, `{}` where it refuses or reads no mapping), as values the compiled index
-    reads the way the reference read the Python ones: a mapping a dict (its text keys), a list a
-    list, a string or None itself, and any other scalar opaque (`factcodec._Opaque`: not a
-    string to `strList`, its `str()` to `pyText`, as `[str(x) for x in links]` and `_str_list`
-    read them)."""
-    import yaml
-
-    from ..memory.factcodec import _Opaque, load_frontmatter
-
-    def held(value):
-        if value is None or type(value) is str:
-            return value
-        if type(value) is list:
-            return [held(item) for item in value]
-        if type(value) is dict:
-            return {key: held(item) for key, item in value.items() if type(key) is str}
-        return _Opaque(value)
-
-    try:
-        meta = load_frontmatter(front)
-    except (ValueError, yaml.YAMLError):
-        return {}
-    return held(meta) if isinstance(meta, dict) else {}
-
-
-# J90-2: `hotindex.ts`'s NATIVE_EXTRA_LINE, the `m` flag spelled out (JS's four line terminators).
-_NATIVE_EXTRA_LINE = _re.compile("(?:^|[\n\r\u2028\u2029])[ \t]*(?:tags|links):")
-
-
-def parse_native(path, *_):
-    """`parseNative` (runtime-ts/src/storage/nativefact.ts): `divergence.parse_fact`, which it ports
-    for the native shape (J89-5; kept by the #228 ruling). The name, description, type and body it
-    read, as the object the TypeScript returns; its `MemoryValidationError` (a
-    `bantamkit.client.BantamError`) restated as the adapter's `BantamError` with the same message.
-
-    J90-2: and `meta`, which the generated hot index reads a native file's `links` / `tags` from
-    when the frontmatter names one of them (`NATIVE_EXTRA_LINE`): what the reference's index read
-    them with (`hotindex._secondary`: `load_frontmatter` of the same frontmatter, `_native_meta`),
-    `{}` where that refuses. A frontmatter naming neither key is not read twice: its `meta` is
-    `{}`, which nothing reads.
-
-    J90-PF: and `front`, the frontmatter's text (the second of `split("---\\n", 2)`'s three parts
-    of the file read as `pyReadText` reads it, `""` without them), which the hot index tests for
-    `NATIVE_EXTRA_LINE` instead of reading the file a third time; the TypeScript returns the text
-    it parsed."""
-    from ..client import BantamError as _Native
-    from ..memory.divergence import parse_fact
-
-    if not isinstance(path, str):
-        raise TypeError("ts2py: parseNative of anything but a string path is outside the subset")
-    try:
-        stored = parse_fact(path)
-    except _Native as error:
-        raise _native_bantam_error(error) from None
-    meta = {}
-    try:
-        parts = _pathlib.Path(path).read_text(encoding="utf-8").split("---\n", 2)
-    except (OSError, ValueError):
-        parts = []
-    front = parts[1] if len(parts) == 3 else ""
-    if _NATIVE_EXTRA_LINE.search(front):
-        meta = _native_meta(front)
-    return {
-        "name": stored.name,
-        "description": stored.description,
-        "type": stored.type,
-        "body": stored.body,
-        "meta": meta,
-        "front": front,
-    }
-
-
 _FACTFILE = []
 
 
@@ -3059,8 +2972,10 @@ def extra_of(meta, *_):
 
 def _factcodec():
     # J89-4b: inside the bantamkit package the store reads and writes through
-    # `bantamkit.memory.factcodec` (#315's owner ruling: generated + PyYAML fallback); outside it
-    # (ts2py's own tests) the compiled codec alone. Imported late: factcodec imports the store.
+    # `bantamkit.memory.factcodec` (the compiled codec over Python values, its cache, and since
+    # J103-B1 / owner ruling R5 no PyYAML fallback, but for the named `!!set` hold until J103-B5);
+    # outside it (ts2py's own tests) the compiled codec alone. Imported late: factcodec imports
+    # the store.
     try:
         from ..memory import factcodec as codec
     except ImportError:
@@ -3070,8 +2985,9 @@ def _factcodec():
 
 def format_fact(fact, *_):
     """`formatFact` (factfile.ts): in bantamkit, `factcodec.held_fact_text` -- the compiled
-    `format_fact`, then `yaml.safe_dump` where it refuses, over the Python values the fact stands
-    for (an opaque value's own object), so the bytes are `fact_text`'s (J89-4b); elsewhere
+    `format_fact` over the Python values the fact stands for (an opaque value's own object), so
+    the bytes are `fact_text`'s (J89-4b), and a value the codec refuses raises its sentence, as
+    Node's does (J103-B1, owner ruling R5: no `yaml.safe_dump` fallback); elsewhere
     `_generated/factfile.py`'s, compiled from it."""
     codec = _factcodec()
     if codec is None:
@@ -3086,9 +3002,10 @@ def lifecycle_of(meta, *_):
 
 def parse_frontmatter(front, *_):
     """`parseFrontmatter` (factfile.ts): in bantamkit, `factcodec.held_frontmatter` -- what
-    `load_frontmatter` reads (the compiled codec, then PyYAML where it refuses), in the codec's
-    shape, a PyYAML refusal a JS Error with PyYAML's text (J89-4b); elsewhere
-    `_generated/factfile.py`'s, compiled from it."""
+    `load_frontmatter` reads (the compiled codec, cached, in the codec's shape; J89-4b). Since
+    J103-B1 (owner ruling R5) a frontmatter the codec refuses raises its `FactParseError`, as
+    Node's does; only the named `!!set` hold (BLOCKED-ON-OWNER Q4, J103-B5 removes it) still reads
+    with PyYAML. Elsewhere `_generated/factfile.py`'s, compiled from it."""
     codec = _factcodec()
     if codec is None:
         return _factfile("parse_frontmatter")(front)

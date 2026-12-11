@@ -48,7 +48,7 @@ import * as path from 'node:path';
 import { Memory } from './memory/component.js';
 import type { RecallOutcome } from './memory/component.js';
 import { discoverProjectStore, resolveProjectStore } from './memory/layers.js';
-import { parseFrontmatter, pySplit } from './memory/factfile.js';
+import { parseFrontmatterCodec, pySplit } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
 import { MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyText, tokens, utcNow } from './memory/store.js';
 import { UsageLedger } from './memory/usage.js';
@@ -2378,16 +2378,16 @@ function mirrorLinks(meta: Record<string, unknown>, body: string): string[] {
 }
 
 /**
- * `text.split("---\n", 2)` plus the frontmatter mapping, as the store's `_read_fact` reads
- * it. The port's parser refuses eight YAML shapes by ruling (see `parseFrontmatter`); a file
- * in one of them is a `frontmatter` skip here, as is a frontmatter with no keys at all
- * (PyYAML answers `None` for it, which is not a mapping).
+ * `text.split("---\n", 2)` plus the frontmatter mapping, read by the codec alone
+ * (`parseFrontmatterCodec`, which is `parseFrontmatter` on Node; J103-B1, owner ruling R5: the
+ * Python mirror reads with this codec too, where it read with PyYAML). A frontmatter the codec
+ * refuses is a `frontmatter` skip here, as is a frontmatter with no keys at all.
  */
 function parseNativeFact(text: string): [Record<string, unknown>, string] | null {
   const parts = pySplit(text, '---\n', 2);
   if (parts.length !== 3) return null;
   try {
-    const meta = parseFrontmatter(parts[1]!) as unknown as Record<string, unknown>;
+    const meta = parseFrontmatterCodec(parts[1]!) as unknown as Record<string, unknown>;
     if (Object.keys(meta).length === 0) return null;
     return [meta, parts[2]!];
   } catch {

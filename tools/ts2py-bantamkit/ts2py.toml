@@ -54,6 +54,11 @@ why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.random_bytes`: the l
 
 [[rebound]]
 module = "hookadapter.ts"
+name = "parse_frontmatter_codec"
+why = "J103-B1: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter_codec` for the `!!set` hold ONLY (BLOCKED-ON-OWNER Q4): the mirror reads with the generated codec as Node does, and a frontmatter it refuses only for `!!set` values keeps 0.40.x's PyYAML read. J103-B5 deletes the rebinding with the hold. (Was `parse_frontmatter`, J95-7B: the whole mirror read with PyYAML, #228.)"
+
+[[rebound]]
+module = "hookadapter.ts"
 name = "via_enabled"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.via_enabled`: the `via_enabled` seam tests patch on `bantamkit.hookadapter`."
 
@@ -61,11 +66,6 @@ why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.via_enabled`: the `v
 module = "hookadapter.ts"
 name = "mode"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.mode`: reply-native: a non-UTF-8 env value reads as U+FFFD, the hand-written answer."
-
-[[rebound]]
-module = "hookadapter.ts"
-name = "parse_frontmatter"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: the mirror reads frontmatter with PyYAML, the hand-written answer (#228)."
 
 [[rebound]]
 module = "repomap.ts"
@@ -882,13 +882,6 @@ why = "Python is the reference: `pySearchWord(alternatives, text)` is `re.compil
 
 # J89-5 (#316 G3 U3: memory/native).
 [[adapter]]
-module = "runtime-ts/src/storage/nativefact.ts"
-name = "parseNative"
-py_name = "parse_native"
-kind = "function"
-why = "Python is the reference, by ruling (#228, docs/porting.md: the hot index over a native fact only PyYAML reads): `parseNative` is `divergence.parse_fact` for the native shape (its doc comment), so the adapter is that function, answering the name, description, type and body it read as the object the TypeScript returns, and its `MemoryValidationError` restated as the adapter's `BantamError` with the same message, so a compiled `catch` sees it. J90-2 (#316 G4): moved with the function to `storage/nativefact.ts`, and `meta` is now carried, because the generated hot index reads a native file's `links` / `tags` from it: it is what the reference's index read them with (`_secondary`: `load_frontmatter` of the same frontmatter, `{}` where that refuses), each mapping a dict, each list a list, each string or null itself and any other scalar opaque (`factcodec._Opaque`: not a string to `strList`, its `str()` to `pyText`), so `links` / `tags` read as the reference's `[str(x) for x in links]` / `_str_list` read them. `--suite storage-index` (the #228 ruling and the agreeing block-mapping fact), `recall-strings`, `skill-layer` and `hooks` compare the reads. J90-PF (#316 G4): and `front`, the frontmatter's text, the middle part of `split('---\\n', 2)` of the file as `pyReadText` reads it (`pySplit` is `str.split`), which the hot index tests for `NATIVE_EXTRA_LINE` where it read the file a third time."
-
-[[adapter]]
 module = "runtime-ts/src/storage/statstamp.ts"
 name = "statStamp"
 py_name = "stat_stamp"
@@ -929,7 +922,7 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "formatFact"
 py_name = "format_fact"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J89-4b decides the Python-side boundary (factcodec's PyYAML fallback, #315's owner ruling) when the store is generated."
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. In bantamkit it is `factcodec.held_fact_text` (J89-4b): the codec over the Python values a fact stands for. Since J103-B1 (owner ruling R5) there is no `yaml.safe_dump` fallback, so a value the codec refuses raises its sentence as Node does; the row stays for the Python-value conversion."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -943,7 +936,7 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "parseFrontmatter"
 py_name = "parse_frontmatter"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J89-4b decides the Python-side boundary (factcodec's PyYAML fallback, #315's owner ruling) when the store is generated."
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. In bantamkit it is `factcodec.held_frontmatter` (J89-4b): the codec's read, cached. Since J103-B1 (owner ruling R5) there is no PyYAML fallback, so a frontmatter the codec refuses raises its `FactParseError` as Node does; the row stays for the cache and for the named `!!set` hold (BLOCKED-ON-OWNER Q4), which J103-B5 removes."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"

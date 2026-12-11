@@ -155,6 +155,7 @@ const G1_SOURCES = [
   'runtime-ts/src/memory/component.ts',
   'runtime-ts/src/storage/lock.ts',
   'runtime-ts/src/storage/hotindex.ts',
+  'runtime-ts/src/storage/nativefact.ts',
   'runtime-ts/src/storage/coldindex.ts',
   'runtime-ts/src/storage/retention.ts',
   'runtime-ts/src/storage/tiers.ts',

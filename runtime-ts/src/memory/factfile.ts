@@ -417,9 +417,10 @@ export function parseFrontmatter(front: string): FactMeta {
 /**
  * `parseFrontmatter` itself, under a name of its own (#316 G6, J94-4). On Node the two are one
  * function. The name is for the Python side: ts2py's `parseFrontmatter` row is the memory
- * store's, which falls back to PyYAML where this codec refuses (#315's owner ruling). The skill
- * file reads a frontmatter with this codec alone and no fallback (owner ruling 2026-11-30 on
- * J94-2's frontmatter divergences: Python as Node), and this name's row is that codec.
+ * store's, which converts the codec's answer to the Python values a `Fact` carries. The skill
+ * file (owner ruling 2026-11-30 on J94-2's frontmatter divergences: Python as Node) and, since
+ * J103-B1, the hook's native mirror read a frontmatter with this codec's answer as it is, and
+ * this name's row is that codec.
  */
 export function parseFrontmatterCodec(front: string): FactMeta {
   return parseFrontmatter(front);

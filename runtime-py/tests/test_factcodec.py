@@ -1,11 +1,11 @@
-"""`memory/factcodec.py`: the generated fact codec first, PyYAML where it refuses (#315, J86-3).
+"""`memory/factcodec.py`: the generated fact codec ALONE (owner ruling R5, 2026-12-11; J103-B1).
 
-The property is the user's ruling of 2026-11-15: every fact runtime-py wrote before the switch it
-writes byte for byte now, and every frontmatter it read it reads to the same values, except the
-two classes the ruling names (`yaml11-breaks`, `pyyaml-refuses`). The cross-runtime side is
-`node tools/conformance/run.mjs --suite ts2py-codec`; this file holds the Python seam itself,
-including the values only a Python caller or a PyYAML read can put into a Fact (floats at the
-edges, aware datetimes, a shared list), which the conformance fuzz cannot build.
+From #315 to 0.40.x the seam fell back to PyYAML where the codec refused; R5 dropped both
+fallbacks, so Python reads, refuses and writes exactly as the generated codec does (as Node does).
+The cross-runtime side is `node tools/conformance/run.mjs --suite ts2py-codec` (and `codec`,
+`store`); this file holds the Python seam itself, including the values only a Python caller can
+put into a Fact (floats at the edges, aware datetimes, a shared list, a set), which the
+conformance fuzz cannot build, and the named `!!set` hold (BLOCKED-ON-OWNER Q4, J103-B5).
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import pytest
 import yaml
 
+from bantamkit._generated._ts2py_runtime import _JsError
 from bantamkit.memory import factcodec
 from bantamkit.memory.store import Fact, MemoryStore
 
@@ -73,57 +74,103 @@ def _same(a, b) -> bool:
     return a == b
 
 
-def test_every_write_is_pyyamls_bytes_and_most_go_through_the_generated_codec(monkeypatch):
-    fallbacks = []
-    real = factcodec._pyyaml_fact_text
-    monkeypatch.setattr(
-        factcodec, "_pyyaml_fact_text", lambda f: fallbacks.append(1) or real(f)
-    )
+class _NoAliasDumper(yaml.SafeDumper):
+    """`safe_dump` that writes an object met twice in full each time, as the codec writes it."""
+
+    def ignore_aliases(self, data):
+        return True
+
+
+def _pyyaml_bytes(fact: Fact) -> str:
+    """What `safe_dump` wrote for a fact before R5 (without anchors): the codec's target bytes."""
+    meta = {"name": fact.name, "description": fact.description, "type": fact.type,
+            "created": fact.created, "last_recalled": fact.last_recalled, "links": fact.links}
+    if fact.keywords:
+        meta["keywords"] = fact.keywords
+    if fact.outcome is not None:
+        meta["outcome"] = fact.outcome
+    if fact.status is not None and fact.status != "active":
+        meta["status"] = fact.status
+    for key, value in fact.extra.items():
+        if key not in meta:
+            meta[key] = value
+    dumped = yaml.dump(meta, Dumper=_NoAliasDumper, sort_keys=False, allow_unicode=True)
+    return "---\n" + dumped + "---\n\n" + fact.body.strip() + "\n"
+
+
+def test_every_write_is_the_codecs_and_the_bytes_safe_dump_wrote():
+    # The fuzz builds no shared list, set or tuple, so the codec writes every one; a date object
+    # met twice (SCALARS hands out the same object) is written in full twice, as on Node.
     rnd = random.Random(315)
-    facts = [_fact(rnd, i) for i in range(1500)]
-    for fact in facts:
-        assert MemoryStore._fact_text(None, fact) == real(fact)  # type: ignore[arg-type]
-    # The generated path is the one that answers; the fallback is for what it refuses.
-    assert 0 < len(fallbacks) < len(facts) // 2
-
-
-def test_every_read_is_pyyamls_values():
-    rnd = random.Random(316)
-    generated = 0
     for i in range(1500):
         fact = _fact(rnd, i)
-        front = factcodec._pyyaml_fact_text(fact).split("---\n", 2)[1]
-        want = yaml.safe_load(front)
-        got = factcodec.load_frontmatter(front)
-        assert _same(got, want), front
-        try:
-            generated += bool(factcodec._gen.parse_frontmatter(front))
-        except Exception:  # noqa: BLE001 -- a refusal; the fallback answered above
-            pass
-    assert generated > 1000
+        assert MemoryStore._fact_text(None, fact) == _pyyaml_bytes(fact)  # type: ignore[arg-type]
 
 
-def test_a_shared_collection_is_written_by_pyyaml_with_its_alias():
-    shared = ["a", "b"]
-    fact = Fact(
-        name="n", description="d", type="user", body="b", links=shared, last_recalled=None,
-        created="2026-01-01", extra={"also": shared},
-    )
-    text = MemoryStore._fact_text(None, fact)  # type: ignore[arg-type]
-    assert "&id001" in text and "*id001" in text
-    assert text == factcodec._pyyaml_fact_text(fact)
+def _codec_reads(front: str) -> bool:
+    try:
+        factcodec._gen.parse_frontmatter(front)
+    except _JsError:
+        return False
+    return True
+
+
+def test_every_read_is_the_codecs_and_its_values_are_pyyamls():
+    # J103-B1 FINDING (both runtimes, measured): the codec WRITES shapes it does not READ back --
+    # an empty mapping (`{}`), a mapping or a list inside a list, a block sequence inside a nested
+    # mapping. Only a `Fact` a caller builds can hold one (a file is read by the codec first);
+    # before R5 PyYAML read the file back, now it is refused by name, as on Node.
+    rnd = random.Random(316)
+    refused = 0
+    for i in range(1500):
+        front = factcodec.fact_text(_fact(rnd, i)).split("---\n", 2)[1]
+        if not _codec_reads(front):
+            refused += 1
+            with pytest.raises(_JsError):
+                factcodec.load_frontmatter(front)
+            continue
+        assert _same(factcodec.load_frontmatter(front), yaml.safe_load(front)), front
+    assert 0 < refused < 750
+
+
+@pytest.mark.parametrize(("extra", "sentence"), [
+    ({"a": ["x"], "b": None}, None),
+    ({"m": {"b": "y", "1": "x"}}, "cannot emit key 1 under m: an array-index key is listed first by "
+     "Object.entries, so the mapping no longer holds its own order"),
+    ({"s": {"a"}}, "cannot emit object for key s"),
+    ({"t": ("a", "b")}, "cannot emit object for key t"),
+    ({"b": b"x"}, "cannot emit object for key b"),
+])
+def test_a_value_the_codec_cannot_write_is_refused_with_its_sentence(extra, sentence):
+    if sentence is None:  # the shared collection: one list, two keys
+        shared = ["x"]
+        extra = {"a": shared, "b": shared}
+        sentence = ("cannot emit b: the same collection appears twice in one document, which "
+                    "PyYAML writes as an anchor and an alias")
+    fact = Fact(name="n", description="d", type="user", body="b", links=[], last_recalled=None,
+                created="2026-01-01", extra=extra)
+    with pytest.raises(_JsError) as got:
+        MemoryStore._fact_text(None, fact)  # type: ignore[arg-type]
+    assert str(got.value) == sentence
+
+
+def test_a_date_object_met_twice_is_written_in_full_twice():
+    d = date(2026, 8, 23)
+    fact = Fact(name="n", description="d", type="user", body="b", links=[], last_recalled=None,
+                created="2026-01-01", extra={"a": d, "b": d})
+    text = factcodec.fact_text(fact)
+    assert "a: 2026-08-23\nb: 2026-08-23\n" in text and "&id001" not in text
 
 
 @pytest.mark.parametrize("front", ["", "# only a comment\n", "\n\n"])
-def test_an_empty_frontmatter_is_pyyamls_none(front):
+def test_an_empty_frontmatter_is_none(front):
     assert factcodec.load_frontmatter(front) is None
 
 
-def test_non_text_keys_collapse_as_pyyaml_keys_them():
+def test_non_text_keys_are_the_codecs_text_keys():
+    # Node keys the mapping by the text; so does Python since R5 (PyYAML keyed it by `True`).
     front = "name: n\non: 1\nyes: 2\nnull: 3\nTrue: 4\n"
-    assert factcodec.load_frontmatter(front) == yaml.safe_load(front) == {
-        "name": "n", True: 4, None: 3,
-    }
+    assert factcodec.load_frontmatter(front) == {"name": "n", "on": 1, "yes": 2, "null": 3, "True": 4}
 
 
 def test_the_two_ruled_classes_read_as_node():
@@ -132,25 +179,25 @@ def test_the_two_ruled_classes_read_as_node():
     assert factcodec.load_frontmatter('a: "x \u2028 y"\n') == {"a": "x \u2028 y"}
     assert yaml.safe_load('a: "x \u2028 y"\n') == {"a": "x\u2028y"}
     assert factcodec.load_frontmatter("a: x\u2028y\n") == {"a": "x\u2028y"}
-    # The class's one-time rewrite, Node's behaviour since #120 (`docs/porting.md`): PyYAML
-    # writes `x<LS>y` with its continuation indent, and that indent is now read as text.
     written = yaml.safe_dump({"a": "x\u2028y"}, allow_unicode=True)
-    assert yaml.safe_load(written) == {"a": "x\u2028y"}
     assert factcodec.load_frontmatter(written) == {"a": "x\u2028  y"}
     # pyyaml-refuses: a raw BEL is read.
     assert factcodec.load_frontmatter("a: \x07\n") == {"a": "\x07"}
-    with pytest.raises(yaml.YAMLError):
-        yaml.safe_load("a: \x07\n")
 
 
-def test_a_refusal_keeps_pyyamls_sentence():
-    # an anchor: the generated codec refuses it (#120), PyYAML reads it
-    assert factcodec.load_frontmatter("a: &x 1\nb: *x\n") == {"a": 1, "b": 1}
-    with pytest.raises(yaml.YAMLError) as theirs:
-        yaml.safe_load("a: b: c\n")
-    with pytest.raises(yaml.YAMLError) as ours:
-        factcodec.load_frontmatter("a: b: c\n")
-    assert str(ours.value) == str(theirs.value)
+@pytest.mark.parametrize(("front", "sentence"), [
+    ("a: &x 1\nb: *x\n", '"&" starts an anchor \u2014 YAML this codec does not implement, so it is '
+     'refused rather than read as plain text: "&x 1"'),
+    ("a: b: c\n", 'a plain scalar containing ": " is not readable YAML \u2014 PyYAML rejects it too: '
+     '"b: c"'),
+    ("a: {b: 1}\n", '"{" starts a flow mapping \u2014 YAML this codec does not implement, so it is '
+     'refused rather than read as plain text: "{b: 1}"'),
+])
+def test_a_refusal_is_the_codecs_sentence(front, sentence):
+    with pytest.raises(_JsError) as got:
+        factcodec.load_frontmatter(front)
+    assert type(got.value).__name__ == "FactParseError"
+    assert str(got.value) == sentence
 
 
 # ------------------------------------------------------------------ J86-5: the read cache
@@ -160,7 +207,9 @@ def test_a_cached_read_is_the_fresh_read_and_never_the_same_object(monkeypatch):
     monkeypatch.setattr(factcodec, "_READ", {})
     rnd = random.Random(317)
     for i in range(600):
-        front = factcodec._pyyaml_fact_text(_fact(rnd, i)).split("---\n", 2)[1]
+        front = factcodec.fact_text(_fact(rnd, i)).split("---\n", 2)[1]
+        if not _codec_reads(front):
+            continue
         first = factcodec.load_frontmatter(front)
         again = factcodec.load_frontmatter(front)
         assert _same(again, yaml.safe_load(front)), front
@@ -172,7 +221,7 @@ def test_a_cached_read_is_the_fresh_read_and_never_the_same_object(monkeypatch):
 
 def test_changing_what_a_read_returned_does_not_change_the_next_read(monkeypatch):
     monkeypatch.setattr(factcodec, "_READ", {})
-    front = "name: n\nlinks:\n- a\nmetadata:\n  type: user\n  tags:\n  - x\n"
+    front = "name: n\nlinks:\n- a\nmetadata:\n  type: user\n  tags: [x]\n"
     got = factcodec.load_frontmatter(front)
     got["links"].append("forged")
     got["metadata"]["tags"].append("forged")
@@ -192,10 +241,10 @@ def test_the_cache_is_keyed_by_the_text_so_any_edit_is_a_new_read(monkeypatch):
 
 def test_only_the_generated_answers_are_kept_and_the_cache_is_bounded(monkeypatch):
     monkeypatch.setattr(factcodec, "_READ", {})
-    # A PyYAML-only read (an anchor) and a refusal are read again every time, never kept.
-    assert factcodec.load_frontmatter("a: &x 1\nb: *x\n") == {"a": 1, "b": 1}
-    with pytest.raises(yaml.YAMLError):
-        factcodec.load_frontmatter("a: b: c\n")
+    # A refusal is never kept.
+    for front in ("a: &x 1\nb: *x\n", "a: b: c\n"):
+        with pytest.raises(_JsError):
+            factcodec.load_frontmatter(front)
     assert factcodec._READ == {}
     # A text longer than the bound is answered and not kept.
     long = "name: " + "x" * (factcodec._READ_LONGEST + 1) + "\n"
@@ -211,23 +260,19 @@ def test_only_the_generated_answers_are_kept_and_the_cache_is_bounded(monkeypatc
 # ------------------------------------------------------------------- J86-6: the review's fixes
 
 
-@pytest.mark.parametrize("front", [
-    # J86-R finding 1: PyYAML assigns `True` three times in file order and the LAST wins; the
-    # generated codec keys by text (`yes` keeps its first place and its last value), so folding
-    # its answer gives `{True: 2}`. Any two raw keys that become one native key go to PyYAML.
-    "k:\n  yes: 1\n  on: 2\n  yes: 3\n",
-    "name: n\nyes: first\non: second\nyes: third\n",
-    "k:\n  null: 1\n  Null: 2\n  null: 3\n",
-    "k:\n  off: 1\n  false: 2\n  off: 3\n",
+@pytest.mark.parametrize(("front", "want"), [
+    # J86-R finding 1 sent these to PyYAML (two raw keys that fold to one native key). Since R5
+    # the keys are the codec's text: a repeated key keeps its first place and its last value.
+    ("k:\n  yes: 1\n  on: 2\n  yes: 3\n", {"k": {"yes": 3, "on": 2}}),
+    ("name: n\nyes: first\non: second\nyes: third\n", {"name": "n", "yes": "third", "on": "second"}),
+    ("k:\n  null: 1\n  Null: 2\n  null: 3\n", {"k": {"null": 3, "Null": 2}}),
 ])
-def test_raw_keys_that_fold_to_one_native_key_are_read_by_pyyaml(front, monkeypatch):
+def test_raw_keys_are_the_codecs_text_keys(front, want, monkeypatch):
     monkeypatch.setattr(factcodec, "_READ", {})
-    assert _same(factcodec.load_frontmatter(front), yaml.safe_load(front)), front
-    assert factcodec._READ == {}, "a folded mapping must not be answered by the generated codec"
+    assert factcodec.load_frontmatter(front) == want
 
 
-def test_duplicate_folding_keys_read_through_the_store_as_pyyaml_reads_them(tmp_path):
-    # The reviewer's dupkey.py shape, on a scratch store.
+def test_text_keys_reach_the_store_as_the_codec_reads_them(tmp_path):
     (tmp_path / "facts").mkdir()
     front = (
         "name: f\ndescription: d\ntype: user\ncreated: '2026-01-01'\nlast_recalled: null\n"
@@ -235,17 +280,47 @@ def test_duplicate_folding_keys_read_through_the_store_as_pyyaml_reads_them(tmp_
     )
     (tmp_path / "facts" / "f.md").write_text(f"---\n{front}---\n\nbody\n", encoding="utf-8")
     fact = MemoryStore(tmp_path)._facts()[0]
-    assert fact.extra["nested"] == yaml.safe_load(front)["nested"] == {True: "c"}
+    assert fact.extra["nested"] == {"yes": "c", "on": "b"}
 
 
-@pytest.mark.parametrize("front", ["name: on\r\n", "name: n\r\nlinks:\r\n- a\r\n", "a: 'x\ry'\n"])
-def test_a_carriage_return_is_read_by_pyyaml(front, monkeypatch):
-    # J86-R finding 2: the generated codec reads `\r` as text (`'on\r'`), where PyYAML breaks the
-    # line there. The seam promises `safe_load` values to every caller, not only to the ones that
-    # read with universal newlines.
-    monkeypatch.setattr(factcodec, "_READ", {})
-    assert _same(factcodec.load_frontmatter(front), yaml.safe_load(front)), repr(front)
-    assert factcodec._READ == {}
+def test_a_carriage_return_is_the_codecs_text():
+    # J86-R finding 2 sent any `\r` to PyYAML; since R5 it is the codec's: text, as on Node. The
+    # store reads a file with universal newlines, so no file read meets one.
+    assert factcodec.load_frontmatter("name: on\r\n") == {"name": "on\r"}
+    assert factcodec.load_frontmatter("a: 'x\ry'\n") == {"a": "x\ry"}
+
+
+# -------------------------------------------------- the `!!set` hold (BLOCKED-ON-OWNER Q4, J103-B5)
+
+
+@pytest.mark.parametrize("front", [
+    "name: n\ndescription: !!set {a}\n",
+    "name: n\nlinks: !!set {a, b}\n",
+    "name: n\nmetadata: !!set {}\n",
+    "name: n\nmetadata: !!set\n  ? a\n",
+    "name: n\nlinks:\n- !!set {a}\n",
+])
+def test_a_document_refused_only_for_set_values_keeps_the_pyyaml_read(front):
+    assert factcodec.set_hold(front)
+    assert _same(factcodec.load_frontmatter(front), yaml.safe_load(front)), front
+
+
+@pytest.mark.parametrize("front", [
+    "name: n\ndescription: !!set {a}\nlinks: &x [a]\n",
+    "name: n\ndescription: !!set {a}\nother: {a: 1}\n",
+    "name: n\ndescription: !!set {a}\nother: !!str 5\n",
+    "name: n\ndescription: !!set {a}\nlinks: [a, [b]]\n",
+    "name: n\ndescription: !!set {a}\nother: a: b\n",
+    "name: n\ndescription: !!set {a}\n1: x\n",
+    "name: n\ndescription: !!set {a: {b}}\n",
+])
+def test_the_hold_catches_nothing_else(front):
+    # A `!!set` beside any other construct the codec refuses takes the R5 path: the codec's own
+    # refusal (here the `!` sentence, the first construct it meets).
+    assert not factcodec.set_hold(front)
+    with pytest.raises(_JsError) as got:
+        factcodec.load_frontmatter(front)
+    assert type(got.value).__name__ == "FactParseError"
 
 
 def test_the_cache_is_bounded_by_total_size_as_well_as_count(monkeypatch):

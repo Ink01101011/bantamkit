@@ -427,7 +427,10 @@ def test_the_eviction_rank_never_raises_on_a_hand_edited_type(tmp_path):
     # beside them and room for one line, every weird one is archived and the `user` fact is kept.
     root = tmp_path / "mem"
     (root / "facts").mkdir(parents=True)
-    weird = ["[1, 2]", "{a: 1}", "2026", "null", "!!binary dXNlcg=="]
+    # J103-B1 (owner ruling R5): `{a: 1}` and `!!binary ...` are no longer read (the codec refuses
+    # a flow mapping and a tag, as Node does), so they left this list; a list, a number and null
+    # still reach the rank.
+    weird = ["[1, 2]", "2026", "null"]
     for i, spelled in enumerate(weird):
         (root / "facts" / f"w{i}.md").write_text(
             f"---\nname: w{i}\ndescription: weird {i}\ntype: {spelled}\n"
@@ -3418,7 +3421,7 @@ def test_a_recall_stamp_keeps_the_keywords(store):
 @pytest.mark.parametrize(
     "shape",
     [
-        "nope", "null", "", "7", "[1, a]", "{a: b}", "[[a]]",
+        "nope", "null", "", "7", "[1, a]",
         "\n- a\n- 2", "\n- a\n- true", "\n- '2026-10-15'\n- 2026-10-15",
     ],
 )
@@ -3434,6 +3437,27 @@ def test_keywords_wrong_shape_is_refused(store, shape):
     ):
         store.lookup("bad", stamp=False)
 
+
+@pytest.mark.parametrize(
+    ("shape", "reason"),
+    [
+        ("{a: b}", '"{" starts a flow mapping'),
+        ("[[a]]", "a flow sequence holding a nested collection"),
+    ],
+)
+def test_keywords_the_codec_cannot_read_refuse_the_file(store, shape, reason):
+    # J103-B1 (owner ruling R5): PyYAML read these and the keywords check refused them; the codec
+    # now refuses the FILE first, in its own sentence, as Node does (`--suite store`, J103-B1 #120
+    # keywords).
+    (store.root / "facts").mkdir(parents=True, exist_ok=True)
+    (store.root / "facts" / "bad.md").write_text(
+        "---\nname: bad\ndescription: d\ntype: project\ncreated: '2026-10-15'\n"
+        f"last_recalled: null\nlinks: []\nkeywords: {shape}\n---\n\nb\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MemoryValidationError) as got:
+        store.lookup("bad", stamp=False)
+    assert str(got.value).startswith(f"malformed fact file bad.md: {reason}"), str(got.value)
 
 def test_save_refuses_a_lone_surrogate_in_a_keyword(store):
     with pytest.raises(MemoryValidationError, match=r"^keywords\[1\] holds a lone surrogate"):

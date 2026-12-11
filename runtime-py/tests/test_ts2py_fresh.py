@@ -73,6 +73,7 @@ MODULES = {
     # #316 G4 (J90-2), the same call: the lock and the hot index.
     "lock.py": TS / "storage" / "lock.ts",
     "hotindex.py": TS / "storage" / "hotindex.ts",
+    "nativefact.py": TS / "storage" / "nativefact.ts",
     # #316 G4 (J90-3), the same call: the cold index, retention, the tiers and the package file.
     "coldindex.py": TS / "storage" / "coldindex.ts",
     "retention.py": TS / "storage" / "retention.ts",
@@ -167,6 +168,7 @@ REGENERATE = (
     "runtime-ts/src/memory/queries.ts runtime-ts/src/memory/layers.ts "
     "runtime-ts/src/memory/dream.ts runtime-ts/src/memory/component.ts "
     "runtime-ts/src/storage/lock.ts runtime-ts/src/storage/hotindex.ts "
+    "runtime-ts/src/storage/nativefact.ts "
     "runtime-ts/src/storage/coldindex.ts runtime-ts/src/storage/retention.ts "
     "runtime-ts/src/storage/tiers.ts runtime-ts/src/storage/index.ts "
     "runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts runtime-ts/src/skilllabel.ts "
@@ -327,7 +329,8 @@ _G1_G4 = [
     for m in (
         "pricing", "jobbudget", "storage/logsegment", "eventlog", "tokenledger", "memory/usage",
         "memory/retrieval", "memory/store", "memory/native", "memory/queries", "memory/layers",
-        "memory/dream", "memory/component", "storage/lock", "storage/hotindex", "storage/coldindex",
+        "memory/dream", "memory/component", "storage/lock", "storage/hotindex",
+        "storage/nativefact", "storage/coldindex",
         "storage/retention", "storage/tiers", "storage/index", "shiftworkcore",
         "shiftwork", "skilllabel", "skillfile", "skillhost", "skillaudit", "memory/skills",
         "skilldraftcore", "skillinstallcore", "skillminecore", "skillpromote", "skillreport",
