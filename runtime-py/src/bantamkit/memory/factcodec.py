@@ -301,8 +301,9 @@ def _plain_spelling(value: Any) -> str:
 # store holds the codec's shape (`PyScalar`, plain lists and dicts); a value that shape cannot hold
 # the way Python holds it is carried OPAQUELY (`_Opaque`): a set, bytes, a tuple, a collection met
 # twice, a dict with a non-text key, and a list or dict where the store interpolates the value as
-# text (`name`, `description`, `type`, the stamps, the lifecycle fields, a `links` item, a
-# `metadata` value), so `str()` of it is still Python's. An opaque value prints, compares (never
+# text (`name` on a write only, a read one is refused since J103-B3; `description`, `type`, the
+# stamps, the lifecycle fields, a `links` item, a `metadata` value), so `str()` of it is still
+# Python's. An opaque value prints, compares (never
 # equal, `<` a TypeError naming its type) and tests truthy as Python's value does, and the write
 # hands the original object back to `fact_text`, which writes it as the codec does or refuses it.
 # A `Fact` a caller builds is the only source of such a value now, and the held `!!set` read.
@@ -388,7 +389,11 @@ def held_meta(meta: dict, read: bool = True) -> dict:
     `read`: the frontmatter `load_frontmatter` built, so `links` is a NEW list of its items (the
     reference reads it as `list(meta["links"])`, which never aliases another value). Otherwise these
     are a `Fact`'s own fields on their way to a write, and a `links` list another value shares is
-    carried opaque, so the write still sees one list twice (`fact_text`)."""
+    carried opaque, so the write still sees one list twice (`fact_text`).
+
+    J103-B3 (J102-A F5): a `name` READ as a list or a mapping is handed to the store as the list or
+    mapping, as Node's codec hands it, and `readFact` refuses the file (`name is not a scalar`).
+    It used to be carried opaque here, so Python read the fact and printed `['a', 'b']`."""
     shared = _shared_ids(meta)
     out: dict = {}
     for key, value in meta.items():
@@ -401,7 +406,8 @@ def held_meta(meta: dict, read: bool = True) -> dict:
         ):
             out[key] = {k: _held_or_opaque(v, shared, text=True) for k, v in value.items()}
         else:
-            out[key] = _held_or_opaque(value, shared, text=key in _TEXT_FIELDS)
+            text = key in _TEXT_FIELDS and not (read and key == "name")
+            out[key] = _held_or_opaque(value, shared, text=text)
     return out
 
 

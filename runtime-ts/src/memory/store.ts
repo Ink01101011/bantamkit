@@ -927,8 +927,8 @@ export function jaccard(a: Set<string>, b: Set<string>): number {
  * `_facts` does no type check: `meta["name"]` is whatever the YAML resolved to, and the
  * store then interpolates it into the index line, the token text and the FILE PATH. For
  * `None` Python writes `None` and JS would write `null` — a different index line and a
- * different file on disk from the same store. Only `null` is reproduced; see the ruling in
- * `tools/conformance/suites/store.mjs` for the sequence case, which is left differing.
+ * different file on disk from the same store. Only `null` is reproduced. A `name` that is a
+ * list or a mapping never reaches here: `readFact` refuses the file (J103-B3).
  *
  * Exported for `component._format`, which interpolates the same three fields into the line a
  * model reads. Two spellings of one coercion is how the index line and the recall line would
@@ -2653,7 +2653,15 @@ export class MemoryStore {
       const alias = lifecycleOf(meta);
       // Only when `type` is ABSENT: a `type:` holding null was read by 0.36.1 and still is.
       if (!('type' in meta) && alias.type === null) throw malformed("'type'");
-      const name = meta['name'] as FactValue;
+      // J103-B3 (J102-A F5): a `name` that is a list or a mapping makes the file malformed on
+      // both runtimes. It used to be read and interpolated, as `['a', 'b']` by Python and `a,b`
+      // by JS, into the index line and the file path; a scalar (`7`, `true`, `null`, a date)
+      // is still read as before.
+      const rawName = meta['name'];
+      if (!(rawName === null || typeof rawName === 'string' || rawName instanceof PyScalar)) {
+        throw malformed('name is not a scalar');
+      }
+      const name = rawName as FactValue;
       const stamps: Record<string, FactValue | FactValue[] | undefined> = {};
       for (const key of ['created', 'last_recalled']) {
         const raw = meta[key] as FactValue | FactValue[] | undefined;
