@@ -50,8 +50,10 @@ import {
   htmlHead,
   htmlRows,
   isDamagedMember,
+  isMimeHeaderUnparsable,
   isOsError,
   isUnreadableOptional,
+  type MimeLeaf,
   mimeLeaves,
   missingMember,
   normJoin,
@@ -1236,6 +1238,26 @@ function readToCeiling(path: string): [Buffer, Omission[]] {
   return [raw.subarray(0, TEXT_MAX_BYTES), [new Omission(OMIT_SIZE_CAP, dropped, dropped, [], what)]];
 }
 
+/**
+ * `mimeLeaves`, or the reader's refusal when `email`'s header parser lets an `IndexError` out of
+ * the walk (J103-A4, J102-A U6 (c)): an empty RFC 2231 value (`x*="utf-8''"`) or a parameter name
+ * that ends `*` with nothing after it. Until J103-A4 that `IndexError` escaped `extract` on Python
+ * (and, for a `charset` parameter, on Node too), and Node read a multipart whose own header held one.
+ */
+function mimeLeavesOf(raw: Buffer, path: string): MimeLeaf[] {
+  try {
+    return mimeLeaves(raw);
+  } catch (err) {
+    if (!isMimeHeaderUnparsable(err)) throw err;
+    throw refusalFrom(
+      err,
+      new DocumentReadError(
+        `${pyPathName(path)} is a MIME message but one of its headers cannot be parsed, so this reader cannot read it`,
+      ),
+    );
+  }
+}
+
 // `_opened` is never read: `extract` hands every reader the zip it opened (`EXTRACTORS`), and a
 // compiled function refuses an argument it does not declare where JS drops it.
 export function extractMhtml(path: string, _opened: ZipReader | null = null): Document {
@@ -1248,7 +1270,7 @@ export function extractMhtml(path: string, _opened: ZipReader | null = null): Do
   const skipped = new Map<string, number>();
   let skippedBytes = 0;
   // `mimeLeaves` is the walk with the multipart containers left out (`docseams.ts`).
-  for (const leaf of mimeLeaves(raw)) {
+  for (const leaf of mimeLeavesOf(raw, path)) {
     const subtype = leaf.subtype;
     if (leaf.maintype !== 'text' || (subtype !== 'html' && subtype !== 'plain')) {
       const payload = leaf.payload;

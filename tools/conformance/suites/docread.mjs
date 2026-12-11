@@ -1674,11 +1674,11 @@ export async function run(ctx) {
   const j96Pinned = j96Pins();
   j96Ruled.forEach((n) => {
     const i = j96All.indexOf(n);
-    const { id, side, unit } = j96.ruled[n];
+    const { id, side, unit, by = 'G8' } = j96.ruled[n];
     cases.push({ name: `ruled ${id} (${side}): ${n}: both runtimes answer alike`, kind: 'json', expected: j96Py[i], actual: j96Node[i] });
     for (const [label, observed] of [['reference', j96Brief(j96Py[i])], ['port', j96Brief(j96Node[i])]]) {
       cases.push({
-        name: `${n}: the ${label} answers as ruled (G8 ${id}, ${side}; ${unit} pin)`,
+        name: `${n}: the ${label} answers as ruled (${by} ${id}, ${side}; ${unit} pin)`,
         kind: 'json',
         expected: j96Pinned[n]?.pin ?? '<no pin recorded>',
         actual: observed,
@@ -1703,7 +1703,9 @@ export async function run(ctx) {
   notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length - j96pCount - j103Count} UNRULED DIVERGENCE files pinned per side`);
   notes.push(`J103-A4: ${j103Count} UNRULED DIVERGENCE files pinned per side (J98-2's five unpinned differences, J102-A U6)`);
   notes.push(`J96-P: ${j96pCount} UNRULED DIVERGENCE files pinned per side (the .rels path of a member named with . segments, ruled Node by the owner on 2026-12-10 and agreeing since J98-2)`);
-  notes.push(`J98-2: ${j96Ruled.length} files the owner ruled on 2026-12-10 (G8), compared side to side and held to one literal each`);
+  const j103Ruled = j96Ruled.filter((n) => j96.ruled[n].unit === 'J103-A4').length;
+  notes.push(`J98-2: ${j96Ruled.length - j103Ruled} files the owner ruled on 2026-12-10 (G8), compared side to side and held to one literal each`);
+  notes.push(`J103-A4: ${j103Ruled} files of J102-A U6 landed (ruling Q10), compared side to side and held to one literal each`);
 
   notes.push(
     `${names.length} files: ${readBoth} read on both sides, ${refusedBoth} refused on both, ${ruled} ruled ` +

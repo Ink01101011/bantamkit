@@ -2128,6 +2128,8 @@ export function htmlRows(markup: string): string[] {
 
 interface MimePart {
   headers: [string, string][];
+  /** The `Content-Type` as `policy.default` renders it (`renderedContentType`), once read. */
+  rendered?: string;
   /** The body bytes, as a latin1 string (one char per byte), when this part is a leaf. */
   body: string | null;
   children: MimePart[];
@@ -2166,42 +2168,28 @@ function parseParam(s: string): string[] {
   return plist;
 }
 
-function unquoteValue(value: string): string {
-  if (value.length > 1) {
-    if (value.startsWith('"') && value.endsWith('"')) {
-      return value.slice(1, -1).replace(/\\\\/g, '\\').replace(/\\"/g, '"');
-    }
-    if (value.startsWith('<') && value.endsWith('>')) return value.slice(1, -1);
-  }
-  return value;
+/**
+ * The `Content-Type` header as `policy.default` hands it to `Message`'s readers: parsed and
+ * rendered (`renderedContentType`), or `undefined` when the part has none. Kept on the part once
+ * rendered; a header that cannot be parsed raises here every time it is read, as it does there.
+ */
+function renderedHeader(part: MimePart): string | undefined {
+  if (part.rendered !== undefined) return part.rendered;
+  const raw = header(part, 'content-type');
+  if (raw === undefined) return undefined;
+  part.rendered = renderedContentType(raw);
+  return part.rendered;
 }
 
-function getParam(part: MimePart, name: string): string | undefined {
-  const value = header(part, 'content-type');
-  if (value === undefined) return undefined;
-  return getParamOf(value, name);
-}
-
-/** `get_param(name)` over a `Content-Type` value: compat32's `_parseparam` and `_unquotevalue`. */
-function getParamOf(value: string, name: string): string | undefined {
-  for (const p of parseParam(value)) {
-    let key: string;
-    let val: string;
-    const eq = p.indexOf('=');
-    if (eq >= 0) {
-      key = pyStrip(p.slice(0, eq));
-      val = pyStrip(p.slice(eq + 1));
-    } else {
-      key = pyStrip(p);
-      val = '';
-    }
-    if (key.toLowerCase() === name.toLowerCase()) return unquoteValue(val);
-  }
-  return undefined;
-}
-
+/**
+ * `get_content_type()` (J103-A4, J102-A U6 (a)): the RENDERED header's text before its first `;`,
+ * stripped and lower-cased, as `policy.default` reads it. Until J103-A4 this split the raw header,
+ * so a type whose header the policy renders differently (an encoded word, 8-bit bytes, a comment
+ * or quote the parser moves) answered another type than the reference, and a header the parser
+ * cannot parse (`x*="utf-8''"` on a multipart) raised on Python only.
+ */
 function contentType(part: MimePart): string {
-  const value = header(part, 'content-type');
+  const value = renderedHeader(part);
   if (value === undefined) return part.defaultType;
   const ctype = pyStrip(value.split(';')[0] as string).toLowerCase();
   if (ctype.split('/').length - 1 !== 1) return 'text/plain';
@@ -2260,12 +2248,25 @@ const HV_EXTENDED_ATTRIBUTE_ENDS = HV_TSPECIALS + "*'" + HV_WSP;
 // `str.lstrip()`: Python's whitespace (an escaped byte, U+DC80-U+DCFF, is not).
 const HV_PY_SPACE = new RegExp(`^${PY_WS_CLASS}+`);
 
-/** The `IndexError` `Value.stripped_value` raises on an empty value (`self[0]`). */
+/**
+ * The `IndexError` `email`'s header parser lets out: `Value.stripped_value` on an empty value
+ * (`self[0]`, `list index out of range`) and `get_parameter` on a name that ends `*` with nothing
+ * after it (`value[0]`, `string index out of range`).
+ */
 class HvIndexError extends Error {
-  constructor() {
-    super('list index out of range');
+  constructor(message = 'list index out of range') {
+    super(message);
     this.name = 'IndexError';
   }
+}
+
+/**
+ * Whether `err` is the `IndexError` `email`'s header parser lets out of `mimeLeaves` (J103-A4, U6
+ * (c)), which `extractMhtml` restates as the reader's refusal. The Python half is
+ * `isinstance(err, IndexError)` over `email.message_from_bytes`' walk.
+ */
+export function isMimeHeaderUnparsable(err: unknown): boolean {
+  return err instanceof HvIndexError;
 }
 
 const term = (text: string, type: string, ws: HvTerm['ws'] = 'v'): HvTerm => ({ t: 'term', type, text, ws });
@@ -2318,7 +2319,10 @@ function hvStripped(tok: HvTok): string | undefined {
     // `charset*="utf-8''"`: an empty value, and `self[0]` raises out of `email`'s parse.
     if (tok.items.length === 0) throw new HvIndexError();
     let first = tok.items[0] as HvTok;
-    if (first.type === 'cfws') first = tok.items[1] as HvTok;
+    if (first.type === 'cfws') {
+      if (tok.items.length < 2) throw new HvIndexError();
+      first = tok.items[1] as HvTok;
+    }
     if (first.type.endsWith('quoted-string') || first.type.endsWith('attribute') || first.type.endsWith('extended-attribute')) {
       return hvStripped(first);
     }
@@ -2746,6 +2750,8 @@ function hvParameter(value: string): [HvList, string] {
       param.extended = true;
     }
   }
+  // `value[0]` of an empty string: `charset*` with nothing after it (J103-A4, U6 (c)).
+  if (!value) throw new HvIndexError('string index out of range');
   if (value[0] !== '=') throw new HeaderParseError("Parameter not followed by '='");
   param.items.push(term('=', 'parameter-separator'));
   value = value.slice(1);
@@ -3174,8 +3180,8 @@ function policyParam(value: string, name: string): PolicyParam | undefined {
 
 function contentCharset(part: MimePart): string | undefined {
   // G8 DC6: `get_content_charset` over the header as `policy.default` renders it.
-  const raw = header(part, 'content-type');
-  const found = raw === undefined ? undefined : policyParam(renderedContentType(raw), 'charset');
+  const rendered = renderedHeader(part);
+  const found = rendered === undefined ? undefined : policyParam(rendered, 'charset');
   let charset: string | undefined;
   if (Array.isArray(found)) {
     // `str(value.encode('raw-unicode-escape'), charset or 'us-ascii')`, the value on failure.
@@ -3189,6 +3195,39 @@ function contentCharset(part: MimePart): string | undefined {
   // eslint-disable-next-line no-control-regex
   if (/[^\x00-\x7f]/.test(charset)) return undefined;
   return charset.toLowerCase();
+}
+
+/** `bytes(text, 'raw-unicode-escape')`: a character below U+0100 its byte, any other `\\uXXXX` / `\\UXXXXXXXX`. */
+function rawUnicodeEscape(text: string): Buffer {
+  let out = '';
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) as number;
+    if (cp < 0x100) out += ch;
+    else if (cp < 0x10000) out += `\\u${cp.toString(16).padStart(4, '0')}`;
+    else out += `\\U${cp.toString(16).padStart(8, '0')}`;
+  }
+  return Buffer.from(out, 'latin1');
+}
+
+/**
+ * `get_boundary()` (J103-A4, J102-A U6 (b)): `get_param('boundary')` over the RENDERED header (G8
+ * DC6's `policyParam`), then `utils.collapse_rfc2231_value` (an RFC 2231 value decoded through its
+ * charset with replacement, `us-ascii` when it names none, the text unquoted when the charset is
+ * unknown; any other value unquoted once more) and `rstrip()`. Until J103-A4 this was compat32's
+ * `get_param` over the raw header, so `boundary=b (c)` was `b (c)` and `boundary*=utf-8''b` none.
+ */
+function boundaryOf(part: MimePart): string | undefined {
+  const rendered = renderedHeader(part);
+  if (rendered === undefined) return undefined;
+  const found = policyParam(rendered, 'boundary');
+  if (found === undefined) return undefined;
+  let collapsed: string;
+  if (Array.isArray(found)) {
+    const [charset, , text] = found;
+    const label = charset ?? 'us-ascii';
+    collapsed = pyCodecModule(label) === null ? pyUnquote(text) : decodeCharset(rawUnicodeEscape(text), label);
+  } else collapsed = pyUnquote(found);
+  return pyRstrip(collapsed);
 }
 
 /** `binascii.a2b_qp(data, header=False)`, i.e. `quopri.decodestring`. */
@@ -3410,13 +3449,13 @@ function parseMessage(lines: string[], defaultType: string): MimePart {
     return part;
   }
   if (maintype === 'multipart') {
-    const boundary = getParam(part, 'boundary');
+    const boundary = boundaryOf(part);
     if (boundary === undefined) {
       part.body = body.join('');
       return part;
     }
     const childDefault = contentType(part) === 'multipart/digest' ? 'message/rfc822' : 'text/plain';
-    const boundaryRe = new RegExp(`^(--${escapeRegex(pyRstrip(boundary))})(--)?([ \\t]*)(\\r\\n|\\r|\\n)?$`);
+    const boundaryRe = new RegExp(`^(--${escapeRegex(boundary)})(--)?([ \\t]*)(\\r\\n|\\r|\\n)?$`);
     let k = 0;
     let sawBoundary = false;
     while (k < body.length) {

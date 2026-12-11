@@ -2141,6 +2141,13 @@ why = "Python is the reference: `except (zipfile.BadZipFile, zlib.error)` of the
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
+name = "isMimeHeaderUnparsable"
+py_name = "doc_is_mime_header_unparsable"
+kind = "function"
+why = "J103-A4 (#316, J102-A U6 (c)): Python is the reference: the `IndexError` `email`'s header parser (`policy.default`) lets out of `message_from_bytes` and the walk, `isinstance(err, IndexError)`; the Node half is the port's `HvIndexError` at the same two statements. `extractMhtml` restates it as the reader's refusal on both."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
 name = "isUnreadableOptional"
 py_name = "doc_is_unreadable_optional"
 kind = "function"

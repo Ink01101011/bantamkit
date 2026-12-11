@@ -109,6 +109,7 @@ __all__ = [
     "doc_html_head",
     "doc_html_rows",
     "doc_is_damaged_member",
+    "doc_is_mime_header_unparsable",
     "doc_is_os_error",
     "doc_is_unreadable_optional",
     "doc_mime_leaves",
@@ -1612,6 +1613,7 @@ DocXmlParseError = _doc_error_class("ParseError", (_ET.ParseError,), "XmlParseEr
 DocXmlEncodingError = _doc_error_class("LookupError", (LookupError,), "LookupError")
 DocZlibError = _doc_error_class("error", (_zlib.error,), "error")
 DocZipKeyError = _doc_error_class("KeyError", (KeyError,), "RangeError")
+DocMimeHeaderIndexError = _doc_error_class("IndexError", (IndexError,), "IndexError")
 DocZipMethodUnsupported = _doc_error_class(
     "ZipMethodUnsupported", (RuntimeError,), "DocumentReadError"
 )
@@ -1665,6 +1667,7 @@ def _doc_zip_file(source):
 
 _DOC_RESTATED = (
     DocBadZipFile,
+    DocMimeHeaderIndexError,
     DocXmlParseError,
     DocZlibError,
     DocZipKeyError,
@@ -1877,20 +1880,23 @@ def doc_mime_leaves(raw, *_):
     import email
     import email.policy
 
-    message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
     out = []
-    for part in message.walk():
-        if part.get_content_maintype() == "multipart":
-            continue
-        leaf = _DocMimeLeaf(
-            maintype=part.get_content_maintype(),
-            subtype=part.get_content_subtype(),
-            type=part.get_content_type(),
-            payload=part.get_payload(decode=True),
-            charset=part.get_content_charset(),
-        )
-        leaf.part = part
-        out.append(leaf)
+    try:
+        message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
+        for part in message.walk():
+            if part.get_content_maintype() == "multipart":
+                continue
+            leaf = _DocMimeLeaf(
+                maintype=part.get_content_maintype(),
+                subtype=part.get_content_subtype(),
+                type=part.get_content_type(),
+                payload=part.get_payload(decode=True),
+                charset=part.get_content_charset(),
+            )
+            leaf.part = part
+            out.append(leaf)
+    except IndexError as error:
+        raise DocMimeHeaderIndexError(str(error)) from None
     return out
 
 
@@ -2201,6 +2207,10 @@ def doc_is_os_error(error, *_):
 
 def doc_is_damaged_member(error, *_):
     return isinstance(error, (_zipfile.BadZipFile, _zlib.error))
+
+
+def doc_is_mime_header_unparsable(error, *_):
+    return isinstance(error, IndexError)
 
 
 def doc_is_unreadable_optional(error, *_):

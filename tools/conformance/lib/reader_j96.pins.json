@@ -1,64 +1,4 @@
 {
- "j103-mime-boundary-comment.mht": {
-  "python": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "mhtml parts=2 text_bytes=6 rows=1:7692c3ad3540bb80,1:3fc4ccfe745870e2 omissions=[]"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "ERR DocumentReadError: cannot read j103-mime-boundary-comment.mht: it is a mhtml container but no text/html or text/plain part carried any text, so this reader has no text for it — it is not an empty document"
-  }
- },
- "j103-mime-boundary-rfc2231.mht": {
-  "python": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "mhtml parts=2 text_bytes=6 rows=1:7692c3ad3540bb80,1:3fc4ccfe745870e2 omissions=[]"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "ERR DocumentReadError: cannot read j103-mime-boundary-rfc2231.mht: it is a mhtml container but no text/html or text/plain part carried any text, so this reader has no text for it — it is not an empty document"
-  }
- },
- "j103-mime-multipart-empty-rfc2231-value.mht": {
-  "python": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "ERR IndexError: list index out of range"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "mhtml parts=2 text_bytes=6 rows=1:7692c3ad3540bb80,1:3fc4ccfe745870e2 omissions=[]"
-  }
- },
- "j103-mime-param-name-ends-star.mht": {
-  "python": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "ERR IndexError: string index out of range"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "mhtml parts=1 text_bytes=6 rows=1:fb1552c13c0c3496 omissions=[]"
-  }
- },
- "j103-mime-type-8bit-bytes.mht": {
-  "python": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "ERR DocumentReadError: cannot read j103-mime-type-8bit-bytes.mht: it is a mhtml container but no text/html or text/plain part carried any text, so this reader has no text for it — it is not an empty document, and it holds 1 embedded part(s) (text/plainé) this reader renders no text for"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "ERR DocumentReadError: cannot read j103-mime-type-8bit-bytes.mht: it is a mhtml container but no text/html or text/plain part carried any text, so this reader has no text for it — it is not an empty document, and it holds 1 embedded part(s) (text/plainã©) this reader renders no text for"
-  }
- },
- "j103-mime-type-encoded-word.mht": {
-  "python": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "mhtml parts=1 text_bytes=5 rows=1:850f7dc43910ff89 omissions=[]"
-  },
-  "node": {
-   "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "ERR DocumentReadError: cannot read j103-mime-type-encoded-word.mht: it is a mhtml container but no text/html or text/plain part carried any text, so this reader has no text for it — it is not an empty document, and it holds 1 embedded part(s) (text/=?utf-8?q?plain?=) this reader renders no text for"
-  }
- },
  "j103-rels-of-double-slash-member.xlsx": {
   "python": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
@@ -127,6 +67,42 @@
   "node": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=6 rows=1:72726d8818f69306 omissions=[]"
+  }
+ },
+ "j103-mime-boundary-comment.mht": {
+  "pin": {
+   "sniff": "mhtml: a MIME message / MHTML web archive",
+   "extract": "mhtml parts=2 text_bytes=6 rows=1:7692c3ad3540bb80,1:3fc4ccfe745870e2 omissions=[]"
+  }
+ },
+ "j103-mime-boundary-rfc2231.mht": {
+  "pin": {
+   "sniff": "mhtml: a MIME message / MHTML web archive",
+   "extract": "mhtml parts=2 text_bytes=6 rows=1:7692c3ad3540bb80,1:3fc4ccfe745870e2 omissions=[]"
+  }
+ },
+ "j103-mime-multipart-empty-rfc2231-value.mht": {
+  "pin": {
+   "sniff": "mhtml: a MIME message / MHTML web archive",
+   "extract": "ERR DocumentReadError: j103-mime-multipart-empty-rfc2231-value.mht is a MIME message but one of its headers cannot be parsed, so this reader cannot read it"
+  }
+ },
+ "j103-mime-param-name-ends-star.mht": {
+  "pin": {
+   "sniff": "mhtml: a MIME message / MHTML web archive",
+   "extract": "ERR DocumentReadError: j103-mime-param-name-ends-star.mht is a MIME message but one of its headers cannot be parsed, so this reader cannot read it"
+  }
+ },
+ "j103-mime-type-8bit-bytes.mht": {
+  "pin": {
+   "sniff": "mhtml: a MIME message / MHTML web archive",
+   "extract": "ERR DocumentReadError: cannot read j103-mime-type-8bit-bytes.mht: it is a mhtml container but no text/html or text/plain part carried any text, so this reader has no text for it \u2014 it is not an empty document, and it holds 1 embedded part(s) (text/plain\u00e9) this reader renders no text for"
+  }
+ },
+ "j103-mime-type-encoded-word.mht": {
+  "pin": {
+   "sniff": "mhtml: a MIME message / MHTML web archive",
+   "extract": "mhtml parts=1 text_bytes=5 rows=1:850f7dc43910ff89 omissions=[]"
   }
  },
  "j96-charset-backslash-escape.mht": {

@@ -66,6 +66,21 @@ export const G8_RULINGS = {
   'j96p-rels-of-dot-segment-member-as-written.xlsx': { id: '.rels', side: 'Node' },
 };
 
+/**
+ * J103-A4: J98-2's five unpinned differences (J102-A U6), pinned UNRULED by `unruledShapesJ103`
+ * and moved here as each lands, on the planner's directions the owner accepted (ruling Q10,
+ * RULINGS-2026-12-11): the row and the side both runtimes now give. A file named here leaves
+ * `unruled` for `ruled`, as a `G8_RULINGS` file does.
+ */
+export const J103_RULINGS = {
+  'j103-mime-type-encoded-word.mht': { id: 'U6 (a)', side: 'Python', by: 'J102-A' },
+  'j103-mime-type-8bit-bytes.mht': { id: 'U6 (a)', side: 'Python', by: 'J102-A' },
+  'j103-mime-boundary-comment.mht': { id: 'U6 (b)', side: 'Python', by: 'J102-A' },
+  'j103-mime-boundary-rfc2231.mht': { id: 'U6 (b)', side: 'Python', by: 'J102-A' },
+  'j103-mime-multipart-empty-rfc2231-value.mht': { id: 'U6 (c)', side: 'neither (one reader error)', by: 'J102-A' },
+  'j103-mime-param-name-ends-star.mht': { id: 'U6 (c)', side: 'neither (one reader error)', by: 'J102-A' },
+};
+
 // ------------------------------------------------------------------ a raw zip writer
 //
 // `docread-fixtures.mjs`'s `zipBytes` always writes the same name in the local and the central
@@ -807,7 +822,7 @@ export function j96Files() {
   const unruled = {};
   const ruled = {};
   const place = (name, v) => {
-    const r = G8_RULINGS[name];
+    const r = G8_RULINGS[name] ?? J103_RULINGS[name];
     if (r === undefined) unruled[name] = v;
     else ruled[name] = { ...v, ...r };
   };
