@@ -5366,6 +5366,48 @@ protocol in both runtimes, so a Python writer and a Node writer serialise agains
 other) and writes through a per-writer temp name. The `shiftwork` suite's `concurrency/`
 cases pin the lock refusal and the old temp name's sibling surviving, per side.
 
+**#351 (J101-1): the lock made durable.** The lock above was judged by its mtime alone, taken
+over with an unguarded unlink, released unconditionally and never refreshed. It now holds
+`<pid>\n<host>\n<16 hex>\n`; a waiter takes it over at once when it names this host and
+`kill(pid, 0)` answers ESRCH, otherwise only past the stale window (a 0.40.x `<pid>\n` lock whose
+pid is alive here: ten windows); one waiter at a time steals, under `<lock>.steal` (O_EXCL),
+after re-reading the lock's stamp and bytes; the holder refreshes the mtime every third of the
+window from a thread (`runtime-ts/src/lockhost.ts`, an adapter module like `retentionfs.ts`: a
+worker thread started with `execArgv: []` on Node, a daemon `threading.Thread` in the adapter),
+fences the rename on its own bytes still being in the lock, removes the lock only if it is still
+its own, and sweeps a killed writer's `<checkpoint>.<pid>.<8 hex>.tmp`. "Provably dead" is POSIX
+only: the lock must name this host (`os.hostname()` / `socket.gethostname()`), so a lock written
+on another host (NFS) is judged by age; a pid reused by another process reads as alive and is
+judged by age, since a live holder keeps its own lock young; Windows never asks (CPython's
+`os.kill` would terminate the process), so there the lock is judged by age alone (unmeasured on
+Windows). A lock with no pid, pid 0 or garbage is judged by age.
+
+`lib/shiftwork_j101.mjs` (`--suite shiftwork`, POSIX) runs 8, 16 and 40 Python and Node processes
+clocking out one unit each at one instant, a herd of 8 on a dead holder's lock with the race
+windows widened (each waiter sleeps 20 + 6i ms before an unlink, 30 ms before its rename), a
+holder SIGKILLed between its temp and its rename, and a holder sleeping three stale windows in its
+rename, the window shortened to 600 ms through the seam (`lockStaleMs`, `LOCK_STALE_MS`). On
+2ea1bd8e the herd lost 6 of 8 updates, each slow holder 8 of 8, and each killed holder left its
+temp; now none. The compatibility matrix against v0.40.0 (both runtimes, its stale window set to
+600 ms in a scratch copy, 3 rounds of each pairing, J101-1): 1.0 and 0.40.x writers contending
+(16 processes, Python, Node and both mixed), a slow 0.40.x holder with 1.0 waiters, a slow 1.0
+holder with 0.40.x waiters, and a killed holder of either version lost no update, left nothing
+and did not deadlock (a 1.0 waiter refuses after 5 s and its caller retries). One pairing loses:
+a herd on a DEAD holder's lock with 0.40.x waiters in it and the windows widened lost 1 to 4 of
+8 updates per round (1.0 writers' among them), because a 0.40.x waiter unlinks whatever lock is
+at the path once it has judged the dead one stale, including a 1.0 holder's taken since, after
+that holder's fence; 0.40.x alone lost 6 of 8. Unwidened, 6 rounds each of the mixed, 0.40.x-only
+and 1.0-only herd lost none. It needs a dead holder and a 0.40.x waiter, and ends when no 0.40.x
+process writes the checkpoint.
+
+Cost (macOS arm64, 200 clock-ins and clock-outs on a 200-unit checkpoint, median, 5 interleaved
+rounds, 2ea1bd8e then this tree): pure Python `clock_out` 40.2-41.2 ms before, 39.6-42.9 ms
+after; `clock_in` unchanged (about 21 ms). Node `clockOut` 3.9-4.3 ms before, 11.4-11.8 ms after;
+`clockIn` unchanged (about 2 ms). The difference is the two fsyncs: Node's `fsyncSync` costs
+4.0-4.6 ms a call here and Python's `os.fsync` 0.022 ms, because libuv issues `F_FULLFSYNC` on
+macOS (the drive's cache flushed) and CPython plain `fsync(2)` (the kernel's buffers only). The
+same holds for the house pattern in `retentionfs.ts`. Linux and Windows unmeasured.
+
 ## The published export surface, and the one break in it
 
 `runtime-ts/src/index.ts:161–170` re-exports `clockIn`, `clockOut`, `HISTORY_RING_SIZE`,

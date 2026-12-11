@@ -100,6 +100,25 @@ refused exactly as before.
    writes nothing — it is never let through unlocked, because through is the
    race; a lock older than 30 s is a dead holder's and is taken over. The
    ledger (`<checkpoint>.log.jsonl`) is still keyed by the path AS GIVEN.
+   Since #351 (J101-1) the lock is durable as well as exclusive. It holds
+   `<pid>\n<host>\n<nonce>\n` (the first line is still the pid, as 0.40.x
+   wrote it); a lock naming this host whose pid no process holds is a dead
+   holder's and is taken over at once; any other is judged by its age, and
+   a live holder keeps its lock young by refreshing its mtime every 10 s
+   from a thread of its own, so a clock-out may run past 30 s. A 0.40.x lock
+   (`<pid>\n`) whose pid is alive on this host is given 5 minutes, because
+   0.40.x never refreshes it. A stale lock is taken over by one waiter at a
+   time (`<lock>.steal`, created exclusively, and the lock re-read under it),
+   and a holder that finds its lock's bytes gone before the rename writes
+   nothing and answers `checkpoint lock lost to another clock-out, last log
+   line uncommitted: <lock>`, the retry accepted as after any failed write.
+   The holder removes, under the lock, the temps a killed writer of the
+   same checkpoint left (`<checkpoint>.<pid>.<8 hex>.tmp`, pid gone or older
+   than 30 s); the temp is fsynced before the rename and the directory after
+   it. A checkpoint path of `''` or `.` is refused before any lock. A 1.0.0
+   and a 0.40.x writer may share a checkpoint during an upgrade: the lock's
+   name is unchanged and 0.40.x never reads its content (see
+   `docs/porting.md`, *Concurrency*, for the pairings measured).
 
 `plan.units[].role` (planner | implementer | reviewer) exists purely so the
 driver can pick a model without reading a brief. Re-planning needs no special
