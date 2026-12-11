@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -538,3 +539,381 @@ def test_each_suite_is_announced_as_it_starts(harness: Path) -> None:
     done = _run(harness)
     out = done.stdout
     assert out.index("▶ synthetic") < out.index("synthetic: 3 cases") < out.index("▶ zhealthy"), out
+
+
+# J100-X: the independent review's findings on the watchdog (J100-R, probes S2-S6b, S10, S11). Each
+# rig run below sets the suite bound and the watchdog's grace short through their environment
+# variables; every process a suite starts writes its pid to a file, and the test reaps what is
+# left by those pids only.
+_BOUND = "BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS"
+_GRACE = "BANTAMKIT_CONFORMANCE_BLOCKED_GRACE_MS"
+FAST = {_BOUND: "1500", _GRACE: "3000"}
+# Step 2 tests: a short grace, since nothing in them can be unblocked by step 1.
+FAST_STEP2 = {_BOUND: "1500", _GRACE: "1000"}
+
+BLOCKED_IN_RUN_PYTHON = r"""
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+export const name = 'runpy';
+export const summary = 'a suite blocked in a reference child that never answers';
+export async function run(ctx) {
+  const ref = join(ctx.scratch, 'never_answers.py');
+  writeFileSync(ref, [
+    'import os, time',
+    'open(os.environ["RUNPY_PID_FILE"], "w").write(str(os.getpid()))',
+    'time.sleep(417)',
+  ].join('\n'));
+  ctx.runPython(ref, {});
+  const honest = { name: 'never reached honestly', kind: 'string', expected: 'ok', actual: 'ok' };
+  return { cases: [honest], notes: [] };
+}
+"""
+
+# A runner blocked with no child at all: nothing step 1 kills can unblock it.
+BLOCKED_IN_ATOMICS = r"""
+import { writeFileSync } from 'node:fs';
+export const name = 'atomics';
+export const summary = 'a suite blocked in Atomics.wait, no child';
+export async function run() {
+  writeFileSync(process.env.RUNNER_PID_FILE, String(process.pid));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  return { cases: [], notes: [] };
+}
+"""
+
+# A grandchild that leaves the group (`setpgrp`) while its parent waits for it: outside the group,
+# still a descendant of the runner, so step 1 reaches it by its parent link.
+PGRP_GRANDCHILD = r"""
+import { execFileSync } from 'node:child_process';
+export const name = 'pgrp';
+export const summary = 'a suite blocked behind a grandchild in a process group of its own';
+export async function run() {
+  const py = 'import os, sys, time; os.setpgrp(); '
+    + 'open(sys.argv[1], "w").write(str(os.getpid())); time.sleep(417)';
+  const { PYTHON_FOR_RIG, GRAND_PID_FILE } = process.env;
+  execFileSync('/bin/sh', ['-c', `"${PYTHON_FOR_RIG}" -c '${py}' "${GRAND_PID_FILE}" & wait`]);
+  return { cases: [], notes: [] };
+}
+"""
+
+# A double-forked daemon in a session of its own, holding the synchronous call's stdout pipe after
+# its parent has exited: tied to the run by no listing, so only step 2 ends this run, and the
+# daemon is what can survive it.
+DAEMON_HOLDS_THE_PIPE = r"""
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+export const name = 'daemon';
+export const summary = 'a suite blocked on a pipe a setsid daemon holds';
+export async function run() {
+  writeFileSync(process.env.RUNNER_PID_FILE, String(process.pid));
+  const py = [
+    'import os, sys, time',
+    'if os.fork(): sys.exit(0)',
+    'os.setsid()',
+    'open(sys.argv[1], "w").write(str(os.getpid()))',
+    'time.sleep(417)',
+  ].join('\n');
+  execFileSync(process.env.PYTHON_FOR_RIG, ['-c', py, process.env.GRAND_PID_FILE]);
+  return { cases: [], notes: [] };
+}
+"""
+
+
+def _rig_env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    """A TMPDIR of the test's own (so leftovers can be listed) and the rig's pid files."""
+    tmp = tmp_path / "tmpdir"
+    tmp.mkdir(exist_ok=True)
+    return {"TMPDIR": str(tmp), "PYTHON_FOR_RIG": sys.executable, **extra}
+
+
+def _leftovers(tmp_path: Path) -> list[str]:
+    names = (p.name for p in (tmp_path / "tmpdir").iterdir())
+    return sorted(n for n in names if n.startswith("bk-conformance"))
+
+
+def _pids_in(*files: Path) -> dict[str, int]:
+    return {f.name: _pid(f) for f in files if f.exists() and f.read_text(encoding="utf-8").strip()}
+
+
+def _bounded(root: Path, env: dict[str, str], reap: list[Path], limit: float = 90.0):
+    started = time.monotonic()
+    try:
+        done = _run(root, env=env, timeout=limit)
+    except subprocess.TimeoutExpired as e:
+        _reap(_pids_in(*reap))
+        pytest.fail(f"the run was still going after {limit}s\n{e}")
+    return done, time.monotonic() - started
+
+
+@_POSIX_LAUNCHER
+def test_a_suite_blocked_in_run_python_is_one_red_suite_and_the_run_carries_on(
+    harness: Path, tmp_path: Path
+) -> None:
+    """J100-X (J100-R S5): before, the killed reference ended the run, exit 2, 'exit null'."""
+    (harness / "suites" / "runpy.mjs").write_text(BLOCKED_IN_RUN_PYTHON, encoding="utf-8")
+    (harness / "suites" / "zhealthy.mjs").write_text(HEALTHY, encoding="utf-8")
+    pid_file = tmp_path / "runpy.pid"
+    env = _rig_env(tmp_path, RUNPY_PID_FILE=str(pid_file), **FAST)
+
+    done, elapsed = _bounded(harness, env, [pid_file])
+    out = done.stdout + done.stderr
+    survivors = _still_alive_after_grace(_pids_in(pid_file))
+    _reap(survivors)
+
+    assert "reference script failed" not in out, out
+    assert "✖ runpy: the suite did not settle within 1.5s" in out, out
+    assert "never reached honestly" not in out, out
+    assert "✔ zhealthy" in out and "FAIL: 1 cases" in out and done.returncode == 1, out
+    assert pid_file.exists() and not survivors, f"the reference child outlived the run: {survivors}"
+    assert not _leftovers(tmp_path), f"the run left {_leftovers(tmp_path)} in TMPDIR\n{out}"
+    assert elapsed < 60, f"{elapsed:.1f}s\n{out}"
+
+
+@_POSIX_LAUNCHER
+@pytest.mark.parametrize("ci", [None, "true"])
+def test_a_runner_blocked_with_no_child_is_ended_by_the_second_step(
+    harness: Path, tmp_path: Path, ci: str | None
+) -> None:
+    """J100-X (J100-R S4): the watchdog fired once and the run hung; now step 2 ends the runner."""
+    (harness / "suites" / "atomics.mjs").write_text(BLOCKED_IN_ATOMICS, encoding="utf-8")
+    (harness / "suites" / "zhealthy.mjs").write_text(HEALTHY, encoding="utf-8")
+    runner_file = tmp_path / "runner.pid"
+    env = _rig_env(tmp_path, RUNNER_PID_FILE=str(runner_file), **FAST_STEP2)
+    if ci is not None:
+        env["CI"] = ci
+        env["BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS"] = "0"
+
+    done, elapsed = _bounded(harness, env, [runner_file])
+    out = done.stdout + done.stderr
+    survivors = _still_alive_after_grace(_pids_in(runner_file))
+    _reap(survivors)
+
+    said = "FAIL: suite atomics was still blocked 1s after the watchdog killed its children"
+    assert said in out, out
+    assert "✔ zhealthy" not in out, out
+    assert done.returncode == 1, f"{done.returncode}\n{out}"
+    assert not survivors, f"the blocked runner outlived the launcher: {survivors}\n{out}"
+    assert not _leftovers(tmp_path), f"the run left {_leftovers(tmp_path)} in TMPDIR\n{out}"
+    assert elapsed < 60, f"{elapsed:.1f}s\n{out}"
+
+
+@_POSIX_LAUNCHER
+def test_a_grandchild_in_its_own_process_group_is_reached_by_its_parent_link(
+    harness: Path, tmp_path: Path
+) -> None:
+    """J100-X (J100-R S3): step 1 now reaches a `setpgrp` grandchild, so the run carries on."""
+    (harness / "suites" / "pgrp.mjs").write_text(PGRP_GRANDCHILD, encoding="utf-8")
+    (harness / "suites" / "zhealthy.mjs").write_text(HEALTHY, encoding="utf-8")
+    grand_file = tmp_path / "grand.pid"
+    env = _rig_env(tmp_path, GRAND_PID_FILE=str(grand_file), **FAST)
+
+    done, elapsed = _bounded(harness, env, [grand_file])
+    out = done.stdout + done.stderr
+    survivors = _still_alive_after_grace(_pids_in(grand_file))
+    _reap(survivors)
+
+    assert "✖ pgrp: the suite did not settle within 1.5s" in out, out
+    assert "✔ zhealthy" in out and "FAIL: 1 cases" in out and done.returncode == 1, out
+    assert grand_file.exists() and not survivors, f"the grandchild outlived the run: {survivors}"
+    assert elapsed < 60, f"{elapsed:.1f}s\n{out}"
+
+
+@_POSIX_LAUNCHER
+def test_a_daemon_holding_the_pipe_cannot_stop_the_launcher_and_is_named_as_a_survivor(
+    harness: Path, tmp_path: Path
+) -> None:
+    """J100-X (J100-R S2): what can survive step 2 is said, and the launcher still ends."""
+    (harness / "suites" / "daemon.mjs").write_text(DAEMON_HOLDS_THE_PIPE, encoding="utf-8")
+    (harness / "suites" / "zhealthy.mjs").write_text(HEALTHY, encoding="utf-8")
+    runner_file, grand_file = tmp_path / "runner.pid", tmp_path / "grand.pid"
+    env = _rig_env(
+        tmp_path, RUNNER_PID_FILE=str(runner_file), GRAND_PID_FILE=str(grand_file), **FAST_STEP2
+    )
+
+    done, elapsed = _bounded(harness, env, [runner_file, grand_file])
+    out = done.stdout + done.stderr
+    runner_left = _still_alive_after_grace(_pids_in(runner_file))
+    daemon = _pids_in(grand_file)
+    daemon_alive = {k: v for k, v in daemon.items() if _alive(v)}
+    _reap(runner_left)
+    _reap(daemon)
+
+    assert "FAIL: suite daemon was still blocked" in out, out
+    assert "(a setsid daemon) cannot be found from here and may still be running" in out, out
+    assert done.returncode == 1 and not runner_left, f"{runner_left}\n{out}"
+    # The point of the node: this is the process the docs say can survive, and it did.
+    assert daemon and daemon_alive, f"the rig did not build the shape it names: {daemon}\n{out}"
+    assert elapsed < 60, f"{elapsed:.1f}s\n{out}"
+
+
+@_POSIX_LAUNCHER
+def test_the_watchdog_never_kills_an_unrelated_process_group(
+    harness: Path, tmp_path: Path
+) -> None:
+    """J100-X: steps 1 and 2 reach the runner's tree only, not the caller's group or a stranger."""
+    (harness / "suites" / "atomics.mjs").write_text(BLOCKED_IN_ATOMICS, encoding="utf-8")
+    runner_file = tmp_path / "runner.pid"
+    env = _rig_env(tmp_path, RUNNER_PID_FILE=str(runner_file), **FAST_STEP2)
+    sleeper = [sys.executable, "-c", "import time; time.sleep(417)"]
+    # One in a session and group of its own, one in this test's own group (the launcher's too).
+    stranger = subprocess.Popen(sleeper, start_new_session=True)
+    sibling = subprocess.Popen(sleeper)
+    try:
+        done, _ = _bounded(harness, env, [runner_file])
+        out = done.stdout + done.stderr
+        time.sleep(1.0)  # past the launcher's last kill and its "still running" listing
+        assert "FAIL: suite atomics was still blocked" in out, out
+        assert stranger.poll() is None, f"an unrelated process group was killed\n{out}"
+        assert sibling.poll() is None, f"a process in the caller's group was killed\n{out}"
+    finally:
+        for p in (stranger, sibling):
+            p.kill()
+            p.wait(timeout=30)
+        _reap(_still_alive_after_grace(_pids_in(runner_file), grace_s=2.0))
+
+
+# J100-R S6b: a `.killed` left in TMPDIR under the launcher's pid (the old file name) turned the
+# first suite of the next run with that pid red. The shell plants it, then `exec`s node, so the
+# launcher has exactly that pid.
+SLOW_GREEN = """
+export const name = 'slowok';
+export const summary = 'a green suite that takes a moment';
+export async function run() {
+  await new Promise((r) => setTimeout(r, 1500));
+  return { cases: [{ name: 'ok', kind: 'string', expected: 'a', actual: 'a' }], notes: [] };
+}
+"""
+
+
+@_POSIX_LAUNCHER
+def test_a_state_file_another_run_left_behind_is_never_read(harness: Path, tmp_path: Path) -> None:
+    """J100-X: the state files live in a directory of this run's own and carry its identity."""
+    (harness / "suites" / "slowok.mjs").write_text(SLOW_GREEN, encoding="utf-8")
+    env = _rig_env(tmp_path)
+    tmp = env["TMPDIR"]
+    plant = (
+        f'printf "slowok@1" > "{tmp}/bk-conformance-$$.state.json.killed"; '
+        f"printf '{{\"suite\":\"slowok\",\"started\":1}}' "
+        f"> \"{tmp}/bk-conformance-$$.state.json\"; "
+        'exec "$@"'
+    )
+    node = _node_or_skip()
+    base = {k: v for k, v in os.environ.items() if k != "CI"}
+    argv = [node, str(harness / "run.mjs"), "--all", "--python", sys.executable]
+    done = subprocess.run(
+        ["/bin/sh", "-c", plant, "sh", *argv],
+        cwd=harness, capture_output=True, text=True, encoding="utf-8", check=False,
+        env={**base, **env}, timeout=120,
+    )
+    out = done.stdout + done.stderr
+    assert "PASS: 1 cases" in out and done.returncode == 0, out
+    # The planted files are the test's own; nothing of the run's is left beside them.
+    planted = re.compile(r"bk-conformance-\d+\.state\.json(\.killed)?")
+    assert [n for n in _leftovers(tmp_path) if not planted.fullmatch(n)] == [], _leftovers(tmp_path)
+
+
+@_POSIX_LAUNCHER
+def test_sigterm_to_the_launcher_leaves_no_scratch_or_state_behind(
+    harness: Path, tmp_path: Path
+) -> None:
+    """J100-X: the state directory and the runner's scratch dir go on SIGTERM too."""
+    (harness / "suites" / "blocked.mjs").write_text(BLOCKED_IN_A_SYNC_CHILD, encoding="utf-8")
+    pid_file = tmp_path / "blocked.pid"
+    env = _rig_env(tmp_path, BLOCKED_PID_FILE=str(pid_file))
+    node = _node_or_skip()
+    base = {k: v for k, v in os.environ.items() if k != "CI"}
+    launcher = subprocess.Popen(
+        [node, str(harness / "run.mjs"), "--all", "--python", sys.executable],
+        cwd=harness, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**base, **env},
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert pid_file.exists(), "the blocked suite never started"
+        # platform-checked: `_POSIX_LAUNCHER` is a `skipif` on win32, where there is no launcher
+        # to signal and no SIGTERM handler would run.
+        launcher.send_signal(signal.SIGTERM)
+        out, _ = launcher.communicate(timeout=30)
+    finally:
+        if launcher.poll() is None:
+            launcher.kill()
+            launcher.wait(timeout=30)
+        _reap(_still_alive_after_grace(_pids_in(pid_file), grace_s=5.0))
+    assert launcher.returncode == -signal.SIGTERM, out
+    assert not _leftovers(tmp_path), f"SIGTERM left {_leftovers(tmp_path)} in TMPDIR"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS", "3s"),
+        ("BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS", "0"),
+        ("BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS", "20m"),
+        ("BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS", "-1"),
+        ("BANTAMKIT_CONFORMANCE_BLOCKED_GRACE_MS", "1e3"),
+    ],
+)
+def test_a_setting_that_is_not_whole_milliseconds_is_refused(
+    harness: Path, name: str, value: str
+) -> None:
+    """J100-X (J100-R S10): `3s` was NaN, and a NaN bound silently turned the watchdog off."""
+    (harness / "suites" / "zhealthy.mjs").write_text(HEALTHY, encoding="utf-8")
+    done = _run(harness, env={name: value}, timeout=60)
+    out = done.stdout + done.stderr
+    assert done.returncode == 2, f"{done.returncode}\n{out}"
+    said = f"conformance: {name}={json.dumps(value)} is not a whole number of milliseconds"
+    assert said in out, out
+    assert "zhealthy" not in done.stdout, f"the run went ahead\n{out}"
+
+
+@pytest.mark.parametrize(
+    ("ci", "armed"),
+    [("false", False), ("0", False), ("", False), ("FALSE", False), ("true", True), ("1", True)],
+)
+def test_ci_false_zero_or_empty_does_not_arm_the_deadline(
+    harness: Path, ci: str, armed: bool
+) -> None:
+    """J100-X (J100-R S11): `CI=false` armed the deadline; the CI default is now 25 minutes."""
+    (harness / "suites" / "zhealthy.mjs").write_text(HEALTHY, encoding="utf-8")
+    done = _run(harness, env={"CI": ci}, timeout=60)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    said = "conformance: this run ends itself after 1500s (the CI default;" in done.stderr
+    assert said is armed, f"CI={ci!r}: deadline armed={said}, expected {armed}\n{out}"
+
+
+@_POSIX_LAUNCHER
+def test_a_run_its_deadline_ended_leaves_no_scratch_dir(harness: Path, tmp_path: Path) -> None:
+    """J100-X (J100-R S2d): the runner never reached its `finally`, so its scratch HOME stayed."""
+    (harness / "suites" / "ablocked.mjs").write_text(
+        BLOCKED_IN_A_SYNC_CHILD.replace("'blocked'", "'ablocked'"), encoding="utf-8"
+    )
+    pid_file = tmp_path / "ablocked.pid"
+    env = _rig_env(
+        tmp_path, BLOCKED_PID_FILE=str(pid_file), BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS="3000"
+    )
+    done, _ = _bounded(harness, env, [pid_file])
+    out = done.stdout + done.stderr
+    _reap(_still_alive_after_grace(_pids_in(pid_file)))
+    assert "FAIL: the run passed its deadline of 3s inside suite ablocked" in out, out
+    assert not _leftovers(tmp_path), f"the run left {_leftovers(tmp_path)} in TMPDIR\n{out}"
+
+
+@_POSIX_LAUNCHER
+def test_a_missing_ps_is_said_once_rather_than_killing_nothing_silently(
+    harness: Path, tmp_path: Path
+) -> None:
+    """J100-X: with no `ps` on PATH every group kill was a silent no-op."""
+    (harness / "suites" / "busy.mjs").write_text(BUSY_FOREVER, encoding="utf-8")
+    (harness / "suites" / "busy2.mjs").write_text(
+        BUSY_FOREVER.replace("'busy'", "'busy2'"), encoding="utf-8"
+    )
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    done = _run(harness, env={"PATH": str(empty), "BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS": "1500"})
+    out = done.stdout + done.stderr
+    assert done.stderr.count("conformance: could not list processes with ps") == 1, out
+    for suite in ("busy", "busy2"):
+        assert f"✖ {suite}: the suite did not settle" in out, out
+    assert done.returncode == 1, out
