@@ -209,3 +209,57 @@ test('#351 item 2: a live 0.40.x holder is given ten windows', () => {
   assert.equal(out(path, 'A', { lockWaitMs: 50 }).result, 'ok');
   rmSync(root, { recursive: true, force: true });
 });
+
+// ------------------------------------------------------------------------------------- item 3
+
+test('#351 item 3: a steal waits for the marker another waiter holds', () => {
+  // Mutation: unlink the stale lock without `<lock>.steal` (2ea1bd8e's steal): the first
+  // clock_out takes the lock while another waiter (this process, alive) holds the marker.
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  writeFileSync(`${path}.lock`, `${deadPid()}\n${hostname()}\n0123456789abcdef\n`);
+  writeFileSync(`${path}.lock.steal`, `${process.pid}\n${hostname()}\nfedcba9876543210\n`);
+  assert.ok(String(out(path, 'A', { lockWaitMs: 50 }).reason).startsWith('checkpoint locked by another clock-out'));
+  assert.deepEqual(readdirSync(root).sort(), ['cp.json', 'cp.json.lock', 'cp.json.lock.steal']);
+  writeFileSync(`${path}.lock.steal`, `${deadPid()}\n${hostname()}\nfedcba9876543210\n`);
+  assert.equal(out(path, 'A', { lockWaitMs: 50 }).result, 'ok');
+  assert.deepEqual(readdirSync(root).sort(), ['cp.json', 'cp.json.log.jsonl']);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#351 item 3: a holder whose lock was taken writes nothing and leaves the other lock', () => {
+  // Mutation: drop the `stillHeld` check before the temp (the answer is ok) or in `releaseLock`
+  // (the other writer's lock is unlinked).
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  const before = readFileSync(path);
+  const lock = `${path}.lock`;
+  const robber = '1\nrobber.invalid\nfedcba9876543210\n';
+  const { fstatSync, statSync, writeSync } = fsMod;
+  const inoOf = (p) => {
+    try {
+      return statSync(p).ino;
+    } catch {
+      return null;
+    }
+  };
+  const restore = swap({
+    writeSync: (fd, ...rest) => {
+      const n = writeSync(fd, ...rest);
+      if (fstatSync(fd).ino === inoOf(lock)) writeFileSync(lock, robber);
+      return n;
+    },
+  });
+  let answer;
+  try {
+    answer = out(path);
+  } finally {
+    restore();
+  }
+  assert.deepEqual(answer, { result: 'error', reason: `checkpoint lock lost to another clock-out, last log line uncommitted: ${lock}` });
+  assert.deepEqual(readFileSync(path), before);
+  assert.equal(readFileSync(lock, 'utf8'), robber);
+  const last = JSON.parse(readFileSync(`${path}.log.jsonl`, 'utf8').trim().split('\n').pop());
+  assert.equal(last.event, 'uncommitted');
+  rmSync(root, { recursive: true, force: true });
+});

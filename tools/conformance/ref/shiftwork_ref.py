@@ -167,6 +167,8 @@ def _j93_arg(text: str | None):
 _TEMP = re.compile(r"\.\d+\.[0-9a-f]{8}\.tmp$")
 _SAVED = {"fsync": os.fsync, "replace": os.replace, "rename": os.rename, "write": os.write}
 _TRACE: list[str] | None = None
+#: the bytes `rob-lock-after-acquire` puts in a lock: another writer's, on another host
+_ROBBER = b"1\nrobber.invalid\nfedcba9876543210\n"
 
 
 def _dead_pid() -> int:
@@ -253,6 +255,17 @@ def _fault(kind: str, root: Path):
             return _SAVED["rename"](a, b, **kw)
 
         os.fsync, os.replace, os.rename = fsync, replace, rename
+    elif kind == "rob-lock-after-acquire":
+
+        def write(fd, data):
+            n = _SAVED["write"](fd, data)
+            st = os.fstat(fd)
+            name = _name_of_inode(root, st.st_ino) if stat.S_ISREG(st.st_mode) else None
+            if name is not None and name.endswith(".lock"):
+                (root / name).write_bytes(_ROBBER)
+            return n
+
+        os.write = write
     elif kind == "lock-write-enospc":
 
         def write(fd, data):

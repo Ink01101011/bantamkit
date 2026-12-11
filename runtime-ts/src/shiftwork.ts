@@ -1138,18 +1138,12 @@ export function clockOut(
   if (here !== null) return here;
   const real = realTarget(path);
   const lock = `${real}.lock`;
-  const { held, refusal: locked } = acquireLock(lock, options.lockWaitMs ?? LOCK_WAIT_MS);
+  const { held, refusal: locked } = acquireLock(lock, options.lockWaitMs ?? LOCK_WAIT_MS, LOCK_STALE_MS);
   if (locked !== null) return locked;
   try {
-    return clockOutLocked(path, real, unitId, status, handoffPatch, historyEntry, accounting, options);
+    return clockOutLocked(path, real, unitId, status, handoffPatch, historyEntry, accounting, options, held);
   } finally {
-    if (held) {
-      try {
-        unlinkSync(lock);
-      } catch {
-        /* `contextlib.suppress(OSError)`: the release's own failure is not the story */
-      }
-    }
+    releaseLock(held);
   }
 }
 
@@ -1187,7 +1181,7 @@ function realTarget(path: string): string {
  * holder's and is removed; past the wait the clock-out is refused with nothing written, so
  * the caller can retry — never let through, which is the race.
  */
-function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: PyValue | null } {
+function acquireLock(lock: string, waitMs: number, staleMs: number): { held: HeldLock | null; refusal: PyValue | null } {
   // J93-4: the wait on a monotonic clock, as the reference's `time.monotonic()` (`storage/lock.ts`'s
   // J90-1F reason); staleness stays on the wall clock, compared with a file's mtime.
   const deadline = performance.now() + waitMs;
@@ -1196,15 +1190,10 @@ function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: Py
     try {
       fd = openSync(lock, 'wx', 0o644);
     } catch (e) {
-      if ((e as { code?: string })?.code !== 'EEXIST') return { held: false, refusal: null };
-      try {
-        const seen = lockSeen(lock);
-        if (seen !== null && lockIsStale(seen, LOCK_STALE_MS)) unlinkSync(lock);
-      } catch {
-        /* released between the open and the stat: go round again */
-      }
+      if ((e as { code?: string })?.code !== 'EEXIST') return { held: null, refusal: null };
+      if (stealIfStale(lock, staleMs)) continue;
       if (performance.now() >= deadline) {
-        return { held: false, refusal: errorResult(`checkpoint locked by another clock-out, nothing written: ${lock}`) };
+        return { held: null, refusal: errorResult(`checkpoint locked by another clock-out, nothing written: ${lock}`) };
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_POLL_MS);
       continue;
@@ -1213,16 +1202,106 @@ function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: Py
     // and blocked every writer for the stale window. It is removed, and the clock-out goes on
     // as it does when the directory refuses the lock file itself: unlocked, so the write that
     // follows answers the cause in its own sentence (the ENOSPC sentences keep their bytes).
-    if (!writeLockFile(fd, lockContent())) {
+    const content = lockContent();
+    if (!writeLockFile(fd, content)) {
       try {
         unlinkSync(lock);
       } catch {
         /* gone already: nothing to remove */
       }
-      return { held: false, refusal: null };
+      return { held: null, refusal: null };
     }
-    return { held: true, refusal: null };
+    return { held: { path: lock, content }, refusal: null };
   }
+}
+
+/**
+ * #351 item 3: a lock this process holds — its path and the exact bytes it wrote, which no other
+ * lock shares (the nonce): the token `stillHeld` compares before the commit and the release.
+ */
+interface HeldLock {
+  path: string;
+  content: string;
+}
+
+/** Does `held`'s file still hold the bytes this process wrote? */
+function stillHeld(held: HeldLock): boolean {
+  try {
+    return readFileSync(held.path, 'utf8') === held.content;
+  } catch {
+    return false;
+  }
+}
+
+/** Remove the lock, and only if it is still this process's: a lock it lost is the winner's. */
+function releaseLock(held: HeldLock | null): void {
+  if (held === null || !stillHeld(held)) return;
+  try {
+    unlinkSync(held.path);
+  } catch {
+    /* `contextlib.suppress(OSError)`: the release's own failure is not the story */
+  }
+}
+
+/**
+ * #351 item 3: remove `lock` if it is stale, so that no two waiters can both take it over.
+ *
+ * Before, each waiter that judged the lock stale unlinked it: two waiters judged the same dead
+ * lock, the first unlinked it and took a fresh one, and the second, acting on its old judgment,
+ * unlinked the FRESH lock, so both held it. Now a waiter that judges the lock stale must first
+ * create `<lock>.steal` with O_EXCL, which one waiter at a time can hold, and under it reads the
+ * lock again: only if its stamp (mtime, size, inode) and its bytes are still the ones it judged
+ * does it unlink it. The argument, on POSIX and on Windows alike (O_EXCL create and the unlink are
+ * the two primitives both give atomically): between that re-read and the unlink, the lock can be
+ * removed only by a waiter holding the marker, which is this one, or by its own holder; a new lock
+ * cannot be created while it exists. So the unlink removes exactly the lock judged stale, and a
+ * waiter acting on an old judgment finds a stamp or bytes that differ and leaves the lock. The
+ * marker is removed when the steal is done; one left by a stealer that died is itself judged as a
+ * lock is (`lockIsStale`) and removed. Two residues, each needing a holder that is not dead: a
+ * holder judged stale by age (frozen past the window) that wakes and releases between the re-read
+ * and the unlink, and two waiters clearing one dead stealer's marker at the same instant. Either
+ * can let two writers hold the lock; the fence before the commit (`stillHeld`) refuses the one
+ * whose bytes are no longer in the lock, so no update is lost.
+ */
+function stealIfStale(lock: string, staleMs: number): boolean {
+  const seen = lockSeen(lock);
+  if (seen === null || !lockIsStale(seen, staleMs)) return false;
+  const marker = `${lock}.steal`;
+  let fd: number;
+  try {
+    fd = openSync(marker, 'wx', 0o644);
+  } catch (e) {
+    if ((e as { code?: string })?.code === 'EEXIST') {
+      const other = lockSeen(marker);
+      if (other !== null && lockIsStale(other, staleMs)) {
+        try {
+          unlinkSync(marker);
+        } catch {
+          /* another waiter cleared it first */
+        }
+      }
+    }
+    return false;
+  }
+  let stolen = false;
+  try {
+    if (writeLockFile(fd, lockContent())) {
+      const now = lockSeen(lock);
+      if (now !== null && now.stamp === seen.stamp && now.body === seen.body) {
+        unlinkSync(lock);
+        stolen = true;
+      }
+    }
+  } catch {
+    stolen = false;
+  } finally {
+    try {
+      unlinkSync(marker);
+    } catch {
+      /* best effort: a marker left behind is judged stale */
+    }
+  }
+  return stolen;
 }
 
 const LOCK_PID = /^[1-9][0-9]{0,9}$/;
@@ -1326,6 +1405,7 @@ function clockOutLocked(
   historyEntry: unknown,
   accounting: unknown,
   options: ClockOptions,
+  held: HeldLock | null,
 ): PyValue {
   const { document, refusal: unread } = readValid(path);
   if (unread !== null) return unread;
@@ -1492,6 +1572,20 @@ function clockOutLocked(
     // #351 item 1: the temp is fsynced before the rename and the directory after it, so a power
     // cut never leaves the name pointing at blocks that were not written (an empty checkpoint).
     pyWriteExclusiveSynced(tmp, `${dumpJson(doc, { indent: 2 })}\n`, true);
+    // #351 item 3: the fence, the last thing before the rename. A writer that lost its lock
+    // (judged stale while it was frozen past the window, or taken by a 0.40.x waiter's unguarded
+    // steal) must not rename over the winner's write: its temp is removed, its accounting line
+    // is marked uncommitted, as a failed write's is, and the retry the sentence invites lands
+    // under a lock of its own.
+    if (held !== null && !stillHeld(held)) {
+      try {
+        pyUnlink(tmp);
+      } catch (cleanup) {
+        if (!(cleanup instanceof PyOSError)) throw cleanup;
+      }
+      recordEvent(log, UNCOMMITTED_EVENT, unitId, field(unit, 'role'), options.now ?? Date.now() / 1000);
+      return errorResult(`checkpoint lock lost to another clock-out, last log line uncommitted: ${held.path}`);
+    }
     pyReplace(tmp, real);
     pyFsyncDir(pyParent(real));
   } catch (e) {
@@ -1685,18 +1779,12 @@ function draftWrite(
     return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, checkpoint)}`, []);
   }
   const lock = `${real}.lock`;
-  const { held, refusal: locked } = acquireLock(lock, LOCK_WAIT_MS);
+  const { held, refusal: locked } = acquireLock(lock, LOCK_WAIT_MS, LOCK_STALE_MS);
   if (locked !== null) return draftError(text((locked as PyDict).v.get('reason')!), []);
   try {
     return draftWriteLocked(checkpoint, real, doc, briefs, answer);
   } finally {
-    if (held) {
-      try {
-        unlinkSync(lock);
-      } catch {
-        /* `contextlib.suppress(OSError)` */
-      }
-    }
+    releaseLock(held);
   }
 }
 

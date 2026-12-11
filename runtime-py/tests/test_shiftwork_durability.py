@@ -248,3 +248,63 @@ def test_351_item2_a_live_0_40_holder_is_given_ten_windows(tmp_path, monkeypatch
     os.utime(lock, (old, old))
     assert _out(path)["result"] == "ok"
     assert not lock.exists()
+
+
+# ------------------------------------------------------------------------------------ item 3
+
+
+def test_351_item3_a_steal_waits_for_the_marker_another_waiter_holds(tmp_path, monkeypatch):
+    """A dead holder's lock is removed only by the waiter that holds `<lock>.steal`, and only if
+    the lock is still the one it judged. Mutation: unlink the stale lock without the marker
+    (2ea1bd8e's steal) and the first clock_out below takes the lock while another waiter (this
+    process, alive) holds the marker."""
+    import os
+    import socket
+
+    monkeypatch.setattr(ops, "LOCK_WAIT_MS", 50)
+    path = _checkpoint(tmp_path / "cp.json")
+    lock = tmp_path / "cp.json.lock"
+    marker = tmp_path / "cp.json.lock.steal"
+    here = socket.gethostname()
+    lock.write_text(f"{_dead_pid()}\n{here}\n0123456789abcdef\n", encoding="utf-8")
+    marker.write_text(f"{os.getpid()}\n{here}\nfedcba9876543210\n", encoding="utf-8")
+    assert _out(path)["reason"].startswith("checkpoint locked by another clock-out")
+    assert lock.exists() and marker.exists()
+    marker.write_text(f"{_dead_pid()}\n{here}\nfedcba9876543210\n", encoding="utf-8")
+    assert _out(path)["result"] == "ok"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cp.json", "cp.json.log.jsonl"]
+
+
+def test_351_item3_a_holder_whose_lock_was_taken_writes_nothing(tmp_path, monkeypatch):
+    """The fence: the lock is replaced by another writer's right after this one wrote it. Before,
+    the clock_out wrote anyway and then unlinked the other writer's lock. Mutation: drop the
+    `stillHeld` check before the temp and the answer is ok; drop it in `releaseLock` and the other
+    writer's lock is unlinked."""
+    import os
+    import stat
+
+    path = _checkpoint(tmp_path / "cp.json")
+    before = path.read_bytes()
+    lock = tmp_path / "cp.json.lock"
+    robber = b"1\nrobber.invalid\nfedcba9876543210\n"
+    real_write = os.write
+
+    def write(fd, data):
+        n = real_write(fd, data)
+        st = os.fstat(fd)
+        if stat.S_ISREG(st.st_mode) and st.st_ino == _ino(lock):
+            lock.write_bytes(robber)
+        return n
+
+    monkeypatch.setattr(os, "write", write)
+    answer = _out(path)
+    monkeypatch.setattr(os, "write", real_write)
+    assert answer == {
+        "result": "error",
+        "reason": f"checkpoint lock lost to another clock-out, last log line uncommitted: {lock}",
+    }
+    assert path.read_bytes() == before
+    assert lock.read_bytes() == robber
+    ledger = Path(str(path) + ".log.jsonl").read_text(encoding="utf-8")
+    lines = [json.loads(x) for x in ledger.splitlines()]
+    assert lines[-1]["event"] == "uncommitted" and lines[-1]["unit"] == "A"

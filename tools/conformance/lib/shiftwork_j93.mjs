@@ -805,7 +805,7 @@ const draftSpecs = [];
 // an OS call (`trace`, `lock-write-enospc`, `off` answering the trace).
 const LOCK = (path, pid, host = 'here') => ({ fn: 'lock', path, pid, host });
 const FAULT = (kind) => ({ fn: 'fault', kind });
-const isRefusedAsUnreadable = (v) => typeof v.reason === 'string' && v.reason.startsWith('checkpoint unreadable: ');
+const isRefusedAsUnreadable = (v) => typeof v.reason === 'string' && String(v.reason).startsWith('checkpoint unreadable: ');
 const leftIn = (name) => (v, raw, files) => Object.prototype.hasOwnProperty.call(files, name);
 
 // ---- item 7: a checkpoint path of '' or '.' names the working directory. clock_out took the
@@ -865,6 +865,41 @@ add({
   });
 }
 
+// ---- item 3 (the fence): the lock is taken over by another writer right after this one wrote it
+// (`rob-lock-after-acquire`). 2ea1bd8e wrote anyway, answered ok over the other writer's lock and
+// then unlinked that lock; now the writer finds its bytes gone before the rename, writes nothing,
+// marks its ledger line uncommitted, and leaves the other writer's lock where it is.
+add({
+  name: 'j101/fence-a-robbed-holder-writes-nothing',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('rob-lock-after-acquire'), OUT(), FAULT('off'), ST()],
+  agree: true,
+  literal: [
+    [1, leftIn('checkpoint.json.lock'), true],
+    [1, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true],
+    [1, (v) => String(v.reason).startsWith('checkpoint lock lost to another clock-out, last log line uncommitted: /') && String(v.reason).endsWith('/checkpoint.json.lock'), true],
+  ],
+});
+
+// ---- item 3 (the steal): a stale lock is removed only by the waiter holding `<lock>.steal`. A
+// marker whose holder is alive (here this runner's own pid) keeps the lock where it is; one whose
+// holder is dead is cleared, and the lock with it.
+const STEAL_LOCKED = (v) => (v.result === 'ok' ? 'ok' : String(v.reason).startsWith('checkpoint locked by another clock-out') ? 'locked' : v.reason);
+add({
+  name: 'j101/steal-a-live-waiters-marker-keeps-the-lock',
+  files: ckpt(baseDoc()),
+  calls: [LOCK('checkpoint.json.lock', 'dead', 'here'), LOCK('checkpoint.json.lock.steal', 'live', 'here'), OUT('N1', 'done', { lock_wait_ms: 300 })],
+  agree: true,
+  literal: [[2, STEAL_LOCKED, 'locked'], [2, leftIn('checkpoint.json.lock'), true], [2, leftIn('checkpoint.json.lock.steal'), true]],
+});
+add({
+  name: 'j101/steal-a-dead-waiters-marker-is-cleared',
+  files: ckpt(baseDoc()),
+  calls: [LOCK('checkpoint.json.lock', 'dead', 'here'), LOCK('checkpoint.json.lock.steal', 'dead', 'here'), OUT('N1', 'done', { lock_wait_ms: 3000 })],
+  agree: true,
+  literal: [[2, STEAL_LOCKED, 'ok'], [2, leftIn('checkpoint.json.lock'), false], [2, leftIn('checkpoint.json.lock.steal'), false]],
+});
+
 // ---- item 5: writing the holder's line into a new lock fails (here ENOSPC, injected on a write
 // to an open `*.lock`). 2ea1bd8e raised out of clock_out (`OSError` / Node's `Error`) and left the
 // lock behind, blocking every writer for the stale window; now the lock is removed and the call
@@ -902,7 +937,7 @@ const lockSpec = (name, setup, step1) =>
     files: ckpt(baseDoc()),
     calls: [...setup, OUT('N1', 'done', { lock_wait_ms: 300 })],
     agree: true,
-    literal: [[setup.length, (v) => (v.result === 'ok' ? 'ok' : v.reason.startsWith('checkpoint locked by another clock-out') ? 'locked' : v.reason), step1]],
+    literal: [[setup.length, (v) => (v.result === 'ok' ? 'ok' : String(v.reason).startsWith('checkpoint locked by another clock-out') ? 'locked' : v.reason), step1]],
   });
 lockSpec('dead-holder-on-this-host-is-taken-at-once', [LOCK('checkpoint.json.lock', 'dead', 'here')], 'ok');
 lockSpec('live-holder-on-this-host-is-waited-on', [LOCK('checkpoint.json.lock', 'live', 'here')], 'locked');
@@ -1020,6 +1055,8 @@ function nameOfInode(root, ino) {
 
 const TEMP = /\.\d+\.[0-9a-f]{8}\.tmp$/;
 const templess = (name) => (name === null ? '(outside)' : name.replace(TEMP, '.<pid>.<random>.tmp'));
+/** The bytes `rob-lock-after-acquire` puts in a lock: another writer's, on another host. */
+const ROBBER = '1\nrobber.invalid\nfedcba9876543210\n';
 const SAVED = { fsyncSync: fs.fsyncSync, renameSync: fs.renameSync, writeSync: fs.writeSync };
 let tracing = null;
 
@@ -1052,6 +1089,23 @@ function fault(kind, root) {
       };
       tracing.push(`rename ${inside(a)} -> ${inside(b)}`);
       return SAVED.renameSync(a, b);
+    };
+  } else if (kind === 'rob-lock-after-acquire') {
+    // the moment a lock is written, another writer's bytes replace it: a holder robbed at once
+    let robbing = false;
+    fs.writeSync = (fd, ...rest) => {
+      const n = SAVED.writeSync(fd, ...rest);
+      if (robbing) return n;
+      const name = nameOfInode(root, fs.fstatSync(fd, { bigint: true }).ino);
+      if (name !== null && name.endsWith('.lock')) {
+        robbing = true;
+        try {
+          writeFileSync(join(root, name), ROBBER);
+        } finally {
+          robbing = false;
+        }
+      }
+      return n;
     };
   } else if (kind === 'lock-write-enospc') {
     fs.writeSync = (fd, ...rest) => {
