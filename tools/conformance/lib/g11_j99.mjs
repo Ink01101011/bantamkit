@@ -841,8 +841,8 @@ const FAMILIES = {
   // J103-D5: `contractrender.ts` is generated and both runtimes render with it.
   C9: ['validate', 'a model output nested 100,000 levels: both crash, Python RecursionError, Node RangeError; recommended: neither: one "nested too deeply" refusal, as G9 D12 was ruled', [
     'extract_json/nested 100,000 levels', 'schema_error/nested 100,000 levels']],
-  C10: ['validate', 'the same refusal under two class names: Python ValueError, Node PyValueError; a caller catching by name would notice; recommended: Python (the builtin name)', [
-    'extract_json/an empty text']],
+  // C10 (`extract_json('')`: Python `ValueError`, Node `PyValueError`) is enforced since J103-D6:
+  // `contract.ts` is generated and both runtimes raise the builtin name, `ValueError`.
   // A1 (`assets_root()` and the loaders' paths under an override `pathlib` and `path.join` spell
   // apart) and A2 (`load_tool` over a manifest without a key, or not an object) are enforced since
   // J103-D3: assets.ts is generated and answers as Python.

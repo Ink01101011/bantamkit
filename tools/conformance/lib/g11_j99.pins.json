@@ -4099,7 +4099,7 @@
    "message": "no JSON object found in output"
   },
   "node": {
-   "threw": "PyValueError",
+   "threw": "ValueError",
    "message": "no JSON object found in output"
   }
  },
