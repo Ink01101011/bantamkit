@@ -3672,7 +3672,7 @@ parallel `keys` / `values` / `alive` arrays (a text key through a `Map`), and `M
 (unsupported) by a size limit on the parsed-template cache.
 
 Measured: `--suite validate` (C6-C8 enforced, 66 new specs: 32 pins changed, 0 gone) and J103-D5's
-sweep (36,904 calls per runtime over 17 renderers, 302 packs): pure Python, compiled Python and
+sweep (36,904 calls per runtime over 18 renderers, 302 packs): pure Python, compiled Python and
 Node answer the same on every call but the forced ones (a JS double: `2.0`, an int past 2**53, a
 JS object's integer-like keys first).
 
