@@ -751,6 +751,56 @@ test('the walk does not follow a directory symlink', symlinks, () => {
   assert.deepEqual(walkSources(root), ['real/a.py']);
 });
 
+test('a dotdot after a directory symlink is left to the OS (G8 ruling of 2026-12-10)', symlinks, () => {
+  // `path.join` would collapse `other/link/..` to `other` lexically; the OS reads the parent of
+  // the link's TARGET. The walk, a root and a `files` entry all ask the OS, and an absolute
+  // `files` entry is read and labelled as given (`pyJoin`, Python's `PurePath`).
+  const root = tree();
+  w(root, 'real/a.py', 'def alpha():\n  pass\n');
+  w(root, 'other/c.py', 'def gamma():\n  alpha()\n');
+  w(root, 'top.py', 'def top():\n  pass\n');
+  symlinkSync('../real', join(root, 'other', 'link'));
+  assert.deepEqual(walkSources(`${root}/other/link/..`), ['other/c.py', 'real/a.py', 'top.py']);
+  assert.deepEqual(walkSources(`${root}/other/link/sub/../..`), []);
+  assert.equal(repoMap(`${root}/other/link/..`).nodes, 3);
+  const viaLink = repoMap(join(root, 'other'), { files: ['link/../top.py'] });
+  assert.deepEqual(viaLink.ranked.map((e) => e.path), ['link/../top.py']);
+  const absolute = `${root}/other/link/../top.py`;
+  assert.deepEqual(repoMap(join(root, 'real'), { files: [absolute] }).ranked.map((e) => e.path), [absolute]);
+});
+
+test('a NUL in the root or a files entry is an empty map or an unreadable file (G8 ruling of 2026-12-10)', () => {
+  const root = tree();
+  w(root, 'a.py', 'def alpha():\n  pass\n');
+  const empty = repoMap(`${root}/\u0000x`);
+  assert.deepEqual([empty.text, empty.nodes, empty.ranked], ['', 0, []]);
+  assert.deepEqual(walkSources(`${root}/\u0000x`), []);
+  const result = repoMap(root, { files: ['a\u0000.py', 'a.py'] });
+  assert.deepEqual(result.ranked.map((e) => e.path), ['a.py']);
+  assert.deepEqual(result.omissions.map((o) => [o.subject, o.count, o.size]), [['unreadable-bytes', 1, 0]]);
+});
+
+test('null for an option is its default and the answer reports it (G8 ruling of 2026-12-10)', () => {
+  const root = tree();
+  w(root, 'a.py', 'def alpha():\n  pass\nclass Beta:\n  pass\n');
+  w(root, 'b.py', 'x = alpha()\ny = Beta()\n');
+  const plain = repoMap(root);
+  for (const option of ['budget', 'damping', 'iterations', 'perFile']) {
+    assert.deepEqual(repoMap(root, { [option]: null }), plain, option);
+  }
+  assert.equal(repoMap(join(root, 'missing'), { budget: null }).budget, 4000);
+});
+
+test('a non-integer iterations or perFile is refused in one sentence (G8 ruling of 2026-12-10)', () => {
+  const root = tree();
+  w(root, 'a.py', 'def alpha():\n  pass\nclass Beta:\n  pass\n');
+  w(root, 'b.py', 'x = alpha()\n');
+  assert.throws(() => repoMap(root, { iterations: 2.5 }), { name: 'TypeError', message: 'iterations must be an integer; got 2.5' });
+  assert.throws(() => repoMap(root, { perFile: 1.5 }), { name: 'TypeError', message: 'per_file must be an integer; got 1.5' });
+  assert.equal(repoMap(join(root, 'missing'), { iterations: 2.5 }).iterations, 2.5);
+  assert.equal(repoMap(root, { files: ['b.py'], perFile: 1.5 }).perFile, 1.5);
+});
+
 test('the Dirent that looks like the answer is the wrong one', symlinks, () => {
   // THE PROBE THAT MAKES THE NODE ABOVE NON-VACUOUS. `os.walk(followlinks=False)` gives
   // CPython the whole rule for free, so J45-9's mutation 24 — delete the explicit `islink`

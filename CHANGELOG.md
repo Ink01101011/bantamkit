@@ -540,6 +540,83 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     labelled `charset="UTF-8<NUL>"` now reads as UTF-8 text (`café`), as an unknown label does;
     0.40 raised `ValueError: embedded null character` out of `docread.extract` (and the
     `document_read` tool). `sniff` is unchanged (`mhtml`).
+80. **`relpath` of a dangling symlink answers the link** (owner ruling G7-3 of 2026-12-10).
+    `touch.repo.relpath(repo, "<top>/dangle")`, where `dangle` is a symlink to a path that does not
+    exist, answers `dangle`, as the npm package does; 0.40 answered its target's path (`nowhere`
+    for a link to `<top>/nowhere`) or None when the target lies outside the repository. A
+    PostToolUse Edit or Write of such a path now writes the touch row `dangle` (0.40: `nowhere`).
+81. **Four direct calls with a non-finite or huge number answer as the npm package does** (owner
+    ruling G7-4 of 2026-12-10; no tool passes these values). `touch.summary.age_text(nan)` answers
+    `NaN d ago` (0.40: `just now`) and `age_text(inf)` `Infinity d ago` (0.40: ValueError);
+    `touch.summary.cap_bytes("abc", nan)` answers `""` (0.40: TypeError); `touch.context.window`
+    over rows with `seq` `2**60` and `2**60 - 1` at `2**60` answers `[]` (0.40:
+    `['Src/a.ts', 'b']`), since the npm package's numbers are doubles.
+82. **A zip member name flagged UTF-8 that is not UTF-8 is refused in the reader's words** (owner
+    ruling G8 DZ3 of 2026-12-10, "neither"). `docread.sniff` and `docread.extract` of an `.xlsx`
+    whose central directory holds the name `bad\xff\xfename.xml` with flag bit 11 raise
+    `DocumentReadError: <file> is a zip but the name of one of its members (b'bad\xff\xfename.xml')
+    is flagged UTF-8 and is not UTF-8, so this reader cannot read it`, the npm package's sentence
+    too; 0.40 let `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 3: invalid
+    start byte` escape both (the npm package read the workbook).
+83. **An XML part declared Shift_JIS is read, and one declared UTF-7 is refused as unknown, as the
+    npm package does** (owner ruling G8 DX5 of 2026-12-10, "Node"). `docread.extract` of an `.xlsx`
+    whose sheet starts `<?xml version="1.0" encoding="Shift_JIS"?>` (or `sjis`, `shift-jis`,
+    `x-sjis`, `csshiftjis`, `MS932`, `windows-31j`) reads its text (`日本`); 0.40 let `ValueError:
+    multi-byte encodings are not supported` escape. The bytes are decoded as the npm package's
+    decoder does (cp932, except that the single bytes 0x80, 0xA0 and 0xFD-0xFF are not well-formed
+    and 0x1A / 0x1C / 0x7F read as U+001C / U+007F / U+001A). Declared `UTF-7` (or `utf7`, `u7`,
+    `unicode-1-1-utf-7`, `csunicode11utf7`): `LookupError: unknown encoding: utf-7` (0.40:
+    `ValueError: multi-byte encodings are not supported`). EUC-JP, GBK and Big5 are unchanged.
+84. **An XML part declared windows-874 is read, on every Python** (owner ruling G8 DX6 of
+    2026-12-10, "Node"). `docread.extract` of an `.xlsx` whose sheet declares `windows-874` (or
+    `dos-874`, `iso885911`) reads its text (`ไทย`); 0.40 let `LookupError: unknown encoding:
+    windows-874` escape on CPython 3.11-3.13, and on 3.14 refused the bytes cp874 has no character
+    for (0x81-0x84, 0x86-0x90, 0x98-0x9F), which now read as the code points of the same value; 0x85 and 0x91-0x97
+    keep their cp874 characters.
+85. **A MIME part labelled with a text codec that is not a character set is read as UTF-8** (owner
+    rulings G8 DC3-DC5 of 2026-12-10, "Node (UTF-8)"). `docread.extract` of an MHTML / `.eml`
+    part labelled `charset=unicode_escape`, `raw_unicode_escape`, `charmap` or `punycode` decodes
+    its bytes as UTF-8 with replacement, as the npm package does: `caf\u00e9` under
+    `unicode_escape` reads `caf\u00e9` (0.40: `café`), and a body escaping a lone surrogate
+    (`A\ud800B`) is read (0.40 let `UnicodeEncodeError: 'utf-8' codec can't encode character
+    '\ud800' in position 1: surrogates not allowed` escape); `caf\xc3\xa9` under `charmap` reads
+    `café` (0.40: `cafÃ©`); `bcher-kva` under `punycode` reads `bcher-kva` (0.40: `bücher`).
+86. **HTML is read by CPython 3.12.13's `HTMLParser` on every Python** (owner ruling G8 DH1 of
+    2026-12-10). `docread.extract` of an HTML page or MHTML part parses with 3.12.13's
+    `html.parser`, vendored as `bantamkit._htmlparser312`, on 3.11, 3.13 and 3.14 too, as the npm
+    package does. Only CPython 3.13.x and 3.14.x move: `<p>a</p><!--><p>b</p><!---><p>c</p>` reads
+    `a`, `c` (0.40 on 3.13/3.14: `a`, `b`, `c`), `<!--->x<!--x--!-->` reads no row (0.40 there:
+    `x`); 3.11 and 3.12 answer as before.
+87. **The relationships of a member named with `.` / `..` segments are found where the npm
+    package finds them** (owner ruling G8 of 2026-12-10, "`.rels` of a `.`/`..` member name:
+    Node"). A workbook whose sheet is reached through a `/`-rooted Target written as
+    `xl/./worksheets/sheet1.xml` has its drawing relationships read from the normalised
+    `xl/worksheets/_rels/sheet1.xml.rels` (0.40: `xl/./worksheets/_rels/sheet1.xml.rels`), so the
+    part's `media` omission counts the image in a package that keeps them there, and no longer in
+    one that keeps them at the path as written. Members without such a segment are unchanged.
+88. **The repo map answers for a path holding a NUL instead of raising** (owner ruling G8 of
+    2026-12-10, the repomap NUL calls: "Node"). `repo_map(root)` over a root holding a NUL answers an
+    empty map (0.40: `ValueError: scandir: embedded null character in path`); a `files` entry
+    holding a NUL is counted under `unreadable-bytes` and the rest of the list is mapped (0.40:
+    `ValueError: stat: embedded null character in path`). A direct `walk_sources` call over such a
+    root still raises (not ruled).
+89. **`None` for a repo-map option is its default** (owner ruling G8 of 2026-12-10, the repomap
+    `None` options: "Node"). `repo_map(root, budget=None)`, `damping=None`, `iterations=None` or
+    `per_file=None` maps the tree as if the option were omitted and reports the default
+    (`budget` 4000, `damping` 0.2, `iterations` 30, `per_file` 4). 0.40 raised a `TypeError`
+    (`'>' not supported between instances of 'int' and 'NoneType'`, `unsupported operand type(s)
+    for *: 'NoneType' and 'float'`, `'NoneType' object cannot be interpreted as an integer`, `'<='
+    not supported between instances of 'NoneType' and 'int'`), or over an empty tree reported the
+    `None` it was given (any of the four). `iterations=None` beside a `per_file` the map cannot use
+    (`'x'`) now raises what that `per_file` alone raises.
+90. **A repo-map `iterations` or `per_file` that is not an integer is refused in one sentence**
+    (owner ruling G8 of 2026-12-10, the repomap non-integer calls: both runtimes refuse, one
+    sentence). A finite float that is not an integer raises `TypeError: iterations must be an
+    integer; got 2.5` where the tree has a file to rank, and `TypeError: per_file must be an
+    integer; got 1.5` where a file holds more definitions than `per_file` (0.40: `'float' object
+    cannot be interpreted as an integer` and `slice indices must be integers or None or have an
+    __index__ method`). Over an empty tree, or with nothing to cut, the map is answered as before.
+    `2.0`, NaN and the infinities are not in the ruling and answer as before.
 95. **A version part is a number only in ASCII digits** (owner ruling of 2026-12-10, #316 G9 V2 /
     V3). The dotted-version compare behind `--update`, `--install` and the update line read a
     part `str.isdigit()` accepts as a number: `compare_versions("1.²", "1.2")` raised
@@ -743,7 +820,12 @@ package to the answer the Python package now gives, where 0.40's npm package rea
 Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatter the Python package
 refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply-native and the touch
 summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the touch repository facts
-(owner rulings of 2026-12-04, #316 G7, J95-4); entries from 30 are the install group (owner rulings of
+(owner rulings of 2026-12-04, #316 G7, J95-4); entry 19 is the hook's same-store check (owner ruling
+G7-1 of 2026-12-10, #316 G7, J98-1); entry 20 is the document reader's zip container (owner rulings
+G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2); entry 21 is its XML parser (owner rulings G8 DX1-DX4
+and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner ruling G8 DC6 of
+2026-12-10, J98-2); entry 23 is the repo map's paths (owner ruling G8 of 2026-12-10, the repomap
+path calls, J98-3), entry 24 its non-integer options (the repomap non-integer calls, J98-3); entries from 30 are the install group (owner rulings of
 2026-12-10, #316 G9, J97-L). Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
@@ -845,6 +927,61 @@ Node v26.13.0, with the same input:
     ran past `GIT_TIMEOUT_MS` as `{"key", "ok": false}` for ten minutes; it now keeps it as
     `{"key", "timeout": true}` for `GIT_PROBE_TIMEOUT_TTL_S` (60 s), then probes again (Q13). A
     probe that could not spawn, or that a signal ended, is still not kept.
+19. **A project store that links to the profile store is the profile store.** At SessionStart, a
+    project whose `.bantamkit/memory` is a symlink to `~/.bantamkit/memory`, with the host's
+    auto-memory directory configured, exported the profile's facts into that directory (one
+    profile fact: `prof-fact.md` and an index line in `MEMORY.md`, `nativeExported: 1`), because
+    the hook compared the two paths as text. It now compares them after resolving links, as the
+    Python package does, so it is one store and nothing is exported (G7-1).
+20. **The document reader reads a zip as the Python package does** (G8 DZ1, DZ2, DZ4; DZ3 one new
+    refusal). `extract` of an `.xlsx` whose sheet's LOCAL header names another file
+    (`xl/worksheets/OTHER.xml`) refuses it (`... its xl/worksheets/sheet1.xml is damaged (File name
+    in directory 'xl/worksheets/sheet1.xml' and header b'xl/worksheets/OTHER.xml' differ.), so this
+    reader cannot read it`); 0.40 rendered the sheet. A local name flagged UTF-8 that is not lets
+    `UnicodeDecodeError` escape, as on Python. A member name holding a NUL is cut there
+    (`xl/media/a\0b.png` is the media item `xl/media/a`, `what: "?"`; 0.40: `png`). A relationship
+    Target ending in `/` (`worksheets/sheet1.xml/`) names `xl/worksheets/sheet1.xml` and the sheet is
+    read (0.40: `... has no xl/worksheets/sheet1.xml/; it contains: ...`). A central-directory name
+    flagged UTF-8 that is not UTF-8 is refused by `sniff` and `extract` in the sentence of Python
+    entry 82; 0.40 read the workbook with U+FFFD in that name.
+21. **The document reader parses XML as the Python package does** (G8 DX1-DX4, DX7). An entity
+    chain that expands past expat's guard (8 MiB in all and more than 100 times the document's own
+    bytes) is refused: `extract` of an `.xlsx` whose cell holds `&g;` (10^7 characters) answers `...
+    its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it`, where 0.40
+    rendered the 10^7 characters and, at 10^9, spent 8.5 s and 2.6 GB before `RangeError: Invalid
+    string length` (now about 0.1 s and 150 MB). A sheet nested 20,000 (or 1,000,000) elements deep
+    is read (0.40: `RangeError: Maximum call stack size exceeded`). A comment holding `--` or ending
+    `--->`, a processing instruction whose target is `XML` in any case (or `<?xml ...?>` inside the
+    DOCTYPE's internal subset or an entity) are not well-formed (0.40 read them). A declaration's
+    version is any run of letters, digits, `.`, `_`, `-`, empty included: `version="2.0"` is read
+    (0.40: not well-formed).
+22. **The document reader reads a MIME part's `charset` as Python's `email.policy.default` does**
+    (G8 DC6). `Content-Type` is parsed and re-rendered the way that policy does before the
+    parameter is read: `charset="c\p1252"` is `cp1252` and `charset=cp1252 (comment)` is `cp1252`
+    (0.40 kept the backslash and the comment, found no codec and read `caf�`); `charset='cp1252'`
+    is no charset at all and `charset=""cp1252""` an empty one (0.40 stripped the quotes and read
+    `café`; both now read `caf�`); RFC 2231 values and sections (`charset*=us-ascii'en'cp1252`,
+    `charset*0=cp; charset*1=1252`) are joined, so the checked-in `rfc2231-charset.eml` reads
+    `café au lait` (0.40: `caf� au lait`). A `charset*="utf-8''"` (an empty RFC 2231 value) lets
+    `IndexError: list index out of range` escape `extract`, and a UTF-16 RFC 2231 value cut short
+    `UnicodeDecodeError`, as on Python (0.40 read both).
+23. **The repo map leaves `..` to the OS and reads an absolute `files` entry** (G8, the repomap path
+    calls: "Python, OS path semantics"). `repoMap` and `walkSources` join with `PurePath`'s rule
+    (`pyJoin`), not `path.join`, for the root, the walk and each `files` entry. Through a directory
+    symlink `other/link -> ../real`, the root `other/link/..` is the link target's parent: the walk
+    lists that tree (0.40 joined `other/link/../real` lexically to `other/real`, which is not there,
+    and listed only the root's own files); `files: ['link/../top.py']` under `other` reads the
+    `top.py` beside `real` and is labelled `link/../top.py` (0.40: unreadable); an absolute `files`
+    entry replaces the root and is read and labelled as given (0.40 appended it to the root, an
+    unreadable path). Paths without `..` or an absolute entry open the same files as before; a
+    `files` entry ending in a separator keeps it, as in 0.40 (the Python package drops it: not ruled).
+24. **The repo map refuses an `iterations` or `perFile` that is not an integer** (G8, the repomap
+    non-integer calls: both runtimes refuse with one sentence). `repoMap(root, { iterations: 2.5 })`
+    throws `TypeError: iterations must be an integer; got 2.5` where there is a file to rank (0.40
+    ran three rounds), and `{ perFile: 1.5 }` throws `TypeError: per_file must be an integer; got
+    1.5` where a file holds more definitions than that (0.40 kept one). The name in the sentence is
+    the Python keyword, the same on both packages. A finite value only: `NaN`
+    and the infinities answer as before, as do an empty tree and a list with nothing to cut.
 30. **Version parts past 2^53 are compared exactly, and text parts by code point** (owner ruling of
     2026-12-10, #316 G9 V1 / V4). `compareVersions('99999999999999999999',
     '100000000000000000000')` answered `0` (both rounded to 1e20) and now answers `-1`;

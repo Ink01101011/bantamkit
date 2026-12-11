@@ -220,6 +220,37 @@ def test_the_sdist_metadata_declares_the_licence(sdist):
     )
 
 
+# J98-X: the two modules copied from CPython 3.12.13 travel with the PSF licence text, named in
+# the metadata (`License-File:`) and present where an installer puts it (`dist-info/licenses/`).
+NOTICE = "THIRD_PARTY_NOTICES.txt"
+VENDORED = ("bantamkit/_argparse312.py", "bantamkit/_htmlparser312.py")
+
+
+def _says_psf(text: str) -> None:
+    assert "PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2" in text
+    for name in VENDORED:
+        assert name in text, name
+
+
+@_CHECKOUT_ONLY
+def test_the_wheel_carries_the_psf_licence_for_the_vendored_cpython_files(wheel_from_sdist):
+    assert wheel_from_sdist.artifact is not None, "no wheel was built"
+    with zipfile.ZipFile(wheel_from_sdist.artifact) as zf:
+        names = zf.namelist()
+        meta = next(n for n in names if n.endswith(".dist-info/METADATA"))
+        assert f"License-File: {NOTICE}" in zf.read(meta).decode("utf-8").splitlines()
+        notice = next(n for n in names if n.endswith(f".dist-info/licenses/{NOTICE}"))
+        _says_psf(zf.read(notice).decode("utf-8"))
+        for name in VENDORED:
+            assert name in names, name
+
+
+def test_the_sdist_carries_the_psf_licence_for_the_vendored_cpython_files(sdist):
+    pkg_info = (sdist["root"] / "PKG-INFO").read_text(encoding="utf-8")
+    assert f"License-File: {NOTICE}" in pkg_info.splitlines()
+    _says_psf((sdist["root"] / NOTICE).read_text(encoding="utf-8"))
+
+
 def test_a_build_without_the_pack_fails_rather_than_shipping_short(tmp_path):
     """The other half of the property, and the half the old mechanism got wrong.
 

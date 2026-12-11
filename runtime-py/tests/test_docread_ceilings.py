@@ -245,7 +245,7 @@ def test_a_method_this_reader_cannot_rebind_is_contained_not_an_import_error(mon
 
         return goahead
 
-    monkeypatch.setattr(docread.html.parser.HTMLParser, "goahead", closed_over())
+    monkeypatch.setattr(docread._htmlparser312.HTMLParser, "goahead", closed_over())
     assert docread._with_bounded_unescape("goahead") is None
 
 
@@ -267,11 +267,20 @@ def test_the_fallback_to_the_whole_markup_cap_is_observable():
 
 def test_the_package_still_imports_when_the_method_is_gone(tmp_path):
     """The claim is "the package imports", so it is proved by IMPORTING it — in a fresh
-    interpreter with `HTMLParser.goahead` deleted before `bantamkit.docread` is loaded.
+    interpreter with `HTMLParser.goahead` deleted before `bantamkit.docread` is loaded (the
+    vendored 3.12.13 parser's, `_htmlparser312`, which the reader subclasses since G8 DH1).
     In-process this would prove nothing: this module is already imported."""
     script = (
-        "import html.parser\n"
-        "del html.parser.HTMLParser.goahead\n"
+        # The vendored module is loaded under its own name WITHOUT importing the package first
+        # (`bantamkit/__init__` reaches `docread`), and the method deleted before the reader is.
+        "import importlib.util, os, sys\n"
+        "where = importlib.util.find_spec('bantamkit').submodule_search_locations[0]\n"
+        "spec = importlib.util.spec_from_file_location('bantamkit._htmlparser312', "
+        "os.path.join(where, '_htmlparser312.py'))\n"
+        "parser = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = parser\n"
+        "spec.loader.exec_module(parser)\n"
+        "del parser.HTMLParser.goahead\n"
         "import bantamkit.docread as d\n"
         "print(d.HTML_UNESCAPE_BOUNDED)\n"
     )

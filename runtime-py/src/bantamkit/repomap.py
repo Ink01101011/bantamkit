@@ -142,12 +142,13 @@ generated plain objects converted at the crossing), `scan_definitions` a tuple,
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, field  # noqa: F401 (`field`: importable at f32caa4a)
 from pathlib import Path
 
 from bantamkit._generated import repomap as _g
-from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet
+from bantamkit._generated._ts2py_runtime import _JsMap, _JsSet, _JsTypeError
 
 # J97-X (S2): the generated module's names as first imported, kept on it. `_resync` sets a name a
 # caller rebinds here on the generated module (a constant, or a bridge back into this module), and
@@ -313,25 +314,11 @@ def _references_js(references: dict[str, set[str]]) -> _JsMap:
 # --- Python's answers the TypeScript does not give, kept here (J96-3) ---------------------
 
 
-def _path_join(directory: str, name: str) -> str:
-    """`Path(directory) / name`: the join the walk and the scan see (`repomap.ts` `join`).
-
-    Rebound over the generated module's `path_join` (a `[[rebound]]` row in
-    `tools/ts2py-bantamkit/ts2py.toml`, so the compiled module reads it too). Node's
-    `path.join` normalises `..` lexically; the hand-written Python joined with `Path`, which
-    leaves `..` to the file system, and so walked the physical parent of a `link/..` root and
-    read an absolute `files` entry where it points. The two runtimes already differed there at
-    v0.40.0, nobody has ruled it, and this keeps Python's answer (UNRULED, `--suite repomap`,
-    `J96-3` cases)."""
-    return os.fspath(Path(directory) / name)
-
-
-_g.path_join = _path_join
-
-
 def _refuse_nul_root(top: str) -> None:
     # `os.walk` lets `scandir`'s ValueError out (its `onerror` sees only OSError); Node's
-    # `readdirSync` throws and `walkSources` catches it, an empty walk.
+    # `readdirSync` throws and `walkSources` catches it, an empty walk. Kept for a direct
+    # `walk_sources` call only: the G8 ruling of 2026-12-10 ("Node") names `repo_map`'s root
+    # and `files` entries, not this function, which still differs (unruled, J98-3).
     if "\x00" in top:
         os.scandir(top)
 
@@ -413,6 +400,12 @@ def select_definitions(
     return tuple(_definition(d) for d in chosen)
 
 
+def _is_fraction(value: object) -> bool:
+    """A finite float that is not an integer: what the generated `repoMap` refuses for
+    `iterations` and `per_file` (`repomap.ts`, `isFraction`)."""
+    return isinstance(value, float) and math.isfinite(value) and not value.is_integer()
+
+
 def _rounds(count: int, damping: object, iterations: object) -> tuple[object, object]:
     """`(damping, iterations)` for the generated rank, raising where the hand-written
     `pagerank` raised: `range(iterations)` of a value that is not an int, then
@@ -448,6 +441,11 @@ def pagerank(
     return [float(s) for s in ranks]
 
 
+# What an omitted option is (the defaults below, fixed when this module is imported); `None` reads
+# as the same.
+_OPTION_DEFAULTS = (DEFAULT_BUDGET, DAMPING, ITERATIONS, MAX_DEFINITIONS_PER_FILE)
+
+
 def repo_map(
     root: str | os.PathLike[str],
     focus: list[str] | tuple[str, ...] = (),
@@ -459,40 +457,61 @@ def repo_map(
 ) -> RepoMap:
     """Scan `root`, rank its files against `focus`, and render a listing within `budget`
     (`repomap.ts`, `repoMap`). `budget` is UTF-8 BYTES of the listing."""
+    # `None` for an option is that option's default, and the answer reports the default (owner
+    # ruling G8 of 2026-12-10, "Node": `??` there). v0.40.0 computed with `None` and raised, or
+    # echoed it on an empty tree.
+    if budget is None:
+        budget = _OPTION_DEFAULTS[0]
+    if damping is None:
+        damping = _OPTION_DEFAULTS[1]
+    if iterations is None:
+        iterations = _OPTION_DEFAULTS[2]
+    if per_file is None:
+        per_file = _OPTION_DEFAULTS[3]
     base = Path(root)
     top = os.fspath(base)
     focus_in = [str(f) for f in focus]
+    # A NUL in the root or a `files` entry is not refused (owner ruling G8 of 2026-12-10, "Node"):
+    # the generated walk catches the listing's ValueError (an empty map) and the scan counts the
+    # entry unreadable, as Node does; v0.40.0 let `ValueError` out of `repo_map`.
     if files is None:
-        _refuse_nul_root(top)
         candidates = None
     else:
         candidates = sorted(files, key=_by_code_point)
         # What the hand-written scan raised before it read anything: `language_of` of an entry
-        # that is not a `str`, `stat` of a path holding a NUL (Node's `statSync` throws and the
-        # scan counts the file unreadable).
+        # that is not a `str`.
         for rel in candidates:
             if not isinstance(rel, str):
                 rel.rfind(".")
-            full = base / rel
-            if "\x00" in os.fspath(full):
-                full.stat()
     # A value the hand-written module could not compute with is not handed to the generated
     # one (where `??` reads None as the default and JS coerces the rest); it raises below
     # exactly where the hand-written module raised, or is echoed where that module echoed it.
     numeric = (int, float)
-    rounds = iterations if isinstance(iterations, int) else 0
+    # A finite `iterations` that is not an integer reaches the generated module, which refuses it
+    # where the rank would run (owner ruling G8 of 2026-12-10: one sentence on both runtimes).
+    rounds = iterations if isinstance(iterations, int) or _is_fraction(iterations) else 0
     _sync()
-    out = _g.repo_map(
-        top,
-        {
-            "focus": focus_in,
-            "budget": budget if isinstance(budget, numeric) else DEFAULT_BUDGET,
-            "files": candidates,
-            "damping": damping if isinstance(damping, numeric) else DAMPING,
-            "iterations": rounds,
-            "perFile": per_file if isinstance(per_file, numeric) else MAX_DEFINITIONS_PER_FILE,
-        },
-    )
+    try:
+        out = _g.repo_map(
+            top,
+            {
+                "focus": focus_in,
+                "budget": budget if isinstance(budget, numeric) else DEFAULT_BUDGET,
+                "files": candidates,
+                "damping": damping if isinstance(damping, numeric) else DAMPING,
+                "iterations": rounds,
+                "perFile": per_file if isinstance(per_file, numeric) else MAX_DEFINITIONS_PER_FILE,
+            },
+        )
+    except _JsTypeError as error:
+        # The generated refusal is JS's TypeError; Python's face of it is `TypeError` itself.
+        refusals = (
+            _g.non_integer_refusal("iterations", iterations),
+            _g.non_integer_refusal("per_file", per_file),
+        )
+        if str(error) in refusals:
+            raise TypeError(str(error)) from None
+        raise
     _rounds(out["nodes"], damping, iterations)
     if out["ranked"]:
         if not isinstance(per_file, numeric):
