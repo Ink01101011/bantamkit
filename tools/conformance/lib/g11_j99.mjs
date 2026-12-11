@@ -287,6 +287,10 @@ function directSpecs(dirs) {
     ['an entry without id', [{ score: '1', sha: 'x' }, E('b', '1')], 'minimize'],
     ['a numeric score', [E('a', 2), E('b', 1)], 'minimize'],
     ['a numeric id', [E(2, '1'), E(1, '1')], 'minimize'],
+    // J103-D2 (X1 enforced): an entry that is not a mapping, and a str id tied with an int id.
+    ['a list entry', [[1], E('b', '1')], 'minimize'],
+    ['a null entry', [E('b', '1'), null], 'minimize'],
+    ['a str id tied with an int id', [E('a', '1'), E(1, '1')], 'minimize'],
   ]) {
     add(`rank/${n}`, 'rank', [entries, dir]);
   }
@@ -719,8 +723,8 @@ const FAMILIES = {
     'load_tool/nameless', 'load_tool/list']],
   A3: ['validate', 'a pack JSON asset is read by CPython\'s json on Python and by JSON.parse on Node: NaN accepted vs refused, ints past 2**53 exact vs rounded, a BOM / broken / trailing / empty file refused as JSONDecodeError with CPython\'s sentence vs SyntaxError with V8\'s, 100,000 levels RecursionError vs RangeError; recommended: Python (the loaders read through pyjson, as the shiftwork adapter rows already answer)', [
     'load_tool_asset/nan', 'load_tool/nan', 'load_tool_asset/bigint', 'load_tool/bigint', 'load_tool_asset/bom', 'load_tool/bom', 'load_tool_asset/broken', 'load_tool/broken', 'load_tool_asset/deep', 'load_tool/deep', 'load_schema/trailing', 'load_schema/empty']],
-  X1: ['validate', '`rank` over an entry without `score` or `id`, or with a numeric id: Python raises KeyError or sorts the ints, Node sorts the scoreless entry as 0 or throws TypeError ("b is not iterable"); shiftwork validates entries first, so only a direct caller would notice; recommended: Python', [
-    'rank/an entry without score', 'rank/an entry without id', 'rank/a numeric id']],
+  // X1 (`rank` over an entry without `score` or `id`, or with a numeric id) is enforced since
+  // J103-D2: experiment.ts is generated and answers as Python (KeyError, ids compared as Python).
   L1: ['llm-client', 'a 200 body that is not UTF-8: Python lets UnicodeDecodeError escape `chat` (the drafter says unreachable), Node decodes with U+FFFD and answers (the drafter drafts with U+FFFD); recommended: Python (refuse), the sentence to be the landing unit\'s', [
     'a response: nonutf8', 'a response: latin1charset']],
   L2: ['llm-client', 'a UTF-16 or UTF-32 JSON body: Python (`json.loads(bytes)` detects the encoding) answers, Node raises JSONDecodeError; recommended: Python (port the detection into pyjson)', [

@@ -5514,6 +5514,26 @@
    ]
   }
  },
+ "validate::rank/a list entry": {
+  "py": {
+   "threw": "TypeError",
+   "message": "list indices must be integers or slices, not str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "list indices must be integers or slices, not str"
+  }
+ },
+ "validate::rank/a null entry": {
+  "py": {
+   "threw": "TypeError",
+   "message": "'NoneType' object is not subscriptable"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "'NoneType' object is not subscriptable"
+  }
+ },
  "validate::rank/a numeric id": {
   "py": {
    "ok": [
@@ -5530,8 +5550,18 @@
    ]
   },
   "node": {
-   "threw": "TypeError",
-   "message": "a is not iterable"
+   "ok": [
+    {
+     "id": 1,
+     "score": "1",
+     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+     "id": 2,
+     "score": "1",
+     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ]
   }
  },
  "validate::rank/a numeric score": {
@@ -5564,6 +5594,16 @@
    ]
   }
  },
+ "validate::rank/a str id tied with an int id": {
+  "py": {
+   "threw": "TypeError",
+   "message": "'<' not supported between instances of 'int' and 'str'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "'<' not supported between instances of 'int' and 'str'"
+  }
+ },
  "validate::rank/an empty list": {
   "py": {
    "ok": []
@@ -5578,8 +5618,8 @@
    "message": "'id'"
   },
   "node": {
-   "threw": "TypeError",
-   "message": "b is not iterable"
+   "threw": "KeyError",
+   "message": "'id'"
   }
  },
  "validate::rank/an entry without score": {
@@ -5588,17 +5628,8 @@
    "message": "'score'"
   },
   "node": {
-   "ok": [
-    {
-     "id": "b",
-     "score": "-1",
-     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    {
-     "id": "a",
-     "sha": "x"
-    }
-   ]
+   "threw": "KeyError",
+   "message": "'score'"
   }
  },
  "validate::rank/an infinite score": {
