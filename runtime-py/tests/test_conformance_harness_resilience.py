@@ -448,8 +448,10 @@ import { spawnSync } from 'node:child_process';
 export const name = 'blocked';
 export const summary = 'a suite blocked in a synchronous child that never exits';
 export async function run() {
-  spawnSync('/bin/sh', ['-c', `echo $$ > "${process.env.BLOCKED_PID_FILE}"; exec sleep 417`], { stdio: 'ignore' });
-  return { cases: [{ name: 'never reached honestly', kind: 'string', expected: 'ok', actual: 'ok' }], notes: [] };
+  const script = `echo $$ > "${process.env.BLOCKED_PID_FILE}"; exec sleep 417`;
+  spawnSync('/bin/sh', ['-c', script], { stdio: 'ignore' });
+  const honest = { name: 'never reached honestly', kind: 'string', expected: 'ok', actual: 'ok' };
+  return { cases: [honest], notes: [] };
 }
 """
 
@@ -460,6 +462,10 @@ _POSIX_LAUNCHER = pytest.mark.skipif(
     "the in-process timers are all there is, and a synchronous child blocks them (run.mjs, "
     "'process group')",
 )
+
+
+def _pid(pid_file: Path) -> int:
+    return int(pid_file.read_text(encoding="utf-8").strip())
 
 
 def _run_bounded(root: Path, pid_file: Path, env: dict[str, str], limit: float = 60.0):
@@ -485,7 +491,7 @@ def test_a_suite_blocked_in_a_synchronous_child_is_ended_by_the_suite_bound(
     done = _run_bounded(harness, pid_file, {"BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS": "1500"})
     elapsed = time.monotonic() - started
     out = done.stdout + done.stderr
-    survivors = _still_alive_after_grace({"sleeper": int(pid_file.read_text(encoding="utf-8").strip())})
+    survivors = _still_alive_after_grace({"sleeper": _pid(pid_file)})
     _reap(survivors)
 
     assert "✖ blocked: the suite did not settle within 1.5s" in out, out
@@ -514,13 +520,13 @@ def test_a_run_past_its_deadline_names_the_running_suite_and_ends_nonzero(
     done = _run_bounded(harness, pid_file, {"BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS": "3000"})
     elapsed = time.monotonic() - started
     out = done.stdout + done.stderr
-    survivors = _still_alive_after_grace({"sleeper": int(pid_file.read_text(encoding="utf-8").strip())})
+    survivors = _still_alive_after_grace({"sleeper": _pid(pid_file)})
     _reap(survivors)
 
     assert "▶ ablocked" in out, f"the suite was not announced as it started\n{out}"
     assert "FAIL: the run passed its deadline of 3s inside suite ablocked" in out, out
     assert "✔ zhealthy" not in out, f"the run went on past its deadline\n{out}"
-    assert done.returncode == 1, f"a run ended by its deadline must exit 1, not {done.returncode}\n{out}"
+    assert done.returncode == 1, f"a run its deadline ended must exit 1: {done.returncode}\n{out}"
     assert not survivors, f"the blocked suite's child outlived the run: {survivors}\n{out}"
     assert elapsed < 45, f"the deadline of 3s took {elapsed:.1f}s to end the run\n{out}"
 

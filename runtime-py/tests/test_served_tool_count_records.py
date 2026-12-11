@@ -588,7 +588,7 @@ def test_claim_sees_the_three_verbless_shapes_334_names() -> None:
     for line, count in (
         ("Fourteen tools, listed here in the order both servers answer", 14),  # served-tools: dated
         ("  [the fifteen tools](#-what-it-serves).", 15),  # served-tools: dated
-        ("| What it serves | 15 tools, three prompts, two resource templates |", 15),  # served-tools: dated
+        ("| What it serves | 15 tools, three prompts, two templates |", 15),  # served-tools: dated
     ):
         match = CLAIM.search(line)
         assert match is not None, f"CLAIM cannot see a verbless served-count record: {line!r}"
@@ -600,4 +600,4 @@ def test_claim_sees_the_three_verbless_shapes_334_names() -> None:
         "pick one of two tools [below](#x)",
         "two tools, the prompts and a template",
     ):
-        assert CLAIM.search(line) is None, f"the widening reaches a sentence that is no count: {line!r}"
+        assert CLAIM.search(line) is None, f"the widening reaches a sentence, no count: {line!r}"
