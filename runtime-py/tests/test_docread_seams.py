@@ -320,7 +320,8 @@ _XML = [
         for pi in (b"<?XML x?>", b"<?Xml?>", b"<?xml x?>", b"<?xml?>")
         for doc in (
             b"%s<a/>", b" %s<a/>", b"<!--c-->%s<a/>", b"<!DOCTYPE a [%s]><a/>", b"<a>%s</a>",
-            b"<a><b>x%s</b></a>", b"<a/>%s", b"<a/> %s", b'<!DOCTYPE a [<!ENTITY e "%s">]><a>&e;</a>',
+            b"<a><b>x%s</b></a>", b"<a/>%s", b"<a/> %s",
+            b'<!DOCTYPE a [<!ENTITY e "%s">]><a>&e;</a>',
         )
     ),
 ]
