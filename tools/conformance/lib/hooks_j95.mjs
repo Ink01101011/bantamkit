@@ -23,7 +23,11 @@
  *     `hooks_j95.pins.json`, so a change made to both sides at once still fails.
  *   - unruled: the sides differ today. A `ruling: UNRULED DIVERGENCE (J95-1)` case (required to
  *     differ: red, STALE, the day they agree) and a literal per side (red the day either moves).
- *     Not ruled in docs/porting.md and not fixed: the owner rules each one.
+ *     Not ruled in docs/porting.md and not fixed: the owner rules each one. (None left since
+ *     J98-1: the owner ruled the last four on 2026-12-10.)
+ *   - ruled (`ruled: true`, J98-1): the owner ruled the sides to stay different (G7-2). The
+ *     ruling case (`RULED DIFFERENT`, STALE the day they agree), the rest of the observation
+ *     compared with the ruled text masked (`ruledMask`), and a literal per side.
  *
  * `--j95-record=<file>` (a runner option) writes the observations as a pins file instead of
  * comparing; `--j95-only=1` runs these specs and nothing else of `hooks`.
@@ -40,6 +44,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI_REF = join(HERE, '..', 'ref', 'cli_ref.py');
 const PINS = join(HERE, 'hooks_j95.pins.json');
 export const UNRULED = 'UNRULED DIVERGENCE (J95-1): not ruled in docs/porting.md and not fixed; ';
+export const RULED_G7_2 =
+  'RULED DIFFERENT by the owner on 2026-12-10 (G7-2; docs/porting.md, *G7 as it stands*): at a cwd holding a NUL each runtime logs its own ' +
+  "sentence for the path its OS call refused (CPython's `lstat: embedded null character in path` ValueError, Node's `ERR_INVALID_ARG_VALUE` " +
+  'OSError), and on UserPromptSubmit its own error class. Log-only; the rest of the run is compared with that text masked, and each side is ' +
+  'held to its literal; ';
 
 const SCRUBBED = ['BANTAMKIT_MEMORY_DIR', 'CLAUDE_COWORK_MEMORY_PATH_OVERRIDE', 'TOOL_METRICS_DIR', 'BANTAMKIT_DREAM_TIMEOUT_MS', 'BANTAMKIT_ASSETS', 'COLUMNS', 'LINES', 'BANTAMKIT_REPLY_NATIVE', 'BANTAMKIT_REPLY_LANG', 'BANTAMKIT_VIA'];
 const GIT_ENV = { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b', GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z', GIT_CONFIG_NOSYSTEM: '1' };
@@ -208,21 +217,28 @@ const SPECS = [
     // The read ledger's signature carries the file's mtime and its `at` the clock.
     mask: (text) => text.replace(/\\"sig\\":\\"[0-9.]+\|/g, '\\"sig\\":\\"<MTIME>|').replace(/\\"at\\":\\"[^\\"]*\\"/g, '<AT>'),
   })),
-  // NEW, found by J95-F while following F1's NUL (not ruled; pinned for the owner): a cwd holding a
-  // NUL in SessionStart, UserPromptSubmit and Stop reaches the store's `pyResolve`. CPython's
-  // `realpath` raises ValueError (`lstat: embedded null character in path`) out of it; Node's port
-  // treats the failed `lstat` as "not a link" and answers the path, and the store's next fs call
-  // throws the `OSError` (errno 0, `ERR_INVALID_ARG_VALUE`) `asPyOSError` makes, which the arms
-  // catch. J95-X restored v0.40.0's Python answers (the `py_resolve` adapter raises the ValueError
-  // with JS's Error face, so the generated catch holds it as v0.40.0's `except Exception` did): what
-  // still differs is the message each side logs, and on UserPromptSubmit the error class.
+  // Found by J95-F while following F1's NUL: a cwd holding a NUL in SessionStart, UserPromptSubmit
+  // and Stop reaches the store's `pyResolve`. CPython's `realpath` raises ValueError (`lstat:
+  // embedded null character in path`) out of it; Node's port treats the failed `lstat` as "not a
+  // link" and answers the path, and the store's next fs call throws the `OSError` (errno 0,
+  // `ERR_INVALID_ARG_VALUE`) `asPyOSError` makes, which the arms catch. J95-X restored v0.40.0's
+  // Python answers (the `py_resolve` adapter raises the ValueError with JS's Error face, so the
+  // generated catch holds it as v0.40.0's `except Exception` did). What differs is the message each
+  // side logs, and on UserPromptSubmit the error class: RULED DIFFERENT by the owner on 2026-12-10
+  // (G7-2, landed in J98-1; UNRULED since J95-D). Each spec is a `ruled` one: the ruling case (the
+  // sides must differ), the rest of the observation compared with the ruled text masked
+  // (`ruledMask`), and the literal per side (red the day either side moves).
   ...[
     ['session-start', (c) => ({ hook_event_name: 'SessionStart', source: 'startup', cwd: c }), 'SessionStart: both warn twice and inject their context (344 bytes); Python (as v0.40.0) warns `lstat: embedded null character in path`, Node `[Errno 0] ERR_INVALID_ARG_VALUE: The argument \'path\' must be …`.'],
     ['user-prompt', (c) => ({ hook_event_name: 'UserPromptSubmit', prompt: 'how do I fix the touch hook', cwd: c }), 'UserPromptSubmit: both log `error`, Python `ValueError: lstat: embedded null character in path` (as v0.40.0), Node `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: …`.'],
     ['stop', (c) => ({ hook_event_name: 'Stop', cwd: c }), 'Stop: both log `dream-skip` / `unresolved-store`; Python (as v0.40.0) with `lstat: embedded null character in path`, Node with the `ERR_INVALID_ARG_VALUE` OSError text.'],
   ].map(([n, body, why]) => ({
     name: `f1/${n}/cwd-holding-a-nul`,
-    why: `J95-F (new; J95-X restored v0.40.0's Python): a cwd holding a NUL reaches the store's \`pyResolve\`. ${why}`,
+    why: `a cwd holding a NUL reaches the store's \`pyResolve\` (J95-F; J95-X restored v0.40.0's Python). ${why}`,
+    ruled: true,
+    // The ruled text: every hook-log `warn` (after its `queries: ` prefix) and `error` line. Only
+    // these three specs log one, and only the NUL's sentence; everything else must agree.
+    ruledMask: (o) => ({ ...o, log: o.log && o.log.map((r) => ({ ...r, ...(typeof r.warn === 'string' ? { warn: r.warn.replace(/^(queries: )?[\s\S]*$/, '$1<RULED G7-2>') } : {}), ...(typeof r.error === 'string' ? { error: '<RULED G7-2>' } : {}) })) }),
     bed: repo,
     home: (h) => {
       mkdirSync(join(h, '.bantamkit'), { recursive: true });
@@ -386,12 +402,16 @@ const SPECS = [
     // (docs/porting.md: Python `node-only`, Node `fresh`) and masked here.
     mask: (text) => text.replace(/\\"checked_at\\":\\"[^\\"]*\\"/g, '<CHECKED_AT>').replace(/"updateProbe":"[^"]*"/g, '"updateProbe":"<RULED>"'),
   })))),
-  // sameStore (J95-7's `hook_same_store` adapter row). The owner ruled it "as Node" on 2026-12-05
-  // 09:20; J95-F did not land it (Node's answer exports the PROFILE into the host's native memory)
-  // and it is back with the owner. Pinned by J95-D so the row has a case; not ruled here.
+  // sameStore (J95-7's `hook_same_store` adapter row). Owner ruling G7-1 of 2026-12-10, landed in
+  // J98-1: Node moves to a realpath compare (Python's answer, as v0.40.0): the project store
+  // `<proj>/.bantamkit/memory`, a symlink to the profile store `~/.bantamkit/memory`, is one store
+  // on both, so SessionStart injects the profile index and exports nothing into the host's
+  // auto-memory directory. Was UNRULED (J95-D): Node compared `path.resolve` of both, called them
+  // two stores and exported the PROFILE fact there (J95-F found that unsafe and did not land the
+  // 2026-12-05 "as Node").
   {
     name: 'same-store/project-store-a-link-to-the-profile-store',
-    why: 'J95-7 `hook_same_store` (sameStore, back with the owner after J95-F): the project store `<proj>/.bantamkit/memory` is a symlink to the profile store `~/.bantamkit/memory`. Python (`os.path.realpath` of both, as v0.40.0) calls them one store and exports nothing; Node (`path.resolve` of both) calls them two and SessionStart exports the profile fact into the host\'s auto-memory directory.',
+    agree: true,
     native: true,
     bed: repo,
     home: (h, r) => {
@@ -549,14 +569,16 @@ export async function j95Suite(ctx) {
       cases.push({ name: `${label}: the reference`, kind: 'json', expected: pin.pin, actual: obs.py });
       cases.push({ name: `${label}: the port`, kind: 'json', expected: pin.pin, actual: obs.node });
     } else {
-      cases.push({ name: `${label}: ruling`, kind: 'json', expected: obs.py, actual: obs.node, ruling: UNRULED + spec.why });
+      cases.push({ name: `${label}: ruling`, kind: 'json', expected: obs.py, actual: obs.node, ruling: (spec.ruled ? RULED_G7_2 : UNRULED) + spec.why });
+      // A ruling proves only that the sides still differ: the rest of the run must agree.
+      if (spec.ruled) cases.push({ name: `${label}: everything but the ruled text agrees`, kind: 'json', expected: spec.ruledMask(obs.py), actual: spec.ruledMask(obs.node) });
       cases.push({ name: `${label}: the reference`, kind: 'json', expected: pin.py, actual: obs.py });
       cases.push({ name: `${label}: the port`, kind: 'json', expected: pin.nd, actual: obs.node });
     }
   }
   if (recordTo) writeFileSync(recordTo, `${JSON.stringify(recorded, null, 1)}\n`);
   notes.push(
-    `J95-1: ${SPECS.filter((s) => s.agree).length} agreeing and ${SPECS.filter((s) => !s.agree).length} UNRULED DIVERGENCE hook-process specs` +
+    `J95-1: ${SPECS.filter((s) => s.agree).length} agreeing, ${SPECS.filter((s) => s.ruled).length} RULED DIFFERENT (G7-2) and ${SPECS.filter((s) => !s.agree && !s.ruled).length} UNRULED DIVERGENCE hook-process specs` +
       ` (${cases.length} cases${withheld ? `, ${withheld} case-variant specs withheld: case-sensitive disk` : ''})`,
   );
   return { cases, notes };

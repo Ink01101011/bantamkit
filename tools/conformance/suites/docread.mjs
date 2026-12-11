@@ -23,7 +23,7 @@
  * one at all.
  *
  * THE THIRTEEN CHECKED-IN FIXTURES under `runtime-py/tests/data/docread/` (job43 G1 wrote
- * seven, round 3's H1 six more) are read from where they lie, unruled but for `rfc2231-charset.eml`; and the path `a\x00b` — a NUL
+ * seven, round 3's H1 six more) are read from where they lie, unruled (`rfc2231-charset.eml` was ruled until J98-2, G8 DC6); and the path `a\x00b` — a NUL
  * inside a file name — is handed to both as typed. Both sides answer `no such file: a\x00b`
  * on macOS, where this job measured it; the case is not skipped on win32, so a Windows run
  * measures it itself — and the note says which platform the numbers in hand came from.
@@ -161,8 +161,9 @@ const RULED = {
     node: false,
     discloses: [{ subject: 'number-format', count: 1, size: 0, where: ['A'], what: 'yyyy-mm-dd', facts: {} }],
   },
-  // RFC 2231: both READ, one row apart — the utf-7 shape (`node: false` below).
-  'rfc2231-charset.eml': { kind: 'rfc2231', python: () => false, node: false },
+  // (`rfc2231-charset.eml` was ruled here, both READ one row apart, until J98-2 landed G8 DC6:
+  // the port reads `Content-Type` parameters as `email.policy.default` does, RFC 2231 included,
+  // so the file is an agreeing fixture now.)
   'doc.pdf': { kind: 'pdf', python: () => true },
   'sheet.xlsx.pdf': { kind: 'pdf', python: () => true },
   'named.xlsx': { kind: 'pdf', python: () => true },
@@ -288,16 +289,6 @@ const RULING_REASON = {
     '`deflate-date-styles.xlsx` is the SAME workbook with the SAME `xl/styles.xml` content (same ' +
     'CRC, same uncompressed size) behind method 8, and on it both runtimes emit the omission. ' +
     'docs/porting.md, "a bzip2 xl/styles.xml that carries date formats".',
-  rfc2231:
-    'a MIME text part whose charset arrives as RFC 2231 continuations (`charset*0=utf-8; ' +
-    'charset*1=…`, or a `charset*=utf-8\'\'…` encoded value) is reassembled by the reference ' +
-    'through `email.policy.default`\'s header parser, whose semantics are its own — `charset*1=x; ' +
-    'charset*0=y` joins to `yx`, and a plain duplicate `charset=utf-8` LOSES to the continuation — ' +
-    'so the part decodes as UTF-8 and reads `café au lait`; the port reads the plain `charset=` ' +
-    'parameter only, sees no usable label, and decodes the same bytes as latin-1-through-UTF-8: ' +
-    '`caf� au lait`. Both sides READ the file to one row. Porting `email`\'s parameter ' +
-    'reassembly — with its ordering, its duplicate rule and its language tag — is far over the ' +
-    'port budget for one row on one shape. docs/porting.md, "RFC 2231 charset continuations on Node".',
 };
 
 export async function run(ctx) {
@@ -671,7 +662,7 @@ export async function run(ctx) {
   // The checked-in fixtures, read from where `runtime-py/tests/data/docread/` keeps them —
   // the same bytes both unit suites read, so nothing is rebuilt: `unicode-digit-shared-
   // string.xlsx` (an index `str.isdigit()` accepts and `int()` does not), `x-uuencode.eml`,
-  // `rfc2231-charset.eml` (RULED), `rfc822-nested-twice.eml`, `internal-dtd-entity.docx`,
+  // `rfc2231-charset.eml` (agreeing since J98-2, G8 DC6), `rfc822-nested-twice.eml`, `internal-dtd-entity.docx`,
   // `charref-4301-digits.html`, `encrypted-member.docx`.
   // Round 3 (H1) added six more — `eszett-cell-ref.xlsx`, `compression-method-9.docx`,
   // `encrypted-mimetype.odt`, `bad-crc.docx`, `corrupt-deflate.docx`, `charset-table.json`.
@@ -1657,19 +1648,43 @@ export async function run(ctx) {
   // differ. Through the reference's `summaries` route, because the entity-amplification files
   // render a 10,000,000-byte row on the port. Not ruled in docs/porting.md and not fixed: the
   // owner rules each one.
+  //
+  // J98-2: the shapes the owner RULED on 2026-12-10 (`G8_RULINGS`) run through the same route,
+  // after the unruled ones. Each is compared side to side (no `ruling:`, so any difference is a
+  // failure) and each side is held to the one literal `pin` the two now share.
   const j96Names = Object.keys(j96.unruled).sort();
-  for (const n of j96Names) writeFileSync(join(bed, n), j96.unruled[n].bytes);
-  const j96Py = ctx.runPython(REF, { paths: [], summaries: j96Names.map((n) => join(bed, n)), pages: [] }).summaries;
-  const j96Node = j96Names.map((n) => ({
+  const j96Ruled = Object.keys(j96.ruled).sort();
+  const j96All = [...j96Names, ...j96Ruled];
+  const j96Bytes = (n) => (j96.unruled[n] ?? j96.ruled[n]).bytes;
+  for (const n of j96All) writeFileSync(join(bed, n), j96Bytes(n));
+  const j96Py = ctx.runPython(REF, { paths: [], summaries: j96All.map((n) => join(bed, n)), pages: [] }).summaries;
+  const j96Node = j96All.map((n) => ({
     sniff: attempt(() => container(docread.sniff(join(bed, n)))),
     extract: attempt(() => summary(docread.extract(join(bed, n)))),
   }));
   const j96Observed = {};
-  j96Names.forEach((n, i) => {
-    j96Observed[n] = { python: j96Brief(j96Py[i]), node: j96Brief(j96Node[i]) };
+  j96All.forEach((n, i) => {
+    const python = j96Brief(j96Py[i]);
+    const node = j96Brief(j96Node[i]);
+    // A ruled file records one literal when the sides agree, and both when they do not (so a
+    // record never hides a ruled answer that came apart).
+    j96Observed[n] = j96.ruled[n] && JSON.stringify(python) === JSON.stringify(node) ? { pin: python } : { python, node };
   });
-  if (j96Record(j96Observed)) notes.push(`J96-1: pins RECORDED for ${j96Names.length} unruled files, nothing compared`);
+  if (j96Record(j96Observed)) notes.push(`J96-1: pins RECORDED for ${j96All.length} unruled and ruled files, nothing compared`);
   const j96Pinned = j96Pins();
+  j96Ruled.forEach((n) => {
+    const i = j96All.indexOf(n);
+    const { id, side, unit } = j96.ruled[n];
+    cases.push({ name: `ruled ${id} (${side}): ${n}: both runtimes answer alike`, kind: 'json', expected: j96Py[i], actual: j96Node[i] });
+    for (const [label, observed] of [['reference', j96Brief(j96Py[i])], ['port', j96Brief(j96Node[i])]]) {
+      cases.push({
+        name: `${n}: the ${label} answers as ruled (G8 ${id}, ${side}; ${unit} pin)`,
+        kind: 'json',
+        expected: j96Pinned[n]?.pin ?? '<no pin recorded>',
+        actual: observed,
+      });
+    }
+  });
   j96Names.forEach((n, i) => {
     const unit = j96.unruled[n].unit;
     const prefix = unit === 'J96-P' ? UNRULED_J96P : UNRULED_J96;
@@ -1685,11 +1700,12 @@ export async function run(ctx) {
   });
   const j96pCount = j96Names.filter((n) => j96.unruled[n].unit === 'J96-P').length;
   notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length - j96pCount} UNRULED DIVERGENCE files pinned per side`);
-  notes.push(`J96-P: ${j96pCount} UNRULED DIVERGENCE files pinned per side (the .rels path of a member named with . segments)`);
+  notes.push(`J96-P: ${j96pCount} UNRULED DIVERGENCE files pinned per side (the .rels path of a member named with . segments, ruled Node by the owner on 2026-12-10 and agreeing since J98-2)`);
+  notes.push(`J98-2: ${j96Ruled.length} files the owner ruled on 2026-12-10 (G8), compared side to side and held to one literal each`);
 
   notes.push(
     `${names.length} files: ${readBoth} read on both sides, ${refusedBoth} refused on both, ${ruled} ruled ` +
-      `(pdf/doc/rtf; bzip2/lzma where the reference READS; utf-7, rfc2231, attlist and the bzip2 ` +
+      `(pdf/doc/rtf; bzip2/lzma where the reference READS; utf-7, attlist and the bzip2 ` +
       `date styles where both READ); /usr/bin/textutil ${python.textutil ? 'present' : 'absent'} on this host, so the reference ` +
       `${python.textutil ? 'reads note.rtf and refuses real.doc as "plain text"' : 'refuses note.rtf and real.doc by name'}`,
   );

@@ -112,9 +112,8 @@
  * the disclosure of what it dropped is the defect the footer exists to close.
  */
 import { readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 
-import { pyReadText } from './memory/pyfs.js';
+import { pyJoin, pyJoinKeepingTrailingSep, pyReadText } from './memory/pyfs.js';
 import { cmpCodepoint } from './pysem.js';
 
 // --- pinned constants -------------------------------------------------------------
@@ -626,6 +625,15 @@ function namesIn(lines: readonly string[]): Set<string> {
  *
  * A directory whose listing throws is skipped whole, silently, because that is what
  * `os.walk`'s default `onerror=None` does.
+ *
+ * Every path handed to the file system here and in the scan is joined with `pyJoin`
+ * (`PurePath`), never `path.join`: a `..` is left to the OS (the parent of a link's TARGET, not
+ * of the link) and an absolute `files` entry replaces the root. Owner ruling of 2026-12-10 (#316
+ * G8, the repomap path calls: "Python, OS path semantics"); before it `path.join` collapsed
+ * `link/..` lexically, so a root or a `files` entry through a link and back up named a directory
+ * that is not there. Labels are never the joined path: a walk label is the prefix and the name, a
+ * `files` label the entry as given.
+ * A `files` entry's trailing separator is kept on Node (`pyJoinKeepingTrailingSep`): unruled.
  */
 export function walkSources(root: string): string[] {
   const found: string[] = [];
@@ -644,7 +652,7 @@ export function walkSources(root: string): string[] {
       const isLink = entry.isSymbolicLink();
       if (isLink) {
         try {
-          isDir = statSync(join(dir, name)).isDirectory();
+          isDir = statSync(pyJoin(dir, name)).isDirectory();
         } catch {
           isDir = false;
         }
@@ -658,7 +666,7 @@ export function walkSources(root: string): string[] {
       files.push(name);
     }
     for (const name of sortedByCodePoint(files)) found.push(prefix + name);
-    for (const name of sortedByCodePoint(dirs)) descend(join(dir, name), `${prefix}${name}/`);
+    for (const name of sortedByCodePoint(dirs)) descend(pyJoin(dir, name), `${prefix}${name}/`);
   };
   descend(root, '');
   return sortedByCodePoint(found);
@@ -689,7 +697,7 @@ function scanTree(root: string, candidates: readonly string[]): Scanned {
   try {
     for (const rel of candidates) {
       const language = languageOf(rel);
-      const full = join(root, rel);
+      const full = pyJoinKeepingTrailingSep(root, rel);
       let size = 0;
       try {
         size = statSync(full).size;
@@ -1097,6 +1105,24 @@ function footer(omissions: readonly Omission[]): string {
 }
 
 /**
+ * The one sentence both runtimes refuse a finite `iterations` or `per_file` that is not an
+ * integer with (owner ruling G8 of 2026-12-10, the repomap non-integer calls: "both refuse, ONE
+ * sentence"), in the words of the `repo_map` tool's refusals (`budget must not be negative; got
+ * -1`). The name is the Python keyword, on both runtimes.
+ */
+export function nonIntegerRefusal(name: string, value: number): string {
+  return `${name} must be an integer; got ${value}`;
+}
+
+/**
+ * A finite number that is not an integer, the class the ruling names (`2.5`, `1.5`, `-2.5`, `0.5`).
+ * NaN and the infinities are not in it and keep their answers (not ruled).
+ */
+function isFraction(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && !Number.isInteger(value);
+}
+
+/**
  * Scan `root`, rank its files against `focus`, and render a listing within `budget`.
  *
  * `focus` is the current unit's files, relative to `root` and POSIX-separated; a focus entry
@@ -1121,6 +1147,11 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
   const [, references] = nameIndex(scanned.definitions, scanned.references);
   const edges = buildGraph(scanned.definitions, scanned.references);
   const focusPaths = sortedByCodePoint(new Set(focusIn.map((f) => String(f))));
+  // Refused where the rounds would run (a tree with no node ranks nothing and answers as before):
+  // there v0.40.0's Python raised `range()`'s TypeError and Node ran `ceil(iterations)` rounds.
+  if (nodes.length > 0 && isFraction(iterations)) {
+    throw new TypeError(nonIntegerRefusal('iterations', iterations));
+  }
   const scores = pagerank(nodes, edges, focusPaths, damping, iterations);
   const focusSet = new Set(focusPaths);
 
@@ -1137,6 +1168,11 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
     }
     const definitions = scanned.definitions.get(path)!;
     if (definitions.length === 0) continue;
+    // Refused where a file's definitions would be cut (`selectDefinitions`' own test): there
+    // v0.40.0's Python raised the slice's TypeError and Node's `slice` truncated the limit.
+    if (isFraction(perFile) && perFile > 0 && definitions.length > perFile) {
+      throw new TypeError(nonIntegerRefusal('per_file', perFile));
+    }
     const shown = selectDefinitions(definitions, references, perFile);
     capped += definitions.length - shown.length;
     ranked.push({

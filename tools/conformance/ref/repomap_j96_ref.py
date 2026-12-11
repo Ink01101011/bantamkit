@@ -43,7 +43,18 @@ def probes(root: str) -> dict:
         "walk-through-a-link-then-dotdot": lambda: repomap.walk_sources(os.path.join(root, "other", "link", "..")),
         "files-absolute-entry": lambda: repomap.repo_map(tree / "real", files=[str(tree / "other" / "c.py"), "a.py"]),
         "files-entry-through-a-link-then-dotdot": lambda: repomap.repo_map(tree / "other", files=["link/../top.py", "c.py"]),
+        "walk-through-a-link-into-a-subdir-then-dotdot-twice": lambda: repomap.walk_sources(
+            os.path.join(root, "other", "link") + "/sub/../.."
+        ),
+        "files-absolute-entry-through-a-link-then-dotdot": lambda: repomap.repo_map(
+            tree / "real", files=[f"{root}/other/link/../top.py", "a.py"]
+        ),
+        # The omissions, whose `size` is where the two differ (the listing is the same).
+        "files-entry-with-a-trailing-slash": lambda: [
+            [o.subject, o.count, o.size] for o in repomap.repo_map(tree / "real", files=["a.py/", "a.py"]).omissions
+        ],
         "root-holding-a-nul": lambda: repomap.repo_map(root + "/\x00x"),
+        "walk-holding-a-nul": lambda: repomap.walk_sources(root + "/\x00x"),
         "files-entry-holding-a-nul": lambda: repomap.repo_map(tree / "real", files=["a\x00.py", "a.py"]),
         "budget-null": lambda: repomap.repo_map(tree / "real", budget=None),
         "damping-null": lambda: repomap.repo_map(tree / "real", damping=None),
@@ -63,6 +74,8 @@ def probes(root: str) -> dict:
         "files-a-directory-and-under-a-file": lambda: repomap.repo_map(tree / "real", files=["sub", "notdir/x.py", "a.py"]),
         "per-file-2.0": lambda: repomap.repo_map(tree / "real", per_file=2.0),
         "iterations-negative": lambda: repomap.repo_map(tree / "real", iterations=-3),
+        "iterations-2.5-empty-tree": lambda: repomap.repo_map(tree / "missing", iterations=2.5),
+        "per-file-1.5-nothing-to-cut": lambda: repomap.repo_map(tree / "other", per_file=1.5),
     }
 
 

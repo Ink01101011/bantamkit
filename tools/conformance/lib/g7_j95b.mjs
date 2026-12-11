@@ -134,18 +134,19 @@ const SPECS = {
     { name: 'lastSessionLine/an edited path with a lone surrogate', fn: 'sum.lastSessionLine', args: [[row(1, 'edit', 'Src/\udc80.ts')], '2026-11-01T00:00:00Z', [], 0] },
     { name: 'compactLine/an edited path with a lone surrogate', fn: 'sum.compactLine', args: [[row(1, 'edit', 'a\ud800.ts')], 's1'] },
     { name: 'lastSessionLine/now not a ledger stamp', fn: 'sum.lastSessionLine', args: [[row(1, 'edit', 'a.ts')], '2026-11-01T00:00:00.5Z', [], 0] },
-    // J95-X (J95-R finding D): direct-call answers that moved to Node's in G7 with NO ruling, held
-    // here so they cannot move again unseen; awaiting the owner (docs/porting.md, *G7 as it
-    // stands*). v0.40.0's Python: `ageText(NaN)` 'just now', `ageText(Infinity)` ValueError,
-    // `capBytes('abc', NaN)` TypeError; both runtimes now answer as Node (J95-1C, 4c151db2).
+    // G7-4, the four direct-call moves (J95-X, J95-R finding D): answers that moved to Node's in G7
+    // with no ruling, held here by J95-X; RULED "Node" by the owner on 2026-12-10 (landed in
+    // J98-1; docs/porting.md, *G7 as it stands*; migration row 81). v0.40.0's Python:
+    // `ageText(NaN)` 'just now', `ageText(Infinity)` ValueError, `capBytes('abc', NaN)` TypeError;
+    // both runtimes answer as Node (J95-1C, 4c151db2), and the literal holds that answer.
     // A number spelled as a string here (`'NaN'`) is converted on each side (JSON has no NaN).
-    { name: 'ageText/NaN seconds (J95-X, unruled move)', fn: 'sum.ageTextNum', args: ['NaN'] },
-    { name: 'ageText/Infinity seconds (J95-X, unruled move)', fn: 'sum.ageTextNum', args: ['Infinity'] },
-    { name: 'capBytes/a NaN cap (J95-X, unruled move)', fn: 'sum.capBytesNum', args: ['abc', 'NaN'] },
+    { name: 'ageText/NaN seconds (G7-4, ruled Node)', fn: 'sum.ageTextNum', args: ['NaN'] },
+    { name: 'ageText/Infinity seconds (G7-4, ruled Node)', fn: 'sum.ageTextNum', args: ['Infinity'] },
+    { name: 'capBytes/a NaN cap (G7-4, ruled Node)', fn: 'sum.capBytesNum', args: ['abc', 'NaN'] },
     // `window` over seq 2**60 and 2**60 - 1 with `seqNow` 2**60, each side's own integers (Python
     // ints, so 2**60 - 1 is exact; JS doubles, so it is 2**60). v0.40.0's Python answered
-    // ['Src/a.ts', 'b']; both now answer [] (J95-3, c1194768). Direct calls only.
-    { name: 'window/seq 2**60 and 2**60 - 1 (J95-X, unruled move)', fn: 'ctx.windowPow', args: [60] },
+    // ['Src/a.ts', 'b']; both answer [] (J95-3, c1194768; G7-4). Direct calls only.
+    { name: 'window/seq 2**60 and 2**60 - 1 (G7-4, ruled Node)', fn: 'ctx.windowPow', args: [60] },
   ],
   'touch-graph': [
     { name: 'sha16Text/ascii', fn: 'graph.sha16Text', args: ['abc'] },
@@ -229,11 +230,11 @@ const SPECS = {
     { name: 'findRepo/a cwd holding a lone high surrogate (J95-4)', fn: 'repo.findAt', args: ['<HOME>', '/x\ud800'], home: gitHead('ref: refs/heads/main\n') },
     { name: 'relPath/a file in the repository (J95-4)', fn: 'repo.relAt', args: ['<HOME>', '/Src/a.ts'], home: gitHead('ref: refs/heads/main\n') },
     { name: 'relPath/a path holding a NUL (J95-4)', fn: 'repo.relAt', args: ['<HOME>', '/Src/a\u0000b.ts'], home: gitHead('ref: refs/heads/main\n') },
-    // J95-X (J95-R finding C): `relPath` of a dangling symlink inside the repository moved to
-    // Node's answer (`dangle`) in J95-4 (43b46fa6) with NO ruling; v0.40.0's Python answered None
-    // (no touch row for a PostToolUse Edit of it). Held so it cannot move again unseen; awaiting
-    // the owner (docs/porting.md, *G7 as it stands*).
-    { name: 'relPath/a dangling symlink in the repository (J95-X, unruled move)', fn: 'repo.relAt', args: ['<HOME>', '/dangle'], home: (dir) => { gitHead('ref: refs/heads/main\n')(dir); symlinkSync(join(dir, 'nowhere'), join(dir, 'dangle')); } },
+    // G7-3 (J95-X, J95-R finding C): `relPath` of a dangling symlink inside the repository moved to
+    // Node's answer (`dangle`) in J95-4 (43b46fa6) with no ruling; v0.40.0's Python answered None
+    // (no touch row for a PostToolUse Edit of it). RULED "Node" by the owner on 2026-12-10 (landed
+    // in J98-1; docs/porting.md, *G7 as it stands*; migration row 80): `'dangle'` on both.
+    { name: 'relPath/a dangling symlink in the repository (G7-3, ruled Node)', fn: 'repo.relAt', args: ['<HOME>', '/dangle'], home: (dir) => { gitHead('ref: refs/heads/main\n')(dir); symlinkSync(join(dir, 'nowhere'), join(dir, 'dangle')); } },
   ],
   'touch-turn': [
     // J95-4 three-way sweep findings F2-F4, RULED by the owner 2026-12-05 as Node (landed in J95-F),

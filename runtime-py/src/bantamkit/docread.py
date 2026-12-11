@@ -50,7 +50,8 @@ Readable containers, and what reads them:
   glyphs, not characters, and decoding those anyway is the mojibake class above with a
   different cause. Measured over the user's corpus at `6994f96`: 27 of 28 PDFs read, 514
   characters refused across 6 of them, 0 files returned empty.
-- `html`, `mhtml` — `email` + `html.parser`, still stdlib. MHTML is the format a "Save as .doc"
+- `html`, `mhtml` — `email` + CPython 3.12.13's `html.parser` (vendored, G8 DH1), still stdlib.
+  MHTML is the format a "Save as .doc"
   from Confluence or Word actually writes, and `email` decodes its quoted-printable parts
   correctly where `/usr/bin/textutil` (measured, 2026-08-20) leaves the soft breaks in and
   splits `signature` into `s= ignature`.
@@ -155,7 +156,7 @@ import codecs  # noqa: F401  (kept importable: tests and callers reach `docread.
 import email
 import email.message
 import email.policy
-import html.parser
+import html
 import os
 import posixpath  # noqa: F401  (module names the hand-written reader exposed, kept importable)
 import re
@@ -170,6 +171,7 @@ from pathlib import Path
 from bantamkit import pdfread
 from bantamkit.client import BantamError  # noqa: F401  (the base `DocumentReadError` extends)
 
+from . import _htmlparser312
 from . import stdlib312 as _stdlib312
 from ._generated import docread as _g
 
@@ -711,7 +713,7 @@ def _with_bounded_unescape(name: str):
     rebinding silently and go on calling the uncapped `html.unescape`. `None` here is what
     `html_rows` reads to fall back, and `HTML_UNESCAPE_BOUNDED` is what makes that visible.
     """
-    method = getattr(html.parser.HTMLParser, name, None)
+    method = getattr(_htmlparser312.HTMLParser, name, None)
     code = getattr(method, "__code__", None)
     if code is None or code.co_freevars:
         return None
@@ -731,7 +733,7 @@ def _code_names(code: types.CodeType) -> set[str]:
 
 
 def _bounded_namespace() -> tuple[dict, set[str]]:
-    """`html.parser`'s globals with `unescape` capped, and every module function that reaches it.
+    """The parser module's globals with `unescape` capped, and each module function reaching it.
 
     J90-P8F: CPython 3.13.x/3.14.x (the HTML5 attribute-value fix, `_unescape_attrvalue`) moved
     `parse_starttag`'s call to `unescape` one helper down — `_unescape_attrvalue` ->
@@ -741,13 +743,14 @@ def _bounded_namespace() -> tuple[dict, set[str]]:
     every path from the method to `unescape` reaches the capped one. So each plain function of
     the module that reaches `unescape`, directly or through another such function, is rebuilt
     over this one namespace, and the chain resolves through it. On 3.12 that set is empty and the
-    namespace is exactly the one the single rebinding built.
+    namespace is exactly the one the single rebinding built. Since J98-2 (G8 DH1) the module is
+    `_htmlparser312`, CPython 3.12.13's own on every interpreter, so that set is empty everywhere.
     """
-    module = vars(html.parser)
+    module = vars(_htmlparser312)
     plain = {
         n: f for n, f in module.items()
         if isinstance(f, types.FunctionType)
-        and f.__module__ == html.parser.__name__
+        and f.__module__ == _htmlparser312.__name__
         and not f.__code__.co_freevars
     }
     reaching = {"unescape"}
@@ -777,8 +780,14 @@ _BOUNDED_UNESCAPE = {
 HTML_UNESCAPE_BOUNDED = len(_BOUNDED_UNESCAPE) == 2
 
 
-class _HtmlText(html.parser.HTMLParser):
+class _HtmlText(_htmlparser312.HTMLParser):
     """HTML to rows. Block markup ends a row, `<td>`/`<th>` separate fields with a tab.
+
+    G8 DH1 (owner ruling of 2026-12-10, landed in J98-2): the parser is CPython 3.12.13's
+    `HTMLParser`, vendored as `_htmlparser312`, on every interpreter -- the parser
+    `docseams.ts` `HtmlText` ports. Until J98-2 it was the interpreter's own, and 3.13.x / 3.14.x
+    answer differently on abrupt comments (`<!-->`), `--!>`, script and style content, `</`
+    followed by junk and markup cut off at the end.
 
     The tab is the point: the rest of this module renders a row as tab-separated fields, so
     an HTML table arrives in the same shape a worksheet row does and a caller does not need
@@ -867,18 +876,20 @@ def html_rows(markup: str) -> tuple[str, ...]:
 
 
 
+# G8 DC3-DC5 (ruled "Node", UTF-8, by the owner on 2026-12-10, landed in J98-2): the text codecs
+# a MIME label can name that are not character sets read the bytes as UTF-8, as the Node port
+# does (it has no decoder for them). Until J98-2 `unicode_escape` read `\u00e9` as `é` and let an
+# escaped lone surrogate raise `UnicodeEncodeError` out of `extract`, `raw_unicode_escape` read
+# latin-1 plus `\uXXXX`, `charmap` read latin-1, and `punycode` decoded the digits after the last
+# `-` (3.12's strict-ASCII check of J90-P8F, which this replaces).
+_UTF8_READ_MODULES = frozenset({"unicode_escape", "raw_unicode_escape", "charmap", "punycode"})
+
+
 def _decoded_payload(payload: bytes, charset: str) -> str:
     """`payload` as text under the `charset` label: how, never whether (`_decoded_body`)."""
     try:
-        if _stdlib312.codec_module(charset) == "punycode":
-            # J90-P8F: 3.12's punycode decoded every byte past the last `-` (all of them when
-            # there is none) as STRICT ASCII before it looked at `errors`, so non-ASCII there
-            # raised `UnicodeDecodeError` and the label fell back here. 3.13 decodes those as
-            # bytes and lets `errors="replace"` swallow them (`encodings/punycode.py`,
-            # `punycode_decode`): the same archive read as `''`. This is 3.12's check, asked
-            # first, so the label decides HOW and never WHETHER on every interpreter.
-            cut = payload.rfind(b"-")
-            (payload if cut == -1 else payload[cut + 1:]).decode("ascii")
+        if _stdlib312.codec_module(charset) in _UTF8_READ_MODULES:
+            return payload.decode("utf-8", errors="replace")
         # J90-P8F: the label resolves through CPython 3.12's registry (`stdlib312.codec_decode`),
         # the one `charsets.ts` holds: 3.13/3.14's added aliases are unknown labels here too.
         return _stdlib312.codec_decode(payload, charset, errors="replace")

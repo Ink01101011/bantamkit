@@ -110,6 +110,7 @@ __all__ = [
     "DocXmlParseError",
     "DocZipMemberUnreadable",
     "DocZipMethodUnsupported",
+    "DocZipNameNotUtf8",
     "DocZipReader",
     "doc_a2b_uu",
     "doc_bytes_repr",
@@ -206,6 +207,7 @@ __all__ = [
     "py_float_repr",
     "py_is_dir",
     "py_join",
+    "py_join_keeping_trailing_sep",
     "py_lexists",
     "py_list",
     "py_log",
@@ -1598,6 +1600,13 @@ def py_join(*parts):
     return str(_pathlib.PurePath(*parts))
 
 
+def py_join_keeping_trailing_sep(directory, name):
+    """`pyJoinKeepingTrailingSep` (runtime-ts/src/memory/pyfs.ts): `py_join`, the repo map's
+    `files` join (J98-3, #316 G8). The Node half keeps a trailing separator `PurePath` drops; this
+    half is Python's answer, unchanged (UNRULED, `--suite repomap`)."""
+    return py_join(directory, name)
+
+
 def py_parent(path):
     """`pyParent` (runtime-ts/src/memory/pyfs.ts): `str(PurePath(path).parent)`."""
     return str(_pathlib.PurePath(path).parent)
@@ -1975,6 +1984,35 @@ class DocZipMemberUnreadable(_JsError, RuntimeError):
 
 DocZipMemberUnreadable.__name__ = "ZipMemberUnreadable"
 
+
+class DocZipNameNotUtf8(_JsError, ValueError):
+    """`ZipNameNotUtf8` (G8 DZ3, J98-2): `ZipFile()`'s `UnicodeDecodeError` for a central-directory
+    name flagged UTF-8 that is not, restated with the name's bytes (`raw`) for the reader's
+    one refusal sentence. Raised `from None` in that error's handler, so it is the context."""
+
+    _js_name = "ZipNameNotUtf8"
+    _js_own = frozenset({"raw", "message", "name"})
+    _js_own_methods = frozenset()
+    name = "ZipNameNotUtf8"
+
+    def __init__(self, raw=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, f"a member name flagged UTF-8 is not UTF-8: {bytes(raw)!r}")
+        self.raw = bytes(raw)
+
+
+DocZipNameNotUtf8.__name__ = "ZipNameNotUtf8"
+
+
+def _doc_zip_file(source):
+    """`ZipFile(source)`, its central-directory errors restated: `BadZipFile`, and (G8 DZ3) the
+    `UnicodeDecodeError` of a name flagged UTF-8 that is not."""
+    try:
+        return _zipfile.ZipFile(source)
+    except _zipfile.BadZipFile as error:
+        raise DocBadZipFile(str(error)) from None
+    except UnicodeDecodeError as error:
+        raise DocZipNameNotUtf8(error.object) from None
+
 # The classes that restate a library exception (raised `from None` in its handler, so the library
 # exception is their `__context__`): what `doc_refusal_from` chains a refusal to (J96-X).
 _DOC_RESTATED = (
@@ -1983,6 +2021,7 @@ _DOC_RESTATED = (
     DocZlibError,
     DocZipKeyError,
     DocZipMemberUnreadable,
+    DocZipNameNotUtf8,
 )
 # The library's own classes, for an error no `Doc*` class restated.
 _DOC_LIBRARY = (_zipfile.BadZipFile, _zlib.error, _ET.ParseError, KeyError, RuntimeError)
@@ -2065,17 +2104,11 @@ class DocZipReader(_JsObject):
 
     @staticmethod
     def open(path, *_):
-        try:
-            return DocZipReader(_zipfile.ZipFile(py_join(path)))
-        except _zipfile.BadZipFile as error:
-            raise DocBadZipFile(str(error)) from None
+        return DocZipReader(_doc_zip_file(py_join(path)))
 
     @staticmethod
     def _from(data, path_name=_JS_UNDEFINED, *_):
-        try:
-            return DocZipReader(_zipfile.ZipFile(_io.BytesIO(bytes(data))))
-        except _zipfile.BadZipFile as error:
-            raise DocBadZipFile(str(error)) from None
+        return DocZipReader(_doc_zip_file(_io.BytesIO(bytes(data))))
 
     def namelist(self, *_):
         return list(self._zf.namelist())
@@ -2332,9 +2365,79 @@ def doc_decode_uu(encoded, *_):
     return email.message._decode_uu(bytes(encoded))
 
 
-def doc_parse_xml(data, *_):
+# G8 DX5 / DX6 (ruled "Node" by the owner on 2026-12-10, landed in J98-2): a part whose XML
+# declaration names Shift_JIS or windows-874 (by a label Node's `TextDecoder` reads it under) is
+# decoded as the port decodes it, then parsed as characters; expat refused the first ("multi-byte
+# encodings are not supported") and, before CPython 3.14, had no codec for the second. Each decoder
+# is a CPython codec plus a rule, measured equal to Node 26's fatal `TextDecoder` over every 1- and
+# 2-byte sequence, alone and followed by `a`: Shift_JIS is cp932 that refuses the single bytes
+# 0x80, 0xA0, 0xFD-0xFF and maps 0x1A, 0x1C, 0x7F to U+001C, U+007F, U+001A (ICU's table);
+# windows-874 is cp874 that reads the bytes it leaves undefined (0x81-0x84, 0x86-0x90, 0x98-0x9F) as the code
+# points of the same value (0x85 and 0x91-0x97 keep their cp874 characters). A UTF-7
+# declaration answers the port's `LookupError` (it has no UTF-7 decoder). EUC-JP, GBK and Big5
+# would need tables the tree does not have (ICU's extensions, GB18030-2022's remapping, ICU's
+# Big5): they stay as expat answers them, pinned UNRULED (docs/porting.md, J98-2).
+_DOC_XML_DECL = _re.compile(
+    rb"<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*([\"'])[A-Za-z0-9._-]*\1"
+    rb"(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*([\"'])([A-Za-z][A-Za-z0-9._-]*)\2)?"
+    rb"(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*([\"'])(?:yes|no)\4)?[ \t\r\n]*\?>"
+)
+_DOC_SHIFT_JIS_LABELS = frozenset(
+    {"shift-jis", "sjis", "x-sjis", "csshiftjis", "ms932", "windows-31j"}
+)
+_DOC_WINDOWS_874_LABELS = frozenset({"windows-874", "dos-874", "iso885911"})
+_DOC_UTF7_LABELS = frozenset({"utf-7", "utf7", "u7", "unicode-1-1-utf-7", "csunicode11utf7"})
+_DOC_SJIS_SWAP = {0x1A: 0x1C, 0x1C: 0x7F, 0x7F: 0x1A}
+
+
+def _doc_decode_shift_jis(data):
+    text = data.decode("cp932")
+    if any(ch in text for ch in "\x80\uf8f0\uf8f1\uf8f2\uf8f3"):
+        raise UnicodeDecodeError("shift_jis", data, 0, 1, "no character for this byte")
+    return text.translate(_DOC_SJIS_SWAP)
+
+
+@_functools.lru_cache(maxsize=1)
+def _doc_windows_874_table():
+    import encodings.cp874
+
+    table = encodings.cp874.decoding_table
+    return "".join(
+        chr(i) if 0x80 <= i < 0xA0 and table[i] == "\ufffe" else table[i] for i in range(256)
+    )
+
+
+def _doc_xml_as_port_reads(data):
+    """The characters of `data` when its declaration names a DX5 / DX6 label, else None."""
+    body = data[3:] if data[:3] == b"\xef\xbb\xbf" else data
+    if body[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<"):
+        return None
+    if not body.startswith(b"<?xml"):
+        return None
+    match = _DOC_XML_DECL.match(body[:1024])
+    if match is None or match.group(3) is None:
+        return None
+    declared = match.group(3).decode("ascii").lower()
+    name = declared.replace("_", "-")
+    if name in _DOC_UTF7_LABELS:
+        raise DocXmlEncodingError(f"unknown encoding: {declared}")
     try:
-        return DocXmlElement(_ET.fromstring(bytes(data)))
+        if name in _DOC_SHIFT_JIS_LABELS:
+            return _doc_decode_shift_jis(body)
+        if name in _DOC_WINDOWS_874_LABELS:
+            import codecs
+
+            return codecs.charmap_decode(body, "strict", _doc_windows_874_table())[0]
+    except UnicodeDecodeError:
+        raise DocXmlParseError("not well-formed (invalid token)") from None
+    return None
+
+
+def doc_parse_xml(data, *_):
+    data = bytes(data)
+    text = _doc_xml_as_port_reads(data)
+    try:
+        return DocXmlElement(_ET.fromstring(data if text is None else text))
     except _ET.ParseError as error:
         raise DocXmlParseError(str(error)) from None
 
@@ -2345,9 +2448,129 @@ def doc_norm_join(base, target, *_):
     return posixpath.normpath(posixpath.join(base, target))
 
 
+def _node_posix_normalize_string(path, allow_above_root):
+    """Node's `normalizeString` (lib/path.js) for `/`, statement for statement."""
+    res = ""
+    last_segment_length = 0
+    last_slash = -1
+    dots = 0
+    code = ""
+    for i in range(len(path) + 1):
+        if i < len(path):
+            code = path[i]
+        elif code == "/":
+            break
+        else:
+            code = "/"
+        if code == "/":
+            if last_slash == i - 1 or dots == 1:
+                pass
+            elif dots == 2:
+                if len(res) < 2 or last_segment_length != 2 or res[-1] != "." or res[-2] != ".":
+                    if len(res) > 2:
+                        last_slash_index = res.rfind("/")
+                        if last_slash_index == -1:
+                            res = ""
+                            last_segment_length = 0
+                        else:
+                            res = res[:last_slash_index]
+                            last_segment_length = len(res) - 1 - res.rfind("/")
+                        last_slash = i
+                        dots = 0
+                        continue
+                    if len(res) != 0:
+                        res = ""
+                        last_segment_length = 0
+                        last_slash = i
+                        dots = 0
+                        continue
+                if allow_above_root:
+                    res += "/.." if len(res) > 0 else ".."
+                    last_segment_length = 2
+            else:
+                segment = path[last_slash + 1:i]
+                res = f"{res}/{segment}" if len(res) > 0 else segment
+                last_segment_length = i - last_slash - 1
+            last_slash = i
+            dots = 0
+        elif code == "." and dots != -1:
+            dots += 1
+        else:
+            dots = -1
+    return res
+
+
+def _node_posix_normalize(path):
+    """Node's `path.posix.normalize`."""
+    if path == "":
+        return "."
+    absolute = path[0] == "/"
+    trailing = path[-1] == "/"
+    path = _node_posix_normalize_string(path, not absolute)
+    if path == "":
+        return "/" if absolute else ("./" if trailing else ".")
+    if trailing:
+        path += "/"
+    return "/" + path if absolute else path
+
+
+def _node_posix_dirname(path):
+    """Node's `path.posix.dirname`."""
+    if path == "":
+        return "."
+    has_root = path[0] == "/"
+    end = -1
+    matched_slash = True
+    for i in range(len(path) - 1, 0, -1):
+        if path[i] == "/":
+            if not matched_slash:
+                end = i
+                break
+        else:
+            matched_slash = False
+    if end == -1:
+        return "/" if has_root else "."
+    if has_root and end == 1:
+        return "//"
+    return path[:end]
+
+
+def _node_posix_basename(path):
+    """Node's `path.posix.basename` (no suffix)."""
+    start = 0
+    end = -1
+    matched_slash = True
+    for i in range(len(path) - 1, -1, -1):
+        if path[i] == "/":
+            if not matched_slash:
+                start = i + 1
+                break
+        elif end == -1:
+            matched_slash = False
+            end = i + 1
+    return "" if end == -1 else path[start:end]
+
+
+def _node_posix_join(*parts):
+    """Node's `path.posix.join`."""
+    joined = "/".join(part for part in parts if part)
+    return "." if joined == "" else _node_posix_normalize(joined)
+
+
 def doc_rels_member_of(member, *_):
+    # G8, `.rels` of a `.` / `..` member name: ruled "Node" by the owner on 2026-12-10 (J98-2).
+    # A member whose name carries a `.` or `..` segment has its relationships looked up where
+    # `docseams.ts` looks, `posix.join(posix.dirname(m), '_rels', posix.basename(m) + '.rels')`
+    # (Node's path functions, ported above), so `xl/./worksheets/sheet1.xml` reads
+    # `xl/worksheets/_rels/sheet1.xml.rels` as the npm package does. Every other member keeps
+    # `posixpath.join`'s answer: a doubled `/` or a trailing `/` without such a segment differs
+    # between the two too, and that was not ruled (reported, J98-2).
     import posixpath
 
+    if any(segment in (".", "..") for segment in member.split("/")):
+        return _node_posix_join(
+            _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
+        )
     return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
 
 
@@ -4623,9 +4846,11 @@ def hook_native_realpath(filename, *_):
 
 
 def hook_same_store(store, profile, *_):
-    """`sameStore` (runtime-ts/src/hookio.ts): `os.path.realpath` of both, compared. J95-X (F1): of
-    each path as the OS receives it (`_os_text`, the G2 path policy `py_realpath` follows), so a cwd
-    holding a lone surrogate CPython cannot encode no longer raises `UnicodeEncodeError` here."""
+    """`sameStore` (runtime-ts/src/hookio.ts): `os.path.realpath` of both, compared, the answer both
+    runtimes give since the owner's ruling G7-1 of 2026-12-10 (Node's `nativeRealpath` of both;
+    J98-1). J95-X (F1): of each path as the OS receives it (`_os_text`, the G2 path policy
+    `py_realpath` follows), so a cwd holding a lone surrogate CPython cannot encode no longer raises
+    `UnicodeEncodeError` here."""
     return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
 
 
