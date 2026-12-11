@@ -737,6 +737,44 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     without a key or not an object is a subclass of the builtin class (`except KeyError` still
     catches it; `type(e) is KeyError` is now false). The npm package now gives the same answers
     (*Changed (npm)*, entries 91-93).
+222. **A pack contract outside the reader's subset is refused** — a breaking change for a contract
+    (`BANTAMKIT_ASSETS=<pack>`, `contracts/<name>.yaml`) written in YAML the shipped contract does
+    not use (#316 G11 C1, J103-D4: `load_contract` reads the contract with the subset reader
+    compiled from `runtime-ts/src/contractdoc.ts`, as the npm package reads it; `bantamkit.contract`
+    no longer calls `yaml.safe_load`). What `yaml.safe_load` read and the reader does not now raises
+    `bantamkit.contract.ContractParseError` (a `BantamError`) naming the line: the shipped contract
+    plus `extra: |` and an indented `a block` read `extra` as `"a block\n"` and now raises
+    `line 91 opens a block scalar or an empty value, which is outside this reader`; a contract led
+    by a UTF-8 BOM read and now raises `line 1 is not a root "key: value" entry, which is outside
+    this reader`; `extra: 5` read `5` and now raises `line 91 is a plain scalar resolving to
+    tag:yaml.org,2002:int, and every contract value is a string; that is outside this reader`. The
+    same for `---` / `...` markers, folded scalars, single quotes, flow collections, anchors and
+    aliases, quoted keys, a value over two lines, `~` / `yes` / a date, and `extra: #x` (YAML's
+    `None`). The subset, shape by shape, is in `docs/porting.md` (*J103-D4*).
+223. **A malformed pack contract raises `ContractParseError` with one line** (#316 G11 C2, C3,
+    J103-D4). It raised PyYAML's `ScannerError` / `ParserError` / `ComposerError` with a
+    multi-line sentence; `extra: "\q"` raised `while scanning a double-quoted scalar ... found
+    unknown escape character 'q' ...` and now raises `ContractParseError: line 91 has an unknown
+    escape \q, which is outside this reader`; `extra: a: b` raised `mapping values are not allowed
+    here ...` and now raises `line 91 has ': ' or a final ':' inside a plain value, which is outside
+    this reader`; `extra:<TAB>"v"` raised `found character '\t' that cannot start any token ...`
+    and now raises `line 91 has a tab outside a double-quoted value or a comment, which is outside
+    this reader`. `except yaml.YAMLError` no longer catches a contract refusal; `except
+    BantamError` does.
+224. **A contract key is its text, and a contract value breaks a line only at `\n`** (#316 G11 C4,
+    J103-D4). `yes: "a yes key"` read the key `True` and now reads the key `"yes"` (`1:`, `null:`,
+    `on:` the same: the key is the string written); `extra: "a<U+0085>b"` read `"a b"` (PyYAML
+    folded U+0085 to a space) and now reads `"a\x85b"`.
+225. **An empty or comment-only contract names the missing keys, and a contract that is not a
+    mapping is refused** (#316 G11 C5, J103-D4). An empty file, or one holding only comments, raised
+    `TypeError: argument of type 'NoneType' is not iterable` and now raises `BantamError: contract
+    'default' missing key(s): schema_instruction, schema_retry, ...`; `- a` / `- b` raised that
+    `BantamError` and now raises `ContractParseError: line 1 is not a root "key: value" entry,
+    which is outside this reader`. `bantamkit.contract.ContractParseError` is a new public name
+    (npm's `ContractParseError`, the same class on both runtimes), and the `missing key(s)`
+    `BantamError` is now raised by the generated module: a subclass of `BantamError` carrying the
+    npm package's Error face (`except BantamError` catches it as before; `type(e) is BantamError`
+    is now false). The npm package gives the same answers (*Changed (npm)*, entries 94 and 95).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1085,6 +1123,30 @@ Node v26.13.0, with the same input:
     9)`, `Extra data: line 1 column 10 (char 9)`) where it had V8's. The class name stays
     `SyntaxError` until `shiftwork.ts` reads the refusal as `PyJSONDecodeError`; an asset nested
     100,000 levels deep still throws `RangeError` (J103-A3's depth limit).
+94. **A pack contract line YAML refuses is refused** (#316 G11 C3, J103-D4; `contractdoc.ts` is
+    the one reader both packages run). `extra: a: b` read `"a: b"` and now throws
+    `ContractParseError: line 91 has ': ' or a final ':' inside a plain value, which is outside this
+    reader`; `extra:<TAB>"v"` read `"v"` and now throws `line 91 has a tab outside a double-quoted
+    value or a comment, which is outside this reader`; `extra: a<U+2028>b` read `"a b"` and now
+    throws `line 91 holds U+2028, a YAML line break, outside a double-quoted value, which is outside
+    this reader`. The same family, each refused in one sentence naming the line: a tab anywhere
+    outside a double-quoted value or a comment (a tab-only line included); U+0085, U+2028 or
+    U+2029 outside a double-quoted value (in a comment too: YAML ends the comment there); a
+    character YAML does not allow (`holds U+0007, a character YAML does not allow`); a plain value
+    opening with `-`, `?` or `:` and a space, or with `%`, `@`, `` ` ``, `,`, `]` or `}` (`opens the
+    value with the YAML indicator '-'`); `extra: #x`, which read `"#x"` (YAML reads a comment, so an
+    empty value); a key over 1024 characters (`has a key over 1024 characters`); a line opening with
+    `- ` or `? `, a key holding ` #`, a line of no-break spaces, and a UTF-8 BOM before a comment
+    line (`is not a root "key: value" entry`); `"\U00110000"`, which threw `RangeError: Invalid code
+    point 1114112` (`has a malformed \U escape`). A contract both packages refused before may now
+    name an earlier line. A key and a plain value are stripped of spaces only (a trailing no-break
+    space is kept, as YAML keeps it).
+95. **`loadContract(name)` builds the path as the Python package does** (#316 G11, J103-D4; the
+    asset loaders' A1 mechanism, J103-D3). `loadContract('nothere/../default')` read the pack's
+    `contracts/default.yaml` (`path.join` dropped `nothere/..`) and now throws `AssetNotFound:
+    contract asset not found: <pack>/contracts/nothere/../default.yaml`, the OS refusing the
+    missing directory; `loadContract('/nonexistent/x')` named `<pack>/contracts/nonexistent/x.yaml`
+    and now names `/nonexistent/x.yaml` (an absolute name replaces the pack, as `pathlib` joins).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

@@ -1070,7 +1070,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
   runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
-  runtime-ts/src/experiment.ts runtime-ts/src/assets.ts \
+  runtime-ts/src/experiment.ts runtime-ts/src/assets.ts runtime-ts/src/contractdoc.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -6459,16 +6459,16 @@ masked by the suite; one sentence is F13, J103-G2).
 
 | family | specs | input (one of them) | Python today (measured) | Node today (measured) | forced? | direction | sentence(s) both print (draft; the landing unit finalises) | lands in |
 |---|---|---|---|---|---|---|---|---|
-| C1 | 16 | a pack `contracts/default.yaml` led by a UTF-8 BOM; or `extra: \|` block scalar, `'it''s'`, `{a: 1}`, `&x`/`*x`, `5`, `~`, `yes`, `2026-12-11`, a quoted key, a value over two lines, `name: null` | reads it (`yaml.safe_load`): the 47 keys; `extra` = `"a block\n"`, `{'a': 1}`, `5`, `None`, `True`, a date | `ContractParseError`, e.g. `line 1 is not a root "key: value" entry, which is outside this reader`; `line 91 opens a block scalar or an empty value, which is outside this reader`; `line 91 is a plain scalar resolving to tag:yaml.org,2002:int, and every contract value is a string; that is outside this reader` | no | **Python moves** to Node's subset reader, generated (as R5 moved fact files to the generated reader) | Node's present `ContractParseError` sentences, unchanged | J103-D4 |
-| C2 | 6 | a second document; `extra: "v" x`; `extra:"v"`; `"\q"`; `"\x4"`; an indented first key | PyYAML's `ComposerError` / `ParserError` / `ScannerError`, multi-line (`expected a single document in the stream\n  in "<unicode string>", line 1, column 1: ...`) | `ContractParseError`, one line: `line 91 uses a tag, an anchor, an alias or a second document, which is outside this reader`; `line 91 has an unknown escape \q, which is outside this reader`; `line 91 has a malformed \x escape, which is outside this reader` | no | **Python moves** to Node's class and sentence | Node's present sentences | J103-D4 |
-| C3 | 3 | `extra: a: b`; `extra:<TAB>"v"`; `extra: a<U+2028>b` (plain) | `ScannerError` (`mapping values are not allowed here ...`; `found character '\t' that cannot start any token ...`; `could not find expected ':'` at line 92) | reads them: `extra` = `"a: b"`, `"v"`, `"a b"` | no | **Node moves**: refuse, as a `ContractParseError` | `line 91 has ': ' inside a plain value, which is outside this reader`; `line 91 has a tab after the colon, which is outside this reader`; `line 91 holds U+2028, a YAML line break, inside a value, which is outside this reader` | J103-D4 |
-| C4 | 2 | a `yes: "a yes key"` line; `extra: "a<U+0085>b"` | key `True` (YAML 1.1 bool); U+0085 folded to a space (`"a b"`) | key `"yes"`; U+0085 kept (`"a\u0085b"`) | no | **Python moves** to Node (a key is its text; a line breaks only at `\n`) | none (no refusal) | J103-D4 |
-| C5 | 3 | an empty file; a comment-only file; `- a\n- b\n` | empty and comment-only: `TypeError: argument of type 'NoneType' is not iterable`; sequence: `BantamError: contract 'default' missing key(s): schema_instruction, ...` | empty and comment-only: `BantamError: contract 'default' missing key(s): schema_instruction, ...`; sequence: `ContractParseError: line 1 is not a root "key: value" entry, which is outside this reader` | no | **Python moves**: no crash; the missing-keys sentence for an empty document, Node's refusal for a non-mapping. Measured: Node already answers both, so only Python moves (PLAN.md's D4 row says "both") | Node's present sentences | J103-D4 |
+| C1 | 16 | a pack `contracts/default.yaml` led by a UTF-8 BOM; or `extra: \|` block scalar, `'it''s'`, `{a: 1}`, `&x`/`*x`, `5`, `~`, `yes`, `2026-12-11`, a quoted key, a value over two lines, `name: null` | reads it (`yaml.safe_load`): the 47 keys; `extra` = `"a block\n"`, `{'a': 1}`, `5`, `None`, `True`, a date | `ContractParseError`, e.g. `line 1 is not a root "key: value" entry, which is outside this reader`; `line 91 opens a block scalar or an empty value, which is outside this reader`; `line 91 is a plain scalar resolving to tag:yaml.org,2002:int, and every contract value is a string; that is outside this reader` | no | **Python moves** to Node's subset reader, generated (as R5 moved fact files to the generated reader) | Node's present `ContractParseError` sentences, unchanged | J103-D4: **landed** (Python moved; refused on both with the generated reader; see *J103-D4* below) |
+| C2 | 6 | a second document; `extra: "v" x`; `extra:"v"`; `"\q"`; `"\x4"`; an indented first key | PyYAML's `ComposerError` / `ParserError` / `ScannerError`, multi-line (`expected a single document in the stream\n  in "<unicode string>", line 1, column 1: ...`) | `ContractParseError`, one line: `line 91 uses a tag, an anchor, an alias or a second document, which is outside this reader`; `line 91 has an unknown escape \q, which is outside this reader`; `line 91 has a malformed \x escape, which is outside this reader` | no | **Python moves** to Node's class and sentence | Node's present sentences | J103-D4: **landed** (Python moved to `ContractParseError`, one line) |
+| C3 | 3 | `extra: a: b`; `extra:<TAB>"v"`; `extra: a<U+2028>b` (plain) | `ScannerError` (`mapping values are not allowed here ...`; `found character '\t' that cannot start any token ...`; `could not find expected ':'` at line 92) | reads them: `extra` = `"a: b"`, `"v"`, `"a b"` | no | **Node moves**: refuse, as a `ContractParseError` | `line 91 has ': ' inside a plain value, which is outside this reader`; `line 91 has a tab after the colon, which is outside this reader`; `line 91 holds U+2028, a YAML line break, inside a value, which is outside this reader` | J103-D4: **landed** (Node moved; the family refused as YAML refuses it, finalised sentences in *J103-D4* below) |
+| C4 | 2 | a `yes: "a yes key"` line; `extra: "a<U+0085>b"` | key `True` (YAML 1.1 bool); U+0085 folded to a space (`"a b"`) | key `"yes"`; U+0085 kept (`"a\u0085b"`) | no | **Python moves** to Node (a key is its text; a line breaks only at `\n`) | none (no refusal) | J103-D4: **landed** (Python moved) |
+| C5 | 3 | an empty file; a comment-only file; `- a\n- b\n` | empty and comment-only: `TypeError: argument of type 'NoneType' is not iterable`; sequence: `BantamError: contract 'default' missing key(s): schema_instruction, ...` | empty and comment-only: `BantamError: contract 'default' missing key(s): schema_instruction, ...`; sequence: `ContractParseError: line 1 is not a root "key: value" entry, which is outside this reader` | no | **Python moves**: no crash; the missing-keys sentence for an empty document, Node's refusal for a non-mapping. Measured: Node already answers both, so only Python moves (PLAN.md's D4 row says "both") | Node's present sentences | J103-D4: **landed** (Python moved; Node unchanged on these three, moved for a BOM-led comment and a no-break-space line) |
 | C6 | 10 | `parse_error` templates `got {0}`, `{}`, `{detail.x}`, `{detail[0]}`, `{detail!r}`, `{detail:>12}`, `got } {detail}`, `{detail} {`, `{nope}`, `{ detail }`; detail `D` | `str.format`: `IndexError`, `AttributeError`, `KeyError`, `ValueError: Single '}' encountered in format string`, or a rendering (`got D`, `got 'D'`, `got            D`) | `pyFormat`: `BantamError: contract template wants field '0'` (and `''`, `'detail.x'`, ...); `got } D` for a lone `}`; `BantamError: unmatched '{' in contract template` | no | **both move**: `{name}` fields only (Python moves to Node) and a lone brace refused (Node moves for a lone `}`), one `BantamError` | `contract template wants field '<field>'`; `unmatched '{' in contract template`; NEW: `unmatched '}' in contract template` | J103-D5 |
 | C7 | 13 | `document_error(null)`, `tool_failed('t', true)`, `parse_error_message(['a', 1])`, `{a: 1}`, a boolean omission count | `str()`: `error: None`, `True`, `['a', 1]`, `{'a': 1}`, `True embedded file(s)` | `String()`: `error: null`, `true`, `a,1`, `[object Object]`, `true embedded file(s)` | no | **Node moves** to Python's `str()` spelling, through one `str()` helper in the TS | none (no refusal) | J103-D5 |
 | C8 | 9 | an unread-page omission with `show_ops: 'x'` / `null`; omissions without `size`, `where`, `what`, `subject`; a part without `rows`; `document_page(..., 'nope')`; a part name `1` | raises: `ValueError: invalid literal for int() with base 10: 'x'`; `TypeError: int() argument must be ... not 'NoneType'`; `KeyError: 'size'` (`'where'`, `'what'`, `'subject'`, `'rows'`, `'nope'`); `TypeError: sequence item 1: expected str instance, int found` | defaults or prints: `ran NaN text-showing operator(s)`, `0 bytes`, `column(s) : `, `2 brand-new ()`, `a, 1, `; `BantamError: contract template wants field 'subject'`; `TypeError: Cannot read properties of undefined (reading 'length')`; `BantamError: contract missing key: nope` | no | **Node moves** to Python's raise where it defaults or prints NaN; **Python moves** to Node's `BantamError` for an unknown contract key (`document_page` next key) | Python's present sentences under the builtin names (`KeyError: 'size'`, ...); `contract missing key: nope` | J103-D5 |
 | C9 | 2 | `extract_json` / `schema_error` over `[` x 100,000 then `]` x 100,000 | `RecursionError: maximum recursion depth exceeded while decoding a JSON array from a unicode string` | `RangeError: Maximum call stack size exceeded` | no | **both move**: one "nested too deeply" refusal, read off the text before parsing, at J103-A3's fixed limit (G9 D12 style) | `the model output is nested too deeply (more than <A3's limit> levels)` | J103-DM (after job A) |
-| C10 | 1 | `extract_json('')` | `ValueError: no JSON object found in output` | `PyValueError: no JSON object found in output` | no (a JS error's `name` is a value) | **Node moves** to the builtin name `ValueError`. Caution for D4: `PyValueError` is shared across pyjson's callers; rename only what this path shows, and sweep | the present sentence, class `ValueError` | J103-D4 |
+| C10 | 1 | `extract_json('')` | `ValueError: no JSON object found in output` | `PyValueError: no JSON object found in output` | no (a JS error's `name` is a value) | **Node moves** to the builtin name `ValueError`. Caution for D4: `PyValueError` is shared across pyjson's callers; rename only what this path shows, and sweep | the present sentence, class `ValueError` | J103-D4: **NOT landed** (not on the loader's path: `extract_json` is in `contract.ts`, which is compiled with `pyjsonschema`; left pinned for J103-D6) |
 | A1 | 2 | `BANTAMKIT_ASSETS=/x//y/`; `/x/y/.` | `/x/y` (pathlib-normalised `Path`) | `/x//y/`, `/x/y/.` (verbatim string) | the TYPE only (Q3b: Python keeps `Path`, Node a string; recorded language difference) | **Node moves** to Python's normalised VALUE | none | J103-D3: **landed** (Node answers Python's value; the type ruled Q3b; see *J103-D3* below) |
 | A2 | 2 | `load_tool('nameless')` (no `name`); `load_tool('list')` (`[1, 2]`) | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | a Tool with `name: undefined` (and every field undefined for the list) | no | **Node moves** to Python's raise | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | J103-D3: **landed** (both raise Python's; see *J103-D3* below) |
 | A3 | 12 | tool assets holding `NaN`, `12345678901234567890`, a BOM, `{"name": `, 100,000 levels; schemas `{"a": 1} x`, empty | CPython `json`: NaN read; the int exact; `JSONDecodeError: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: line 1 column 10 (char 9)`, `Extra data: line 1 column 10 (char 9)`; deep: `RecursionError` | `JSON.parse`: `SyntaxError` for NaN, the BOM, broken, trailing, empty (V8's sentences); the int rounded (`12345678901234567000`); deep: `RangeError` | no (pyjson carries the exact int) | **Node moves**: the loaders read through pyjson (CPython's answers) | CPython's `JSONDecodeError` sentences as pyjson prints them; deep nesting: the "nested too deeply" refusal of J103-A3 | J103-D3: **landed** but two parts (CPython's values and sentences on both; the class name of a malformed asset `SyntaxError` on Node until `shiftwork.ts` reads `PyJSONDecodeError`; deep nesting: J103-DM) |
@@ -6590,3 +6590,65 @@ Python: values, `str()`, `repr()`, `args` and class names moved on none of the 4
 class hierarchy moved (`AssetNotFound` from the generated module, `KeyError` / `TypeError` the
 `pysem` subclasses: CHANGELOG *Changed (Python)* 221, migration row 221). Node: *Changed (npm)*
 91-93.
+
+### J103-D4: the contract loader generated, one YAML subset reader; C1-C5 enforced (C10 not landed)
+
+**`contractdoc` is generated.** The subset reader (`parseContractDocument`, `ContractParseError`)
+and `loadContract` / `REQUIRED_KEYS` moved out of `runtime-ts/src/contract.ts` into
+`runtime-ts/src/contractdoc.ts`, compiled in the G1-G9 call (`_generated/contractdoc.py`).
+`contract.ts` re-exports every name it exported (npm's `index.js` export set is unchanged: 141 names
+before and after). `bantamkit/contract.py`'s `load_contract` calls the compiled loader (a plain
+`dict`; a non-UTF-8 file still raises CPython's `UnicodeDecodeError`) and no longer imports `yaml`;
+`ContractParseError` is a public name of `bantamkit.contract` (J102-C row 3), the same class on both
+runtimes. `parse_contract_document` stays in `_generated.contractdoc` only: no test mirrors
+`contract.ts`'s export set on Python, and it is not on Q9's list (J102-C's family A3, not A1/A2).
+The contract's path is built with `pyJoin` / `pyExists`, as the asset loaders are since J103-D3
+(Node moved: CHANGELOG *Changed (npm)* 95). One new adapter row: `resolveImplicitTag` (the codec
+call's compiled function). PyYAML is still imported by `profile`, `critique`, `evalrun`,
+`criticreplay`, `memory/factcodec`, `memory/divergence` and `hookadapter` (the dependency is job
+A's to drop; `runtime-py/pyproject.toml` is untouched).
+
+**The subset.** One left-to-right pass over the lines (split at `\n` only, after `pyReadText`'s
+universal newlines). Everything it reads, `yaml.safe_load` reads to the same mapping except the two
+C4 rules; everything else is one `ContractParseError` naming the line, `... which is outside this
+reader`. One reader for the pack: J102-C row 32's assets (`profile`, `critique`, `evalrun`,
+`criticreplay`) extend this module rather than add a second one.
+
+| shape | read or refused | sentence (`line N ...`) |
+|---|---|---|
+| blank line (spaces), whole-line comment (`#` after spaces) | read (skipped) | |
+| one `---` before the first entry | read (skipped) | |
+| `key: "double-quoted"` closing on its line, YAML 1.1's escapes, an optional comment after | read | |
+| `key: plain` on one line that PyYAML's resolver reads as a string; ` #` starts a comment; spaces stripped (a no-break space kept) | read | |
+| a key is its text (`yes:` is `"yes"`); U+0085 inside double quotes kept (C4) | read | |
+| a repeated key | read: first place, last value | |
+| empty or comment-only document (C5) | the empty mapping: `missing key(s): ...` | |
+| a character YAML does not allow (C0 / C1 controls but tab and `\n`, U+FFFE, U+FFFF) | refused | `holds U+0007, a character YAML does not allow` |
+| U+0085, U+2028, U+2029 outside double quotes, in a comment too (C3) | refused | `holds U+2028, a YAML line break, outside a double-quoted value` |
+| a tab outside double quotes and outside a comment's text (C3) | refused | `has a tab outside a double-quoted value or a comment` |
+| `---` later, `...`, a line opening `!`, `&`, `*`, `<<` (C1, C2) | refused | `uses a tag, an anchor, an alias or a second document` |
+| a line not `key:` + space or end: indented, a BOM, `- `/`? ` first, a quoted key, a key opening with a YAML indicator (`%`, `@`, a backtick, `,`, `\|`, `>`, `[`, `]`, `{`, `}`, `#`, a quote), a key holding ` #`, `a:b: v`, a non-mapping document (C1, C2, C5) | refused | `is not a root "key: value" entry` |
+| a key over 1024 characters (YAML's implicit-key limit) | refused | `has a key over 1024 characters` |
+| no value, `#` right after the colon's spaces, `\|`, `>` (C1) | refused | `opens a block scalar or an empty value` |
+| a value opening `'`, `[`, `{`, `!`, `&`, `*`, `? `, `: ` (C1) | refused | `opens the value with a single quote, a flow collection, a tag, an anchor or an alias` |
+| a plain value opening `-`/`?`/`:` alone or before a space, or `%`, `@`, `` ` ``, `,`, `]`, `}` (C3) | refused | `opens the value with the YAML indicator '-'` |
+| `: ` or a final `:` inside a plain value (C3) | refused | `has ': ' or a final ':' inside a plain value` |
+| a plain value resolving to int, float, bool, null, timestamp, ... (C1) | refused | `is a plain scalar resolving to tag:yaml.org,2002:int, and every contract value is a string; that is outside this reader` |
+| content after the closing quote (C2) | refused | `has content after the closing quote` |
+| `\q` (unknown), `\x4` (short), `\U00110000` (past U+10FFFF) (C2) | refused | `has an unknown escape \q`; `has a malformed \x escape` |
+| a double-quoted value not closing on its line (C1) | refused | `has a double-quoted scalar that does not close on its own line` |
+
+**Rows.** C1 (Python moved: refused, 16 pins), C2 (Python moved to the one-line sentence, 6), C3
+(Node moved: refused; the family is every line YAML refuses that the old reader read, 3 pins plus 13
+new specs), C4 (Python moved, 2), C5 (Python moved, 3; Node unchanged on those three, moved for a
+BOM before a comment and a no-break-space line). Each is an ordinary enforced case comparing the two
+runtimes with a literal per side (`--suite validate`, `J99-1 validate::load_contract/...`). Red
+proof: the new harness and pins over the starting SHA 302caa3e: 122 failures, every one a
+`load_contract` key. **C10 not landed**: `extract_json('')`'s class (`ValueError` / `PyValueError`)
+is in `contract.ts`'s `extractJson`, not on the loader's path; it stays pinned for J103-D6, which
+compiles `contract.ts` with `pyjsonschema`.
+
+**Not handled, recorded.** The reader counts YAML's 1024-character key limit in code points, as
+PyYAML does. The draft sentences of the decision table for C3 were finalised wider (one sentence
+per mechanism, the whole family). Python: CHANGELOG *Changed (Python)* 222-225, migration rows
+222-225; Node: *Changed (npm)* 94-95.
