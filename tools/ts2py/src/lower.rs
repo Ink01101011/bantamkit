@@ -495,6 +495,20 @@ const JS_METHOD_NAMES: &[&str] = &[
     "equals",
 ];
 
+/// J103-C1: the refusal of `Promise` (a construction, a static call, the name as a value).
+const PROMISE_REFUSAL: &str = "Promise (each async call is awaited where it is made)";
+
+/// J103-C1: the refusal of an async arrow (a module `const`, a callback, a local).
+const ASYNC_ARROW_REFUSAL: &str = "async arrow function (declare an async function instead)";
+
+/// J103-C1: the refusal of a binding annotated `Promise<T>`.
+const PROMISE_TYPED_REFUSAL: &str =
+    "Promise-typed binding (an async call is awaited where it is made)";
+
+/// J103-C1: the refusal of an async member (`ModuleCtx::async_members`) read but not called.
+const ASYNC_MEMBER_REFUSAL: &str =
+    "async member read as a value (it may only be called, as the operand of await)";
+
 /// Static calls on a builtin namespace: object, method, helper, min args, max args, returns.
 const STATIC_CALLS: &[(&str, &str, &str, usize, usize, Ret)] = &[
     ("Array", "isArray", "_js_is_array", 1, 1, Ret::Bool),
@@ -606,6 +620,10 @@ pub struct ModuleExports {
     /// (one it declares, or one it imports from a compiled module of the call), by source name.
     /// A module importing one may extend it in turn (`class InstallError extends SkillFileError`).
     pub error_classes: HashSet<String>,
+    /// J103-C1: the module's `async function`s, by source name (`async_names`). A module
+    /// importing one must await every call of it, as this module must (SUBSET.md, *Async
+    /// functions*).
+    pub asyncs: HashSet<String>,
 }
 
 /// J94-8: each top-level class of `program` that extends a plain name: (the class, that name,
@@ -670,6 +688,13 @@ pub struct ModuleCtx {
     pub modules: HashMap<String, ModuleExports>,
     /// Method names declared by any class in any compiled module, and by the adapter classes.
     pub class_methods: HashSet<String>,
+    /// J103-C1: member names a call of which is an async call, in any compiled module
+    /// (`async_members`): async methods, and members typed as a function answering a `Promise`.
+    /// A call `x.name(...)` must be the operand of `await` whatever `x` is.
+    pub async_members: HashSet<String>,
+    /// J103-C1: type aliases of a function type answering a `Promise`, in any compiled module
+    /// (`types::TypeDecls::promise_fns`), so a module importing the type sees it.
+    pub promise_fns: HashSet<String>,
     /// Where the hand-written adapters are imported from (`._ts2py_adapters`).
     pub adapter_module: String,
     /// #337: the host's adapter rows (`host.rs`).
@@ -807,6 +832,15 @@ pub struct Lowerer<'s> {
     /// J89-4a: the call being lowered is a for-of's iterable or an array spread's argument, the
     /// two places a generator function may be called.
     generator_call_ok: bool,
+    /// J103-C1: the module-level names a call of which is an async call: the `async function`s
+    /// this module declares or imports from a compiled module, and the adapter functions whose
+    /// row says `promise = true`. Each may only be called, as the operand of `await`.
+    async_fns: HashSet<String>,
+    /// J103-C1: bindings (parameters, `const`s, `let`s) annotated with a function type answering
+    /// a `Promise`: a call through one must be the operand of `await`; the value may be passed on.
+    async_locals: HashSet<String>,
+    /// J103-C1: the call that is the operand of the `await` being lowered.
+    awaited_call: Option<Span>,
     /// J87: frozen module constants bound to an object literal (read by member only).
     frozen_objects: HashSet<String>,
     /// J94-4P: module `const`s bound to a plain object literal (`plain_object`): a `dict` in
@@ -1050,6 +1084,9 @@ impl<'s> Lowerer<'s> {
             imported_methods: HashSet::new(),
             generator_fns: HashSet::new(),
             generator_call_ok: false,
+            async_fns: HashSet::new(),
+            async_locals: HashSet::new(),
+            awaited_call: None,
             frozen_objects: HashSet::new(),
             plain_objects: HashSet::new(),
             regex_consts: HashMap::new(),
@@ -1508,6 +1545,16 @@ impl<'s> Lowerer<'s> {
     /// J87: record a binding's annotated data fields (SUBSET.md, *A data field read as data*).
     fn declare_annotation(&mut self, name: &str, annotation: Option<&TSTypeAnnotation<'_>>) {
         let Some(annotation) = annotation else { return };
+        // J103-C1: a Promise is never held (`await` is erased, so Python has none to hold); a
+        // binding of a function type answering one is called only as the operand of `await`.
+        if types::is_promise(&annotation.type_annotation) {
+            self.refuse(annotation.span, PROMISE_TYPED_REFUSAL);
+            return;
+        }
+        let promise_fns = &self.ctx.promise_fns;
+        if types::returns_promise(&annotation.type_annotation, &|n| promise_fns.contains(n)) {
+            self.async_locals.insert(name.to_string());
+        }
         let Some(fields) = self.types.annotation_fields(&annotation.type_annotation) else {
             return;
         };
@@ -1622,6 +1669,10 @@ impl<'s> Lowerer<'s> {
                         {
                             sig.params.iter_mut().for_each(|p| *p = None);
                             self.generator_fns.insert(id.name.to_string());
+                        }
+                        // J103-C1: an async function is a plain `def`; its calls are awaited.
+                        if f.r#async {
+                            self.async_fns.insert(id.name.to_string());
                         }
                     }
                 }
@@ -2005,15 +2056,16 @@ impl<'s> Lowerer<'s> {
         let (params, owner, statements) = match source {
             FnSource::Decl(f) => {
                 // J89-4a: a module `function*` lowers to a Python generator function.
-                if f.r#async {
-                    self.refuse(f.span, "async function");
+                // J103-C1: an `async function` lowers to a plain `def` (its `await`s erased).
+                if f.r#async && f.generator {
+                    self.refuse(f.span, "async generator function");
                 }
                 let body = f.body.as_ref().map(|b| b.statements.as_slice());
                 (&f.params, f.span.start, body)
             }
             FnSource::Arrow(a) => {
                 if a.r#async {
-                    self.refuse(a.span, "async function");
+                    self.refuse(a.span, ASYNC_ARROW_REFUSAL);
                 }
                 let body = match &a.body {
                     ArrowFunctionBody::FunctionBody(b) => Some(b.statements.as_slice()),
@@ -4750,7 +4802,18 @@ impl<'s> Lowerer<'s> {
                 }
             }
             Expression::TemplateLiteral(t) => self.template(t),
-            Expression::Identifier(id) => self.resolve(id.name.as_str(), id.span),
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                // J103-C1: an async function (or a Promise adapter) is only ever called, so every
+                // call of it is seen and awaited; `Promise` itself is not in the subset.
+                if !self.is_scoped(name) && self.async_fns.contains(name) {
+                    return self.refuse(id.span, "async function used as a value (it may only be called, as the operand of await)");
+                }
+                if name == "Promise" && !self.is_local(name) {
+                    return self.refuse(id.span, PROMISE_REFUSAL);
+                }
+                self.resolve(name, id.span)
+            }
             Expression::ArrayExpression(a) => self.array(a),
             Expression::ObjectExpression(o) => self.object(o),
             Expression::BinaryExpression(b) => self.binary(b),
@@ -4788,6 +4851,10 @@ impl<'s> Lowerer<'s> {
             Expression::StaticMemberExpression(m) => {
                 if m.optional {
                     return self.refuse(m.span, "optional chaining");
+                }
+                // J103-C1: an async member is only ever called (`call` sees every call of it).
+                if self.ctx.async_members.contains(m.property.name.as_str()) {
+                    return self.refuse(m.span, ASYNC_MEMBER_REFUSAL);
                 }
                 // J87-3: `Number.MAX_SAFE_INTEGER`, the constant; `process.env.NAME`, the adapter.
                 if let Expression::Identifier(id) = strip(&m.object)
@@ -5177,7 +5244,21 @@ impl<'s> Lowerer<'s> {
                     self.refuse(t.span, "this outside a class")
                 }
             }
-            Expression::AwaitExpression(a) => self.refuse(a.span, "await"),
+            // J103-C1: `await e` is `e`. Under the subset every async call is the operand of an
+            // `await` (`call`), so the call has run to its end, effects and throw included, before
+            // anything after the `await` runs, on Node as in Python.
+            Expression::AwaitExpression(a) => {
+                if self.rets.is_empty() {
+                    return self.refuse(a.span, "await outside an async function");
+                }
+                let saved = self.awaited_call.take();
+                if let Expression::CallExpression(c) = strip(&a.argument) {
+                    self.awaited_call = Some(c.span);
+                }
+                let value = self.expr(&a.argument);
+                self.awaited_call = saved;
+                value
+            }
             Expression::YieldExpression(y) => self.refuse(y.span, "yield"),
             Expression::ClassExpression(c) => self.refuse(c.span, "class"),
             Expression::FunctionExpression(f) => self.refuse(f.span, "function expression"),
@@ -5930,7 +6011,7 @@ impl<'s> Lowerer<'s> {
     /// the iterator as a declaration's pattern is.
     fn callback(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
         if a.r#async {
-            return self.refuse(a.span, "async function");
+            return self.refuse(a.span, ASYNC_ARROW_REFUSAL);
         }
         let body = match &a.body {
             // J88-2: a block body is a loose nested `def` before the statement (`hoisted_arrow`).
@@ -6448,12 +6529,67 @@ impl<'s> Lowerer<'s> {
         }
     }
 
+    /// J103-C1: calling `callee` is an async call: a module-level async function or Promise
+    /// adapter not shadowed, a binding annotated with a function type answering a `Promise`, a
+    /// Promise adapter of a namespace-imported module, or a member any compiled module declares
+    /// async (`ModuleCtx::async_members`, by name whatever the receiver: the subset has no type
+    /// checker to tell receivers apart, so a same-named member elsewhere is checked too).
+    fn is_async_callee(&self, callee: &Expression<'_>) -> bool {
+        match strip(callee) {
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                if self.async_locals.contains(name) {
+                    return true;
+                }
+                if self.is_scoped(name) {
+                    return false;
+                }
+                self.async_fns.contains(name)
+                    || (!self.globals.contains_key(name)
+                        && self.ctx.adapters.global(name).is_some_and(|a| a.promise))
+            }
+            Expression::StaticMemberExpression(m) => {
+                let name = m.property.name.as_str();
+                if let Expression::Identifier(ns) = strip(&m.object)
+                    && !self.is_scoped(ns.name.as_str())
+                    && let Some(module) = self.namespaces.get(ns.name.as_str())
+                    && self
+                        .ctx
+                        .adapters
+                        .import(module, name)
+                        .is_some_and(|a| a.promise)
+                {
+                    return true;
+                }
+                self.ctx.async_members.contains(name)
+            }
+            _ => false,
+        }
+    }
+
     fn call(&mut self, c: &CallExpression<'_>) -> Py {
         // J87: the call is a whole expression statement (its value is discarded).
         let as_statement = std::mem::take(&mut self.statement_call);
         let generator_ok = std::mem::take(&mut self.generator_call_ok);
         if c.optional {
             return self.refuse(c.span, "optional call");
+        }
+        // J103-C1: an async call is the operand of `await`, nowhere else.
+        if self.awaited_call != Some(c.span) && self.is_async_callee(&c.callee) {
+            return self.refuse(c.span, "async call anywhere but as the operand of await");
+        }
+        if let Expression::StaticMemberExpression(m) = strip(&c.callee) {
+            let name = m.property.name.as_str();
+            if matches!(strip(&m.object), Expression::Identifier(id) if id.name == "Promise" && !self.is_local("Promise"))
+            {
+                return self.refuse(c.span, PROMISE_REFUSAL);
+            }
+            if matches!(name, "then" | "catch" | "finally")
+                && !self.ctx.class_methods.contains(name)
+            {
+                let construct = format!("promise method .{name} (await the async call instead)");
+                return self.refuse(c.span, construct);
+            }
         }
         match strip(&c.callee) {
             Expression::Identifier(id) => {
@@ -7697,6 +7833,9 @@ impl<'s> Lowerer<'s> {
             return self.refuse(n.span, construct);
         };
         let name = id.name.as_str();
+        if name == "Promise" && !self.is_local(name) {
+            return self.refuse(n.span, PROMISE_REFUSAL);
+        }
         if name == "Float64Array" && !self.is_local(name) {
             return self.refuse(
                 n.span,
@@ -7961,6 +8100,9 @@ impl<'s> Lowerer<'s> {
                 if module.generators.contains(local) {
                     self.generator_fns.insert(local.to_string());
                 }
+                if module.asyncs.contains(local) {
+                    self.async_fns.insert(local.to_string());
+                }
                 if is_class && module.error_classes.contains(local) {
                     self.error_classes.insert(local.to_string());
                 }
@@ -7992,6 +8134,9 @@ impl<'s> Lowerer<'s> {
                         }
                         AdapterKind::Function => {
                             self.adapter_fns.insert(local.to_string());
+                            if adapter.promise {
+                                self.async_fns.insert(local.to_string());
+                            }
                             if adapter.contract == Some(Contract::CompareCodepoints) {
                                 self.codepoint_fns.insert(local.to_string());
                             }
@@ -8244,7 +8389,6 @@ impl<'s> Lowerer<'s> {
                     if m.r#static {
                         if m.kind != MethodDefinitionKind::Method
                             || m.value.generator
-                            || m.value.r#async
                             || m.value.body.is_none()
                         {
                             self.refuse(m.span, "static or computed method");
@@ -8253,8 +8397,9 @@ impl<'s> Lowerer<'s> {
                         statics.push(m);
                         continue;
                     }
-                    if m.value.generator || m.value.r#async {
-                        self.refuse(m.span, "generator or async method");
+                    // J103-C1: an async method is a plain method; its calls are awaited.
+                    if m.value.generator {
+                        self.refuse(m.span, "generator method");
                         continue;
                     }
                     if m.value.body.is_none() {
@@ -8582,7 +8727,7 @@ impl<'s> Lowerer<'s> {
         loose: bool,
     ) {
         if a.r#async {
-            self.refuse(a.span, "async function");
+            self.refuse(a.span, ASYNC_ARROW_REFUSAL);
             return;
         }
         if self.breaks.contains(&BreakTarget::Loop) {
@@ -8814,6 +8959,11 @@ impl<'s> Lowerer<'s> {
                 self.refuse(property.span, "nested, computed or defaulted destructuring");
                 continue;
             };
+            // J103-C1: an async member taken out of its object would be called unseen.
+            if self.ctx.async_members.contains(&key) {
+                self.refuse(property.span, ASYNC_MEMBER_REFUSAL);
+                continue;
+            }
             self.bind(id.name.as_str(), Fact::default());
             out.push(format!(
                 "{}{} = _js_get({source}, {})",
@@ -9070,6 +9220,96 @@ pub fn generator_names(program: &Program<'_>) -> HashSet<String> {
             && let Some(id) = &f.id
         {
             out.insert(id.name.to_string());
+        }
+    }
+    out
+}
+
+/// J103-C1: the module's top-level `async function`s, by source name (`ModuleExports::asyncs`).
+pub fn async_names(program: &Program<'_>) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        if let Some(Declaration::FunctionDeclaration(f)) = decl
+            && f.r#async
+            && let Some(id) = &f.id
+        {
+            out.insert(id.name.to_string());
+        }
+    }
+    out
+}
+
+/// J103-C1: member names whose call is an async call, declared by the module's top-level classes
+/// (an async method; a field or parameter property typed as a function answering a `Promise`),
+/// interfaces and type-literal aliases (a method signature answering a `Promise`; a property
+/// signature of such a function type). `promise_fn` names the aliases of such function types.
+pub fn async_members(program: &Program<'_>, promise_fn: &dyn Fn(&str) -> bool) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let promise_typed = |a: &Option<oxc_allocator::Box<'_, TSTypeAnnotation<'_>>>| {
+        a.as_ref()
+            .is_some_and(|a| types::returns_promise(&a.type_annotation, promise_fn))
+    };
+    let signatures = |members: &[TSSignature<'_>], out: &mut HashSet<String>| {
+        for m in members {
+            match m {
+                TSSignature::TSMethodSignature(s)
+                    if s.return_type
+                        .as_ref()
+                        .is_some_and(|r| types::is_promise(&r.type_annotation)) =>
+                {
+                    out.extend(property_key_name(&s.key));
+                }
+                TSSignature::TSPropertySignature(s) if promise_typed(&s.type_annotation) => {
+                    out.extend(property_key_name(&s.key));
+                }
+                _ => {}
+            }
+        }
+    };
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        match decl {
+            Some(Declaration::ClassDeclaration(c)) => {
+                for element in &c.body.body {
+                    match element {
+                        ClassElement::MethodDefinition(m) => {
+                            if m.value.r#async {
+                                out.extend(property_key_name(&m.key));
+                            }
+                            if m.kind == MethodDefinitionKind::Constructor {
+                                for p in &m.value.params.items {
+                                    if (p.accessibility.is_some() || p.readonly)
+                                        && let BindingPattern::BindingIdentifier(id) = &p.pattern
+                                        && promise_typed(&p.type_annotation)
+                                    {
+                                        out.insert(id.name.to_string());
+                                    }
+                                }
+                            }
+                        }
+                        ClassElement::PropertyDefinition(p)
+                            if promise_typed(&p.type_annotation) =>
+                        {
+                            out.extend(property_key_name(&p.key));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some(Declaration::TSInterfaceDeclaration(i)) => signatures(&i.body.body, &mut out),
+            Some(Declaration::TSTypeAliasDeclaration(a)) => {
+                if let TSType::TSTypeLiteral(l) = &a.type_annotation {
+                    signatures(&l.members, &mut out);
+                }
+            }
+            _ => {}
         }
     }
     out

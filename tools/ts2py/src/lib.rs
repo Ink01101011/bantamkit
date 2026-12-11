@@ -198,17 +198,27 @@ pub fn compile_modules(
         let (names, methods, private) = lower::scan_module(program);
         ctx.class_methods.extend(methods);
         private_methods.insert(display_path.to_string(), private);
+        let decls = types::TypeDecls::read(program);
+        ctx.promise_fns.extend(decls.promise_fns);
         ctx.modules.insert(
             display_path.to_string(),
             lower::ModuleExports {
                 py_module: stem,
                 names,
                 generators: lower::generator_names(program),
-                type_fields: types::TypeDecls::read(program).fields,
+                type_fields: decls.fields,
                 rets: HashMap::new(),
                 error_classes: HashSet::new(),
+                asyncs: lower::async_names(program),
             },
         );
+    }
+    // J103-C1: what is called async in any module of the call, once every module's Promise
+    // aliases are known (an interface member may be typed by another module's alias).
+    for program in &programs {
+        let promise_fns = &ctx.promise_fns;
+        let members = lower::async_members(program, &|n| promise_fns.contains(n));
+        ctx.async_members.extend(members);
     }
     if !errors.is_empty() {
         return Err(errors);

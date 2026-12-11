@@ -494,6 +494,10 @@ pub struct TypeDecls {
     pub facts: BTreeMap<String, Fact>,
     /// Names whose type is data-shaped (never callable).
     pub data: BTreeSet<String>,
+    /// J103-C1: type aliases of a function type that answers a `Promise`
+    /// (`type Sampler = (s: string) => Promise<unknown>`): a call through a binding of one is an
+    /// async call, which must be awaited (`returns_promise`).
+    pub promise_fns: BTreeSet<String>,
 }
 
 impl TypeDecls {
@@ -520,6 +524,21 @@ impl TypeDecls {
             interfaces: &interfaces,
         };
         let mut out = TypeDecls::default();
+        // J103-C1: an alias of an alias of a Promise-answering function type is one too.
+        loop {
+            let known = &out.promise_fns;
+            let found: Vec<String> = aliases
+                .iter()
+                .filter(|(name, t)| {
+                    !known.contains(*name) && returns_promise(t, &|n| known.contains(n))
+                })
+                .map(|(name, _)| name.clone())
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            out.promise_fns.extend(found);
+        }
         for (name, t) in &aliases {
             if let Some(fields) = env.fields_of(t, 0) {
                 out.fields.insert(name.clone(), fields);
@@ -790,6 +809,37 @@ fn signature_key(key: &PropertyKey<'_>) -> Option<String> {
 }
 
 /// The Python test a guard uses to admit a value with `fact` (one flag, from an annotation).
+/// J103-C1: `t` is a `Promise` (or `PromiseLike`) type, or a union or parenthesis holding one:
+/// the type of a value an async call answers before it is awaited. ts2py erases `await`, so such
+/// a value never exists in the generated Python, and a binding of this type is refused.
+pub fn is_promise(t: &TSType<'_>) -> bool {
+    match t {
+        TSType::TSTypeReference(r) => matches!(
+            &r.type_name,
+            TSTypeName::IdentifierReference(id) if matches!(id.name.as_str(), "Promise" | "PromiseLike")
+        ),
+        TSType::TSUnionType(u) => u.types.iter().any(is_promise),
+        TSType::TSParenthesizedType(p) => is_promise(&p.type_annotation),
+        _ => false,
+    }
+}
+
+/// J103-C1: `t` is a function type answering a `Promise`, a name `promise_fn` says is an alias of
+/// one, or a union or parenthesis holding one (`((s: string) => Promise<T>) | null`): a call of a
+/// binding of this type is an async call.
+pub fn returns_promise(t: &TSType<'_>, promise_fn: &dyn Fn(&str) -> bool) -> bool {
+    match t {
+        TSType::TSFunctionType(f) => is_promise(&f.return_type.type_annotation),
+        TSType::TSTypeReference(r) => matches!(
+            &r.type_name,
+            TSTypeName::IdentifierReference(id) if r.type_arguments.is_none() && promise_fn(id.name.as_str())
+        ),
+        TSType::TSUnionType(u) => u.types.iter().any(|t| returns_promise(t, promise_fn)),
+        TSType::TSParenthesizedType(p) => returns_promise(&p.type_annotation, promise_fn),
+        _ => false,
+    }
+}
+
 pub fn guard_test(fact: &Fact, name: &str) -> String {
     if fact.str_ {
         format!("type({name}) is str")

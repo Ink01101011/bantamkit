@@ -55,6 +55,11 @@ pub struct Adapter {
     pub py_name: String,
     pub kind: AdapterKind,
     pub contract: Option<Contract>,
+    /// J103-C1: the TypeScript function answers a `Promise` (it is `async`, or returns one); the
+    /// adapter is the synchronous Python function answering what the Promise resolves to. Every
+    /// call of it must be the operand of `await` (SUBSET.md, *Async functions*), so nothing runs
+    /// while the call is pending on Node that Python would run after it.
+    pub promise: bool,
     /// Why the hand-written Python is the same function.
     pub why: String,
 }

@@ -19,6 +19,7 @@
 //! kind = "function"                    # function | class | error-class | constant | imported-class
 //! # methods = ["decode"]               # class and imported-class only
 //! # contract = "compare-codepoints"    # optional, see `adapters::Contract` ("str", "bool" too)
+//! # promise = true                     # function only: TS's answer is a Promise (`Adapter::promise`)
 //! why = "Node builtin: ... measured on ..."
 //! ```
 //!
@@ -105,6 +106,7 @@ struct FileAdapter {
     kind: String,
     methods: Option<Vec<String>>,
     contract: Option<String>,
+    promise: Option<bool>,
     why: String,
 }
 
@@ -186,12 +188,18 @@ impl Host {
                 Some("bool") if kind == AdapterKind::Function => Some(Contract::Bool),
                 Some(other) => return Err(format!("{label}: unknown contract {other}")),
             };
+            // J103-C1: only a function answers a Promise its caller awaits.
+            let promise = a.promise.unwrap_or(false);
+            if promise && kind != AdapterKind::Function {
+                return Err(format!("{label}: promise = true needs kind function"));
+            }
             host.adapters.rows.push(Adapter {
                 module: a.module,
                 name: a.name,
                 py_name: a.py_name,
                 kind,
                 contract,
+                promise,
                 why: a.why,
             });
         }
