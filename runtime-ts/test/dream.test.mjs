@@ -973,9 +973,12 @@ test('dry_run is the lax pydantic bool, measured against the reference over the 
 });
 
 /** The repository root: `fileURLToPath`, never `URL.pathname` — the latter is a percent-
- *  encoded POSIX path and on Windows it comes back as `/C:/...`, which `join` never fixes. */
+ *  encoded POSIX path and on Windows it comes back as `/C:/...`, which `join` never fixes.
+ *  Three levels up from `runtime-ts/test/`, J100-X: it stopped at two, the PACKAGE root, whose
+ *  `assets/` is the untracked copy `npm run sync-assets` makes, so on a tree that had never synced
+ *  `npm test` failed here on a missing file; the checkout's `assets/` is the source of the copy. */
 function scratchRepoRoot() {
-  return dirname(dirname(fileURLToPath(import.meta.url)));
+  return dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 }
 
 // -------------------- #199 Task 6: keywords union, hand-written keys survive (J68-3 ruling)
