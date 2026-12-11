@@ -418,3 +418,57 @@ def test_two_different_uncut_reasons_collapse_to_no_single_reason():
     stopped = _usage_for(finish_reason="stop")
     tooled = _usage_for(finish_reason="tool_calls")
     assert (stopped + tooled).finish_reason is None
+
+
+# L11 (#316 J103-A3, a security fix): an API key no header can carry is refused before the
+# first attempt, in one sentence that never quotes it. Until J103-A3 such a key reached httpx,
+# whose `Illegal header value b'Bearer <key>'` put the key itself into the TransportError.
+_L11_MARK = "L11SECRETMARK"
+_L11_KEYS = [
+    "",
+    f"{_L11_MARK}\n",
+    f"{_L11_MARK}\r",
+    f"{_L11_MARK}\x00x",
+    f"{_L11_MARK}\x7f",
+    f"{_L11_MARK}\x1f",
+    f"{_L11_MARK}é",
+    f"{_L11_MARK}中",
+    f"{_L11_MARK}\udc80",
+    f"{_L11_MARK} ",
+    f"{_L11_MARK}\t",
+]
+
+
+@pytest.mark.parametrize("key", _L11_KEYS)
+def test_an_api_key_a_header_cannot_carry_is_refused_unquoted_and_unsent(key, monkeypatch):
+    from bantamkit.client import API_KEY_REFUSAL, BantamError
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("bantamkit.client.time.sleep", sleeps.append)
+    requests: list[httpx.Request] = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=OK_BODY)
+
+    client = make_client(httpx.MockTransport(handler), api_key=key, max_retries=3)
+    with pytest.raises(BantamError) as caught:
+        client.chat([Message(role="user", content="x")])
+    assert str(caught.value) == API_KEY_REFUSAL
+    assert type(caught.value) is BantamError
+    assert _L11_MARK not in str(caught.value) and _L11_MARK not in repr(caught.value)
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+    assert requests == [] and sleeps == []
+
+
+@pytest.mark.parametrize("key", ["sk a\tb", " sk-lead", "sk-~!", "x"])
+def test_an_api_key_a_header_can_carry_is_sent_as_it_is(key):
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=OK_BODY)
+
+    client = make_client(httpx.MockTransport(handler), api_key=key)
+    client.chat([Message(role="user", content="x")])
+    assert seen[0].headers["authorization"] == f"Bearer {key}"

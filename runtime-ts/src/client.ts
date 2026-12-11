@@ -33,12 +33,33 @@ import { request as httpsRequest } from 'node:https';
 
 import { BantamError } from './errors.js';
 import { pyRepr } from './pysem.js';
-import { PyJSONDecodeError, type PyValue, dumpJson, fromJs, parseJson, reprValue, toJs } from './pyjson.js';
+import { PyJSONDecodeError, type PyValue, dumpJson, fromJs, parseJsonHostDepth, reprValue, toJs } from './pyjson.js';
 
 export { BantamError };
 
 /** `client.BODY_SNIPPET`: how many code points of a response body a sentence quotes. */
 export const BODY_SNIPPET = 200;
+
+/**
+ * `client.API_KEY_REFUSAL` (#316 J103-A3, L11, a security fix): the one refusal for an API key
+ * that cannot travel as an `Authorization` header value unchanged on both runtimes. It never
+ * quotes the key. Before, Node sent a key with trailing whitespace trimmed and one with a Latin-1
+ * character as Latin-1, and threw `TypeError` for a control character; Python raised
+ * `UnicodeEncodeError` or a `TransportError` that quoted `Bearer <the key>`.
+ */
+export const API_KEY_REFUSAL =
+  'invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in ' +
+  'a space or tab; nothing was sent';
+
+/**
+ * Refuse, before the first attempt, a key `Bearer <key>` cannot carry unchanged (L11): every
+ * character a tab or U+0020-U+007E, the last one visible. `client.py`'s `_check_api_key`; a key
+ * that is not a string is stringified as before.
+ */
+function checkApiKey(key: unknown): void {
+  if (typeof key !== 'string') return;
+  if (!/^[\t\x20-\x7e]*[\x21-\x7e]$/.test(key)) throw new BantamError(API_KEY_REFUSAL);
+}
 
 /** `client.TransportError`: an HTTP-level failure after bounded retries. */
 export class TransportError extends BantamError {}
@@ -240,6 +261,7 @@ export class OpenAICompatible {
     if (options.responseFormat !== undefined && options.responseFormat !== null) {
       payload.set('response_format', fromJs(options.responseFormat));
     }
+    checkApiKey(this.apiKey);
     let lastErr: Error | null = null;
     for (let attempt = 0; attempt < this.maxRetries; attempt += 1) {
       try {
@@ -273,7 +295,7 @@ function parseResponse(raw: Buffer): Response {
   const text = (hasBom ? raw.subarray(3) : raw).toString('utf8');
   let data: PyValue;
   try {
-    data = parseJson(text);
+    data = parseJsonHostDepth(text);
   } catch (e) {
     if (e instanceof PyJSONDecodeError) throw new PyEscape('JSONDecodeError', e.message);
     throw e;

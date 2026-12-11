@@ -22,7 +22,7 @@
  * carries the platform's errno. Each ruled case has an unruled companion that compares the
  * refusal itself: the class, the prefix, and how many requests the stub saw.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dirname } from 'node:path';
@@ -119,6 +119,30 @@ process.on('SIGTERM', () => { for (const r of pending) r.destroy(); process.exit
 const U = (content) => [{ role: 'user', content }];
 
 /**
+ * L11's keys, each holding `L11_MARK`, which must appear in no answer, no request and no byte the
+ * reference writes. The three the audit named (a newline, a character past Latin-1, a NUL) and the
+ * rest of what one runtime sent and the other refused, or sent altered: a carriage return, DEL,
+ * U+001F, a Latin-1 character, a lone surrogate, a trailing space or tab, and the empty key.
+ */
+const L11_MARK = 'L11SECRETMARK';
+const L11_KEYS = [
+  ['holding a newline', `sk-${L11_MARK}\nX`],
+  ['holding a character past Latin-1', `sk-${L11_MARK}\u4e2dX`],
+  ['holding a NUL', `sk-${L11_MARK}\u0000X`],
+  ['holding a carriage return', `sk-${L11_MARK}\rX`],
+  ['holding DEL', `sk-${L11_MARK}\u007fX`],
+  ['holding U+001F', `sk-${L11_MARK}\u001fX`],
+  ['holding a Latin-1 character', `sk-${L11_MARK}\u00e9X`],
+  ['holding a lone surrogate', `sk-${L11_MARK}\udc80X`],
+  ['ending in a space', `sk-${L11_MARK} `],
+  ['ending in a tab', `sk-${L11_MARK}\t`],
+  ['that is empty', ''],
+];
+/** `client.API_KEY_REFUSAL`, spelled here so a sentence both runtimes change together is red. */
+const L11_SENTENCE =
+  'invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent';
+
+/**
  * Every case. `scenario` picks the stub's answer; the rest are the client's inputs, spelled
  * once and handed to both runtimes.
  */
@@ -155,6 +179,10 @@ const CASES = [
   { id: 'a string for a message', scenario: 'malmsgstr', messages: U('x') },
   { id: 'a lone surrogate in a message', scenario: 'ok', messages: U('a\udc80') },
   { id: 'a read that outlasts the timeout', scenario: 'slow', messages: U('x'), maxRetries: 1, timeoutMs: 300 },
+  // L11 (#316 J103-A3, a security fix): a key `Bearer <key>` cannot carry unchanged on both is
+  // refused before the first attempt, in one sentence that names no character of it.
+  ...L11_KEYS.map(([what, apiKey]) => ({ id: `L11: an API key ${what}`, scenario: 'ok', messages: U('x'), apiKey, l11: true })),
+  { id: 'L11: an API key with an inner space and tab is sent as it is', scenario: 'ok', messages: U('x'), apiKey: 'sk a\tb' },
   // The two ruled ones: the library's own failure text.
   { id: 'a refused connection', scenario: 'refused', messages: U('x'), maxRetries: 2, refused: true },
   { id: 'the peer hangs up', scenario: 'hangup', messages: U('x'), maxRetries: 2 },
@@ -216,23 +244,30 @@ export async function run(ctx) {
   const { OpenAICompatible } = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'client.js')).href);
   const cases = [];
   const notes = [];
+  const l11Streams = { py: null, node: '' };
   const stub = await startStub(ctx.scratch);
   let py;
   const node = [];
   try {
-    py = ctx.runPython(REF, {
-      cases: CASES.map((c) => ({
-        base: caseBase(c, 'py', stub.port, stub.closedPort),
-        model: 'm',
-        api_key: c.apiKey ?? null,
-        timeout: c.timeoutMs === undefined ? null : c.timeoutMs / 1000,
-        max_retries: c.maxRetries ?? null,
-        seed: c.seed ?? null,
-        messages: c.messages,
-        response_format: c.responseFormat ?? null,
-        calls: c.calls ?? 1,
-      })),
-    }).out;
+    const pyCase = (c) => ({
+      base: caseBase(c, 'py', stub.port, stub.closedPort),
+      model: 'm',
+      api_key: c.apiKey ?? null,
+      timeout: c.timeoutMs === undefined ? null : c.timeoutMs / 1000,
+      max_retries: c.maxRetries ?? null,
+      seed: c.seed ?? null,
+      messages: c.messages,
+      response_format: c.responseFormat ?? null,
+      calls: c.calls ?? 1,
+    });
+    py = ctx.runPython(REF, { cases: CASES.map(pyCase) }).out;
+    // L11: the reference again over the refused keys alone, its raw stdout and stderr kept.
+    const raw = spawnSync(ctx.python, [REF], {
+      input: JSON.stringify({ cases: CASES.filter((c) => c.l11).map(pyCase) }),
+      encoding: 'utf8',
+      timeout: 120_000,
+    });
+    l11Streams.py = { status: raw.status, text: `${raw.stdout}\n${raw.stderr}` };
 
     for (const c of CASES) {
       const opts = {};
@@ -257,6 +292,7 @@ export async function run(ctx) {
           });
         } catch (e) {
           calls.push(nodeOutcome(e));
+          if (c.l11) l11Streams.node += `${String(e)}\n${e.stack ?? ''}\n`;
         }
       }
       node.push({ calls, memo: client.responseFormatUnsupported });
@@ -339,6 +375,30 @@ export async function run(ctx) {
     `chat failed after 3 attempts: server error 500: boom 💥 ${'y'.repeat(193)}`,
     msg(py[e500]),
     msg(node[e500]),
+  );
+
+  // L11: both refuse every such key before a request, in the one sentence; the key is nowhere.
+  const l11 = CASES.map((c, i) => [c, i]).filter(([c]) => c.l11);
+  literal(
+    'L11: every API key a header cannot carry is refused in one sentence, with no request sent',
+    l11.map(() => ({ cls: 'BantamError', msg: L11_SENTENCE, requests: 0 })),
+    l11.map(([, i]) => ({ cls: py[i].calls[0].error?.cls ?? 'ok', msg: msg(py[i]), requests: seen('py', i).length })),
+    l11.map(([, i]) => ({ cls: node[i].calls[0].error?.cls ?? 'ok', msg: msg(node[i]), requests: seen('node', i).length })),
+  );
+  const decoded = (o) => o.calls.map((call) => (call.error ? Buffer.from(call.error.msg, 'base64').toString('utf8') : JSON.stringify(call))).join('\n');
+  literal(
+    'L11: no character of a refused key reaches an answer, a request, stdout or stderr',
+    { answers: false, requests: false, streams: false },
+    {
+      answers: l11.some(([, i]) => decoded(py[i]).includes(L11_MARK)),
+      requests: rows.some((r) => r.side === 'py' && JSON.stringify(r).includes(L11_MARK)),
+      streams: l11Streams.py === null || l11Streams.py.status !== 0 || l11Streams.py.text.includes(L11_MARK),
+    },
+    {
+      answers: l11.some(([, i]) => decoded(node[i]).includes(L11_MARK)),
+      requests: rows.some((r) => r.side === 'node' && JSON.stringify(r).includes(L11_MARK)),
+      streams: l11Streams.node.includes(L11_MARK),
+    },
   );
 
   notes.push('one stub process serves both runtimes; every request is read back off its log, not reported by a runtime');
