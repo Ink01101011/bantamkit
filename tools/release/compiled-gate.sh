@@ -153,10 +153,14 @@ fi
 if [ "$ONLY" != pytest ]; then
   step "node tools/conformance/run.mjs --all (log: $LOGS/all.log)"
   if (cd "$WT" && node tools/conformance/run.mjs --all --python "$VPY" >"$LOGS/all.log" 2>&1); then :; else STATUS=1; fi
-  echo "   $(grep -E '^(PASS|FAIL):' "$LOGS/all.log" | tail -n 1 || echo 'no PASS/FAIL line')"
+  # The fallback is a default on the captured text, not `|| echo` after the pipe (J100-X): that
+  # printed only while `pipefail` was on, and nothing at all on a log with no such line otherwise.
+  LINE=$(grep -E '^(PASS|FAIL):' "$LOGS/all.log" 2>/dev/null | tail -n 1 || true)
+  echo "   ${LINE:-no PASS/FAIL line}"
   step "node --test runtime-ts/test/pypackage-copy.test.mjs, the copy site --all cannot see (log: $LOGS/pypackage-copy.log)"
   if (cd "$WT" && node --test runtime-ts/test/pypackage-copy.test.mjs >"$LOGS/pypackage-copy.log" 2>&1); then :; else STATUS=1; fi
-  echo "   $(grep -E '^(ℹ|#) (pass|fail) ' "$LOGS/pypackage-copy.log" | tr '\n' ' ' || echo 'no pass/fail count')"
+  LINE=$(grep -E '^(ℹ|#) (pass|fail) ' "$LOGS/pypackage-copy.log" 2>/dev/null | tr '\n' ' ' || true)
+  echo "   ${LINE:-no pass/fail count}"
 fi
 
 step "load check over $(wc -l <"$LOADLOG" | tr -d ' ') recorded processes"

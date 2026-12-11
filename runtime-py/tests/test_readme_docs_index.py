@@ -10,10 +10,33 @@ are design notes and data, not runbook pages, and are not listed.
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
+
+
+def _tracked_docs() -> str:
+    """`git ls-files` under `docs/`; SKIPS outside a git checkout (J100-X).
+
+    The claim is about the tracked tree, so a copy of the sources with no `.git` (an sdist, a
+    tarball, an unpacked archive) has nothing to hold it to. Before, `check=True` turned that into
+    a `CalledProcessError` naming git rather than the docs index.
+    """
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git is not on PATH, so the tracked docs/ pages cannot be listed")
+    inside = subprocess.run(
+        [git, "rev-parse", "--is-inside-work-tree"], cwd=REPO, capture_output=True, check=False
+    )
+    if inside.returncode != 0 or inside.stdout.strip() != b"true":
+        pytest.skip(f"{REPO} is not a git checkout, so there is no tracked docs/ tree to hold")
+    return subprocess.run(
+        [git, "ls-files", "-z", "--", "docs"], cwd=REPO, capture_output=True, check=True
+    ).stdout.decode("utf-8")
 
 
 def _index_rows() -> str:
@@ -24,9 +47,7 @@ def _index_rows() -> str:
 
 
 def test_the_readme_docs_index_links_every_top_level_docs_page() -> None:
-    tracked = subprocess.run(
-        ["git", "ls-files", "-z", "--", "docs"], cwd=REPO, capture_output=True, check=True
-    ).stdout.decode("utf-8")
+    tracked = _tracked_docs()
     pages = sorted(
         rel for rel in tracked.split("\0") if re.fullmatch(r"docs/[^/]+\.md", rel)
     )

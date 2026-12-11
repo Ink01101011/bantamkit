@@ -2469,7 +2469,9 @@ Re-measured on 2026-12-11 (J100-1, this machine: Node v26.13.0, unicode 17.0, IC
 CPythons above, the same versions and UCDs): the helper against Node's `toLowerCase()` over every
 code point alone and in three sigma contexts (`ΑΣ<c>`, `Α<c>Σ`, `ΑΣ<c>Α`), 4,448,256 strings per
 interpreter, 0 wrong and 0 raised on each; and `str.lower()` itself still maps 55 single code points
-apart from Node on 3.11 to 3.13 and 28 on 3.14.
+apart from Node on 3.11 to 3.13 and 28 on 3.14. CPython 3.15 (J100-X, 3.15.2, UCD 17.0, the same
+Unicode version as this Node): the same 4,448,256 strings, 0 wrong and 0 raised, and `str.lower()`
+maps 0 single code points apart from Node.
 
 **A run of U+03A3 skips the walk (#334, J100-1).** Text heavy in U+03A3 lowered up to ~80x slower
 than `str.lower()` (all U+03A3: 0.32 s per million characters), because each one walked out both
