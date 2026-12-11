@@ -335,6 +335,56 @@ test('the contract reader refuses what YAML refuses, naming the line (J103-D4)',
   assert.equal(contract.parseContractDocument('# only\n\n').size, 0);
 });
 
+test('a template holds {name} fields only, and a field is str() of its value (J103-D5, C6-C8)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'bk-d5-'));
+  const shipped = readFileSync(fileURLToPath(new URL('../../assets/contracts/default.yaml', import.meta.url)), 'utf8');
+  const saved = process.env.BANTAMKIT_ASSETS;
+  mkdirSync(join(root, 'contracts'));
+  process.env.BANTAMKIT_ASSETS = root;
+  const withTemplate = (line) =>
+    writeFileSync(
+      join(root, 'contracts', 'default.yaml'),
+      shipped.split('\n').map((l) => (l.startsWith('parse_error:') ? line : l)).join('\n'),
+    );
+  try {
+    const refused = (template, sentence) => {
+      withTemplate(`parse_error: "${template}"`);
+      assert.throws(() => contract.parseErrorMessage('D'), { name: 'BantamError', message: sentence });
+    };
+    refused('got {detail!r}', "contract template 'parse_error' wants field 'detail!r'");
+    refused('got {0}', "contract template 'parse_error' wants field '0'");
+    refused('got } {detail}', "contract template 'parse_error' has an unmatched '}'");
+    refused('got {detail} {', "contract template 'parse_error' has an unmatched '{'");
+    withTemplate('parse_error: "{{{detail}}}"');
+    assert.equal(contract.parseErrorMessage('D'), '{D}');
+  } finally {
+    if (saved === undefined) delete process.env.BANTAMKIT_ASSETS;
+    else process.env.BANTAMKIT_ASSETS = saved;
+    rmSync(root, { recursive: true, force: true });
+  }
+  assert.equal(contract.documentError(null), 'error: None');
+  assert.equal(contract.toolFailed('t', ['a', 1]), "error: t failed: ['a', 1]. fix the arguments and retry.");
+  assert.equal(contract.parseErrorMessage({ a: true }), "output was not parseable JSON: {'a': True}");
+  const part = { document: 'd', kind: 'k', index: 0, part: 'p', row_count: 1, rows: ['h'] };
+  assert.throws(() => contract.documentManifest([{ ...part, omissions: [{ subject: 'media', count: 1 }] }]), {
+    name: 'KeyError',
+    message: "'size'",
+  });
+  assert.throws(
+    () => contract.documentManifest([{ ...part, omissions: [{ subject: 'unread-page', count: 1, facts: { show_ops: 'x' } }] }]),
+    { name: 'ValueError', message: "invalid literal for int() with base 10: 'x'" },
+  );
+  assert.throws(() => contract.bantamkitReadUnknownPart('x', 'd', ['a', 1]), {
+    name: 'TypeError',
+    message: 'sequence item 1: expected str instance, int found',
+  });
+  assert.throws(() => contract.documentPage('d', 'p', 0, ['a'], 3, 1, 0, 'nope'), {
+    name: 'BantamError',
+    message: 'contract missing key: nope',
+  });
+  assert.equal(contract.toolArguments('t', []), 'error: t takes no arguments at all. call it with none and retry.');
+});
+
 test('the shipped default.yaml is inside the language, every line of it', () => {
   const text = readFileSync(join(assets.assetsRoot(), 'contracts', 'default.yaml'), 'utf8');
   const parsed = contract.parseContractDocument(text);

@@ -2913,13 +2913,24 @@
    "ok": "string"
   }
  },
+ "validate::bantamkit_read_unknown_part/a contract without the key": {
+  "py": {
+   "threw": "BantamError",
+   "message": "contract missing key: bantamkit_read_unknown_part"
+  },
+  "node": {
+   "threw": "BantamError",
+   "message": "contract missing key: bantamkit_read_unknown_part"
+  }
+ },
  "validate::bantamkit_read_unknown_part/a non-string part name": {
   "py": {
    "threw": "TypeError",
    "message": "sequence item 1: expected str instance, int found"
   },
   "node": {
-   "ok": "error: no part named \"x\" in d; it has: a, 1, "
+   "threw": "TypeError",
+   "message": "sequence item 1: expected str instance, int found"
   }
  },
  "validate::bantamkit_read_unknown_part/no parts": {
@@ -3076,6 +3087,30 @@
    }
   }
  },
+ "validate::critique_feedback/braces in the feedback": {
+  "py": {
+   "ok": "A reviewer scored your answer 1.5/10 (needs >= 2). Feedback: {x} }\nIf the feedback says a value is missing, unverified, or absent from your evidence, that is a fact you never looked up: call your tools and read the source that has it. Do not reword, generalise, or hedge the previous answer to work around the gap. Then answer again."
+  },
+  "node": {
+   "ok": "A reviewer scored your answer 1.5/10 (needs >= 2). Feedback: {x} }\nIf the feedback says a value is missing, unverified, or absent from your evidence, that is a fact you never looked up: call your tools and read the source that has it. Do not reword, generalise, or hedge the previous answer to work around the gap. Then answer again."
+  }
+ },
+ "validate::critique_feedback/ints and text": {
+  "py": {
+   "ok": "A reviewer scored your answer 3/10 (needs >= 4). Feedback: needs a citation\nIf the feedback says a value is missing, unverified, or absent from your evidence, that is a fact you never looked up: call your tools and read the source that has it. Do not reword, generalise, or hedge the previous answer to work around the gap. Then answer again."
+  },
+  "node": {
+   "ok": "A reviewer scored your answer 3/10 (needs >= 4). Feedback: needs a citation\nIf the feedback says a value is missing, unverified, or absent from your evidence, that is a fact you never looked up: call your tools and read the source that has it. Do not reword, generalise, or hedge the previous answer to work around the gap. Then answer again."
+  }
+ },
+ "validate::critique_feedback/odd values": {
+  "py": {
+   "ok": "A reviewer scored your answer None/10 (needs >= True). Feedback: ['a', 1]\nIf the feedback says a value is missing, unverified, or absent from your evidence, that is a fact you never looked up: call your tools and read the source that has it. Do not reword, generalise, or hedge the previous answer to work around the gap. Then answer again."
+  },
+  "node": {
+   "ok": "A reviewer scored your answer None/10 (needs >= True). Feedback: ['a', 1]\nIf the feedback says a value is missing, unverified, or absent from your evidence, that is a fact you never looked up: call your tools and read the source that has it. Do not reword, generalise, or hedge the previous answer to work around the gap. Then answer again."
+  }
+ },
  "validate::document_error/$' and $&": {
   "py": {
    "ok": "error: 'A1' does not match '^[a-z]+$' $& $1"
@@ -3092,12 +3127,20 @@
    "ok": "error: 1.5"
   }
  },
+ "validate::document_error/a huge integer": {
+  "py": {
+   "ok": "error: 100000000000000000000"
+  },
+  "node": {
+   "ok": "error: 100000000000000000000"
+  }
+ },
  "validate::document_error/a list": {
   "py": {
    "ok": "error: ['a', 1]"
   },
   "node": {
-   "ok": "error: a,1"
+   "ok": "error: ['a', 1]"
   }
  },
  "validate::document_error/a lone surrogate": {
@@ -3106,6 +3149,38 @@
   },
   "node": {
    "ok": "error: a\ud800b"
+  }
+ },
+ "validate::document_error/a negative float": {
+  "py": {
+   "ok": "error: -0.5"
+  },
+  "node": {
+   "ok": "error: -0.5"
+  }
+ },
+ "validate::document_error/a nested list and object": {
+  "py": {
+   "ok": "error: [[1, None], {'b': True}]"
+  },
+  "node": {
+   "ok": "error: [[1, None], {'b': True}]"
+  }
+ },
+ "validate::document_error/an empty list": {
+  "py": {
+   "ok": "error: []"
+  },
+  "node": {
+   "ok": "error: []"
+  }
+ },
+ "validate::document_error/an empty object": {
+  "py": {
+   "ok": "error: {}"
+  },
+  "node": {
+   "ok": "error: {}"
   }
  },
  "validate::document_error/an int": {
@@ -3129,7 +3204,7 @@
    "ok": "error: {'a': 1}"
   },
   "node": {
-   "ok": "error: [object Object]"
+   "ok": "error: {'a': 1}"
   }
  },
  "validate::document_error/astral": {
@@ -3161,7 +3236,7 @@
    "ok": "error: None"
   },
   "node": {
-   "ok": "error: null"
+   "ok": "error: None"
   }
  },
  "validate::document_error/true": {
@@ -3169,7 +3244,7 @@
    "ok": "error: True"
   },
   "node": {
-   "ok": "error: true"
+   "ok": "error: True"
   }
  },
  "validate::document_manifest/a boolean count": {
@@ -3177,7 +3252,17 @@
    "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  NOT in those rows: True embedded file(s), 10 bytes, anchored to this part"
   },
   "node": {
-   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  NOT in those rows: true embedded file(s), 10 bytes, anchored to this part"
+   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  NOT in those rows: True embedded file(s), 10 bytes, anchored to this part"
+  }
+ },
+ "validate::document_manifest/a document entry without document": {
+  "py": {
+   "threw": "KeyError",
+   "message": "'document'"
+  },
+  "node": {
+   "threw": "KeyError",
+   "message": "'document'"
   }
  },
  "validate::document_manifest/a document with null omissions": {
@@ -3204,13 +3289,42 @@
    "ok": "d.xlsx (xlsx) part 1.5 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  NOT in those rows: 2 embedded file(s), 1.5 bytes, anchored to this part"
   }
  },
+ "validate::document_manifest/a list document in documents": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unhashable type: 'list'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unhashable type: 'list'"
+  }
+ },
+ "validate::document_manifest/a list document, documents given": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unhashable type: 'list'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unhashable type: 'list'"
+  }
+ },
+ "validate::document_manifest/a list document, no documents": {
+  "py": {
+   "ok": "['a'] (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2"
+  },
+  "node": {
+   "ok": "['a'] (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2"
+  }
+ },
  "validate::document_manifest/a media omission without size": {
   "py": {
    "threw": "KeyError",
    "message": "'size'"
   },
   "node": {
-   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  NOT in those rows: 2 embedded file(s), 0 bytes, anchored to this part"
+   "threw": "KeyError",
+   "message": "'size'"
   }
  },
  "validate::document_manifest/a number-format omission without where": {
@@ -3219,7 +3333,8 @@
    "message": "'where'"
   },
   "node": {
-   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  column(s) : 2 cell(s) store a NUMBER under the date/time format w — this reader renders the stored serial number verbatim and does not convert it to a date; convert it with that format code if you need one"
+   "threw": "KeyError",
+   "message": "'where'"
   }
  },
  "validate::document_manifest/a part without rows": {
@@ -3228,8 +3343,8 @@
    "message": "'rows'"
   },
   "node": {
-   "threw": "TypeError",
-   "message": "Cannot read properties of undefined (reading 'length')"
+   "threw": "KeyError",
+   "message": "'rows'"
   }
  },
  "validate::document_manifest/a row count of 0": {
@@ -3240,14 +3355,34 @@
    "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 0 rows, numbered 0 to -1"
   }
  },
+ "validate::document_manifest/a string row count": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for -: 'str' and 'int'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for -: 'str' and 'int'"
+  }
+ },
+ "validate::document_manifest/an omission that is a string": {
+  "py": {
+   "threw": "TypeError",
+   "message": "string indices must be integers, not 'str'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "string indices must be integers, not 'str'"
+  }
+ },
  "validate::document_manifest/an omission without subject": {
   "py": {
    "threw": "KeyError",
    "message": "'subject'"
   },
   "node": {
-   "threw": "BantamError",
-   "message": "contract template wants field 'subject'"
+   "threw": "KeyError",
+   "message": "'subject'"
   }
  },
  "validate::document_manifest/an omission without what": {
@@ -3256,7 +3391,8 @@
    "message": "'what'"
   },
   "node": {
-   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  NOT in those rows: 2 brand-new ()"
+   "threw": "KeyError",
+   "message": "'what'"
   }
  },
  "validate::document_manifest/braces and astral text in values": {
@@ -3307,6 +3443,16 @@
    "ok": "d.xlsx: the file also holds 2 embedded file(s) (images) totalling 10 bytes, which no row can carry — this reader renders no image or embedded object\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\nother.xlsx: the file also holds 2 embedded file(s) (images) totalling 10 bytes, which no row can carry — this reader renders no image or embedded object\n  2 of those 0 rows carry no cell value at all and render as an empty line"
   }
  },
+ "validate::document_manifest/parts not a list": {
+  "py": {
+   "threw": "TypeError",
+   "message": "'int' object is not iterable"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "'int' object is not iterable"
+  }
+ },
  "validate::document_manifest/rows 0, 1, 2 and 5": {
   "py": {
    "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: a\nd.xlsx (xlsx) part 0 \"Sheet1\": 5 rows, numbered 0 to 4\n  row 0 is the header: h\n  row 1 is the first data row: a\n  row 4 is the last data row: d"
@@ -3323,13 +3469,34 @@
    "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  this part rendered NO row: the page ran 1 text-showing operator(s) that put no character on the page at all, neither one this reader could map nor one it had to drop. It draws 0 image(s), 0 bytes, that no row can carry — no row means this reader recovered no text from the page, which is NOT the same as the page being empty, and there is no OCR here"
   }
  },
+ "validate::document_manifest/unread-page a float string": {
+  "py": {
+   "threw": "ValueError",
+   "message": "invalid literal for int() with base 10: '1.5'"
+  },
+  "node": {
+   "threw": "ValueError",
+   "message": "invalid literal for int() with base 10: '1.5'"
+  }
+ },
+ "validate::document_manifest/unread-page a list show_ops": {
+  "py": {
+   "threw": "TypeError",
+   "message": "int() argument must be a string, a bytes-like object or a real number, not 'list'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "int() argument must be a string, a bytes-like object or a real number, not 'list'"
+  }
+ },
  "validate::document_manifest/unread-page a non-numeric string": {
   "py": {
    "threw": "ValueError",
    "message": "invalid literal for int() with base 10: 'x'"
   },
   "node": {
-   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  this part rendered NO row: the page ran NaN text-showing operator(s) that put no character on the page at all, neither one this reader could map nor one it had to drop. It draws 0 image(s), 0 bytes, that no row can carry — no row means this reader recovered no text from the page, which is NOT the same as the page being empty, and there is no OCR here"
+   "threw": "ValueError",
+   "message": "invalid literal for int() with base 10: 'x'"
   }
  },
  "validate::document_manifest/unread-page a null show_ops": {
@@ -3338,7 +3505,18 @@
    "message": "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"
   },
   "node": {
-   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  this part rendered NO row: the page ran no text-showing operator at all, so nothing on it was ever text. It draws 0 image(s), 0 bytes, that no row can carry — no row means this reader recovered no text from the page, which is NOT the same as the page being empty, and there is no OCR here"
+   "threw": "TypeError",
+   "message": "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"
+  }
+ },
+ "validate::document_manifest/unread-page facts a list": {
+  "py": {
+   "threw": "AttributeError",
+   "message": "'list' object has no attribute 'get'"
+  },
+  "node": {
+   "threw": "AttributeError",
+   "message": "'list' object has no attribute 'get'"
   }
  },
  "validate::document_manifest/unread-page float facts": {
@@ -3397,6 +3575,14 @@
    "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  this part rendered NO row: the page ran 3 text-showing operator(s) and every one of the 2 character(s) they showed came through a font that declares no character map, so this reader dropped them rather than guess at them. It draws 0 image(s), 0 bytes, that no row can carry — no row means this reader recovered no text from the page, which is NOT the same as the page being empty, and there is no OCR here"
   }
  },
+ "validate::document_manifest/unread-page string facts with spaces and underscores": {
+  "py": {
+   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  this part rendered NO row: the page ran 10 text-showing operator(s) and every one of the -2 character(s) they showed came through a font that declares no character map, so this reader dropped them rather than guess at them. It draws 0 image(s), 0 bytes, that no row can carry — no row means this reader recovered no text from the page, which is NOT the same as the page being empty, and there is no OCR here"
+  },
+  "node": {
+   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  this part rendered NO row: the page ran 10 text-showing operator(s) and every one of the -2 character(s) they showed came through a font that declares no character map, so this reader dropped them rather than guess at them. It draws 0 image(s), 0 bytes, that no row can carry — no row means this reader recovered no text from the page, which is NOT the same as the page being empty, and there is no OCR here"
+  }
+ },
  "validate::document_manifest/unread-page unmapped": {
   "py": {
    "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  this part rendered NO row: the page ran 3 text-showing operator(s) and every one of the 2 character(s) they showed came through a font that declares no character map, so this reader dropped them rather than guess at them. It draws 1 image(s), 9 bytes, that no row can carry — no row means this reader recovered no text from the page, which is NOT the same as the page being empty, and there is no OCR here"
@@ -3413,12 +3599,50 @@
    "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  this part rendered NO row: the page ran 3 text-showing operator(s) and this reader mapped every one of the 1 character(s) they showed, and every one of those characters is WHITESPACE — the text was recovered and it carries nothing, which is a fact about the page and not a failure of this reader. It draws 0 image(s), 0 bytes, that no row can carry — no row means this reader recovered no text from the page, which is NOT the same as the page being empty, and there is no OCR here"
   }
  },
+ "validate::document_manifest/where a string": {
+  "py": {
+   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  column(s) A, B: 2 cell(s) store a NUMBER under the date/time format images — this reader renders the stored serial number verbatim and does not convert it to a date; convert it with that format code if you need one"
+  },
+  "node": {
+   "ok": "d.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2\n  row 0 is the header: h\n  row 1 is the first data row: r1\n  row 2 is the last data row: r2\n  column(s) A, B: 2 cell(s) store a NUMBER under the date/time format images — this reader renders the stored serial number verbatim and does not convert it to a date; convert it with that format code if you need one"
+  }
+ },
+ "validate::document_manifest/where holding a number": {
+  "py": {
+   "threw": "TypeError",
+   "message": "sequence item 1: expected str instance, int found"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "sequence item 1: expected str instance, int found"
+  }
+ },
  "validate::document_offset_past_end/a float row count": {
   "py": {
    "ok": "error: offset 5 is past the end of \"Sheet1\", which has 2.5 rows numbered 0 to 1.5"
   },
   "node": {
    "ok": "error: offset 5 is past the end of \"Sheet1\", which has 2.5 rows numbered 0 to 1.5"
+  }
+ },
+ "validate::document_offset_past_end/a null row count": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for -: 'NoneType' and 'int'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for -: 'NoneType' and 'int'"
+  }
+ },
+ "validate::document_offset_past_end/a string row count": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for -: 'str' and 'int'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for -: 'str' and 'int'"
   }
  },
  "validate::document_offset_past_end/no rows": {
@@ -3469,6 +3693,24 @@
    "ok": "d \"p\" rows -2--1 of 3; each line below begins with its own row number\n-2\ta\n-1\tb\nmore rows follow: call document_read again with offset=0"
   }
  },
+ "validate::document_page/a non-string row": {
+  "py": {
+   "ok": "d \"p\" rows 0-3 of 4; each line below begins with its own row number\n0\ta\n1\t2\n2\tNone\n3\t{'k': 1}\nthat was the last row of \"p\""
+  },
+  "node": {
+   "ok": "d \"p\" rows 0-3 of 4; each line below begins with its own row number\n0\ta\n1\t2\n2\tNone\n3\t{'k': 1}\nthat was the last row of \"p\""
+  }
+ },
+ "validate::document_page/a string offset": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  }
+ },
  "validate::document_page/an empty page": {
   "py": {
    "ok": "d.xlsx \"Sheet1\" rows 30-30 of 30; each line below begins with its own row number\nthat was the last row of \"Sheet1\""
@@ -3479,8 +3721,8 @@
  },
  "validate::document_page/an unknown next key": {
   "py": {
-   "threw": "KeyError",
-   "message": "'nope'"
+   "threw": "BantamError",
+   "message": "contract missing key: nope"
   },
   "node": {
    "threw": "BantamError",
@@ -3493,6 +3735,16 @@
   },
   "node": {
    "ok": "d \"p\" rows 0-2 of 3; each line below begins with its own row number\n0\ta\tb\n1\tc\nd\n2\t\nthat was the last row of \"p\""
+  }
+ },
+ "validate::document_page/rows null": {
+  "py": {
+   "threw": "TypeError",
+   "message": "'NoneType' object is not iterable"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "'NoneType' object is not iterable"
   }
  },
  "validate::document_page/the bantamkit_read continuation": {
@@ -3517,6 +3769,116 @@
   },
   "node": {
    "ok": "d.xlsx \"Sheet1\" rows 0-0 of 30; each line below begins with its own row number\n0\ta\nrow 0 was too long for one page and was cut: 2048 bytes dropped\nmore rows follow: call document_read again with offset=1"
+  }
+ },
+ "validate::document_paste/a boolean row count": {
+  "py": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": True rows, numbered 0 to 0; 1 of them are shown below.\n  rows 0 to 0 are shown, which is every row of \"Sheet1\": this copy is COMPLETE.\na"
+  },
+  "node": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": True rows, numbered 0 to 0; 1 of them are shown below.\n  rows 0 to 0 are shown, which is every row of \"Sheet1\": this copy is COMPLETE.\na"
+  }
+ },
+ "validate::document_paste/a float row count": {
+  "py": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 2.5 rows, numbered 0 to 1.5; 1 of them are shown below.\n  rows 0 to 0 are shown; rows 1 to 1.5 of \"Sheet1\" are NOT shown and no tool is attached that can fetch them. This copy is PARTIAL.\na"
+  },
+  "node": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 2.5 rows, numbered 0 to 1.5; 1 of them are shown below.\n  rows 0 to 0 are shown; rows 1 to 1.5 of \"Sheet1\" are NOT shown and no tool is attached that can fetch them. This copy is PARTIAL.\na"
+  }
+ },
+ "validate::document_paste/a non-string row": {
+  "py": {
+   "threw": "TypeError",
+   "message": "sequence item 4: expected str instance, int found"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "sequence item 4: expected str instance, int found"
+  }
+ },
+ "validate::document_paste/a part without row_count": {
+  "py": {
+   "threw": "KeyError",
+   "message": "'row_count'"
+  },
+  "node": {
+   "threw": "KeyError",
+   "message": "'row_count'"
+  }
+ },
+ "validate::document_paste/complete": {
+  "py": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2; 3 of them are shown below.\n  rows 0 to 2 are shown, which is every row of \"Sheet1\": this copy is COMPLETE.\nh\nr1\nr2"
+  },
+  "node": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2; 3 of them are shown below.\n  rows 0 to 2 are shown, which is every row of \"Sheet1\": this copy is COMPLETE.\nh\nr1\nr2"
+  }
+ },
+ "validate::document_paste/no parts": {
+  "py": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header."
+  },
+  "node": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header."
+  }
+ },
+ "validate::document_paste/nothing fitted": {
+  "py": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2; 0 of them are shown below.\n  no rows of \"Sheet1\" are shown and no tool is attached that can fetch them."
+  },
+  "node": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2; 0 of them are shown below.\n  no rows of \"Sheet1\" are shown and no tool is attached that can fetch them."
+  }
+ },
+ "validate::document_paste/partial": {
+  "py": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2; 1 of them are shown below.\n  rows 0 to 0 are shown; rows 1 to 2 of \"Sheet1\" are NOT shown and no tool is attached that can fetch them. This copy is PARTIAL.\nh"
+  },
+  "node": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2; 1 of them are shown below.\n  rows 0 to 0 are shown; rows 1 to 2 of \"Sheet1\" are NOT shown and no tool is attached that can fetch them. This copy is PARTIAL.\nh"
+  }
+ },
+ "validate::document_paste/three parts": {
+  "py": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2; 3 of them are shown below.\n  rows 0 to 2 are shown, which is every row of \"Sheet1\": this copy is COMPLETE.\nh\nr1\nr2\nd.xlsx (xlsx) part 1 \"S2\": 9 rows, numbered 0 to 8; 1 of them are shown below.\n  rows 0 to 0 are shown; rows 1 to 8 of \"S2\" are NOT shown and no tool is attached that can fetch them. This copy is PARTIAL.\nx\nd.xlsx (xlsx) part 0 \"S3\": 3 rows, numbered 0 to 2; 0 of them are shown below.\n  no rows of \"S3\" are shown and no tool is attached that can fetch them."
+  },
+  "node": {
+   "ok": "The following document content is attached to this task. Fields in a row are separated by tabs, rows are given in order, and row 0 of each part is its header.\nd.xlsx (xlsx) part 0 \"Sheet1\": 3 rows, numbered 0 to 2; 3 of them are shown below.\n  rows 0 to 2 are shown, which is every row of \"Sheet1\": this copy is COMPLETE.\nh\nr1\nr2\nd.xlsx (xlsx) part 1 \"S2\": 9 rows, numbered 0 to 8; 1 of them are shown below.\n  rows 0 to 0 are shown; rows 1 to 8 of \"S2\" are NOT shown and no tool is attached that can fetch them. This copy is PARTIAL.\nx\nd.xlsx (xlsx) part 0 \"S3\": 3 rows, numbered 0 to 2; 0 of them are shown below.\n  no rows of \"S3\" are shown and no tool is attached that can fetch them."
+  }
+ },
+ "validate::document_unknown/a non-string name": {
+  "py": {
+   "threw": "TypeError",
+   "message": "sequence item 1: expected str instance, int found"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "sequence item 1: expected str instance, int found"
+  }
+ },
+ "validate::document_unknown/a string of names": {
+  "py": {
+   "ok": "error: no document named x; this task has: a, b"
+  },
+  "node": {
+   "ok": "error: no document named x; this task has: a, b"
+  }
+ },
+ "validate::document_unknown/none": {
+  "py": {
+   "ok": "error: no document named x; this task has: "
+  },
+  "node": {
+   "ok": "error: no document named x; this task has: "
+  }
+ },
+ "validate::document_unknown/two documents": {
+  "py": {
+   "ok": "error: no document named x.xlsx; this task has: a.xlsx, b.csv"
+  },
+  "node": {
+   "ok": "error: no document named x.xlsx; this task has: a.xlsx, b.csv"
   }
  },
  "validate::error/APIError 404 bbbbbbbbbbbbbbbbbbbbbbbbbbb": {
@@ -3877,6 +4239,14 @@
   },
   "node": {
    "ok": false
+  }
+ },
+ "validate::json_answer_retry": {
+  "py": {
+   "ok": "Your answer contains no JSON. Restate your final answer as ONLY the JSON requested by the task, with no prose around it."
+  },
+  "node": {
+   "ok": "Your answer contains no JSON. Restate your final answer as ONLY the JSON requested by the task, with no prose around it."
   }
  },
  "validate::load_contract/CRLF line ends": {
@@ -5853,62 +6223,116 @@
    }
   }
  },
- "validate::parse_error_message template/a field holding a space": {
+ "validate::loop_note/null": {
   "py": {
-   "threw": "KeyError",
-   "message": "' detail '"
+   "ok": "(you have now received this exact result None times; it will not change. Do something different or give your final answer now)"
+  },
+  "node": {
+   "ok": "(you have now received this exact result None times; it will not change. Do something different or give your final answer now)"
+  }
+ },
+ "validate::loop_note/three": {
+  "py": {
+   "ok": "(you have now received this exact result 3 times; it will not change. Do something different or give your final answer now)"
+  },
+  "node": {
+   "ok": "(you have now received this exact result 3 times; it will not change. Do something different or give your final answer now)"
+  }
+ },
+ "validate::loop_warn": {
+  "py": {
+   "ok": "(STOP calling tools. Give your final answer now, in exactly the format the task asked for.)"
+  },
+  "node": {
+   "ok": "(STOP calling tools. Give your final answer now, in exactly the format the task asked for.)"
+  }
+ },
+ "validate::parse_error_message template/a brace inside a field": {
+  "py": {
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field 'de{tail'"
   },
   "node": {
    "threw": "BantamError",
-   "message": "contract template wants field ' detail '"
+   "message": "contract template 'parse_error' wants field 'de{tail'"
+  }
+ },
+ "validate::parse_error_message template/a field holding a space": {
+  "py": {
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field ' detail '"
+  },
+  "node": {
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field ' detail '"
   }
  },
  "validate::parse_error_message template/a lone { at the end": {
   "py": {
-   "threw": "ValueError",
-   "message": "Single '{' encountered in format string"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' has an unmatched '{'"
   },
   "node": {
    "threw": "BantamError",
-   "message": "unmatched '{' in contract template"
+   "message": "contract template 'parse_error' has an unmatched '{'"
   }
  },
  "validate::parse_error_message template/a lone }": {
   "py": {
-   "threw": "ValueError",
-   "message": "Single '}' encountered in format string"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' has an unmatched '}'"
   },
   "node": {
-   "ok": "got } D"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' has an unmatched '}'"
+  }
+ },
+ "validate::parse_error_message template/a lone } at the end": {
+  "py": {
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' has an unmatched '}'"
+  },
+  "node": {
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' has an unmatched '}'"
   }
  },
  "validate::parse_error_message template/an unknown field": {
   "py": {
-   "threw": "KeyError",
-   "message": "'nope'"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field 'nope'"
   },
   "node": {
    "threw": "BantamError",
-   "message": "contract template wants field 'nope'"
+   "message": "contract template 'parse_error' wants field 'nope'"
   }
  },
  "validate::parse_error_message template/attribute {detail.x}": {
   "py": {
-   "threw": "AttributeError",
-   "message": "'str' object has no attribute 'x'"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field 'detail.x'"
   },
   "node": {
    "threw": "BantamError",
-   "message": "contract template wants field 'detail.x'"
+   "message": "contract template 'parse_error' wants field 'detail.x'"
+  }
+ },
+ "validate::parse_error_message template/braces around a field": {
+  "py": {
+   "ok": "{D}"
+  },
+  "node": {
+   "ok": "{D}"
   }
  },
  "validate::parse_error_message template/conversion {detail!r}": {
   "py": {
-   "ok": "got 'D'"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field 'detail!r'"
   },
   "node": {
    "threw": "BantamError",
-   "message": "contract template wants field 'detail!r'"
+   "message": "contract template 'parse_error' wants field 'detail!r'"
   }
  },
  "validate::parse_error_message template/doubled braces": {
@@ -5921,40 +6345,50 @@
  },
  "validate::parse_error_message template/empty {}": {
   "py": {
-   "threw": "IndexError",
-   "message": "Replacement index 0 out of range for positional args tuple"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field ''"
   },
   "node": {
    "threw": "BantamError",
-   "message": "contract template wants field ''"
+   "message": "contract template 'parse_error' wants field ''"
   }
  },
  "validate::parse_error_message template/format spec {detail:>12}": {
   "py": {
-   "ok": "got            D"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field 'detail:>12'"
   },
   "node": {
    "threw": "BantamError",
-   "message": "contract template wants field 'detail:>12'"
+   "message": "contract template 'parse_error' wants field 'detail:>12'"
   }
  },
  "validate::parse_error_message template/index {detail[0]}": {
   "py": {
-   "ok": "got D"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field 'detail[0]'"
   },
   "node": {
    "threw": "BantamError",
-   "message": "contract template wants field 'detail[0]'"
+   "message": "contract template 'parse_error' wants field 'detail[0]'"
+  }
+ },
+ "validate::parse_error_message template/no field at all": {
+  "py": {
+   "ok": "plain"
+  },
+  "node": {
+   "ok": "plain"
   }
  },
  "validate::parse_error_message template/positional {0}": {
   "py": {
-   "threw": "IndexError",
-   "message": "Replacement index 0 out of range for positional args tuple"
+   "threw": "BantamError",
+   "message": "contract template 'parse_error' wants field '0'"
   },
   "node": {
    "threw": "BantamError",
-   "message": "contract template wants field '0'"
+   "message": "contract template 'parse_error' wants field '0'"
   }
  },
  "validate::parse_error_message/$' and $&": {
@@ -5978,7 +6412,7 @@
    "ok": "output was not parseable JSON: ['a', 1]"
   },
   "node": {
-   "ok": "output was not parseable JSON: a,1"
+   "ok": "output was not parseable JSON: ['a', 1]"
   }
  },
  "validate::parse_error_message/a lone surrogate": {
@@ -6010,7 +6444,7 @@
    "ok": "output was not parseable JSON: {'a': 1}"
   },
   "node": {
-   "ok": "output was not parseable JSON: [object Object]"
+   "ok": "output was not parseable JSON: {'a': 1}"
   }
  },
  "validate::parse_error_message/astral": {
@@ -6042,7 +6476,7 @@
    "ok": "output was not parseable JSON: None"
   },
   "node": {
-   "ok": "output was not parseable JSON: null"
+   "ok": "output was not parseable JSON: None"
   }
  },
  "validate::parse_error_message/true": {
@@ -6050,7 +6484,7 @@
    "ok": "output was not parseable JSON: True"
   },
   "node": {
-   "ok": "output was not parseable JSON: true"
+   "ok": "output was not parseable JSON: True"
   }
  },
  "validate::rank/-0 ties 0": {
@@ -6587,6 +7021,30 @@
    "ok": "JSON does not match schema at 'root': [1] is not of type 'object'"
   }
  },
+ "validate::schema_instruction/an empty schema": {
+  "py": {
+   "ok": "Return ONLY a JSON object matching this JSON Schema. No prose.\n{}"
+  },
+  "node": {
+   "ok": "Return ONLY a JSON object matching this JSON Schema. No prose.\n{}"
+  }
+ },
+ "validate::schema_instruction/an object schema": {
+  "py": {
+   "ok": "Return ONLY a JSON object matching this JSON Schema. No prose.\n{\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"string\", \"minLength\": 1}}, \"required\": [\"a\"]}"
+  },
+  "node": {
+   "ok": "Return ONLY a JSON object matching this JSON Schema. No prose.\n{\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"string\", \"minLength\": 1}}, \"required\": [\"a\"]}"
+  }
+ },
+ "validate::schema_instruction/non-ASCII, a float and null": {
+  "py": {
+   "ok": "Return ONLY a JSON object matching this JSON Schema. No prose.\n{\"description\": \"\\u0e44\\u0e17\\u0e22 \\ud83d\\udc14\", \"minimum\": 1.5, \"default\": null}"
+  },
+  "node": {
+   "ok": "Return ONLY a JSON object matching this JSON Schema. No prose.\n{\"description\": \"\\u0e44\\u0e17\\u0e22 \\ud83d\\udc14\", \"minimum\": 1.5, \"default\": null}"
+  }
+ },
  "validate::schema_retry_feedback/$' and $&": {
   "py": {
    "ok": "'A1' does not match '^[a-z]+$' $& $1\nReturn ONLY a JSON object matching the schema."
@@ -7013,6 +7471,94 @@
    }
   }
  },
+ "validate::tool_argument_types/a number": {
+  "py": {
+   "threw": "TypeError",
+   "message": "cannot unpack non-iterable int object"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "cannot unpack non-iterable int object"
+  }
+ },
+ "validate::tool_argument_types/four values": {
+  "py": {
+   "threw": "ValueError",
+   "message": "too many values to unpack (expected 3)"
+  },
+  "node": {
+   "threw": "ValueError",
+   "message": "too many values to unpack (expected 3)"
+  }
+ },
+ "validate::tool_argument_types/none": {
+  "py": {
+   "ok": "error: t was called with the wrong type of argument. . fix the arguments and retry."
+  },
+  "node": {
+   "ok": "error: t was called with the wrong type of argument. . fix the arguments and retry."
+  }
+ },
+ "validate::tool_argument_types/one": {
+  "py": {
+   "ok": "error: t was called with the wrong type of argument. name must be type string, not type object. fix the arguments and retry."
+  },
+  "node": {
+   "ok": "error: t was called with the wrong type of argument. name must be type string, not type object. fix the arguments and retry."
+  }
+ },
+ "validate::tool_argument_types/three": {
+  "py": {
+   "ok": "error: t was called with the wrong type of argument. a must be type string, not type integer; b must be type integer, not type string; c must be type array, not type null. fix the arguments and retry."
+  },
+  "node": {
+   "ok": "error: t was called with the wrong type of argument. a must be type string, not type integer; b must be type integer, not type string; c must be type array, not type null. fix the arguments and retry."
+  }
+ },
+ "validate::tool_argument_types/two values": {
+  "py": {
+   "threw": "ValueError",
+   "message": "not enough values to unpack (expected 3, got 2)"
+  },
+  "node": {
+   "threw": "ValueError",
+   "message": "not enough values to unpack (expected 3, got 2)"
+  }
+ },
+ "validate::tool_arguments/a non-string name": {
+  "py": {
+   "threw": "TypeError",
+   "message": "sequence item 1: expected str instance, int found"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "sequence item 1: expected str instance, int found"
+  }
+ },
+ "validate::tool_arguments/none": {
+  "py": {
+   "ok": "error: t takes no arguments at all. call it with none and retry."
+  },
+  "node": {
+   "ok": "error: t takes no arguments at all. call it with none and retry."
+  }
+ },
+ "validate::tool_arguments/null": {
+  "py": {
+   "ok": "error: t takes no arguments at all. call it with none and retry."
+  },
+  "node": {
+   "ok": "error: t takes no arguments at all. call it with none and retry."
+  }
+ },
+ "validate::tool_arguments/two": {
+  "py": {
+   "ok": "error: t does not take the arguments it was given. it takes: a, b. fix the arguments and retry."
+  },
+  "node": {
+   "ok": "error: t does not take the arguments it was given. it takes: a, b. fix the arguments and retry."
+  }
+ },
  "validate::tool_failed/$' and $&": {
   "py": {
    "ok": "error: 'A1' does not match '^[a-z]+$' $& $1 failed: 'A1' does not match '^[a-z]+$' $& $1. fix the arguments and retry."
@@ -7053,12 +7599,52 @@
    "ok": "error: t failed: 1.5. fix the arguments and retry."
   }
  },
+ "validate::tool_failed/detail a huge integer": {
+  "py": {
+   "ok": "error: t failed: 100000000000000000000. fix the arguments and retry."
+  },
+  "node": {
+   "ok": "error: t failed: 100000000000000000000. fix the arguments and retry."
+  }
+ },
  "validate::tool_failed/detail a list": {
   "py": {
    "ok": "error: t failed: ['a', 1]. fix the arguments and retry."
   },
   "node": {
-   "ok": "error: t failed: a,1. fix the arguments and retry."
+   "ok": "error: t failed: ['a', 1]. fix the arguments and retry."
+  }
+ },
+ "validate::tool_failed/detail a negative float": {
+  "py": {
+   "ok": "error: t failed: -0.5. fix the arguments and retry."
+  },
+  "node": {
+   "ok": "error: t failed: -0.5. fix the arguments and retry."
+  }
+ },
+ "validate::tool_failed/detail a nested list and object": {
+  "py": {
+   "ok": "error: t failed: [[1, None], {'b': True}]. fix the arguments and retry."
+  },
+  "node": {
+   "ok": "error: t failed: [[1, None], {'b': True}]. fix the arguments and retry."
+  }
+ },
+ "validate::tool_failed/detail an empty list": {
+  "py": {
+   "ok": "error: t failed: []. fix the arguments and retry."
+  },
+  "node": {
+   "ok": "error: t failed: []. fix the arguments and retry."
+  }
+ },
+ "validate::tool_failed/detail an empty object": {
+  "py": {
+   "ok": "error: t failed: {}. fix the arguments and retry."
+  },
+  "node": {
+   "ok": "error: t failed: {}. fix the arguments and retry."
   }
  },
  "validate::tool_failed/detail an int": {
@@ -7082,7 +7668,7 @@
    "ok": "error: t failed: {'a': 1}. fix the arguments and retry."
   },
   "node": {
-   "ok": "error: t failed: [object Object]. fix the arguments and retry."
+   "ok": "error: t failed: {'a': 1}. fix the arguments and retry."
   }
  },
  "validate::tool_failed/detail null": {
@@ -7090,7 +7676,7 @@
    "ok": "error: t failed: None. fix the arguments and retry."
   },
   "node": {
-   "ok": "error: t failed: null. fix the arguments and retry."
+   "ok": "error: t failed: None. fix the arguments and retry."
   }
  },
  "validate::tool_failed/detail true": {
@@ -7098,7 +7684,7 @@
    "ok": "error: t failed: True. fix the arguments and retry."
   },
   "node": {
-   "ok": "error: t failed: true. fix the arguments and retry."
+   "ok": "error: t failed: True. fix the arguments and retry."
   }
  },
  "validate::tool_failed/empty": {

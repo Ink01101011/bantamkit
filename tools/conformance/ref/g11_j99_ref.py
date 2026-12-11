@@ -83,6 +83,15 @@ def direct(fn: str, args: list):
     if fn == "required_keys":
         return list(contract.REQUIRED_KEYS)
     if fn in (
+        "schema_instruction",
+        "critique_feedback",
+        "json_answer_retry",
+        "loop_note",
+        "loop_warn",
+        "document_unknown",
+        "document_paste",
+        "tool_arguments",
+        "tool_argument_types",
         "schema_retry_feedback",
         "parse_error_message",
         "validation_error_message",

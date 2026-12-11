@@ -154,6 +154,11 @@ function packs(root, repoRoot) {
     'an unknown field': 'parse_error: "got {nope}"',
     'doubled braces': 'parse_error: "{{literal}} {detail}"',
     'a field holding a space': 'parse_error: "got { detail }"',
+    // J103-D5 (C6 enforced): more shapes of the one rule (`{name}` fields, `{{` / `}}`, nothing else).
+    'a lone } at the end': 'parse_error: "got {detail} }"',
+    'a brace inside a field': 'parse_error: "got {de{tail}"',
+    'braces around a field': 'parse_error: "{{{detail}}}"',
+    'no field at all': 'parse_error: "plain"',
   };
   const dirs = {};
   for (const [name, text] of Object.entries(CONTRACTS)) {
@@ -167,6 +172,13 @@ function packs(root, repoRoot) {
     mkdirSync(join(d, 'contracts'), { recursive: true });
     writeFileSync(join(d, 'contracts', 'default.yaml'), swap('parse_error', line));
     dirs[`template:${name}`] = d;
+  }
+  // J103-D5 (C8 enforced): a contract without a key that is not in REQUIRED_KEYS, which a renderer reads.
+  {
+    const d = join(root, 'packs', 'nokey-read-unknown-part');
+    mkdirSync(join(d, 'contracts'), { recursive: true });
+    writeFileSync(join(d, 'contracts', 'default.yaml'), lines.filter((l) => !l.startsWith('bantamkit_read_unknown_part:')).join('\n'));
+    dirs['nokey:bantamkit_read_unknown_part'] = d;
   }
   // One pack for the loaders: each file an odd shape of what a pack may hold.
   const p = join(root, 'packs', 'loaders');
@@ -294,6 +306,64 @@ function directSpecs(dirs) {
   add('bantamkit_read_unknown_part/three parts', 'bantamkit_read_unknown_part', ['x', '/p/d.xlsx', ['a', 'b', 'c']]);
   add('bantamkit_read_unknown_part/no parts', 'bantamkit_read_unknown_part', ['x', 'd', []]);
   add('bantamkit_read_unknown_part/a non-string part name', 'bantamkit_read_unknown_part', ['x', 'd', ['a', 1, null]]);
+  // J103-D5 (C6-C8 enforced, and the ten sentences only Python had, now generated on both).
+  add('bantamkit_read_unknown_part/a contract without the key', 'bantamkit_read_unknown_part', ['x', 'd', ['a']], 'nokey:bantamkit_read_unknown_part');
+  for (const [n, v] of [['a nested list and object', [[1, null], { b: true }]], ['an empty object', {}], ['an empty list', []], ['a huge integer', 1e20], ['a negative float', -0.5]]) {
+    add(`document_error/${n}`, 'document_error', [v]);
+    add(`tool_failed/detail ${n}`, 'tool_failed', ['t', v]);
+  }
+  add('document_page/rows null', 'document_page', ['d', 'p', 0, null, 3, null]);
+  add('document_page/a string offset', 'document_page', ['d', 'p', '1', ['a'], 3, null]);
+  add('document_page/a non-string row', 'document_page', ['d', 'p', 0, ['a', 2, null, { k: 1 }], 4, null]);
+  add('document_offset_past_end/a string row count', 'document_offset_past_end', ['Sheet1', 5, '3']);
+  add('document_offset_past_end/a null row count', 'document_offset_past_end', ['Sheet1', 5, null]);
+  add('document_manifest/a string row count', 'document_manifest', [[part({ row_count: '3' })]]);
+  add('document_manifest/a document entry without document', 'document_manifest', [[part()], [{ omissions: [omission()] }]]);
+  add('document_manifest/an omission that is a string', 'document_manifest', [[part({ omissions: ['media'] })]]);
+  add('document_manifest/where a string', 'document_manifest', [[part({ omissions: [omission({ subject: 'number-format', where: 'AB' })] })]]);
+  add('document_manifest/where holding a number', 'document_manifest', [[part({ omissions: [omission({ subject: 'number-format', where: ['A1', 2] })] })]]);
+  add('document_manifest/unread-page facts a list', 'document_manifest', [[part({ omissions: [{ subject: 'unread-page', count: 1, facts: [1] }] })]]);
+  add('document_manifest/unread-page string facts with spaces and underscores', 'document_manifest', [[part({ omissions: [{ subject: 'unread-page', count: 1, facts: { show_ops: ' 1_0 ', vouched: '+0', unmapped: '-2' } }] })]]);
+  add('document_manifest/unread-page a float string', 'document_manifest', [[part({ omissions: [{ subject: 'unread-page', count: 1, facts: { show_ops: '1.5' } }] })]]);
+  add('document_manifest/unread-page a list show_ops', 'document_manifest', [[part({ omissions: [{ subject: 'unread-page', count: 1, facts: { show_ops: [1] } }] })]]);
+  add('document_manifest/parts not a list', 'document_manifest', [5]);
+  add('document_manifest/a list document, documents given', 'document_manifest', [[part({ document: ['a'] })], [{ document: 'x', omissions: [] }]]);
+  add('document_manifest/a list document, no documents', 'document_manifest', [[part({ document: ['a'] })]]);
+  add('document_manifest/a list document in documents', 'document_manifest', [[part()], [{ document: ['a'], omissions: [] }]]);
+  add('schema_instruction/an object schema', 'schema_instruction', [{ type: 'object', properties: { a: { type: 'string', minLength: 1 } }, required: ['a'] }]);
+  add('schema_instruction/an empty schema', 'schema_instruction', [{}]);
+  add('schema_instruction/non-ASCII, a float and null', 'schema_instruction', [{ description: 'ไทย 🐔', minimum: 1.5, default: null }]);
+  add('critique_feedback/ints and text', 'critique_feedback', [3, 4, 'needs a citation']);
+  add('critique_feedback/odd values', 'critique_feedback', [null, true, ['a', 1]]);
+  add('critique_feedback/braces in the feedback', 'critique_feedback', [1.5, 2, '{x} }']);
+  add('json_answer_retry', 'json_answer_retry', []);
+  add('loop_note/three', 'loop_note', [3]);
+  add('loop_note/null', 'loop_note', [null]);
+  add('loop_warn', 'loop_warn', []);
+  add('document_unknown/two documents', 'document_unknown', ['x.xlsx', ['a.xlsx', 'b.csv']]);
+  add('document_unknown/none', 'document_unknown', ['x', []]);
+  add('document_unknown/a non-string name', 'document_unknown', ['x', ['a', 1]]);
+  add('document_unknown/a string of names', 'document_unknown', ['x', 'ab']);
+  const paste = (o) => ({ document: 'd.xlsx', kind: 'xlsx', index: 0, part: 'Sheet1', row_count: 3, rows: ['h', 'r1', 'r2'], ...o });
+  add('document_paste/complete', 'document_paste', [[paste()]]);
+  add('document_paste/partial', 'document_paste', [[paste({ rows: ['h'] })]]);
+  add('document_paste/nothing fitted', 'document_paste', [[paste({ rows: [] })]]);
+  add('document_paste/three parts', 'document_paste', [[paste(), paste({ part: 'S2', index: 1, rows: ['x'], row_count: 9 }), paste({ part: 'S3', rows: [] })]]);
+  add('document_paste/no parts', 'document_paste', [[]]);
+  add('document_paste/a part without row_count', 'document_paste', [[{ document: 'd', kind: 'k', index: 0, part: 'p', rows: ['a'] }]]);
+  add('document_paste/a non-string row', 'document_paste', [[paste({ rows: ['h', 2, 'r2'] })]]);
+  add('document_paste/a float row count', 'document_paste', [[paste({ row_count: 2.5, rows: ['a'] })]]);
+  add('document_paste/a boolean row count', 'document_paste', [[paste({ row_count: true, rows: ['a'] })]]);
+  add('tool_arguments/two', 'tool_arguments', ['t', ['a', 'b']]);
+  add('tool_arguments/none', 'tool_arguments', ['t', []]);
+  add('tool_arguments/null', 'tool_arguments', ['t', null]);
+  add('tool_arguments/a non-string name', 'tool_arguments', ['t', ['a', 2]]);
+  add('tool_argument_types/one', 'tool_argument_types', ['t', [['name', 'string', 'object']]]);
+  add('tool_argument_types/three', 'tool_argument_types', ['t', [['a', 'string', 'integer'], ['b', 'integer', 'string'], ['c', 'array', 'null']]]);
+  add('tool_argument_types/none', 'tool_argument_types', ['t', []]);
+  add('tool_argument_types/two values', 'tool_argument_types', ['t', [['a', 'b']]]);
+  add('tool_argument_types/four values', 'tool_argument_types', ['t', [['a', 'b', 'c', 'd']]]);
+  add('tool_argument_types/a number', 'tool_argument_types', ['t', [5]]);
   // ---- contract: extract_json and schema_error, the inputs `validate` does not hold
   for (const [n, t] of [
     ['a fence then U+001C', '```json\x1c{"a": 1}```'], ['a fence then U+0085', '```json\x85{"a": 1}```'], ['a fence then U+FEFF', '```json\ufeff{"a": 1}```'],
@@ -420,7 +490,7 @@ async function observeDirect(ctx, specs, dirs, home) {
     for (const [k, v] of Object.entries(data)) if (!(k in shipped) || shipped[k] !== v) out[k] = v;
     return { n: Object.keys(data).length, delta: out, missing: Object.keys(shipped).filter((k) => !(k in data)) };
   };
-  const camel = { schema_retry_feedback: 'schemaRetryFeedback', parse_error_message: 'parseErrorMessage', validation_error_message: 'validationErrorMessage', document_manifest: 'documentManifest', document_page: 'documentPage', document_offset_past_end: 'documentOffsetPastEnd', bantamkit_read_unknown_part: 'bantamkitReadUnknownPart', document_error: 'documentError', tool_failed: 'toolFailed', schema_error: 'schemaError' };
+  const camel = { schema_instruction: 'schemaInstruction', critique_feedback: 'critiqueFeedback', json_answer_retry: 'jsonAnswerRetry', loop_note: 'loopNote', loop_warn: 'loopWarn', document_unknown: 'documentUnknown', document_paste: 'documentPaste', tool_arguments: 'toolArguments', tool_argument_types: 'toolArgumentTypes', schema_retry_feedback: 'schemaRetryFeedback', parse_error_message: 'parseErrorMessage', validation_error_message: 'validationErrorMessage', document_manifest: 'documentManifest', document_page: 'documentPage', document_offset_past_end: 'documentOffsetPastEnd', bantamkit_read_unknown_part: 'bantamkitReadUnknownPart', document_error: 'documentError', tool_failed: 'toolFailed', schema_error: 'schemaError' };
   const node = (s) => {
     const f = s.fn;
     if (f === 'load_contract') return delta(c.loadContract(...s.args));
@@ -766,12 +836,9 @@ const FAMILIES = {
   // C1-C5 (a pack contract outside the subset, malformed, refused by YAML only, read apart, or empty /
   // a non-mapping) are enforced since J103-D4: `contractdoc.ts` is generated and both runtimes read a
   // contract with it (docs/porting.md, J103-D4, has the subset in one table).
-  C6: ['validate', 'a contract template is `str.format` on Python (positional and empty fields, `.attr`, `[i]`, `!r`, `:spec`, KeyError/IndexError/ValueError) and `{name}`-only `pyFormat` on Node (a BantamError for anything else, a lone `}` passed through); an operator editing a template would notice; recommended: neither exactly: `{name}` fields only (Node) and a lone brace refused (Python), one BantamError naming the template', [
-    'parse_error_message template/positional {0}', 'parse_error_message template/empty {}', 'parse_error_message template/attribute {detail.x}', 'parse_error_message template/index {detail[0]}', 'parse_error_message template/conversion {detail!r}', 'parse_error_message template/format spec {detail:>12}', 'parse_error_message template/a lone }', 'parse_error_message template/a lone { at the end', 'parse_error_message template/an unknown field', 'parse_error_message template/a field holding a space']],
-  C7: ['validate', 'a non-string detail or count is spelled by `str()` on Python (None, True, [\'a\', 1], {\'a\': 1}) and by `String()` on Node (null, true, a,1, [object Object]); a Python library caller passing an object would notice; recommended: Python (a `str()` runtime helper in generated code)', [
-    'document_error/null', 'tool_failed/detail null', 'parse_error_message/null', 'document_error/true', 'tool_failed/detail true', 'parse_error_message/true', 'document_error/a list', 'tool_failed/detail a list', 'parse_error_message/a list', 'document_error/an object', 'tool_failed/detail an object', 'parse_error_message/an object', 'document_manifest/a boolean count']],
-  C8: ['validate', 'a renderer handed a record missing a key or holding an odd value: Python raises (KeyError, ValueError/TypeError from int(), TypeError from join), Node defaults it (0, \'\', NaN printed as "ran NaN ... operator(s)") or raises its own error; a direct caller would notice; recommended: Python\'s raise where Node prints a default or NaN, Node\'s BantamError sentence for an unknown contract key', [
-    'document_manifest/unread-page a non-numeric string', 'document_manifest/unread-page a null show_ops', 'document_manifest/a media omission without size', 'document_manifest/a number-format omission without where', 'document_manifest/an omission without what', 'document_manifest/an omission without subject', 'document_manifest/a part without rows', 'document_page/an unknown next key', 'bantamkit_read_unknown_part/a non-string part name']],
+  // C6-C8 (a template outside `{name}` fields, a non-string field, a record missing a key or holding
+  // a value the builtin refuses, a contract without a key a renderer reads) are enforced since
+  // J103-D5: `contractrender.ts` is generated and both runtimes render with it.
   C9: ['validate', 'a model output nested 100,000 levels: both crash, Python RecursionError, Node RangeError; recommended: neither: one "nested too deeply" refusal, as G9 D12 was ruled', [
     'extract_json/nested 100,000 levels', 'schema_error/nested 100,000 levels']],
   C10: ['validate', 'the same refusal under two class names: Python ValueError, Node PyValueError; a caller catching by name would notice; recommended: Python (the builtin name)', [
