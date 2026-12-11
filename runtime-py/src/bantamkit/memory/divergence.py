@@ -34,11 +34,10 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import yaml
-
-from bantamkit.memory.factcodec import safe_load as factcodec_safe_load
+from bantamkit._generated.factfile import FactParseError, split_fact_text
+from bantamkit.memory.factcodec import load_frontmatter
 from bantamkit.memory.layers import MEMORY_DIR_ENV, resolve_project_store
-from bantamkit.memory.store import MemoryValidationError, well_formed_frontmatter
+from bantamkit.memory.store import MemoryValidationError
 
 from .. import stdlib312 as _stdlib312
 
@@ -579,18 +578,21 @@ def parse_fact(path: str | Path) -> StoredFact:
     except (OSError, UnicodeDecodeError) as e:
         raise MemoryValidationError(f"unreadable fact file {path}: {e}") from e
 
-    try:
-        head, front, body = text.split("---\n", 2)
-    except ValueError as e:
-        raise MemoryValidationError(f"malformed fact file {path}: no frontmatter fences") from e
+    # J103-BX (J103-BR m2): split and read as the store does, through the generated codec
+    # (`splitFactText`, then `load_frontmatter`, which applies #212's lone-surrogate rule). WAS
+    # `text.split("---\n", 2)` and `yaml.safe_load`, so a file the store saved (a description
+    # ending in `---`) was refused here, and a file the store refuses (an anchor) was read.
+    parts = split_fact_text(text)
+    if len(parts) != 3:
+        raise MemoryValidationError(f"malformed fact file {path}: no frontmatter fences")
+    head, front, body = parts
     if head.strip():
         raise MemoryValidationError(
             f"malformed fact file {path}: frontmatter is not at the top of the file"
         )
     try:
-        # #212: one lone-surrogate rule for every frontmatter read (`store.well_formed`).
-        meta = well_formed_frontmatter(front, factcodec_safe_load(front))
-    except yaml.YAMLError as e:
+        meta = load_frontmatter(front)
+    except FactParseError as e:
         raise MemoryValidationError(f"malformed fact file {path}: {e}") from e
     if not isinstance(meta, dict):
         raise MemoryValidationError(f"malformed fact file {path}: frontmatter is not a mapping")

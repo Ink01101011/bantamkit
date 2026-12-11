@@ -914,6 +914,12 @@ is data loss). No file that read before reads differently.
     sequence is outside this reader`), and a `-` followed by a no-break space is no item (`line <n>
     is not a root "key: value" mapping entry`); each was read as a path spelled with those
     characters. A grant is never read that the document did not spell.
+208. **`bantamkit.memory.parse_fact`, `read_store` and `compare_stores` read a fact file as the
+    store does** (J103-BX): split at the closing `---` line (`split_fact_text`) and read by the
+    package's own codec, not `str.split` and PyYAML. A description ending in `---` that the store
+    saved now reads (it was refused, `no 'type' at the top level`), a link `x---` no longer turns the
+    body into `---\n\nb`, and a file the store refuses (an anchor, a tag) is refused as malformed
+    (it was read).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
