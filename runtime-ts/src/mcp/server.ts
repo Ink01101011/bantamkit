@@ -92,6 +92,7 @@ import { ARG_MODELS, PyValidationFailure, validateArguments } from './pyargs.js'
 import { sdkJson } from './sdkjson.js';
 import {
   degradedConditions,
+  reportConditions,
   degradedNotice,
   SERVED_PROMPTS,
   SERVED_RESOURCE_TEMPLATES,
@@ -741,7 +742,7 @@ function runTool(
         statusReport(
           memory,
           log,
-          degradedConditions(memory, log),
+          reportConditions(memory, log),
           buildIdentity(version, sdkVersion()),
           MCP_TOOLS.length,
           SERVED_PROMPTS,
@@ -1363,7 +1364,7 @@ export function buildServer(
         ],
       };
     }
-    const conditions = degradedConditions(memory, log);
+    const conditions = reportConditions(memory, log);
     const report = statusReport(
       memory,
       log,

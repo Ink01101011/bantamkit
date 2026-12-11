@@ -313,6 +313,38 @@ export function loadGrants(projectStore: string): string[] {
   return grants;
 }
 
+/**
+ * J103-B7 (owner ruling 2026-12-12): `loadGrants`' refusal sentence for `projectStore`, or
+ * `null` when the config beside it is absent or read. Only the reader's `MemoryValidationError`
+ * is a refusal; any other error is not this answer and propagates.
+ */
+export function grantsRefusal(projectStore: string): string | null {
+  try {
+    loadGrants(projectStore);
+    return null;
+  } catch (e) {
+    if (e instanceof MemoryValidationError) return e.message;
+    throw e;
+  }
+}
+
+/**
+ * J103-B7: the one sentence a refused grants config is said out loud in, on the hooks' user
+ * channel and in `bantamkit_status`. `refusal` is the reader's own sentence (`grantsRefusal`),
+ * which names the config file and the reason; nothing here rewords it.
+ *
+ * FAIL-CLOSED, AND THE SENTENCE SAYS SO. `loadGrants` raises at construction on purpose ("a
+ * grant you wrote that is wrong is a mistake to surface ..., not silently drop"), so a refused
+ * config is never read as "no grants": the server refuses to start, and the prompt hook, which
+ * binds the same layered memory, recalls nothing.
+ */
+export function grantsRefusedNotice(refusal: string): string {
+  return (
+    "bantamkit refuses this project's memory grants config, so the MCP server cannot start " +
+    `with it and prompts get no recalled memory until it is fixed: ${refusal}`
+  );
+}
+
 // ------------------------------------------------------------------------- the config
 
 /**
