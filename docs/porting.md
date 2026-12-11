@@ -1040,7 +1040,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` and, G11, `experiment.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1070,6 +1070,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
   runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
+  runtime-ts/src/experiment.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -6471,7 +6472,7 @@ masked by the suite; one sentence is F13, J103-G2).
 | A1 | 2 | `BANTAMKIT_ASSETS=/x//y/`; `/x/y/.` | `/x/y` (pathlib-normalised `Path`) | `/x//y/`, `/x/y/.` (verbatim string) | the TYPE only (Q3b: Python keeps `Path`, Node a string; recorded language difference) | **Node moves** to Python's normalised VALUE | none | J103-D3 |
 | A2 | 2 | `load_tool('nameless')` (no `name`); `load_tool('list')` (`[1, 2]`) | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | a Tool with `name: undefined` (and every field undefined for the list) | no | **Node moves** to Python's raise | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | J103-D3 |
 | A3 | 12 | tool assets holding `NaN`, `12345678901234567890`, a BOM, `{"name": `, 100,000 levels; schemas `{"a": 1} x`, empty | CPython `json`: NaN read; the int exact; `JSONDecodeError: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: line 1 column 10 (char 9)`, `Extra data: line 1 column 10 (char 9)`; deep: `RecursionError` | `JSON.parse`: `SyntaxError` for NaN, the BOM, broken, trailing, empty (V8's sentences); the int rounded (`12345678901234567000`); deep: `RangeError` | no (pyjson carries the exact int) | **Node moves**: the loaders read through pyjson (CPython's answers) | CPython's `JSONDecodeError` sentences as pyjson prints them; deep nesting: the "nested too deeply" refusal of J103-A3 | J103-D3 (deep nesting: J103-DM) |
-| X1 | 3 | `rank([{id:'a', sha:'x'}, {id:'b', score:'-1', ...}], 'minimize')`; an entry without `id`; ids `2` and `1` | `KeyError: 'score'`; `KeyError: 'id'`; sorts the int ids (`1`, then `2`) | sorts the scoreless entry as 0; `TypeError: b is not iterable`; `TypeError: a is not iterable` | no | **Node moves** to Python (a missing key raises; ids compared as Python compares them) | `KeyError: 'score'`; `KeyError: 'id'` | J103-D2 |
+| X1 | 3 | `rank([{id:'a', sha:'x'}, {id:'b', score:'-1', ...}], 'minimize')`; an entry without `id`; ids `2` and `1` | `KeyError: 'score'`; `KeyError: 'id'`; sorts the int ids (`1`, then `2`) | sorts the scoreless entry as 0; `TypeError: b is not iterable`; `TypeError: a is not iterable` | no | **Node moves** to Python (a missing key raises; ids compared as Python compares them) | `KeyError: 'score'`; `KeyError: 'id'` | J103-D2: **landed** (both answer Python's; see *J103-D2* below) |
 | L1 | 2 | a 200 body `{"choices":[{"message":{"content":"caf\xe9"}}]}` (Latin-1 byte; once with `charset=iso-8859-1`) | `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 38: invalid continuation byte` escapes `chat` | answers `content: "caf�"` | no | **Node moves**: refuse (Python's answer, as one sentence) | `the model's answer is not UTF-8 (byte 0xe9 at 38)` | J103-G2 |
 | L2 | 3 | the OK body in UTF-16 (BOM, no BOM) and UTF-32 | answers (`json.loads(bytes)` detects the encoding): `content: "drafted"` | `JSONDecodeError: Expecting value: line 1 column 1 (char 0)` | no | **Node moves**: port the detection into pyjson | none | J103-G2 |
 | L3 | 1 | a gzip-compressed OK body with `Content-Encoding: gzip`, not asked for | httpx decodes it; answers `content: "drafted"` | `JSONDecodeError: Expecting value: line 1 column 1 (char 0)` | the compressed bytes only (R4-gzip) | **decided here: Node moves**: both decode a body whose `Content-Encoding` is `gzip` or `deflate` (a per-runtime zlib call; the decompressed content is the answer), asked for or not | another `Content-Encoding`: `the model's answer is encoded as <name>, which this client does not decode` | J103-G2 |
@@ -6489,3 +6490,53 @@ masked by the suite; one sentence is F13, J103-G2).
 Overlaps J103-DM reconciles after job A merges: J103-A3 adds the L11 case to
 `suites/llm-client.mjs` and its fix turns L11's 5 pins red (DM replaces them with A3's enforced
 case); A3's fixed `pyjson` depth limit changes the A3 deep, C9 and L5 pins.
+
+### J103-D2: `experiment` generated, X1 enforced; `errors` NOT generated (stopped)
+
+**`experiment` is generated.** `runtime-ts/src/experiment.ts` is compiled in the G1-G9 call
+(`_generated/experiment.py`); `bantamkit/experiment.py` is a shim over it that keeps
+`CANDIDATE_DIMENSIONS`, `full_sha`, `score_value`, `rank` and `spent` and their Python types (a
+score a `float`, a spend an `int`, the dimensions a tuple; an int past 2**53 reaches `spent` as the
+exact BigInt the TypeScript sums, as `shiftwork.ts`'s `exactLine` hands one over). The five adapter
+rows the generated shift work called (J102-B 156 `fullSha`, 157 `scoreValue`, 158 `rank`, 173
+`spent`, 174 `CANDIDATE_DIMENSIONS`) are DELETED, not retargeted: `shiftworkcore.ts` and
+`shiftwork.ts` are compiled in the same call, so ts2py resolves their imports itself (`from
+.experiment import ...`), and no other compile set imports `experiment.ts`. Two rows are added,
+`PyKeyError` and `PyTypeError` (`pysem.ts`): CPython's `KeyError` / `TypeError` with JS's Error
+face, which X1 raises (RULES.md, *J103-D2*).
+
+**X1 (was UNRULED, J99-1; direction Python's, Q10): landed, Node moved.** `rank` computes every
+key first in list order, `score` before `id`, and compares ids as CPython does (`==`, then `<` only
+where they differ; when every id is a string the library sort, otherwise CPython's `count_run` and
+`binarysort`, as `sortScored` in `memory/store.ts`). Both runtimes now answer, measured on the
+unit's start 2d4389af (rank unchanged since v0.40.0 on both sides) and on its end:
+
+| input (`rank(entries, 'minimize')`) | Python before = after | Node before | Node after |
+|---|---|---|---|
+| `[{id:'a', sha:'x'}, {id:'b', score:'-1', ...}]` | `KeyError: 'score'` | ranks it as 0 | `KeyError: 'score'` |
+| `[{score:'1', sha:'x'}, {id:'b', score:'1', ...}]` | `KeyError: 'id'` | `TypeError: b is not iterable` | `KeyError: 'id'` |
+| ids `2`, `1`, scores tied | `1`, then `2` | `TypeError: a is not iterable` | `1`, then `2` |
+| `[[1], {id:'b', ...}]` | `TypeError: list indices must be integers or slices, not str` | ranks it | the same `TypeError` |
+| `[{id:'b', ...}, null]` | `TypeError: 'NoneType' object is not subscriptable` | `TypeError: Cannot read properties of null (reading 'score')` | the same as Python |
+| ids `'a'`, `1`, scores tied | `TypeError: '<' not supported between instances of 'int' and 'str'` | `TypeError: a is not iterable` | the same as Python |
+
+Python's value, class name, `str()`, `repr()` and `args` do not move; its exception is now a
+subclass of the builtin (`type(e) is KeyError` false; CHANGELOG *Changed (Python)* 220, migration
+row 220). Node: *Changed (npm)* 90. The three J99-1 pins are enforced cases and three specs are
+added (`--suite validate`: `rank/an entry without score`, `/an entry without id`, `/a numeric id`,
+`/a list entry`, `/a null entry`, `/a str id tied with an int id`, each with a literal per side).
+Forced: a JSON id `2.0` is the number 2 in JS, so a `TypeError` naming it says `int` where CPython
+holding a float says `float`. Not measured: past 64 entries CPython merges runs (`sortScored`'s
+edge).
+
+**`errors` is NOT generated: J103-D2 stopped on that row.** `errors.ts` compiles (a constructor in
+an Error subclass is outside the subset, so `name` becomes a class field holding
+`e.constructor.name`; kept out of the tree), and `bantamkit.client.BantamError` could be that
+class. Measured with it in place (pure, 9 classes x 7 argument shapes, `str` / `repr` / `args` /
+pickle / `except` / `issubclass`): one string message (ASCII, Unicode, empty) moves nothing; four
+shapes move 92 of 492 fields, because the generated class constructs as JS's `Error` (one message,
+`String()` of it): `BantamError()` reads `BantamError('')` with `args` `('',)`; `BantamError(None)`
+`str` `'null'` (was `'None'`); `BantamError(5)` `args` `('5',)`; `BantamError('a', 'b')` `str` `'a'`
+(was `"('a', 'b')"`), the same for every subclass. The brief says none may move, and C7's accepted
+direction (Python's `str()` spelling) points the other way for `None`, so the row waits for the
+owner. The `BantamError` adapter row and its lazy `_JsError` hybrid stay as they were.

@@ -714,6 +714,17 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `RecursionError` traceback, get the same answers. On Python 3.11 `--install`,
     `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested
     too deeply (entry 106), where it died with a `RecursionError` traceback.
+220. **`experiment.rank` raises a subclass of the builtin `KeyError` / `TypeError`** (#316 G11,
+    J103-D2: `bantamkit.experiment` is compiled from `runtime-ts/src/experiment.ts`). Its answers
+    are 0.40's: `rank([{"id": "a", "sha": "x"}, ...], "minimize")` raises `KeyError('score')`, an
+    entry without `id` `KeyError('id')`, a list entry `TypeError('list indices must be integers or
+    slices, not str')`, a `None` entry `TypeError("'NoneType' object is not subscriptable")`, a
+    `str` id tied with an `int` id `TypeError("'<' not supported between instances of 'int' and
+    'str'")`, and int ids sort as numbers. Same `str()`, `repr()`, `args` and class name, and
+    `except KeyError` / `except TypeError` still catch them; only `type(e) is KeyError` (or
+    `TypeError`), true in 0.40, is now false: the class is a subclass that also carries the npm
+    package's Error face (`name`, `message`). The npm package now gives the same answers
+    (*Changed (npm)*, entry 90).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1028,6 +1039,18 @@ Node v26.13.0, with the same input:
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
     said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with
     an uncaught `Error`. The OS text after the colon is each package's own (D14).
+90. **`rank` answers as the Python package** (#316 G11 X1, J103-D2; direction Python's, accepted
+    as Q10 on 2026-12-11; `experiment.ts` is the one source both packages run). Over
+    `rank(entries, 'minimize')`: an entry without `score` was ranked as if it scored 0 (`[{"id":
+    "b", "score": "-1", ...}, {"id": "a", "sha": "x"}]`) and now throws `KeyError: 'score'`; an
+    entry without `id` threw `TypeError: b is not iterable` and now throws `KeyError: 'id'`; ids
+    `2` and `1` threw `TypeError: a is not iterable` and now sort as numbers (`1`, then `2`); a
+    list entry (`[[1], {...}]`) was ranked and now throws `TypeError: list indices must be
+    integers or slices, not str`; a `null` entry threw `TypeError: Cannot read properties of null
+    (reading 'score')` and now throws `TypeError: 'NoneType' object is not subscriptable`; a
+    string id tied with a numeric id threw `TypeError: a is not iterable` and now throws
+    `TypeError: '<' not supported between instances of 'int' and 'str'`. Shift work validates its
+    entries before ranking, so only a direct caller of `rank` sees these.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
