@@ -22,6 +22,7 @@
  * to the conformance suite, never to this file alone. `selfupdate.ts` re-exports every name
  * here, so its surface, and every test importing from `dist/selfupdate.js`, is unchanged.
  */
+import { nestedDeeperThan, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { compareVersions } from './versioncmp.js';
 import {
   article,
@@ -202,7 +203,11 @@ export interface DecideSeams {
  * sentences.
  */
 export function latestFromIndexPayload(text: string): string {
-  const [parsed, payload] = parseIndexText(text);
+  // U7 / D16 (#316 J103-A3): an answer nested deeper than `PARSE_JSON_DEPTH` (512) levels is not
+  // JSON this reads, on both runtimes and both Python builds, decided before either parser
+  // recurses. Before, the pure build read to CPython's budget, the compiled build 2-3 levels less
+  // (D16), 3.11 about 990, and Node's `JSON.parse` any depth.
+  const [parsed, payload] = parseIndexTextAt(text);
   if (!parsed) {
     throw refusal(fill(NOT_A_VERSION, { program: PROGRAM, why: NOT_JSON }));
   }
@@ -211,6 +216,12 @@ export function latestFromIndexPayload(text: string): string {
     throw refusal(fill(NOT_A_VERSION, { program: PROGRAM, why: NO_VERSION_FIELD }));
   }
   return version;
+}
+
+/** `parseIndexText`, or `[false, null]` for an answer nested past `PARSE_JSON_DEPTH`, unread. */
+function parseIndexTextAt(text: string): [boolean, unknown] {
+  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) return [false, null];
+  return parseIndexText(text);
 }
 
 /**

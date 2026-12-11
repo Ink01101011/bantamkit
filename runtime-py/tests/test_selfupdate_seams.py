@@ -150,18 +150,25 @@ def test_a_record_the_encoder_cannot_nest_is_left_as_it_was(home, monkeypatch):
     assert path.read_text(encoding="utf-8") == body
 
 
-@pytest.mark.skipif(sys.version_info < (3, 12), reason="CPython 3.12's C recursion budget")
-def test_an_index_answer_nested_near_the_c_limit_is_still_refused(home):
-    """UNRULED (J97-5, reported): CPython 3.12 parses JSON against a fixed C recursion budget, and
-    the compiled build's native frames spend 2-3 of it, so an index answer nested 9995-9997 deep is
-    refused on the pure build and a `RecursionError` on the compiled one (as `updatecheck`'s record
-    at 9996-9997 since J97-2). Pinned: 9000 levels (under pytest's own frames) are refused on
-    both builds."""
-    nested = "[" * 9000 + "]" * 9000
-    with pytest.raises(U.UpdateRefused, match="not with a version"):
+def test_an_index_answer_nested_past_the_one_limit_is_not_json(home):
+    """U7 / D16 (#316 J103-A3): an index answer nested more than `PARSE_JSON_DEPTH` (512) levels is
+    the NOT_JSON refusal before the parser sees it, on every interpreter and both builds; Node
+    answers the same. Until J103-A3 the depth an answer was refused at was the interpreter's own
+    (3.11 about 992, 3.12/3.13 about 9,995-9,997, 3.14 none) and Node's (about 1,562 cold)."""
+    from bantamkit._generated._ts2py_adapters import PARSE_JSON_DEPTH
+
+    assert PARSE_JSON_DEPTH == 512
+    for depth in (513, 9000, 100_000):
+        nested = "[" * depth + "]" * depth
+        with pytest.raises(U.UpdateRefused, match="the response is not JSON"):
+            U.latest_from_index_payload(nested)
+        with pytest.raises(U.UpdateRefused, match="the response is not JSON"):
+            U.update("0.35.1", U.Origin("registry", ""), fetch=lambda c, t, n=nested: n)
+    # 512 levels are parsed: a list is not an index answer, but it is JSON.
+    nested = "[" * 512 + "]" * 512
+    with pytest.raises(U.UpdateRefused) as caught:
         U.latest_from_index_payload(nested)
-    with pytest.raises(U.UpdateRefused, match="not with a version"):
-        U.update("0.35.1", U.Origin("registry", ""), fetch=lambda c, t: nested)
+    assert "not JSON" not in str(caught.value)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes and umask")

@@ -27,7 +27,7 @@
  *     becomes head-25-bytes + `...` + tail-24-bytes, each end floored to a character
  *     boundary. Thirty Thai characters are 34 repr CHARACTERS and are still truncated.
  */
-import { parseJson, reprValue, type PyValue } from '../pyjson.js';
+import { parseJsonHostDepth, reprValue, type PyValue } from '../pyjson.js';
 
 /** What a parameter accepts. `optional` is `| None = None` in the signature. */
 export interface FieldSpec {
@@ -610,7 +610,7 @@ export function preParseJson(model: ArgModel, args: PyValue): PyValue {
     if (spec.kind === 'str' && !spec.optional) continue;
     let parsed: PyValue;
     try {
-      parsed = parseJson(value.v);
+      parsed = parseJsonHostDepth(value.v);
     } catch {
       continue;
     }

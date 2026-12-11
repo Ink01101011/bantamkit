@@ -107,6 +107,7 @@ import {
   pyWriteBytesExclusive,
   pyWriteTextExclusive,
 } from './memory/pyfs.js';
+import { nestedDeeperThan, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { dumpJson, fromJs, parseJsonHostDepth, PyJSONDecodeError, toJs, type PyValue } from './pyjson.js';
 import { budget, refusal, type BudgetView, type Dimension } from './jobbudget.js';
 import { checkSchema, PyJsonSchemaUnsupported } from './pyjsonschema.js';
@@ -168,6 +169,15 @@ export {
 } from './shiftworkcore.js';
 
 export const SCHEMA_NAME = 'shiftwork-checkpoint';
+
+/**
+ * The refusal for a checkpoint nested deeper than `PARSE_JSON_DEPTH` (512) levels, the top-level
+ * object counted (#316 J103-A3): 512 is below every CPython's own JSON budget on every path
+ * (3.11's is about 978 on the MCP path), so the answer is one on every version, both builds and
+ * both runtimes.
+ */
+export const CHECKPOINT_TOO_DEEP = `checkpoint is nested too deeply (more than ${PARSE_JSON_DEPTH} levels), so this refuses to read it`;
+
 /** The accounting line's shape lives on the TOOL asset, not in a second copy here (F5). */
 const TOOL_ASSET = 'shiftwork_clock_out';
 /** The schema's `maxItems` — older entries fall off the ring. */
@@ -285,6 +295,13 @@ function readValid(path: string): ReadResult {
     }
     throw e;
   }
+  // #316 J103-A3 (F11, P6): a checkpoint nested past `PARSE_JSON_DEPTH` is refused here, before
+  // either parser recurses, in one sentence on both runtimes (hostinstall's D12 prescan and its
+  // wording). Before, past both parsers' limits Python raised `RecursionError` (3.11-3.13; on
+  // 3.14 it read the file and the schema refused it) and Node `RangeError` (J93-2 group 10).
+  if (nestedDeeperThan(raw, PARSE_JSON_DEPTH)) {
+    return { document: null, refusal: errorResult(CHECKPOINT_TOO_DEEP) };
+  }
   let document: PyValue;
   try {
     document = parseJsonHostDepth(raw);
@@ -310,16 +327,8 @@ function readValid(path: string): ReadResult {
   return { document: document as PyDict, refusal: null };
 }
 
-/** The injectable clock. Python reads `time.time()`; a test and the differential pin it. */
+/** `clockOut`'s keyword arguments, as Python's `clock_out` takes them. */
 export interface ClockOptions {
-  /** Seconds since the epoch, as `time.time()` returns them. */
-  now?: number;
-  /**
-   * A TEST SEAM, like `now`: how long `clockOut` waits for `<checkpoint>.lock` before it
-   * refuses. The product value is `LOCK_WAIT_MS`; the Python side has no such option and its
-   * tests monkeypatch the module constant instead. Nothing on the wire reads it.
-   */
-  lockWaitMs?: number;
   /** #260: the units this one discovered, as `shiftwork_clock_out`'s `follow_ups` hands them. */
   followUps?: unknown;
   /** #261: `{adopt?, retire?}`, as `shiftwork_clock_out`'s `agreements` hands it. */
@@ -328,6 +337,28 @@ export interface ClockOptions {
   conclusion?: unknown;
   /** #266: the unit's subagent, as `shiftwork_clock_out`'s `agent_id` hands it. */
   agentId?: unknown;
+}
+
+/**
+ * The test seams `clockIn` / `clockOut` read beside their options (#316 J103-A3, J102-C row 7):
+ * NOT part of the public `ClockOptions` and not exported from `index.ts`, since Python's
+ * `clock_in` / `clock_out` have neither (its shim passes `time.time()` and its `LOCK_WAIT_MS`,
+ * which its tests monkeypatch). A test passes them in the same options object it always did, so
+ * no caller's answer moves; only the declared public surface lost them.
+ */
+export interface ClockSeams extends ClockOptions {
+  /** The injectable clock: seconds since the epoch, as `time.time()` returns them. */
+  now?: number;
+  /**
+   * How long `clockOut` waits for `<checkpoint>.lock` before it refuses. The product value is
+   * `LOCK_WAIT_MS`. Nothing on the wire reads it.
+   */
+  lockWaitMs?: number;
+}
+
+/** The seams of `options` (`ClockSeams`). */
+function seamsOf(options: ClockOptions): ClockSeams {
+  return options as ClockSeams;
 }
 
 /**
@@ -703,6 +734,7 @@ function contention(log: string, doc: PyDict, unit: PyDict): string | null {
  * escalating on its dangling cursor, because `all([])` is true.
  */
 export function clockIn(checkpoint: string, unitId: string | null = null, options: ClockOptions = {}): PyValue {
+  const now = seamsOf(options).now;
   // Not destructured: `refusal` is the job budget's, called below.
   const read = readValid(pyJoin(checkpoint));
   if (read.refusal !== null) return read.refusal;
@@ -713,7 +745,7 @@ export function clockIn(checkpoint: string, unitId: string | null = null, option
     const unrunnable = probeRefusal(openQuestions.v);
     if (unrunnable !== null) return errorResult(unrunnable);
     // #225: only a decision, or a relay its probe did not answer, is the user's.
-    const pending = pendingQuestions(pyJoin(checkpoint), openQuestions.v, options.now);
+    const pending = pendingQuestions(pyJoin(checkpoint), openQuestions.v, now);
     if (pending.length > 0) {
       return dict([
         ['result', str('escalate')],
@@ -772,8 +804,8 @@ export function clockIn(checkpoint: string, unitId: string | null = null, option
   // #265: before the brief line, so it is read first.
   // #324: computed before the brief's own line is written, as Python does.
   const briefHints = hints(doc, unit, clockOutLines(logPath(pyJoin(checkpoint))));
-  freeze(logPath(pyJoin(checkpoint)), doc, options.now ?? Date.now() / 1000);
-  recordBrief(logPath(pyJoin(checkpoint)), selected, field(unit, 'role'), options.now ?? Date.now() / 1000);
+  freeze(logPath(pyJoin(checkpoint)), doc, now ?? Date.now() / 1000);
+  recordBrief(logPath(pyJoin(checkpoint)), selected, field(unit, 'role'), now ?? Date.now() / 1000);
   return dict([
     ['result', str('brief')],
     ['unit', unit],
@@ -1126,10 +1158,10 @@ export function clockOut(
   if (wrongKind !== null) return errorResult(wrongKind);
   const real = realTarget(path);
   const lock = `${real}.lock`;
-  const { held, refusal: locked } = acquireLock(lock, options.lockWaitMs ?? LOCK_WAIT_MS);
+  const { held, refusal: locked } = acquireLock(lock, seamsOf(options).lockWaitMs ?? LOCK_WAIT_MS);
   if (locked !== null) return locked;
   try {
-    return clockOutLocked(path, real, unitId, status, handoffPatch, historyEntry, accounting, options);
+    return clockOutLocked(path, real, unitId, status, handoffPatch, historyEntry, accounting, seamsOf(options));
   } finally {
     if (held) {
       try {
@@ -1210,7 +1242,7 @@ function clockOutLocked(
   handoffPatch: unknown,
   historyEntry: unknown,
   accounting: unknown,
-  options: ClockOptions,
+  options: ClockSeams,
 ): PyValue {
   const { document, refusal: unread } = readValid(path);
   if (unread !== null) return unread;

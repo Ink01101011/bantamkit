@@ -47,7 +47,7 @@
 import { readFileSync } from 'node:fs';
 
 import { cmpCodepoint } from './memory/pyfs.js';
-import { parseJson, toJs } from './pyjson.js';
+import { parseJsonHostDepth, toJs } from './pyjson.js';
 
 /**
  * `Path.read_text(encoding="utf-8", errors="replace")` — including its universal newlines.
@@ -71,7 +71,7 @@ export function readLogText(path: string): string | null {
 /** `json.loads`, not `JSON.parse`: the two accept different documents (`NaN`, a BOM). */
 export function loadsOrNull(text: string): unknown {
   try {
-    return toJs(parseJson(text));
+    return toJs(parseJsonHostDepth(text));
   } catch {
     return null;
   }

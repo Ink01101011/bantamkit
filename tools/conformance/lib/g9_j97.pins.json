@@ -4029,6 +4029,44 @@
    "message": "the update command exited 0 but did not install ﻿0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not ﻿0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
   }
  },
+ "updatecheck::update/index nested 100000 levels": {
+  "py": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  },
+  "node": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  }
+ },
+ "updatecheck::update/index nested 512 levels": {
+  "py": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\nok\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  },
+  "node": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\nok\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  }
+ },
+ "updatecheck::update/index nested 513 levels": {
+  "py": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  },
+  "node": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  }
+ },
+ "updatecheck::update/index nested 9996 levels": {
+  "py": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  },
+  "node": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  }
+ },
  "updatecheck::updateStatus/Infinity beside the entries/npm/0.40.1": {
   "py": {
    "ok": [
@@ -4984,34 +5022,62 @@
  "updatecheck::updateStatus/nested 5,000 levels/npm/0.40.1": {
   "py": {
    "ok": [
-    "available",
-    "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
+    "unreadable",
+    "update: the update record could not be read."
    ]
   },
   "node": {
    "ok": [
-    "available",
-    "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
+    "unreadable",
+    "update: the update record could not be read."
    ]
   }
  },
  "updatecheck::updateStatus/nested 5,000 levels/npm/0.41.0": {
   "py": {
    "ok": [
-    "current",
-    "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+    "unreadable",
+    "update: the update record could not be read."
    ]
   },
   "node": {
    "ok": [
-    "current",
-    "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+    "unreadable",
+    "update: the update record could not be read."
    ]
   }
  },
  "updatecheck::updateStatus/nested 5,000 levels/pypi/0.40.1": {
   "py": {
    "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 5,000 levels/pypi/0.41.0": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 512 levels/npm/0.40.1": {
+  "py": {
+   "ok": [
     "available",
     "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
    ]
@@ -5023,7 +5089,7 @@
    ]
   }
  },
- "updatecheck::updateStatus/nested 5,000 levels/pypi/0.41.0": {
+ "updatecheck::updateStatus/nested 512 levels/npm/0.41.0": {
   "py": {
    "ok": [
     "current",
@@ -5034,6 +5100,90 @@
    "ok": [
     "current",
     "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 512 levels/pypi/0.40.1": {
+  "py": {
+   "ok": [
+    "available",
+    "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
+   ]
+  },
+  "node": {
+   "ok": [
+    "available",
+    "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 512 levels/pypi/0.41.0": {
+  "py": {
+   "ok": [
+    "current",
+    "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+   ]
+  },
+  "node": {
+   "ok": [
+    "current",
+    "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 513 levels/npm/0.40.1": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 513 levels/npm/0.41.0": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 513 levels/pypi/0.40.1": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 513 levels/pypi/0.41.0": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
    ]
   }
  },

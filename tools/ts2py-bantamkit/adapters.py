@@ -3478,6 +3478,11 @@ def _tagged_general(value):
 #: CPython version and its recursion limit (ruled: docs/porting.md, the J89-5d/J89-5e row).
 _PARSE_JSON_DEPTH = 512
 
+#: `PARSE_JSON_DEPTH` (pyjson.ts, #316 J103-A3): the same number, read by the generated readers that
+#: refuse past it before any parser recurses (`nestedDeeperThan`: the checkpoint, the update record,
+#: the package index's answer) and by `parseJson` on Node, which now stops where this does.
+PARSE_JSON_DEPTH = _PARSE_JSON_DEPTH
+
 # A JSON string (an unterminated one runs to the end, as `json.loads` would refuse it there) or
 # one bracket: what `_json_too_deep` steps over to count nesting.
 _JSON_NESTING = _re.compile(r'"(?:[^"\\]+|\\.)*"?|[\[\]{}]', _re.DOTALL)
@@ -5802,7 +5807,8 @@ def vc_compare_keys(left, right, *_):
 # J97-2 (#316 G9): the update check's seams (`runtime-ts/src/updateseams.ts`, not compiled).
 # The hand-written `bantamkit/updatecheck.py`'s own calls, with U1-U4 (J97-1) as the owner ruled
 # them on 2026-12-10 (J97-L): NaN / Infinity unreadable (U1 as Node), one whitespace set (U2 as
-# Node, U3 as Python), and no raise: a record nested past `_UC_DEPTH_LIMIT` is unreadable (U4).
+# Node, U3 as Python), and no raise (U4): since #316 J103-A3 a record nested past `PARSE_JSON_DEPTH`
+# is unreadable, decided by the generated `loadRecord` before this seam's parse.
 
 #: `RECORD_KEY`: the record key this runtime reads (ruled, J57-5); Node reads `npm`.
 UC_RECORD_KEY = "pypi"
@@ -5822,14 +5828,11 @@ def uc_read_record_text(path, *_):
     return [True, text]
 
 
-#: `RECORD_DEPTH_LIMIT`: the deepest nesting a record may have (U4); CPython 3.12's `json` reads
-#: 9,997 levels and raises `RecursionError` at 9,998.
-_UC_DEPTH_LIMIT = 9997
-
-
-def _uc_nested_deeper_than(text, limit):
-    """Whether `text` nests arrays and objects deeper than `limit` (`nestedDeeperThan`). The
-    bracket count answers most texts in C; only a text with more brackets than `limit` is walked."""
+def nested_deeper_than(text, limit, *_):
+    """`nestedDeeperThan(text, limit)` (pyjson.ts, #316 J103-A3): whether `text` nests arrays and
+    objects deeper than `limit`, counting the brackets outside its strings, well-formed or not
+    (hostinstall's D12 prescan). The bracket count answers most texts in C; only a text with more
+    brackets than `limit` is walked. Never recurses."""
     if text.count("[") + text.count("{") <= limit:
         return False
     depth = 0
@@ -5861,10 +5864,10 @@ def _uc_no_constant(name):
 def uc_parse_record_text(text, *_):
     """`parseRecordText(text)` -> `[parsed, value]`: the hand-written `load_record`'s parse,
     `stdlib312.json_loads(text)`, with `NaN`, `Infinity` and `-Infinity` refused (U1, as
-    `JSON.parse`), and `[False, None]` for a text nested deeper than `_UC_DEPTH_LIMIT` or one
-    the parser raises `ValueError` or `RecursionError` on (U4: neither runtime raises)."""
-    if type(text) is str and _uc_nested_deeper_than(text, _UC_DEPTH_LIMIT):
-        return [False, None]
+    `JSON.parse`), and `[False, None]` for a text the parser raises `ValueError` or
+    `RecursionError` on (U4: neither runtime raises). The depth is the generated `loadRecord`'s
+    (`PARSE_JSON_DEPTH`, #316 J103-A3), checked before this is called; `RecursionError` stays
+    caught as the backstop."""
     try:
         return [True, _stdlib312().json_loads(text, parse_constant=_uc_no_constant)]
     except (ValueError, RecursionError):

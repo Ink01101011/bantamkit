@@ -193,6 +193,40 @@ def test_clock_in_errors_on_unparseable_checkpoint(tmp_path):
     assert "not parseable as JSON" in r["reason"]
 
 
+_TOO_DEEP = "checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+
+
+@pytest.mark.parametrize("depth", [513, 1000, 9998, 20_000, 200_000])
+@pytest.mark.parametrize("shape", ["lists", "objects"])
+def test_a_checkpoint_nested_past_the_one_limit_is_refused_in_one_sentence(
+    tmp_path, example, depth, shape
+):
+    """F11 (#316 J103-A3): a checkpoint nested more than 512 levels is refused before it is parsed,
+    in one sentence, by clock_in, clock_out and status alike; Node answers the same. Until J103-A3
+    the answer was the interpreter's (RecursionError on 3.11-3.13 past its budget, 3.14 read it
+    and the schema refused) and Node's RangeError."""
+    inner = depth - 1  # the checkpoint object itself is one level
+    nest = "[" * inner + "]" * inner if shape == "lists" else '{"a":' * inner + "1" + "}" * inner
+    path = write_checkpoint(tmp_path, '{"x":' + nest + "," + json.dumps(example)[1:])
+    before = path.read_bytes()
+    assert ops.clock_in(str(path)) == {"result": "error", "reason": _TOO_DEEP}
+    assert ops.status(str(path)) == {"result": "error", "reason": _TOO_DEEP}
+    out = ops.clock_out(str(path), "U1", "done", {}, {"by": "x", "unit": "U1", "note": "n"}, {})
+    assert out == {"result": "error", "reason": _TOO_DEEP}
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("shape", ["lists", "objects"])
+def test_a_checkpoint_nested_512_levels_is_parsed(tmp_path, example, shape):
+    """F11's boundary (#316 J103-A3): 512 levels are read (the schema answers), 513 are not."""
+    inner = 511
+    nest = "[" * inner + "]" * inner if shape == "lists" else '{"a":' * inner + "1" + "}" * inner
+    path = write_checkpoint(tmp_path, '{"x":' + nest + "," + json.dumps(example)[1:])
+    r = ops.clock_in(str(path))
+    assert r["result"] == "error" and r["reason"] != _TOO_DEEP
+    assert "checkpoint invalid" in r["reason"]
+
+
 def test_clock_in_errors_on_schema_invalid_checkpoint(tmp_path, example):
     example["version"] = 2
     r = ops.clock_in(str(write_checkpoint(tmp_path, example)))

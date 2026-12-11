@@ -77,7 +77,7 @@ import { currentInstall, Undetermined } from './mcp/identity.js';
 import { asPyOSError, pyOSErrorMessage } from './memory/pyfs.js';
 import { bantamkitDirFor, ensureBantamkitGitignore } from './memory/store.js';
 import { compareVersions, keptCli, keptManifest, keptPrefix, PACKAGE, runInstaller, shlexJoin } from './npminstall.js';
-import { dumpJson, fromJs, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
+import { dumpJson, fromJs, parseJsonHostDepth, PyJSONDecodeError, type PyValue } from './pyjson.js';
 
 const pyDict = (entries?: Iterable<readonly [string, PyValue]>): PyDict => ({ t: 'dict', v: new Map(entries) });
 
@@ -280,7 +280,7 @@ export function readConfig(path: string, member?: string, within?: string): PyDi
   if (nestedDeeperThan(text, DEPTH_LIMIT)) throw tooDeep(path);
   let loaded: PyValue;
   try {
-    loaded = parseJson(text);
+    loaded = parseJsonHostDepth(text);
   } catch (e) {
     if (e instanceof RangeError) throw tooDeep(path);
     if (!(e instanceof PyJSONDecodeError)) throw e;

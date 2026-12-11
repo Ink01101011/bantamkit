@@ -36,7 +36,7 @@ import { BantamError } from './errors.js';
 import { pyStrip } from './memory/factfile.js';
 import { pyReadText } from './memory/pyfs.js';
 import { resolveImplicitTag } from './memory/pyyaml.js';
-import { fromJs, parseJson, PyValueError, rawDecode, reprValue, type PyValue } from './pyjson.js';
+import { fromJs, parseJsonHostDepth, PyValueError, rawDecode, reprValue, type PyValue } from './pyjson.js';
 import { absolutePath, clipText, PyJsonSchemaRefusal, validate, type PyValidationError } from './pyjsonschema.js';
 
 /**
@@ -678,7 +678,7 @@ export function schemaError(output: string, schema: PyValue | unknown): string |
     // #152: a whole-text JSON document of any type first — `"x"`, `1.0` and `null` are JSON
     // texts — and only then the object/array search `extract_json` does (`json.loads` then
     // `extract_json` on the reference).
-    data = parseJson(unfenced(output));
+    data = parseJsonHostDepth(unfenced(output));
   } catch (whole) {
     if (!isValueError(whole)) throw whole;
     try {

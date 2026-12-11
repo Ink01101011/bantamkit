@@ -572,6 +572,9 @@ const RECORDS = [
   ['NaN inside an entry', '{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z","x":NaN},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z","x":NaN}}'],
   ['Infinity beside the entries', '{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"n":Infinity}'],
   ['nested 5,000 levels', `{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"x":${'['.repeat(5000)}${']'.repeat(5000)}}`],
+  // U7 (#316 J103-A3): the one fixed depth, the record's own object counted: 512 reads, 513 is unreadable.
+  ['nested 512 levels', `{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"x":${'['.repeat(511)}${']'.repeat(511)}}`],
+  ['nested 513 levels', `{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"x":${'['.repeat(512)}${']'.repeat(512)}}`],
   ['nested 200,000 levels', `{"pypi":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"npm":{"latest":"0.41.0","checked_at":"2026-11-01T00:00:00Z"},"x":${'['.repeat(200000)}${']'.repeat(200000)}}`],
   ['latest led by U+001C', rec('\x1c0.41.0')],
   ['latest ending in U+0085', rec('0.41.0\x85')],
@@ -595,6 +598,7 @@ const RECORDS = [
 // whitespace both runtimes strip. `update("0.40.0", ...)` over a stub index (pip's report / npm's
 // view, each runtime's own) and an installer that prints the given words; the command it names is
 // each runtime's own and masked.
+const NESTED_INDEX = [512, 513, 9996, 100000];
 const UPDATES = [
   ['\ufeff0.41.0', 'ok'], ['\u00850.41.0', 'ok'], [' \u3000\u20280.41.0\t', 'ok'], ['0.41.0', '\ufeff'], ['0.41.0', ' \u0085 '], ['0.41.0', ' \u2028 '],
 ];
@@ -607,6 +611,8 @@ function directSpecs(dir) {
   const specs = CMP.map(([a, b, why]) => ({ name: `compareVersions(${JSON.stringify(a)}, ${JSON.stringify(b)})`, fn: 'compare', args: [a, b], why }));
   const esc = (t) => JSON.stringify(t).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   for (const [version, words] of UPDATES) specs.push({ name: `update/index ${esc(version)}/installer printed ${esc(words)}`, fn: 'update', args: [version, words] });
+  // U7 / D16 (#316 J103-A3): the index's answer nested to the one fixed depth (512 reads) and past it.
+  for (const depth of NESTED_INDEX) specs.push({ name: `update/index nested ${depth} levels`, fn: 'update_nested', args: [depth] });
   if (process.platform !== 'win32') for (const umask of UMASKS) specs.push({ name: `recordUpdate mode under umask ${umask}`, fn: 'record_mode', args: [umask, '0.41.0'] });
   RECORDS.forEach(([name, text, why], i) => {
     const p = join(dir, `record-${i}.json`);
@@ -632,6 +638,10 @@ async function observeDirect(ctx, specs, home) {
       else if (s.fn === 'update') {
         const [version, words] = s.args;
         node = { ok: await su.update('0.40.0', { shape: 'registry', source: '/x' }, { fetch: async () => JSON.stringify({ name: 'bantamkit-mcp', version }), installer: () => [0, words], environment: { root: '/opt/x', global: false }, installedVersion: () => '0.41.0' }) };
+      } else if (s.fn === 'update_nested') {
+        const inner = `${'['.repeat(s.args[0] - 1)}${']'.repeat(s.args[0] - 1)}`;
+        const body = `{"name": "bantamkit-mcp", "version": "0.41.0", "x": ${inner}}`;
+        node = { ok: await su.update('0.40.0', { shape: 'registry', source: '/x' }, { fetch: async () => body, installer: () => [0, 'ok'], environment: { root: '/opt/x', global: false }, installedVersion: () => '0.41.0' }) };
       } else {
         const saved = process.env.HOME;
         const path = join(nodeHome, '.bantamkit', 'update-check.json');
@@ -648,10 +658,10 @@ async function observeDirect(ctx, specs, home) {
         node = { ok: [wrote, (lstatSync(path).mode & 0o777).toString(8)] };
       }
     } catch (e) {
-      node = s.fn === 'update' ? { threw: e.constructor.name, message: e.message } : { threw: e.constructor.name };
+      node = s.fn === 'update' || s.fn === 'update_nested' ? { threw: e.constructor.name, message: e.message } : { threw: e.constructor.name };
     }
     let py = answer.results[i];
-    if (s.fn === 'update') {
+    if (s.fn === 'update' || s.fn === 'update_nested') {
       py = py.ok !== undefined ? { ok: maskUpdate(py.ok) } : { ...py, message: maskUpdate(py.message) };
       node = node.ok !== undefined ? { ok: maskUpdate(node.ok) } : { ...node, message: maskUpdate(node.message) };
     }

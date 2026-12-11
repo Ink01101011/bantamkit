@@ -212,6 +212,32 @@ test('clock_in reports success when every unit is done or dropped — and on an 
   rmSync(root, { recursive: true, force: true });
 });
 
+// F11 (#316 J103-A3): a checkpoint nested more than 512 levels (`PARSE_JSON_DEPTH`) is refused
+// before it is parsed, in one sentence, by clock_in, clock_out and status, as Python refuses it.
+// Until J103-A3 Node threw its own RangeError past its stack and read anything under it.
+test('a checkpoint nested past the one fixed limit is refused in one sentence; 512 levels are read (F11)', () => {
+  const root = fresh();
+  const tooDeep = { result: 'error', reason: 'checkpoint is nested too deeply (more than 512 levels), so this refuses to read it' };
+  const nest = (shape, inner) => (shape === 'lists' ? '['.repeat(inner) + ']'.repeat(inner) : '{"a":'.repeat(inner) + '1' + '}'.repeat(inner));
+  for (const shape of ['lists', 'objects']) {
+    for (const depth of [513, 1000, 1563, 9998, 20000, 200000]) {
+      const path = writeCheckpoint(root);
+      writeFileSync(path, `{"x":${nest(shape, depth - 1)},${JSON.stringify(checkpointDocument()).slice(1)}`, 'utf8');
+      const before = readFileSync(path);
+      assert.deepEqual(js(clockIn(path)), tooDeep, `${shape} ${depth}`);
+      assert.deepEqual(js(status(path)), tooDeep, `${shape} ${depth}`);
+      assert.deepEqual(js(clockOut(path, 'N1', 'done', {}, OK_ENTRY, null)), tooDeep, `${shape} ${depth}`);
+      assert.deepEqual(readFileSync(path), before);
+    }
+    const path = writeCheckpoint(root);
+    writeFileSync(path, `{"x":${nest(shape, 511)},${JSON.stringify(checkpointDocument()).slice(1)}`, 'utf8');
+    const r = js(clockIn(path));
+    assert.equal(r.result, 'error');
+    assert.match(r.reason, /checkpoint invalid/);
+  }
+  rmSync(root, { recursive: true, force: true });
+});
+
 test('clock_in escalates on a cursor that names no unit', () => {
   const root = fresh();
   const doc = checkpointDocument();

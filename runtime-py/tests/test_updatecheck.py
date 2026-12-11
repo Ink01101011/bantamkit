@@ -210,16 +210,18 @@ def test_version_parts_compare_as_the_owner_ruled_v1_to_v4():
 
 def test_a_record_holding_nan_or_nested_past_the_limit_is_unreadable_and_nothing_raises(home):
     """U1 (as Node: `NaN` / `Infinity` were read until J97-L) and U4 (neither raises: a record
-    nested past 9,997 levels raised `RecursionError` until J97-L), ruled 2026-12-10."""
+    nested past 9,997 levels raised `RecursionError` until J97-L), ruled 2026-12-10. U7 (#316
+    J103-A3): the limit is the one fixed `PARSE_JSON_DEPTH` (512), so a record 513 levels deep
+    (`x` nested 512) is unreadable where 9,996 was read until J103-A3."""
     entry = '"pypi":{"latest":"0.36.0","checked_at":"2026-09-19T21:04:11Z"}'
     for constant in ("NaN", "Infinity", "-Infinity"):
         write_record(home, f'{{{entry},"x":{constant}}}')
         assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE, constant
     write_record(home, f'{{{entry},"x":1e400}}')
     assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
-    write_record(home, f'{{{entry},"x":{"[" * 9000}{"]" * 9000}}}')
+    write_record(home, f'{{{entry},"x":{"[" * 511}{"]" * 511}}}')
     assert updatecheck.update_status("0.36.0").state == STATE_CURRENT
-    for depth in (9997, 200_000):
+    for depth in (512, 9000, 9997, 200_000):
         write_record(home, f'{{{entry},"x":{"[" * depth}{"]" * depth}}}')
         assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE, depth
     write_record(home, f'{{{entry},"x":"{"[" * 20_000}"}}')
@@ -242,11 +244,12 @@ def _parser_spy(monkeypatch, answer):
 
 
 def test_u4_a_record_past_the_limit_is_never_parsed(home, monkeypatch):
-    """U4's prescan, pinned on its own (J97-X): a record nested 9,998 levels is `unreadable` before
-    the parser sees it. The parser here would read it, so without the prescan this is `current` on
-    every CPython (3.14's own parser reads 100,000 levels, and only the prescan holds U4 there)."""
+    """U4's prescan, pinned on its own (J97-X): a record nested past the limit is `unreadable`
+    before the parser sees it. The parser here would read it, so without the prescan this is
+    `current` on every CPython. U7 (#316 J103-A3): the limit is `PARSE_JSON_DEPTH` (512), so a
+    record 513 levels deep is the first one refused (9,998 until J103-A3)."""
     calls = _parser_spy(monkeypatch, lambda text, **kw: json.loads(record()))
-    deep = 9997
+    deep = 512
     write_record(home, f'{{"x":{"[" * deep}{"]" * deep}}}')
     assert updatecheck.update_status("0.36.0").state == STATE_UNREADABLE
     assert calls == []

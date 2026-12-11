@@ -58,7 +58,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 
 import { PY_LINESEP } from '../memory/pyfs.js';
-import { parseJson } from '../pyjson.js';
+import { parseJsonHostDepth } from '../pyjson.js';
 
 type Readable = NodeJS.ReadableStream;
 type Writable = NodeJS.WritableStream;
@@ -93,7 +93,7 @@ function clientIdText(line: string, id: unknown): string | undefined {
   if (typeof id === 'string') return JSON.stringify(id);
   if (typeof id !== 'number') return undefined;
   try {
-    const frame = parseJson(line);
+    const frame = parseJsonHostDepth(line);
     const value = frame.t === 'dict' ? frame.v.get('id') : undefined;
     return value?.t === 'int' ? value.v.toString() : undefined;
   } catch {

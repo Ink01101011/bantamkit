@@ -52,6 +52,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { nestedDeeperThan, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { fill, parseRecordText, readRecordText, RECORD_KEY, trimText, updateCommand } from './updateseams.js';
 import { compareVersions } from './versioncmp.js';
 
@@ -216,6 +217,11 @@ export function loadRecord(path: string = recordPath()): LoadedRecord {
   // Everything else is a state, not an exception: `EISDIR`, `EACCES`, and bytes that are not
   // UTF-8 (`updateseams.readRecordText`).
   if (text === null) return { source: SOURCE_UNREADABLE, record: null };
+  // U4 / U7 (#316 J103-A3): a record nested deeper than `PARSE_JSON_DEPTH` (512) levels is
+  // unreadable on both runtimes, decided here before either parser recurses. The limit was 9,997
+  // (CPython 3.12's own) and checked in each runtime's seam, so 3.11, 3.14 and the compiled build
+  // (D16) answered differently in their own bands.
+  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) return { source: SOURCE_UNREADABLE, record: null };
   const [parsed, payload] = parseRecordText(text);
   if (!parsed) return { source: SOURCE_UNREADABLE, record: null };
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {

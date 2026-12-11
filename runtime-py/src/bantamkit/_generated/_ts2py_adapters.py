@@ -2905,6 +2905,8 @@ def _tagged_general(value):
 
 _PARSE_JSON_DEPTH = 512
 
+PARSE_JSON_DEPTH = _PARSE_JSON_DEPTH
+
 _JSON_NESTING = _re.compile(r'"(?:[^"\\]+|\\.)*"?|[\[\]{}]', _re.DOTALL)
 
 
@@ -4775,10 +4777,7 @@ def uc_read_record_text(path, *_):
     return [True, text]
 
 
-_UC_DEPTH_LIMIT = 9997
-
-
-def _uc_nested_deeper_than(text, limit):
+def nested_deeper_than(text, limit, *_):
     if text.count("[") + text.count("{") <= limit:
         return False
     depth = 0
@@ -4808,8 +4807,6 @@ def _uc_no_constant(name):
 
 
 def uc_parse_record_text(text, *_):
-    if type(text) is str and _uc_nested_deeper_than(text, _UC_DEPTH_LIMIT):
-        return [False, None]
     try:
         return [True, _stdlib312().json_loads(text, parse_constant=_uc_no_constant)]
     except (ValueError, RecursionError):
