@@ -66,6 +66,6 @@ export function compareVersions(installed: string, latest: string): number {
   const left = versionKey(leftRelease);
   const right = versionKey(rightRelease);
   const order = compareKeys(left, right);
-  if (order !== 0) return order;
+  if (order !== 0 || leftPhase === rightPhase) return order;
   return compareKeys(versionKey(leftPhase), versionKey(rightPhase));
 }
