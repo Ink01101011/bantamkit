@@ -731,7 +731,7 @@ To keep such a fact readable, rewrite its frontmatter in the plain form each ent
 181. **A fact file holding a YAML tag is skipped, not read.** `description: !!str tagged
     subject` was read as `tagged subject`; it is now skipped with `"!" starts a tag — YAML this
     codec does not implement, ...`. Rewrite: drop the tag (`description: tagged subject`; quote a
-    value that would read as another type, `'5'`). `!!set` is held as it was until J103-B5.
+    value that would read as another type, `'5'`). `!!set` is refused the same way since entry 200.
 182. **A fact file holding a flow mapping is skipped, not read.** `metadata: {type: user}` was
     read as a mapping; it is now skipped with `"{" starts a flow mapping — YAML this codec does
     not implement, ...`, and so is a flow sequence holding a nested collection (`[[a]]`).
@@ -830,6 +830,19 @@ J102-A F5).
     and reported as a skipped file where one is (`save`, the hot index, the recall tool). A mapping (`name:\n  a: 1`, printed `{'a': 1}`) and an empty list
     are refused the same way; a scalar `name` (`7`, `true`, a date) is still read. Rewrite: a text
     `name`.
+
+Entry 200 moves the last fact-file answer PyYAML gave to the npm package's (#316, J103-B5; J102-A
+U4, owner ruling Q4).
+
+200. **A fact file holding a `!!set` value is skipped, not read.** `description: !!set {a}` was
+    read and printed as `{'a'}`, an extra key holding one was read, `keywords: !!set {a}` was
+    refused by the store's own check, and `links: !!set {a}` raised `TypeError: 'set' object is
+    not iterable` out of `recall`, `save` and `index_text`, so a save did not land (a regression
+    since 0.40, now closed). The file is now refused as every tag is (entry 181): `malformed fact
+    file <name>.md: "!" starts a tag — YAML this codec does not implement, so it is refused rather
+    than read as plain text: "!!set {a}"`; `recall` raises it, a save lands and names the file in
+    `skipped`, the hot index and the session-start mirror skip it. No fact file is read with
+    PyYAML any more. Rewrite: a list (`links: [a]`) or a text value.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
