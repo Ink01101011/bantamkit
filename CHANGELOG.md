@@ -1226,6 +1226,10 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     that has not been told, return one `systemMessage` naming the config file and the reader's
     reason; the prompt still recalls nothing; `bantamkit_status` reports a config refused since
     start. The hooks were silent before, on both packages.
+80. **`FactParseError` is named `FactParseError`** (J103-BX). Its `name` was the inherited `Error`,
+    so `String(e)` and a stack began `Error: expected 3 parts from split('---\\n', 2), got 1`; they
+    now begin `FactParseError: `, as the Python package names the class. `instanceof` and the
+    message are unchanged. (The generated Python class's `name` attribute moved alike.)
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

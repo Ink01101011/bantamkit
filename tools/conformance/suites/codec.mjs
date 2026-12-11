@@ -1009,6 +1009,19 @@ export async function run(ctx) {
       actual: emptyNode,
     });
 
+    // J103-BX (an npm defect older than job B, J103-BR): a `FactParseError` is named
+    // `FactParseError` on both runtimes; Node's was `Error` (the inherited name). Per side.
+    let parseErr;
+    try {
+      factfile.parseFactText('x');
+      parseErr = 'no error';
+    } catch (e) {
+      parseErr = { name: e.name, isFactParseError: e instanceof factfile.FactParseError, message: e.message };
+    }
+    const [pyParseErr] = ctx.runPython(REF, { op: 'runtime_parse', texts_b64: [b64('---\nname: x\nk: &a b\n---\n\nb\n')] }).parsed;
+    cases.push({ name: 'LITERAL: J103-BX node: parseFactText refuses with an error named FactParseError', kind: 'json', expected: { name: 'FactParseError', isFactParseError: true, message: "expected 3 parts from split('---\\n', 2), got 1" }, actual: parseErr });
+    cases.push({ name: 'LITERAL: J103-BX python: the codec refuses with an error named FactParseError', kind: 'json', expected: true, actual: typeof pyParseErr.error === 'string' && pyParseErr.error.startsWith('FactParseError: ') && pyParseErr.named === true });
+
     // J103-B6: a lone-surrogate escape below the top level reads as U+FFFD on both (#212's rule,
     // which runtime-py's `well_formed_frontmatter` always applied at every depth and Node applied
     // to top-level values and top-level list items only).

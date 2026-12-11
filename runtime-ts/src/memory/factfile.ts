@@ -16,7 +16,15 @@
 import { constructPlain, PyScalar, safeDumpMapping } from './pyyaml.js';
 import { pyStrip } from '../pysem.js';
 
-export class FactParseError extends Error {}
+/**
+ * A fact text this codec cannot read. J103-BX (an npm defect older than job B, J103-BR): `name`
+ * is the class's own, as Python's class is `FactParseError`; WAS the inherited `'Error'`, so a
+ * caught `parseFactText('x')` printed `Error: expected 3 parts ...`. A class field, as
+ * `SidecarWriteError`'s (J89-5a: a field is what ts2py compiles).
+ */
+export class FactParseError extends Error {
+  override name = 'FactParseError';
+}
 
 /**
  * What one frontmatter value can be.
