@@ -541,11 +541,29 @@ function readMapping(front: string, deep: boolean, root: boolean): FactMeta {
       }
       [name, pos] = wide;
     }
-    const [value, next] = readValue(front, pos, name, deep && !(root && OWNED_KEYS.includes(name)), deep);
+    // J103-BX (m5): a value on the key's own line (`key: v`, the shape of nearly every key the
+    // writer emits) is read without `readValue`'s call, its blank-line test and its tuple; that
+    // arm of `readValue` is this same `readSameLine`.
+    const c = front[pos + 1];
+    let value: Read;
+    if (front[pos] === ' ' && c !== undefined && c !== ' ' && c !== '#' && c !== '\n') {
+      [value, pos] = readSameLine(front, pos + 1, name);
+    } else {
+      [value, pos] = readValue(front, pos, name, deep, deep, root);
+    }
     entries.push([name, value]);
-    pos = next;
   }
   return Object.fromEntries(entries);
+}
+
+/** A value on its key's line, from `pos` (past the `: `), through the line's end. */
+function readSameLine(front: string, pos: number, label: string): [Read, number] {
+  const [value, end] = scanNode(front, pos);
+  const at = skipTrailingComment(front, end);
+  if (at < front.length && front[at] !== '\n') {
+    throw new FactParseError(`trailing content after the value of "${label}": ${line(front, at)}`);
+  }
+  return [value, at + 1];
 }
 
 /**
@@ -553,7 +571,14 @@ function readMapping(front: string, deep: boolean, root: boolean): FactMeta {
  * is the value's language; `keys` whether the mapping around it has the whole language's keys, so
  * that a column-0 `-x:` after a block sequence is the next key and not a malformed item.
  */
-function readValue(front: string, pos: number, label: string, deep: boolean, keys: boolean): [Read, number] {
+function readValue(
+  front: string,
+  pos: number,
+  label: string,
+  deep: boolean,
+  keys: boolean,
+  root = false,
+): [Read, number] {
   let value: Read;
   // `key: ` and `key: # c` hold nothing on their own line either, so a block sequence on
   // the lines below is their value, as it is for a bare `key:` — PyYAML reads
@@ -562,6 +587,9 @@ function readValue(front: string, pos: number, label: string, deep: boolean, key
   if (front[pos] === ' ' && empty !== null) pos += empty[0].length;
   if (front[pos] === '\n') {
     pos += 1;
+    // At the ROOT a key the store owns keeps the #120 language (see `readMapping`). Asked here,
+    // where a value on the lines below is read, not for every key (J103-BX, m5: the load cost).
+    if (root && deep && OWNED_KEYS.includes(label)) deep = false;
     // Blank and comment lines between `key:` and its first `- ` are stepped over, as
     // PyYAML's scanner steps over them (#120 ruling: blank lines in a block sequence).
     const gap = /^(?: *(?:#[^\n]*)?\n)*/.exec(front.slice(pos))![0].length;
@@ -585,13 +613,7 @@ function readValue(front: string, pos: number, label: string, deep: boolean, key
       }
     }
   } else if (front[pos] === ' ') {
-    pos += 1;
-    [value, pos] = scanNode(front, pos);
-    pos = skipTrailingComment(front, pos);
-    if (pos < front.length && front[pos] !== '\n') {
-      throw new FactParseError(`trailing content after the value of "${label}": ${line(front, pos)}`);
-    }
-    pos += 1;
+    [value, pos] = readSameLine(front, pos + 1, label);
   } else {
     throw new FactParseError(`expected " " or end of line after "${label}:"`);
   }
