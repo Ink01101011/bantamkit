@@ -54,11 +54,6 @@ why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.random_bytes`: the l
 
 [[rebound]]
 module = "hookadapter.ts"
-name = "parse_frontmatter_codec"
-why = "J103-B1: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter_codec` for the `!!set` hold ONLY (BLOCKED-ON-OWNER Q4): the mirror reads with the generated codec as Node does, and a frontmatter it refuses only for `!!set` values keeps 0.40.x's PyYAML read. J103-B5 deletes the rebinding with the hold. (Was `parse_frontmatter`, J95-7B: the whole mirror read with PyYAML, #228.)"
-
-[[rebound]]
-module = "hookadapter.ts"
 name = "via_enabled"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.via_enabled`: the `via_enabled` seam tests patch on `bantamkit.hookadapter`."
 

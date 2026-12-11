@@ -12,8 +12,9 @@ the generated codec does, which is what Node does. A file only PyYAML read (an a
 flow mapping, a nested or multi-line flow sequence, a non-text key, `<<`) is refused by name with
 the codec's `FactParseError` sentence (`malformed fact file <name>: ...` in the store), and a
 value the codec cannot write (a collection that appears twice, an array-index key in a nested
-mapping, a set, a tuple, bytes) is refused with its `YamlEmitError` sentence. The one exception
-is the named `!!set` HOLD below, which the owner has not ruled yet (Q4).
+mapping, a set, a tuple, bytes) is refused with its `YamlEmitError` sentence. A hand-edited
+`!!set` value is no exception (owner ruling Q4, 2026-12-11; J103-B5 removed the hold J103-B1
+kept): the codec refuses the file by the `!` indicator, as Node does.
 
 THE ADAPTER IS NOT A SECOND CODEC. The generated code holds a `PyScalar` (`pyyaml.ts`) where
 Python holds an `int`, `bool`, `float`, `date` or `datetime`; the store, the index and every reply
@@ -25,7 +26,6 @@ to a non-string (`yes:`, `null:`) is its text, as on Node.
 from __future__ import annotations
 
 import math
-import re
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -52,20 +52,14 @@ def load_frontmatter(text: str) -> Any:
 
     A refusal is the codec's `FactParseError` (a `_JsError`, Node's sentence). An EMPTY answer
     (`''`, a comment-only text) is `None`, as `yaml.safe_load` answered it, because `None` is
-    what the store's `frontmatter is not a mapping` sentence is about. The `!!set` hold (below)
-    is the one document this does not read with the codec.
+    what the store's `frontmatter is not a mapping` sentence is about.
     """
     from .store import well_formed_frontmatter
 
     held = _READ.get(text)
     if held is not None:
         return _fresh(held)
-    try:
-        meta = _gen.parse_frontmatter(text)
-    except Exception:  # noqa: BLE001 -- a JS throw lowers to several types; any is a refusal
-        if set_hold(text):
-            return _set_hold_load(text)
-        raise
+    meta = _gen.parse_frontmatter(text)
     if not meta:
         return None
     # The store's own normalisation as well as the codec's (#212): idempotent, and it is the one
@@ -81,9 +75,9 @@ def load_frontmatter(text: str) -> Any:
 # the frontmatter TEXT alone, so it is keyed by the text itself -- not by path and mtime, which a
 # same-size edit inside one mtime tick would fool -- and a hit is the answer a fresh parse gives.
 # Every hit is a fresh copy of the lists and dicts (scalars are immutable), so no caller can change
-# what the next one reads. Only the generated codec's answers are kept; a held `!!set` read is read
-# again each time. Bounded: emptied when full, and a long text is never kept. Full is EITHER bound
-# (J86-R finding 5a): 4096 entries, or 4 MiB of key text as `sys.getsizeof` counts it.
+# what the next one reads. Only the generated codec's answers are kept. Bounded: emptied when
+# full, and a long text is never kept. Full is EITHER bound (J86-R finding 5a): 4096 entries, or
+# 4 MiB of key text as `sys.getsizeof` counts it.
 _READ: dict[str, Any] = {}
 _READ_ENTRIES = 4096
 _READ_LONGEST = 1 << 15
@@ -117,8 +111,8 @@ def _fresh(value: Any) -> Any:
 def safe_load(text: str) -> Any:
     """`yaml.safe_load(text)`, a timestamp's `datetime` range sentence in CPython 3.12's spelling.
 
-    NOT a fact-file read (those are the codec's): the agent library's own YAML (`divergence`) and
-    the `!!set` hold call it. PyYAML builds `date`/`datetime`/`timezone` from a plain timestamp,
+    NOT a fact-file read (those are the codec's): the agent library's own YAML (`divergence`)
+    calls it. PyYAML builds `date`/`datetime`/`timezone` from a plain timestamp,
     and the `ValueError` a bad one raises is CPython's own text, which 3.14 rewrote (gh-109798),
     so it is re-spelled here as 3.12 spells it (`stdlib312`). PyYAML is imported here, on call.
     """
@@ -162,53 +156,6 @@ def _native(value: Any) -> Any:
             raise _Unheld(f"{kind} {text!r} does not convert back exactly")
         return native
     raise _Unheld(f"no Python value for a generated {type(value).__name__}")
-
-
-# ---------------------------------------------------------------------- the `!!set` HOLD (Q4)
-#
-# BLOCKED-ON-OWNER (PLAN.md Q4, RULINGS-2026-12-11 R6; J103-B1 keeps it, J103-B5 removes it).
-# A hand-edited `!!set` value: 0.40.x and every release since #315 read it with PyYAML (a Python
-# `set`), Node refuses the file by the `!` indicator. The owner has not chosen which answer, and
-# dropping the PyYAML fallback alone would choose Node's. So a document the codec refuses ONLY
-# because of `!!set` values keeps today's Python answer (PyYAML's read): every `!!set` value is
-# replaced with a plain scalar and the codec reads the result -- if it still refuses, some other
-# construct is out of the language and the codec's own refusal stands (R5). Only these two
-# spellings are held: `key: !!set {a, b}` / `- !!set {...}` on one line (no nested brackets), and
-# `key: !!set` followed by indented `? item` lines. Any other `!!set` takes the R5 path.
-
-_SET_FLOW = re.compile(r"^(.*?(?::|-)[ \t]+)!!set[ \t]+\{[^{}\[\]\n]*\}[ \t]*$", re.MULTILINE)
-_SET_BLOCK = re.compile(r"^(.*?:)[ \t]+!!set[ \t]*\n(?:[ \t]+\?[^\n]*(?:\n|\Z))+", re.MULTILINE)
-
-
-def set_hold(text: str) -> bool:
-    """True when the codec refuses `text` only for its `!!set` values (THE HOLD, Q4)."""
-    if "!!set" not in text:
-        return False
-    plain = _SET_BLOCK.sub(lambda m: f"{m.group(1)} x\n", text)
-    plain = _SET_FLOW.sub(lambda m: f"{m.group(1)}x", plain)
-    if "!!set" in plain:
-        return False
-    try:
-        _gen.parse_frontmatter(plain)
-    except Exception:  # noqa: BLE001 -- another construct the codec refuses: not held
-        return False
-    return True
-
-
-def _set_hold_load(text: str) -> Any:
-    """THE HOLD's read: `yaml.safe_load`, as 0.40.x read a fact file (libyaml when present; a
-    refusal in the pure loader's words), normalised as the store normalises a frontmatter."""
-    import yaml
-
-    from .store import well_formed_frontmatter
-
-    loader = getattr(yaml, "CSafeLoader", None)
-    if loader is not None:
-        try:
-            return well_formed_frontmatter(text, yaml.load(text, Loader=loader))  # noqa: S506 -- SAFE
-        except Exception:  # noqa: BLE001 -- the pure loader decides what a refusal says
-            pass
-    return well_formed_frontmatter(text, safe_load(text))
 
 
 # ----------------------------------------------------------------------------------- write
@@ -306,7 +253,7 @@ def _plain_spelling(value: Any) -> str:
 # Python's. An opaque value prints, compares (never
 # equal, `<` a TypeError naming its type) and tests truthy as Python's value does, and the write
 # hands the original object back to `fact_text`, which writes it as the codec does or refuses it.
-# A `Fact` a caller builds is the only source of such a value now, and the held `!!set` read.
+# A `Fact` a caller builds is the only source of such a value now.
 
 _TEXT_FIELDS = frozenset(
     {"name", "description", "type", "created", "last_recalled", "outcome", "status"}
@@ -433,16 +380,16 @@ def native_value(value: Any) -> Any:
 
 def held_frontmatter(text: str) -> Any:
     """THE `parseFrontmatter` ADAPTER: `load_frontmatter(text)` in the codec's shape. A refusal is
-    the codec's own `FactParseError` (the held `!!set` read's PyYAML refusal a JS Error carrying
-    its `str(e)`, as 0.40.x's `_read_fact` printed it); an answer that is not a mapping is
-    `frontmatter is not a mapping`, the store's own sentence."""
+    the codec's own `FactParseError`; any other exception the read raises is a JS Error carrying
+    its `str(e)`; an answer that is not a mapping is `frontmatter is not a mapping`, the store's
+    own sentence."""
     from bantamkit._generated._ts2py_runtime import _JsError
 
     try:
         meta = load_frontmatter(text)
     except _JsError:
         raise
-    except Exception as e:  # noqa: BLE001 -- the held read's PyYAML refusal (YAMLError, ValueError)
+    except Exception as e:  # noqa: BLE001 -- a read that fails outside the codec (`_Unheld`)
         raise _JsError(str(e)) from None
     if not isinstance(meta, dict):
         raise _JsError("frontmatter is not a mapping")

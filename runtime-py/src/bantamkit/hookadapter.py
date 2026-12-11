@@ -27,8 +27,9 @@ No name another generated module answers is rebound to a hand-written shim any m
 `touch.repo` (F1), `touch.bashturn` (F2-F4) and `hooknative` (S1-S4, `_real_dir`) holds went in
 J95-F, so the dispatch reads the generated modules directly. The native mirror's PyYAML read
 (`_mirror_frontmatter`, the #228 row) went in J103-B1 (owner ruling R5): the mirror reads a native
-frontmatter with the generated codec alone (`parseFrontmatterCodec`), as Node does; what is still
-rebound is only the named `!!set` hold (Q4), which J103-B5 deletes.
+frontmatter with the generated codec alone (`parseFrontmatterCodec`), as Node does. The named
+`!!set` hold J103-B1 kept on it went in J103-B5 (owner ruling Q4): a `!!set` value is refused by
+the `!` indicator, as on Node.
 
 `hooks` and `storage-tiers` compare the two runtimes.
 """
@@ -255,43 +256,6 @@ def _mode(env: Any) -> Any:
 _GENERATED_MODE = _generated.mode
 
 
-def _mirror_frontmatter(front: Any, *rest: Any) -> Any:
-    # THE `!!set` HOLD (BLOCKED-ON-OWNER Q4; `memory/factcodec.set_hold`; J103-B5 deletes this
-    # function and its rebinding). The mirror reads a native frontmatter with the generated codec
-    # alone (`parseFrontmatterCodec`, as Node). Only a frontmatter the codec refuses for nothing
-    # but its `!!set` values is read as 0.40.x read it: PyYAML, a refusal a JS Error (the arm's
-    # `catch` answers `frontmatter`), no mapping `{}` (the same skip), a string or `None` as
-    # itself, a list or mapping as itself, any other scalar opaque (Python's `str` and truthiness).
-    from ._generated._ts2py_runtime import _JsError
-    from .memory import factcodec
-
-    try:
-        return _GENERATED_CODEC(front)
-    except Exception:  # noqa: BLE001 -- a JS throw lowers to several types; any is a refusal
-        if not factcodec.set_hold(front):
-            raise
-    import yaml
-
-    try:
-        meta = yaml.safe_load(front)
-    except (ValueError, yaml.YAMLError) as e:
-        raise _JsError(str(e)) from None
-    if not isinstance(meta, dict):
-        return {}
-
-    def held(value: Any) -> Any:
-        if value is None or isinstance(value, (str, dict)):
-            return value
-        if isinstance(value, list):
-            return [x if isinstance(x, str) else factcodec._Opaque(x) for x in value]
-        return factcodec._Opaque(value)
-
-    return {k: held(v) for k, v in meta.items()}
-
-
-_GENERATED_CODEC = _generated.parse_frontmatter_codec
-
-
 def _via_enabled() -> bool:
     # The seam: `via_enabled` assigned on this module (a test's `monkeypatch`) gates the build.
     return bool(globals()["via_enabled"]())
@@ -301,7 +265,6 @@ _generated.session_line = _session_line
 _generated.random_bytes = _random_bytes
 _generated.via_enabled = _via_enabled
 _generated.mode = _mode
-_generated.parse_frontmatter_codec = _mirror_frontmatter
 
 
 # ---------------------------------------------------------------------- the shell

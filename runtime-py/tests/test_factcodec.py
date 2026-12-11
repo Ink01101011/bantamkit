@@ -5,7 +5,8 @@ fallbacks, so Python reads, refuses and writes exactly as the generated codec do
 The cross-runtime side is `node tools/conformance/run.mjs --suite ts2py-codec` (and `codec`,
 `store`); this file holds the Python seam itself, including the values only a Python caller can
 put into a Fact (floats at the edges, aware datetimes, a shared list, a set), which the
-conformance fuzz cannot build, and the named `!!set` hold (BLOCKED-ON-OWNER Q4, J103-B5).
+conformance fuzz cannot build, and a `!!set` value, refused as on Node (owner ruling Q4,
+J103-B5: the hold J103-B1 kept is gone).
 """
 
 from __future__ import annotations
@@ -294,7 +295,7 @@ def test_a_carriage_return_is_the_codecs_text():
     assert factcodec.load_frontmatter("a: 'x\ry'\n") == {"a": "x\ry"}
 
 
-# -------------------------------------------------- the `!!set` hold (BLOCKED-ON-OWNER Q4, J103-B5)
+# ------------------------------------------- a `!!set` value is refused (owner ruling Q4, J103-B5)
 
 
 @pytest.mark.parametrize("front", [
@@ -303,13 +304,6 @@ def test_a_carriage_return_is_the_codecs_text():
     "name: n\nmetadata: !!set {}\n",
     "name: n\nmetadata: !!set\n  ? a\n",
     "name: n\nlinks:\n- !!set {a}\n",
-])
-def test_a_document_refused_only_for_set_values_keeps_the_pyyaml_read(front):
-    assert factcodec.set_hold(front)
-    assert _same(factcodec.load_frontmatter(front), yaml.safe_load(front)), front
-
-
-@pytest.mark.parametrize("front", [
     "name: n\ndescription: !!set {a}\nlinks: &x [a]\n",
     "name: n\ndescription: !!set {a}\nother: {a: 1}\n",
     "name: n\ndescription: !!set {a}\nother: !!str 5\n",
@@ -318,13 +312,17 @@ def test_a_document_refused_only_for_set_values_keeps_the_pyyaml_read(front):
     "name: n\ndescription: !!set {a}\n1: x\n",
     "name: n\ndescription: !!set {a: {b}}\n",
 ])
-def test_the_hold_catches_nothing_else(front):
-    # A `!!set` beside any other construct the codec refuses takes the R5 path: the codec's own
-    # refusal (here the `!` sentence, the first construct it meets).
-    assert not factcodec.set_hold(front)
+def test_a_set_value_is_refused_by_the_tag_indicator(front):
+    # Owner ruling Q4 (2026-12-11): Node's answer on both runtimes. The codec refuses the file by
+    # the `!` indicator, the first construct it meets; the hold that read these five spellings
+    # with PyYAML (J103-B1) is gone, and nothing reads a fact file with PyYAML any more.
+    assert not hasattr(factcodec, "set_hold")
     with pytest.raises(_JsError) as got:
         factcodec.load_frontmatter(front)
     assert type(got.value).__name__ == "FactParseError"
+    assert '"!" starts a tag' in str(got.value), str(got.value)
+    with pytest.raises(_JsError):
+        factcodec.held_frontmatter(front)
 
 
 def test_the_cache_is_bounded_by_total_size_as_well_as_count(monkeypatch):

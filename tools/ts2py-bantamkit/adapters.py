@@ -2972,7 +2972,7 @@ def extra_of(meta, *_):
 def _factcodec():
     # J89-4b: inside the bantamkit package the store reads and writes through
     # `bantamkit.memory.factcodec` (the compiled codec over Python values, its cache, and since
-    # J103-B1 / owner ruling R5 no PyYAML fallback, but for the named `!!set` hold until J103-B5);
+    # J103-B1 / owner ruling R5 no PyYAML fallback; the `!!set` hold went in J103-B5, ruling Q4);
     # outside it (ts2py's own tests) the compiled codec alone. Imported late: factcodec imports
     # the store.
     try:
@@ -3003,8 +3003,8 @@ def parse_frontmatter(front, *_):
     """`parseFrontmatter` (factfile.ts): in bantamkit, `factcodec.held_frontmatter` -- what
     `load_frontmatter` reads (the compiled codec, cached, in the codec's shape; J89-4b). Since
     J103-B1 (owner ruling R5) a frontmatter the codec refuses raises its `FactParseError`, as
-    Node's does; only the named `!!set` hold (BLOCKED-ON-OWNER Q4, J103-B5 removes it) still reads
-    with PyYAML. Elsewhere `_generated/factfile.py`'s, compiled from it."""
+    Node's does (a `!!set` value too since J103-B5, owner ruling Q4: the named hold is gone).
+    Elsewhere `_generated/factfile.py`'s, compiled from it."""
     codec = _factcodec()
     if codec is None:
         return _factfile("parse_frontmatter")(front)
