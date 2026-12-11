@@ -1,6 +1,6 @@
 /**
- * memorycli — the operator lifecycle CLI as a PROCESS, `python -m bantamkit.memory` against
- * `bantamkit-memory`, on stdout, on stderr, on the exit code, AND on the store afterwards.
+ * memorycli — the operator lifecycle CLI as a PROCESS, `bantamkit-memory` on both runtimes,
+ * on stdout, on stderr, on the exit code, AND on the store afterwards.
  *
  * WHY THIS SUITE EXISTS. `runtime-ts` grew a second `bin` so an operator holding an npx
  * install can `status`, `lint`, `compact`, `archived` and `restore`. That port was written
@@ -12,114 +12,29 @@
  *
  * THE PROPERTY, STATED SO IT CAN FAIL. For the same store contents and the same argv, the
  * two CLIs produce the same stdout, the same stderr, the same exit code AND the same
- * directory afterwards — after substituting `python -m bantamkit.memory` for
- * `bantamkit-memory`, and nothing else.
+ * directory afterwards, byte for byte, with nothing substituted.
  *
  *
- * THE ONE SUBSTITUTION, AND WHY A RULING ALONE WOULD BE A LICENCE
- * --------------------------------------------------------------
- * `prog` cannot be the same string on the two sides: the reference's is a Python `-m`
- * invocation and a pure-npm install has no Python in it, while `bantamkit-memory` names a
- * console script CPython does not install. Two sentences move with it and MUST — `lint`'s
- * `try: … compact …` line and `compact`'s `restore one with: …` line each name a command for
- * the reader to run, and printing a `python -m` invocation to someone holding an npx install
- * is an instruction they cannot follow.
+ * ONE PROGRAM NAME, AND WHAT THAT RETIRED (J103-A1, 2026-12-11)
+ * ------------------------------------------------------------
+ * Both runtimes call the CLI `bantamkit-memory`: the npm `bin`, and the console script
+ * `runtime-py/pyproject.toml` declares (`python -m bantamkit.memory` still runs and prints
+ * the same prog). Until J103-A1 the reference's prog was `python -m bantamkit.memory`, on the
+ * claim that CPython does not install a `bantamkit-memory` console script; that was a
+ * packaging choice, not a platform fact, so under the 1.0.0 definition it was not a licence
+ * to differ. This suite used to compare the two after substituting one literal for the other
+ * and carried 33 `ruling:` cases for what the substitution could not reach: 14
+ * `…/stderr-raw`, 5 `…/w200/prog-line-raw`, 8 `…/remediation-line-raw`, and 6 ruled
+ * `…/usage-block` cells (`help-top` at 40, every form at 80) whose wrap differed only
+ * because argparse hangs a wrapped usage line at `len(prefix) + len(prog) + 1`. With one prog
+ * there is nothing to substitute: the raw cases and their substituted companions are the
+ * same comparison and are now ONE enforced case each, the wrap is compared raw at every
+ * width, the `usage-block-compensated` companions (the reference re-run 10 columns wider and
+ * dedented) are gone because the offset they compensated is 0, and the name itself is pinned
+ * as a literal on each side by `…/w200/prog-line` and `<shape>/prog-named`.
  *
- * A `ruling:` case proves the two sides DIFFER. It never proves either is right, and on its
- * own it is a licence for anything else in the same bytes to drift with it. So a ruling here
- * is meant to sit beside an unruled case that holds the rest of those bytes still. This suite
- * emits 29 rulings and ALL 29 HAVE ONE — the last family to get one was `help-top/w40` on
- * 2026-08-25; see its entry below for what it took and what was wrong before.
- *
- * THE COUNTS BELOW ARE PER-FAMILY SIZES, NOT CONSTANTS: each is `one per <declared thing>`,
- * and every one of them moved when `archive` was added (2026-09-05). They were stale before
- * that too — this block said 24 while the run printed 26, because the two feedback scenarios
- * added a remediation ruling each and nobody re-counted. All 29, by family:
- *
- *   - 14 `…/stderr-raw`, one per prog-bearing shape in `ARGV_SHAPES`. Companion: that
- *     shape's `…/stderr`, the same stream compared after the substitution.
- *   - 5 `…/w200/prog-line-raw`, one per help form — line 1 alone, where the usage line fits.
- *     Companion: the unruled `…/w200/usage-block`, which CONTAINS that line substituted.
- *   - 5 `…/w80/usage-block`, one per help form, carrying `HANGING_INDENT_RULING`. Companion:
- *     `…/w80/usage-block-compensated`, the reference re-run `DELTA` columns wider and
- *     dedented, which must match exactly and is what actually watches the wrap.
- *   - 4 `…/remediation-line-raw`, on `lint`'s `try: …` and `compact`'s `restore one with: …`,
- *     one per scenario that prints one. Companion: `…/remediation-line`, the same line
- *     substituted — and the whole sentence rides again inside the unruled `…/transcript` of
- *     every scenario that prints it.
- *   - 1 `help-top/w40/usage-block`, carrying `BRANCH_SPLIT_RULING`. Companion:
- *     `help-top/w40/usage-block-compensated`, added 2026-08-25 and built the same way as the
- *     w80 ones.
- *
- *     THIS ENTRY USED TO READ "NO COMPANION", and the reason given for that was wrong. It
- *     said no compensation could exist at 40 because the reference sits in argparse's FLAT
- *     branch there, where the indent no longer depends on prog, so widening the reference
- *     would over-correct. What that overlooks is that widening is what MOVES THE REFERENCE
- *     OUT OF THE FLAT BRANCH. The branch test is
- *     `len(prefix) + len(prog) <= 0.75 * (COLUMNS - 2)`, and COLUMNS is the term the
- *     compensation changes: at 40 the reference needs 33 columns against an allowance of
- *     0.75 * 38 = 28.5 and goes flat, and at 40 + DELTA = 50 it needs 33 against
- *     0.75 * 48 = 36 and hangs. So at the compensated width both sides are in the hanging
- *     branch — the branch where the compensation is EXACT — and the blocks match byte for
- *     byte. Verified by hand before the case was written, `COLUMNS=40` on the port against
- *     `COLUMNS=50` on the reference, substituted and dedented by DELTA.
- *
- *     The emission condition is now `ruling` rather than `width === 80`, which is the
- *     property that was actually wanted all along: a companion belongs wherever a ruling is.
- *     Before it, MEASURED over a run of this suite — every ruled case's node-side bytes
- *     against the union of every unruled case's — 23 rulings were covered whole and this
- *     one's 120 bytes were covered by NOTHING. `…/w40/body` begins at the first blank line
- *     and excludes the usage block by construction, so it never stood in.
- *
- *     `BRANCH_SPLIT_RULING`'s sibling argument still holds and is still worth keeping: at
- *     this same width the three SUB-PARSER forms are unruled and byte-identical, their
- *     longer progs putting both runtimes in the flat branch. That says the split is a BAND
- *     the top parser alone falls out of rather than a second rendering algorithm. It is now
- *     an argument standing beside a gate rather than in place of one.
- *
- * Everything else is UNRULED and compares the SAME bytes after the substitution — every
- * `…/stdout`, `…/stderr`, `…/body`, `…/transcript`, `…/tree`, `…/remediation-line` and
- * exit-code case. Those are what stop the drift.
- *
- * The substitution is applied to the reference side only, is a plain string replacement of
- * one literal, and is spelled once in `PY_PROG`/`NODE_PROG` below.
- *
- *
- * THE WRAP, WHICH IS A FUNCTION AND NOT A STRING
- * ----------------------------------------------
- * argparse's hanging indent is `len(prefix) + len(prog) + 1`, so a usage line long enough to
- * wrap wraps at a different column on each side even though both sides run the same
- * algorithm. MEASURED on this checkout, at every width from 40 to 120: the difference is 10
- * columns, exactly `PY_PROG.length - NODE_PROG.length`, and it is confined to the usage
- * BLOCK — the help body below it is prog-independent and is byte-identical at every width.
- *
- * Comparing only at a wide `COLUMNS` would leave the wrap watched by nothing at all. So the
- * matrix runs three widths and splits each help form in two:
- *
- *   COLUMNS=200 — the usage line fits. `usage-block` is UNRULED and must match.
- *   COLUMNS=80  — both sides take argparse's hanging-indent branch. `usage-block` is RULED
- *                 (31 columns against 41), and beside it `usage-block-compensated` is
- *                 UNRULED: the reference is re-run at `80 + DELTA`, which makes the width
- *                 available to the wrapped parts equal on the two sides, and its
- *                 continuation lines are dedented by `DELTA`. That case must MATCH, and it
- *                 is what actually watches the wrap: it goes red if either runtime changes
- *                 where it breaks, how it packs parts, or how deep it indents.
- *   COLUMNS=40  — narrow enough that `len(prefix) + len(prog) > 0.75 * (COLUMNS - 2)` and
- *                 argparse abandons the hanging indent, putting `prog` on its own line under
- *                 a 7-column indent. That branch is prog-INDEPENDENT, so the three
- *                 subcommand forms are UNRULED there and must match with no compensation at
- *                 all. `top` is RULED at 40 and only there, because 40 lands inside the band
- *                 where the short prog is still in the hanging branch and the long one is
- *                 not — the one place the two runtimes choose different LAYOUTS.
- *
- * The compensation is exact in the hanging branch and WRONG in the other one (there the
- * indent no longer depends on `prog`, so widening the reference over-corrects). That is why
- * it is applied at 80 and nowhere else, and why 40 is compared plainly instead.
- *
- * WHAT THIS LEAVES UNWATCHED: nothing between the widths. Three widths sample a step
- * function; a runtime that broke the wrap only at, say, 63 columns would pass here. The
- * `usage-block-compensated` case is what makes that unlikely rather than merely unmeasured —
- * it compares the whole wrapped block, not a boundary.
+ * WHAT THIS LEAVES UNWATCHED: the widths between 40, 80 and 200. Three widths sample a step
+ * function; a runtime that broke the wrap only at, say, 63 columns would pass here.
  *
  *
  * THREE DIFFERENCES C4 FOUND, AND WHAT THIS SUITE DOES WITH EACH
@@ -138,17 +53,10 @@
  *    in bantamkit is still a traceback — and prints `f"{_PROG}: {e}"` at exit 1.
  *
  *    So the exclusion is GONE with the reason for it. `…/stderr` below is UNRULED and
- *    compares the whole of stderr after the one substitution and the bed scrub, beside the
+ *    compares the whole of stderr raw after the bed scrub, beside the
  *    exit code (the refusal bit: 1 on both), stdout (empty on both), the older
  *    `…/stderr-said-something`, and the tree, which is what proves neither side wrote to a
  *    store it could not read.
- *
- *    NO `stderr-raw` RULING SITS BESIDE IT, unlike the prog-bearing argv shapes. A ruling
- *    asserts the two sides DIFFER, and here they only differ where the platform actually
- *    refuses: `archived` reads `archive/`, never `facts/`, so it succeeds with empty stderr
- *    on both sides even on this one — and on Windows all three do. A ruling would be stale
- *    on every one of those, which is a failure reporting a platform rather than a drift.
- *    The prog is already pinned raw by `…/prog-line-raw` and `…/remediation-line-raw`.
  *
  * 2. CRLF — HANDED BACK, FIXED AT THE STREAM, AND WHAT REMAINS IS A DIFFERENT LAYER.
  *    `bantamkit/memory/__main__.py` used to print through plain `print()` onto streams opened
@@ -216,17 +124,16 @@ const repoRoot = dirname(dirname(here));
 const REF = join(here, 'ref', 'memorycli_ref.py');
 const CLI = join(repoRoot, 'runtime-ts', 'dist', 'memory', 'cli.js');
 
-/** The two spellings of the same command, and the only text this suite substitutes. */
-const PY_PROG = 'python -m bantamkit.memory';
-const NODE_PROG = 'bantamkit-memory';
-
 /**
- * How much wider the reference's usage line starts out, in columns.
+ * The CLI's name for itself, on BOTH runtimes: the npm `bin` and the PyPI console script.
  *
- * Derived, not pasted: it is the whole reason a wrapped usage block differs, and the amount
- * by which the reference must be widened for the compensated comparison below to line up.
+ * Until J103-A1 the reference spelled `python -m bantamkit.memory` and this suite compared
+ * the two CLIs after substituting one literal for the other, with 33 `ruling:` cases for the
+ * raw bytes and the wrap arithmetic their different lengths caused. One name, so no
+ * substitution: every case below compares the raw bytes, and the `…/prog-line` cases pin the
+ * name itself as a literal on each side.
  */
-const DELTA = PY_PROG.length - NODE_PROG.length;
+const PROG = 'bantamkit-memory';
 
 /** Same list `memorycli_ref.py` scrubs. Kept literal on both sides so the two cannot drift. */
 const SCRUBBED = ['COLUMNS', 'LINES', 'BANTAMKIT_ASSETS', 'BANTAMKIT_MEMORY_DIR'];
@@ -275,9 +182,6 @@ function runPy(ctx, steps) {
 
 // ------------------------------------------------------------------------------ text tools
 
-/** The substitution, and the only one. Applied to the REFERENCE side, never to the port's. */
-const substitute = (text) => text.split(PY_PROG).join(NODE_PROG);
-
 /**
  * Take the fixture's own bed out of a message before comparing.
  *
@@ -301,13 +205,6 @@ function helpBody(text) {
   const blank = lines.indexOf('');
   return blank < 0 ? '' : lines.slice(blank).join('\n');
 }
-
-/** Pull `n` columns off every CONTINUATION line, leaving line 1 alone. */
-const dedent = (text, n) =>
-  text
-    .split('\n')
-    .map((line, i) => (i > 0 && line.startsWith(' '.repeat(n)) ? line.slice(n) : line))
-    .join('\n');
 
 /** The one line that starts with `prefix`, or '' — how a remediation sentence is lifted out. */
 const lineStartingWith = (text, prefix) =>
@@ -555,9 +452,7 @@ const applyModes = (root, spec, on) => {
  * compares its help at all. `help-top`'s body already carries the one-line subcommand entry,
  * but `archive -h` is a whole page — a usage line, a `positional arguments:` section, and the
  * three shared options — that the port had to render itself, and CLAUDE.md's gate is a
- * conformance case rather than the fact that someone wrote it twice. Its prog is
- * `bantamkit-memory archive`, exactly as long as `bantamkit-memory restore`, so it lands in
- * the same argparse branch as `restore` at every width here and is ruled in the same cell.
+ * conformance case rather than the fact that someone wrote it twice.
  */
 const HELP_FORMS = [
   ['help-top', ['-h']],
@@ -570,65 +465,12 @@ const HELP_FORMS = [
 const HELP_WIDTHS = [40, 80, 200];
 
 /**
- * Which `(form, width)` cells are RULED to differ, and why each one is.
- *
- * Stated here rather than derived from what the run produced. A suite that decided at
- * runtime which cells to rule would re-baseline itself onto whatever the two sides currently
- * print, which is the failure mode `cli.mjs`'s pinned usage line exists to prevent. Getting
- * a cell wrong in either direction is caught: a ruling that matches fails as STALE, and an
- * unruled cell that differs fails as a mismatch.
- */
-const HANGING_INDENT_RULING =
-  'the usage line WRAPS at this width and argparse hangs its continuation at ' +
-  '`len(prefix) + len(prog) + 1`, so the two runtimes indent to different columns — ' +
-  `${'usage: '.length + NODE_PROG.length + 1} here against ` +
-  `${'usage: '.length + PY_PROG.length + 1} there for the top parser, and the same ` +
-  `${DELTA}-column offset on every sub-parser. Same algorithm, different input: prog. The ` +
-  'unruled `usage-block-compensated` case beside this one re-runs the reference at ' +
-  `COLUMNS + ${DELTA}, which equalises the width left for the wrapped parts, and requires the ` +
-  'blocks to match exactly — so the ruling licenses the indent and nothing else.';
-
-const BRANCH_SPLIT_RULING =
-  'at this width the two runtimes take DIFFERENT argparse branches, and that is the whole ' +
-  'difference. `_format_usage` keeps its hanging indent only while ' +
-  '`len(prefix) + len(prog) <= 0.75 * (COLUMNS - 2)`; below that it puts prog on a line of ' +
-  `its own under a 7-column indent. At COLUMNS=40 the port's ${NODE_PROG.length}-character ` +
-  `prog is still inside the hanging branch and the reference's ${PY_PROG.length}-character ` +
-  'one is not, so one prints a hanging block and the other prints a prog line plus a flat ' +
-  'block. The three sub-parser forms are UNRULED at this same width — their longer progs put ' +
-  'both runtimes in the flat branch, where the layout is prog-independent and must match ' +
-  'byte for byte with no compensation at all. That pair is what says this is a band, not a ' +
-  'second rendering algorithm.';
-
-const RULED_USAGE = new Map([
-  ['help-top@40', BRANCH_SPLIT_RULING],
-  ['help-top@80', HANGING_INDENT_RULING],
-  ['help-status@80', HANGING_INDENT_RULING],
-  ['help-compact@80', HANGING_INDENT_RULING],
-  // DECLARED, not observed: `bantamkit-memory archive` is 24 characters against the
-  // reference's 34, the same pair of lengths as `restore`, so at 80 both sides are in the
-  // hanging branch and indent to different columns, and at 40 both are in the flat branch and
-  // must match with no compensation. If either half of that is wrong the run says so — a
-  // ruling that matches fails as STALE and an unruled cell that differs fails as a mismatch.
-  ['help-archive@80', HANGING_INDENT_RULING],
-  ['help-restore@80', HANGING_INDENT_RULING],
-]);
-
-const PROG_LINE_RULING =
-  'line 1 of a usage block NAMES THE COMMAND THE READER MUST TYPE, and the two operators ' +
-  `type different things: \`${PY_PROG} …\` needs a CPython that a pure-npm install does not ` +
-  `have, and \`${NODE_PROG}\` names a console script CPython does not install. There is no ` +
-  'third spelling. This case is the pin on the substitution itself: it fails as a STALE ' +
-  'RULING the moment either runtime stops spelling its own prog, and every other case in ' +
-  'this suite compares the same bytes with the substitution applied.';
-
-/**
  * argv lines that never reach a store: argparse refuses them, or `_open` does.
  *
  * `progBearing` says whether the refusal PRINTS the prog — every argparse error does, in the
  * usage block and again in the `…: error:` prefix, while `--store ''` is a `SystemExit` whose
- * message names no command. It decides whether a ruled raw case is added, and it is declared
- * rather than sniffed for the reason `RULED_USAGE` is.
+ * message names no command. Declared rather than sniffed, so a shape that stopped printing
+ * the prog (or started) fails its `…/prog-named` literal instead of re-baselining it.
  */
 const ARGV_SHAPES = [
   ['no-subcommand', [], true],
@@ -653,8 +495,7 @@ const ARGV_SHAPES = [
   ['leftover-after-subcommand', ['status', 'extra'], true],
   ['store-missing-value', ['status', '--store'], true],
   // The one refusal in this list that is NOT argparse's: `_open` raises `SystemExit` with a
-  // sentence that names no command, so nothing here moves with prog and there is nothing to
-  // rule. Exit 1, not 2, and that is the datum.
+  // sentence that names no command. Exit 1, not 2, and that is the datum.
   ['store-empty-string', ['status', '--store', ''], false],
 ];
 
@@ -972,9 +813,8 @@ function scenarios(symlinksWork) {
     ['restore-no-such-name', { ...FOUR_FACTS, ...archived(['old-one']) }, [['restore', 'nope', '--store', '{BED}']]],
     ['restore-over-budget', { dirs: ['facts', 'archive'], files: { 'facts/keep.md': factFile('keep'), 'archive/back.md': factFile('back') } },
       [['restore', 'back', '--store', '{BED}', '--budget', '40']]],
-    // `--` ends option parsing, so the NAME is `--weird`. Nothing here names a command, so
-    // the two outputs are identical with no substitution at all — which the unruled
-    // transcript case says on its own.
+    // `--` ends option parsing, so the NAME is `--weird`. Nothing here names a command;
+    // the transcript case compares the two outputs on its own.
     ['restore-name-after-double-dash', { dirs: ['facts', 'archive'] },
       [['restore', '--store', '{BED}', '--', '--weird']]],
 
@@ -1203,16 +1043,18 @@ export async function run(ctx) {
       const step = { argv, cwd, env: envFor(width) };
       const [py] = runPy(ctx, [step]);
       const [node] = runNode([step]);
-      const pyOut = substitute(dec(py.stdout));
+      const pyOut = dec(py.stdout);
       const nodeOut = dec(node.stdout);
-      const ruling = RULED_USAGE.get(`${label}@${width}`);
 
+      // The usage block is compared RAW at every width, 40 and 80 included. While the two
+      // progs differed in length these cells were ruled (argparse hangs a wrapped usage line
+      // at `len(prefix) + len(prog) + 1`, and at 40 the two progs even took different
+      // branches); with one prog the wrap is the same input on both sides and must match.
       cases.push({
         name: `${label}/w${width}/usage-block`,
         kind: 'bytes',
         expected: usageBlock(pyOut),
         actual: usageBlock(nodeOut),
-        ...(ruling ? { ruling } : {}),
       });
       cases.push({
         name: `${label}/w${width}/body`,
@@ -1227,47 +1069,21 @@ export async function run(ctx) {
         expected: { exit: py.exit, timedOut: py.timedOut },
         actual: { exit: node.exit, timedOut: node.timedOut },
       });
-
-      if (ruling) {
-        // The wrap, compared rather than ruled. See the header: widening the reference by
-        // DELTA equalises the room left for the wrapped parts, and dedenting its
-        // continuations by DELTA removes the one thing prog is allowed to move.
-        //
-        // THE CONDITION IS `ruling`, NOT `width === 80`, and that is the fix for the one
-        // hole this suite used to ship with. A ruling says "these bytes are allowed to
-        // differ"; the companion is what keeps them from differing in some OTHER way, so
-        // the companion belongs wherever the ruling is — which is the four forms at 80 AND
-        // `help-top` at 40. Under `width === 80` the w40 ruling had no companion at all
-        // and 120 of its 120 bytes were compared by nothing.
-        //
-        // The header used to argue no compensation could exist at 40, on the grounds that
-        // the reference is in argparse's FLAT branch there and widening over-corrects an
-        // indent that no longer depends on prog. MEASURED 2026-08-25, and the premise is
-        // wrong: widening by DELTA moves the reference OUT of the flat branch and back
-        // into the hanging one, because the branch test is
-        // `len(prefix) + len(prog) <= 0.75 * (COLUMNS - 2)` and COLUMNS is what changed.
-        // At 40 the reference needs 33 against a 0.75 * 38 = 28.5 allowance and goes flat;
-        // at 50 it needs 33 against 0.75 * 48 = 36 and hangs. So the compensated case is
-        // in exactly the branch where the compensation is exact, and it matches.
-        //
-        // Note this deliberately does NOT emit at `help-status|compact|restore` @40: those
-        // are unruled there, both sides sit in the flat branch, and their plain
-        // `usage-block` case already compares the bytes with no compensation at all.
-        const [wide] = runPy(ctx, [{ argv, cwd, env: envFor(width + DELTA) }]);
-        cases.push({
-          name: `${label}/w${width}/usage-block-compensated`,
-          kind: 'bytes',
-          expected: dedent(substitute(usageBlock(dec(wide.stdout))), DELTA),
-          actual: usageBlock(nodeOut),
-        });
-      }
       if (width === 200) {
+        // THE NAME ITSELF, AS A LITERAL ON EACH SIDE. The differential cases above stay
+        // green if both runtimes rename the program together; this one says what line 1
+        // has to BE, so the console script, the npm `bin` and the usage line cannot part.
+        const sub = argv[0] === '-h' ? '' : ` ${argv[0]}`;
+        const want = `usage: ${PROG}${sub} [-h]`;
+        const head = (text) => {
+          const line = text.split('\n')[0] ?? '';
+          return line.startsWith(want) ? want : line;
+        };
         cases.push({
-          name: `${label}/w${width}/prog-line-raw`,
-          kind: 'string',
-          expected: dec(py.stdout).split('\n')[0] ?? '',
-          actual: nodeOut.split('\n')[0] ?? '',
-          ruling: PROG_LINE_RULING,
+          name: `${label}/w${width}/prog-line: the usage line names \`${PROG}\`, as a literal on each side`,
+          kind: 'json',
+          expected: { python: want, node: want },
+          actual: { python: head(pyOut), node: head(nodeOut) },
         });
       }
     }
@@ -1282,13 +1098,13 @@ export async function run(ctx) {
     cases.push({
       name: `${label}/stdout`,
       kind: 'bytes',
-      expected: substitute(dec(py.stdout)),
+      expected: py.stdout,
       actual: node.stdout,
     });
     cases.push({
       name: `${label}/stderr`,
       kind: 'bytes',
-      expected: substitute(dec(py.stderr)),
+      expected: py.stderr,
       actual: node.stderr,
     });
     cases.push({
@@ -1297,15 +1113,20 @@ export async function run(ctx) {
       expected: { exit: py.exit, timedOut: py.timedOut },
       actual: { exit: node.exit, timedOut: node.timedOut },
     });
-    if (progBearing) {
-      cases.push({
-        name: `${label}/stderr-raw`,
-        kind: 'bytes',
-        expected: py.stderr,
-        actual: node.stderr,
-        ruling: PROG_LINE_RULING,
-      });
-    }
+    // Which program the refusal names, as a literal on each side: `<prog>: error:` for every
+    // argparse refusal, and no prog at all for `_open`'s own `SystemExit`.
+    const named = (buf) => {
+      const text = dec(buf);
+      if (text.includes('python -m bantamkit.memory')) return 'python -m bantamkit.memory';
+      return text.includes(PROG) ? PROG : null;
+    };
+    const wantNamed = progBearing ? PROG : null;
+    cases.push({
+      name: `${label}/prog-named: the program the refusal names, as a literal on each side`,
+      kind: 'json',
+      expected: { python: wantNamed, node: wantNamed },
+      actual: { python: named(py.stderr), node: named(node.stderr) },
+    });
   }
 
   // ------------------------------------------------------------- the scenarios that touch a store
@@ -1341,7 +1162,7 @@ export async function run(ctx) {
           return scrubBed(body, beds[side]);
         })
         .join('');
-    const pyTranscript = substitute(transcript(pyRuns, 'py'));
+    const pyTranscript = transcript(pyRuns, 'py');
     const nodeTranscript = transcript(nodeRuns, 'node');
 
     cases.push({ name: `${label}/transcript`, kind: 'bytes', expected: pyTranscript, actual: nodeTranscript });
@@ -1452,7 +1273,7 @@ export async function run(ctx) {
       // NAMED STDOUT LINES OF ONE STEP, AS LITERALS ON EACH SIDE — job65 (J65-2). The
       // arithmetic line `compact` prints is where `--reserve 0` shows its target IS the
       // budget; read out of the step's stdout and compared to typed text, scrubbed of the
-      // bed like the transcript and not substituted (no prog in it).
+      // bed like the transcript (no prog in it).
       for (const [at, lines] of Object.entries(extra.stdoutLines)) {
         const i = Number(at) - 1;
         const firstLines = (r, side) => scrubBed(dec(r.stdout), beds[side]).split('\n').slice(0, lines.length);
@@ -1508,10 +1329,9 @@ export async function run(ctx) {
     }
 
     if (extra.refusal) {
-      // The sentence past `<prog>: ` (or the whole line where nothing precedes it), typed:
-      // the two progs differ by ruling, the sentence must not.
+      // The sentence past `<prog>: ` (or the whole line where nothing precedes it), typed.
       const past = (text) => {
-        const m = /^(?:python -m bantamkit\.memory|bantamkit-memory): /.exec(text);
+        const m = /^bantamkit-memory: /.exec(text);
         return m ? text.slice(m[0].length) : text;
       };
       extra.refusal.forEach((line, i) => {
@@ -1538,9 +1358,8 @@ export async function run(ctx) {
       // bugs already survived in this repository, so the expected side here is TYPED —
       // it fails if either runtime drifts and not only if the two part.
       //
-      // Scrubbed the same way the transcript is (`<BED>` for the fixture root) and NOT
-      // substituted: none of these sentences names the prog, which is itself worth pinning —
-      // a remediation clause naming `python -m bantamkit.memory` would have to be ruled.
+      // Scrubbed the same way the transcript is (`<BED>` for the fixture root). None of these
+      // sentences names the prog, which is itself worth pinning.
       extra.stderr.forEach((line, i) => {
         if (line === null) return;
         cases.push({
@@ -1569,18 +1388,9 @@ export async function run(ctx) {
     }
 
     if (extra.remediation) {
-      // The two sentences the port could not copy, pinned twice: RULED on the raw line,
-      // because a remediation that named the other runtime's command would be an
-      // instruction the reader cannot follow — and UNRULED after the substitution, because
-      // everything else in that sentence (the flag, the store path, the budget) must match.
-      const rawPy = transcript(pyRuns, 'py');
-      cases.push({
-        name: `${label}/remediation-line-raw`,
-        kind: 'string',
-        expected: lineStartingWith(rawPy, extra.remediation),
-        actual: lineStartingWith(nodeTranscript, extra.remediation),
-        ruling: PROG_LINE_RULING,
-      });
+      // The two sentences that name a command for the reader to RUN (`lint`'s `try: …` and
+      // `compact`'s `restore one with: …`), compared raw. Before J103-A1 they were ruled raw
+      // and compared again after the prog substitution; with one prog they are one case.
       cases.push({
         name: `${label}/remediation-line`,
         kind: 'string',
@@ -1620,18 +1430,17 @@ export async function run(ctx) {
     cases.push({
       name: `${label}/stdout`,
       kind: 'bytes',
-      expected: substitute(scrubBed(dec(py.stdout), beds.py)),
+      expected: scrubBed(dec(py.stdout), beds.py),
       actual: scrubBed(dec(node.stdout), beds.node),
     });
     // The SENTENCE ITSELF, unruled, on the same terms as every other stream in this suite:
-    // the reference after the one prog substitution, both sides after the bed scrub. This
-    // case did not exist while `runtime-py` answered with a traceback; it is the exclusion
-    // being lifted now that the traceback is gone. See the header for why no `stderr-raw`
-    // ruling sits beside it.
+    // raw bytes, both sides after the bed scrub. This case did not exist while `runtime-py`
+    // answered with a traceback; it is the exclusion being lifted now that the traceback is
+    // gone.
     cases.push({
       name: `${label}/stderr`,
       kind: 'bytes',
-      expected: substitute(scrubBed(dec(py.stderr), beds.py)),
+      expected: scrubBed(dec(py.stderr), beds.py),
       actual: scrubBed(dec(node.stderr), beds.node),
     });
     // The REFUSAL BIT, which is the portable half: both runtimes fail, and both fail with 1.
@@ -1663,18 +1472,10 @@ export async function run(ctx) {
       `that is false about a move nobody attempted`,
   );
   notes.push(
-    `the substitution is one literal: ${JSON.stringify(PY_PROG)} -> ${JSON.stringify(NODE_PROG)}, ` +
-      `${DELTA} columns shorter. every ruled case here is paired with an unruled case over the ` +
-      'same text after that substitution, so a ruling licenses the prog and nothing that ' +
-      'travels beside it.',
-  );
-  notes.push(
-    `the wrap is compared, not just ruled: at COLUMNS=80 the reference is re-run at ` +
-      `${80 + DELTA} and dedented by ${DELTA}, which equalises the width argparse leaves for the ` +
-      'wrapped parts, and the resulting usage blocks must match byte for byte. at COLUMNS=40 ' +
-      'the three sub-parser forms are compared with NO compensation, because below ' +
-      '0.75 * (COLUMNS - 2) argparse drops the hanging indent and the layout stops depending ' +
-      'on prog. what is unwatched: the widths between 40, 80 and 200.',
+    `one program name on both runtimes: ${JSON.stringify(PROG)} (the npm bin and the PyPI console ` +
+      'script, J103-A1). nothing is substituted and nothing is ruled: every stream, usage block ' +
+      'and remediation line is compared raw, the wrap at COLUMNS=40, 80 and 200 included. what ' +
+      'is unwatched: the widths between 40, 80 and 200.',
   );
   notes.push(
     'HANDED BACK, FIXED, AND NO LONGER EXCLUDED (1/3): _cmd_status, _cmd_compact and ' +
@@ -1683,7 +1484,7 @@ export async function run(ctx) {
       'paths and line numbers, where the port printed one line. it was never ruled, it was ' +
       'handed back, and main now catches BantamError — and nothing wider — and prints ' +
       '"<prog>: <message>" at exit 1. so the stderr TEXT of the unreadable-store ' +
-      'scenarios is now COMPARED, unruled, after the one substitution: this suite excludes ' +
+      'scenarios is now COMPARED, unruled and raw: this suite excludes ' +
       'nothing from its matrix. WIDENED 2026-09-05 by review round 5 (H2) from three rows to ' +
       'five: `archive` spelled two new "could not be stat\'d" sentences by hand in both ' +
       'runtimes and NOTHING referenced either — measured, both were corrupted in the Node ' +
