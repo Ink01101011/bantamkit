@@ -21,7 +21,7 @@ import { dirname, resolve } from 'node:path';
 import { packagedAssetsDir, repoAssetsDir } from './assetsseams.js';
 import { BantamError } from './errors.js';
 import { pyExists, pyJoin, pyReadText } from './memory/pyfs.js';
-import { parseJsonHostDepth, PyJSONDecodeError, type PyValue } from './pyjson.js';
+import { parseJsonHostDepth, parseJsonPlainHostDepth, PyJSONDecodeError } from './pyjson.js';
 import { PyKeyError, PyTypeError } from './pysem.js';
 
 export class AssetNotFound extends BantamError {}
@@ -99,86 +99,43 @@ function readAsset(kind: string, name: string, ext: string): string {
 }
 
 /**
- * `json.loads` of a JSON asset (A3), as the tagged value `pyjson` reads.
+ * `json.loads` of a JSON asset (A3), as plain data: `pyjson.parseJsonPlainHostDepth`, the value
+ * CPython's decoder builds lowered as J103-D3's `plain` lowered the tagged value (a dict an object
+ * with an own data property per key, `__proto__` included, in the dict's order; a list an array; an
+ * int a number when a double holds it exactly and a `bigint` past 2**53, which `JSON.parse` rounded;
+ * a float a number, `NaN` and the infinities included), at any depth `json.loads` read. J103-D7:
+ * one call, which never builds the tagged tree on Python (the generated `plain` over it cost 0.8 ms
+ * on the large schema).
  *
  * A text that is not JSON is `pyjson`'s `PyJSONDecodeError`, CPython's sentence, with the `name`
  * `SyntaxError`: the name `JSON.parse`'s refusal had, which `shiftwork.ts`'s `accountingSchema`
  * reads to answer `ACCOUNTING_SHAPE_UNREADABLE`. CPython's class name, `JSONDecodeError`, waits
  * until that catch also holds `PyJSONDecodeError` (J103-D3: `shiftwork.ts` is J103-A3's in wave 1).
  */
-function readJsonAsset(kind: string, name: string): PyValue {
-  const text = readAsset(kind, name, '.json');
+function decodeAsset(text: string): unknown {
   try {
-    return parseJsonHostDepth(text);
+    return parseJsonPlainHostDepth(text);
   } catch (e) {
     if (e instanceof PyJSONDecodeError) e.name = 'SyntaxError';
     throw e;
   }
 }
 
-/** 2**53: the widest int a double holds exactly at both ends, as `_js_num` and the J99-1 tags count it. */
-const EXACT = 9007199254740992n;
-
-/**
- * The value `json.loads` built, as plain JS: a dict an object (an own data property per key,
- * `__proto__` included, in the dict's order), a list an array, an int a number when a double holds
- * it exactly and a `bigint` past 2**53 (A3: `JSON.parse` rounded it), a float a number (`NaN` and
- * the infinities included).
- *
- * Breadth first, without recursion: `json.loads` reads deeper than either runtime's stack allows a
- * recursive walk (CPython 3.12 to ~9,994 levels), and a document it read must not then be refused
- * here. Each node's children follow each other in `nodes`, from `first[i]`; they are lowered before
- * their parent because `nodes` is walked backwards.
- */
-function plain(doc: PyValue): unknown {
-  const nodes: PyValue[] = [doc];
-  const first: number[] = [];
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i]!;
-    first.push(nodes.length);
-    if (node.t === 'list') {
-      for (const item of node.v) nodes.push(item);
-    } else if (node.t === 'dict') {
-      for (const item of node.v.values()) nodes.push(item);
-    }
-  }
-  const out: unknown[] = [];
-  for (let i = 0; i < nodes.length; i += 1) out.push(null);
-  for (let i = nodes.length - 1; i >= 0; i -= 1) {
-    const node = nodes[i]!;
-    const at = first[i]!;
-    if (node.t === 'list') {
-      const items: unknown[] = [];
-      for (let j = 0; j < node.v.length; j += 1) items.push(out[at + j]);
-      out[i] = items;
-    } else if (node.t === 'dict') {
-      const pairs: [string, unknown][] = [];
-      for (const key of node.v.keys()) pairs.push([key, out[at + pairs.length]]);
-      out[i] = Object.fromEntries(pairs);
-    } else if (node.t === 'int') {
-      out[i] = node.v >= -EXACT && node.v <= EXACT ? Number(node.v) : node.v;
-    } else if (node.t === 'null') {
-      out[i] = null;
-    } else {
-      out[i] = node.v;
-    }
-  }
-  return out[0];
-}
-
 /**
  * `data[key]` over a decoded JSON value, as CPython answers it (A2): a dict without the key is a
  * `KeyError`, a list or a str subscripted by a str and any other value the `TypeError` CPython
- * raises.
+ * raises. Which other value (`int` or `float`: `1` and `1.0` are one number in JS) is the tag of
+ * the document `text` holds, read again: a scalar, so the read cannot refuse.
  */
-function pyItem(data: PyValue, key: string): void {
-  if (data.t === 'dict') {
-    if (!data.v.has(key)) throw new PyKeyError(key);
+function pyItem(data: unknown, key: string, text: string): void {
+  if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
+    if (!Object.hasOwn(data, key)) throw new PyKeyError(key);
     return;
   }
-  if (data.t === 'list') throw new PyTypeError('list indices must be integers or slices, not str');
-  if (data.t === 'str') throw new PyTypeError("string indices must be integers, not 'str'");
-  throw new PyTypeError(`'${data.t === 'null' ? 'NoneType' : data.t}' object is not subscriptable`);
+  if (Array.isArray(data)) throw new PyTypeError('list indices must be integers or slices, not str');
+  if (typeof data === 'string') throw new PyTypeError("string indices must be integers, not 'str'");
+  const t = parseJsonHostDepth(text).t;
+  throw new PyTypeError(`'${t === 'null' ? 'NoneType' : t}' object is not subscriptable`);
 }
 
 /**
@@ -190,7 +147,7 @@ function pyItem(data: PyValue, key: string): void {
  * and neither belongs on the agent-facing `Tool`.
  */
 export function loadToolAsset(name: string): Record<string, unknown> {
-  return plain(readJsonAsset('tool', name)) as Record<string, unknown>;
+  return decodeAsset(readAsset('tool', name, '.json')) as Record<string, unknown>;
 }
 
 /**
@@ -203,9 +160,9 @@ export function loadToolAsset(name: string): Record<string, unknown> {
  * `data["name"]` reads it (A2), in this order.
  */
 export function loadTool(name: string): Tool {
-  const doc = readJsonAsset('tool', name);
-  for (const key of ['name', 'description', 'parameters']) pyItem(doc, key);
-  const data = plain(doc) as Record<string, unknown>;
+  const text = readAsset('tool', name, '.json');
+  const data = decodeAsset(text) as Record<string, unknown>;
+  for (const key of ['name', 'description', 'parameters']) pyItem(data, key, text);
   return {
     name: data['name'] as string,
     description: data['description'] as string,
@@ -215,7 +172,7 @@ export function loadTool(name: string): Tool {
 
 /** Return a JSON Schema asset (parsed) — e.g. the shift-work checkpoint contract. */
 export function loadSchema(name: string): Record<string, unknown> {
-  return plain(readJsonAsset('schema', name)) as Record<string, unknown>;
+  return decodeAsset(readAsset('schema', name, '.json')) as Record<string, unknown>;
 }
 
 export function loadSkill(name: string): string {

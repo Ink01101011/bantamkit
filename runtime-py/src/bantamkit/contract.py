@@ -30,12 +30,10 @@ from ._generated import contractrender as _contractrender
 from ._generated import schemacheck as _schemacheck
 from ._generated._ts2py_adapters import (
     PyBuiltinValueError,
-    PyJSONDecodeError,
     PyJsonSchemaRefusal,
     PyJsonSchemaUnsupported,
     PyUnicodeDecodeError,
     _tagged,
-    _untagged,
 )
 
 # J103-D4 (#316 G11): the contract asset is read by the pack's YAML subset reader, compiled from
@@ -116,15 +114,23 @@ _omission_line = _decoded(_contractrender._omission_line)
 # `_pattern_unsupported`) and the child interpreter that bounds a pattern's search.
 
 
+# J103-D7: one decoder for every `extract_json` (`raw_decode` keeps no state between calls).
+_DECODER = json.JSONDecoder()
+
+
 def extract_json(text: str) -> dict | list:
     """The first JSON value in a model's output: a fenced block's body if there is one, else the
     text from its first `{` or `[`. Raises `ValueError` (`json.JSONDecodeError` for a malformed
     value)."""
+    # J103-D7: the compiled `extract_json_source` finds the text (`contract.ts`'s `extractJson`
+    # less its last step), and CPython's `raw_decode` decodes it here, the `rawDecode` row's Python
+    # half: the value it builds, its `JSONDecodeError` and its `ValueError`, never tagged and
+    # untagged again.
     try:
-        return _untagged(_contract.extract_json(text))
-    except (PyJSONDecodeError, PyBuiltinValueError) as error:
-        cause = getattr(error, "python_error", None)
-        raise (ValueError(str(error)) if cause is None else cause) from None
+        source = _contract.extract_json_source(text)
+    except PyBuiltinValueError as error:
+        raise ValueError(str(error)) from None
+    return _stdlib312.json_raw_decode(_DECODER, source)[0]
 
 
 def schema_error(output: str, schema: dict) -> str | None:

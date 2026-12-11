@@ -21,6 +21,8 @@
  * `OverflowError`) and its sentence.
  */
 import { dumpJson, fromJs, parseJson, PyValueError, reprValue, type PyValue } from './pyjson.js';
+import { schemaFailure, type SchemaFailure } from './pyjsonschema.js';
+import type { Draft } from './schemacheck.js';
 import { pyRepr, pyStrip } from './pysem.js';
 
 /** An `Error` whose `name` is the CPython builtin's class name, with CPython's sentence. */
@@ -46,13 +48,38 @@ export class PyBuiltinValueError extends PyValueError {
 }
 
 /**
- * `json.loads(text)` as `schema_error` reads a model's whole output (J103-D6): `parseJson` here;
- * on Python the builtin, read to CPython's own depth, a malformed text `PyJSONDecodeError`, any
- * other `ValueError` it raises (an int past 4,300 digits: a JS BigInt has no such limit, FORCED)
- * `PyBuiltinValueError`, so the compiled `except ValueError` holds both.
+ * A JSON document as `json.loads` built it, held for the schema engine alone (#316 G11, J103-D7):
+ * compiled code never reads into it. On Node it holds the tagged value the engine reads; on Python
+ * it IS the value `json.loads` built, the engine's own input, so `schema_error` does not build the
+ * tagged tree of a model's whole output only for the engine to untag it again (2,000 records: 5 ms
+ * of a 40 ms validation, J103-D6's `validate-large`).
  */
-export function pyJsonLoads(text: string): PyValue {
-  return parseJson(text);
+export interface JsonDocument {
+  readonly tagged: PyValue;
+}
+
+/**
+ * `json.loads(text)` as `schema_error` reads a model's whole output (J103-D6), as a `JsonDocument`
+ * (J103-D7): `parseJson` here; on Python the builtin, read to CPython's own depth, a malformed text
+ * `PyJSONDecodeError`, any other `ValueError` it raises (an int past 4,300 digits: a JS BigInt has
+ * no such limit, FORCED) `PyBuiltinValueError`, so the compiled `except ValueError` holds both.
+ */
+export function pyJsonLoads(text: string): JsonDocument {
+  return { tagged: parseJson(text) };
+}
+
+/** A decoded value as a `JsonDocument` (J103-D7): `extract_json`'s, for the engine; Python untags it. */
+export function jsonDocument(value: PyValue): JsonDocument {
+  return { tagged: value };
+}
+
+/**
+ * The engine over a `JsonDocument` (J103-D7): `pyjsonschema.schemaFailure` of the value it holds,
+ * the same `{path, message, instance}` (the instance tagged) or null; on Python `jsonschema` over the
+ * value itself (`contract._schema_failure`, as the `schemaFailure` row).
+ */
+export function documentFailure(document: JsonDocument, schema: PyValue, draft: Draft): SchemaFailure | null {
+  return schemaFailure(document.tagged, schema, draft);
 }
 
 /** A number CPython reads as an `int` from the JSON text `JSON.stringify` writes: integral, under 1e21. */

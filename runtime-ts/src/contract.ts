@@ -27,10 +27,10 @@
  * has to reproduce because its output is quoted verbatim into Layer 2's sentences.
  */
 import { parseErrorMessage, validationErrorMessage } from './contractrender.js';
-import { PyBuiltinValueError, pyJsonLoads } from './contractseams.js';
+import { documentFailure, jsonDocument, PyBuiltinValueError, pyJsonLoads, type JsonDocument } from './contractseams.js';
 import { pyStrip } from './memory/factfile.js';
 import { fromJs, PyJSONDecodeError, rawDecode, reprValue, type PyValue } from './pyjson.js';
-import { PyJsonSchemaRefusal, schemaFailure, type SchemaFailure } from './pyjsonschema.js';
+import { PyJsonSchemaRefusal, type SchemaFailure } from './pyjsonschema.js';
 import { clipText, prepareSchema } from './schemacheck.js';
 
 // ------------------------------------------------------------------- reading the asset
@@ -109,6 +109,16 @@ function unfenced(text: string): string {
 }
 
 export function extractJson(text: string): PyValue {
+  return rawDecode(extractJsonSource(text))[0];
+}
+
+/**
+ * The text `extractJson` decodes (J103-D7): the fenced body (or the whole text, stripped) from its
+ * first `{` or `[`. Split out so the Python surface decodes it with CPython's own `raw_decode`
+ * (the `rawDecode` row's Python half) and hands back that value, where it tagged the value and
+ * untagged it again (`extract_json`: 3.5 us against 1.2 us before J103-D6).
+ */
+export function extractJsonSource(text: string): string {
   const body = unfenced(text);
   const startBrace = body.indexOf('{');
   const startBracket = body.indexOf('[');
@@ -123,7 +133,7 @@ export function extractJson(text: string): PyValue {
   } else {
     start = Math.min(startBrace, startBracket);
   }
-  return rawDecode(body.slice(start))[0];
+  return body.slice(start);
 }
 
 // -------------------------------------------------------------------------- schema_error
@@ -145,7 +155,8 @@ export function schemaError(output: string, schema: PyValue | unknown): string |
   // is how CPython's decoder text reaches the model; so is the `ValueError` `extract_json` raises
   // and the one CPython's int parse raises past 4,300 digits (Python only: a JS BigInt has no limit).
   const isValueError = (e: unknown): boolean => e instanceof PyJSONDecodeError || e instanceof PyBuiltinValueError;
-  let data: PyValue;
+  // J103-D7: the document is held for the engine alone (`JsonDocument`), never read here.
+  let data: JsonDocument;
   try {
     // #152: a whole-text JSON document of any type first — `"x"`, `1.0` and `null` are JSON
     // texts — and only then the object/array search `extract_json` does (`json.loads` then
@@ -154,7 +165,7 @@ export function schemaError(output: string, schema: PyValue | unknown): string |
   } catch (whole) {
     if (!isValueError(whole)) throw whole;
     try {
-      data = extractJson(output);
+      data = jsonDocument(extractJson(output));
     } catch (e) {
       if (isValueError(e)) return parseErrorMessage(e);
       throw e;
@@ -167,7 +178,7 @@ export function schemaError(output: string, schema: PyValue | unknown): string |
     // engine. A schema the validator will not resolve — a reference outside the one resource, a
     // draft-3 `$schema`, a pattern outside the shared dialect or past its budget — is ANSWERED
     // with its sentence, not raised (#125), so `validate_json` says `{"valid": false, …}`.
-    failure = schemaFailure(data, asPy, prepareSchema(asPy));
+    failure = documentFailure(data, asPy, prepareSchema(asPy));
   } catch (e) {
     if (e instanceof PyJsonSchemaRefusal) return e.message;
     throw e;

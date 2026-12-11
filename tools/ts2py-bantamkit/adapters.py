@@ -5031,6 +5031,36 @@ def parse_json_host_depth(text, *_):
     return _tagged(value)
 
 
+def _plain_int(token):
+    # J103-D7: `int(token)`, what `json.loads` makes of an int token itself (its `ValueError` past
+    # 4,300 digits included), kept as the BigInt `plainValue` keeps outside +-2**53.
+    number = int(token)
+    return number if -(2**53) <= number <= 2**53 else _JsBigInt(number)
+
+
+def parse_json_plain_host_depth(text, *_):
+    """`parseJsonPlainHostDepth` (runtime-ts/src/pyjson.ts, J103-D7): `plainValue` of
+    `parseJsonHostDepth(text)`, which is the value `json.loads(text)` built, container for container
+    and in its order, with an int past 2**53 a `_JsBigInt` (the BigInt `plainValue` keeps), read to
+    CPython's own depth; `parse_json_host_depth`'s refusals. An int token of 15 digits or fewer is
+    below 2**53, so a text with no run of 16 ASCII digits (no byte of a multi-byte UTF-8 sequence is
+    one) holds none past it and is read as it stands; one with such a run is read with a `parse_int`
+    that keeps an int outside +-2**53 as a `_JsBigInt`. The tagged tree is never built."""
+    if not isinstance(text, str):
+        raise TypeError(
+            "ts2py: parseJsonPlainHostDepth of anything but a string is outside the subset"
+        )
+    digits = text.encode("utf-8", "surrogatepass").translate(_JSON_DIGITS_TO_ZERO)
+    try:
+        if _JSON_SIXTEEN_ZEROS in digits:
+            return _stdlib312().json_loads(text, parse_int=_plain_int)
+        return _stdlib312().json_loads(text)
+    except _json.JSONDecodeError as error:
+        wrapped = PyJSONDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
+
+
 def py_append_text(path, text, *_):
     """`pyAppendText` (pyfs.ts): `Path(path).open("a", encoding="utf-8").write(text)`, which it ports
     (the ledger's append in `shiftwork.py`: one open, write and close per line)."""
@@ -6441,12 +6471,37 @@ def _json_value_error(error):
 
 def cr_json_loads(text, *_):
     """`pyJsonLoads` (runtime-ts/src/contractseams.ts): `json.loads(text)` as `schema_error` read a
-    model's output (`stdlib312.json_loads`, CPython's own depth), tagged as `parse_json` tags it."""
+    model's output (`stdlib312.json_loads`, CPython's own depth), as a `JsonDocument`: the value
+    itself (J103-D7; no compiled code reads into one, and `cr_document_failure` hands it to
+    `jsonschema` as it is)."""
     try:
-        value = _stdlib312().json_loads(text)
+        return _stdlib312().json_loads(text)
     except ValueError as error:
         raise _json_value_error(error) from None
-    return _tagged(value)
+
+
+def cr_json_document(value, *_):
+    """`jsonDocument` (runtime-ts/src/contractseams.ts, J103-D7): a decoded `PyValue` as a
+    `JsonDocument`, the value untagged (what `cr_json_loads` holds for the same text)."""
+    return _untagged(value)
+
+
+def cr_document_failure(document, schema, draft, *_):
+    """`documentFailure` (runtime-ts/src/contractseams.ts, J103-D7): `schema_failure` over a
+    `JsonDocument`, which is the untagged instance itself: `contract._schema_failure` over it and
+    the untagged schema, the error `best_match` chooses as `{path, message, instance}` (the
+    instance tagged), or None."""
+    from ..contract import _schema_failure
+
+    found = _schema_failure(document, _untagged(schema), draft)
+    if found is None:
+        return None
+    path, message, value = found
+    return {"path": path, "message": message, "instance": _tagged(value)}
+
+
+# J103-D7: one decoder for every call (`raw_decode` keeps no state between calls).
+_RAW_DECODER = _json.JSONDecoder()
 
 
 def raw_decode(text, *_):
@@ -6457,7 +6512,7 @@ def raw_decode(text, *_):
     if not isinstance(text, str):
         raise TypeError("ts2py: rawDecode of anything but a string is outside the subset")
     try:
-        value, end = _stdlib312().json_raw_decode(_json.JSONDecoder(), text)
+        value, end = _stdlib312().json_raw_decode(_RAW_DECODER, text)
     except ValueError as error:
         raise _json_value_error(error) from None
     return [_tagged(value), end]

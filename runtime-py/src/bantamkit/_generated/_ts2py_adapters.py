@@ -4162,6 +4162,27 @@ def parse_json_host_depth(text, *_):
     return _tagged(value)
 
 
+def _plain_int(token):
+    number = int(token)
+    return number if -(2**53) <= number <= 2**53 else _JsBigInt(number)
+
+
+def parse_json_plain_host_depth(text, *_):
+    if not isinstance(text, str):
+        raise TypeError(
+            "ts2py: parseJsonPlainHostDepth of anything but a string is outside the subset"
+        )
+    digits = text.encode("utf-8", "surrogatepass").translate(_JSON_DIGITS_TO_ZERO)
+    try:
+        if _JSON_SIXTEEN_ZEROS in digits:
+            return _stdlib312().json_loads(text, parse_int=_plain_int)
+        return _stdlib312().json_loads(text)
+    except _json.JSONDecodeError as error:
+        wrapped = PyJSONDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
+
+
 def py_append_text(path, text, *_):
     with _pathlib.Path(path).open("a", encoding="utf-8") as handle:
         handle.write(text)
@@ -5234,17 +5255,33 @@ def _json_value_error(error):
 
 def cr_json_loads(text, *_):
     try:
-        value = _stdlib312().json_loads(text)
+        return _stdlib312().json_loads(text)
     except ValueError as error:
         raise _json_value_error(error) from None
-    return _tagged(value)
+
+
+def cr_json_document(value, *_):
+    return _untagged(value)
+
+
+def cr_document_failure(document, schema, draft, *_):
+    from ..contract import _schema_failure
+
+    found = _schema_failure(document, _untagged(schema), draft)
+    if found is None:
+        return None
+    path, message, value = found
+    return {"path": path, "message": message, "instance": _tagged(value)}
+
+
+_RAW_DECODER = _json.JSONDecoder()
 
 
 def raw_decode(text, *_):
     if not isinstance(text, str):
         raise TypeError("ts2py: rawDecode of anything but a string is outside the subset")
     try:
-        value, end = _stdlib312().json_raw_decode(_json.JSONDecoder(), text)
+        value, end = _stdlib312().json_raw_decode(_RAW_DECODER, text)
     except ValueError as error:
         raise _json_value_error(error) from None
     return [_tagged(value), end]
