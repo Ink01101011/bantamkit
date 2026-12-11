@@ -20,7 +20,7 @@
  * exception class name (`KeyError`, `TypeError`, `ValueError`, `IndexError`, `AttributeError`,
  * `OverflowError`) and its sentence.
  */
-import { dumpJson, fromJs, reprValue, type PyValue } from './pyjson.js';
+import { dumpJson, fromJs, parseJson, PyValueError, reprValue, type PyValue } from './pyjson.js';
 import { pyRepr, pyStrip } from './pysem.js';
 
 /** An `Error` whose `name` is the CPython builtin's class name, with CPython's sentence. */
@@ -29,6 +29,30 @@ class PyBuiltinError extends Error {
     super(message);
     this.name = name;
   }
+}
+
+/**
+ * CPython's builtin `ValueError`, as `contract.ts` raises and catches it (#316 G11, J103-D6, C10):
+ * `extract_json`'s `no JSON object found in output`. An `[[adapter]]` error-class row whose Python
+ * half IS the builtin `ValueError` (so `except ValueError` holds it, and the compiled `catch` holds
+ * every `ValueError` CPython's JSON decoder raises); here a `PyValueError` (npm's class, so
+ * `instanceof PyValueError` still holds) whose `name` is the builtin's, `ValueError`.
+ */
+export class PyBuiltinValueError extends PyValueError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ValueError';
+  }
+}
+
+/**
+ * `json.loads(text)` as `schema_error` reads a model's whole output (J103-D6): `parseJson` here;
+ * on Python the builtin, read to CPython's own depth, a malformed text `PyJSONDecodeError`, any
+ * other `ValueError` it raises (an int past 4,300 digits: a JS BigInt has no such limit, FORCED)
+ * `PyBuiltinValueError`, so the compiled `except ValueError` holds both.
+ */
+export function pyJsonLoads(text: string): PyValue {
+  return parseJson(text);
 }
 
 /** A number CPython reads as an `int` from the JSON text `JSON.stringify` writes: integral, under 1e21. */

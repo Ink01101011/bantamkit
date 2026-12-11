@@ -227,6 +227,11 @@ def _adapters(request) -> dict:
                 {"remaining": 1 << 24, "total": 0, "dropped": 0},
             )
         ],
+        # J103-D6: the engine's error `best_match` chose, at the root and below it.
+        "schema_failure": [
+            adapters.schema_failure(adapters.parse_json(doc), adapters.parse_json(schema), 2020)
+            for doc, schema in (('"a"', '{"type": "integer"}'), ('{"a": [1]}', '{"properties": {"a": {"items": {"type": "string"}}}}'))
+        ],
         "component._context_in": [
             component._context_in(
                 types.SimpleNamespace(weights={}, strong_window=["p"], graph=None)

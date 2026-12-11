@@ -1552,13 +1552,6 @@ kind = "function"
 why = "Python is the reference: pysem.ts's `pyTruthy` is CPython's `bool()` of a decoded JSON value (its doc comment), `undefined` (a key `dict.get` answers None for) false. The adapter is `bool()` of the value the tag holds: None false, an int non-zero, a float non-zero or NaN, a string, list or dict non-empty. (factfile.ts's `pyTruthy`, over plain values, is a different function with its own row.)"
 
 [[adapter]]
-module = "runtime-ts/src/contract.ts"
-name = "schemaError"
-py_name = "schema_error"
-kind = "function"
-why = "Python is the reference: contract.ts's `schemaError` is the port of `bantamkit.contract.schema_error` (its doc comment: `extract_json`, `jsonschema.validate`, `best_match`, the pointed `where: detail` sentence), so the adapter is that function, the schema handed over untagged when it is a `PyValue`. `shiftwork.py` validated (before J93-4) the accounting line and the draft with exactly this call (`--suite shiftwork`, `--suite shiftwork-draft`)."
-
-[[adapter]]
 module = "runtime-ts/src/workplan.ts"
 name = "plan"
 py_name = "workplan_plan"
@@ -1639,14 +1632,14 @@ module = "runtime-ts/src/pyjsonschema.ts"
 name = "checkSchema"
 py_name = "check_schema"
 kind = "function"
-why = "Python is the reference: pyjsonschema.ts is the port of the `jsonschema` engine `bantamkit.contract` uses; the one call is `accountingSchema`'s, the port of `shiftwork.py`'s `jsonschema.validators.validator_for(schema).check_schema(schema)`, which the adapter makes (the tagged schema untagged), a `SchemaError` raised as `PyJsonSchemaUnsupported`. `--suite shiftwork`'s unusable-arm packs answer `ACCOUNTING_SHAPE_UNREADABLE` on both sides."
+why = "Generated (#316 G11, J103-D6): pyjsonschema.ts re-exports `schemacheck.ts`'s `checkSchema`, which is compiled to `_generated/schemacheck.py`, so the adapter is that generated function (the schema as tagged as the TypeScript hands it). `shiftwork.ts`'s `accountingSchema` imports it through pyjsonschema.ts; its `PyJsonSchemaUnsupported` answers ACCOUNTING_SHAPE_UNREADABLE on both sides (`--suite shiftwork`). Until J103-D6 the Python half was `jsonschema`'s `check_schema` (F18)."
 
 [[adapter]]
 module = "runtime-ts/src/pyjsonschema.ts"
 name = "PyJsonSchemaUnsupported"
 py_name = "PyJsonSchemaUnsupported"
 kind = "error-class"
-why = "Python is the reference: what `checkSchema` throws for a schema it cannot use; the adapter raises it for `jsonschema.SchemaError`, the one class `shiftwork.py` caught there."
+why = "Python is the reference for the class, the TypeScript for the words (#316 G11, J103-D6, F18): what `schemacheck.checkSchema` (compiled) raises for a schema it cannot use, the message led by `jsonschema seam: ` as the Node constructor leads it. One class on Python for every compiled raise and catch (`schemacheck`, `contract`, `shiftwork`)."
 
 # J94-4P (#316 G6): the tag round trip of the skill state, one adapter call each way.
 [[adapter]]
@@ -2708,3 +2701,56 @@ py_name = "cr_json_dumps"
 kind = "function"
 contract = "str"
 why = "Python is the reference: `json.dumps(schema)` in `schema_instruction`, exactly (a Python caller's `1.0` stays `1.0`); the Node half is `pyjson.dumpJson` (CPython's encoder) over the value as `pyStr` reads it (FORCED: `1.0` is `1` in JS, and a JS object lists integer-like keys first). `--suite validate`."
+
+# J103-D6 (#316 G11): `schema_error` and the schema check written once. `contract.ts` and
+# `schemacheck.ts` are compiled; what stays per runtime is the JSON Schema engine and Python's `re`
+# (FORCED: a library on Python, its port in `pyjsonschema.ts` on Node). Each row's Python half is in
+# `bantamkit/contract.py` (the engine and the pattern runner), imported lazily.
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "PyJsonSchemaRefusal"
+py_name = "PyJsonSchemaRefusal"
+kind = "error-class"
+why = "Python is the reference: a schema the validator will not resolve (draft 3, a reference outside the one resource, a pattern outside the shared dialect or past the budget, a pointer to nowhere, an unknown anchor), ANSWERED as its sentence by `schema_error` rather than raised (#125). Raised by the compiled `schemacheck` and by the Python engine (`contract._schema_failure`), caught by the compiled `contract.schemaError`."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "pyRePatternError"
+py_name = "py_re_pattern_error"
+kind = "function"
+why = "FORCED (Python's `re` against its port): the message `re` refuses a pattern with (`re.error.msg`, no position), or None; `re.compile(pattern)` on Python, `translatePyPattern` on Node. An `OverflowError` or `ValueError` out of `re.compile` is `PyJsonSchemaUnsupported` with `<class>: <str>`, as the port raises it. `schemacheck.checkSchema` (compiled) words the refusal (`patternNotRegexSentence`). `--suite validate` (F18 `pattern does not compile`, the `pattern/` rows)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "pyRePatternUnsupported"
+py_name = "py_re_pattern_unsupported"
+kind = "function"
+why = "FORCED (Python's `re` against its port): a pattern `re` parses that uses a construct outside the dialect both runtimes share (#131); `contract._pattern_unsupported` (the `re._parser` tree) on Python, `translatePyPattern` on Node. A pattern `re` refuses is false here. `schemacheck`'s pre-scan words the refusal (`unsupportedPatternSentence`). `--suite validate` (`pattern/`)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "schemaFailure"
+py_name = "schema_failure"
+kind = "function"
+why = "FORCED (the JSON Schema engine is a library on Python and its port on Node): over a schema `schemacheck.prepareSchema` has checked, the error `best_match` chooses under the dialect given, as `{path, message, instance}`, or None. Python: `contract._schema_failure`, `jsonschema`'s validator class for the draft (its `check_schema` first, which refuses only the shapes the compiled check does not know: J103-D6 report), `iter_errors`, `best_match`, the pattern clock, the `referencing` errors as `PyJsonSchemaRefusal` with `schemacheck`'s sentences. Node: `iterErrors` + `bestMatch` + `absolutePath`. `--suite validate` (the 288-case corpus, drafts/, pattern/)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "rawDecode"
+py_name = "raw_decode"
+kind = "function"
+why = "Python is the reference: `rawDecode(s)` is `json.JSONDecoder().raw_decode(s)` (its doc comment; `extract_json`'s call, `stdlib312.json_raw_decode`), answered as `[PyValue, end]` with the value tagged as `parse_json` tags it; a malformed text is `PyJSONDecodeError` carrying CPython's error (`python_error`), any other `ValueError` (an int past 4,300 digits) the builtin, as `json` raises it. `--suite validate` (`extract_json`, `raw_decode`)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "PyBuiltinValueError"
+py_name = "PyBuiltinValueError"
+kind = "error-class"
+why = "Python is the reference (J103-D6, C10): CPython's builtin `ValueError`, which `extract_json` raises (`no JSON object found in output`) and `schema_error` catches; the Python half IS `ValueError`, so `except ValueError` holds what the compiled `extractJson` raises and the compiled `catch` holds every `ValueError` CPython's decoder raises. Node's class is a `PyValueError` named `ValueError` (was `PyValueError`). `--suite validate` (J99-1 C10)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyJsonLoads"
+py_name = "cr_json_loads"
+kind = "function"
+why = "Python is the reference: `json.loads(text)` as `schema_error` read a model's whole output (`stdlib312.json_loads`, CPython's own depth), the value tagged as `parse_json` tags it; a malformed text is `PyJSONDecodeError` carrying CPython's error, any other `ValueError` (an int past 4,300 digits; FORCED: a JS BigInt has no limit) `PyBuiltinValueError` carrying it. The Node half is `parseJson`. `--suite validate`."

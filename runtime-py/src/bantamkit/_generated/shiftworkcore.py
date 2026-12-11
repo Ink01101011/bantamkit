@@ -64,7 +64,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsMap,
     _JsSet,
 )
-from ._ts2py_adapters import dump_json, from_js, pysem_truthy, repr_value, schema_error, to_js, workplan_plan
+from ._ts2py_adapters import dump_json, from_js, pysem_truthy, repr_value, to_js, workplan_plan
+from .contract import schema_error
 from .experiment import full_sha, rank, score_value
 
 __all__ = ["ACCOUNTING_SHAPE_UNREADABLE", "AGREEMENTS_MAX", "DRAFT_BRIEFS_DIR", "DRAFT_CHECKPOINT", "REPAIR_CALL", "REPAIR_FALLBACK", "REPAIR_LOG", "REPAIR_SKIP_WHEN", "REPAIR_USE_WHEN", "REPAIR_WRITE", "RESERVED_LEDGER_KEYS", "RESUME_CAP", "REVIEW_FRESH_WHEN", "REVIEW_LOG", "REVIEW_TURN", "TERMINAL_UNIT_STATUS", "accounting_refusal", "agreements_change", "as_patch", "as_py_value", "attempts_of", "batch_view", "conclusion_refusal", "dict_", "draft_plan", "dropped_review", "error_result", "field", "find_unit", "follow_up_unit", "follow_ups_duplicate", "follow_ups_graph_refusal", "hints", "int_", "is_experiment", "model_refusal", "plan_answer", "py_format", "ready_ids", "reserved_refusal", "run_output_refusal", "shown", "str_", "strings", "sub_dict", "sub_list", "submit_refusal", "text", "timestamp", "upstream_of"]

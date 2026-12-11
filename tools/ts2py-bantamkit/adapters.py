@@ -4996,18 +4996,6 @@ def pysem_truthy(value=_JS_UNDEFINED, *_):
     return bool(value["v"])
 
 
-def schema_error(output, schema, *_):
-    """`schemaError` (runtime-ts/src/contract.ts): `bantamkit.contract.schema_error(output,
-    schema)`, which it ports; a tagged schema is handed over untagged, a plain one as it is."""
-    from ..contract import schema_error as _schema_error
-
-    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and schema.get("t") in (
-        "null", "bool", "int", "float", "str", "list", "dict",
-    ):
-        schema = _untagged(schema)
-    return _schema_error(output, schema)
-
-
 _WORKPLAN = []
 
 
@@ -5334,20 +5322,32 @@ def access_sync(path, mode=_JS_UNDEFINED, *rest):
 
 
 class PyJsonSchemaUnsupported(_JsError):
-    """`PyJsonSchemaUnsupported` (runtime-ts/src/pyjsonschema.ts): what `checkSchema` throws for a
-    schema it cannot use, here `jsonschema.SchemaError`'s message."""
+    """`PyJsonSchemaUnsupported` (runtime-ts/src/pyjsonschema.ts): what the compiled
+    `schemacheck.checkSchema` raises for a schema it cannot use (J103-D6, F18), its message led by
+    `jsonschema seam: ` as the TypeScript constructor leads it."""
 
     _js_name = "PyJsonSchemaUnsupported"
     name = "PyJsonSchemaUnsupported"
 
+    def __init__(self, message=_JS_UNDEFINED, *_):
+        text = "" if message is _JS_UNDEFINED else _js_str(message)
+        _JsError.__init__(self, "jsonschema seam: " + text)
+
 
 def check_schema(schema, *_):
-    """`checkSchema` (runtime-ts/src/pyjsonschema.ts): Python is the reference,
-    `jsonschema.validators.validator_for(s).check_schema(s)` as `shiftwork.py`'s
-    `_accounting_schema` called it (a tagged schema untagged); a `SchemaError` is
-    `PyJsonSchemaUnsupported`."""
+    """`checkSchema` (runtime-ts/src/pyjsonschema.ts, which re-exports `schemacheck.ts`'s): the
+    generated `schemacheck.check_schema` (J103-D6, F18), the schema as tagged as the TypeScript
+    hands it, so a shape the port refuses is refused in the port's words. A schema it accepts is
+    then checked against `jsonschema`'s metaschema as before (`shiftwork.py`'s
+    `_accounting_schema`): the shapes only the metaschema refuses (`{"title": 3}`,
+    `{"prefixItems": []}`) are still `PyJsonSchemaUnsupported` with `jsonschema`'s text, so the
+    accounting check `shiftwork.ts` takes here skips them as it did, never handing `schema_error`
+    a schema its engine would refuse."""
     import jsonschema as _jsonschema
 
+    from . import schemacheck as _schemacheck
+
+    _schemacheck.check_schema(schema)
     if isinstance(schema, dict) and set(schema) <= {"t", "v"} and "t" in schema:
         schema = _untagged(schema)
     try:
@@ -6399,3 +6399,96 @@ def cr_unpack3(value, *_):
 def cr_json_dumps(value, *_):
     """`pyJsonDumps(v)`: `json.dumps(v)`."""
     return _json.dumps(value)
+
+
+# ---------------------------------------- J103-D6 (#316 G11): schema_error and the schema check
+
+
+class PyJsonSchemaRefusal(_JsError):
+    """`PyJsonSchemaRefusal` (runtime-ts/src/pyjsonschema.ts): a schema the validator will not
+    resolve, ANSWERED as its sentence by the compiled `schema_error` (#125)."""
+
+    _js_name = "PyJsonSchemaRefusal"
+    name = "PyJsonSchemaRefusal"
+
+
+class PyBuiltinValueError(_JsError, ValueError):
+    """`PyBuiltinValueError` (runtime-ts/src/contractseams.ts): CPython's `ValueError` with JS's
+    Error face (J103-D6, C10), so a compiled `catch` holds it and `except ValueError` outside holds
+    it; its class name is `ValueError`. `extract_json`'s `no JSON object found in output`, and the
+    `ValueError` (not a `JSONDecodeError`) CPython's JSON decoder raises, carried as `python_error`."""
+
+    _js_name = "PyBuiltinValueError"
+    name = "ValueError"
+
+
+PyBuiltinValueError.__module__ = "builtins"
+PyBuiltinValueError.__name__ = PyBuiltinValueError.__qualname__ = "ValueError"
+
+
+def _json_value_error(error):
+    # A `ValueError` out of `json` as the compiled code catches it: `PyJSONDecodeError` for a
+    # malformed text, `PyBuiltinValueError` for any other (an int past 4,300 digits), each carrying
+    # CPython's error as `python_error`.
+    wrapped = (
+        PyJSONDecodeError(str(error))
+        if isinstance(error, _json.JSONDecodeError)
+        else PyBuiltinValueError(str(error))
+    )
+    wrapped.python_error = error
+    return wrapped
+
+
+def cr_json_loads(text, *_):
+    """`pyJsonLoads` (runtime-ts/src/contractseams.ts): `json.loads(text)` as `schema_error` read a
+    model's output (`stdlib312.json_loads`, CPython's own depth), tagged as `parse_json` tags it."""
+    try:
+        value = _stdlib312().json_loads(text)
+    except ValueError as error:
+        raise _json_value_error(error) from None
+    return _tagged(value)
+
+
+def raw_decode(text, *_):
+    """`rawDecode` (runtime-ts/src/pyjson.ts): `json.JSONDecoder().raw_decode(text)` as
+    `extract_json` calls it (`stdlib312.json_raw_decode`), the value tagged as `parse_json` tags
+    it; a malformed text is `PyJSONDecodeError` carrying CPython's error, any other `ValueError`
+    (an int past 4,300 digits) the builtin, as `json` raises it."""
+    if not isinstance(text, str):
+        raise TypeError("ts2py: rawDecode of anything but a string is outside the subset")
+    try:
+        value, end = _stdlib312().json_raw_decode(_json.JSONDecoder(), text)
+    except ValueError as error:
+        raise _json_value_error(error) from None
+    return [_tagged(value), end]
+
+
+def py_re_pattern_error(pattern, *_):
+    """`pyRePatternError` (runtime-ts/src/pyjsonschema.ts): `contract._re_pattern_error`, the
+    message `re.compile` refuses `pattern` with, or None (FORCED: `re` against its port)."""
+    from ..contract import _re_pattern_error
+
+    return _re_pattern_error(pattern)
+
+
+def py_re_pattern_unsupported(pattern, *_):
+    """`pyRePatternUnsupported` (runtime-ts/src/pyjsonschema.ts): `contract._pattern_unsupported`
+    (FORCED: `re` against its port)."""
+    from ..contract import _pattern_unsupported
+
+    return _pattern_unsupported(pattern)
+
+
+def schema_failure(instance, schema, draft, *_):
+    """`schemaFailure` (runtime-ts/src/pyjsonschema.ts): `contract._schema_failure`, the
+    `jsonschema` engine over the untagged instance and schema (FORCED: the library against its
+    port); the error `best_match` chooses as `{path, message, instance}` (the instance tagged), or
+    None."""
+    from ..contract import _schema_failure
+
+    found = _schema_failure(_untagged(instance), _untagged(schema), draft)
+    if found is None:
+        return None
+    path, message, value = found
+    return {"path": path, "message": message, "instance": _tagged(value)}
+

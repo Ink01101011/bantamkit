@@ -3,8 +3,10 @@
  *
  * Since #316 G11 the logic is written once in TS and compiled to the Python package: the loader
  * is `contractdoc.ts` (J103-D4), the renderers `contractrender.ts` (J103-D5), and this module
- * re-exports both. What stays here is `extract_json` and `schema_error` (job D's D6), which
- * `contract.py` still mirrors by hand. The layer rule (`docs/architecture.md`) puts the WORDING in
+ * re-exports both. Since J103-D6 this module is compiled too (`_generated/contract.py`):
+ * `extract_json` and `schema_error` are written once here, over the caller-schema half in
+ * `schemacheck.ts` and the engine adapter `schemaFailure` (`jsonschema` on Python, the port in
+ * `pyjsonschema.ts` on Node). The layer rule (`docs/architecture.md`) puts the WORDING in
  * `assets/contracts/default.yaml` and the PARSE in code: the sentences are read from the asset at
  * call time, on both runtimes.
  *
@@ -25,9 +27,11 @@
  * has to reproduce because its output is quoted verbatim into Layer 2's sentences.
  */
 import { parseErrorMessage, validationErrorMessage } from './contractrender.js';
+import { PyBuiltinValueError, pyJsonLoads } from './contractseams.js';
 import { pyStrip } from './memory/factfile.js';
-import { fromJs, parseJson, PyValueError, rawDecode, reprValue, type PyValue } from './pyjson.js';
-import { absolutePath, clipText, PyJsonSchemaRefusal, validate, type PyValidationError } from './pyjsonschema.js';
+import { fromJs, PyJSONDecodeError, rawDecode, reprValue, type PyValue } from './pyjson.js';
+import { PyJsonSchemaRefusal, schemaFailure, type SchemaFailure } from './pyjsonschema.js';
+import { clipText, prepareSchema } from './schemacheck.js';
 
 // ------------------------------------------------------------------- reading the asset
 
@@ -82,14 +86,24 @@ export type { ManifestDocument, ManifestPart, OmissionRecord } from './contractr
  * of prose, which is faithful and occasionally wrong in exactly Python's way. `raw_decode`
  * then stops at the end of that one value, which is why `{"a": 1} — anything else?` parses.
  */
-/** `_unfenced`: the text `extract_json` searches — stripped, and the first fence's body if any. */
+/**
+ * `_unfenced`: the text `extract_json` searches — stripped, and the first fence's body if any.
+ *
+ * The reference is `re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)` then `.strip()`:
+ * the first ``` and the next one after it (an optional `json` between), the body between them
+ * stripped. `\s` there is `str.isspace()`, which `strip()` removes anyway, so the body is the text
+ * between the fences, stripped. J103-D6 writes that without a regex: the JS `\s` this port used
+ * also took U+FEFF, which `str.isspace()` does not (Node now answers as Python for a fence followed
+ * by U+FEFF).
+ */
 function unfenced(text: string): string {
   let body = pyStrip(text);
-  // `re.DOTALL` — JS needs `[\s\S]`, and `\s*` after the opening fence is Python's `\s*`.
-  const fence = /```(?:json)?[\s\S]*?```/.exec(body);
-  if (fence !== null) {
-    const inner = /```(?:json)?\s*([\s\S]*?)```/.exec(body);
-    body = pyStrip(inner![1]!);
+  const open = body.indexOf('```');
+  if (open !== -1) {
+    let start = open + 3;
+    if (body.slice(start, start + 4) === 'json') start += 4;
+    const close = body.indexOf('```', start);
+    if (close !== -1) body = pyStrip(body.slice(start, close));
   }
   return body;
 }
@@ -100,7 +114,8 @@ export function extractJson(text: string): PyValue {
   const startBracket = body.indexOf('[');
   let start: number;
   if (startBrace === -1 && startBracket === -1) {
-    throw new PyValueError('no JSON object found in output');
+    // C10 (J103-D6): CPython's builtin `ValueError` on both runtimes (Node's `name` was `PyValueError`).
+    throw new PyBuiltinValueError('no JSON object found in output');
   } else if (startBrace === -1) {
     start = startBracket;
   } else if (startBracket === -1) {
@@ -126,40 +141,40 @@ export function extractJson(text: string): PyValue {
  * loss.
  */
 export function schemaError(output: string, schema: PyValue | unknown): string | null {
-  const isValueError = (e: unknown): boolean =>
-    e instanceof Error && (e.name === 'PyValueError' || e.name === 'PyJSONDecodeError');
+  // `except ValueError`: `json.JSONDecodeError` IS a `ValueError` (`PyJSONDecodeError` here), which
+  // is how CPython's decoder text reaches the model; so is the `ValueError` `extract_json` raises
+  // and the one CPython's int parse raises past 4,300 digits (Python only: a JS BigInt has no limit).
+  const isValueError = (e: unknown): boolean => e instanceof PyJSONDecodeError || e instanceof PyBuiltinValueError;
   let data: PyValue;
   try {
     // #152: a whole-text JSON document of any type first — `"x"`, `1.0` and `null` are JSON
     // texts — and only then the object/array search `extract_json` does (`json.loads` then
     // `extract_json` on the reference).
-    data = parseJson(unfenced(output));
+    data = pyJsonLoads(unfenced(output));
   } catch (whole) {
     if (!isValueError(whole)) throw whole;
     try {
       data = extractJson(output);
     } catch (e) {
-      // `except ValueError` — and `json.JSONDecodeError` IS a `ValueError`, which is how
-      // CPython's decoder text reaches the model.
       if (isValueError(e)) return parseErrorMessage(e);
       throw e;
     }
   }
   const asPy = isPyValue(schema) ? schema : fromJs(schema);
-  let error: PyValidationError | null;
+  let failure: SchemaFailure | null;
   try {
-    error = validate(data, asPy);
+    // The dialect, the pre-scans and the schema check (`schemacheck.ts`, written once), then the
+    // engine. A schema the validator will not resolve — a reference outside the one resource, a
+    // draft-3 `$schema`, a pattern outside the shared dialect or past its budget — is ANSWERED
+    // with its sentence, not raised (#125), so `validate_json` says `{"valid": false, …}`.
+    failure = schemaFailure(data, asPy, prepareSchema(asPy));
   } catch (e) {
-    // A schema the validator will not resolve — a reference outside the one resource, a
-    // draft-3 `$schema` — is ANSWERED with its sentence, not raised (#125). The Python side
-    // returns the same sentence from `_unsupported_schema` and from the `referencing`
-    // exceptions, so `validate_json` says `{"valid": false, "feedback": …}` on both.
     if (e instanceof PyJsonSchemaRefusal) return e.message;
     throw e;
   }
-  if (error === null) return null;
-  const where = absolutePath(error).map(String).join('/') || 'root';
-  return validationErrorMessage(clipText(where), clipDetail(error.message, error.instance));
+  if (failure === null) return null;
+  const where = failure.path.map((p) => String(p)).join('/') || 'root';
+  return validationErrorMessage(clipText(where), clipDetail(failure.message, failure.instance));
 }
 
 /**

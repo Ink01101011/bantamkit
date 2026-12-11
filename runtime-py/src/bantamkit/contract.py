@@ -13,7 +13,6 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
 from re import _constants as _sre
 from re import _parser as _sre_parse
 
@@ -25,9 +24,19 @@ from bantamkit.client import Message
 from bantamkit.textutil import truncate
 
 from . import stdlib312 as _stdlib312
+from ._generated import contract as _contract
 from ._generated import contractdoc as _contractdoc
 from ._generated import contractrender as _contractrender
-from ._generated._ts2py_adapters import PyUnicodeDecodeError
+from ._generated import schemacheck as _schemacheck
+from ._generated._ts2py_adapters import (
+    PyBuiltinValueError,
+    PyJSONDecodeError,
+    PyJsonSchemaRefusal,
+    PyJsonSchemaUnsupported,
+    PyUnicodeDecodeError,
+    _tagged,
+    _untagged,
+)
 
 # J103-D4 (#316 G11): the contract asset is read by the pack's YAML subset reader, compiled from
 # `runtime-ts/src/contractdoc.ts` (`_generated/contractdoc.py`), as Node reads it; `yaml.safe_load`
@@ -98,92 +107,91 @@ tool_argument_types = _decoded(_contractrender.tool_argument_types)
 _omission_line = _decoded(_contractrender._omission_line)
 
 
-def _unfenced(text: str) -> str:
-    """The text `extract_json` searches: stripped, and the first fenced block's body if any."""
-    text = text.strip()
-    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
-    if fence:
-        text = fence.group(1).strip()
-    return text
+# J103-D6 (#316 G11): `extract_json` and `schema_error` are compiled from
+# `runtime-ts/src/contract.ts` (`_generated/contract.py`), and the caller-schema half they run (the
+# dialect, the one-resource and pattern pre-scans, the schema check, every sentence) from
+# `runtime-ts/src/schemacheck.ts`
+# (`_generated/schemacheck.py`), as Node runs them. What stays here is what each runtime holds for
+# itself (FORCED): the `jsonschema` engine (`_schema_failure`), `re` (`_re_pattern_error`,
+# `_pattern_unsupported`) and the child interpreter that bounds a pattern's search.
 
 
 def extract_json(text: str) -> dict | list:
-    text = _unfenced(text)
-    start_brace = text.find("{")
-    start_bracket = text.find("[")
-    if start_brace == -1 and start_bracket == -1:
-        raise ValueError("no JSON object found in output")
-    elif start_brace == -1:
-        start = start_bracket
-    elif start_bracket == -1:
-        start = start_brace
-    else:
-        start = min(start_brace, start_bracket)
-    obj, _ = _stdlib312.json_raw_decode(json.JSONDecoder(), text[start:])
-    return obj
+    """The first JSON value in a model's output: a fenced block's body if there is one, else the
+    text from its first `{` or `[`. Raises `ValueError` (`json.JSONDecodeError` for a malformed
+    value)."""
+    try:
+        return _untagged(_contract.extract_json(text))
+    except (PyJSONDecodeError, PyBuiltinValueError) as error:
+        cause = getattr(error, "python_error", None)
+        raise (ValueError(str(error)) if cause is None else cause) from None
 
 
-_REF_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
-# The keywords whose value holds subschemas, in ANY dialect — the walk the pre-scan takes.
-# `runtime-ts/src/pyjsonschema.ts` (`subschemas`) is the same walk in the same order, which
-# is what makes the two refusal sentences name the same place.
-_WALK_SUBSCHEMA = frozenset(
-    {
-        "additionalItems",
-        "additionalProperties",
-        "contains",
-        "else",
-        "if",
-        "items",
-        "not",
-        "propertyNames",
-        "then",
-        "unevaluatedItems",
-        "unevaluatedProperties",
-    }
-)
-_WALK_MAP = frozenset(
-    {"$defs", "definitions", "dependencies", "dependentSchemas", "patternProperties", "properties"}
-)
-_WALK_LIST = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+def schema_error(output: str, schema: dict) -> str | None:
+    """Return a pointed validation error for `output`, or None if it satisfies `schema`.
 
-
-def _subschemas(schema: object, path: str = "") -> Iterator[tuple[str, dict]]:
-    """Every subschema of `schema`, root first, in document order, with its path.
-
-    Structural, not blind: a PROPERTY named `$ref` is not a reference, and this walk never
-    mistakes it for one.
+    A schema the validator will not resolve (draft 3, a reference outside the one resource, a
+    pattern outside the shared dialect or past its budget) returns its one sentence, so
+    `validate_json` answers it instead of raising. A schema that is not one raises
+    `PyJsonSchemaUnsupported` naming the keyword and the shape (F18: `jsonschema.SchemaError` with
+    the metaschema's wording until J103-D6), as Node raises it.
     """
-    if not isinstance(schema, dict):
-        return
-    yield path, schema
-    for k, v in schema.items():
-        at = k if path == "" else f"{path}/{k}"
-        if k == "items" and isinstance(v, list):
-            for i, x in enumerate(v):
-                yield from _subschemas(x, f"{at}/{i}")
-        elif k in _WALK_SUBSCHEMA:
-            yield from _subschemas(v, at)
-        elif k in _WALK_MAP and isinstance(v, dict):
-            for n, x in v.items():
-                yield from _subschemas(x, f"{at}/{n}")
-        elif k in _WALK_LIST and isinstance(v, list):
-            for i, x in enumerate(v):
-                yield from _subschemas(x, f"{at}/{i}")
+    try:
+        return _contract.schema_error(output, _tagged(schema))
+    except PyUnicodeDecodeError as error:
+        raise error.python_error from None
 
 
-def _draft3_sentence(uri: str) -> str:
-    return (
-        f"the schema's $schema {json.dumps(uri)} names draft 3, which this validator does not "
-        "support (draft-04, draft-06, draft-07, 2019-09 and 2020-12 are)"
-    )
+_VALIDATORS = {
+    4: jsonschema.Draft4Validator,
+    6: jsonschema.Draft6Validator,
+    7: jsonschema.Draft7Validator,
+    2019: jsonschema.Draft201909Validator,
+    2020: jsonschema.Draft202012Validator,
+}
 
 
-def _names_draft3(uri: object) -> bool:
-    if not isinstance(uri, str):
-        return False
-    found = jsonschema.validators.validator_for({"$schema": uri}, default=None)
-    return found is jsonschema.Draft3Validator
+def _schema_failure(instance: object, schema: object, draft: int) -> tuple | None:
+    """The engine (`schemaFailure`'s Python half): `jsonschema.validate` after the compiled schema
+    check, under the dialect `schemacheck.dialect_of` chose. `check_schema` still runs first: it
+    refuses only the shapes the compiled check does not know (`title`, `description`, `$comment`,
+    `examples`, ...), which stay `SchemaError` here. `(path, message, instance)` of the error
+    `best_match` chooses, or None; a pattern past the budget, a pointer to nowhere or an unknown
+    anchor is `PyJsonSchemaRefusal` with `schemacheck`'s sentence."""
+    cls = _VALIDATORS[draft]
+    token = _PATTERN_CLOCK.set([0.0])
+    try:
+        cls.check_schema(schema)
+        error = jsonschema.exceptions.best_match(cls(schema).iter_errors(instance))
+    except _PatternRefusal as e:
+        raise PyJsonSchemaRefusal(str(e)) from None
+    except _WrappedReferencingError as e:
+        wrapped = e._wrapped
+        if isinstance(wrapped, PointerToNowhere):
+            sentence = _schemacheck.pointer_to_nowhere_sentence(wrapped.ref)
+            raise PyJsonSchemaRefusal(sentence) from None
+        if isinstance(wrapped, NoSuchAnchor):
+            sentence = _schemacheck.no_such_anchor_sentence(wrapped.anchor)
+            raise PyJsonSchemaRefusal(sentence) from None
+        raise
+    finally:
+        _PATTERN_CLOCK.reset(token)
+    if error is None:
+        return None
+    return list(error.absolute_path), error.message, error.instance
+
+
+def _re_pattern_error(pattern: str) -> str | None:
+    """`pyRePatternError`'s Python half: the message `re.compile` refuses `pattern` with
+    (`re.error.msg`), or None. `OverflowError` and `ValueError` are `PyJsonSchemaUnsupported`
+    `<class>: <message>`, as the port raises them."""
+    try:
+        re.compile(pattern)
+    except re.error as e:
+        return e.msg
+    except (OverflowError, ValueError) as e:
+        raise PyJsonSchemaUnsupported(f"{type(e).__name__}: {e}") from None
+    return None
 
 
 # ---- `pattern`: the dialect both runtimes share, and its clock (#131, #132) ----------------
@@ -253,30 +261,8 @@ def _pattern_unsupported(pattern: str) -> bool:
     return _tree_unsupported(parsed.data)
 
 
-def _clip(text: str, limit: int = 200) -> str:
-    """At most `limit` codepoints of `text`, then `…(N more)` (#153)."""
-    if len(text) <= limit:
-        return text
-    return f"{text[:limit]}…({len(text) - limit} more)"
-
-
-def _unsupported_pattern_sentence(pattern: str) -> str:
-    return (
-        f"the pattern {_clip(repr(pattern))} is not supported: this validator refuses inline "
-        "flags, look-behind, backreferences, atomic groups, possessive quantifiers, "
-        "conditional groups and \\N{...} escapes"
-    )
-
-
-PATTERN_BUDGET_MS = 500
-
-
-def _pattern_budget_sentence(pattern: str) -> str:
-    return (
-        f"the pattern {_clip(repr(pattern))} did not finish within the {PATTERN_BUDGET_MS} ms "
-        "this validator allows a document's patterns; rewrite it so it cannot backtrack "
-        "catastrophically, as (a+)+$ does"
-    )
+#: The milliseconds a document's patterns may spend, in total (#132; `schemacheck`'s constant).
+PATTERN_BUDGET_MS = _schemacheck.PATTERN_BUDGET_MS
 
 
 class _PatternRefusal(Exception):
@@ -394,127 +380,19 @@ class _BoundedRe:
             return _stdlib312.re_search(pattern, string, flags)
         remaining = PATTERN_BUDGET_MS / 1000 - clock[0]
         if remaining <= 0:
-            raise _PatternRefusal(_pattern_budget_sentence(pattern))
+            raise _PatternRefusal(_schemacheck.pattern_budget_sentence(pattern))
         started = time.monotonic()
         try:
             found = _PATTERN_CHILD.search(pattern, string, remaining)
         finally:
             clock[0] += time.monotonic() - started
         if found is None:
-            raise _PatternRefusal(_pattern_budget_sentence(pattern))
+            raise _PatternRefusal(_schemacheck.pattern_budget_sentence(pattern))
         return found
 
 
 for _module in ("jsonschema._keywords", "jsonschema._utils", "jsonschema._legacy_keywords"):
     importlib.import_module(_module).re = _BoundedRe()  # type: ignore[attr-defined]
-
-
-def _unsupported_schema(schema: dict) -> str | None:
-    """The one sentence BOTH runtimes answer for a schema the validator will not resolve.
-
-    `jsonschema` resolves a `$ref` against a base URI and a registry; the Node port resolves
-    it inside the one resource a caller schema is (`pyjsonschema.ts`, module header). So
-    that the two never disagree, the reference narrows itself to the same rule BEFORE
-    `jsonschema.validate` runs, eagerly and in document order: draft 3 anywhere, a reference
-    that is not fragment-only, an embedded `$id` (`id` under draft 4) beside any reference.
-    Each is answered as `{valid: false, feedback}` rather than raised — a model handed the
-    sentence can act on it (#125). A pointer to nowhere or an unknown anchor is found
-    lazily, from the `referencing` exceptions, in `schema_error`.
-    """
-    # `validator_for` on a non-string `$schema` raises (AttributeError) — both runtimes raise.
-    cls = jsonschema.validators.validator_for(schema)
-    if cls is jsonschema.Draft3Validator:
-        return _draft3_sentence(schema["$schema"])
-    id_key = "id" if cls is jsonschema.Draft4Validator else "$id"
-    refs: list[tuple[str, str]] = []
-    ids: list[str] = []
-    for path, sub in _subschemas(schema):
-        if path != "":
-            if _names_draft3(sub.get("$schema")):
-                return _draft3_sentence(sub["$schema"])
-            if isinstance(sub.get(id_key), str):
-                ids.append(path)
-        for k in _REF_KEYWORDS:
-            v = sub.get(k)
-            if isinstance(v, str):
-                refs.append((k, v))
-    for k, v in refs:
-        # `$recursiveRef`'s value is never read by the reference, so it is never judged.
-        if k != "$recursiveRef" and v != "" and not v.startswith("#"):
-            return (
-                f"the reference {json.dumps(v)} cannot be resolved: only references into this "
-                'schema ("#", "#/..." and "#name") are supported'
-            )
-    if refs and ids:
-        return (
-            f'the schema declares "{id_key}" at {ids[0]}; references are only resolved in a '
-            "schema with a single resource"
-        )
-    # #131: every `pattern` and `patternProperties` key, in document order.
-    for _path, sub in _subschemas(schema):
-        candidates = []
-        if isinstance(sub.get("pattern"), str):
-            candidates.append(sub["pattern"])
-        if isinstance(sub.get("patternProperties"), dict):
-            candidates.extend(sub["patternProperties"])
-        for candidate in candidates:
-            if isinstance(candidate, str) and _pattern_unsupported(candidate):
-                return _unsupported_pattern_sentence(candidate)
-    return None
-
-
-def schema_error(output: str, schema: dict) -> str | None:
-    """Return a pointed validation error for `output`, or None if it satisfies `schema`.
-
-    A schema the validator will not resolve (see `_unsupported_schema`) returns its one
-    sentence here too, so `validate_json` answers it instead of raising.
-    """
-    try:
-        # #152: a whole-text JSON document of any type first — `"x"`, `1.0` and `null` are
-        # JSON texts — and only then the object/array search `extract_json` does.
-        data = _stdlib312.json_loads(_unfenced(output))
-    except ValueError:
-        try:
-            data = extract_json(output)
-        except ValueError as e:
-            return parse_error_message(e)
-    if isinstance(schema, dict):
-        refusal = _unsupported_schema(schema)
-        if refusal is not None:
-            return refusal
-    token = _PATTERN_CLOCK.set([0.0])
-    try:
-        jsonschema.validate(data, schema)
-    except _PatternRefusal as e:
-        return str(e)
-    except jsonschema.ValidationError as e:
-        where = "/".join(str(p) for p in e.absolute_path) or "root"
-        return validation_error_message(_clip(where), _clip_detail(e.message, e.instance))
-    except _WrappedReferencingError as e:
-        wrapped = e._wrapped
-        if isinstance(wrapped, PointerToNowhere):
-            ref = json.dumps("#" + wrapped.ref)
-            return f"the reference {ref} points at nothing in this schema"
-        if isinstance(wrapped, NoSuchAnchor):
-            anchor = json.dumps("#" + wrapped.anchor)
-            return f"the reference {anchor} names no anchor in this schema"
-        raise
-    finally:
-        _PATTERN_CLOCK.reset(token)
-    return None
-
-
-def _clip_detail(message: str, instance: object) -> str:
-    """#153: the offending value quoted at most 200 codepoints, the sentence at most 1000.
-
-    Every `repr` of the instance in the message is clipped first, so a `maxLength` failure on a
-    1 MiB string still says `is too long`; the whole sentence is then capped, which bounds the
-    values a message quotes that are PARTS of the instance (an unexpected property's name).
-    """
-    quoted = repr(instance)
-    if len(quoted) > 200:
-        message = message.replace(quoted, _clip(quoted))
-    return _clip(message, 1000)
 
 
 def render_evidence(messages: list[Message], budget: int = 4096) -> str:

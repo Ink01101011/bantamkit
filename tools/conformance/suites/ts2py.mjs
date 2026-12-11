@@ -235,6 +235,12 @@ const G1_SOURCES = [
   // #316 G11 (J103-D5): the contract's renderers (`bantamkit/contract.py` imports them;
   // `contractseams.ts`, the CPython builtins they apply, is adapter rows and is not compiled).
   'runtime-ts/src/contractrender.ts',
+  // #316 G11 (J103-D6): the caller-schema half of `schema_error` (the dialect, the pre-scans, the
+  // schema check, every sentence), and `extract_json` / `schema_error` themselves (`contract.ts`, which
+  // also re-exports contractdoc and contractrender). `pyjsonschema.ts`, the Node engine, is not
+  // compiled: its seams are adapter rows whose Python half is `jsonschema` (`bantamkit/contract.py`).
+  'runtime-ts/src/schemacheck.ts',
+  'runtime-ts/src/contract.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

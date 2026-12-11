@@ -74,6 +74,9 @@ const DICTS = [
   // `{rows, blank, dated, unplaced, duplicated}`.
   { file: 'src/docseams.ts', type: 'Utf8Prefix', provider: 'doc_utf8_prefix' },
   { file: 'src/docseams.ts', type: 'SheetTally', provider: 'doc_sheet_tally' },
+  // J103-D6 (#316 G11): the engine's `{path, message, instance}` (`schemaFailure`; the Python half
+  // is `jsonschema`, `bantamkit/contract.py`).
+  { file: 'src/pyjsonschema.ts', type: 'SchemaFailure', provider: 'schema_failure' },
 ];
 
 /**

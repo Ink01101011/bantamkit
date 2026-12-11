@@ -75,6 +75,34 @@ import vm from 'node:vm';
 
 import { cmpCodepoint } from './memory/pyfs.js';
 import { reprValue, type PyValue } from './pyjson.js';
+import {
+  clipText,
+  dialectOf,
+  noSuchAnchorSentence,
+  PATTERN_BUDGET_MS,
+  patternBudgetSentence,
+  patternNotRegexSentence,
+  pointerToNowhereSentence,
+  prepareSchema,
+  pyEqual,
+  requirePyValue,
+  subschemas,
+  unsupportedPatternSentence,
+  type Draft,
+} from './schemacheck.js';
+
+// #316 G11 (J103-D6): written once in `schemacheck.ts` (compiled to Python) and re-exported here,
+// so this module's export set is what it was.
+export {
+  checkSchema,
+  clipText,
+  PATTERN_BUDGET_MS,
+  patternBudgetSentence,
+  pyEqual,
+  pyUrlNormalize,
+  unsupportedPatternSentence,
+} from './schemacheck.js';
+export type { Draft } from './schemacheck.js';
 
 export class PyJsonSchemaUnsupported extends Error {
   constructor(message: string) {
@@ -98,86 +126,8 @@ export class PyJsonSchemaRefusal extends Error {
 
 // ------------------------------------------------------------------------ the dialect
 
-/** The drafts this port validates. Draft 3 is looked up so it can be refused by name. */
-export type Draft = 4 | 6 | 7 | 2019 | 2020;
-
-const DRAFT_BY_URI: ReadonlyMap<string, Draft | 3> = new Map<string, Draft | 3>([
-  ['http://json-schema.org/draft-03/schema', 3],
-  ['http://json-schema.org/draft-04/schema', 4],
-  ['http://json-schema.org/draft-06/schema', 6],
-  ['http://json-schema.org/draft-07/schema', 7],
-  ['https://json-schema.org/draft/2019-09/schema', 2019],
-  ['https://json-schema.org/draft/2020-12/schema', 2020],
-]);
-
-/** `urllib.parse.uses_netloc`, which decides whether `urlunsplit` re-inserts `//`. */
-const USES_NETLOC = new Set([
-  '', 'ftp', 'http', 'gopher', 'nntp', 'telnet', 'imap', 'wais', 'file', 'mms', 'https', 'shttp',
-  'snews', 'prospero', 'rtsp', 'rtsps', 'rtspu', 'rsync', 'svn', 'svn+ssh', 'sftp', 'nfs', 'git',
-  'git+ssh', 'ws', 'wss', 'itms-services',
-]);
-
-/**
- * `urllib.parse.urlsplit(uri).geturl()` — `_utils.URIDict.normalize`, the function every
- * `$schema` goes through before `_META_SCHEMAS` is consulted. 3.12 strips leading C0/space,
- * removes every tab/CR/LF, lowercases the scheme, and `urlunsplit` drops an empty query and
- * an empty fragment. Measured in `tools/conformance/suites/validate.mjs` (`dialect/…`).
- */
-export function pyUrlNormalize(uri: string): string {
-  let url = uri.replace(/^[\u0000- ]+/, '').replace(/[\t\r\n]/g, '');
-  let scheme = '';
-  const colon = url.indexOf(':');
-  if (colon > 0 && /^[A-Za-z][A-Za-z0-9+.-]*$/.test(url.slice(0, colon))) {
-    scheme = url.slice(0, colon).toLowerCase();
-    url = url.slice(colon + 1);
-  }
-  let netloc = '';
-  if (url.startsWith('//')) {
-    const rel = url.slice(2).search(/[/?#]/);
-    const stop = rel === -1 ? url.length : 2 + rel;
-    netloc = url.slice(2, stop);
-    url = url.slice(stop);
-  }
-  let fragment = '';
-  const hash = url.indexOf('#');
-  if (hash !== -1) {
-    fragment = url.slice(hash + 1);
-    url = url.slice(0, hash);
-  }
-  let query = '';
-  const q = url.indexOf('?');
-  if (q !== -1) {
-    query = url.slice(q + 1);
-    url = url.slice(0, q);
-  }
-  if (netloc || (scheme && USES_NETLOC.has(scheme) && !url.startsWith('//'))) {
-    if (url && !url.startsWith('/')) url = `/${url}`;
-    url = `//${netloc}${url}`;
-  }
-  if (scheme) url = `${scheme}:${url}`;
-  if (query) url += `?${query}`;
-  if (fragment) url += `#${fragment}`;
-  return url;
-}
-
-const draft3Sentence = (uri: string): string =>
-  `the schema's $schema ${JSON.stringify(uri)} names draft 3, which this validator does not ` +
-  'support (draft-04, draft-06, draft-07, 2019-09 and 2020-12 are)';
-
-/**
- * `validator_for(schema, default=fallback)`: the dialect a (sub)schema is validated under.
- * The root falls back to 2020-12 (`_LATEST_VERSION`); a subschema falls back to the
- * enclosing dialect, which is what `Validator.evolve` passes as `default`.
- */
-function dialectOf(schema: PyValue | boolean, fallback: Draft): Draft {
-  const v = get(schema, '$schema');
-  if (v === undefined) return fallback;
-  // `schema["$schema"] not in _META_SCHEMAS` → `urlsplit(3)` → AttributeError. Both raise.
-  if (v.t !== 'str') throw new PyJsonSchemaUnsupported(`$schema must be a string, got ${v.t}`);
-  const found = DRAFT_BY_URI.get(pyUrlNormalize(v.v));
-  if (found === 3) throw new PyJsonSchemaRefusal(draft3Sentence(v.v));
-  return found ?? fallback;
-}
+// #316 G11 (J103-D6): the dialect table, `pyUrlNormalize` and `dialectOf` are `schemacheck.ts`,
+// compiled to Python; this module imports them (and re-exports the names it exported before).
 
 /**
  * `jsonschema.exceptions.ValidationError`, narrowed to the fields the relevance heuristic
@@ -219,30 +169,6 @@ const get = (schema: PyValue | boolean, key: string): PyValue | undefined =>
 const cpLength = (s: string): number => [...s].length;
 
 const asNumber = (v: PyValue): number => (v.t === 'int' ? Number(v.v) : (v as { v: number }).v);
-
-/** `jsonschema._utils.equal`: JSON equality that refuses `True == 1`. */
-export function pyEqual(a: PyValue, b: PyValue): boolean {
-  if (a.t === 'str' || b.t === 'str') return a.t === 'str' && b.t === 'str' && a.v === b.v;
-  if (a.t === 'list' && b.t === 'list') {
-    return a.v.length === b.v.length && a.v.every((x, i) => pyEqual(x, b.v[i]!));
-  }
-  if (a.t === 'dict' && b.t === 'dict') {
-    if (a.v.size !== b.v.size) return false;
-    for (const [k, v] of a.v) {
-      const other = b.v.get(k);
-      if (other === undefined || !pyEqual(v, other)) return false;
-    }
-    return true;
-  }
-  // `unbool`: True and False become unique sentinels, so they equal nothing but themselves.
-  if (a.t === 'bool' || b.t === 'bool') return a.t === 'bool' && b.t === 'bool' && a.v === b.v;
-  if (a.t === 'null' || b.t === 'null') return a.t === 'null' && b.t === 'null';
-  if (a.t === 'int' && b.t === 'int') return a.v === b.v;
-  if ((a.t === 'int' || a.t === 'float') && (b.t === 'int' || b.t === 'float')) {
-    return asNumber(a) === asNumber(b);
-  }
-  return false;
-}
 
 /**
  * The draft type checkers.
@@ -704,10 +630,10 @@ function parseFlags(source: ReSource, state: ReState, first: string): [number, n
   if (char !== '-') {
     for (;;) {
       const flag = RE_FLAGS.get(char!)!;
-      if (char === 'L') throw new PyReError("bad inline flag: cannot use 'L' flag with a str pattern");
+      if (char === 'L') throw new PyReError("bad inline flags: cannot use 'L' flag with a str pattern");
       add |= flag;
       if (flag & TYPE_FLAGS && (add & TYPE_FLAGS) !== flag) {
-        throw new PyReError("bad inline flag: flags 'a', 'u' and 'L' are incompatible");
+        throw new PyReError("bad inline flags: flags 'a', 'u' and 'L' are incompatible");
       }
       char = source.get();
       if (char === null) throw new PyReError('missing -, : or )');
@@ -719,14 +645,14 @@ function parseFlags(source: ReSource, state: ReState, first: string): [number, n
     state.flags |= add;
     return null;
   }
-  if (add & GLOBAL_FLAGS) throw new PyReError('bad inline flag: cannot turn on global flag');
+  if (add & GLOBAL_FLAGS) throw new PyReError('bad inline flags: cannot turn on global flag');
   if (char === '-') {
     char = source.get();
     if (char === null) throw new PyReError('missing flag');
     if (!RE_FLAGS.has(char)) throw new PyReError(/\p{L}/u.test(char) ? 'unknown flag' : 'missing flag');
     for (;;) {
       const flag = RE_FLAGS.get(char!)!;
-      if (flag & TYPE_FLAGS) throw new PyReError("bad inline flag: cannot turn off flags 'a', 'u' and 'L'");
+      if (flag & TYPE_FLAGS) throw new PyReError("bad inline flags: cannot turn off flags 'a', 'u' and 'L'");
       del |= flag;
       char = source.get();
       if (char === null) throw new PyReError('missing :');
@@ -734,8 +660,8 @@ function parseFlags(source: ReSource, state: ReState, first: string): [number, n
       if (!RE_FLAGS.has(char)) throw new PyReError(/\p{L}/u.test(char) ? 'unknown flag' : 'missing :');
     }
   }
-  if (del & GLOBAL_FLAGS) throw new PyReError('bad inline flag: cannot turn off global flag');
-  if (add & del) throw new PyReError('bad inline flag: flag turned on and off');
+  if (del & GLOBAL_FLAGS) throw new PyReError('bad inline flags: cannot turn off global flag');
+  if (add & del) throw new PyReError('bad inline flags: flag turned on and off');
   return [add, del];
 }
 
@@ -1029,37 +955,6 @@ export function translatePyPattern(pattern: string): PyReTranslation {
   return { source: state.unsupported ? null : body };
 }
 
-/** The sentence both runtimes answer for a pattern outside the shared dialect (#131). */
-export function unsupportedPatternSentence(pattern: string): string {
-  return (
-    `the pattern ${clipText(reprValue({ t: 'str', v: pattern }))} is not supported: this validator ` +
-    'refuses inline flags, look-behind, backreferences, atomic groups, possessive quantifiers, ' +
-    'conditional groups and \\N{...} escapes'
-  );
-}
-
-/** The milliseconds a document's patterns may spend, in total, before the validation is refused (#132). */
-export const PATTERN_BUDGET_MS = 500;
-
-/** The sentence both runtimes answer when a document's patterns run past the budget (#132). */
-export function patternBudgetSentence(pattern: string): string {
-  return (
-    `the pattern ${clipText(reprValue({ t: 'str', v: pattern }))} did not finish within the ` +
-    `${PATTERN_BUDGET_MS} ms this validator allows a document's patterns; rewrite it so it cannot ` +
-    'backtrack catastrophically, as (a+)+$ does'
-  );
-}
-
-/**
- * At most `limit` codepoints of `text`, then `…(N more)` (#153). Codepoints, not UTF-16
- * units, because `len()` on the reference counts codepoints.
- */
-export function clipText(text: string, limit = 200): string {
-  const cps = [...text];
-  if (cps.length <= limit) return text;
-  return `${cps.slice(0, limit).join('')}…(${cps.length - limit} more)`;
-}
-
 const compiled = new Map<string, RegExp>();
 
 /** The `v`-mode RegExp for a supported pattern; `PyReError` for one `re` refuses. */
@@ -1071,7 +966,7 @@ function compilePyPattern(pattern: string): RegExp {
     translation = translatePyPattern(pattern);
   } catch (e) {
     if (e instanceof PyReError) {
-      throw new PyJsonSchemaUnsupported(`pattern ${JSON.stringify(pattern)} is not a regular expression: ${e.message}`);
+      throw new PyJsonSchemaUnsupported(patternNotRegexSentence(pattern, e.message));
     }
     throw e;
   }
@@ -1144,118 +1039,6 @@ function pyTruthy(value: PyValue): boolean {
   }
 }
 
-// ------------------------------------------------------------------- the one resource
-
-const REF_KEYWORDS = ['$ref', '$dynamicRef', '$recursiveRef'];
-
-/** The keywords whose value is a schema, in ANY dialect — the walk the pre-scan takes. */
-const WALK_SUBSCHEMA = new Set([
-  'additionalItems', 'additionalProperties', 'contains', 'else', 'if', 'items', 'not',
-  'propertyNames', 'then', 'unevaluatedItems', 'unevaluatedProperties',
-]);
-/** …whose value is an object whose VALUES are schemas (or, for `dependencies`, string lists). */
-const WALK_MAP = new Set(['$defs', 'definitions', 'dependencies', 'dependentSchemas', 'patternProperties', 'properties']);
-/** …whose value is an array of schemas. */
-const WALK_LIST = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems']);
-
-/**
- * Every subschema of `schema`, root first, in document order, with its path in the form
- * the refusal sentence prints. Structural, not blind: a PROPERTY named `$ref` is not a
- * reference, and this walk never mistakes it for one. `contract.py`'s `_subschemas` is the
- * same walk in the same order, which is what makes the two sentences name the same place.
- */
-function* subschemas(schema: PyValue, path = ''): Generator<[string, Map<string, PyValue>]> {
-  if (schema.t !== 'dict') return;
-  yield [path, schema.v];
-  for (const [k, v] of schema.v) {
-    const at = path === '' ? k : `${path}/${k}`;
-    if (k === 'items' && v.t === 'list') {
-      for (let i = 0; i < v.v.length; i += 1) yield* subschemas(v.v[i]!, `${at}/${i}`);
-    } else if (WALK_SUBSCHEMA.has(k)) {
-      yield* subschemas(v, at);
-    } else if (WALK_MAP.has(k) && v.t === 'dict') {
-      for (const [n, x] of v.v) yield* subschemas(x, `${at}/${n}`);
-    } else if (WALK_LIST.has(k) && v.t === 'list') {
-      for (let i = 0; i < v.v.length; i += 1) yield* subschemas(v.v[i]!, `${at}/${i}`);
-    }
-  }
-}
-
-/**
- * The eager half of the one-resource rule (#125), run BEFORE `checkSchema` as the Python
- * pre-scan runs before `check_schema`. Three refusals, in document order, each one sentence
- * that `contract._unsupported_schema` prints byte for byte:
- *
- *   - a subschema whose `$schema` names draft 3;
- *   - a `$ref`/`$dynamicRef` that is not fragment-only (`$recursiveRef`'s value is never
- *     read by the reference, so it is never judged here either);
- *   - a `$id` (`id` under draft 4) below the root while the document holds any reference.
- *
- * Eager rather than on first use, deliberately: the reference resolves a `$ref` only when
- * validation reaches it, but it resolves it against a base URI this port does not model,
- * and the Python side cannot be made lazy about an absolute reference it CAN resolve.
- * Both runtimes refusing the same document is the property; refusing a branch the
- * instance never reached is the price, and it is the same trade `pattern` already takes.
- */
-function refuseUnsupportedReferences(schema: PyValue, draft: Draft): void {
-  const idKey = draft === 4 ? 'id' : '$id';
-  const refs: [string, string][] = [];
-  const ids: string[] = [];
-  for (const [path, sub] of subschemas(schema)) {
-    if (path !== '') {
-      const nested = sub.get('$schema');
-      if (nested !== undefined && nested.t === 'str' && DRAFT_BY_URI.get(pyUrlNormalize(nested.v)) === 3) {
-        throw new PyJsonSchemaRefusal(draft3Sentence(nested.v));
-      }
-      const id = sub.get(idKey);
-      if (id !== undefined && id.t === 'str') ids.push(path);
-    }
-    for (const k of REF_KEYWORDS) {
-      const v = sub.get(k);
-      if (v !== undefined && v.t === 'str') refs.push([k, v.v]);
-    }
-  }
-  for (const [k, v] of refs) {
-    if (k !== '$recursiveRef' && v !== '' && !v.startsWith('#')) {
-      throw new PyJsonSchemaRefusal(
-        `the reference ${JSON.stringify(v)} cannot be resolved: only references into this ` +
-          'schema ("#", "#/..." and "#name") are supported',
-      );
-    }
-  }
-  if (refs.length > 0 && ids.length > 0) {
-    throw new PyJsonSchemaRefusal(
-      `the schema declares "${idKey}" at ${ids[0]}; references are only resolved in a schema ` +
-        'with a single resource',
-    );
-  }
-}
-
-/**
- * The eager half of #131, run after the one-resource scan as `contract._unsupported_schema`
- * runs it: every `pattern` and every `patternProperties` key, in document order, that `re`
- * parses but this port cannot translate faithfully is refused with one sentence. A pattern
- * `re` itself refuses is left to `checkSchema`, which raises where the reference raises.
- */
-function refuseUnsupportedPatterns(schema: PyValue): void {
-  for (const [, sub] of subschemas(schema)) {
-    const candidates: string[] = [];
-    const pattern = sub.get('pattern');
-    if (pattern !== undefined && pattern.t === 'str') candidates.push(pattern.v);
-    const pp = sub.get('patternProperties');
-    if (pp !== undefined && pp.t === 'dict') candidates.push(...pp.v.keys());
-    for (const candidate of candidates) {
-      let translation: PyReTranslation;
-      try {
-        translation = translatePyPattern(candidate);
-      } catch {
-        continue;
-      }
-      if (translation.source === null) throw new PyJsonSchemaRefusal(unsupportedPatternSentence(candidate));
-    }
-  }
-}
-
 /** `urllib.parse.unquote(s)`: `%XX` runs decoded as UTF-8 with replacement, a lone `%` kept. */
 function pyUnquote(text: string): string {
   return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
@@ -1274,8 +1057,7 @@ function pyInt(segment: string): number {
   return m[1] === '-' ? -n : n;
 }
 
-const nowhere = (pointer: string): PyJsonSchemaRefusal =>
-  new PyJsonSchemaRefusal(`the reference ${JSON.stringify(`#${pointer}`)} points at nothing in this schema`);
+const nowhere = (pointer: string): PyJsonSchemaRefusal => new PyJsonSchemaRefusal(pointerToNowhereSentence(pointer));
 
 /**
  * `referencing.Resource.pointer`: the fragment is percent-decoded AS A WHOLE and then split
@@ -1315,7 +1097,7 @@ function resolveAnchor(name: string, ctx: Ctx): PyValue {
       if (v !== undefined && v.t === 'str' && v.v === name) return { t: 'dict', v: sub };
     }
   }
-  throw new PyJsonSchemaRefusal(`the reference ${JSON.stringify(`#${name}`)} names no anchor in this schema`);
+  throw new PyJsonSchemaRefusal(noSuchAnchorSentence(name));
 }
 
 /** `Resolver.lookup(ref)` inside the one resource: `""` and `"#"` are the root. */
@@ -2192,302 +1974,59 @@ export function bestMatch(errors: PyValidationError[]): PyValidationError | null
   return best;
 }
 
-// ------------------------------------------------------------------ the schema, checked
+// ------------------------------------------------------- the engine, as `schemacheck.ts` sees it
 
 /**
- * `cls.check_schema(schema)`, reduced to the SHAPE of each keyword's value, per dialect.
- *
- * WHY THIS EXISTS, and why it is not the metaschema. `jsonschema.validate` runs
- * `check_schema` BEFORE it looks at the instance, so a caller schema the metaschema
- * refuses never reaches a keyword. Without it, this port ran the keywords anyway and the
- * keywords are written to SKIP a value they do not recognise — which is correct behaviour
- * inside `iter_errors` and a wrong ANSWER at the tool boundary. N8 measured it on the wire:
- *
- *     {"required": "a"}              python: SchemaError   port: {"valid": true}
- *     {"required": 3}                python: SchemaError   port: {"valid": true}
- *     {"properties": ["a"]}          python: SchemaError   port: {"valid": true}
- *     {"additionalProperties": [1]}  python: SchemaError   port: {"valid": true}
- *     {"type": 3}                    python: SchemaError   port: {"valid": false, …}
- *
- * The last one is the worst of the five: a sentence about a schema that is not a schema.
- *
- * WHAT IS CHECKED, AND THE RULING ON WHAT IS NOT. Running the real metaschemas is not
- * available to this port — each is several documents wired together across resources with
- * `$ref`/`$dynamicRef`, and one resource is all this file resolves. What is here instead
- * is the SHAPE TABLE: for every keyword this port implements, the type the dialect's
- * metaschema demands of its value, applied recursively through the keywords whose values
- * hold subschemas, and GATED BY DIALECT — the metaschema of draft 4 knows no `if`, so
- * `{"if": 3}` is data there and a `SchemaError` from draft 7 on; draft 4 allows no boolean
- * subschema, requires `maximum` beside `exclusiveMaximum: true`, refuses an empty
- * `required`/`enum` and reads `2.0` as a non-integer. That is narrower than the metaschema
- * — it does not check `title`, `description`, `$comment` or `examples`, nor
- * `dependentRequired`'s uniqueness — and every gap is a schema Python refuses and this port
- * answers on. Each keyword listed below is MEASURED against the reference in
- * `tools/conformance/suites/validate.mjs`, under every dialect; the gaps are listed there
- * too, as rows deliberately absent from the grid rather than quietly ruled.
- *
- * BOTH RUNTIMES REFUSE, AND THE SENTENCE DIFFERS. Python raises `SchemaError` with the
- * metaschema's own wording and it ESCAPES `validate_json` to the caller (a registered
- * `runtime-py` defect — a tool should not let an exception out on caller input; not fixed
- * here, invariant 8). This raises `PyJsonSchemaUnsupported`, which escapes the same way,
- * because agreeing that the tool raises is the behaviour and inventing an answer is not.
+ * `[[adapter]]` `pyRePatternError` (#316 G11, J103-D6): the message `re` refuses `pattern` with
+ * (`re.error.msg`, no position), or `null` when it compiles. `schemacheck.checkSchema` turns it into
+ * `patternNotRegexSentence`. The Python half is `re.compile` (`bantamkit/contract.py`).
  */
-const SIMPLE_TYPES = new Set(['array', 'boolean', 'integer', 'null', 'number', 'object', 'string']);
-
-/** Keywords whose value is itself a schema, and the first dialect that knows them. */
-const SUBSCHEMA: Record<string, Draft> = {
-  additionalProperties: 4,
-  contains: 6,
-  else: 7,
-  if: 7,
-  not: 4,
-  propertyNames: 6,
-  then: 7,
-  unevaluatedItems: 2019,
-  unevaluatedProperties: 2019,
-};
-/** Keywords whose value is an object whose VALUES are schemas. */
-const SUBSCHEMA_MAP: Record<string, Draft> = { $defs: 2019, definitions: 4, dependentSchemas: 2019, patternProperties: 4, properties: 4 };
-/** Keywords whose value is a non-empty array of schemas. */
-const SUBSCHEMA_LIST: Record<string, Draft> = { allOf: 4, anyOf: 4, oneOf: 4 };
-/** Keywords whose value is any JSON number. */
-const NUMBER_KEYWORDS = ['maximum', 'minimum'];
-/** Keywords whose value is a non-negative integer, and the first dialect that knows them. */
-const COUNT_KEYWORDS: Record<string, Draft> = {
-  maxContains: 2019,
-  maxItems: 4,
-  maxLength: 4,
-  maxProperties: 4,
-  minContains: 2019,
-  minItems: 4,
-  minLength: 4,
-  minProperties: 4,
-};
-/** `$anchor`'s pattern changed between the two dialects that have it. */
-const ANCHOR_PATTERN: Record<2019 | 2020, RegExp> = {
-  2019: /^[A-Za-z][-A-Za-z0-9.:_]*$/,
-  2020: /^[A-Za-z_][-A-Za-z0-9._]*$/,
-};
-
-const knows = (draft: Draft, since: Draft): boolean => draft >= since;
-
-const PY_TAGS = new Set(['null', 'bool', 'int', 'float', 'str', 'list', 'dict']);
+export function pyRePatternError(pattern: string): string | null {
+  try {
+    translatePyPattern(pattern);
+  } catch (e) {
+    if (e instanceof PyReError) return e.message;
+    throw e;
+  }
+  return null;
+}
 
 /**
- * What a module-api caller actually passed, when it is not a `PyValue` (#176).
- *
- * WAS: `validate({a: 1}, {type: 'object'})` read `.t` off a plain object and answered
- * `the schema must be an object or a boolean, got undefined` — naming neither the argument's
- * real type nor the fix. NOW: the entry points name the JS type they got and say how to
- * convert it. `undefined` is still named `undefined`, because that IS what was passed.
+ * `[[adapter]]` `pyRePatternUnsupported` (J103-D6): `re` parses `pattern` and it uses a construct
+ * outside the dialect both runtimes share (`unsupportedPatternSentence`); a pattern `re` refuses
+ * is not this function's (false). The Python half is `contract._pattern_unsupported`.
  */
-function jsKind(value: unknown): string {
-  if (value === null) return 'null';
-  if (Array.isArray(value)) return 'a JS array';
-  if (value instanceof Map) return 'a Map';
-  if (typeof value === 'object') return 'a plain JS object';
-  if (typeof value === 'undefined') return 'undefined';
-  return `a JS ${typeof value}`;
+export function pyRePatternUnsupported(pattern: string): boolean {
+  try {
+    return translatePyPattern(pattern).source === null;
+  } catch {
+    return false;
+  }
 }
 
-/** Refuse anything that is not a tagged `PyValue` (JS booleans pass where `allowBoolean`). */
-function requirePyValue(value: unknown, where: string, allowBoolean: boolean): void {
-  if (allowBoolean && typeof value === 'boolean') return;
-  if (typeof value === 'object' && value !== null && PY_TAGS.has((value as { t?: unknown }).t as string)) return;
-  throw new PyJsonSchemaUnsupported(
-    `${where} must be a PyValue — convert a plain JS value with fromJs() — got ${jsKind(value)}`,
-  );
+/** The error `best_match` chooses, as `schema_error` reads it: where, what, and the value. */
+export interface SchemaFailure {
+  path: (string | number)[];
+  message: string;
+  instance: PyValue;
 }
 
-function refuse(where: string, expected: string, got: PyValue | boolean): never {
-  const kind = typeof got === 'boolean' ? 'boolean' : got.t;
-  throw new PyJsonSchemaUnsupported(`${where} must be ${expected}, got ${kind}`);
-}
-
-/** Draft 4's metaschema says `"type": "object"` for every subschema; draft 6 added the booleans. */
-const isSchemaValue = (v: PyValue, draft: Draft): boolean => v.t === 'dict' || (v.t === 'bool' && draft !== 4);
-
-const schemaWord = (draft: Draft): string => (draft === 4 ? 'an object' : 'an object or a boolean');
-
-export function checkSchema(schema: PyValue | boolean, where = 'the schema', draft?: Draft): void {
-  if (typeof schema === 'boolean' || schema.t === 'bool') return;
-  const d = draft ?? dialectOf(schema, 2020);
-  if (schema.t !== 'dict') refuse(where, 'an object or a boolean', schema);
-  const subschema = (v: PyValue, at: string, boolOk = false): void => {
-    if (!(boolOk && v.t === 'bool') && !isSchemaValue(v, d)) refuse(at, schemaWord(d), v);
-    checkSchema(v, at, d);
-  };
-  const schemaList = (value: PyValue, at: string, nonEmpty: boolean): void => {
-    if (value.t !== 'list') refuse(at, 'an array', value);
-    if (nonEmpty && value.v.length === 0) throw new PyJsonSchemaUnsupported(`${at} must be a non-empty array`);
-    value.v.forEach((v, i) => subschema(v, `${at}/${i}`));
-  };
-  const stringList = (value: PyValue, at: string, nonEmpty: boolean): void => {
-    if (value.t !== 'list') refuse(at, 'an array', value);
-    if (nonEmpty && value.v.length === 0) throw new PyJsonSchemaUnsupported(`${at} must be a non-empty array`);
-    const seen = new Set<string>();
-    value.v.forEach((v, i) => {
-      if (v.t !== 'str') refuse(`${at}/${i}`, 'a string', v);
-      if (seen.has(v.v)) {
-        throw new PyJsonSchemaUnsupported(`${at} must have unique items, got ${reprValue(v)} twice`);
-      }
-      seen.add(v.v);
-    });
-  };
-  const string = (value: PyValue, at: string): string => {
-    if (value.t !== 'str') refuse(at, 'a string', value);
-    return value.v;
-  };
-  const anchor = (value: PyValue, at: string): void => {
-    const pattern = ANCHOR_PATTERN[d === 2019 ? 2019 : 2020];
-    if (!pattern.test(string(value, at))) {
-      throw new PyJsonSchemaUnsupported(`${at} must match ${pattern.source}, got ${reprValue(value)}`);
-    }
-  };
-  for (const [keyword, value] of schema.v) {
-    const at = `${where}: ${keyword}`;
-    if (keyword in SUBSCHEMA_LIST) {
-      // `allOf`/`anyOf`/`oneOf` carry `"minItems": 1` in every dialect's metaschema.
-      schemaList(value, at, true);
-    } else if (keyword === 'prefixItems') {
-      if (d === 2020) schemaList(value, at, false);
-    } else if (keyword === 'items') {
-      if (value.t === 'list') {
-        // A tuple `items` is `schemaArray` (non-empty) through 2019-09 and not a schema at all in 2020-12.
-        if (d === 2020) refuse(at, 'an object or a boolean', value);
-        schemaList(value, at, true);
-      } else subschema(value, at);
-    } else if (keyword === 'additionalItems') {
-      // Draft 4 allows no boolean subschema EXCEPT here and on `additionalProperties`, whose
-      // metaschema entries are `anyOf: [{type: boolean}, {$ref: "#"}]`.
-      if (d !== 2020) subschema(value, at, true);
-    } else if (keyword === 'additionalProperties') {
-      subschema(value, at, true);
-    } else if (keyword in SUBSCHEMA) {
-      if (knows(d, SUBSCHEMA[keyword]!)) subschema(value, at);
-    } else if (keyword in SUBSCHEMA_MAP) {
-      if (!knows(d, SUBSCHEMA_MAP[keyword]!)) continue;
-      if (value.t !== 'dict') refuse(at, 'an object', value);
-      // From draft 6 the metaschema says `"propertyNames": {"format": "regex"}` here, so a key
-      // `re` cannot compile is a SchemaError even when no property ever meets it (job65, #131;
-      // until then this port compiled a key only on first use and answered `valid` otherwise).
-      if (keyword === 'patternProperties' && d >= 6) for (const k of value.v.keys()) compilePyPattern(k);
-      for (const [k, v] of value.v) subschema(v, `${at}/${k}`);
-    } else if (keyword === 'dependencies') {
-      // Each value is a schema or a `stringArray` (non-empty under draft 4). Still a SHAPE in
-      // the 2019-09 and 2020-12 metaschemas — deprecated there, but `{"dependencies": {"a": 3}}`
-      // is a `SchemaError` under every dialect — even though it is no longer a keyword either
-      // validator runs. Measured: `check_schema/gated` in `tools/conformance/suites/validate.mjs`.
-      if (value.t !== 'dict') refuse(at, 'an object', value);
-      for (const [k, v] of value.v) {
-        if (v.t === 'list') stringList(v, `${at}/${k}`, d === 4);
-        else subschema(v, `${at}/${k}`);
-      }
-    } else if (keyword === 'type') {
-      const each = (v: PyValue, place: string): void => {
-        if (v.t !== 'str') refuse(place, 'a simple type name', v);
-        if (!SIMPLE_TYPES.has(v.v)) {
-          throw new PyJsonSchemaUnsupported(`${place} must be a simple type name, got ${reprValue(v)}`);
-        }
-      };
-      if (value.t === 'list') {
-        // `{"type": [...]}` is `"minItems": 1, "uniqueItems": true` in the validation
-        // vocabulary, and both are reachable: `{"type": []}` and `{"type": ["string",
-        // "string"]}` are schemas the reference refuses and this port used to answer on.
-        if (value.v.length === 0) throw new PyJsonSchemaUnsupported(`${at} must be a non-empty array`);
-        const seen = new Set<string>();
-        value.v.forEach((v, i) => {
-          each(v, `${at}/${i}`);
-          const name = (v as { v: string }).v;
-          if (seen.has(name)) {
-            throw new PyJsonSchemaUnsupported(`${at} must have unique items, got ${reprValue(v)} twice`);
-          }
-          seen.add(name);
-        });
-      } else each(value, at);
-    } else if (keyword === 'required') {
-      // Draft 4's `stringArray` carries `"minItems": 1`; later drafts default it to `[]`.
-      stringList(value, at, d === 4);
-    } else if (keyword === 'dependentRequired') {
-      if (d < 2019) continue;
-      if (value.t !== 'dict') refuse(at, 'an object', value);
-      for (const [k, v] of value.v) {
-        if (v.t !== 'list') refuse(`${at}/${k}`, 'an array', v);
-        v.v.forEach((x, i) => {
-          if (x.t !== 'str') refuse(`${at}/${k}/${i}`, 'a string', x);
-        });
-      }
-    } else if (keyword === 'enum') {
-      if (value.t !== 'list') refuse(at, 'an array', value);
-      if (d === 4) {
-        // Draft 4: `"minItems": 1, "uniqueItems": true`; draft 6 on, any array.
-        if (value.v.length === 0) throw new PyJsonSchemaUnsupported(`${at} must be a non-empty array`);
-        value.v.forEach((v, i) => {
-          if (value.v.slice(0, i).some((seen) => pyEqual(seen, v))) {
-            throw new PyJsonSchemaUnsupported(`${at} must have unique items, got ${reprValue(v)} twice`);
-          }
-        });
-      }
-    } else if (keyword === 'uniqueItems') {
-      if (value.t !== 'bool') refuse(at, 'a boolean', value);
-    } else if (keyword === 'pattern' || keyword === 'format') {
-      if (value.t !== 'str') refuse(at, 'a string', value);
-      // `"format": "regex"` on `pattern` in the metaschema, and jsonschema's own format
-      // checker compiles it — `{"pattern": "("}` is a SchemaError there, and was
-      // `{"valid": true}` here. Compiling it here puts the refusal where Python's is, before
-      // the instance. Since job65 (#131) the compile is `re`'s grammar, not `RegExp`'s, so
-      // `(?P<x>…)`, `\A` and `\Z` compile on both sides and the old ruled price — a
-      // Python-only pattern refused here in a branch that never fired — is gone.
-      if (keyword === 'pattern') compilePyPattern(value.v);
-    } else if (keyword === 'multipleOf') {
-      if (value.t !== 'int' && value.t !== 'float') refuse(at, 'a number', value);
-      if (value.t === 'int' ? value.v <= 0n : value.v <= 0) {
-        throw new PyJsonSchemaUnsupported(`${at} must be a number greater than 0, got ${reprValue(value)}`);
-      }
-    } else if (NUMBER_KEYWORDS.includes(keyword)) {
-      if (value.t !== 'int' && value.t !== 'float') refuse(at, 'a number', value);
-    } else if (keyword === 'exclusiveMaximum' || keyword === 'exclusiveMinimum') {
-      if (d === 4) {
-        // Draft 4: a boolean modifier, and the metaschema's `dependencies` demand the bound.
-        if (value.t !== 'bool') refuse(at, 'a boolean', value);
-        const bound = keyword === 'exclusiveMaximum' ? 'maximum' : 'minimum';
-        if (!schema.v.has(bound)) {
-          throw new PyJsonSchemaUnsupported(`${where}: '${bound}' is a dependency of '${keyword}'`);
-        }
-      } else if (value.t !== 'int' && value.t !== 'float') refuse(at, 'a number', value);
-    } else if (keyword in COUNT_KEYWORDS) {
-      if (!knows(d, COUNT_KEYWORDS[keyword]!)) continue;
-      // `draft4_type_checker` has no float-with-no-fraction clause: `2.0` is not an integer there.
-      const integral = value.t === 'int' || (d !== 4 && value.t === 'float' && Number.isInteger(value.v));
-      if (!integral) refuse(at, 'a non-negative integer', value);
-      if (value.t === 'int' ? value.v < 0n : (value as { v: number }).v < 0) {
-        throw new PyJsonSchemaUnsupported(
-          `${at} must be a non-negative integer, got ${reprValue(value)}`,
-        );
-      }
-    } else if (keyword === '$schema') {
-      string(value, at);
-    } else if (keyword === '$ref') {
-      // Draft 4's metaschema has no `$ref` property; the lookup refuses a non-string lazily.
-      if (d !== 4) string(value, at);
-    } else if (keyword === '$dynamicRef') {
-      if (d === 2020) string(value, at);
-    } else if (keyword === '$recursiveRef') {
-      if (d >= 2019) string(value, at);
-    } else if (keyword === '$id') {
-      if (d === 4) continue;
-      const id = string(value, at);
-      // 2019-09 and 2020-12: `"pattern": "^[^#]*#?$"` — an empty fragment at most.
-      if (d >= 2019 && !/^[^#]*#?$/.test(id)) {
-        throw new PyJsonSchemaUnsupported(`${at} must match ^[^#]*#?$, got ${reprValue(value)}`);
-      }
-    } else if (keyword === 'id') {
-      if (d === 4) string(value, at);
-    } else if (keyword === '$anchor') {
-      if (d >= 2019) anchor(value, at);
-    } else if (keyword === '$dynamicAnchor') {
-      if (d === 2020) anchor(value, at);
-    }
+/**
+ * `[[adapter]]` `schemaFailure` (J103-D6): the ENGINE, run on a schema `schemacheck.prepareSchema`
+ * has already checked, under `draft`: `best_match(cls(schema).iter_errors(instance))` with the
+ * document's pattern clock, or `null`. A pattern past the budget, a pointer to nowhere or an
+ * unknown anchor is a `PyJsonSchemaRefusal` (answered). The Python half is `jsonschema`
+ * (`bantamkit/contract.py`, `_schema_failure`).
+ */
+export function schemaFailure(instance: PyValue, schema: PyValue, draft: Draft): SchemaFailure | null {
+  const outer = patternClock;
+  patternClock = { spentMs: 0 };
+  try {
+    const error = bestMatch(iterErrors(instance, schema, { root: schema, draft, rootDraft: draft }));
+    if (error === null) return null;
+    return { path: absolutePath(error), message: error.message, instance: error.instance };
+  } finally {
+    patternClock = outer;
   }
 }
 
@@ -2495,20 +2034,14 @@ export function checkSchema(schema: PyValue | boolean, where = 'the schema', dra
  * `jsonschema.validate(instance, schema)` reduced to what `contract.schema_error` needs:
  * the single error `best_match` chooses, or `null`.
  *
- * In the reference's order: `validator_for` (the dialect, which raises on a non-string
- * `$schema`), then the one-resource pre-scan `contract.py` runs before `validate`, then
- * `check_schema`, then the instance. A `PyJsonSchemaRefusal` out of here is an ANSWER —
- * `contract.schemaError` returns its sentence — and a `PyJsonSchemaUnsupported` is a raise.
+ * In the reference's order: `schemacheck.prepareSchema` (the dialect, the one-resource and
+ * pattern pre-scans, the schema check), then the instance. A `PyJsonSchemaRefusal` out of here is
+ * an ANSWER — `contract.schemaError` returns its sentence — and a `PyJsonSchemaUnsupported` is a
+ * raise.
  */
 export function validate(instance: PyValue, schema: PyValue): PyValidationError | null {
   requirePyValue(instance, 'the instance', false);
-  requirePyValue(schema, 'the schema', false);
-  const draft = dialectOf(schema, 2020);
-  if (schema.t === 'dict') {
-    refuseUnsupportedReferences(schema, draft);
-    refuseUnsupportedPatterns(schema);
-  }
-  checkSchema(schema, 'the schema', draft);
+  const draft = prepareSchema(schema);
   const outer = patternClock;
   patternClock = { spentMs: 0 };
   try {

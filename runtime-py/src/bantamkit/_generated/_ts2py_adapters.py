@@ -4137,16 +4137,6 @@ def pysem_truthy(value=_JS_UNDEFINED, *_):
     return bool(value["v"])
 
 
-def schema_error(output, schema, *_):
-    from ..contract import schema_error as _schema_error
-
-    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and schema.get("t") in (
-        "null", "bool", "int", "float", "str", "list", "dict",
-    ):
-        schema = _untagged(schema)
-    return _schema_error(output, schema)
-
-
 _WORKPLAN = []
 
 
@@ -4415,10 +4405,17 @@ class PyJsonSchemaUnsupported(_JsError):
     _js_name = "PyJsonSchemaUnsupported"
     name = "PyJsonSchemaUnsupported"
 
+    def __init__(self, message=_JS_UNDEFINED, *_):
+        text = "" if message is _JS_UNDEFINED else _js_str(message)
+        _JsError.__init__(self, "jsonschema seam: " + text)
+
 
 def check_schema(schema, *_):
     import jsonschema as _jsonschema
 
+    from . import schemacheck as _schemacheck
+
+    _schemacheck.check_schema(schema)
     if isinstance(schema, dict) and set(schema) <= {"t", "v"} and "t" in schema:
         schema = _untagged(schema)
     try:
@@ -5205,3 +5202,72 @@ def cr_unpack3(value, *_):
 
 def cr_json_dumps(value, *_):
     return _json.dumps(value)
+
+
+
+
+class PyJsonSchemaRefusal(_JsError):
+
+    _js_name = "PyJsonSchemaRefusal"
+    name = "PyJsonSchemaRefusal"
+
+
+class PyBuiltinValueError(_JsError, ValueError):
+
+    _js_name = "PyBuiltinValueError"
+    name = "ValueError"
+
+
+PyBuiltinValueError.__module__ = "builtins"
+PyBuiltinValueError.__name__ = PyBuiltinValueError.__qualname__ = "ValueError"
+
+
+def _json_value_error(error):
+    wrapped = (
+        PyJSONDecodeError(str(error))
+        if isinstance(error, _json.JSONDecodeError)
+        else PyBuiltinValueError(str(error))
+    )
+    wrapped.python_error = error
+    return wrapped
+
+
+def cr_json_loads(text, *_):
+    try:
+        value = _stdlib312().json_loads(text)
+    except ValueError as error:
+        raise _json_value_error(error) from None
+    return _tagged(value)
+
+
+def raw_decode(text, *_):
+    if not isinstance(text, str):
+        raise TypeError("ts2py: rawDecode of anything but a string is outside the subset")
+    try:
+        value, end = _stdlib312().json_raw_decode(_json.JSONDecoder(), text)
+    except ValueError as error:
+        raise _json_value_error(error) from None
+    return [_tagged(value), end]
+
+
+def py_re_pattern_error(pattern, *_):
+    from ..contract import _re_pattern_error
+
+    return _re_pattern_error(pattern)
+
+
+def py_re_pattern_unsupported(pattern, *_):
+    from ..contract import _pattern_unsupported
+
+    return _pattern_unsupported(pattern)
+
+
+def schema_failure(instance, schema, draft, *_):
+    from ..contract import _schema_failure
+
+    found = _schema_failure(_untagged(instance), _untagged(schema), draft)
+    if found is None:
+        return None
+    path, message, value = found
+    return {"path": path, "message": message, "instance": _tagged(value)}
+
