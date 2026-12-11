@@ -854,6 +854,18 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      only), so a power cut can no longer leave an empty checkpoint. An fsync that fails answers
      `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
      the sentence a failed write already gave, and the checkpoint is unchanged.
+127. **A live holder on this host is not taken by its age** (#351, J101-X). A lock naming this
+     host and a pid that is alive was taken over once it was older than 30 s, so a holder frozen
+     (Ctrl-Z, a debugger, a paused VM) after its last check and before its rename overwrote the
+     update of the writer that took it: both answered `ok` and one update was gone (7 of 8 trials,
+     J101-R). Such a lock is now waited on for ten stale windows (5 minutes) since its holder last
+     refreshed it; each writer answers `checkpoint locked by another clock-out, nothing written:
+     <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a pid reused by
+     another process, and the taker removes the old holder's temp before it reads, so the holder,
+     if it wakes, answers `checkpoint lock lost to another clock-out, last log line uncommitted:
+     <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable, last log line
+     uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the checkpoint
+     as missing when it was the holder's own temp that had been removed.
 
 ### Changed (npm)
 
@@ -1115,6 +1127,18 @@ Node v26.13.0, with the same input:
     only), so a power cut can no longer leave an empty checkpoint. An fsync that fails answers
     `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
     the sentence a failed write already gave, and the checkpoint is unchanged.
+57. **A live holder on this host is not taken by its age** (#351, J101-X; the Python package's entry
+    127). A lock naming this host and a pid that is alive was taken over once it was older than 30
+    s, so a holder frozen (Ctrl-Z, a debugger, a paused VM) after its last check and before its
+    rename overwrote the update of the writer that took it: both answered `ok` and one update was
+    gone (7 of 8 trials, J101-R). Such a lock is now waited on for ten stale windows (5 minutes)
+    since its holder last refreshed it; each writer answers `checkpoint locked by another clock-out,
+    nothing written: <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a
+    pid reused by another process, and the taker removes the old holder's temp before it reads, so
+    the holder, if it wakes, answers `checkpoint lock lost to another clock-out, last log line
+    uncommitted: <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable,
+    last log line uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the
+    checkpoint as missing when it was the holder's own temp that had been removed.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

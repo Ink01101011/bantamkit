@@ -264,6 +264,56 @@ test('#351 item 3: a holder whose lock was taken writes nothing and leaves the o
   rmSync(root, { recursive: true, force: true });
 });
 
+test('J101-X: a live holder on this host is waited on below the cap, taken past it', () => {
+  // BLOCKER 1 of J101-R. Mutation: drop the `alive === true` arm of `lockIsStale`: the 100 s old
+  // lock is taken (a holder frozen after its fence would then overwrite the taker's update).
+  const { utimesSync } = fsMod;
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  const text = `${process.pid}\n${hostname()}\n0123456789abcdef\n`;
+  writeFileSync(`${path}.lock`, text);
+  let old = Date.now() / 1000 - 100;
+  utimesSync(`${path}.lock`, old, old);
+  assert.ok(String(out(path, 'A', { lockWaitMs: 50 }).reason).startsWith('checkpoint locked by another clock-out'));
+  assert.equal(readFileSync(`${path}.lock`, 'utf8'), text);
+  old = Date.now() / 1000 - 400;
+  utimesSync(`${path}.lock`, old, old);
+  assert.equal(out(path, 'A', { lockWaitMs: 50 }).result, 'ok');
+  assert.equal(readdirSync(root).includes('cp.json.lock'), false);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('J101-X: a holder whose temp was swept before its rename answers lock lost', () => {
+  // Mutation: drop the `stillHeld` test in `clockOutLocked`'s catch: the answer names the
+  // checkpoint as missing (`[Errno 2] No such file or directory`).
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  const before = readFileSync(path);
+  const lock = `${path}.lock`;
+  const robber = '1\nrobber.invalid\nfedcba9876543210\n';
+  const { renameSync, unlinkSync } = fsMod;
+  const restore = swap({
+    renameSync: (a, b) => {
+      if (String(b) === path) {
+        writeFileSync(lock, robber);
+        unlinkSync(a);
+      }
+      return renameSync(a, b);
+    },
+  });
+  let answer;
+  try {
+    answer = out(path);
+  } finally {
+    restore();
+  }
+  assert.deepEqual(answer, { result: 'error', reason: `checkpoint lock lost to another clock-out, last log line uncommitted: ${lock}` });
+  assert.deepEqual(readFileSync(path), before);
+  assert.equal(readFileSync(lock, 'utf8'), robber);
+  assert.deepEqual(readdirSync(root).sort(), ['cp.json', 'cp.json.lock', 'cp.json.log.jsonl']);
+  rmSync(root, { recursive: true, force: true });
+});
+
 // ------------------------------------------------------------------------------------- item 4
 
 test('#351 item 4: a holder slower than the window keeps its lock young', () => {

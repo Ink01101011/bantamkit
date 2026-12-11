@@ -266,6 +266,16 @@ def _fault(kind: str, root: Path):
             return n
 
         os.write = write
+    elif kind == "rob-and-sweep-before-rename":
+        # J101-X: the holder's lock is taken and its temp swept between its fence and its rename
+
+        def replace(a, b, **kw):
+            if _TEMP.search(os.fspath(a)) and not _TEMP.search(os.fspath(b)):
+                Path(os.fspath(b) + ".lock").write_bytes(_ROBBER)
+                os.unlink(a)
+            return _SAVED["replace"](a, b, **kw)
+
+        os.replace = replace
     elif kind == "lock-write-enospc":
 
         def write(fd, data):

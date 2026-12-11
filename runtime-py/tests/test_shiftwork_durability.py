@@ -310,6 +310,62 @@ def test_351_item3_a_holder_whose_lock_was_taken_writes_nothing(tmp_path, monkey
     assert lines[-1]["event"] == "uncommitted" and lines[-1]["unit"] == "A"
 
 
+def test_j101x_a_live_holder_here_is_waited_on_below_the_cap(tmp_path, monkeypatch):
+    """J101-X (BLOCKER 1 of J101-R): a 1.0 lock naming this host and a live pid was taken once it
+    was older than one window, so a holder frozen after its fence overwrote the taker's update.
+    It is now waited on until `LOCK_LIVE_CAP_WINDOWS` (10) windows. Mutation: drop the
+    `alive === true` arm of `lockIsStale` and the 100 s old lock below is taken."""
+    import os
+    import socket
+    import time
+
+    monkeypatch.setattr(ops, "LOCK_WAIT_MS", 50)
+    path = _checkpoint(tmp_path / "cp.json")
+    lock = tmp_path / "cp.json.lock"
+    text = f"{os.getpid()}\n{socket.gethostname()}\n0123456789abcdef\n"
+    lock.write_text(text, encoding="utf-8")
+    old = time.time() - 100
+    os.utime(lock, (old, old))
+    assert _out(path)["reason"].startswith("checkpoint locked by another clock-out")
+    assert lock.read_text(encoding="utf-8") == text
+    old = time.time() - 400
+    os.utime(lock, (old, old))
+    assert _out(path)["result"] == "ok"
+    assert not lock.exists()
+
+
+def test_j101x_a_holder_whose_temp_was_swept_answers_lock_lost(tmp_path, monkeypatch):
+    """J101-X: a holder frozen past the cap after its fence finds its lock taken and its temp
+    swept when it renames. 76a5d8a4 answered `checkpoint unwritable, ... [Errno 2] No such file
+    or directory: '<checkpoint>'`, naming a file that is there. Mutation: drop the `stillHeld`
+    test in `clockOutLocked`'s catch and that sentence comes back."""
+    import os
+
+    path = _checkpoint(tmp_path / "cp.json")
+    before = path.read_bytes()
+    lock = tmp_path / "cp.json.lock"
+    robber = b"1\nrobber.invalid\nfedcba9876543210\n"
+    real_replace = os.replace
+
+    def replace(a, b, *rest, **kw):
+        if str(b) == str(path):
+            lock.write_bytes(robber)
+            os.unlink(a)
+        return real_replace(a, b, *rest, **kw)
+
+    monkeypatch.setattr(os, "replace", replace)
+    answer = _out(path)
+    monkeypatch.setattr(os, "replace", real_replace)
+    assert answer == {
+        "result": "error",
+        "reason": f"checkpoint lock lost to another clock-out, last log line uncommitted: {lock}",
+    }
+    assert path.read_bytes() == before
+    assert lock.read_bytes() == robber
+    left = sorted(p.name for p in tmp_path.iterdir())
+    assert left == ["cp.json", "cp.json.lock", "cp.json.log.jsonl"]
+
+
 # ------------------------------------------------------------------------------------ item 4
 
 

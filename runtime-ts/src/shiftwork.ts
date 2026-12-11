@@ -359,6 +359,19 @@ export const LOCK_POLL_MS = 5;
  * windows (5 minutes) it is taken as hung, or as a pid reused by another process.
  */
 export const LOCK_LEGACY_LIVE_WINDOWS = 10;
+/**
+ * #351 (J101-X, BLOCKER 1 of J101-R): a 1.0 lock naming THIS host and a pid that is alive is never
+ * taken by its age alone, because a holder frozen (SIGSTOP, a debugger, a paused VM) after its
+ * fence and before its rename would otherwise overwrite the update of the waiter that took it.
+ * Its age counts only past this many stale windows (5 minutes), the cap for a pid that died and
+ * was reused by another process before any waiter asked. Why ten: a holder taken past the cap
+ * stopped touching its lock at least `10 - 1/3` windows ago, so the temp it wrote before it
+ * stopped is older than one window when the taker sweeps (`sweepLeftovers`), and is removed
+ * before the taker reads the checkpoint: the frozen holder's rename then fails and it answers
+ * the lock-lost sentence instead of overwriting. Any cap above 4/3 of a window gives that; ten
+ * is the window 0.40.x's live holders already get, so one number governs every live holder here.
+ */
+export const LOCK_LIVE_CAP_WINDOWS = 10;
 
 // ------------------------------------------------------------------------ F6: the ledger
 
@@ -1371,15 +1384,23 @@ function lockSeen(lock: string): LockSeen | null {
 /**
  * #351 item 2: is the lock seen a dead holder's? Its holder is PROVABLY dead when the lock names
  * this host and the OS answers that no process has its pid (`pidAlive` false: kill(pid, 0) is
- * ESRCH): stale at once. Otherwise only its age can tell, and a live holder keeps it young (its
- * heartbeat, item 4), so a lock older than `staleMs` is one whose holder stopped refreshing it:
- * dead on another host, frozen, or a pid reused by another process. A 0.40.x lock names no host
+ * ESRCH): stale at once. One that names this host and a pid that IS alive is stale only past
+ * `LOCK_LIVE_CAP_WINDOWS` windows (J101-X): frozen or hung, it is waited on (each waiter answers
+ * the locked sentence after `LOCK_WAIT_MS`); past the cap it is taken as a reused pid. Otherwise
+ * only its age can tell, and a live holder keeps it young (its heartbeat, item 4), so a lock older
+ * than `staleMs` is one whose holder stopped refreshing it: on another host (where nothing
+ * guards a holder frozen past the window: `docs/shiftwork.md`, known limits). A 0.40.x lock names no host
  * and is never refreshed: its pid alive here gives it `LOCK_LEGACY_LIVE_WINDOWS` windows, else
  * one, as 0.40.x itself judges. Windows never answers a pid (`pidAlive` null): age alone.
  */
 function lockIsStale(seen: LockSeen, staleMs: number): boolean {
   const holder = lockHolder(seen.body);
-  if (holder.pid !== null && holder.host !== null && holder.host === lockHostName() && pidAlive(holder.pid) === false) return true;
+  if (holder.pid !== null && holder.host !== null && holder.host === lockHostName()) {
+    const alive = pidAlive(holder.pid);
+    if (alive === false) return true;
+    // J101-X: alive here is never stale by age alone below the cap (`LOCK_LIVE_CAP_WINDOWS`).
+    if (alive === true) return seen.ageMs > staleMs * LOCK_LIVE_CAP_WINDOWS;
+  }
   if (holder.legacy && pidAlive(holder.pid!) === true) return seen.ageMs > staleMs * LOCK_LEGACY_LIVE_WINDOWS;
   return seen.ageMs > staleMs;
 }
@@ -1665,6 +1686,12 @@ function clockOutLocked(
     // and MARKED: this line says it did not count, so `briefed` hands the brief back and the
     // retry the sentence invites is accepted. Best effort, like the brief line.
     recordEvent(log, UNCOMMITTED_EVENT, unitId, field(unit, 'role'), options.now ?? Date.now() / 1000);
+    // J101-X: a writer frozen past the cap after its fence finds its temp swept by the writer that
+    // took the lock (`LOCK_LIVE_CAP_WINDOWS`), so its rename fails: that is the lock lost, not a
+    // file the caller named that is missing.
+    if (held !== null && !stillHeld(held)) {
+      return errorResult(`checkpoint lock lost to another clock-out, last log line uncommitted: ${held.path}`);
+    }
     return errorResult(`checkpoint unwritable, last log line uncommitted: ${atCheckpoint(e, path)}`);
   }
 

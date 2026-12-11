@@ -884,6 +884,22 @@ add({
   ],
 });
 
+// ---- J101-X (BLOCKER 1 of J101-R): a holder frozen past the cap after its fence finds, when it
+// renames, its lock taken and its temp swept by the taker. 76a5d8a4 answered `checkpoint
+// unwritable, last log line uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`,
+// naming a file that is there; now it answers the lock-lost sentence, and the checkpoint is the
+// taker's (here untouched).
+add({
+  name: 'j101/a-holder-whose-temp-was-swept-answers-lock-lost',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('rob-and-sweep-before-rename'), OUT(), FAULT('off'), ST()],
+  agree: true,
+  literal: [
+    [1, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true],
+    [1, (v) => String(v.reason).startsWith('checkpoint lock lost to another clock-out, last log line uncommitted: /') && String(v.reason).endsWith('/checkpoint.json.lock'), true],
+  ],
+});
+
 // ---- item 3 (the steal): a stale lock is removed only by the waiter holding `<lock>.steal`. A
 // marker whose holder is alive (here this runner's own pid) keeps the lock where it is; one whose
 // holder is dead is cleared, and the lock with it.
@@ -942,6 +958,11 @@ const lockSpec = (name, setup, step1) =>
     agree: true,
     literal: [[setup.length, (v) => (v.result === 'ok' ? 'ok' : String(v.reason).startsWith('checkpoint locked by another clock-out') ? 'locked' : v.reason), step1]],
   });
+// J101-X (BLOCKER 1 of J101-R): a live holder on this host is never taken by age alone below
+// LOCK_LIVE_CAP_WINDOWS (10) windows; 76a5d8a4 took it past one window, which let a holder frozen
+// after its fence overwrite the taker's update. Past the cap it is taken (a reused pid).
+lockSpec('live-holder-on-this-host-past-one-window-is-waited-on', [LOCK('checkpoint.json.lock', 'live', 'here'), AGO('checkpoint.json.lock', 100)], 'locked');
+lockSpec('live-holder-on-this-host-past-the-cap-is-taken', [LOCK('checkpoint.json.lock', 'live', 'here'), AGO('checkpoint.json.lock', 400)], 'ok');
 lockSpec('dead-holder-on-this-host-is-taken-at-once', [LOCK('checkpoint.json.lock', 'dead', 'here')], 'ok');
 lockSpec('live-holder-on-this-host-is-waited-on', [LOCK('checkpoint.json.lock', 'live', 'here')], 'locked');
 lockSpec('dead-pid-on-another-host-is-waited-on', [LOCK('checkpoint.json.lock', 'dead', 'other')], 'locked');
@@ -1150,6 +1171,16 @@ function fault(kind, root) {
         }
       }
       return n;
+    };
+  } else if (kind === 'rob-and-sweep-before-rename') {
+    // J101-X: a holder frozen past the cap after its fence: by the time it renames, another writer
+    // has taken its lock and swept its temp (the rename's source is gone)
+    fs.renameSync = (a, b) => {
+      if (TEMP.test(String(a)) && !TEMP.test(String(b))) {
+        writeFileSync(`${b}.lock`, ROBBER);
+        fs.unlinkSync(a);
+      }
+      return SAVED.renameSync(a, b);
     };
   } else if (kind === 'lock-write-enospc') {
     fs.writeSync = (fd, ...rest) => {
