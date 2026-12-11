@@ -99,13 +99,33 @@ def _pyyaml_bytes(fact: Fact) -> str:
     return "---\n" + dumped + "---\n\n" + fact.body.strip() + "\n"
 
 
+_EMPTY_MAP = "an empty mapping is written as {}, which does not read back"
+
+
+def _written(fact: Fact) -> str | None:
+    """`fact_text`, or None where the writer refuses a `{}` (J103-BX, J103-BR m1: PyYAML wrote
+    `{}`, which no reader of this package reads back, so the writer refuses it by name)."""
+    try:
+        return factcodec.fact_text(fact)
+    except _JsError as e:
+        assert str(e).endswith(_EMPTY_MAP), str(e)
+        assert "{}" in _pyyaml_bytes(fact)
+        return None
+
+
 def test_every_write_is_the_codecs_and_the_bytes_safe_dump_wrote():
-    # The fuzz builds no shared list, set or tuple, so the codec writes every one; a date object
-    # met twice (SCALARS hands out the same object) is written in full twice, as on Node.
+    # The fuzz builds no shared list, set or tuple, so the codec writes every one but a `{}`
+    # (refused since J103-BX, counted); a date object met twice (SCALARS hands out the same
+    # object) is written in full twice, as on Node.
     rnd = random.Random(315)
+    refused = 0
     for i in range(1500):
         fact = _fact(rnd, i)
+        if _written(fact) is None:
+            refused += 1
+            continue
         assert MemoryStore._fact_text(None, fact) == _pyyaml_bytes(fact)  # type: ignore[arg-type]
+    assert 0 < refused < 750
 
 
 def _codec_reads(front: str) -> bool:
@@ -121,17 +141,21 @@ def test_every_read_is_the_codecs_and_its_values_are_pyyamls():
     # an empty mapping (`{}`), a mapping or a list inside a list, a block sequence inside a nested
     # mapping. Only a `Fact` a caller builds can hold one (a file is read by the codec first);
     # before R5 PyYAML read the file back, now it is refused by name, as on Node.
+    # J103-BX: the writer now refuses `{}` (`_written`), so every front it writes reads back.
     rnd = random.Random(316)
     refused = 0
     for i in range(1500):
-        front = factcodec.fact_text(_fact(rnd, i)).split("---\n", 2)[1]
+        text = _written(_fact(rnd, i))
+        if text is None:
+            continue
+        front = text.split("---\n", 2)[1]
         if not _codec_reads(front):
             refused += 1
             with pytest.raises(_JsError):
                 factcodec.load_frontmatter(front)
             continue
         assert _same(factcodec.load_frontmatter(front), yaml.safe_load(front)), front
-    assert 0 < refused < 750
+    assert refused == 0
 
 
 @pytest.mark.parametrize(("extra", "sentence"), [
@@ -211,7 +235,10 @@ def test_a_cached_read_is_the_fresh_read_and_never_the_same_object(monkeypatch):
     monkeypatch.setattr(factcodec, "_READ", {})
     rnd = random.Random(317)
     for i in range(600):
-        front = factcodec.fact_text(_fact(rnd, i)).split("---\n", 2)[1]
+        text = _written(_fact(rnd, i))
+        if text is None:
+            continue
+        front = text.split("---\n", 2)[1]
         if not _codec_reads(front):
             continue
         first = factcodec.load_frontmatter(front)

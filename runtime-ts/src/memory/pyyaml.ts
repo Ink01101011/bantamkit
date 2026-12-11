@@ -592,7 +592,7 @@ function claim(value: object, path: string, seen: object[]): void {
 }
 
 /** An array index in JS's own-key order (`0` .. `2**32 - 2`), which `Object.entries` lists first. */
-function isArrayIndexKey(key: string): boolean {
+export function isArrayIndexKey(key: string): boolean {
   return /^(?:0|[1-9][0-9]{0,9})$/.test(key) && Number(key) < 4294967295;
 }
 

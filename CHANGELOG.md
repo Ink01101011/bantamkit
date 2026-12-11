@@ -888,6 +888,14 @@ is data loss). No file that read before reads differently.
     scalar`, `links is not a list`), raised where any malformed fact file is and reported as a
     skipped file where one is (`save`, the hot index, the recall tool), as entry 199 does for `name`.
     A `status`, `outcome`, `created` or `last_recalled` holding a list reads as before.
+205. **A fact is not written when its frontmatter would not read back** (J103-BX). A save (or
+    `fact_text`) refuses, in the writer's sentence, an empty mapping anywhere in a hand-written key
+    (`cannot emit top: an empty mapping is written as {}, which does not read back`), a list or
+    mapping inside a key the store owns (`cannot emit links[0]: a list or mapping inside a key the
+    store owns does not read back`; `description`, `type`, `keywords` alike), and a root key that is
+    an array index (`cannot emit key 7: an array-index key is listed first by Object.entries, so the
+    mapping no longer holds its own order`). Each was written, and every later read refused the
+    file (entry 202's "still refused"), so the fact dropped out of the store. `[]` is still written.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1247,6 +1255,10 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     [project]` passed `lint`, and `links: 5` threw a `TypeError` out of every read and `save`. Now
     `malformed fact file <file>: description is not a scalar` (`type is not a scalar`, `links is not
     a list`).
+82. **A fact is not written when its frontmatter would not read back** (J103-BX), as the Python
+    package (its entry 205): `formatFact` refuses `{}` at any depth, a list or mapping inside a key
+    the store owns, and a root key that is an array index, each in a `cannot emit ...` sentence. Each
+    was written, then refused by every read.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

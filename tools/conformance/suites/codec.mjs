@@ -575,10 +575,16 @@ export async function run(ctx) {
       void named;
       cases.push({ name: `#120 read alike: ${label}: the parse`, kind: 'json', expected: pyOf(i), actual: nd });
       const re = pyReemit[i];
+      // J103-BX (J103-BR M1, m1): a `description` read as a list is a malformed fact to the
+      // store on both runtimes now, so no stamp rewrites it, and the writer refuses it (it would
+      // not read back). WAS: PyYAML's re-emitted bytes, which node matched.
+      const owned = nd.meta && ['name', 'description', 'type'].find((k) => nd.meta[k] !== null && typeof nd.meta[k] === 'object');
       cases.push({
         name: `#120 read alike: ${label}: the bytes a stamp writes back`,
         kind: 'bytes',
-        expected: re.b64 !== undefined ? unb64(re.b64) : re.error,
+        expected: owned
+          ? `Error: cannot emit ${owned}: a list or mapping inside a key the store owns does not read back`
+          : re.b64 !== undefined ? unb64(re.b64) : re.error,
         actual: nodeReemit(readAlike[i][1]),
       });
     });
@@ -813,12 +819,28 @@ export async function run(ctx) {
       const pyRe = ctx.runPython(REF, { op: 'reemit', texts_b64: pool.map(b64) }).reemitted;
       const misses = [];
       let roundTripped = 0;
+      // J103-BX (J103-BR M1, m1): an x whose name, description or type is a list or a mapping is
+      // a malformed fact to the store, and the writer refuses it; outside this property, and
+      // pinned: every such x is refused by `formatFact` with the writer's sentence.
+      const collectionKey = (meta) => ['name', 'description', 'type'].find((k) => meta[k] !== null && typeof meta[k] === 'object');
+      const ownedRefusals = [];
       pool.forEach((text, k) => {
         let parsed;
         try {
           parsed = factfile.parseFactText(text);
         } catch {
           return; // not accepted: outside this property
+        }
+        const key = collectionKey(parsed.meta);
+        if (key !== undefined) {
+          let said;
+          try {
+            said = factfile.formatFact(parsed);
+          } catch (e) {
+            said = `${e.name}: ${e.message}`;
+          }
+          if (said !== `Error: cannot emit ${key}: a list or mapping inside a key the store owns does not read back`) ownedRefusals.push({ text, node: said });
+          return;
         }
         const re = pyRe[k];
         let out;
@@ -841,6 +863,12 @@ export async function run(ctx) {
         kind: 'json',
         expected: true,
         actual: roundTripped >= 2000,
+      });
+      cases.push({
+        name: 'J103-BX per side: formatFact refuses every parsed x whose name, description or type is a collection',
+        kind: 'json',
+        expected: [],
+        actual: ownedRefusals.slice(0, 5),
       });
       notes.push(`#176 round trip: ${roundTripped} inputs, ${misses.length} misses`);
     }
@@ -873,8 +901,10 @@ export async function run(ctx) {
       n('two-levels', [['metadata', { node_type: 'memory', type: 'user' }]]),
       n('three-levels', [['metadata', { origin: { tool: { name: 'claude', version: '2' } }, type: 'project' }]]),
       n('list-under-nested-key', [['metadata', { tags: ['alpha', 'beta gamma'], type: 'user' }]]),
-      n('list-of-lists-and-maps', [['history', [{ at: '2026-01-02', by: 'me' }, ['a', ['b']], [], {}]]]),
-      n('empty-containers', [['metadata', { none: {}, nothing: [], deep: { none: {} } }], ['top', {}]]),
+      // J103-BX (J103-BR m1): `{}` left these two inputs (WAS `[..., [], {}]` and `none: {}` at
+      // three places); the writer refuses `{}` now, pinned beside J103-B6's round trips below.
+      n('list-of-lists-and-maps', [['history', [{ at: '2026-01-02', by: 'me' }, ['a', ['b']], []]]]),
+      n('empty-containers', [['metadata', { nothing: [], deep: { nothing: [] } }], ['top', []]]),
       n('quoting-at-depth', [
         ['metadata', { date: '2026-08-23', bool: 'yes', int: '12', empty: '', colon: 'a: b', lead: ' x', trail: 'x ', nul: null }],
       ]),
@@ -990,24 +1020,46 @@ export async function run(ctx) {
       cases.push({ name: `J103-B6 per side: node reads back what it wrote: ${f.__label}`, kind: 'json', expected: wanted(f), actual: pickRead(node.read, f) ?? { refused: node.refused } });
       cases.push({ name: `J103-B6 per side: runtime-py reads back what it wrote: ${f.__label}`, kind: 'json', expected: wanted(f), actual: pickRead(py.read, f) ?? { refused: py.refused } });
     });
-    // The one class J103-B6 leaves refused: `{}` (#120's ruling names "an empty flow mapping").
-    // Both write it (PyYAML's bytes) and both refuse it on read, in the codec's sentence.
-    const emptyMap = rt('an empty mapping {}', { extra: [['top', {}]] });
-    const emptyText = factfile.formatFact(nodeFact(emptyMap));
-    let emptyNode;
-    try {
-      emptyNode = { read: factfile.parseFactText(emptyText).meta };
-    } catch (e) {
-      emptyNode = { refused: `${e.name}: ${e.message}` };
-    }
-    const [emptyPy] = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: [(({ __label, ...f }) => f)(emptyMap)] }).results;
-    cases.push({ name: 'J103-B6 {} (ruled #120): both write the same bytes', kind: 'bytes', expected: emptyPy.wrote ?? '', actual: emptyText });
-    cases.push({
-      name: 'J103-B6 {} (ruled #120): both refuse it on read, in the codec\'s sentence',
-      kind: 'json',
-      expected: { refused: emptyPy.refused },
-      actual: emptyNode,
+    // The one class J103-B6 leaves refused on READ: `{}` (#120's ruling names "an empty flow
+    // mapping"). J103-BX (J103-BR m1): WAS written by both (PyYAML's bytes, `top: {}`) and then
+    // refused by both readers; NOW refused by both WRITERS, so it is never written: the codec
+    // does not write what it refuses to read. Side to side, and a literal per side below.
+    const writeRefusal = (fact) => {
+      try {
+        return { wrote: factfile.formatFact(fact) };
+      } catch (e) {
+        return { refused: `${e.name}: ${e.message}` };
+      }
+    };
+    // J103-BX (J103-BR m1, J103-B6's three stopped shapes): each refused by the writer, in the
+    // emitter's `cannot emit` family, on both runtimes. WAS written, then refused on read.
+    const stopped = [
+      ['an empty mapping {}', rt('empty', { extra: [['top', {}]] }), 'cannot emit top: an empty mapping is written as {}, which does not read back'],
+      ['an empty mapping {} two levels down', rt('empty-deep', { extra: [['m', { n: {} }]] }), 'cannot emit m.n: an empty mapping is written as {}, which does not read back'],
+      ['an empty mapping {} in a list', rt('empty-list', { extra: [['h', ['a', {}]]] }), 'cannot emit h[1]: an empty mapping is written as {}, which does not read back'],
+      ['a list inside links', rt('links-list', { links: [['a']] }), 'cannot emit links[0]: a list or mapping inside a key the store owns does not read back'],
+      ['a mapping inside links', rt('links-map', { links: [{ a: 'b' }] }), 'cannot emit links[0]: a list or mapping inside a key the store owns does not read back'],
+      ['a list inside keywords', rt('kw-list', { keywords: [['a']] }), 'cannot emit keywords[0]: a list or mapping inside a key the store owns does not read back'],
+      ['a description list', rt('desc-list', { description: ['a', 'b'] }), 'cannot emit description: a list or mapping inside a key the store owns does not read back'],
+      ['a description mapping', rt('desc-map', { description: { a: 'b' } }), 'cannot emit description: a list or mapping inside a key the store owns does not read back'],
+      ['an array-index key at the top level', rt('index-key', { extra: [['7', 'x']] }), 'cannot emit key 7: an array-index key is listed first by Object.entries, so the mapping no longer holds its own order'],
+    ];
+    const pyStopped = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: stopped.map(([, f]) => (({ __label, ...g }) => g)(f)) }).results;
+    stopped.forEach(([label, f, sentence], i) => {
+      const node = writeRefusal(nodeFact(f));
+      const py = pyStopped[i].refused !== undefined ? { refused: pyStopped[i].refused } : { wrote: pyStopped[i].wrote };
+      cases.push({ name: `J103-BX the writer refuses what the readers refuse, side to side: ${label}`, kind: 'json', expected: py, actual: node });
+      for (const [side, said] of [['python', py], ['node', node]]) {
+        cases.push({ name: `LITERAL: J103-BX ${side}: the writer refuses ${label}`, kind: 'json', expected: { refused: `Error: ${sentence}` }, actual: said });
+      }
     });
+    // Still written and read back: `[]` (a list, empty) at any depth, and a list in an owned
+    // key that is not `name`/`description`/`type` and holds scalars (`links`, `status`).
+    const kept = rt('kept', { links: ['a'], extra: [['t', []], ['m', { n: [] }]] });
+    const keptNode = writeRefusal(nodeFact(kept));
+    const [keptPy] = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: [(({ __label, ...g }) => g)(kept)] }).results;
+    cases.push({ name: 'J103-BX an empty list at any depth is still written, side to side', kind: 'bytes', expected: keptPy.wrote ?? '', actual: keptNode.wrote ?? '' });
+    cases.push({ name: 'J103-BX per side: node reads back the empty lists it wrote', kind: 'json', expected: { t: [], m: { n: [] } }, actual: keptNode.wrote ? (({ t: x, m }) => ({ t: x, m }))(factfile.parseFactText(keptNode.wrote).meta) : keptNode });
 
     // J103-BX (an npm defect older than job B, J103-BR): a `FactParseError` is named
     // `FactParseError` on both runtimes; Node's was `Error` (the inherited name). Per side.

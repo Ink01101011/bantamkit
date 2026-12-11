@@ -13,7 +13,7 @@
  * Node server re-emits Python's files constantly. The differential that proves it runs in
  * `tools/conformance/suites/codec.mjs`; the shapes are pinned in `test/codec.test.mjs`.
  */
-import { constructPlain, PyScalar, safeDumpMapping } from './pyyaml.js';
+import { constructPlain, isArrayIndexKey, PyScalar, safeDumpMapping, YamlEmitError } from './pyyaml.js';
 import { pyStrip } from '../pysem.js';
 
 /**
@@ -189,7 +189,7 @@ export function decodeFactBytes(bytes: Uint8Array): string {
  */
 export function formatFact(fact: Fact | ParsedFact): string {
   if (isParsed(fact)) fact = factOfParsed(fact);
-  const front = safeDumpMapping([
+  const entries: Array<readonly [string, FactValue | FactValue[]]> = [
     ['name', fact.name],
     ['description', fact.description],
     ['type', fact.type],
@@ -206,8 +206,64 @@ export function formatFact(fact: Fact | ParsedFact): string {
       : []),
     // #199 Task 6: after the owned keys, in the order the file had them.
     ...(fact.extra ?? []).filter(([k]) => !OWNED_KEYS.includes(k)),
-  ]);
+  ];
+  for (const [key, value] of entries) refuseUnreadable(key, value);
+  const front = safeDumpMapping(entries);
   return '---\n' + front + '---\n\n' + pyStrip(fact.body) + '\n';
+}
+
+/** A list or a plain-object mapping, the two collections a frontmatter value can be. */
+function isCollection(value: unknown): boolean {
+  return (
+    Array.isArray(value) ||
+    (value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype)
+  );
+}
+
+/**
+ * Refuse, before a byte is written, a frontmatter entry the readers refuse (J103-BX, J103-BR m1,
+ * J103-B6's stopped shapes): this writer never writes what this codec and the store do not read
+ * back.
+ *
+ * WAS: written, then refused by the next read on both runtimes (programmatic reach, through a
+ * `Fact` or `formatFact`): `{}` at any depth (`top: {}`, read `"{" starts a flow mapping`), a list
+ * or mapping inside a key the store owns (`links: [['a']]`, written `- - a`), an array-index key at
+ * the top level (`'7': x`, read `frontmatter line is not a plain "key:" mapping entry`), and since
+ * J103-BX a list or mapping as `name`, `description` or `type` (`malformed ...: <key> is not a
+ * scalar`). NOW each is a `YamlEmitError`, in the emitter's `cannot emit` family; the top-level
+ * key in the nested key's sentence.
+ */
+function refuseUnreadable(key: string, value: unknown): void {
+  const owned = OWNED_KEYS.includes(key);
+  if (!owned && isArrayIndexKey(key)) {
+    throw new YamlEmitError(
+      `cannot emit key ${key}: an array-index key is listed first by Object.entries, so the mapping no longer holds its own order`,
+    );
+  }
+  if ((key === 'name' || key === 'description' || key === 'type') && isCollection(value)) {
+    throw new YamlEmitError(`cannot emit ${key}: a list or mapping inside a key the store owns does not read back`);
+  }
+  // An explicit stack, not recursion: a value nests as deep as a caller builds it. A collection
+  // seen before is left to the emitter, which refuses it by name (an alias, or a cycle).
+  const stack: Array<[unknown, string, number]> = [[value, key, 0]];
+  const seen: unknown[] = [];
+  while (stack.length > 0) {
+    const [v, path, depth] = stack.pop()!;
+    if (!isCollection(v) || seen.includes(v)) continue;
+    seen.push(v);
+    if (owned && depth > 0) {
+      throw new YamlEmitError(`cannot emit ${path}: a list or mapping inside a key the store owns does not read back`);
+    }
+    if (Array.isArray(v)) {
+      for (let i = (v as unknown[]).length - 1; i >= 0; i -= 1) stack.push([(v as unknown[])[i], `${path}[${i}]`, depth + 1]);
+      continue;
+    }
+    const items = Object.entries(v as Record<string, unknown>);
+    if (items.length === 0) {
+      throw new YamlEmitError(`cannot emit ${path}: an empty mapping is written as {}, which does not read back`);
+    }
+    for (let i = items.length - 1; i >= 0; i -= 1) stack.push([items[i]![1], `${path}.${items[i]![0]}`, depth + 1]);
+  }
 }
 
 /** What `parseFactText` returns: the frontmatter exactly as the file carries it, and the body. */
@@ -333,6 +389,16 @@ export function splitFactText(text: string): string[] {
   while (at !== -1 && at !== start && text[at - 1] !== '\n') at = text.indexOf('---\n', at + 1);
   if (at === -1) return pySplit(text, '---\n', 2);
   return [text.slice(0, open), text.slice(start, at), text.slice(at + 4)];
+}
+
+/** Whether `parseFrontmatter` reads `front` (for `splitFactText`'s fallback only). */
+function parses(front: string): boolean {
+  try {
+    parseFrontmatter(front);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
