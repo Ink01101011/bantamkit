@@ -72,6 +72,7 @@ import {
   utf8Length,
   utf8Prefix,
   ZipMemberUnreadable,
+  ZipNameNotUtf8,
 } from './docseams.js';
 import { pyJoin, pyName, pySuffix } from './memory/pyfs.js';
 import { cmpCodepoint, pyRepr, pyStrip } from './pysem.js';
@@ -497,6 +498,7 @@ function zipKind(path: string, head: Uint8Array): [Container, ZipReader | null] 
     if (names.includes('mimetype')) mimetype = decodeUtf8(readMember(zf, 'mimetype', path));
     listed = true;
   } catch (err) {
+    if (err instanceof ZipNameNotUtf8) throw refusalFrom(err, nameNotUtf8(path, err));
     if (err instanceof BadZipFile || isOsError(err)) {
       return [
         new Container(
@@ -664,12 +666,26 @@ function unsupportedRemedy(): string {
  */
 export const ZIP_MEMBER_MAX_BYTES = 16 * 1024 * 1024;
 
+/**
+ * G8 DZ3, ruled "neither" by the owner on 2026-12-10 (landed in J98-2): a member name the
+ * central directory flags UTF-8 (bit 11) and that is not UTF-8. `zipfile` raised
+ * `UnicodeDecodeError` out of `sniff` and `extract` on Python, and the port read the package
+ * with U+FFFD in the name; both now refuse in this one sentence, from `sniff` and `extract`.
+ */
+function nameNotUtf8(path: string, err: ZipNameNotUtf8): DocumentReadError {
+  return new DocumentReadError(
+    `${pyPathName(path)} is a zip but the name of one of its members (${bytesRepr(err.raw)}) ` +
+      'is flagged UTF-8 and is not UTF-8, so this reader cannot read it',
+  );
+}
+
 function openZip(path: string): ZipReader {
   const st: StatSeen = statPath(path);
   if (!st.exists) throw new DocumentReadError(`no such file: ${pyPathStr(path)}`);
   try {
     return ZipReader.open(path);
   } catch (err) {
+    if (err instanceof ZipNameNotUtf8) throw refusalFrom(err, nameNotUtf8(path, err));
     if (!(err instanceof BadZipFile)) throw err;
     const head = readPrefix(path, 8);
     throw refusalFrom(

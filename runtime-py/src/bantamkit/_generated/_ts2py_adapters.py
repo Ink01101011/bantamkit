@@ -94,6 +94,7 @@ __all__ = [
     "DocXmlParseError",
     "DocZipMemberUnreadable",
     "DocZipMethodUnsupported",
+    "DocZipNameNotUtf8",
     "DocZipReader",
     "doc_a2b_uu",
     "doc_bytes_repr",
@@ -132,6 +133,14 @@ __all__ = [
     "doc_utf8_length",
     "doc_utf8_prefix",
     "doc_utf8_scan",
+    "UC_RECORD_KEY",
+    "uc_fill",
+    "uc_parse_record_text",
+    "uc_read_record_text",
+    "uc_trim_text",
+    "uc_update_command",
+    "vc_compare_keys",
+    "vc_version_key",
     "BigIntStats",
     "CountsView",
     "Date",
@@ -190,6 +199,7 @@ __all__ = [
     "py_float_repr",
     "py_is_dir",
     "py_join",
+    "py_join_keeping_trailing_sep",
     "py_lexists",
     "py_list",
     "py_log",
@@ -231,7 +241,6 @@ __all__ = [
     "skillreportDeps",
     "spawn_retention_child",
     "hook_message",
-    "has_bantamkit_hooks",
     "process_cwd",
     "unlink_sync",
     "path_relative",
@@ -1327,6 +1336,10 @@ def py_join(*parts):
     return str(_pathlib.PurePath(*parts))
 
 
+def py_join_keeping_trailing_sep(directory, name):
+    return py_join(directory, name)
+
+
 def py_parent(path):
     return str(_pathlib.PurePath(path).parent)
 
@@ -1626,12 +1639,37 @@ class DocZipMemberUnreadable(_JsError, RuntimeError):
 
 DocZipMemberUnreadable.__name__ = "ZipMemberUnreadable"
 
+
+class DocZipNameNotUtf8(_JsError, ValueError):
+
+    _js_name = "ZipNameNotUtf8"
+    _js_own = frozenset({"raw", "message", "name"})
+    _js_own_methods = frozenset()
+    name = "ZipNameNotUtf8"
+
+    def __init__(self, raw=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, f"a member name flagged UTF-8 is not UTF-8: {bytes(raw)!r}")
+        self.raw = bytes(raw)
+
+
+DocZipNameNotUtf8.__name__ = "ZipNameNotUtf8"
+
+
+def _doc_zip_file(source):
+    try:
+        return _zipfile.ZipFile(source)
+    except _zipfile.BadZipFile as error:
+        raise DocBadZipFile(str(error)) from None
+    except UnicodeDecodeError as error:
+        raise DocZipNameNotUtf8(error.object) from None
+
 _DOC_RESTATED = (
     DocBadZipFile,
     DocXmlParseError,
     DocZlibError,
     DocZipKeyError,
     DocZipMemberUnreadable,
+    DocZipNameNotUtf8,
 )
 _DOC_LIBRARY = (_zipfile.BadZipFile, _zlib.error, _ET.ParseError, KeyError, RuntimeError)
 
@@ -1704,17 +1742,11 @@ class DocZipReader(_JsObject):
 
     @staticmethod
     def open(path, *_):
-        try:
-            return DocZipReader(_zipfile.ZipFile(py_join(path)))
-        except _zipfile.BadZipFile as error:
-            raise DocBadZipFile(str(error)) from None
+        return DocZipReader(_doc_zip_file(py_join(path)))
 
     @staticmethod
     def _from(data, path_name=_JS_UNDEFINED, *_):
-        try:
-            return DocZipReader(_zipfile.ZipFile(_io.BytesIO(bytes(data))))
-        except _zipfile.BadZipFile as error:
-            raise DocBadZipFile(str(error)) from None
+        return DocZipReader(_doc_zip_file(_io.BytesIO(bytes(data))))
 
     def namelist(self, *_):
         return list(self._zf.namelist())
@@ -1957,9 +1989,66 @@ def doc_decode_uu(encoded, *_):
     return email.message._decode_uu(bytes(encoded))
 
 
-def doc_parse_xml(data, *_):
+_DOC_XML_DECL = _re.compile(
+    rb"<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*([\"'])[A-Za-z0-9._-]*\1"
+    rb"(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*([\"'])([A-Za-z][A-Za-z0-9._-]*)\2)?"
+    rb"(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*([\"'])(?:yes|no)\4)?[ \t\r\n]*\?>"
+)
+_DOC_SHIFT_JIS_LABELS = frozenset(
+    {"shift-jis", "sjis", "x-sjis", "csshiftjis", "ms932", "windows-31j"}
+)
+_DOC_WINDOWS_874_LABELS = frozenset({"windows-874", "dos-874", "iso885911"})
+_DOC_UTF7_LABELS = frozenset({"utf-7", "utf7", "u7", "unicode-1-1-utf-7", "csunicode11utf7"})
+_DOC_SJIS_SWAP = {0x1A: 0x1C, 0x1C: 0x7F, 0x7F: 0x1A}
+
+
+def _doc_decode_shift_jis(data):
+    text = data.decode("cp932")
+    if any(ch in text for ch in "\x80\uf8f0\uf8f1\uf8f2\uf8f3"):
+        raise UnicodeDecodeError("shift_jis", data, 0, 1, "no character for this byte")
+    return text.translate(_DOC_SJIS_SWAP)
+
+
+@_functools.lru_cache(maxsize=1)
+def _doc_windows_874_table():
+    import encodings.cp874
+
+    table = encodings.cp874.decoding_table
+    return "".join(
+        chr(i) if 0x80 <= i < 0xA0 and table[i] == "\ufffe" else table[i] for i in range(256)
+    )
+
+
+def _doc_xml_as_port_reads(data):
+    body = data[3:] if data[:3] == b"\xef\xbb\xbf" else data
+    if body[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<"):
+        return None
+    if not body.startswith(b"<?xml"):
+        return None
+    match = _DOC_XML_DECL.match(body[:1024])
+    if match is None or match.group(3) is None:
+        return None
+    declared = match.group(3).decode("ascii").lower()
+    name = declared.replace("_", "-")
+    if name in _DOC_UTF7_LABELS:
+        raise DocXmlEncodingError(f"unknown encoding: {declared}")
     try:
-        return DocXmlElement(_ET.fromstring(bytes(data)))
+        if name in _DOC_SHIFT_JIS_LABELS:
+            return _doc_decode_shift_jis(body)
+        if name in _DOC_WINDOWS_874_LABELS:
+            import codecs
+
+            return codecs.charmap_decode(body, "strict", _doc_windows_874_table())[0]
+    except UnicodeDecodeError:
+        raise DocXmlParseError("not well-formed (invalid token)") from None
+    return None
+
+
+def doc_parse_xml(data, *_):
+    data = bytes(data)
+    text = _doc_xml_as_port_reads(data)
+    try:
+        return DocXmlElement(_ET.fromstring(data if text is None else text))
     except _ET.ParseError as error:
         raise DocXmlParseError(str(error)) from None
 
@@ -1970,9 +2059,117 @@ def doc_norm_join(base, target, *_):
     return posixpath.normpath(posixpath.join(base, target))
 
 
+def _node_posix_normalize_string(path, allow_above_root):
+    res = ""
+    last_segment_length = 0
+    last_slash = -1
+    dots = 0
+    code = ""
+    for i in range(len(path) + 1):
+        if i < len(path):
+            code = path[i]
+        elif code == "/":
+            break
+        else:
+            code = "/"
+        if code == "/":
+            if last_slash == i - 1 or dots == 1:
+                pass
+            elif dots == 2:
+                if len(res) < 2 or last_segment_length != 2 or res[-1] != "." or res[-2] != ".":
+                    if len(res) > 2:
+                        last_slash_index = res.rfind("/")
+                        if last_slash_index == -1:
+                            res = ""
+                            last_segment_length = 0
+                        else:
+                            res = res[:last_slash_index]
+                            last_segment_length = len(res) - 1 - res.rfind("/")
+                        last_slash = i
+                        dots = 0
+                        continue
+                    if len(res) != 0:
+                        res = ""
+                        last_segment_length = 0
+                        last_slash = i
+                        dots = 0
+                        continue
+                if allow_above_root:
+                    res += "/.." if len(res) > 0 else ".."
+                    last_segment_length = 2
+            else:
+                segment = path[last_slash + 1:i]
+                res = f"{res}/{segment}" if len(res) > 0 else segment
+                last_segment_length = i - last_slash - 1
+            last_slash = i
+            dots = 0
+        elif code == "." and dots != -1:
+            dots += 1
+        else:
+            dots = -1
+    return res
+
+
+def _node_posix_normalize(path):
+    if path == "":
+        return "."
+    absolute = path[0] == "/"
+    trailing = path[-1] == "/"
+    path = _node_posix_normalize_string(path, not absolute)
+    if path == "":
+        return "/" if absolute else ("./" if trailing else ".")
+    if trailing:
+        path += "/"
+    return "/" + path if absolute else path
+
+
+def _node_posix_dirname(path):
+    if path == "":
+        return "."
+    has_root = path[0] == "/"
+    end = -1
+    matched_slash = True
+    for i in range(len(path) - 1, 0, -1):
+        if path[i] == "/":
+            if not matched_slash:
+                end = i
+                break
+        else:
+            matched_slash = False
+    if end == -1:
+        return "/" if has_root else "."
+    if has_root and end == 1:
+        return "//"
+    return path[:end]
+
+
+def _node_posix_basename(path):
+    start = 0
+    end = -1
+    matched_slash = True
+    for i in range(len(path) - 1, -1, -1):
+        if path[i] == "/":
+            if not matched_slash:
+                start = i + 1
+                break
+        elif end == -1:
+            matched_slash = False
+            end = i + 1
+    return "" if end == -1 else path[start:end]
+
+
+def _node_posix_join(*parts):
+    joined = "/".join(part for part in parts if part)
+    return "." if joined == "" else _node_posix_normalize(joined)
+
+
 def doc_rels_member_of(member, *_):
     import posixpath
 
+    if any(segment in (".", "..") for segment in member.split("/")):
+        return _node_posix_join(
+            _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
+        )
     return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
 
 
@@ -3844,12 +4041,6 @@ def hook_prompt_chars(prompt, *_):
     return len(prompt)
 
 
-def has_bantamkit_hooks(path, *_):
-    from ..hostinstall import has_bantamkit_hooks as _probe
-
-    return bool(_probe(_pathlib.Path(path)))
-
-
 def process_cwd(*_):
     return _os.getcwd()
 
@@ -4588,13 +4779,469 @@ def is_os_error(e, *_):
     return False
 
 
-def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
-    from bantamkit.mcpreport import resolve_event_log_path as _resolve
 
-    store = None if store is _JS_UNDEFINED else store
-    start = None if start is _JS_UNDEFINED else start
-    got = _resolve(env, store=store, start=start)
-    return None if got is None else str(got)
+
+def vc_version_key(version, *_):
+    key = []
+    for part in version.split("."):
+        if part.isascii() and part.isdigit():
+            key.append((0, int(part), ""))
+        else:
+            key.append((1, 0, part))
+    return key
+
+
+def vc_compare_keys(left, right, *_):
+    left, right = list(left), list(right)
+    pad = (0, 0, "")
+    while len(left) < len(right):
+        left.append(pad)
+    while len(right) < len(left):
+        right.append(pad)
+    if left == right:
+        return 0
+    return 1 if left > right else -1
+
+
+
+UC_RECORD_KEY = "pypi"
+
+
+def uc_read_record_text(path, *_):
+    try:
+        text = _pathlib.Path(path).read_text(encoding="utf-8-sig")
+    except (FileNotFoundError, NotADirectoryError):
+        return [False, None]
+    except (OSError, ValueError):
+        return [True, None]
+    return [True, text]
+
+
+_UC_DEPTH_LIMIT = 9997
+
+
+def _uc_nested_deeper_than(text, limit):
+    if text.count("[") + text.count("{") <= limit:
+        return False
+    depth = 0
+    in_string = False
+    escaped = False
+    for c in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c == "[" or c == "{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif c == "]" or c == "}":
+            depth -= 1
+    return False
+
+
+def _uc_no_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
+def uc_parse_record_text(text, *_):
+    if type(text) is str and _uc_nested_deeper_than(text, _UC_DEPTH_LIMIT):
+        return [False, None]
+    try:
+        return [True, _stdlib312().json_loads(text, parse_constant=_uc_no_constant)]
+    except (ValueError, RecursionError):
+        return [False, None]
+
+
+_UC_BOTH_STRIP = (
+    "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def uc_trim_text(text, *_):
+    return text.strip(_UC_BOTH_STRIP)
+
+
+def uc_fill(template, values, *_):
+    return template.format(**values)
+
+
+def uc_update_command(*_):
+    try:
+        from .. import updatecheck as module
+    except ImportError:
+        import sys as _sys
+
+        return f'"{_sys.executable}" -m bantamkit.mcpserver --update'
+    return module.update_command()
+
+
+
+_MR_TS = _re.compile(
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z$"
+)
+_MR_ANY = "[^\n\r\u2028\u2029]"
+_MR_CALL_START = _re.compile(rf"^Calling MCP tool: ({_MR_ANY}+)$")
+_MR_CALL_OK = _re.compile(rf"^Tool '({_MR_ANY}+)' completed successfully in ([0-9]+)ms$")
+_MR_CALL_FAIL = _re.compile(rf"^Tool '({_MR_ANY}+)' failed after ([0-9]+)s:")
+_MR_ERROR_TOOL = _re.compile(r"^Error executing tool ([a-z0-9_]{1,64}):")
+
+
+def mr_read_log_text(path, *_):
+    try:
+        return _pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def mr_loads_or_null(text, *_):
+    try:
+        return _stdlib312().json_loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+_MR_DAYS_BEFORE_MONTH = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+
+
+def mr_timestamp_ms(text, *_):
+    m = _MR_TS.match(text)
+    if m is None:
+        return None
+    year, month, day, hour, minute, second, milli = (int(part) for part in m.groups())
+    if not (1 <= month <= 12) or not (1 <= day <= 31) or hour > 23 or minute > 59 or second > 60:
+        return None
+    years = year - 1970
+    leaps = ((year - 1) // 4 - 492) - ((year - 1) // 100 - 19) + ((year - 1) // 400 - 4)
+    days = years * 365 + leaps + _MR_DAYS_BEFORE_MONTH[month - 1] + (day - 1)
+    if month > 2 and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
+        days += 1
+    return ((days * 24 + hour) * 60 + minute) * 60000 + second * 1000 + milli
+
+
+def mr_call_arm(message, *_):
+    hit = _MR_CALL_START.match(message)
+    if hit is not None:
+        return ["call-start", hit.group(1), None]
+    hit = _MR_CALL_OK.match(message)
+    if hit is not None:
+        return ["call-ok", hit.group(1), int(hit.group(2))]
+    hit = _MR_CALL_FAIL.match(message)
+    if hit is not None:
+        return ["call-fail", hit.group(1), int(hit.group(2)) * 1000]
+    return None
+
+
+def mr_error_tool(error, *_):
+    hit = _MR_ERROR_TOOL.match(error)
+    return hit.group(1) if hit else None
+
+
+def mr_sorted_by(items, key, *_):
+    return sorted(items, key=key)
+
+
+def mr_p50(values, *_):
+    ordered = sorted(values)
+    return ordered[(len(ordered) - 1) // 2]
+
+
+def mr_duration_text(values, *_):
+    return f"min={min(values)} p50={mr_p50(values)} max={max(values)}"
+
+
+def mr_pair_key(a, b, *_):
+    return (a, b)
+
+
+def mr_number_text(n, *_):
+    if type(n) is float:
+        return _js_str(n)
+    return f"{n}"
+
+
+def mr_host_platform(*_):
+    import sys as _sys
+
+    return _sys.platform
+
+
+
+
+_HOSTINSTALL = None
+
+
+def _hostinstall():
+    global _HOSTINSTALL
+    if _HOSTINSTALL is None:
+        try:
+            from .. import hostinstall as module
+        except ImportError:
+            import bantamkit.hostinstall as module
+        _HOSTINSTALL = module
+    return _HOSTINSTALL
+
+
+def hi_config_path(host, *_):
+    return str(_hostinstall().host_config_path(host))
+
+
+def hi_settings_path(*_):
+    return str(_hostinstall().claude_settings_path())
+
+
+def hi_read_config(path, member=_JS_UNDEFINED, within=_JS_UNDEFINED, *_):
+    module = _hostinstall()
+    reader = module._read_config
+    return _hi_document(module, reader, reader(_pathlib.Path(path)), member, within)
+
+
+def _hi_held_dict(loaded, member, within=_JS_UNDEFINED, tag=None):
+    tag = _tagged if tag is None else tag
+    entries = {}
+    for key, value in loaded.items():
+        if key != member:
+            entries[key] = {"t": "held", "v": value}
+        elif type(within) is str and type(value) is dict:
+            entries[key] = _hi_held_dict(value, within, _JS_UNDEFINED, tag)
+        else:
+            entries[key] = tag(value)
+    held = _JsMap()
+    held._entries = entries
+    return {"t": "dict", "v": held}
+
+
+def _hi_document(module, reader, loaded, member, within=_JS_UNDEFINED):
+    if reader is not module._READ_CONFIG:
+        def tag(value):
+            return module._tag(value, {})
+        if type(member) is not str or type(loaded) is not dict:
+            return tag(loaded)
+        return _hi_held_dict(loaded, member, within, tag)
+    if type(member) is not str or type(loaded) is not dict:
+        return _tagged(loaded)
+    return _hi_held_dict(loaded, member, within)
+
+
+def hi_write_config(path, data, *_):
+    _hostinstall()._write_config(_pathlib.Path(path), _hi_untagged(data))
+    return _JS_UNDEFINED
+
+
+def _hi_untagged(value):
+    if type(value) is dict and value.get("t") == "dict" and type(value.get("v")) is _JsMap:
+        return {key: _hi_member(item, True) for key, item in value["v"]}
+    return _hi_plain(value)
+
+
+def _hi_member(item, nested):
+    if type(item) is dict:
+        tag = item.get("t")
+        if tag == "held":
+            return item["v"]
+        if nested and tag == "dict" and type(item.get("v")) is _JsMap:
+            return {key: _hi_member(x, False) for key, x in item["v"]}
+    return _hi_plain(item)
+
+
+def _hi_plain(item):
+    try:
+        return _untagged(item)
+    except TypeError:
+        return _hostinstall()._untag(item, {})
+
+
+def hi_backup_target(path, *_):
+    return str(_hostinstall()._backup_target(_pathlib.Path(path)))
+
+
+def hi_backup(path, *_):
+    copied = _hostinstall()._backup(_pathlib.Path(path))
+    return None if copied is None else str(copied)
+
+
+def hi_path_exists(path, *_):
+    return bool(_stdlib312().path_exists(_pathlib.Path(path)))
+
+
+def hi_claude_add(command, args, *_):
+    argv = _hostinstall()._install_via_claude_cli(command, args)
+    return f"claude {' '.join(argv[1:])}"
+
+
+def hi_own_command(*_):
+    command, extra = _hostinstall().this_command()
+    return {"command": command, "args": extra}
+
+
+def hi_own_hook_command(*_):
+    return _hostinstall()._own_hook_command()
+
+
+def hi_hook_line(command, args, *_):
+    return _hostinstall().hook_command(command, args)
+
+
+def hi_quoted(text, *_):
+    if not isinstance(text, str):
+        return repr(text)
+    return f"'{_js_str(text)}'"
+
+
+_HI_JS_SPACE = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+
+
+def hi_command_line(command, args, *_):
+    return f"  command: {command} {' '.join(args)}".rstrip(_HI_JS_SPACE)
+
+
+def hi_no_servers(raw, *_):
+    return False
+
+
+def hi_keeps_entry(trimmed, *_):
+    return trimmed is not None
+
+
+def hi_same_entry(existing, wanted, *_):
+    return bool(_hi_plain(existing) == wanted)
+
+
+def hi_entry_text(existing, *_):
+    return _hi_sorted_text(_hi_plain(existing))
+
+
+def hi_wanted_text(wanted, *_):
+    return _hi_sorted_text(wanted)
+
+
+def _hi_sorted_text(value):
+    return _json.dumps(value, sort_keys=True)
+
+
+def hi_lift(value, *_):
+    return _tagged(value)
+
+
+def hi_truthy(value, *_):
+    return bool(value)
+
+
+def hi_probe_settings(path, member=_JS_UNDEFINED, *_):
+    module = _hostinstall()
+    if type(path) is module._Given:
+        target = path.given
+    elif type(path) is str:
+        target = _pathlib.Path(path)
+    else:
+        target = path
+    try:
+        reader = module._read_config
+        return _hi_document(module, reader, reader(target), member)
+    except (module.InstallError, OSError, ValueError, RecursionError):
+        return None
+
+
+def hi_kept_prefix(home=_JS_UNDEFINED, *_):
+    return _os.path.join(homedir() if home is _JS_UNDEFINED else home, ".bantamkit", "mcp")
+
+
+def hi_kept_cli(prefix=_JS_UNDEFINED, *_):
+    root = hi_kept_prefix() if prefix is _JS_UNDEFINED else prefix
+    return _os.path.join(root, "node_modules", "bantamkit-mcp", "dist", "cli.js")
+
+
+
+_SELFUPDATE = None
+
+
+def _selfupdate():
+    global _SELFUPDATE
+    if _SELFUPDATE is None:
+        try:
+            from .. import selfupdate as module
+        except ImportError:
+            import bantamkit.selfupdate as module
+        _SELFUPDATE = module
+    return _SELFUPDATE
+
+
+def su_refusal(message, *_):
+    return _selfupdate().UpdateRefused(message)
+
+
+def su_fill(template, values, *_):
+    return template.format(**values)
+
+
+def su_article(word, *_):
+    return _selfupdate()._article(word)
+
+
+def su_route_template(shape, fallback, *_):
+    return _selfupdate().ROUTES.get(shape, fallback)
+
+
+def su_route_text(route, origin, installed, latest, *_):
+    module = _selfupdate()
+    return route.format(
+        source=origin.source,
+        distribution=module.DISTRIBUTION,
+        latest=latest,
+        article=module._article(origin.shape),
+        shape=origin.shape,
+    )
+
+
+def su_origin_shape(origin, *_):
+    return origin.shape
+
+
+def su_parse_index_text(text, *_):
+    try:
+        return [True, _selfupdate()._stdlib312.json_loads(text)]
+    except (ValueError, RecursionError):
+        return [False, None]
+
+
+def su_index_version(payload, *_):
+    version = ""
+    if isinstance(payload, dict):
+        install = payload.get("install")
+        first = install[0] if isinstance(install, list) and install else None
+        meta = first.get("metadata") if isinstance(first, dict) else None
+        if isinstance(meta, dict) and isinstance(meta.get("version"), str):
+            version = uc_trim_text(meta["version"])
+    return version
+
+
+def su_record_update(latest, *_):
+    return _selfupdate().record_update(latest)
+
+
+def su_render_command(command, *_):
+    return _selfupdate().shlex.join(command)
+
+
+def su_printed_or_null(output, *_):
+    return uc_trim_text(output) or None
+
+
+def su_exited_non_zero(code, *_):
+    return code != 0
+
+
+def su_join_lines(lines, *_):
+    return "\n".join(lines)
 
 
 

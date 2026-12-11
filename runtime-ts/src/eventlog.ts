@@ -100,7 +100,9 @@ const NON_ASCII = /[^\x00-\x7f]/;
  * holds (measured over every code point on Node 26.13; U+0130 lowercases to `i` + U+0307). So a
  * spelling with a non-ASCII code point matches no token, lowercased or not, and is left as it is:
  * Node's answer is the one `toLowerCase` gave, and the generated Python never consults a Unicode
- * table its CPython may not share (J88-RF F2: U+03A3 or U+1C89 raised there).
+ * table its CPython may not share. (J88-RF F2: U+03A3 or U+1C89 raised there, while ts2py's
+ * `toLowerCase()` still refused them; since J89-7b it lowers any text as Node does, so the guard
+ * no longer averts a crash, and it stays because it changes no answer.)
  */
 function switchKey(token: string): string {
   return NON_ASCII.test(token) ? token : token.toLowerCase();

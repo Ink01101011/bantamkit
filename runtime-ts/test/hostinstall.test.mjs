@@ -914,3 +914,94 @@ test('#138: a second same-day write never overwrites the earlier backup', async 
     assert.ok(second.includes(`  backup : ${path}.backup-${stamp}.1`), second);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// The owner's rulings of 2026-12-10 (#316 G9, J97-L): one answer on both runtimes for each of
+// D1-D13 (D14, the OS text inside a refusal, stays each runtime's own). These are the answers
+// Node moved to, and the ones it already gave that the Python package moved to.
+
+const seedConfig = (h, bytes) => {
+  const path = h.hostConfigPath('cursor');
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, bytes);
+  return path;
+};
+
+test('a host file that is not UTF-8 is refused and left as it was (D2, D3)', async () => {
+  await withHome(async (h, root) => {
+    for (const bytes of [Buffer.from('{"mcpServers": {"o": {"command": "caf\xe9"}}}\n', 'latin1'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('{}', 'utf16le')])]) {
+      const path = seedConfig(h, bytes);
+      assert.throws(() => h.install('cursor', CMD, []), { message: `${path} is not UTF-8, so this refuses to touch it` });
+      assert.deepEqual(readFileSync(path), bytes);
+      assert.deepEqual(backupsIn(path), []);
+    }
+    const settings = h.claudeSettingsPath();
+    mkdirSync(dirname(settings), { recursive: true });
+    writeFileSync(settings, Buffer.from('{"model": "caf\xe9"}\n', 'latin1'));
+    assert.throws(() => h.installHooks({ yes: true }), { message: `${settings} is not UTF-8, so this refuses to touch it` });
+    assert.throws(() => h.removeHooks({ yes: true }), { message: `${settings} is not UTF-8, so this refuses to touch it` });
+    void root;
+  });
+});
+
+test('a file holding only a BOM is refused; only shared whitespace makes a file empty (D4, D5)', async () => {
+  await withHome(async (h) => {
+    let path = seedConfig(h, '﻿');
+    assert.throws(() => h.install('cursor', CMD, []), { message: new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is not valid JSON, so this refuses to touch it: Unexpected UTF-8 BOM`) });
+    for (const only of ['\x1c', '\u0085']) {
+      path = seedConfig(h, only);
+      assert.throws(() => h.install('cursor', CMD, []), /is not valid JSON, so this refuses to touch it: Expecting value \(line 1, column 1\)/);
+    }
+    path = seedConfig(h, '  　\n');
+    assert.match(h.install('cursor', CMD, []), /installed bantamkit into cursor/);
+  });
+});
+
+test('a string holding U+2028 keeps its spaces in a file indented by four (D8)', async () => {
+  await withHome(async (h) => {
+    const path = seedConfig(h, '{\n    "mcpServers": {\n        "o": {"command": "a\\u2028    b\\u2029  c"}\n    }\n}\n');
+    h.install('cursor', CMD, []);
+    assert.equal(readJson(path).mcpServers.o.command, 'a     b   c');
+  });
+});
+
+test('a file nested past 988 levels is refused, and nothing throws past it (D12)', async () => {
+  await withHome(async (h) => {
+    const nested = (n) => `{"x": ${'['.repeat(n - 1)}${']'.repeat(n - 1)}}`;
+    let path = seedConfig(h, nested(988));
+    assert.match(h.install('cursor', CMD, [], true), /installed bantamkit into cursor/);
+    for (const n of [989, 5000, 100000]) {
+      path = seedConfig(h, nested(n));
+      assert.throws(() => h.install('cursor', CMD, [], true), { message: `${path} is nested too deeply (more than 988 levels), so this refuses to touch it` });
+    }
+  });
+});
+
+test('a directory that cannot be searched is unreadable, a parent that is a file unwritable (D11, D13)', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  await withHome(async (h) => {
+    const path = seedConfig(h, '{"mcpServers": {}}\n');
+    spawnSync('/bin/chmod', ['000', dirname(path)]);
+    try {
+      assert.throws(() => h.install('cursor', CMD, []), { message: new RegExp(`^cannot read ${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: EACCES`) });
+    } finally {
+      spawnSync('/bin/chmod', ['755', dirname(path)]);
+    }
+    rmSync(dirname(path), { recursive: true, force: true });
+    writeFileSync(dirname(path), 'a file');
+    assert.throws(() => h.install('cursor', CMD, []), { message: new RegExp(`^cannot write ${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: `) });
+  });
+});
+
+test('a claude on PATH that cannot be run is not on PATH (D10)', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bk-noexec-'));
+  const previous = process.env.PATH;
+  try {
+    writeFileSync(join(dir, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o644 });
+    process.env.PATH = dir;
+    const { install } = await import('../dist/hostinstall.js');
+    assert.throws(() => install('claude', CMD, []), { message: /^the `claude` command is not on PATH, so this cannot register with Claude Code\./ });
+  } finally {
+    process.env.PATH = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

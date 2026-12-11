@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -654,6 +655,77 @@ def test_the_walk_does_not_follow_a_directory_symlink(tmp_path):
     except (OSError, NotImplementedError):  # pragma: no cover - unprivileged Windows
         pytest.skip("this host does not allow creating a directory symlink")
     assert walk_sources(tmp_path) == ["real/a.py"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Win32 collapses `link\\..` lexically before the OS sees the link (as the Node twin "
+    "and the repomap_j96 block, which skip win32)",
+)
+def test_a_dotdot_after_a_directory_symlink_is_left_to_the_os(tmp_path):
+    # The G8 ruling of 2026-12-10 ("Python, OS path semantics"): the walk, a root and a `files`
+    # entry ask the OS, which reads the parent of the link's TARGET; an absolute `files` entry
+    # is read and labelled as given. Node answers the same since J98-3 (`pyJoin`).
+    (tmp_path / "real").mkdir()
+    (tmp_path / "other").mkdir()
+    (tmp_path / "real" / "a.py").write_text("def alpha():\n  pass\n", encoding="utf-8")
+    (tmp_path / "other" / "c.py").write_text("def gamma():\n  alpha()\n", encoding="utf-8")
+    (tmp_path / "top.py").write_text("def top():\n  pass\n", encoding="utf-8")
+    try:
+        os.symlink("../real", tmp_path / "other" / "link", target_is_directory=True)
+    except (OSError, NotImplementedError):  # pragma: no cover - unprivileged Windows
+        pytest.skip("this host does not allow creating a directory symlink")
+    assert walk_sources(f"{tmp_path}/other/link/..") == ["other/c.py", "real/a.py", "top.py"]
+    assert walk_sources(f"{tmp_path}/other/link/sub/../..") == []
+    assert repo_map(f"{tmp_path}/other/link/..").nodes == 3
+    via_link = repo_map(tmp_path / "other", files=["link/../top.py"])
+    assert [e.path for e in via_link.ranked] == ["link/../top.py"]
+    absolute = f"{tmp_path}/other/link/../top.py"
+    assert [e.path for e in repo_map(tmp_path / "real", files=[absolute]).ranked] == [absolute]
+
+
+def test_a_nul_in_the_root_or_a_files_entry_is_not_refused(tmp_path):
+    # The G8 ruling of 2026-12-10 ("Node"): the root's listing and the entry's `stat` / read fail,
+    # and `repo_map` answers as Node does (an empty map; the entry counted unreadable). v0.40.0
+    # let CPython's `ValueError: embedded null character in path` out.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\n", encoding="utf-8")
+    empty = repo_map(f"{tmp_path}/\x00x")
+    assert (empty.text, empty.nodes, empty.ranked) == ("", 0, ())
+    result = repo_map(tmp_path, files=["a\x00.py", "a.py"])
+    assert [e.path for e in result.ranked] == ["a.py"]
+    assert [(o.subject, o.count, o.size) for o in result.omissions] == [(OMIT_UNREADABLE, 1, 0)]
+    # A direct `walk_sources` call is not named by the ruling and still raises (unruled, J98-3).
+    with pytest.raises(ValueError, match="embedded null character"):
+        walk_sources(f"{tmp_path}/\x00x")
+
+
+@pytest.mark.parametrize("option", ["budget", "damping", "iterations", "per_file"])
+def test_none_for_an_option_is_its_default(tmp_path, option):
+    # The G8 ruling of 2026-12-10 ("Node", where `??` reads null as the default): the answer is the
+    # default's, and reports the default. v0.40.0 computed with None and raised a TypeError.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\ny = Beta()\n", encoding="utf-8")
+    assert repo_map(tmp_path, **{option: None}) == repo_map(tmp_path)
+    assert repo_map(tmp_path / "missing", budget=None).budget == DEFAULT_BUDGET
+
+
+def test_a_non_integer_iterations_or_per_file_is_refused_in_one_sentence(tmp_path):
+    # The G8 ruling of 2026-12-10 (both runtimes refuse, one sentence): where the rank would run
+    # or a file's definitions would be cut. v0.40.0 raised `range()`'s and the slice's TypeError;
+    # Node ran three rounds and kept one definition.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\n", encoding="utf-8")
+    with pytest.raises(TypeError) as caught:
+        repo_map(tmp_path, iterations=2.5)
+    assert type(caught.value) is TypeError
+    assert str(caught.value) == "iterations must be an integer; got 2.5"
+    with pytest.raises(TypeError) as caught:
+        repo_map(tmp_path, per_file=1.5)
+    assert type(caught.value) is TypeError
+    assert str(caught.value) == "per_file must be an integer; got 1.5"
+    # Nothing to rank, nothing to cut: answered, as before and as on Node.
+    assert repo_map(tmp_path / "missing", iterations=2.5).iterations == 2.5
+    assert repo_map(tmp_path, files=["b.py"], per_file=1.5).per_file == 1.5
 
 
 # --------------------------------------------------------------------------------------

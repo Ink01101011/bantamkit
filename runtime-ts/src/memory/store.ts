@@ -362,8 +362,9 @@ export const DUPLICATE_JACCARD = 0.5;
 // store's operator writes Thai; a threshold tuned on English prompts would be tuned on a
 // population that structurally excludes theirs.
 //
-// The number lives in TWO places, one per runtime, and they must hold the SAME float:
-// `runtime-py/src/bantamkit/memory/store.py`'s `RECALL_MIN_SCORE_RATIO` is the reference.
+// The number lives in ONE place, `retrieval.ts`'s `GATE_RATIO`: since #316 G3 the Python side is
+// compiled from these sources (`_generated/retrieval.py`, `_generated/store.py`), and the shim
+// `runtime-py/src/bantamkit/memory/store.py` re-exports it as `RECALL_MIN_SCORE_RATIO`.
 // `Memory.recallOutcome` and the `UserPromptSubmit` hook that calls it inherit it rather
 // than restating it.
 export const RECALL_MIN_SCORE_RATIO = GATE_RATIO;
@@ -889,9 +890,11 @@ export function tokens(text: string): Set<string> {
   // points whose lowercase holds an ASCII letter (U+0130 -> `i` + U+0307, U+212A -> `k`), where the
   // text is lowered with every other non-ASCII code point read as a space (each one only ENDS a
   // run). Swept against the old body over every code point in six contexts in Node (no difference)
-  // and against the reference's `re.findall(r"[a-z0-9]+", text.lower())` likewise in Python; ts2py
-  // can compile it, where `.toLowerCase()` of arbitrary text is refused (55 code points CPython's
-  // tables and Node's map apart). Node's speed is the old body's (interleaved medians,
+  // and against the reference's `re.findall(r"[a-z0-9]+", text.lower())` likewise in Python. It
+  // was written when ts2py refused `.toLowerCase()` of arbitrary text (55 code points CPython's
+  // tables and Node's map apart); since J89-7b ts2py lowers any text through its runtime's
+  // `_js_m_toLowerCase`, which answers as Node does (tools/ts2py/RULES.md, G2-20), and this body
+  // is kept because it answers the same set. Node's speed is the old body's (interleaved medians,
   // docs/porting.md).
   if (text.includes('\u0130') || text.includes('\u212a')) {
     return new Set(text.replace(NOT_TOKEN_SOURCE, ' ').toLowerCase().match(/[a-z0-9]+/g) ?? []);

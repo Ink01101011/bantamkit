@@ -103,6 +103,8 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts runtime-ts/src/hooknative.ts \
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
+  runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
+  runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -146,16 +148,22 @@ extensions built.
 | Linux, glibc 2.17+, x86_64 and aarch64 | 3.11, 3.12, 3.13, 3.14 | `cp3XX-cp3XX-manylinux2014_<arch>.manylinux_2_17_<arch>.manylinux_2_28_<arch>`, mypyc-compiled (built in the `manylinux_2_28` image; auditwheel measured it needs nothing past glibc 2.17) |
 | everything else: **Windows** (#336), musl Linux, macOS on Intel, any other interpreter | any >= 3.11 | `py3-none-any`, pure Python |
 
-The compiled wheel carries the same `.py` files as the pure one and, beside 53 of them
-(`bantamkit/_generated/_ts2py_runtime` and the 52 modules compiled from the TypeScript; #316 G5
+The compiled wheel carries the same `.py` files as the pure one and, beside 58 of them
+(`bantamkit/_generated/_ts2py_runtime` and the 57 modules compiled from the TypeScript; #316 G5
 added `shiftworkcore` and `shiftwork`, #316 G6 the eleven skill modules, #316 G7 the twelve
 status line, touch, reply-native and hook modules, #316 G8 the `htmlentities` and `charsets`
-tables, `repomap`, `docerror` and `docread`), an extension module
-built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`); with the group library below that is 54
-extension files (26 at G5, 37 at G6, 49 at G7, 51 at G8 J96-2, 52 at J96-3). `_ts2py_adapters` stays
+tables, `repomap`, `docerror` and `docread`, #316 G9 `versioncmp`, `updatecheck`, `mcpreport`, `hostinstall` and `selfupdatecore`), an extension module
+built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`); with the group library below that is 59
+extension files (26 at G5, 37 at G6, 49 at G7, 51 at G8 J96-2, 52 at J96-3, 54 at J96-4, 56 at J97-2, 57 at J97-3, 58 at J97-4). `_ts2py_adapters` stays
 interpreted. Python imports the extension when one matches the interpreter and the `.py` file
-otherwise, so there is no switch to set. Both builds answer every call identically — that is
-gated by the conformance suites run against each — and only speed differs: measured on macOS
+otherwise, so there is no switch to set. Both builds answer the same — that is gated by the
+conformance suites run against each — with one documented exception (D16, accepted by the owner
+on 2026-12-10): CPython 3.12 parses JSON against a fixed C recursion budget, and the compiled
+build's native frames spend two or three levels of it, so a JSON text nested about 9,995 levels
+deep (an update record, or a package-index answer to `--update`) that the pure build still reads
+or refuses as `not a version` is unreadable, or refused as not JSON (a `RecursionError` until
+J97-X), on the compiled build (`docs/porting.md`, *G9 as it stands*; measured on CPython 3.12
+only). Otherwise only speed differs: measured on macOS
 arm64 in J90-P7/P7B (`docs/porting.md`), the compiled build is at or below the hand-written
 Python of 9c6bc181 on every measured path, 3.11–3.14.
 
@@ -173,8 +181,8 @@ the kept install under `~/.bantamkit/mcp` is the npm package), but a hand-made c
 library too.
 
 **Which one am I running?** `build_identity` (an MCP tool) answers `compiled`:
-`mypyc (53 compiled, 1 interpreted)` for a platform wheel, `none (0 compiled, 54 interpreted)`
-for the pure wheel or a checkout (51 and 52 at #316 G8 J96-3, 48 and 49 at #316 G7, 36 and 37 at #316 G6, 25 and 26 at G5, 23 and 24 at G4). The Node server answers the same field
+`mypyc (58 compiled, 1 interpreted)` for a platform wheel, `none (0 compiled, 59 interpreted)`
+for the pure wheel or a checkout (57 and 58 at #316 G9 J97-4, 56 and 57 at #316 G9 J97-3, 55 and 56 at #316 G9 J97-2, 53 and 54 at #316 G8 J96-4, 51 and 52 at #316 G8 J96-3, 48 and 49 at #316 G7, 36 and 37 at #316 G6, 25 and 26 at G5, 23 and 24 at G4). The Node server answers the same field
 `not applicable (the Node runtime runs JavaScript; it has no compiled build)`. `build_id` is the
 same for both Python builds of one release, because they are the same source; this field is
 what tells them apart. From a shell:
@@ -490,6 +498,15 @@ replace it`. Measured on Cursor: exit 1, then exit 0 with a `.backup-<date>` bes
 ```bash
 npx -y bantamkit-mcp@latest --install cursor --force
 ```
+
+**An entry recorded from a virtual environment before 1.0.0 needs `--force` once.** `python -m
+bantamkit.mcpserver --install <host>` run from a venv now records that venv's interpreter
+(`<venv>/bin/python`), where 0.40 recorded the base interpreter the venv links to. A host file
+written by the older install therefore holds different settings, and a plain re-run refuses with
+`already has a bantamkit entry with different settings … re-run with --force to replace it` (exit
+1). Re-run it with `--force`: the old file is kept as a `.backup-<date>` beside it. The
+`bantamkit-mcp` console script, and an interpreter outside a venv, record what they recorded, so
+their entries need nothing.
 
 **What the writer promises about YOUR file (job65: #118, #129, #136, #138).** Each is gated in
 `tools/conformance/suites/install.mjs` (the `install-foreign-bytes`, `install-non-finite`,

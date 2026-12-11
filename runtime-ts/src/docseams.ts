@@ -35,7 +35,7 @@ import { CODEC_ALIASES, CODEC_MODULES, MULTI_BYTE_SINGLES, SINGLE_BYTE_TABLES } 
 import { DocumentReadError } from './docerror.js';
 import { columnIndex, type Document } from './docread.js';
 import { HTML5_ENTITIES } from './htmlentities.js';
-import { PyOSError, pyJoin, pyName } from './memory/pyfs.js';
+import { PyOSError, PyUnicodeDecodeError, pyDecodeUtf8, pyJoin, pyName } from './memory/pyfs.js';
 import { PY_WS_CLASS, pyRepr, pyStrip } from './pysem.js';
 
 /** `str(Path(p))` (`docread.ts`'s `pyPathStr`). */
@@ -633,6 +633,8 @@ export class BadZipFile extends Error {
 
 interface ZipEntry {
   filename: string;
+  /** `ZipInfo.orig_filename`: the name as the central directory decodes it, before the NUL cut. */
+  origFilename: string;
   method: number;
   flags: number;
   crc: number;
@@ -661,11 +663,29 @@ export function crc32(buf: Uint8Array): number {
 const CP437_HIGH =
   'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\xa0';
 
+/**
+ * A member name as `zipfile` decodes it: strict UTF-8 under flag bit 11 (`UnicodeDecodeError`,
+ * `PyUnicodeDecodeError` here, when it is not), code page 437 otherwise.
+ */
 function decodeZipName(raw: Uint8Array, flags: number): string {
-  if (flags & 0x800) return decodeUtf8(raw);
+  if (flags & 0x800) return pyDecodeUtf8(raw);
   let out = '';
   for (const b of raw) out += b < 0x80 ? String.fromCharCode(b) : CP437_HIGH[b - 0x80];
   return out;
+}
+
+/**
+ * A central-directory member name flagged UTF-8 (bit 11) that is not UTF-8 (G8 DZ3, ruled
+ * "neither" by the owner on 2026-12-10, landed in J98-2). `zipfile` raises `UnicodeDecodeError`
+ * out of `ZipFile()` for it, which escaped `sniff` and `extract` on Python, and this reader
+ * decoded the name with U+FFFD and read the package on Node; both now stop at the archive and
+ * `docread.ts` words the refusal (`nameNotUtf8`). `raw` is the name's bytes, for the sentence.
+ */
+export class ZipNameNotUtf8 extends Error {
+  constructor(readonly raw: Uint8Array) {
+    super(`a member name flagged UTF-8 is not UTF-8: ${bytesRepr(raw)}`);
+    this.name = 'ZipNameNotUtf8';
+  }
 }
 
 
@@ -745,7 +765,19 @@ export class ZipReader {
       const extraLen = data.readUInt16LE(pos + 30);
       const commentLen = data.readUInt16LE(pos + 32);
       let headerOffset = data.readUInt32LE(pos + 42);
-      const filename = decodeZipName(data.subarray(pos + 46, pos + 46 + nameLen), flags);
+      const rawName = data.subarray(pos + 46, pos + 46 + nameLen);
+      let origFilename: string;
+      try {
+        origFilename = decodeZipName(rawName, flags);
+      } catch (err) {
+        if (err instanceof PyUnicodeDecodeError) throw new ZipNameNotUtf8(Buffer.from(rawName));
+        throw err;
+      }
+      // `_sanitize_filename` (G8 DZ2, ruled "Python" on 2026-12-10, J98-2): `ZipInfo` cuts the
+      // name at its first NUL, so `xl/media/a\0b.png` is listed, looked up and counted as
+      // `xl/media/a`; `orig_filename` keeps the whole name for the local-header check in `read`.
+      const nul = origFilename.indexOf('\0');
+      const filename = nul >= 0 ? origFilename.slice(0, nul) : origFilename;
       // zip64 extra field: the 0xFFFFFFFF sentinels are replaced in this order.
       let extra = pos + 46 + nameLen;
       const extraEnd = extra + extraLen;
@@ -768,7 +800,7 @@ export class ZipReader {
         }
         extra += 4 + len;
       }
-      entries.push({ filename, method, flags, crc, compressedSize, fileSize, headerOffset });
+      entries.push({ filename, origFilename, method, flags, crc, compressedSize, fileSize, headerOffset });
       pos += 46 + nameLen + extraLen + commentLen;
     }
     return new ZipReader(data, entries, concat, pathName);
@@ -815,11 +847,24 @@ export class ZipReader {
     if (at + 30 > data.length || data.readUInt32LE(at) !== 0x04034b50) {
       throw new BadZipFile('Bad magic number for file header');
     }
+    const nameLen = data.readUInt16LE(at + 26);
+    const extraLen = data.readUInt16LE(at + 28);
+    // `ZipFile.open`'s local-header check (G8 DZ1, ruled "Python" by the owner on 2026-12-10,
+    // landed in J98-2): the name the LOCAL header carries, decoded under the LOCAL header's own
+    // flag bit 11 (strictly: a `UnicodeDecodeError` escapes, as there), must be the central
+    // directory's `orig_filename`, or the member is `BadZipFile` ("is damaged" in `readMember`'s
+    // words). Before the encrypted check, as `open` orders them. Until J98-2 this reader never
+    // read the local name and rendered a member whose local header named another file.
+    const localName = decodeZipName(data.subarray(at + 30, at + 30 + nameLen), data.readUInt16LE(at + 6));
+    if (localName !== entry.origFilename) {
+      throw new BadZipFile(
+        `File name in directory ${pyRepr(entry.origFilename)} and header ` +
+          `${bytesRepr(data.subarray(at + 30, at + 30 + nameLen))} differ.`,
+      );
+    }
     // `RuntimeError("File 'x' is encrypted, password required for extraction")`, raised
     // off the central directory's flag before the data is touched. `readMember` words it.
     if (entry.flags & 0x1) throw new ZipMemberUnreadable(name);
-    const nameLen = data.readUInt16LE(at + 26);
-    const extraLen = data.readUInt16LE(at + 28);
     const start = at + 30 + nameLen + extraLen;
     const raw = data.subarray(start, start + entry.compressedSize);
     let out: Buffer;
@@ -1019,10 +1064,21 @@ export class XmlElement {
     return this.find(tag);
   }
 
-  /** `Element.iter(tag)`: this element and every descendant, document order. */
+  /**
+   * `Element.iter(tag)`: this element and every descendant, document order.
+   *
+   * An explicit stack, never `yield*` (G8 DX2, ruled "Python" by the owner on 2026-12-10, landed
+   * in J98-2): a generator per level threw `RangeError: Maximum call stack size exceeded` out of
+   * `extract` near 5,000 levels, where ET's `iter` walks any depth. Measured since: 1,000,000
+   * levels read on both runtimes.
+   */
   *iter(tag?: string): IterableIterator<XmlElement> {
-    if (tag === undefined || this.tag === tag) yield this;
-    for (const child of this.children) yield* child.iter(tag);
+    const stack: XmlElement[] = [this];
+    while (stack.length > 0) {
+      const node = stack.pop() as XmlElement;
+      if (tag === undefined || node.tag === tag) yield node;
+      for (let k = node.children.length - 1; k >= 0; k -= 1) stack.push(node.children[k] as XmlElement);
+    }
   }
 }
 
@@ -1067,10 +1123,53 @@ const CP1252_HIGH = [
   0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178,
 ];
 
+/**
+ * How the bytes of an XML part map onto the characters `decodeXmlSource` answers, for expat's
+ * DIRECT byte count (`parseXml`'s amplification guard): `unit` bytes a UTF-16 code unit (1 for a
+ * single-byte codec, 2 for UTF-16), or 0 for UTF-8 (the characters' own UTF-8 length), and the
+ * byte-order mark's bytes.
+ */
+interface XmlWidth {
+  unit: number;
+  bom: number;
+}
+
+/**
+ * Expat's billion-laughs guard (`XML_SetBillionLaughsAttackProtection*`, expat >= 2.4; CPython
+ * 3.12.13 ships 2.6.3), with its defaults: a document is refused once the bytes it has read
+ * DIRECTLY plus the bytes its entities expanded INDIRECTLY reach `AMPLIFICATION_THRESHOLD` AND
+ * that total over the direct bytes exceeds `AMPLIFICATION_FACTOR` (a C `float` division).
+ */
+const AMPLIFICATION_THRESHOLD = 8 * 1024 * 1024;
+const AMPLIFICATION_FACTOR = 100;
+
+/**
+ * The declared encodings (lower case, `_` as `-`) whose bytes the Python half decodes as this
+ * port's `TextDecoder` does before expat sees them (G8 DX5 / DX6, ruled "Node" by the owner on
+ * 2026-12-10, landed in J98-2; `_doc_xml_as_port_reads` in adapters.py): Shift_JIS and
+ * windows-874. Until J98-2 the reference refused the first ("multi-byte encodings are not
+ * supported") and had no codec for the second before CPython 3.14.
+ */
+const PORT_DECODED_XML_LABELS = new Set([
+  'shift-jis',
+  'sjis',
+  'x-sjis',
+  'csshiftjis',
+  'ms932',
+  'windows-31j',
+  'windows-874',
+  'dos-874',
+  'iso885911',
+]);
+
 // `<?xml version="1.0" encoding="..." standalone="..."?>` — the three in that order, or
 // expat's "XML declaration not well-formed".
+//
+// The version is any run of expat's pseudo-attribute characters, empty included (G8 DX7, ruled
+// "Python" by the owner on 2026-12-10, landed in J98-2): `version="2.0"`, `"1"`, `""` are read, as
+// expat reads them; until J98-2 only `1.x` was, and the rest refused as not well-formed.
 const XML_DECL =
-  /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])1\.[0-9]+\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])([A-Za-z][A-Za-z0-9._-]*)\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\4)?[ \t\r\n]*\?>/;
+  /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])[A-Za-z0-9._-]*\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])([A-Za-z][A-Za-z0-9._-]*)\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\4)?[ \t\r\n]*\?>/;
 
 /**
  * The bytes of an XML part as the characters expat hands ET.
@@ -1085,15 +1184,22 @@ const XML_DECL =
  * Every other name goes to `TextDecoder`, which has the single-byte codecs CPython has
  * (windows-125x, iso-8859-x, koi8) but not utf-7 — the docs/porting.md utf-7 row.
  */
-function decodeXmlSource(data: Uint8Array): string {
+function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0 }): string {
   let bytes = data;
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3);
+  width.unit = 1;
+  width.bom = 0;
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    bytes = bytes.subarray(3);
+    width.bom = 3;
+  }
   // A UTF-16 byte-order mark, or expat's BOM-less detection off the first `<`: `3C 00` is
   // little-endian, `00 3C` big-endian.
   const bom = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
   const bare16 = (bytes[0] === 0x3c && bytes[1] === 0x00) || (bytes[0] === 0x00 && bytes[1] === 0x3c);
   if (bom || bare16) {
     const order = bytes[0] === 0xff || bytes[0] === 0x3c ? 'utf-16le' : 'utf-16be';
+    width.unit = 2;
+    if (bom) width.bom = 2;
     try {
       return new TextDecoder(order, { fatal: true, ignoreBOM: !bom }).decode(bytes);
     } catch {
@@ -1109,6 +1215,7 @@ function decodeXmlSource(data: Uint8Array): string {
   }
   const name = (encoding ?? 'utf-8').replace(/_/g, '-');
   if (['utf-8', 'utf8'].includes(name)) {
+    width.unit = 0;
     const scan = utf8Scan(bytes, true);
     if (scan.invalidAt >= 0) throw new XmlParseError('not well-formed (invalid token)');
     return decodeUtf8(bytes);
@@ -1121,6 +1228,7 @@ function decodeXmlSource(data: Uint8Array): string {
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
   }
   if (['utf-16', 'utf16'].includes(name)) {
+    width.unit = 2;
     // No BOM: expat assumes the little-endian order (measured on the reference).
     return new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true }).decode(bytes);
   }
@@ -1140,12 +1248,17 @@ function decodeXmlSource(data: Uint8Array): string {
     }
     return out;
   }
-  let decoder: { decode(input: Uint8Array): string };
+  let decoder: { decode(input: Uint8Array): string; encoding: string };
   try {
     decoder = new TextDecoder(name, { fatal: true, ignoreBOM: true });
   } catch {
     throw new XmlEncodingError(encoding as string);
   }
+  // Expat's direct bytes: a UTF-16 code unit is 2; a Shift_JIS / windows-874 label the Python
+  // half decodes as this port does (G8 DX5 / DX6, `PORT_DECODED_XML_LABELS`) reaches expat as
+  // UTF-8; any other label is a single-byte codec there (a multi-byte one is refused before).
+  if (decoder.encoding === 'utf-16le' || decoder.encoding === 'utf-16be') width.unit = 2;
+  else if (decoder.encoding === 'utf-8' || PORT_DECODED_XML_LABELS.has(name)) width.unit = 0;
   try {
     return decoder.decode(bytes);
   } catch {
@@ -1215,6 +1328,32 @@ function undefinedEntity(name: string): string {
 }
 
 /**
+ * The end of the comment that opens at `at` (`<!--`), or `XmlParseError`. Expat's rule (G8 DX3,
+ * ruled "Python" by the owner on 2026-12-10, landed in J98-2): the first `--` inside a comment
+ * must be its close, so `<!-- c -- d -->` and `<!-- c --->` are not well-formed, in content, the
+ * prolog, the internal subset and an entity's text alike. Until J98-2 this port read to the first
+ * `-->`.
+ */
+function commentEnd(text: string, at: number): number {
+  const j = text.indexOf('--', at + 4);
+  if (j < 0) throw new XmlParseError('unterminated comment');
+  if (text[j + 2] !== '>') throw new XmlParseError('not well-formed (invalid token)');
+  return j + 3;
+}
+
+/**
+ * Whether the processing instruction at `at` (`<?`) names the reserved target `xml` in any case
+ * (G8 DX4, ruled "Python" by the owner on 2026-12-10, landed in J98-2). Expat reads only the
+ * document's own `<?xml ...?>` at its very start; any other (`<?XML x?>` at the start, `<?xml?>`
+ * in the internal subset or an entity's text) is not well-formed.
+ */
+function reservedPiTarget(text: string, at: number): boolean {
+  XML_NAME.lastIndex = at + 2;
+  const m = XML_NAME.exec(text);
+  return m !== null && m.index === at + 2 && m[0].toLowerCase() === 'xml';
+}
+
+/**
  * The internal subset of a `<!DOCTYPE ... [ ... ]>`: its `<!ENTITY name "value">`
  * declarations, and where the declaration ends.
  *
@@ -1253,14 +1392,13 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
     if (i >= n) throw new XmlParseError('unterminated declaration');
     if (src[i] === ']') break;
     if (src.startsWith('<!--', i)) {
-      const j = src.indexOf('-->', i + 4);
-      if (j < 0) throw new XmlParseError('unterminated comment');
-      i = j + 3;
+      i = commentEnd(src, i);
       continue;
     }
     if (src.startsWith('<?', i)) {
       const j = src.indexOf('?>', i + 2);
       if (j < 0) throw new XmlParseError('unterminated processing instruction');
+      if (reservedPiTarget(src, i)) throw new XmlParseError('XML or text declaration not at start of entity');
       i = j + 2;
       continue;
     }
@@ -1354,8 +1492,60 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
  * expanded is "recursive entity reference". Measured against `ET.fromstring` (job43 G2).
  */
 export function parseXml(data: Uint8Array): XmlElement {
-  const src = decodeXmlSource(data).replace(/\r\n?/g, '\n');
+  const width: XmlWidth = { unit: 0, bom: 0 };
+  const decoded = decodeXmlSource(data, width);
+  const src = decoded.replace(/\r\n?/g, '\n');
   if (NOT_XML_CHAR.test(src)) throw new XmlParseError('not well-formed (invalid token)');
+  // ---- G8 DX1 (ruled "Python" by the owner on 2026-12-10, landed in J98-2): expat's
+  // amplification guard. `direct` is what expat has read of the document when an entity is
+  // expanded (through the reference's `;` in text, through the start tag's `>` for an attribute),
+  // in the document's own bytes, a removed CR of a CRLF included; `indirect` is the UTF-8 bytes of
+  // every replacement text expanded so far, each nested expansion counted again, as expat's token
+  // accounting counts them. Each replacement is charged BEFORE it is parsed, so the work done is
+  // bounded by the guard itself: the 10^9-character chain is refused after one 10-byte entity,
+  // not after the expansion. Until J98-2 the port expanded everything (10^7 characters rendered;
+  // 10^9 cost 8.5 s and 2.6 GB, then `RangeError: Invalid string length`).
+  const removedCr: number[] = [];
+  if (decoded.includes('\r')) {
+    let out = 0;
+    for (let k = 0; k < decoded.length; k += 1) {
+      if (decoded[k] === '\r' && decoded[k + 1] === '\n') removedCr.push(out);
+      else out += 1;
+    }
+  }
+  let directPos = 0;
+  let directBytes = 0;
+  let crSeen = 0;
+  const directAt = (pos: number): number => {
+    if (pos < directPos) {
+      directPos = 0;
+      directBytes = 0;
+      crSeen = 0;
+    }
+    const piece = src.slice(directPos, pos);
+    directBytes += width.unit === 0 ? utf8Length(piece) : piece.length * width.unit;
+    directPos = pos;
+    while (crSeen < removedCr.length && (removedCr[crSeen] as number) < pos) crSeen += 1;
+    return width.bom + directBytes + crSeen * (width.unit === 0 ? 1 : width.unit);
+  };
+  let direct = 0;
+  let indirect = 0;
+  const entityBytes = new Map<string, number>();
+  const charge = (name: string): void => {
+    let n = entityBytes.get(name);
+    if (n === undefined) {
+      n = utf8Length(entities.get(name) as string);
+      entityBytes.set(name, n);
+    }
+    indirect += n;
+    const total = direct + indirect;
+    if (
+      total >= AMPLIFICATION_THRESHOLD &&
+      Math.fround(Math.fround(total) / Math.fround(direct)) > AMPLIFICATION_FACTOR
+    ) {
+      throw new XmlParseError('limit on input amplification factor (from DTD and entities) breached');
+    }
+  };
   const stack: { el: XmlElement; ns: Map<string, string> }[] = [];
   let root: XmlElement | undefined;
   let entities: EntityMap = NO_ENTITIES;
@@ -1372,6 +1562,7 @@ export function parseXml(data: Uint8Array): XmlElement {
   /** A declared entity in an attribute value: text only, no markup, no cycles. */
   const attrEntity = (name: string): string => {
     if (expanding.has(name)) throw new XmlParseError('recursive entity reference');
+    charge(name);
     const replacement = entities.get(name) as string;
     if (replacement.includes('<')) throw new XmlParseError('not well-formed (invalid token)');
     expanding.add(name);
@@ -1386,6 +1577,7 @@ export function parseXml(data: Uint8Array): XmlElement {
   /** A declared entity in a text run: its replacement text parsed here, at this depth. */
   const textEntity = (name: string): void => {
     if (expanding.has(name)) throw new XmlParseError('recursive entity reference');
+    charge(name);
     const depth = stack.length;
     expanding.add(name);
     try {
@@ -1396,7 +1588,8 @@ export function parseXml(data: Uint8Array): XmlElement {
     if (stack.length !== depth) throw new XmlParseError('asynchronous entity');
   };
   /** A run of character data: references expanded, declared entities parsed in place. */
-  const emitText = (run: string): void => {
+  /** `base`: where `run` starts in `src`, or -1 inside an entity's text (`direct` stays put). */
+  const emitText = (run: string, base: number): void => {
     if (run.includes(']]>')) throw new XmlParseError('not well-formed (invalid token)');
     let i = 0;
     for (;;) {
@@ -1412,6 +1605,7 @@ export function parseXml(data: Uint8Array): XmlElement {
         appendText(xmlUnescape(run.slice(i, semi + 1), entities, undefinedEntity));
       } else {
         appendText(xmlUnescape(run.slice(i, amp)));
+        if (base >= 0) direct = directAt(base + semi + 1);
         textEntity(body);
       }
       i = semi + 1;
@@ -1441,14 +1635,12 @@ export function parseXml(data: Uint8Array): XmlElement {
       if (text[i] !== '<') {
         const j = text.indexOf('<', i);
         const end = j < 0 ? n : j;
-        emitText(text.slice(i, end));
+        emitText(text.slice(i, end), inEntity ? -1 : i);
         i = end;
         continue;
       }
       if (text.startsWith('<!--', i)) {
-        const j = text.indexOf('-->', i + 4);
-        if (j < 0) fail('unterminated comment');
-        i = j + 3;
+        i = commentEnd(text, i);
         continue;
       }
       if (text.startsWith('<![CDATA[', i)) {
@@ -1461,9 +1653,11 @@ export function parseXml(data: Uint8Array): XmlElement {
       if (text.startsWith('<?', i)) {
         const j = text.indexOf('?>', i + 2);
         if (j < 0) fail('unterminated processing instruction');
-        // `<?xml ...?>` anywhere but the very start is "XML or text declaration not at
-        // start of entity"; at the start it was read by `decodeXmlSource` already.
-        if (i !== 0 && /^<\?xml(?![-.:A-Za-z0-9_])/i.test(text.slice(i, i + 6))) {
+        // `<?xml ...?>` anywhere but the very start of the document is "XML or text
+        // declaration not at start of entity"; at the start it was read by `decodeXmlSource`
+        // already. The target in any other case (`<?XML x?>`), at the start too, and any of
+        // them in an entity's text, is refused as well (DX4, `reservedPiTarget`).
+        if (reservedPiTarget(text, i) && (i !== 0 || inEntity || !text.startsWith('<?xml', i))) {
           fail('XML or text declaration not at start of entity');
         }
         i = j + 2;
@@ -1527,9 +1721,13 @@ export function parseXml(data: Uint8Array): XmlElement {
         if (close < 0) fail('unterminated attribute value');
         const value = text.slice(j + 1, close);
         if (value.includes('<')) fail("'<' in attribute value");
-        rawAttrs.push([am[0], xmlUnescape(value.replace(/[\t\n]/g, ' '), entities, attrEntity)]);
+        rawAttrs.push([am[0], value]);
         j = close + 1;
       }
+      // The values are expanded once the tag is read: expat accounts the whole start tag as
+      // direct bytes before it expands an entity in one of its attributes (DX1).
+      if (!inEntity && rawAttrs.some(([, value]) => value.includes('&'))) direct = directAt(j);
+      for (const pair of rawAttrs) pair[1] = xmlUnescape(pair[1].replace(/[\t\n]/g, ' '), entities, attrEntity);
       const parentNs = stack[stack.length - 1]?.ns ?? new Map<string, string>();
       let ns = parentNs;
       for (const [name, value] of rawAttrs) {
@@ -1981,6 +2179,11 @@ function unquoteValue(value: string): string {
 function getParam(part: MimePart, name: string): string | undefined {
   const value = header(part, 'content-type');
   if (value === undefined) return undefined;
+  return getParamOf(value, name);
+}
+
+/** `get_param(name)` over a `Content-Type` value: compat32's `_parseparam` and `_unquotevalue`. */
+function getParamOf(value: string, name: string): string | undefined {
   for (const p of parseParam(value)) {
     let key: string;
     let val: string;
@@ -2013,8 +2216,975 @@ function contentSubtype(part: MimePart): string {
   return contentType(part).split('/')[1] as string;
 }
 
+// ---- G8 DC6 (ruled "Python" by the owner on 2026-12-10, landed in J98-2): the `charset` a part
+// declares is read as `email.policy.default` reads it. That policy parses `Content-Type` with
+// `email._header_value_parser.parse_content_type_header` and hands `get_param` the parse tree
+// RENDERED back to text (`str(parse_tree)`: comments dropped from values, quoted pairs undone and
+// re-quoted, RFC 2231 sections joined, the first of duplicate names kept, a value in single
+// quotes not a value at all), which the compat32 `_parseparam` then splits. This is that parser,
+// statement for statement, for the content-type header alone (CPython 3.12.13): the tokens keep
+// only what `str()`, `.value` and `stripped_value` read. Until J98-2 the port split the raw header
+// (`charset="c\p1252"` was `c\p1252`, `charset=cp1252 (comment)` was `cp1252 (comment)`,
+// `charset='cp1252'` was `cp1252`, `charset=""cp1252""` was `cp1252`).
+
+/** `errors.HeaderParseError`. */
+class HeaderParseError extends Error {}
+
+interface HvTerm {
+  t: 'term';
+  type: string;
+  text: string;
+  /** 'v' ValueTerminal (value = text), 'w' WhiteSpaceTerminal (value ' '), 'e' EW whitespace (''). */
+  ws: 'v' | 'w' | 'e';
+}
+interface HvList {
+  t: 'list';
+  type: string;
+  items: HvTok[];
+  sectioned?: boolean;
+  extended?: boolean;
+  charset?: string;
+  number?: number;
+}
+type HvTok = HvTerm | HvList;
+
+const HV_WSP = ' \t';
+const HV_CFWS_LEADER = ' \t(';
+const HV_SPECIALS = '()<>@,:;.\\"[]';
+const HV_ATOM_ENDS = HV_SPECIALS + HV_WSP;
+const HV_PHRASE_ENDS = ')<>@,:;\\[]';
+const HV_TSPECIALS = '()<>@,:;\\"[]/?=';
+const HV_TOKEN_ENDS = HV_TSPECIALS + HV_WSP;
+const HV_ATTRIBUTE_ENDS = HV_TSPECIALS + "*'%" + HV_WSP;
+const HV_EXTENDED_ATTRIBUTE_ENDS = HV_TSPECIALS + "*'" + HV_WSP;
+// `str.lstrip()`: Python's whitespace (an escaped byte, U+DC80-U+DCFF, is not).
+const HV_PY_SPACE = new RegExp(`^${PY_WS_CLASS}+`);
+
+/** The `IndexError` `Value.stripped_value` raises on an empty value (`self[0]`). */
+class HvIndexError extends Error {
+  constructor() {
+    super('list index out of range');
+    this.name = 'IndexError';
+  }
+}
+
+const term = (text: string, type: string, ws: HvTerm['ws'] = 'v'): HvTerm => ({ t: 'term', type, text, ws });
+const list = (type: string, items: HvTok[] = []): HvList => ({ t: 'list', type, items });
+const startsIn = (value: string, set: string): boolean => value.length > 0 && set.includes(value[0] as string);
+
+/** `make_quoted_pairs` + `quote_string`. */
+function hvQuote(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** `str(token)`. */
+function hvStr(tok: HvTok): string {
+  if (tok.t === 'term') return tok.ws === 'e' ? '' : tok.text;
+  if (tok.type === 'bare-quoted-string') return hvQuote(tok.items.map(hvStr).join(''));
+  if (tok.type === 'comment') {
+    return `(${tok.items
+      .map((x) => (x.type === 'comment' ? hvStr(x) : hvStr(x).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')))
+      .join('')})`;
+  }
+  if (tok.type === 'mime-parameters') {
+    const params = hvParams(tok).map(([name, value]) => (value ? `${name}=${hvQuote(value)}` : name));
+    return params.length ? ` ${params.join('; ')}` : '';
+  }
+  return tok.items.map(hvStr).join('');
+}
+
+/** `token.value`. */
+function hvValue(tok: HvTok): string {
+  if (tok.t === 'term') return tok.ws === 'v' ? tok.text : tok.ws === 'w' ? ' ' : '';
+  if (tok.type === 'cfws' || tok.type === 'comment' || tok.type === 'fws-list') return ' ';
+  if (tok.type === 'bare-quoted-string') return tok.items.map(hvStr).join('');
+  if (tok.type === 'quoted-string') {
+    return tok.items.map((x) => (x.type === 'bare-quoted-string' ? hvStr(x) : hvValue(x))).join('');
+  }
+  return tok.items.map(hvValue).join('');
+}
+
+/** `token.stripped_value` for the classes `Value.stripped_value` reaches. */
+function hvStripped(tok: HvTok): string | undefined {
+  if (tok.t === 'list' && tok.type === 'quoted-string') {
+    for (const x of tok.items) if (x.type === 'bare-quoted-string') return hvValue(x);
+    return undefined;
+  }
+  if (tok.t === 'list' && tok.type === 'attribute') {
+    for (const x of tok.items) if (x.type.endsWith('attrtext')) return hvValue(x);
+    return undefined;
+  }
+  if (tok.t === 'list' && tok.type === 'value') {
+    // `charset*="utf-8''"`: an empty value, and `self[0]` raises out of `email`'s parse.
+    if (tok.items.length === 0) throw new HvIndexError();
+    let first = tok.items[0] as HvTok;
+    if (first.type === 'cfws') first = tok.items[1] as HvTok;
+    if (first.type.endsWith('quoted-string') || first.type.endsWith('attribute') || first.type.endsWith('extended-attribute')) {
+      return hvStripped(first);
+    }
+    return hvValue(tok);
+  }
+  return undefined;
+}
+
+/** `_wsp_splitter(value, 1)`: the text before the first run of WSP, and the rest from it. */
+function hvSplitWsp(value: string): [string, string] {
+  const m = /[ \t]+/.exec(value);
+  return m === null ? [value, ''] : [value.slice(0, m.index), value.slice(m.index)];
+}
+
+/** `_get_ptext_to_endchars`. */
+function hvPtext(value: string, endchars: string): [string, string] {
+  const [fragment, remainder] = hvSplitWsp(value);
+  const vchars: string[] = [];
+  let escape = false;
+  let pos = 0;
+  let broke = false;
+  for (pos = 0; pos < fragment.length; pos += 1) {
+    const ch = fragment[pos] as string;
+    if (ch === '\\') {
+      if (escape) escape = false;
+      else {
+        escape = true;
+        continue;
+      }
+    }
+    if (escape) escape = false;
+    else if (endchars.includes(ch)) {
+      broke = true;
+      break;
+    }
+    vchars.push(ch);
+  }
+  if (!broke) pos = fragment.length;
+  return [vchars.join(''), fragment.slice(pos) + remainder];
+}
+
+function hvFws(value: string): [HvTok, string] {
+  const m = HV_PY_SPACE.exec(value);
+  const n = m === null ? 0 : m[0].length;
+  return [term(value.slice(0, n), 'fws', 'w'), value.slice(n)];
+}
+
+/** `binascii.a2b_base64(data, strict_mode)` (CPython 3.12's C loop). */
+function hvA2bBase64(data: Uint8Array, strict: boolean): Buffer {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  if (strict && data.length > 0 && data[0] === 0x3d) throw new BinasciiError('Leading padding not allowed');
+  const out: number[] = [];
+  let quad = 0;
+  let left = 0;
+  let pads = 0;
+  let paddingStarted = false;
+  for (let i = 0; i < data.length; i += 1) {
+    const ch = data[i] as number;
+    if (ch === 0x3d) {
+      paddingStarted = true;
+      if (quad >= 2) {
+        pads += 1;
+        if (quad + pads >= 4) {
+          if (strict && i + 1 < data.length) throw new BinasciiError('Excess data after padding');
+          return Buffer.from(out);
+        }
+      }
+      continue;
+    }
+    const v = ch < 128 ? alphabet.indexOf(String.fromCharCode(ch)) : -1;
+    if (v < 0) {
+      if (strict) throw new BinasciiError('Only base64 data is allowed');
+      continue;
+    }
+    if (strict && paddingStarted) throw new BinasciiError('Discontinuous padding not allowed');
+    pads = 0;
+    if (quad === 0) {
+      quad = 1;
+      left = v;
+    } else if (quad === 1) {
+      quad = 2;
+      out.push(((left << 2) | (v >> 4)) & 0xff);
+      left = v & 0x0f;
+    } else if (quad === 2) {
+      quad = 3;
+      out.push(((left << 4) | (v >> 2)) & 0xff);
+      left = v & 0x03;
+    } else {
+      quad = 0;
+      out.push(((left << 6) | v) & 0xff);
+      left = 0;
+    }
+  }
+  if (quad !== 0) throw new BinasciiError(quad === 1 ? 'Invalid base64-encoded string' : 'Incorrect padding');
+  return Buffer.from(out);
+}
+
+/** `_encoded_words.decode_b`. */
+function hvDecodeB(encoded: Uint8Array): Uint8Array {
+  const padErr = encoded.length % 4;
+  const missing = padErr ? Buffer.from('==='.slice(0, 4 - padErr)) : Buffer.alloc(0);
+  try {
+    return hvA2bBase64(Buffer.concat([encoded, missing]), true);
+  } catch {
+    try {
+      return hvA2bBase64(encoded, false);
+    } catch {
+      try {
+        return hvA2bBase64(Buffer.concat([encoded, Buffer.from('==')]), false);
+      } catch {
+        return encoded;
+      }
+    }
+  }
+}
+
+/** The header's characters as bytes: a lone surrogate U+DC80-U+DCFF is the byte it escaped. */
+function hvEscapedBytes(text: string): Buffer {
+  const parts: Buffer[] = [];
+  let run = '';
+  for (const ch of text) {
+    const c = ch.codePointAt(0) as number;
+    if (c >= 0xdc80 && c <= 0xdcff) {
+      if (run) parts.push(Buffer.from(run, 'utf8'));
+      run = '';
+      parts.push(Buffer.from([c - 0xdc00]));
+    } else run += ch;
+  }
+  if (run) parts.push(Buffer.from(run, 'utf8'));
+  return Buffer.concat(parts);
+}
+
+/** `_encoded_words.decode` as `get_encoded_word` calls it: the text, or HeaderParseError. */
+function hvDecodeEw(ew: string): string {
+  const parts = ew.split('?');
+  if (parts.length !== 5) throw new HeaderParseError('encoded word format invalid');
+  const charset = (parts[1] as string).split('*')[0] as string;
+  const cte = (parts[2] as string).toLowerCase();
+  // eslint-disable-next-line no-control-regex
+  if (/[^\x00-\x7f\udc80-\udcff]/.test(parts[3] as string)) throw new HeaderParseError('encoded word format invalid');
+  const raw = hvEscapedBytes(parts[3] as string);
+  let bytes: Uint8Array;
+  if (cte === 'q') {
+    const spaced = Buffer.from(raw.toString('latin1').replace(/_/g, ' '), 'latin1').toString('latin1');
+    bytes = Buffer.from(spaced.replace(/=([a-fA-F0-9]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))), 'latin1');
+  } else if (cte === 'b') bytes = hvDecodeB(raw);
+  else throw new HeaderParseError('encoded word format invalid');
+  const module = pyCodecModule(charset);
+  // Codecs that exist and refuse (`idna`, `punycode` on most input, `undefined`) raise a
+  // `ValueError` the caller restates as an invalid encoded word.
+  if (module === 'undefined' || module === 'idna') throw new HeaderParseError('encoded word format invalid');
+  if (module === null) {
+    let out = '';
+    for (const b of bytes) out += b < 0x80 ? String.fromCharCode(b) : String.fromCharCode(0xdc00 + b);
+    return out;
+  }
+  return decodeCharset(bytes, charset);
+}
+
+/** `get_encoded_word`. */
+function hvEncodedWord(value: string): [HvTok, string] {
+  if (!value.startsWith('=?')) throw new HeaderParseError('expected encoded word');
+  const body = value.slice(2);
+  const cut = body.indexOf('?=');
+  if (cut < 0) throw new HeaderParseError('expected encoded word');
+  let tok = body.slice(0, cut);
+  let remainder: string | null = body.slice(cut + 2);
+  const hex = /^[0-9a-fA-F]{2}/;
+  if (remainder.length > 1 && hex.test(remainder) && tok.split('?').length - 1 < 2) {
+    const c2 = remainder.indexOf('?=');
+    const rest = c2 < 0 ? remainder : remainder.slice(0, c2);
+    tok = `${tok}?=${rest}`;
+    remainder = c2 < 0 ? '' : remainder.slice(c2 + 2);
+  }
+  let text = hvDecodeEw(`=?${tok}?=`);
+  const ew = list('encoded-word');
+  while (text) {
+    if (HV_WSP.includes(text[0] as string)) {
+      const [t, rest] = hvFws(text);
+      ew.items.push(t);
+      text = rest;
+      continue;
+    }
+    const [chars, rest] = hvSplitWsp(text);
+    ew.items.push(term(chars, 'vtext'));
+    text = rest;
+  }
+  return [ew, remainder];
+}
+
+function hvQcontent(value: string): [HvTok, string] {
+  const [ptext, rest] = hvPtext(value, '"');
+  return [term(ptext, 'ptext'), rest];
+}
+
+function hvAtext(value: string): [HvTok, string] {
+  let n = 0;
+  while (n < value.length && !HV_ATOM_ENDS.includes(value[n] as string)) n += 1;
+  if (n === 0) throw new HeaderParseError('expected atext');
+  return [term(value.slice(0, n), 'atext'), value.slice(n)];
+}
+
+function hvBareQuotedString(value: string): [HvTok, string] {
+  if (!value || value[0] !== '"') throw new HeaderParseError('expected \'"\'');
+  const bare = list('bare-quoted-string');
+  value = value.slice(1);
+  if (value && value[0] === '"') {
+    const [t, rest] = hvQcontent(value);
+    bare.items.push(t);
+    value = rest;
+  }
+  while (value && value[0] !== '"') {
+    let t: HvTok;
+    if (HV_WSP.includes(value[0] as string)) [t, value] = hvFws(value);
+    else if (value.startsWith('=?')) {
+      let validEw = false;
+      try {
+        [t, value] = hvEncodedWord(value);
+        validEw = true;
+      } catch (e) {
+        if (!(e instanceof HeaderParseError)) throw e;
+        [t, value] = hvQcontent(value);
+      }
+      if (validEw && bare.items.length > 1) {
+        const last = bare.items[bare.items.length - 1] as HvTok;
+        if (last.type === 'fws' && (bare.items[bare.items.length - 2] as HvTok).type === 'encoded-word') {
+          bare.items[bare.items.length - 1] = term((last as HvTerm).text, 'fws', 'e');
+        }
+      }
+    } else [t, value] = hvQcontent(value);
+    bare.items.push(t);
+  }
+  if (!value) return [bare, value];
+  return [bare, value.slice(1)];
+}
+
+function hvComment(value: string): [HvTok, string] {
+  if (value && value[0] !== '(') throw new HeaderParseError("expected '('");
+  const comment = list('comment');
+  value = value.slice(1);
+  while (value && value[0] !== ')') {
+    let t: HvTok;
+    if (HV_WSP.includes(value[0] as string)) [t, value] = hvFws(value);
+    else if (value[0] === '(') [t, value] = hvComment(value);
+    else {
+      const [ptext, rest] = hvPtext(value, '()');
+      t = term(ptext, 'ptext', 'w');
+      value = rest;
+    }
+    comment.items.push(t);
+  }
+  if (!value) return [comment, value];
+  return [comment, value.slice(1)];
+}
+
+function hvCfws(value: string): [HvTok, string] {
+  const cfws = list('cfws');
+  while (startsIn(value, HV_CFWS_LEADER)) {
+    let t: HvTok;
+    if (HV_WSP.includes(value[0] as string)) [t, value] = hvFws(value);
+    else [t, value] = hvComment(value);
+    cfws.items.push(t);
+  }
+  return [cfws, value];
+}
+
+function hvQuotedString(value: string): [HvList, string] {
+  const qs = list('quoted-string');
+  let t: HvTok;
+  if (startsIn(value, HV_CFWS_LEADER)) {
+    [t, value] = hvCfws(value);
+    qs.items.push(t);
+  }
+  [t, value] = hvBareQuotedString(value);
+  qs.items.push(t);
+  if (startsIn(value, HV_CFWS_LEADER)) {
+    [t, value] = hvCfws(value);
+    qs.items.push(t);
+  }
+  return [qs, value];
+}
+
+function hvAtom(value: string): [HvTok, string] {
+  const atom = list('atom');
+  let t: HvTok;
+  if (startsIn(value, HV_CFWS_LEADER)) {
+    [t, value] = hvCfws(value);
+    atom.items.push(t);
+  }
+  if (startsIn(value, HV_ATOM_ENDS)) throw new HeaderParseError('expected atom');
+  if (value.startsWith('=?')) {
+    try {
+      [t, value] = hvEncodedWord(value);
+    } catch (e) {
+      if (!(e instanceof HeaderParseError)) throw e;
+      [t, value] = hvAtext(value);
+    }
+  } else [t, value] = hvAtext(value);
+  atom.items.push(t);
+  if (startsIn(value, HV_CFWS_LEADER)) {
+    [t, value] = hvCfws(value);
+    atom.items.push(t);
+  }
+  return [atom, value];
+}
+
+/** `get_word`. */
+function hvWord(value: string): [HvList, string] {
+  let leader: HvTok | null = null;
+  if (HV_CFWS_LEADER.includes(value[0] as string)) [leader, value] = hvCfws(value);
+  if (!value) throw new HeaderParseError("Expected 'atom' or 'quoted-string' but found nothing.");
+  let token: HvList;
+  if (value[0] === '"') [token, value] = hvQuotedString(value);
+  else if (HV_SPECIALS.includes(value[0] as string)) throw new HeaderParseError('Expected atom or quoted-string');
+  else [token, value] = hvAtom(value) as [HvList, string];
+  if (leader !== null) token.items.unshift(leader);
+  return [token, value];
+}
+
+/** `get_phrase`. */
+function hvPhrase(value: string): [HvTok, string] {
+  const phrase = list('phrase');
+  let t: HvTok;
+  try {
+    [t, value] = hvWord(value);
+    phrase.items.push(t);
+  } catch (e) {
+    if (!(e instanceof HeaderParseError)) throw e;
+  }
+  while (value && !HV_PHRASE_ENDS.includes(value[0] as string)) {
+    if (value[0] === '.') {
+      phrase.items.push(term('.', 'dot'));
+      value = value.slice(1);
+    } else {
+      try {
+        [t, value] = hvWord(value);
+      } catch (e) {
+        if (!(e instanceof HeaderParseError)) throw e;
+        if (HV_CFWS_LEADER.includes(value[0] as string)) [t, value] = hvCfws(value);
+        else throw e;
+      }
+      phrase.items.push(t);
+    }
+  }
+  return [phrase, value];
+}
+
+function hvRun(value: string, ends: string, type: string): [HvTok, string] {
+  let n = 0;
+  while (n < value.length && !ends.includes(value[n] as string)) n += 1;
+  if (n === 0) throw new HeaderParseError(`expected ${type}`);
+  return [term(value.slice(0, n), type), value.slice(n)];
+}
+
+/** `get_token`, `get_attribute`, `get_extended_attribute`: [CFWS] 1*text [CFWS]. */
+function hvCfwsWrapped(value: string, ends: string, textType: string, listType: string): [HvList, string] {
+  const out = list(listType);
+  let t: HvTok;
+  if (startsIn(value, HV_CFWS_LEADER)) {
+    [t, value] = hvCfws(value);
+    out.items.push(t);
+  }
+  if (startsIn(value, ends)) throw new HeaderParseError('expected token');
+  [t, value] = hvRun(value, ends, textType);
+  out.items.push(t);
+  if (startsIn(value, HV_CFWS_LEADER)) {
+    [t, value] = hvCfws(value);
+    out.items.push(t);
+  }
+  return [out, value];
+}
+const hvToken = (v: string) => hvCfwsWrapped(v, HV_TOKEN_ENDS, 'ttext', 'token');
+const hvAttribute = (v: string) => hvCfwsWrapped(v, HV_ATTRIBUTE_ENDS, 'attrtext', 'attribute');
+const hvExtendedAttribute = (v: string) => hvCfwsWrapped(v, HV_EXTENDED_ATTRIBUTE_ENDS, 'extended-attrtext', 'attribute');
+
+function hvSection(value: string): [HvList, string] {
+  const section = list('section');
+  if (!value || value[0] !== '*') throw new HeaderParseError('Expected section');
+  section.items.push(term('*', 'section-marker'));
+  value = value.slice(1);
+  if (!value || !/[0-9]/.test(value[0] as string)) throw new HeaderParseError('Expected section number');
+  let digits = '';
+  while (value && /[0-9]/.test(value[0] as string)) {
+    digits += value[0];
+    value = value.slice(1);
+  }
+  section.number = Number.parseInt(digits, 10);
+  section.items.push(term(digits, 'digits'));
+  return [section, value];
+}
+
+function hvGetValue(value: string): [HvList, string] {
+  const v = list('value');
+  if (!value) throw new HeaderParseError('Expected value but found end of string');
+  let leader: HvTok | null = null;
+  if (HV_CFWS_LEADER.includes(value[0] as string)) [leader, value] = hvCfws(value);
+  if (!value) throw new HeaderParseError('Expected value but found only cfws');
+  let token: HvList;
+  if (value[0] === '"') [token, value] = hvQuotedString(value);
+  else [token, value] = hvExtendedAttribute(value);
+  if (leader !== null) token.items.unshift(leader);
+  v.items.push(token);
+  return [v, value];
+}
+
+/** `get_parameter`. */
+function hvParameter(value: string): [HvList, string] {
+  const param: HvList = { t: 'list', type: 'parameter', items: [], sectioned: false, extended: false, charset: 'us-ascii' };
+  let token: HvTok | null;
+  [token, value] = hvAttribute(value);
+  param.items.push(token);
+  if (!value || value[0] === ';') return [param, value];
+  if (value[0] === '*') {
+    try {
+      [token, value] = hvSection(value);
+      param.sectioned = true;
+      param.items.push(token);
+    } catch (e) {
+      if (!(e instanceof HeaderParseError)) throw e;
+    }
+    if (!value) throw new HeaderParseError('Incomplete parameter');
+    if (value[0] === '*') {
+      param.items.push(term('*', 'extended-parameter-marker'));
+      value = value.slice(1);
+      param.extended = true;
+    }
+  }
+  if (value[0] !== '=') throw new HeaderParseError("Parameter not followed by '='");
+  param.items.push(term('=', 'parameter-separator'));
+  value = value.slice(1);
+  if (startsIn(value, HV_CFWS_LEADER)) {
+    [token, value] = hvCfws(value);
+    param.items.push(token);
+  }
+  const sectionNumber = (): number => (param.sectioned ? ((param.items[1] as HvList).number as number) : 0);
+  let remainder: string | null = null;
+  let appendto: HvList = param;
+  if (param.extended && value && value[0] === '"') {
+    const [qstring, rest] = hvQuotedString(value);
+    remainder = rest;
+    const inner = hvStripped(qstring) as string;
+    let semiValid = false;
+    if (sectionNumber() === 0) {
+      if (inner && inner[0] === "'") semiValid = true;
+      else {
+        const [, after] = hvRun(inner, HV_ATTRIBUTE_ENDS, 'attrtext');
+        if (after && after[0] === "'") semiValid = true;
+      }
+    } else {
+      try {
+        const [, after] = hvRun(inner, HV_EXTENDED_ATTRIBUTE_ENDS, 'extended-attrtext');
+        if (!after) semiValid = true;
+      } catch {
+        // a bare `except:` on the reference
+      }
+    }
+    if (semiValid) {
+      param.items.push(qstring);
+      for (const t of qstring.items) {
+        if (t.type === 'bare-quoted-string') {
+          (t as HvList).items = [];
+          appendto = t as HvList;
+          break;
+        }
+      }
+      value = inner;
+    } else remainder = null;
+  }
+  if (value && value[0] === "'") token = null;
+  else [token, value] = hvGetValue(value);
+  if (!param.extended || sectionNumber() > 0) {
+    if (!value || value[0] !== "'") {
+      appendto.items.push(token as HvTok);
+      if (remainder !== null) value = remainder;
+      return [param, value];
+    }
+  }
+  if (!value) {
+    appendto.items.push(token as HvTok);
+    if (remainder === null) return [param, value];
+  } else {
+    if (token !== null) {
+      const items = (token as HvList).items;
+      let t = items[items.length - 1] as HvTok;
+      for (const x of items) {
+        if (x.type === 'extended-attrtext') {
+          t = x;
+          break;
+        }
+      }
+      appendto.items.push(t);
+      param.charset = hvValue(t);
+    }
+    if (value[0] !== "'") throw new HeaderParseError('Expected RFC2231 char/lang encoding delimiter');
+    appendto.items.push(term("'", 'RFC2231-delimiter'));
+    value = value.slice(1);
+    if (value && value[0] !== "'") {
+      [token, value] = hvRun(value, HV_ATTRIBUTE_ENDS, 'attrtext');
+      appendto.items.push(token);
+      if (!value || value[0] !== "'") throw new HeaderParseError('Expected RFC2231 char/lang encoding delimiter');
+    }
+    appendto.items.push(term("'", 'RFC2231-delimiter'));
+    value = value.slice(1);
+  }
+  if (remainder !== null) {
+    const v = list('value');
+    while (value) {
+      let t: HvTok;
+      if (HV_WSP.includes(value[0] as string)) [t, value] = hvFws(value);
+      else if (value[0] === '"') {
+        t = term('"', 'DQUOTE');
+        value = value.slice(1);
+      } else [t, value] = hvQcontent(value);
+      v.items.push(t);
+    }
+    token = v;
+  } else [token, value] = hvGetValue(value);
+  appendto.items.push(token);
+  if (remainder !== null) value = remainder;
+  return [param, value];
+}
+
+/** `get_invalid_parameter`. */
+function hvInvalidParameter(value: string): [HvList, string] {
+  const invalid = list('invalid-parameter');
+  while (value && value[0] !== ';') {
+    if (HV_PHRASE_ENDS.includes(value[0] as string)) {
+      invalid.items.push(term(value[0] as string, 'misplaced-special'));
+      value = value.slice(1);
+    } else {
+      let t: HvTok;
+      [t, value] = hvPhrase(value);
+      invalid.items.push(t);
+    }
+  }
+  return [invalid, value];
+}
+
+/** `parse_mime_parameters`. */
+function hvMimeParameters(value: string): HvList {
+  const mp = list('mime-parameters');
+  while (value) {
+    try {
+      let t: HvTok;
+      [t, value] = hvParameter(value);
+      mp.items.push(t);
+    } catch (e) {
+      if (!(e instanceof HeaderParseError)) throw e;
+      let leader: HvTok | null = null;
+      if (HV_CFWS_LEADER.includes(value[0] as string)) [leader, value] = hvCfws(value);
+      if (!value) {
+        mp.items.push(leader as HvTok);
+        return mp;
+      }
+      if (value[0] === ';') {
+        if (leader !== null) mp.items.push(leader);
+      } else {
+        let t: HvList;
+        [t, value] = hvInvalidParameter(value);
+        if (leader !== null && (leader as HvList).items.length > 0) t.items.unshift(leader);
+        mp.items.push(t);
+      }
+    }
+    if (value && value[0] !== ';') {
+      const param = mp.items[mp.items.length - 1] as HvList;
+      param.type = 'invalid-parameter';
+      let t: HvList;
+      [t, value] = hvInvalidParameter(value);
+      param.items.push(...t.items);
+    }
+    if (value) {
+      mp.items.push(term(';', 'parameter-separator'));
+      value = value.slice(1);
+    }
+  }
+  return mp;
+}
+
+/** `MimeParameters.params`, the RFC 2231 joining included. */
+function hvParams(mp: HvList): [string, string][] {
+  const byName = new Map<string, [number, HvList][]>();
+  for (const tok of mp.items) {
+    if (!tok.type.endsWith('parameter') || tok.t !== 'list') continue;
+    if ((tok.items[0] as HvTok).type !== 'attribute') continue;
+    const name = pyStrip(hvValue(tok.items[0] as HvTok));
+    if (!byName.has(name)) byName.set(name, []);
+    const num = tok.sectioned ? ((tok.items[1] as HvList).number as number) : 0;
+    (byName.get(name) as [number, HvList][]).push([num, tok]);
+  }
+  const out: [string, string][] = [];
+  for (const [name, found] of byName) {
+    let parts = [...found].sort((a, b) => a[0] - b[0]);
+    const first = (parts[0] as [number, HvList])[1];
+    const charset = first.charset ?? 'us-ascii';
+    if (!first.extended && parts.length > 1 && (parts[1] as [number, HvList])[0] === 0) parts = parts.slice(0, 1);
+    const values: string[] = [];
+    let i = 0;
+    for (const [num, param] of parts) {
+      if (num !== i && !param.extended) continue;
+      i += 1;
+      let value = hvParamValue(param);
+      if (param.extended) value = hvUnquoteExtended(value, charset);
+      values.push(value);
+    }
+    out.push([name, values.join('')]);
+  }
+  return out;
+}
+
+/** `Parameter.param_value`. */
+function hvParamValue(param: HvList): string {
+  for (const tok of param.items) {
+    if (tok.type === 'value') return hvStripped(tok) ?? '';
+    if (tok.type === 'quoted-string' && tok.t === 'list') {
+      for (const t of tok.items) {
+        if (t.type === 'bare-quoted-string' && t.t === 'list') {
+          for (const v of t.items) if (v.type === 'value') return hvStripped(v) ?? '';
+        }
+      }
+    }
+  }
+  return '';
+}
+
+/** `urllib.parse.unquote_to_bytes` then `.decode(charset, 'surrogateescape')` (or the fallbacks). */
+function hvUnquoteExtended(value: string, charset: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (/[^\x00-\x7f]/.test(value)) {
+    // `unquote_to_bytes` of a str holding surrogates raises UnicodeEncodeError; the reference
+    // then unquotes as latin-1, which keeps the surrogates (non-ASCII: no charset).
+    return value.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  const bytes = Buffer.from(value.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))), 'latin1');
+  const module = pyCodecModule(charset);
+  if (module === null) {
+    let out = '';
+    for (const b of bytes) out += b < 0x80 ? String.fromCharCode(b) : String.fromCharCode(0xdc00 + b);
+    return out;
+  }
+  hvSurrogateescapeRaises(bytes, module);
+  return decodeCharset(bytes, charset);
+}
+
+/**
+ * `bytes.decode(<utf-16 / utf-32 module>, 'surrogateescape')` raises when a sequence it cannot
+ * decode holds a byte below 0x80 (the handler escapes only 0x80-0xFF), and nothing catches that
+ * `UnicodeDecodeError` before it leaves `email`'s parse. Measured: `charset*=utf-16''%00c%00p`
+ * (a truncated last unit) raises out of `extract` on the reference.
+ */
+function hvSurrogateescapeRaises(bytes: Uint8Array, module: string): void {
+  const fail = (): never => {
+    const err = new Error(`'${module.replace(/_/g, '-')}' codec can't decode bytes`);
+    err.name = 'UnicodeDecodeError';
+    throw err;
+  };
+  const low = (a: number, b: number): boolean => bytes.subarray(a, b).some((x) => x < 0x80);
+  if (module.startsWith('utf_16')) {
+    let at = 0;
+    let little = module !== 'utf_16_be';
+    if (module === 'utf_16' && bytes.length >= 2) {
+      if (bytes[0] === 0xff && bytes[1] === 0xfe) at = 2;
+      else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+        at = 2;
+        little = false;
+      }
+    }
+    const unit = (k: number): number => (little ? (bytes[k] as number) | ((bytes[k + 1] as number) << 8) : ((bytes[k] as number) << 8) | (bytes[k + 1] as number));
+    while (at + 1 < bytes.length) {
+      const u = unit(at);
+      if (u >= 0xd800 && u <= 0xdbff) {
+        if (at + 3 < bytes.length) {
+          const v = unit(at + 2);
+          if (v >= 0xdc00 && v <= 0xdfff) {
+            at += 4;
+            continue;
+          }
+          if (low(at, at + 2)) fail();
+          at += 2;
+          continue;
+        }
+        // a high surrogate at the end: truncated data, the rest of the input
+        if (low(at, bytes.length)) fail();
+        return;
+      }
+      if (u >= 0xdc00 && u <= 0xdfff && low(at, at + 2)) fail();
+      at += 2;
+    }
+    if (at < bytes.length && low(at, bytes.length)) fail();
+  } else if (module.startsWith('utf_32')) {
+    let at = 0;
+    let little = module !== 'utf_32_be';
+    if (module === 'utf_32' && bytes.length >= 4) {
+      if (bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0 && bytes[3] === 0) at = 4;
+      else if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0xfe && bytes[3] === 0xff) {
+        at = 4;
+        little = false;
+      }
+    }
+    for (; at + 3 < bytes.length; at += 4) {
+      const b = bytes.subarray(at, at + 4);
+      const cp = little ? ((b[3] as number) * 2 ** 24 + ((b[2] as number) << 16) + ((b[1] as number) << 8) + (b[0] as number)) : ((b[0] as number) * 2 ** 24 + ((b[1] as number) << 16) + ((b[2] as number) << 8) + (b[3] as number));
+      if ((cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) && low(at, at + 4)) fail();
+    }
+    if (at < bytes.length && low(at, bytes.length)) fail();
+  }
+}
+
+/** `_find_mime_parameters`. */
+function hvFindMimeParameters(ctype: HvList, value: string): void {
+  while (value && value[0] !== ';') {
+    if (HV_PHRASE_ENDS.includes(value[0] as string)) {
+      ctype.items.push(term(value[0] as string, 'misplaced-special'));
+      value = value.slice(1);
+    } else {
+      let t: HvTok;
+      [t, value] = hvPhrase(value);
+      ctype.items.push(t);
+    }
+  }
+  if (!value) return;
+  ctype.items.push(term(';', 'parameter-separator'));
+  ctype.items.push(hvMimeParameters(value.slice(1)));
+}
+
+/** `parse_content_type_header`. */
+function hvContentType(value: string): HvList {
+  const ctype = list('content-type');
+  if (!value) return ctype;
+  let token: HvList;
+  try {
+    [token, value] = hvToken(value);
+  } catch (e) {
+    if (!(e instanceof HeaderParseError)) throw e;
+    hvFindMimeParameters(ctype, value);
+    return ctype;
+  }
+  ctype.items.push(token);
+  if (!value || value[0] !== '/') {
+    if (value) hvFindMimeParameters(ctype, value);
+    return ctype;
+  }
+  ctype.items.push(term('/', 'content-type-separator'));
+  value = value.slice(1);
+  try {
+    [token, value] = hvToken(value);
+  } catch (e) {
+    if (!(e instanceof HeaderParseError)) throw e;
+    hvFindMimeParameters(ctype, value);
+    return ctype;
+  }
+  ctype.items.push(token);
+  if (!value) return ctype;
+  if (value[0] !== ';') {
+    if (value) hvFindMimeParameters(ctype, value);
+    return ctype;
+  }
+  ctype.items.push(term(';', 'parameter-separator'));
+  ctype.items.push(hvMimeParameters(value.slice(1)));
+  return ctype;
+}
+
+/**
+ * The `Content-Type` value as `policy.default` hands it to `get_param`: the header's bytes (one
+ * character per byte here) escaped as `message_from_bytes` escapes them, parsed, rendered, and
+ * `utils._sanitize`d (the escaped bytes decoded as UTF-8 with replacement).
+ */
+function renderedContentType(raw: string): string {
+  let escaped = '';
+  for (const ch of raw) {
+    const c = ch.charCodeAt(0);
+    escaped += c >= 0x80 && c <= 0xff ? String.fromCharCode(0xdc00 + c) : ch;
+  }
+  const rendered = hvStr(hvContentType(escaped));
+  if (!/[\udc80-\udcff]/.test(rendered)) return rendered;
+  return decodeUtf8(hvEscapedBytes(rendered));
+}
+
+/** `email.utils.unquote`. */
+function pyUnquote(value: string): string {
+  if (value.length > 1) {
+    if (value.startsWith('"') && value.endsWith('"')) return value.slice(1, -1).replace(/\\\\/g, '\\').replace(/\\"/g, '"');
+    if (value.startsWith('<') && value.endsWith('>')) return value.slice(1, -1);
+  }
+  return value;
+}
+
+/** `email.utils.quote`. */
+const pyQuote = (value: string): string => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+type PolicyParam = string | [string | null, string | null, string];
+
+/** `urllib.parse.unquote(s, encoding="latin-1")`: each `%XX` the byte it names, as one character. */
+const unquoteLatin1 = (s: string): string => s.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+
+/**
+ * `Message.get_param(name)` over the rendered header (G8 DC6): compat32's `_parseparam`, then
+ * `utils.decode_params` (RFC 2231 continuations joined, appended AFTER the plain parameters), then
+ * `_unquotevalue`. An RFC 2231 value answers the `(charset, language, value)` triple.
+ */
+function policyParam(value: string, name: string): PolicyParam | undefined {
+  const params: [string, string][] = parseParam(value).map((p) => {
+    const eq = p.indexOf('=');
+    return eq >= 0 ? [pyStrip(p.slice(0, eq)), pyStrip(p.slice(eq + 1))] : [pyStrip(p), ''];
+  });
+  if (params.length === 0) return undefined;
+  const out: [string, PolicyParam][] = [params[0] as [string, string]];
+  const rfc2231 = new Map<string, [number | null, string, boolean][]>();
+  for (const [key, raw] of params.slice(1)) {
+    const encoded = key.endsWith('*');
+    const val = pyUnquote(raw);
+    const mo = /^([A-Za-z0-9_]+)\*(([0-9]+)\*?)?$/.exec(key);
+    if (mo) {
+      const num = mo[3] === undefined ? null : Number.parseInt(mo[3], 10);
+      const base = mo[1] as string;
+      if (!rfc2231.has(base)) rfc2231.set(base, []);
+      (rfc2231.get(base) as [number | null, string, boolean][]).push([num, val, encoded]);
+    } else out.push([key, `"${pyQuote(val)}"`]);
+  }
+  for (const [key, continuations] of rfc2231) {
+    // `continuations.sort()`: tuples, so `None` against an int is a TypeError on the reference.
+    const nums = continuations.map((c) => c[0]);
+    if (nums.some((n) => n === null) && nums.some((n) => n !== null)) {
+      const err = new Error("'<' not supported between instances of 'int' and 'NoneType'");
+      err.name = 'TypeError';
+      throw err;
+    }
+    continuations.sort((a, b) => {
+      if (a[0] !== b[0]) return (a[0] as number) - (b[0] as number);
+      if (a[1] !== b[1]) return a[1] < b[1] ? -1 : 1;
+      return Number(a[2]) - Number(b[2]);
+    });
+    let extended = false;
+    const joined = continuations
+      .map(([, text, encoded]) => {
+        if (!encoded) return text;
+        extended = true;
+        return unquoteLatin1(text);
+      })
+      .join('');
+    const quoted = pyQuote(joined);
+    if (extended) {
+      const first = quoted.indexOf("'");
+      const second = first < 0 ? -1 : quoted.indexOf("'", first + 1);
+      if (second < 0) out.push([key, [null, null, `"${quoted}"`]]);
+      else out.push([key, [quoted.slice(0, first), quoted.slice(first + 1, second), `"${quoted.slice(second + 1)}"`]]);
+    } else out.push([key, `"${quoted}"`]);
+  }
+  for (const [key, val] of out) {
+    if (key.toLowerCase() === name.toLowerCase()) return typeof val === 'string' ? pyUnquote(val) : [val[0], val[1], pyUnquote(val[2])];
+  }
+  return undefined;
+}
+
 function contentCharset(part: MimePart): string | undefined {
-  const charset = getParam(part, 'charset');
+  // G8 DC6: `get_content_charset` over the header as `policy.default` renders it.
+  const raw = header(part, 'content-type');
+  const found = raw === undefined ? undefined : policyParam(renderedContentType(raw), 'charset');
+  let charset: string | undefined;
+  if (Array.isArray(found)) {
+    // `str(value.encode('raw-unicode-escape'), charset or 'us-ascii')`, the value on failure.
+    const [pcharset, , text] = found;
+    const label = pcharset || 'us-ascii';
+    charset = text;
+    // eslint-disable-next-line no-control-regex
+    if (pyCodecModule(label) !== null && !/[^\x00-\xff]/.test(text)) charset = decodeCharset(Buffer.from(text, 'latin1'), label);
+  } else charset = found;
   if (charset === undefined) return undefined;
   // eslint-disable-next-line no-control-regex
   if (/[^\x00-\x7f]/.test(charset)) return undefined;
@@ -2321,9 +3491,29 @@ export function relsMemberOf(member: string): string {
   return posix.join(posix.dirname(member), '_rels', posix.basename(member) + '.rels');
 }
 
-/** `posixpath.normpath(posixpath.join(base, target))` (DZ4: a trailing `/`, unruled). */
+/**
+ * `posixpath.normpath(posixpath.join(base, target))`, statement for statement (G8 DZ4, ruled
+ * "Python" by the owner on 2026-12-10, landed in J98-2). Until J98-2 this was
+ * `posix.normalize(posix.join(base, target))`, which keeps a trailing `/` (a rel Target
+ * `worksheets/sheet1.xml/` named no member here and the sheet there) and folds a leading `//`.
+ */
 export function normJoin(base: string, target: string): string {
-  return posix.normalize(posix.join(base, target));
+  let path = base;
+  if (target.startsWith('/')) path = target;
+  else if (path === '' || path.endsWith('/')) path += target;
+  else path += `/${target}`;
+  if (path === '') return '.';
+  let initial = path.startsWith('/') ? 1 : 0;
+  if (initial && path.startsWith('//') && !path.startsWith('///')) initial = 2;
+  const comps: string[] = [];
+  for (const comp of path.split('/')) {
+    if (comp === '' || comp === '.') continue;
+    if (comp !== '..' || (!initial && comps.length === 0) || (comps.length > 0 && comps[comps.length - 1] === '..')) {
+      comps.push(comp);
+    } else if (comps.length > 0) comps.pop();
+  }
+  const out = '/'.repeat(initial) + comps.join('/');
+  return out || '.';
 }
 
 /** `posixpath.dirname(member)`. */

@@ -39,9 +39,22 @@
  * ctx = { python, repoRoot, runtimeTs, scratch, runPython(scriptPath, payload) }
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -62,42 +75,329 @@ const suitesDir = join(here, 'suites');
  * `setsid()`), so every child any suite starts, and every grandchild whose parent has already
  * gone, carries this group's id. Then:
  *   - when the suite bound fires, the runner SIGKILLs every member of its group but itself
- *     (`ps -A -o pid=,pgid=`, the one listing macOS and Linux spell the same way) and carries on;
+ *     (`ps -A -o pid=,ppid=,pgid=,stat=`, columns macOS and Linux spell the same way; a missing
+ *     `ps` is said once on stderr, J100-X) and carries on;
  *   - when the run ends, however it ends, the launcher SIGKILLs whatever is left of the group;
- *   - SIGINT, SIGTERM and SIGHUP to the launcher are forwarded to the group, and if the launcher
- *     itself disappears (SIGKILL) the runner notices within a second and kills its own group.
- * A child that deliberately starts its OWN session (`detached: true`) is outside the group and
- * is not touched: no suite does that (the Retention child is kept off below).
+ *   - SIGINT, SIGTERM and SIGHUP to the launcher are forwarded to the runner's tree (group and
+ *     live descendants), and if the launcher itself disappears (SIGKILL) the runner notices within
+ *     a second and kills its own group (a timer: not while the runner is blocked, see below).
+ * A child that deliberately starts its OWN session (`detached: true`) is outside the group: no
+ * suite does that (the Retention child is kept off below), and the launcher's watchdog reaches it
+ * only while it is still a descendant of the runner.
  *
  * WINDOWS has no process groups, and Job Objects are not reachable from Node without a native
  * addon. There is no re-exec; when the bound fires, and at the end of a run in which it fired,
  * the runner lists its own children (`Get-CimInstance Win32_Process`, by ParentProcessId) and
  * ends each one's whole tree with `taskkill /T /F`. What that cannot reach: a grandchild whose
- * parent already exited, because Windows keeps no live parent link for it. Not exercised on
- * this machine (macOS); the CI matrix runs this file on windows-latest.
+ * parent already exited, because Windows keeps no live parent link for it. THIS BRANCH HAS NEVER
+ * RUN (#343): it was written and read on macOS, and the CI workflow whose matrix holds
+ * windows-latest is disabled (`disabled_manually`), so neither it nor the resilience test's
+ * Windows path has been exercised anywhere.
+ *
+ * THE LAUNCHER IS ALSO THE WATCHDOG (#343, J100-1). The suite bound below is a `setTimeout` in
+ * the runner, and a suite blocked in a SYNCHRONOUS child (`spawnSync`, `execFileSync`) blocks the
+ * runner's event loop, so that timer cannot fire. MEASURED: the 2026-12-06 gate sat for four days
+ * in `g7_j95b.mjs`'s `git hash-object -w --stdin`, an `execFileSync` whose 68 MB `input:` never
+ * reached EOF (the pipe-input hang `runPython` documents), and a rig suite blocked in a
+ * `spawnSync` of `sleep 417` under a 1.5 s bound was still running at 60 s. The launcher's loop is
+ * never blocked, so it reads the suite the runner says it is in (`STATE_ENV`, a file in a
+ * directory of this run's own, carrying this run's identity) once a second and:
+ *   - STEP 1, past the suite bound plus `BLOCKED_GRACE_MS`: kills the runner's tree but the
+ *     runner (every member of its group, and every live descendant by parent link, which reaches a
+ *     grandchild that called `setpgrp`/`setsid` while its parent still runs). That unblocks a
+ *     runner waiting on a child; the runner reports that suite red as not settled and carries on
+ *     (a `ctx.runPython` call it unblocks throws that, J100-X);
+ *   - STEP 2 (J100-X), the same suite still running `BLOCKED_GRACE_MS` after step 1: the runner is
+ *     blocked on something no kill of a child reaches (`Atomics.wait`, a busy loop, a pipe held by
+ *     a process that left the group after its parent exited). The launcher prints a FAIL line
+ *     naming the suite, kills the runner and what can be reached of its tree, and exits 1, so it
+ *     ends in bounded time (bound + two graces + a tick) with or without `CI`;
+ *   - past the whole-run deadline (`RUN_DEADLINE_MS`), prints a FAIL line naming the suite it is
+ *     in and ends the run the same way, exit 1.
+ * Either way the launcher removes the runner's scratch dir (it learns it from the state file) and
+ * its own state directory. WHAT CAN SURVIVE: a process that left the run's group (`setsid`) AND
+ * whose parent had already exited before a kill (a double-forked daemon) is tied to the run by no
+ * listing; step 2 still ends the run, and that process keeps running. A runner blocked
+ * synchronously while the launcher is SIGKILLed is not reached either: its own check for a
+ * vanished launcher is a timer. Only the runner, its group and its live descendants are ever
+ * signalled: never a pid by name, never a pid read from a file.
+ * Windows has no launcher, so there the bound and the deadline live in the runner's own timers,
+ * which a synchronous child blocks: the gap is named, not closed.
  */
 const GROUP_ENV = 'BANTAMKIT_CONFORMANCE_GROUP_LAUNCHER';
+const STATE_ENV = 'BANTAMKIT_CONFORMANCE_STATE_FILE';
+// J100-X: the identity of one run, written into the state file and the `.killed` file and checked
+// on read, so neither side ever acts on a file another run (or a reused pid) left behind.
+const RUN_ID_ENV = 'BANTAMKIT_CONFORMANCE_RUN_ID';
+
+/**
+ * A millisecond setting from the environment, REFUSED unless it is a whole number (J100-X). Before,
+ * `Number('3s')` was NaN, a NaN bound never compares greater, and the watchdog was silently off.
+ * Unset or empty is the default; `zero` is what 0 means (`'off'`), or null when 0 is refused.
+ */
+function msFromEnv(name, fallback, zero) {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  if (!/^\d+$/.test(raw.trim()) || (zero === null && Number(raw) === 0)) {
+    console.error(
+      `conformance: ${name}=${JSON.stringify(raw)} is not a whole number of milliseconds` +
+        `${zero === null ? ' above 0' : ' (0 turns it off)'}; nothing was run`,
+    );
+    process.exit(2);
+  }
+  return Number(raw);
+}
+
+// The suite bound and its override: see "A SUITE THAT DOES NOT SETTLE" below. Defined here
+// because the launcher's watchdog reads them too.
+const DEFAULT_SUITE_TIMEOUT_MS = 900_000;
+const SUITE_TIMEOUT_MS = msFromEnv('BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS', DEFAULT_SUITE_TIMEOUT_MS, null);
+// How long past the bound the launcher waits for the runner's own timer before deciding the runner
+// is blocked, and then again before it ends the runner itself. The runner's arm is the better
+// diagnostic when it can fire, so it goes first. The override exists so the test rig can show
+// both steps in seconds; it is not a knob for slow machines.
+const BLOCKED_GRACE_MS = msFromEnv('BANTAMKIT_CONFORMANCE_BLOCKED_GRACE_MS', 5_000, null);
+/**
+ * THE WHOLE-RUN DEADLINE (#343). `.github/workflows/ci.yml` caps the job at `timeout-minutes: 30`,
+ * and that cap also pays for checkout, installs and `npm test`. A local `--all` takes 800 to 850 s
+ * (803 s at J100-1's final SHA), so on a slower runner a hung `wire` (the slowest suite, 219 s)
+ * would reach its own 15-minute bound after the job had died, naming nothing. Under `CI` the run
+ * therefore ends itself 25 minutes after it starts, naming the suite it is in: about 1.8 times a
+ * laptop's `--all`, leaving the job's other steps 5 minutes. CHOSEN, not measured on a runner.
+ * Off by default elsewhere (a local run is a human's, and the per-suite bound already ends a hung
+ * suite). `CI` counts as set unless it is empty, `0` or `false` (J100-X: `CI=false` used to turn
+ * the deadline on). `BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS` sets it anywhere; 0 turns it off.
+ */
+const CI_RUN_DEADLINE_MS = 1_500_000;
+const CI_SET = !['', '0', 'false'].includes((process.env.CI ?? '').trim().toLowerCase());
+const RUN_DEADLINE_MS = msFromEnv('BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS', CI_SET ? CI_RUN_DEADLINE_MS : 0, 'off');
+
+/**
+ * POSIX: one listing of every process, `pid ppid pgid stat` (the columns macOS and Linux spell the
+ * same way). `null` when `ps` cannot be run, said ONCE on stderr (J100-X): before, a missing `ps`
+ * made every group kill a silent no-op.
+ */
+let psMissingSaid = false;
+function listProcesses() {
+  const listed = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,stat='], { encoding: 'utf8', timeout: 30_000 });
+  if (listed.error || listed.status !== 0) {
+    if (!psMissingSaid) {
+      psMissingSaid = true;
+      console.error(
+        `conformance: could not list processes with ps (${listed.error ? listed.error.message : `exit ${listed.status}`}); ` +
+          "children of this run that a kill should have reached may still be running",
+      );
+    }
+    return null;
+  }
+  const rows = [];
+  for (const line of listed.stdout.split('\n')) {
+    const [pid, ppid, pgid, stat = ''] = line.trim().split(/\s+/);
+    if (pid && Number.isInteger(Number(pid))) rows.push({ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), stat });
+  }
+  return rows;
+}
+
+/**
+ * POSIX: the pids a kill aimed at `root` may reach, from ONE listing: every member of the process
+ * group `root` leads, and every live descendant of `root` by its parent links (a grandchild that
+ * called `setpgrp`/`setsid` while its parent still runs is in another group but still a
+ * descendant). `root` itself only when `withRoot`. Never a pid by name, never a pid read from a
+ * file: what is not in the group and not under `root` right now is not touched. A process whose
+ * parent has already exited AND that left the group is reachable from nowhere here.
+ */
+function treeOf(root, rows, withRoot) {
+  const out = new Set();
+  const kids = new Map();
+  for (const r of rows) {
+    if (r.stat.startsWith('Z')) continue;
+    if (r.pgid === root) out.add(r.pid);
+    if (!kids.has(r.ppid)) kids.set(r.ppid, []);
+    kids.get(r.ppid).push(r.pid);
+  }
+  const seen = new Set([root]);
+  const stack = [root];
+  while (stack.length > 0) {
+    for (const k of kids.get(stack.pop()) ?? []) {
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.add(k);
+      stack.push(k);
+    }
+  }
+  if (withRoot) out.add(root);
+  else out.delete(root);
+  out.delete(process.pid);
+  return out;
+}
+
+function signalEach(pids, signal) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+/** Said once, on stderr, by whichever process holds the deadline: a CI log shows it was armed. */
+const DEADLINE_ARMED = () =>
+  `conformance: this run ends itself after ${RUN_DEADLINE_MS / 1000}s ` +
+  `(${process.env.BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS?.trim() ? 'BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS' : 'the CI default'}; ` +
+  'BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS sets it, 0 turns it off)';
 
 if (process.platform !== 'win32' && !process.env[GROUP_ENV]) {
+  const startedAt = Date.now();
+  if (RUN_DEADLINE_MS > 0) console.error(DEADLINE_ARMED());
+  // J100-X: a directory of this run's own (mkdtemp: never one that existed before), and an identity
+  // written into each file and checked on read. Before, the files were `bk-conformance-<launcher
+  // pid>.state.json[.killed]` in TMPDIR, and a `.killed` a killed run had left behind turned the
+  // first suite of a later run with the same pid red (J100-R S6b).
+  const stateDir = mkdtempSync(join(tmpdir(), 'bk-conformance-launcher-'));
+  const stateFile = join(stateDir, 'state.json');
+  const killedFile = `${stateFile}.killed`;
+  const runId = randomBytes(12).toString('hex');
   const runner = spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
     stdio: 'inherit',
     detached: true,
-    env: { ...process.env, [GROUP_ENV]: String(process.pid) },
+    env: { ...process.env, [GROUP_ENV]: String(process.pid), [STATE_ENV]: stateFile, [RUN_ID_ENV]: runId },
   });
-  const killGroup = (signal) => {
+  const readState = () => {
     try {
-      process.kill(-runner.pid, signal);
+      const state = JSON.parse(readFileSync(stateFile, 'utf8'));
+      return state && state.run === runId ? state : null;
     } catch {
-      /* ESRCH: the group is already empty */
+      return null; // not written yet, or mid-rename
     }
   };
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => killGroup(signal));
+  const keyOf = (state) => (state && state.suite ? `${state.suite}@${state.started}` : null);
+  const writeKilled = (key, phase) => {
+    writeFileSync(`${killedFile}.tmp`, JSON.stringify({ run: runId, key, phase }));
+    renameSync(`${killedFile}.tmp`, killedFile);
+  };
+  // What a kill aimed at the runner reaches right now: its group and its live descendants (`treeOf`).
+  const runnerTree = (withRunner) => {
+    const rows = listProcesses();
+    if (rows === null) return withRunner ? new Set([runner.pid]) : new Set();
+    return treeOf(runner.pid, rows, withRunner);
+  };
+  // The runner's scratch dir, removed by the launcher when the runner could not remove it itself
+  // (J100-X, J100-R: a run the deadline ended left `bk-conformance-*` with a scratch HOME in it).
+  // Only a path the runner reported under this run's identity, directly in the temp dir, named as
+  // `mkdtemp` names it.
+  let lastScratch = null;
+  const removeLeftovers = () => {
+    const state = readState();
+    if (state && typeof state.scratch === 'string') lastScratch = state.scratch;
+    if (lastScratch !== null) {
+      const tmps = new Set([tmpdir()]);
+      try {
+        tmps.add(realpathSync.native(tmpdir()));
+      } catch {
+        /* the temp dir is gone: nothing to remove under it */
+      }
+      if (tmps.has(dirname(lastScratch)) && /^bk-conformance-[A-Za-z0-9]{6}$/.test(basename(lastScratch))) {
+        rmSync(lastScratch, { recursive: true, force: true });
+      }
+    }
+    rmSync(stateDir, { recursive: true, force: true });
+  };
+  process.on('exit', removeLeftovers);
+  let ended = null; // why the launcher ended the run: the FAIL line it printed
+  const endRun = (line) => {
+    ended = line;
+    console.log(`\n${line}`);
+    const reached = runnerTree(true);
+    signalEach(reached, 'SIGKILL');
+    // Bounded whatever happens next: the runner's `exit` event normally ends the launcher at once.
+    setTimeout(() => process.exit(1), 10_000).unref();
+    return reached;
+  };
+  let unblocked = null; // the `<suite>@<started>` the watchdog has already unblocked
+  let unblockedAt = 0;
+  const watchdog = setInterval(() => {
+    if (ended !== null) return;
+    const state = readState();
+    if (state && typeof state.scratch === 'string') lastScratch = state.scratch;
+    const now = Date.now();
+    const running = state && state.suite ? state : null;
+    if (RUN_DEADLINE_MS > 0 && now - startedAt >= RUN_DEADLINE_MS) {
+      const where = running
+        ? `inside suite ${running.suite} (it had run ${Math.round((now - running.started) / 1000)}s)`
+        : 'between suites';
+      endRun(
+        `FAIL: the run passed its deadline of ${RUN_DEADLINE_MS / 1000}s ${where}; it was ended there ` +
+          'and the suites after it did not run (BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS sets the deadline)',
+      );
+      return;
+    }
+    const key = keyOf(running);
+    if (key === null || now - running.started <= SUITE_TIMEOUT_MS + BLOCKED_GRACE_MS) return;
+    if (key !== unblocked) {
+      // STEP 1: kill the runner's tree but the runner, which unblocks a runner waiting on a child.
+      // The race with the runner's next announce is closed by a handshake: the `.killed` file goes
+      // down FIRST (`pending`), the suite is read again, and only if the runner is still in it are
+      // the children killed (`done`); otherwise `aborted`. The runner announces `null` when a suite
+      // ends, BEFORE it reads `.killed`, and waits out a `pending` before it starts the next suite,
+      // so a kill can never land on the next suite's children.
+      writeKilled(key, 'pending');
+      if (keyOf(readState()) !== key) {
+        writeKilled(key, 'aborted');
+        return;
+      }
+      unblocked = key;
+      unblockedAt = now;
+      signalEach(runnerTree(false), 'SIGKILL');
+      writeKilled(key, 'done');
+      return;
+    }
+    if (now - unblockedAt > BLOCKED_GRACE_MS) {
+      // STEP 2 (J100-X): the same suite is still running a grace period after its children were
+      // killed, so the runner is blocked on something no kill of a child reaches (a grandchild that
+      // left the group and lost its parent but holds the pipe, an `Atomics.wait`, a busy loop).
+      // End the runner itself and what can still be reached of its tree; the run is over.
+      const reached = endRun(
+        `FAIL: suite ${running.suite} was still blocked ${BLOCKED_GRACE_MS / 1000}s after the watchdog ` +
+          `killed its children (bound ${SUITE_TIMEOUT_MS / 1000}s); the runner (pid ${runner.pid}) and ` +
+          'every process of its tree that could be reached were killed, and the suites after it did not run',
+      );
+      // Say what is known to be left. A process that left the group and whose parent had already
+      // exited (`setsid` and a double fork) is in no listing this launcher can tie to the run.
+      setTimeout(() => {
+        const rows = listProcesses();
+        if (rows === null) return;
+        const left = rows.filter((r) => reached.has(r.pid) && !r.stat.startsWith('Z')).map((r) => r.pid);
+        console.log(
+          left.length > 0
+            ? `  still running after the kill: pid ${left.join(', ')}`
+            : '  every process reached is gone; a process that left the run\'s group and whose parent ' +
+                'had already exited (a setsid daemon) cannot be found from here and may still be running',
+        );
+      }, 500).unref();
+    }
+  }, 1000);
+  watchdog.unref();
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(signal, () => signalEach(runnerTree(true), signal));
+  }
   runner.on('error', (e) => {
     console.error(`conformance: could not start the runner: ${e.message}`);
     process.exit(2);
   });
   runner.on('exit', (code, signal) => {
-    killGroup('SIGKILL');
+    try {
+      process.kill(-runner.pid, 'SIGKILL');
+    } catch {
+      /* ESRCH: the group is already empty */
+    }
+    clearInterval(watchdog);
+    removeLeftovers();
+    if (ended !== null) {
+      // Let the "still running" line of step 2 print before going.
+      setTimeout(() => process.exit(1), 600);
+      return;
+    }
     if (signal) {
       // End the same way, so the caller sees the signal it would have seen without the re-exec.
       process.removeAllListeners(signal);
@@ -111,6 +411,66 @@ if (process.platform !== 'win32' && !process.env[GROUP_ENV]) {
 
 const launcherPid = Number(process.env[GROUP_ENV] ?? 0);
 delete process.env[GROUP_ENV];
+const stateFile = process.env[STATE_ENV] ?? null;
+delete process.env[STATE_ENV];
+const runId = process.env[RUN_ID_ENV] ?? null;
+delete process.env[RUN_ID_ENV];
+
+/** The `<suite>@<started>` this runner last announced (null between suites). */
+let currentKey = null;
+
+/** Tell the launcher which suite is running (`null` between suites) and the scratch dir, atomically. */
+function announce(suite) {
+  const started = Date.now();
+  currentKey = suite === null ? null : `${suite}@${started}`;
+  if (stateFile === null) return;
+  writeFileSync(`${stateFile}.tmp`, JSON.stringify({ run: runId, suite, started, scratch }));
+  renameSync(`${stateFile}.tmp`, stateFile);
+}
+
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Did the launcher kill the children of the suite `key` because the runner was blocked? Waits out a
+ * `pending` (the launcher is between deciding and killing; see its step 1) for up to 30 s. `consume`
+ * removes the file once it is read.
+ */
+function launcherKilled(key, consume) {
+  if (stateFile === null || key === null) return false;
+  const file = `${stateFile}.killed`;
+  const until = Date.now() + 30_000;
+  for (;;) {
+    let mark = null;
+    try {
+      mark = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      return false; // none, or mid-rename of the first write: no kill has started
+    }
+    if (!mark || mark.run !== runId || mark.key !== key) {
+      if (consume) rmSync(file, { force: true });
+      return false;
+    }
+    if (mark.phase === 'pending' && Date.now() < until) {
+      sleepSync(50);
+      continue;
+    }
+    if (consume) rmSync(file, { force: true });
+    return mark.phase === 'done' || mark.phase === 'pending';
+  }
+}
+
+/** POSIX: SIGKILL every member of `group` (its leader's pid) except `keep`. */
+function killGroupBut(keep, group = keep) {
+  const rows = listProcesses();
+  for (const r of rows ?? []) {
+    if (r.pgid !== group || r.pid === keep) continue;
+    try {
+      process.kill(r.pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }
+}
 
 /** Every process this run started that is still alive, ended; the runner itself excepted. */
 function killRunChildren() {
@@ -125,22 +485,17 @@ function killRunChildren() {
       ],
       { encoding: 'utf8', timeout: 60_000, windowsHide: true },
     );
+    // The listing names the powershell that made it (a child of this process too, by then
+    // exited), so its pid is skipped: a `taskkill /T` of a pid Windows may already have handed
+    // to an unrelated process would end that process's tree (#343).
     for (const pid of (listed.stdout ?? '').split(/\s+/).filter(Boolean)) {
+      if (Number(pid) === listed.pid) continue;
       spawnSync('taskkill', ['/T', '/F', '/PID', pid], { stdio: 'ignore', timeout: 60_000, windowsHide: true });
     }
     return;
   }
   if (!launcherPid) return; // not the group leader: nothing here owns a group to clear
-  const listed = spawnSync('ps', ['-A', '-o', 'pid=,pgid='], { encoding: 'utf8' });
-  for (const line of (listed.stdout ?? '').split('\n')) {
-    const [pid, pgid] = line.trim().split(/\s+/).map(Number);
-    if (pgid !== process.pid || pid === process.pid) continue;
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      /* already gone */
-    }
-  }
+  killGroupBut(process.pid);
 }
 
 if (launcherPid) {
@@ -297,10 +652,14 @@ const REF_TIMEOUT_MS = Number(process.env.BANTAMKIT_CONFORMANCE_REF_TIMEOUT_MS ?
  * process inside a suite (an uncaught exception in a suite's callback, a `die`) still prints a
  * FAIL line naming the suite, from the `exit` listener below.
  */
-const DEFAULT_SUITE_TIMEOUT_MS = 900_000;
-const SUITE_TIMEOUT_MS = Number(process.env.BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS ?? DEFAULT_SUITE_TIMEOUT_MS);
+// `DEFAULT_SUITE_TIMEOUT_MS` and `SUITE_TIMEOUT_MS` are defined at the top, beside the launcher.
 
 class SuiteDidNotSettle extends Error {}
+
+const BLOCKED_MESSAGE = () =>
+  `the suite did not settle within ${SUITE_TIMEOUT_MS / 1000}s (blocked in a synchronous call, ` +
+  'which stops this process\'s own timers; the launcher killed every child the run had ' +
+  'started to unblock it); BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS overrides the bound';
 
 let boundFired = false;
 
@@ -391,6 +750,11 @@ function runPython(scriptPath, payload, env = {}) {
     closeSync(stdin);
     rmSync(payloadPath, { force: true });
   }
+  // J100-X: the launcher killed this child because the suite was past its bound and the runner was
+  // blocked here (see *process group*). That is the suite not settling, not the reference failing:
+  // before, the `exit null` below ended the whole run with exit 2 (J100-R S5). Thrown, so the suite
+  // is one red suite and the run carries on.
+  if (launcherKilled(currentKey, false)) throw new SuiteDidNotSettle(BLOCKED_MESSAGE());
   // The timeout arm comes FIRST, because `spawnSync` reports it as an ordinary `r.error`
   // and the generic message below would blame the interpreter for being unlaunchable when
   // it launched fine and then stopped answering. Those are different failures and they
@@ -500,6 +864,8 @@ function clip(s, n = 400) {
  * resolves symlinks but PRESERVES the 8.3 name; only the `.native` binding expands it.
  */
 const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'bk-conformance-')));
+// The launcher learns where it is, to remove it if this process cannot (J100-X).
+announce(null);
 
 // #339: THE OPERATOR'S HOME, captured before anything below moves it. A nested run (the
 // `instructions` suite re-runs this file) must still name the operator and not the outer run's
@@ -574,6 +940,23 @@ delete process.env.BANTAMKIT_LLM_URL;
 delete process.env.BANTAMKIT_LLM_MODEL;
 const ctx = { python, repoRoot, runtimeTs: join(repoRoot, 'runtime-ts'), scratch, runPython, options };
 
+// #343: Windows has no launcher, so the whole-run deadline is a timer here, which a suite blocked
+// in a synchronous child stops (see *process group*). Never run on Windows.
+if (process.platform === 'win32' && RUN_DEADLINE_MS > 0) {
+  console.error(DEADLINE_ARMED());
+  setTimeout(() => {
+    console.log(
+      `\nFAIL: the run passed its deadline of ${RUN_DEADLINE_MS / 1000}s ` +
+        `${runningSuite === null ? 'between suites' : `inside suite ${runningSuite}`}; it was ended there ` +
+        'and the suites after it did not run (BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS sets the deadline)',
+    );
+    summarised = true;
+    killRunChildren();
+    rmSync(scratch, { recursive: true, force: true });
+    process.exit(1);
+  }, RUN_DEADLINE_MS).unref();
+}
+
 let totals = { cases: 0, bytes: 0, strings: 0, json: 0, failed: 0, rulings: 0 };
 const notes = [];
 
@@ -593,9 +976,23 @@ try {
     let suiteNotes = [];
     let failed = 0;
     runningSuite = suiteName;
+    // #343: named as it STARTS, so a log a job deadline cuts off still says where it was.
+    console.log(`▶ ${suiteName}`);
+    announce(suiteName);
+    let thrown = null;
     try {
       ({ cases, notes: suiteNotes = [] } = await settled(mod.run(ctx)));
     } catch (e) {
+      thrown = e;
+    }
+    // A suite the launcher had to unblock (see *process group*) is red whatever it returned:
+    // its child was killed under it, so nothing it built from that child is an answer. `null` is
+    // announced FIRST, so the launcher cannot start a kill after this read (its step 1 handshake).
+    const suiteKey = currentKey;
+    announce(null);
+    if (launcherKilled(suiteKey, true)) thrown = new SuiteDidNotSettle(BLOCKED_MESSAGE());
+    if (thrown !== null) {
+      const e = thrown;
       failed += 1;
       cases = [];
       suiteNotes = [];
@@ -656,6 +1053,7 @@ try {
     );
   }
   runningSuite = null;
+  announce(null);
 } finally {
   // POSIX: the launcher clears the group when this process exits. Windows has no launcher.
   if (boundFired && process.platform === 'win32') killRunChildren();

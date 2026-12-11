@@ -11,6 +11,11 @@
  * moving is red while they still differ. A Python `None` is spelled `null` on Node (`??` reads it
  * as the default there). The agreeing calls beside them are plain comparisons.
  *
+ * J98-3: the owner ruled all 13 on 2026-12-10 (docs/porting.md, *G8 as it stands*). A ruled call
+ * (`RULED`) is a plain comparison of the two sides and ONE literal (`pin`) both are held to, so a
+ * change to both sides at once is still red. All 13 are landed; two differences J98-3 found that
+ * no ruling names (`UNRULED_PROBES`) are pinned UNRULED as above.
+ *
  * The tree: `real/a.py` (`alpha`, `Beta`), `real/sub/b.py` (uses both), `real/notdir` (a file),
  * `other/c.py`, `other/link -> ../real`, `top.py`. `BANTAMKIT_J96_RECORD=1` writes the pins.
  */
@@ -23,28 +28,58 @@ const PINS = join(HERE, 'repomap_j96.pins.json');
 const REF = join(HERE, '..', 'ref', 'repomap_j96_ref.py');
 const UNRULED = 'UNRULED DIVERGENCE (J96-3): not ruled in docs/porting.md and not fixed; the shim keeps the hand-written Python answer; ';
 
-const PATH_JOIN =
-  'Node joins with `path.join`, which normalises `..` lexically; the hand-written Python joined with `Path`, which leaves `..` to the file system (a link\'s target\'s parent) and lets an absolute `files` entry replace the root.';
 const NUL = 'a path holding a NUL: Node\'s fs throws and the port catches it (an empty walk, an unreadable file); CPython raises `ValueError` out of `repo_map`.';
-const NULL_OPTION = (what) =>
-  `\`${what}\` is Python's None / JS null: \`??\` reads null as the default on Node; the hand-written Python computed with None and raised (or echoed it on an empty tree).`;
+const RULED_PATH =
+  'RULED "Python" by the owner on 2026-12-10 (#316 G8, the repomap path calls; landed in J98-3): OS path semantics. Node joins with `pyJoin` ' +
+  "(`PurePath`) instead of `path.join`, so a `..` reaches the OS (a link's target's parent) and an absolute `files` entry is read and labelled " +
+  'as given, as Python does.';
+
+const RULED_NUL =
+  'RULED "Node" by the owner on 2026-12-10 (#316 G8, the repomap NUL calls; landed in J98-3): `repo_map` over a root holding a NUL ' +
+  'answers an empty map, and a `files` entry holding one is counted unreadable; no `ValueError` escapes on Python.';
+
+const RULED_NONE =
+  'RULED "Node" by the owner on 2026-12-10 (#316 G8, the repomap `None` options; landed in J98-3): Python\'s `None` (JS `null`) for ' +
+  '`budget`, `damping`, `iterations` or `per_file` is the default, and the answer reports the default.';
+
+const RULED_FRACTION =
+  'RULED "one refusal" by the owner on 2026-12-10 (#316 G8, the repomap non-integer calls; landed in J98-3): a finite `iterations` or ' +
+  '`per_file` that is not an integer is refused on both runtimes with one sentence, `<name> must be an integer; got <value>` (a TypeError), ' +
+  'where the rank would run or a file\'s definitions would be cut.';
+
+/** Ruled calls: both sides compared, and both held to one literal (`pin`). */
+export const RULED = {
+  'root-through-a-link-then-dotdot': RULED_PATH,
+  'walk-through-a-link-then-dotdot': RULED_PATH,
+  'files-absolute-entry': RULED_PATH,
+  'files-entry-through-a-link-then-dotdot': RULED_PATH,
+  // J98-3: the same ruling one level deeper, and an absolute entry through a link and back up.
+  'walk-through-a-link-into-a-subdir-then-dotdot-twice': RULED_PATH,
+  'files-absolute-entry-through-a-link-then-dotdot': RULED_PATH,
+  'root-holding-a-nul': RULED_NUL,
+  'files-entry-holding-a-nul': RULED_NUL,
+  'budget-null': RULED_NONE,
+  'damping-null': RULED_NONE,
+  'iterations-null': RULED_NONE,
+  'per-file-null': RULED_NONE,
+  'budget-null-empty-tree': RULED_NONE,
+  'iterations-2.5': RULED_FRACTION,
+  'per-file-1.5': RULED_FRACTION,
+  // J98-X: the ruling's other edge, where it refuses nothing (no node to rank, no file to cut):
+  // both still answer, alike, and report the value given; held to one literal too.
+  'iterations-2.5-empty-tree': RULED_FRACTION,
+  'per-file-1.5-nothing-to-cut': RULED_FRACTION,
+};
 
 export const UNRULED_PROBES = {
-  'root-through-a-link-then-dotdot': PATH_JOIN,
-  'walk-through-a-link-then-dotdot': PATH_JOIN,
-  'files-absolute-entry': PATH_JOIN,
-  'files-entry-through-a-link-then-dotdot': PATH_JOIN,
-  'root-holding-a-nul': NUL,
-  'files-entry-holding-a-nul': NUL,
-  'budget-null': NULL_OPTION('budget'),
-  'damping-null': NULL_OPTION('damping'),
-  'iterations-null': NULL_OPTION('iterations'),
-  'per-file-null': NULL_OPTION('perFile'),
-  'budget-null-empty-tree': NULL_OPTION('budget'),
-  'iterations-2.5':
-    '`iterations: 2.5`: Node runs three rounds (`round < 2.5`); the hand-written Python raised `range()`\'s TypeError.',
-  'per-file-1.5':
-    '`perFile: 1.5`: Node\'s `slice(0, 1.5)` keeps one definition; the hand-written Python raised the slice\'s TypeError.',
+  // J98-3, NEW: not one of the 13. `PurePath` drops a trailing separator and `path.join` kept it; the
+  // path ruling names `..` and an absolute entry, not this, so Node keeps it (`pyJoinKeepingTrailingSep`):
+  // `a.py/` is stat'ed as `a.py` on Python (its size under `unknown-language`) and fails on Node.
+  'files-entry-with-a-trailing-slash':
+    'a `files` entry ending in `/`: `PurePath` (Python) drops the separator and stats the file; Node keeps it (`ENOTDIR`, size 0), as 0.40 did. Not ruled (J98-3).',
+  // J98-3, NEW: not one of the 13. The NUL ruling names `repo_map`; a direct `walk_sources` call still
+  // lets CPython's ValueError out where Node answers an empty walk.
+  'walk-holding-a-nul': `${NUL} A direct \`walk_sources\` call; the ruling names \`repo_map\` (J98-3).`,
 };
 const AGREE = [
   'root-trailing-slash',
@@ -57,6 +92,8 @@ const AGREE = [
   'files-a-directory-and-under-a-file',
   'per-file-2.0',
   'iterations-negative',
+  // (`iterations-2.5-empty-tree` and `per-file-1.5-nothing-to-cut`, J98-3, were here until J98-X
+  // moved them to `RULED`, so each is held to a literal.)
 ];
 
 function build(root) {
@@ -77,7 +114,13 @@ function nodeProbes(rm, root) {
     'walk-through-a-link-then-dotdot': () => rm.walkSources(join(root, 'other', 'link') + '/..'),
     'files-absolute-entry': () => map(join(root, 'real'), { files: [join(root, 'other', 'c.py'), 'a.py'] }),
     'files-entry-through-a-link-then-dotdot': () => map(join(root, 'other'), { files: ['link/../top.py', 'c.py'] }),
+    'walk-through-a-link-into-a-subdir-then-dotdot-twice': () => rm.walkSources(join(root, 'other', 'link') + '/sub/../..'),
+    'files-absolute-entry-through-a-link-then-dotdot': () => map(join(root, 'real'), { files: [`${root}/other/link/../top.py`, 'a.py'] }),
+    // The omissions, whose `size` is where the two differ (the listing is the same).
+    'files-entry-with-a-trailing-slash': () =>
+      map(join(root, 'real'), { files: ['a.py/', 'a.py'] }).omissions.map((o) => [o.subject, o.count, o.size]),
     'root-holding-a-nul': () => map(`${root}/\u0000x`),
+    'walk-holding-a-nul': () => rm.walkSources(`${root}/\u0000x`),
     'files-entry-holding-a-nul': () => map(join(root, 'real'), { files: ['a\u0000.py', 'a.py'] }),
     'budget-null': () => map(join(root, 'real'), { budget: null }),
     'damping-null': () => map(join(root, 'real'), { damping: null }),
@@ -96,6 +139,8 @@ function nodeProbes(rm, root) {
     'files-a-directory-and-under-a-file': () => map(join(root, 'real'), { files: ['sub', 'notdir/x.py', 'a.py'] }),
     'per-file-2.0': () => map(join(root, 'real'), { perFile: 2.0 }),
     'iterations-negative': () => map(join(root, 'real'), { iterations: -3 }),
+    'iterations-2.5-empty-tree': () => map(join(root, 'missing'), { iterations: 2.5 }),
+    'per-file-1.5-nothing-to-cut': () => map(join(root, 'other'), { perFile: 1.5 }),
   };
 }
 
@@ -119,7 +164,7 @@ export function j96RepomapCases(ctx, rm) {
   if (process.platform === 'win32') return { cases: [], note: 'J96-3 repomap edges: skipped on Windows (a directory symlink)' };
   const root = join(ctx.scratch, 'rm-j96-3');
   build(root);
-  const names = [...Object.keys(UNRULED_PROBES), ...AGREE];
+  const names = [...Object.keys(RULED), ...Object.keys(UNRULED_PROBES), ...AGREE];
   const py = ctx.runPython(REF, { root, probes: names }).out;
   const table = nodeProbes(rm, root);
   const node = {};
@@ -136,6 +181,19 @@ export function j96RepomapCases(ctx, rm) {
   const cases = [];
   for (const name of names) {
     const label = `J96-3 edges ${name}`;
+    if (RULED[name] !== undefined) {
+      cases.push({ name: `${label} (${RULED[name].slice(0, RULED[name].indexOf(' by the owner'))})`, kind: 'json', expected: py[name], actual: node[name] });
+      observed[name] = { pin: JSON.stringify(node[name]) };
+      for (const side of ['python', 'node']) {
+        cases.push({
+          name: `${label}: the ${side === 'python' ? 'reference' : 'port'} answers the ruled literal (J98-3)`,
+          kind: 'string',
+          expected: pins[name]?.pin ?? '<no pin recorded>',
+          actual: JSON.stringify(side === 'python' ? py[name] : node[name]),
+        });
+      }
+      continue;
+    }
     if (UNRULED_PROBES[name] === undefined) {
       cases.push({ name: label, kind: 'json', expected: py[name], actual: node[name] });
       continue;
@@ -153,7 +211,8 @@ export function j96RepomapCases(ctx, rm) {
   }
   if (recording) writeFileSync(PINS, `${JSON.stringify(observed, null, 1)}\n`);
   const note =
-    `J96-3 repomap edges: ${names.length} calls, ${Object.keys(UNRULED_PROBES).length} UNRULED and pinned per side` +
+    `J96-3 repomap edges: ${names.length} calls, ${Object.keys(RULED).length} ruled (one literal each), ` +
+    `${Object.keys(UNRULED_PROBES).length} UNRULED and pinned per side` +
     (recording ? ' (pins RECORDED, nothing compared)' : '');
   return { cases, note };
 }

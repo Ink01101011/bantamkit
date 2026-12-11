@@ -791,7 +791,9 @@ class _JsMap:
             if set(map(type, keys)) == _JS_STR_ONLY:
                 self._entries = dict(zip(keys, map(_js_item1, entries), strict=False))
                 return
-        if entries is not None:
+        # G9-1 (J97-4): `new Map(undefined)` is an empty Map, as `new Map(null)` is; an optional
+        # `entries` parameter left out reaches here as `_JS_UNDEFINED`.
+        if entries is not None and entries is not _JS_UNDEFINED:
             held = self._entries
             for entry in entries:
                 # J90-2: a `[key, value]` list with a string key, the common entry, set inline (a
@@ -871,7 +873,7 @@ class _JsSet:
         if type(items) is list and set(map(type, items)) <= _JS_STR_ONLY:
             self._items = dict(zip(items, items, strict=True))
             return
-        if items is not None:
+        if items is not None and items is not _JS_UNDEFINED:
             for item in items:
                 self.add(item)
 
@@ -1776,9 +1778,19 @@ def _js_m_toLowerCase(receiver):
     parts = text.split("\u03a3")
     out = [_js_lower_no_sigma(parts[0])]
     at = len(parts[0])
-    for part in parts[1:]:
-        out.append("\u03c2" if _js_final_sigma(text, at) else "\u03c3")
-        out.append(_js_lower_no_sigma(part))
+    last = len(parts) - 1
+    for i in range(1, last + 1):
+        part = parts[i]
+        if part:
+            out.append("\u03c2" if _js_final_sigma(text, at) else "\u03c3")
+            out.append(_js_lower_no_sigma(part))
+        elif i < last:
+            # #334: the next code point is another U+03A3, which is Cased (class 2 on every
+            # CPython, and not in `_JS_SIGMA_NODE`), so this one is not final: no walk, no class
+            # lookup. All-U+03A3 text was ~80x `str.lower()` through the walk.
+            out.append("\u03c3")
+        else:
+            out.append("\u03c2" if _js_final_sigma(text, at) else "\u03c3")
         at += 1 + len(part)
     return "".join(out)
 

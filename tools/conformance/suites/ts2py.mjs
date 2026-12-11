@@ -208,6 +208,19 @@ const G1_SOURCES = [
   // `bantamkit/docread.py` is its shim).
   'runtime-ts/src/docerror.ts',
   'runtime-ts/src/docread.ts',
+  // #316 G9 (J97-2): the version compare and the update check (`versionseams.ts` and
+  // `updateseams.ts` are not compiled; `bantamkit/updatecheck.py` is the shim).
+  'runtime-ts/src/versioncmp.ts',
+  'runtime-ts/src/updatecheck.ts',
+  // #316 G9 (J97-3): the MCP report analyst (`mcpreportseams.ts` is not compiled;
+  // `bantamkit/mcpreport.py` is the shim).
+  'runtime-ts/src/mcpreport.ts',
+  // #316 G9 (J97-4): the host installer (`hostinstallseams.ts` is not compiled;
+  // `bantamkit/hostinstall.py` is the shim).
+  'runtime-ts/src/hostinstall.ts',
+  // #316 G9 (J97-5): the self-update decision (`selfupdateseams.ts` is not compiled; the async
+  // shell `selfupdate.ts` is hand-written; `bantamkit/selfupdate.py` is the shim).
+  'runtime-ts/src/selfupdatecore.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

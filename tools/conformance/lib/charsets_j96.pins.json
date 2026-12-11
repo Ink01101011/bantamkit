@@ -1,8 +1,4 @@
 {
- "charmap": {
-  "python": "193112e4de958eaa",
-  "node": "23f15fd440979748"
- },
  "cp950": {
   "python": "981bdf7dd7f3450f",
   "node": "747fca0b7a3e9ea4"
@@ -39,14 +35,6 @@
   "python": "31561db4967cc80e",
   "node": "294c9873cc246572"
  },
- "punycode": {
-  "python": "3813fe864586db3a",
-  "node": "b78b1db50c6f1b5f"
- },
- "raw_unicode_escape": {
-  "python": "1ebeb7e0cefd887e",
-  "node": "e62f01a886ce3ce2"
- },
  "shift_jis_2004": {
   "python": "3d47ba7e2780a792",
   "node": "51b2a19b51c9e072"
@@ -54,9 +42,5 @@
  "shift_jisx0213": {
   "python": "3d47ba7e2780a792",
   "node": "51b2a19b51c9e072"
- },
- "unicode_escape": {
-  "python": "f8c0a07d8b62990d",
-  "node": "7b0d1115ab4f694c"
  }
 }

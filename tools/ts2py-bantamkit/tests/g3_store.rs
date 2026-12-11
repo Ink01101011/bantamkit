@@ -860,6 +860,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/storage/hotindex.ts",
         "runtime-ts/src/storage/coldindex.ts",
         "runtime-ts/src/storage/retention.ts",
+        // J97-4: `tiers` imports `hasBantamkitHooks` from the generated `hostinstall`.
+        "runtime-ts/src/hostinstall.ts",
         "runtime-ts/src/storage/tiers.ts",
         "runtime-ts/src/skilllabel.ts",
         "runtime-ts/src/skillfile.ts",

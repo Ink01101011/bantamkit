@@ -3268,3 +3268,309 @@ Pinned by `runtime-py/tests/test_shim_rebinds.py` (52 docread and 29 repomap reb
 f32caa4a's answers), `test_docread_seams.py` (the refusal context for six library errors, the
 class's module, hand-built parts, the fd count, the HTML head window, the optional members' error
 set) and `--suite ts2py`'s adapter members.
+
+## J98-3 (#316 G8: the owner's repomap rulings of 2026-12-10)
+
+No emitter rule and no runtime helper is new or changed.
+
+- `[[rebound]]` rows 27 -> 26: `repomap.ts` `path_join` is retired. The path calls were ruled
+  "Python, OS path semantics": `repomap.ts` joins with `pyJoin` (an existing `[[adapter]]` row,
+  `py_join`, `str(PurePath(...))`), the answer the shim's `Path(directory) / name` rebinding gave,
+  so the shim no longer rebinds anything for the join.
+- `[[adapter]]` rows 246 -> 247 (the `memory/pyfs.ts` rows 44 -> 45): `pyJoinKeepingTrailingSep` ->
+  `py_join_keeping_trailing_sep`, the scan's join of a `files` entry. The Python half is `py_join`;
+  the Node half is `pyJoin` with a trailing separator kept, as `path.join` kept it. That difference
+  is not ruled and is pinned UNRULED in `--suite repomap` (`files-entry-with-a-trailing-slash`).
+
+## J97-2 (#316 G9: `versioncmp.ts` and `updatecheck.ts` generated)
+
+`runtime-ts/src/versioncmp.ts` (`compareVersions`, moved out of `npminstall.ts`, which re-exports
+it, as `selfupdate.ts` does) and `runtime-ts/src/updatecheck.ts` are compiled in the G1-G9 call
+(`_generated/versioncmp.py`, `_generated/updatecheck.py`). No emitter rule is new and no emitter
+rule changed; no runtime helper was added. Every other generated module recompiles byte for byte;
+the runtime is unchanged; the adapters gain the rows below.
+
+The primitives where the two runtimes answer from their own libraries moved out of the compiled
+sources, verbatim or as a new name around code that was there: `runtime-ts/src/versionseams.ts`
+(`versionKey`, `compareKeys`) and `runtime-ts/src/updateseams.ts` (`readRecordText`,
+`parseRecordText`, `trimText`, `updateCommand`, `fill`, `RECORD_KEY`), neither compiled.
+
+### Adapters (J97-2)
+
+Eight rows (245 `[[adapter]]` rows -> 253), each with its `why`; each Python half is the
+hand-written code the TypeScript was ported from:
+
+- `versionseams.ts` `versionKey` -> `vc_version_key` (`selfupdate._version_key`: `isdigit()` and an
+  exact `int()`; V1-V3), `compareKeys` -> `vc_compare_keys` (the rest of the hand-written
+  `compare_versions`: pad with `(0, 0, '')`, one list comparison; V1, V4). One seam for the whole
+  order rather than one per part: the generated loop around a per-part seam cost the Python
+  comparator 2.5x its hand-written time.
+- `updateseams.ts` `readRecordText` -> `uc_read_record_text` (`Path.read_text('utf-8-sig')`;
+  `FileNotFoundError` / `NotADirectoryError` absent, other `OSError` and `ValueError` unreadable),
+  `parseRecordText` -> `uc_parse_record_text` (`stdlib312.json_loads`; U1, U4: a `RecursionError`
+  propagates), `trimText` -> `uc_trim_text` (`str.strip`; U2, U3), `fill` -> `uc_fill`
+  (`str.format`), `updateCommand` -> `uc_update_command` (the shim's `update_command`, read at call
+  time, so a rebinding reaches the sentence; asked only in the available arm), `RECORD_KEY` ->
+  `UC_RECORD_KEY` (`kind = "constant"`, `pypi`; ruled, J57-5).
+
+### `[[rebound]]` rows (J97-2)
+
+Five new rows (27 -> 32), `module = "updatecheck.ts"`: `_checked_date`, `_latest_in`,
+`compare_versions`, `_version_shaped`, `_date_prefix`. The shim's `_sync` sets them on the
+generated module while a caller has rebound `_checked_date`, `_latest_in`, `compare_versions`,
+`_VERSION` or `_DATE_PREFIX` on `bantamkit.updatecheck` (the last two through a bridge that asks
+the caller's pattern; `compare_versions` through one that reads its answer by Python's `<` and
+`==`, as the hand-written `decide` did).
+
+### Respellings of `updatecheck.ts` (Node's answer unchanged)
+
+- `loadRecord(path).record` read as a value is refused in the multi-module call (a method name read
+  as a value): `readRecord` destructures `const { record } = loadRecord(path)`.
+- `Object.prototype.hasOwnProperty.call(entry, 'checked_at')` is `Object.hasOwn(entry, ...)`;
+  `record[key]` is `Object.hasOwn(record, key) ? record[key] : undefined` (`_js_own_get`).
+- `versionShaped(text)` and `datePrefix(text)` are names of their own (the rebinding points of
+  `_VERSION` / `_DATE_PREFIX`); `datePrefix` is `DATE_PREFIX.test(text) ? text.slice(0, 10) : null`
+  (the prefix the ASCII pattern admits is its first ten characters), not `exec(text)?.[1]`.
+- `decide` / `updateStatus` / `updateLine` take `command?: string` and ask `updateCommand()` only
+  in the available arm.
+
+Pinned by `runtime-py/tests/test_shim_rebinds_updatecheck.py` (28 rebindings against e2aabb5f's
+answers), `test_updatecheck.py` (the generated modules' imports and adapter names, direct calls
+with values no JSON text holds, a rebound comparator read by Python's rules), `--suite updatecheck`
+and `--suite version` (J97-1's V/U pins unchanged) and `--suite ts2py`.
+
+## J97-3 (#316 G9: `mcpreport.ts` generated)
+
+`runtime-ts/src/mcpreport.ts` is compiled in the G1-G9 call (`_generated/mcpreport.py`). No emitter
+rule is new and no emitter rule changed; no runtime helper was added. Every other generated module
+recompiles byte for byte except `_generated/statusline.py`, whose `resolve_event_log_path` is now
+imported from the generated `mcpreport` instead of the adapters; the runtime is unchanged.
+
+The primitives where the two runtimes answer from their own libraries moved out of the compiled
+source, verbatim or as a new name around code that was there: `runtime-ts/src/mcpreportseams.ts`,
+not compiled.
+
+### Adapters (J97-3)
+
+Eleven rows added and one retired (253 `[[adapter]]` rows -> 263), each with its `why`; each Python
+half is the hand-written `bantamkit/mcpreport.py` code the TypeScript was ported from:
+
+- `readLogText` -> `mr_read_log_text` (`Path.read_text(encoding="utf-8", errors="replace")`,
+  universal newlines; an `OSError` is `None`), `loadsOrNull` -> `mr_loads_or_null`
+  (`stdlib312.json_loads`, `ValueError` is `None`; M2: a `RecursionError` propagates),
+  `timestampMs` -> `mr_timestamp_ms` (the whole hand-written `parse_timestamp`: `re` `\d`, `int()`
+  and its integer arithmetic; M1. One seam for the stamp rather than one for its digits: the
+  generated arithmetic over JS numbers was a third of a small report's time).
+- `callArm` -> `mr_call_arm` (the three call patterns in order, `int()` of the number, seconds
+  times 1000 in Python's integers; M1, M3), `errorTool` -> `mr_error_tool` (`_ERROR_TOOL`).
+- `sortedBy` -> `mr_sorted_by` (`sorted(items, key=key)`: numbers by value, strings by code point,
+  stable; the generated comparator sort cost more than the report), `p50` -> `mr_p50`,
+  `durationText` -> `mr_duration_text` (`sorted`, `min`, `max` and an f-string over Python's
+  integers; M4), `pairKey` -> `mr_pair_key` (the tuple the hand-written dicts were keyed by; P1),
+  `numberText` -> `mr_number_text` (`f"{n}"`), `hostPlatform` -> `mr_host_platform`
+  (`sys.platform`).
+- Retired: `mcpreport.ts` `resolveEventLogPath` (J95-1C's row to the hand-written function), now
+  that the module is compiled; `statusline.ts` imports the generated function.
+
+### `[[rebound]]` rows (J97-3)
+
+Twenty new rows (32 -> 52), `module = "mcpreport.ts"`: `parse_timestamp`, `_clean`,
+`mr_timestamp_ms`, `mr_call_arm`, `mr_error_tool`, `format_timestamp`, `parse_host_line`,
+`pair_calls`, `default_host_log_root`, `resolve_host_log_root`, `host_log_files`, `scan_host_log`,
+`parse_event_line`, `scan_event_log`, `_all_candidates`, `join`, `mr_duration_text`,
+`_lines_or_none`, `escape_ascii`, `render`. The shim's `_sync` sets them on the generated module
+while a caller has rebound the hand-written name they stand for on `bantamkit.mcpreport` (the
+function itself, or for the seams `_TS` / `_DAYS_BEFORE_MONTH`, `_CALL_*`, `_ERROR_TOOL`,
+`_TOOL_TOKEN` / `_SESSION_TOKEN`, `_candidates` and `_p50`), through a bridge that converts the
+generated module's dicts to the dataclasses and back.
+
+### Respellings of `mcpreport.ts` (Node's answer unchanged)
+
+- Renamed imports, `.shift()`, the `process` global, destructured parameters, a method name read
+  as a value (`bucket.values`, `events.events`), `calls.map(anchorMs)` over untyped values and
+  functions defined inside a loop are refused in the subset: `pairCalls` keeps a queue with a head
+  index, `render` walks its buckets and sessions with loops over named interfaces
+  (`DurationBucket`, `SessionCalls`), `buildReport` destructures `const { events: list } = events`,
+  and sort keys are top-level functions handed to `sortedBy`.
+- `join`'s candidate edges come from `allCandidates`: the same predicate (`lo <= ts && ts <= hi`,
+  the bounds computed once per call exactly as the per-pair scan computed them) asked only of the
+  calls of the event's tool; a tool with at most 4,096 pairs asks them all in index order, a busier
+  one is swept by interval (`sweepTool`), and each event's list is ascending as before.
+- `resolveHostLogRoot` asks for the platform and home only when there is no override, as the
+  hand-written `platform or sys.platform` / `home or Path.home()` did.
+
+Pinned by `runtime-py/tests/test_shim_rebinds_mcpreport.py` (36 rebindings against c975baf9's
+answers), `test_mcpreport_seams.py` (each seam's Python half, M3, M4 and P1 per side),
+`test_mcpreport.py` (unchanged), `--suite mcpreport` (J97-1's M1 / M2 pins unchanged; three new
+UNRULED pins for M3 and M4) and `--suite ts2py`.
+
+## J97-4 (#316 G9: `hostinstall.ts` generated)
+
+`runtime-ts/src/hostinstall.ts` is compiled in the G1-G9 call (`_generated/hostinstall.py`). One
+runtime rule is new (G9-1); no emitter rule changed. Every other generated module recompiles byte for
+byte except `_generated/tiers.py`, whose `has_bantamkit_hooks` is now imported from the generated
+`hostinstall` (a `[[rebound]]` name) instead of the adapters, and `_ts2py_runtime.py` (G9-1).
+
+The per-runtime pieces moved out of the compiled source, verbatim or as a new name around code that
+was there: `runtime-ts/src/hostinstallseams.ts`, not compiled.
+
+| rule | what | kind | pinned by |
+|---|---|---|---|
+| G9-1 | `new Map(entries)` / `new Set(items)` whose argument is `undefined` is an empty collection, as with `null`: `_JsMap` / `_JsSet` skip `_JS_UNDEFINED` instead of iterating it. An optional parameter left out reaches the constructor as `_JS_UNDEFINED` (`hostinstall.ts`' `pyDict()` was the first caller); before, a `TypeError` where Node answers an empty Map | runtime (fix) | `tools/ts2py/tests/g9_1.rs` (`mk()`, `mk(undefined)`, `st()`, `st(undefined)` and two filled ones against Node's printed answer); red before (`'_JsUndefined' object is not iterable`) |
+
+### Adapters (J97-4)
+
+Twenty-three rows added and one retired (263 `[[adapter]]` rows -> 285), each with its `why`. Each
+Python half of a `hostinstallseams.ts` row is the hand-written `bantamkit/hostinstall.py` code,
+which the shim keeps, read from `bantamkit.hostinstall` at call time (so a rebinding there is the
+one asked):
+
+- Paths: `configPath` -> `hi_config_path` (`host_config_path`, its refusal included),
+  `settingsPath` -> `hi_settings_path` (`claude_settings_path`), `pathExists` -> `hi_path_exists`
+  (`stdlib312.path_exists`; D11).
+- The file: `readConfig` -> `hi_read_config` (`_read_config`: D2-D5, D7, D12, D14), `writeConfig` ->
+  `hi_write_config` (`_write_config`, `_detected_indent`, `_dump_host_json`, `_write_target`: D8,
+  D13, D14, key order, indent, mode, atomic replace, a symlink written through), `backupTarget` /
+  `backup` -> `hi_backup_target` / `hi_backup`, `probeSettings` -> `hi_probe_settings` (the
+  hand-written `has_bantamkit_hooks`' read and its four caught classes; a `str` from the generated
+  tiers is a `Path`, as the retired row made it; a caller's own object is handed on as given).
+  No seam moves the recursion limit (J97-X, S1: `_hi_level`, which gave the interpreted frames
+  between the shim's entry and the call back to the limit, and the shim's `_headroom` are gone).
+  `_read_config` spells `json.loads` two frames shorter and `_dump_host_json` falls back to an
+  iterative spelling of `json.dumps` (`_dumps_flat`) where the encoder meets the limit, so the
+  command line reads and writes a file nested 988 deep on 3.12-3.14 and, on 3.11, as deep as
+  2ea1bd8e did.
+- The launcher: `ownCommand` -> `hi_own_command` (`this_command`), `ownHookCommand` ->
+  `hi_own_hook_command` (`_own_hook_command`), `hookLine` -> `hi_hook_line` (`hook_command`),
+  `claudeAdd` -> `hi_claude_add` (`_install_via_claude_cli`: D10).
+- Texts and tests: `quoted` -> `hi_quoted` (`repr`), `commandLine` -> `hi_command_line`
+  (`str.rstrip`; D15), `noServers` -> `hi_no_servers` (D1), `keepsEntry` -> `hi_keeps_entry` (D9),
+  `sameEntry` -> `hi_same_entry` (`==`), `entryText` / `wantedText` -> `hi_entry_text` /
+  `hi_wanted_text` (`json.dumps(sort_keys=True)`), `lift` -> `hi_lift`, `truthy` -> `hi_truthy`
+  (`bool`).
+- Node-only (ruled): `npminstall.ts` `keptPrefix` / `keptCli` -> `hi_kept_prefix` / `hi_kept_cli`
+  (`installSelf` and the kept install are not reached from Python).
+- Retired: `tiers.ts` `hasBantamkitHooks` (the row to the hand-written function), now that the
+  module is compiled.
+
+### `[[rebound]]` rows (J97-4)
+
+Twenty-eight new rows (52 -> 80): twenty-seven `module = "hostinstall.ts"` (`HOSTS`, `ENTRY`,
+`InstallError`, `config_key`, `entry_for`, `HOOK_EVENTS`, `HOOK_TIMEOUT`, `_EVENT_NAMES`,
+`HookConsentUnavailable`, `HookDeclined`, `_consent_unavailable`, `HOOK_MARKER_KEY`,
+`HOOK_MARKER_VALUE`, `_hook_entry`, `_is_legacy_ours`, `_is_exactly_ours`, `_is_our_hook`,
+`_is_ours`, `_without_ours`, `_read_hooks`, `_planned_hooks`, `_hook_plan`, `_removal_plan`,
+`_without_markers`, and the refusal builders `_refusal`, `_declined`, `_unavailable`) and
+`storage/tiers.ts` `has_bantamkit_hooks`. The shim's `_resync` sets them on
+the generated modules while a caller has rebound the name on `bantamkit.hostinstall`: a constant or
+class as given (a tuple as the list the generated code iterates), a function through a bridge that
+converts the tagged values to Python's and calls the caller's function as the hand-written call site
+did. A compiled module builds a class it defines without reading its name, so a rebound refusal
+class reaches the compiled code through its builder (`refusal` / `declined` / `unavailable`, which
+build `InstallError` / `HookDeclined` / `HookConsentUnavailable`). `entry_for` is also set while nothing is rebound, to the generated one behind `list(args)` (the
+hand-written `TypeError` sentence for `args` that is no iterable).
+
+### Respellings of `hostinstall.ts` (Node's answer unchanged)
+
+- Functions defined inside a loop are refused in the subset: `withoutMarkers` walks its table with
+  loops over the new top-level `entryWithoutMarkers` / `hookWithoutMarker`, `hasBantamkitHooks`
+  loops over events and entries, and `EVENT_NAMES` is built by a top-level `eventNames()` loop.
+- A computed key in an object literal: `hookEntry` sets `hook[HOOK_MARKER_KEY]` after the literal.
+- Each refusal is built by `refusal(message)`, `declined(message)` or `unavailable(message)`, a
+  function that returns `new <Class>(message)`, so the class can be rebound under mypyc.
+- The per-runtime calls are seam calls with the same arguments in the same order (`configPath`,
+  `readConfig`, `backup`, `writeConfig`, `ownCommand`, ...); `PyDict` is exported for the seams.
+
+Pinned by `runtime-py/tests/test_shim_rebinds_hostinstall.py` (42 rebindings against 82fc1f3c's
+answers and the bytes left in a scratch HOME, on macOS where it was recorded, pure and compiled), `test_hostinstall_seams.py` (the `TypeError`
+sentence, D15, the unknown host's `repr`, a `str` path, the depth), `test_hostinstall.py` and
+`test_hostinstall_hooks.py` (unchanged), `--suite install` and `--suite hooks` (J97-1's pins
+unchanged) and `--suite ts2py`.
+
+## J97-5 (#316 G9: the self-update decision generated)
+
+`runtime-ts/src/selfupdatecore.ts` is compiled in the G1-G9 call (`_generated/selfupdatecore.py`):
+`updateDecide` (everything `--update` does once the index body is in hand: parse, record, compare,
+route, the installer through a seam, the read-back, the report), `latestFromIndexPayload` and every
+sentence. No emitter or runtime rule is new or changed; every other generated module recompiles
+byte for byte. The async shell `runtime-ts/src/selfupdate.ts` (`fetchIndex`, the installer spawn,
+`readInstalledVersion`, `upgradeCommand`, `update`, `runUpdate`) is not compiled (owner ruling
+2026-12-02: async shells are not compiled), nor is the hand-written `fetch_index`, `run_installer`,
+`installed_version` and `upgrade_command` of `bantamkit/selfupdate.py`. `updateDecide` reads its
+three seam fields into locals before calling them: a call through an interface field is refused
+(*unsupported builtin method*), as for every module before it.
+
+### Adapters (J97-5)
+
+Thirteen rows added (285 `[[adapter]]` rows -> 298), each with its `why`, all from
+`runtime-ts/src/selfupdateseams.ts`, not compiled. Each Python half is the hand-written
+`bantamkit/selfupdate.py` code, read from `bantamkit.selfupdate` at call time:
+
+- `refusal` -> `su_refusal` (`UpdateRefused(message)`, the shim's own class), `fill` -> `su_fill`
+  (`str.format`), `article` -> `su_article` (`_article`).
+- Routes: `routeTemplate` -> `su_route_template` (`ROUTES.get`; the two runtimes' route texts
+  differ by construction: pip and npm), `routeText` -> `su_route_text` (the Python fields:
+  `source`, `distribution`, `latest`, `article`, `shape`; Python never builds the upgrade command
+  on this path), `originShape` -> `su_origin_shape`.
+- The index answer: `parseIndexText` -> `su_parse_index_text` (`stdlib312.json_loads`; `NaN` is
+  JSON to CPython), `indexVersion` -> `su_index_version` (pip's report path,
+  `install[0].metadata.version`, `str.strip`: U2; npm's is the top-level `version`, `trim()`).
+- The record: `recordUpdate` -> `su_record_update` (`record_update`: the key, the entry, `now or`,
+  key order, indent, trailing newline, `mkstemp` mode 0600 and the atomic replace; Node's own).
+- The installer: `renderCommand` -> `su_render_command` (`shlex.join`), `printedOrNull` ->
+  `su_printed_or_null` (`str.strip() or None`: U3), `exitedNonZero` -> `su_exited_non_zero`
+  (`!= 0`, so `False` is success and `True` a failure as before), `joinLines` -> `su_join_lines`.
+
+No seam moves the recursion limit (J97-X, S1: `_su_level` is gone). `su_parse_index_text` answers
+`[False, None]` for a `RecursionError` as for a `ValueError` (the NOT_JSON refusal), and the
+hand-written `record_update` writes nothing where its `json.dumps` raises one, as for a record it
+cannot write.
+
+### `[[rebound]]` rows (J97-5)
+
+Three new rows (80 -> 83), `module = "selfupdatecore.ts"`: `latest_from_index_payload`,
+`_version_order` and `_not_landed`. The shim's `_resync` sets them on the generated module while a
+caller has rebound `latest_from_index_payload` or `compare_versions` on `bantamkit.selfupdate`
+(the last two through bridges that call the caller's comparator with the hand-written `==`, `>`
+and `!=` around it). The sentences and `PROGRAM` are synced constants; `ROUTES`, `UpdateRefused`,
+`_article`, `record_update`, `upgrade_command`, `STAMP` and `DISTRIBUTION` are read by the adapter
+halves at call time, so they need no row.
+
+Pinned by `runtime-py/tests/test_shim_rebinds_selfupdate.py` (37 rebindings, 31 of which change an answer, against dfa1f2b3's
+answers and the record left in a scratch HOME), `test_selfupdate_seams.py` (U2 / U3, the pip path
+and `NaN`, the installer's unpacking and `code`, the refusal class, the depth), `test_selfupdate.py`
+(its network gate's allow-lists gain the shim's names), `--suite updatecheck`, `--suite version`
+and `--suite install` (J97-1's pins unchanged) and `--suite ts2py`.
+
+## J97-P (#316 G9: the G9 perf residue)
+
+No emitter or runtime rule is new or changed, and no `[[adapter]]` or `[[rebound]]` row is added
+(298 and 83). Two rows change what their Python half does, behind the same TypeScript call:
+
+- `readConfig` -> `hi_read_config` gains two optional arguments, `member` and `within`
+  (`hostinstallseams.ts`; Node ignores them). `install` passes the host's server key and `ENTRY`,
+  `installHooks` / `removeHooks` pass `hooks`. The Python half reads the file with `_read_config`
+  as before and tags only that member (and, under it, only the `within` entry) as `PyValue`s; every
+  other value is held as `json.loads` read it, `{"t": "held", "v": value}`, which no generated code
+  reads (`_hi_document`). `writeConfig` -> `hi_write_config` hands a held value to `_write_config`
+  as it is (`_hi_untagged`; held values sit only in the top-level dict and the focused member's
+  dict). The shim's `_untag` copies a held value (`_untag(_tag(v))`), so a rebound `_read_hooks`
+  is handed a copy, as before. When `_read_config` is rebound (the shim's `_READ_CONFIG` is not the
+  reader), the whole answer is tagged, as before, so a reader answering values `json.loads` never
+  builds fails where it failed.
+- `probeSettings` -> `hi_probe_settings` gains `member`; `hasBantamkitHooks` passes `hooks`, and
+  the read is `readConfig`'s.
+
+Pinned by `runtime-py/tests/test_hostinstall_seams.py`
+(`test_the_members_nothing_reads_are_written_back_as_read`: integers past 2^53, `1.0`, `-0.0`,
+non-ASCII text and key order outside the member and beside the entry; red when a held value is
+written as its tag), `test_shim_rebinds_hostinstall.py` (a rebound `_read_config` and
+`_read_hooks`), `--suite install`, `--suite hooks`, and J97-4's sweeps (docs/porting.md, *G9 as
+it stands*, J97-P).
+
+`mcpreport.ts` is respelled, behaviour-neutral, in four places the generated Python paid for:
+`escapeAscii` answers a text whose code units are all printable ASCII by one regex test
+(`/^[\x20-\x7e]*$/`, lowered by the existing regex rules) and `text + ''` (a plain string, as the
+walk built; `test_mcpreport_seams.py::test_escape_ascii_hands_back_a_plain_string`, red with the
+`+ ''` dropped); `pairCalls` and `render` read each record field once; `join` sorts a group only
+when it holds more than one value. Node's answers are unchanged (`npm test`, `--suite mcpreport`).

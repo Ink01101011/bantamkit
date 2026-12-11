@@ -711,6 +711,68 @@ def test_script_and_style_bodies_are_not_document_text(tmp_path):
     assert "leaked" not in joined and "color:red" not in joined
 
 
+# G8 DH1 (owner ruling of 2026-12-10, landed in J98-2): the reader follows CPython 3.12.13's
+# `HTMLParser` on every Python. Each literal is 3.12.13's answer and the Node port's; CPython
+# 3.13.18 and 3.14.10's own parser answered the value after `#` before J98-2 (measured).
+HTML_312 = [
+    ("<p>a</p><!--><p>b</p><!---><p>c</p>", ("a", "c")),  # 3.13+: ("a", "b", "c")
+    ("<!--->x<!--x--!-->", ()),  # 3.13+: ("x",)
+    ("</a b><!--->x<!--->x<![endif]>", ("x",)),  # 3.13+: ("x x",)
+    ("</p><!--><<<!-- x -->>", (">",)),  # 3.13+: ("< < >",)
+]
+
+
+@pytest.mark.parametrize(("markup", "rows"), HTML_312)
+def test_html_is_read_as_cpython_3_12_reads_it_on_every_python(markup, rows):
+    assert docread.html_rows(markup) == rows
+
+
+def test_the_html_parser_is_cpython_3_12_13s_verbatim():
+    import sys
+    from pathlib import Path
+
+    from bantamkit import _htmlparser312
+
+    source = Path(_htmlparser312.__file__).read_text(encoding="utf-8")
+    body = source.split("\n\n", 1)[1]
+    assert body.startswith('"""A parser for HTML and XHTML."""')
+    if sys.version_info[:3] == (3, 12, 13):
+        import html.parser
+
+        assert body == Path(html.parser.__file__).read_text(encoding="utf-8")
+    assert issubclass(docread._HtmlText, _htmlparser312.HTMLParser)
+
+
+# Every path the reader's parser takes: text with a reference, a comment, a table, an attribute
+# with a reference, a processing instruction, a declaration, script content, an end tag with junk.
+_EVERY_PATH = (
+    '<!DOCTYPE html><p>a &amp; b</p><!-- c --><table><tr><td>1</td><td x="&lt;">2</td></tr>'
+    "</table><?pi?><script>s</script></p junk><![CDATA[d]]><br/>e"
+)
+
+
+def test_the_reader_never_parses_with_the_interpreters_own_html_parser(monkeypatch):
+    """G8 DH1 held by BEHAVIOUR on every Python, the 3.11 and 3.12 CI runs included: there the
+    interpreter's own `HTMLParser` answers as 3.12.13's (3.11.15 and 3.12.13 differ only in how
+    `__init__` / `reset` reach the base class), so `HTML_312` cannot tell a reader that went back
+    to it from the vendored one. Every method the interpreter's `html.parser.HTMLParser` defines
+    is made to raise, and the reader still reads (J98-X; J98-R's P-DH1 revert goes red here)."""
+    import html.parser
+
+    def reached(*_args, **_kwargs):
+        raise AssertionError("the interpreter's own html.parser.HTMLParser was reached")
+
+    stdlib = html.parser.HTMLParser
+    names = [n for n, v in vars(stdlib).items() if callable(v) and not n.startswith("__")]
+    assert len(names) > 10, names
+    expected = ("a & b", "1\t2", "e")
+    assert docread.html_rows(_EVERY_PATH) == expected
+    for name in names:
+        monkeypatch.setattr(stdlib, name, reached)
+    assert docread.html_rows(_EVERY_PATH) == expected
+    assert docread.html_rows(HTML_312[0][0]) == HTML_312[0][1]
+
+
 def test_a_plain_html_file_is_read(tmp_path):
     path = tmp_path / "page.html"
     path.write_bytes(b"<html><body><h1>Title &amp; more</h1><p>Body</p></body></html>")

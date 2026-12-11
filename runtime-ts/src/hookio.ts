@@ -21,11 +21,11 @@
  *   Python half reads the shim's `bantamkit.memory.retrieval.W_CONTEXT`, which is what it sets).
  * - `nativeRealpath`: `os.path.realpath` as each runtime has it for the native-mirror check: the
  *   J74-4 port here (`realDir` on win32), `os.path.realpath` there (`ntpath`'s on win32).
- * - `sameStore`: SessionStart's "the project store is not the profile store": `path.resolve` of
- *   both here, `os.path.realpath` of both there (a link to the profile is the same store on the
- *   reference and a second one here). Kept as each runtime had it: the owner's 2026-12-05 "as Node"
- *   was not landed (J95-F: Node's answer exports the profile into the host's native memory) and is
- *   back with the owner; pinned UNRULED, `--suite hooks` `same-store/…` (J95-D).
+ * - `sameStore`: SessionStart's "the project store is not the profile store": a realpath of both,
+ *   compared (owner ruling G7-1 of 2026-12-10, landed in J98-1): `nativeRealpath` here,
+ *   `os.path.realpath` there, so a project store that is a link to the profile store is the same
+ *   store on both and nothing of the profile is exported into the host's native memory. Node moved
+ *   (it compared `path.resolve` of both, J95-F's unsafe answer); `--suite hooks` `same-store/…`.
  * - `cutOut`: the auto-compact report's cut, in UTF-16 code units here and code points there
  *   (job62 row 7, a ruled difference that stays until a ruling repairs it in both).
  * - `promptChars`: the prompt fingerprint's `chars`, UTF-16 code units here and code points there
@@ -336,9 +336,12 @@ export function contextWeight(): number {
   return W_CONTEXT;
 }
 
-/** Whether SessionStart's project store is the profile store, as this runtime has always judged it. */
+/**
+ * Whether SessionStart's project store is the profile store: a realpath of each, compared (owner
+ * ruling G7-1, 2026-12-10), so a store reached through a link is the store it links to.
+ */
 export function sameStore(store: string, profile: string): boolean {
-  return path.resolve(store) === path.resolve(profile);
+  return nativeRealpath(store) === nativeRealpath(profile);
 }
 
 /** `text.slice(0, n)`: UTF-16 code units (the reference cuts code points; job62 row 7). */

@@ -17,6 +17,10 @@
  *     differ. Not ruled in docs/porting.md and not fixed: the owner rules each one. They go
  *     through the reference's `summaries` route (rows by digest), because one of them renders
  *     a 10,000,000-byte row on the port.
+ *   - `ruled` (J98-2): a shape of `unruled` the owner RULED on 2026-12-10 (`G8_RULINGS` below;
+ *     docs/porting.md, *G8 as it stands*), now answered alike: compared side to side (the full
+ *     answer, no `ruling:`) and held to ONE literal (`pin` in `reader_j96.pins.json`) on each
+ *     side, so the ruled answer cannot move on either runtime, or on both at once.
  *
  * `BANTAMKIT_J96_RECORD=<file>` makes the suite write the observed per-side answers as a pins
  * file instead of comparing them (the J95 `--j95b-record` idea, as an environment variable
@@ -32,6 +36,34 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const PINS = join(HERE, 'reader_j96.pins.json');
 export const UNRULED_J96 = 'UNRULED DIVERGENCE (J96-1): not ruled in docs/porting.md and not fixed; ';
 export const UNRULED_J96P = 'UNRULED DIVERGENCE (J96-P): not ruled in docs/porting.md and not fixed; ';
+
+/**
+ * The owner's rulings of 2026-12-10 on the shapes below (G8; landed in J98-2): the row id and
+ * the side whose answer both runtimes now give ("neither": one new answer on both). A file named
+ * here leaves `unruled` for `ruled`.
+ */
+export const G8_RULINGS = {
+  'j96-local-name-differs.xlsx': { id: 'DZ1', side: 'Python' },
+  'j96-name-holds-a-nul.xlsx': { id: 'DZ2', side: 'Python' },
+  'j96-name-utf8-flag-invalid-bytes.xlsx': { id: 'DZ3', side: 'neither (one reader error)' },
+  'j96-rel-target-trailing-slash.xlsx': { id: 'DZ4', side: 'Python' },
+  'j96-entity-amplification-sheet.xlsx': { id: 'DX1', side: 'Python' },
+  'j96-entity-amplification-shared-strings.xlsx': { id: 'DX1', side: 'Python' },
+  'j96-element-nesting-20000.xlsx': { id: 'DX2', side: 'Python' },
+  'j96-comment-holds-double-dash.xlsx': { id: 'DX3', side: 'Python' },
+  'j96-pi-target-XML.xlsx': { id: 'DX4', side: 'Python' },
+  'j96-xml-decl-shift_jis.xlsx': { id: 'DX5', side: 'Node' },
+  'j96-xml-decl-utf-7.xlsx': { id: 'DX5', side: 'Node' },
+  'j96-xml-decl-windows-874.xlsx': { id: 'DX6', side: 'Node' },
+  'j96-xml-decl-version-2.0.xlsx': { id: 'DX7', side: 'Python' },
+  'j96-charset-unicode-escape-lone-surrogate.mht': { id: 'DC3', side: 'Node (UTF-8)' },
+  'j96-charset-backslash-escape.mht': { id: 'DC6', side: 'Python' },
+  'j96-charset-trailing-comment.mht': { id: 'DC6', side: 'Python' },
+  'j96-charset-single-quotes.mht': { id: 'DC6', side: 'Python' },
+  'j96-charset-doubled-quotes.mht': { id: 'DC6', side: 'Python' },
+  'j96p-rels-of-dot-segment-member-normalised.xlsx': { id: '.rels', side: 'Node' },
+  'j96p-rels-of-dot-segment-member-as-written.xlsx': { id: '.rels', side: 'Node' },
+};
 
 // ------------------------------------------------------------------ a raw zip writer
 //
@@ -242,8 +274,9 @@ function htmlShapes() {
     'noscript': `${H}<noscript><p>a</p></noscript><p>b</p>`,
     'template': `${H}<template><p>a</p></template><p>b</p>`,
     // CPython 3.13 and 3.14 changed `HTMLParser`'s abrupt comment (`<!-->`): measured by J96-1,
-    // their hand-written reader answers 3 rows here where 3.12.13 and the port answer 2. A
-    // `--python <3.13 venv>` run of this suite goes red on this file, which is the point.
+    // their hand-written reader answered 3 rows here where 3.12.13 and the port answer 2. G8 DH1
+    // (J98-2) vendors 3.12.13's parser on every Python, so a `--python <3.13 / 3.14 venv>` run
+    // agrees; it went red on this file before, which was the point.
     'comment-abrupt': `${H}<p>a</p><!--><p>b</p><!---><p>c</p>`,
     'comment-bang-close': `${H}<p>a</p><!-- x --!><p>b</p>`,
     'comment-unclosed': `${H}<p>a</p><!-- x <p>b</p>`,
@@ -330,6 +363,103 @@ function textShapes() {
 }
 
 /** Zip shapes both readers answer alike. */
+/**
+ * J98-2: the edges of the zip rulings (G8 DZ1-DZ3), both runtimes answering alike since. The
+ * local-header check decodes the LOCAL name strictly under its flag bit 11 (a `UnicodeDecodeError`
+ * escapes on both, as CPython's `ZipFile.open` lets it), runs before the encrypted check, and
+ * compares against the central name BEFORE its NUL cut, so a sheet whose name holds a NUL in
+ * both headers is listed cut and read.
+ */
+function j98ZipShapes() {
+  return {
+    'zip-local-name-not-utf8.xlsx': rawZip(book({ lname: latin('xl/worksheets/sheet\xff.xml'), flags: 0x800 })),
+    'zip-local-name-differs-encrypted.xlsx': rawZip(book({ lname: 'xl/worksheets/OTHER.xml', flags: 0x1 })),
+    'zip-local-name-differs-in-case.xlsx': rawZip(book({ lname: 'xl/worksheets/SHEET1.xml' })),
+    'zip-sheet-name-holds-a-nul.xlsx': rawZip(book({ cname: latin(`${SH}\x00junk`), lname: latin(`${SH}\x00junk`) })),
+    'zip-sheet-name-nul-local-differs.xlsx': rawZip(book({ cname: latin(`${SH}\x00junk`), lname: latin(`${SH}\x00JUNK`) })),
+    'zip-media-name-not-utf8-flagged.xlsx': rawZip([...book(), member(latin('xl/media/\xc3.png'), 'x', { flags: 0x800 })]),
+  };
+}
+
+/**
+ * J98-2: the edges of the XML rulings (G8 DX1-DX7), both runtimes answering alike since: expat's
+ * comment, reserved-target and version rules where the J96 shapes did not reach (a comment ending
+ * `--->`, `<?xml?>` inside the internal subset, versions `""` / `1` / `1:0`), the amplification
+ * guard at 10^9 characters and through an attribute, deep nesting inside a cell, and the
+ * Shift_JIS / windows-874 / UTF-7 decoders on the bytes where ICU's tables and CPython's codecs
+ * part (0x7F and 0x80 in Shift_JIS, the C1 bytes of windows-874, the `ms932` and `utf7` labels).
+ */
+function j98XmlShapes() {
+  const cell = (t) => sheet(cellRow(t));
+  const decl = (enc, body) =>
+    Buffer.concat([latin(`<?xml version="1.0" encoding="${enc}"?><worksheet ${NS}><sheetData>${cellRow('').split('<t></t>')[0]}<t>`), body, latin(`</t>${cellRow('').split('<t></t>')[1]}</sheetData></worksheet>`)]);
+  const deep = (n) => `${'<d>'.repeat(n)}${'</d>'.repeat(n)}`;
+  return {
+    'xml-comment-ends-three-dashes.xlsx': xmlBook(`<!-- c --->${cell('x')}`),
+    'xml-comment-double-dash-in-shared-strings.xlsx': xmlBook(sheet('<row r="1"><c r="A1" t="s"><v>0</v></c></row>'), `<sst ${NS}><si><t>a</t><!-- a -- b --></si></sst>`),
+    'xml-comment-empty.xlsx': xmlBook(`<!---->${cell('x')}`),
+    'xml-pi-xml-in-internal-subset.xlsx': xmlBook(`<!DOCTYPE worksheet [<?xml x?>]>${cell('x')}`),
+    'xml-pi-target-xml-stylesheet.xlsx': xmlBook(`<?xml-stylesheet href="a.css"?>${cell('x')}`),
+    'xml-pi-target-Xml-at-start.xlsx': xmlBook(`<?Xml version="1.0"?>${cell('x')}`),
+    'xml-decl-version-empty.xlsx': xmlBook(`<?xml version=""?>${cell('x')}`),
+    'xml-decl-version-1.xlsx': xmlBook(`<?xml version='1' encoding='utf-8'?>${cell('x')}`),
+    'xml-decl-version-colon.xlsx': xmlBook(`<?xml version="1:0"?>${cell('x')}`),
+    'xml-entity-amplification-1e9.xlsx': xmlBook(sheet(cellRow('&i;'), laughs(8))),
+    'xml-entity-amplification-attribute.xlsx': xmlBook(sheet('<row r="1"><c r="A1" s="&g;" t="inlineStr"><is><t>x</t></is></c></row>', laughs(6))),
+    'xml-entity-chain-under-the-threshold.xlsx': xmlBook(sheet(cellRow('&e;'), laughs(4))),
+    'xml-nesting-100000-in-a-cell.xlsx': xmlBook(sheet(`<row r="1"><c r="A1" t="inlineStr"><is><t>x</t>${deep(100000)}</is></c></row>`)),
+    'xml-decl-ms932.xlsx': xmlBook(decl('MS932', Buffer.from([0x93, 0xfa, 0x96, 0x7b]))),
+    'xml-decl-shift_jis-byte-7f.xlsx': xmlBook(decl('Shift_JIS', Buffer.from([0x61, 0x7f]))),
+    'xml-decl-shift_jis-byte-1c.xlsx': xmlBook(decl('Shift_JIS', Buffer.from([0x61, 0x1c]))),
+    'xml-decl-shift_jis-byte-80.xlsx': xmlBook(decl('Shift_JIS', Buffer.from([0x61, 0x80]))),
+    'xml-decl-shift_jis-after-a-bom.xlsx': xmlBook(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), decl('Shift_JIS', Buffer.from([0x93, 0xfa]))])),
+    'xml-decl-windows-874-c1-byte.xlsx': xmlBook(decl('windows-874', Buffer.from([0xe4, 0x81, 0x80]))),
+    'xml-decl-dos-874.xlsx': xmlBook(decl('dos-874', Buffer.from([0xe4, 0xb7, 0xc2]))),
+    'xml-decl-utf7-label.xlsx': xmlBook(decl('utf7', latin('+AGE-'))),
+  };
+}
+
+/**
+ * J98-2: the edges of the charset rulings, both runtimes answering alike since. DC6: the
+ * `Content-Type` parameters as `email.policy.default` parses and re-renders them before
+ * `get_param` reads them (a comment before the value, RFC 2231 `charset*` and its sections, an
+ * encoded word inside the quotes, a comment that never closes, a quote inside a comment, a
+ * duplicate name, the empty RFC 2231 value whose `IndexError` escapes `email`, a UTF-16 RFC 2231
+ * value whose `UnicodeDecodeError` does). DC3-DC5: the text codecs read as UTF-8.
+ */
+function j98CharsetShapes() {
+  return {
+    'charset-comment-before-the-value.mht': mime('charset=(c)cp1252', 'caf=E9'),
+    'charset-rfc2231.mht': mime("charset*=us-ascii'en'cp1252", 'caf=E9'),
+    'charset-rfc2231-sections.mht': mime('charset*0=cp; charset*1=1252', 'caf=E9'),
+    'charset-rfc2231-quoted.mht': mime(`charset*="utf-8''cp1252"`, 'caf=E9'),
+    'charset-encoded-word-in-quotes.mht': mime('charset="=?us-ascii?q?cp1252?="', 'caf=E9'),
+    'charset-comment-never-closes.mht': mime('charset=cp1252 (c', 'caf=E9'),
+    'charset-quote-in-a-comment.mht': mime('format=flowed (a"b); charset=cp1252', 'caf=E9'),
+    'charset-duplicate-name-unquoted.mht': mime('charset=cp1252; charset=utf-8', 'caf=E9'),
+    'charset-rfc2231-empty-value.mht': mime(`charset*="utf-8''"`, 'caf=E9'),
+    'charset-rfc2231-utf16-truncated.mht': mime("charset*=utf-16''%00c%00p", 'caf=E9'),
+    'charset-raw-unicode-escape.mht': mime('charset=raw_unicode_escape', 'caf\\u00e9 =C3=A9', 'quoted-printable'),
+    'charset-charmap.mht': mime('charset=charmap', 'caf=C3=A9 =E9'),
+    'charset-punycode.mht': mime('charset=punycode', 'abc-def'),
+  };
+}
+
+/**
+ * J98-2, G8 DH1: markup CPython 3.13.x / 3.14.x's own `HTMLParser` reads differently from
+ * 3.12.13's (measured: 505 of 20,000 seeded fragments), which the reader now vendors on every
+ * Python. A `--python <3.13 or 3.14 interpreter>` run of this suite holds them to 3.12's answer.
+ */
+function j98HtmlShapes() {
+  const H = '<html><body>';
+  return {
+    'comment-bang-close.html': `${H}<p>a</p><!-- x --!><p>b</p><!--->x<!--x--!--><p>c</p>`,
+    'comment-abrupt-then-text.html': `${H}</a b><!--->x<!--->x<![endif]><p>d</p>`,
+    'abrupt-comment-angle-run.html': `${H}</p><!--><<<!-- x -->><p>e</p>`,
+    'noframes-comment.html': `${H}&amp;--!><!--->x&><noframes><!--x--!--></p\n><!---></a b><p>f</p>`,
+  };
+}
+
 function zipShapes() {
   const plain = SHEET;
   const half = Math.floor(plain.length / 2);
@@ -443,9 +573,9 @@ function unruledShapes() {
       bytes: rawZip(book({}, decl('Shift_JIS', '日本', sjis))),
       why: 'an XML declaration naming a multi-byte codec: pyexpat raises `ValueError: multi-byte encodings are not supported`, which escapes `extract` as a bare ValueError; the port decodes through TextDecoder and reads `日本`. Same for EUC-JP, GBK and Big5 below. J96-1 recommends the port\'s reading, or a DocumentReadError on both.',
     },
-    'xml-decl-euc-jp.xlsx': { bytes: rawZip(book({}, decl('EUC-JP', '日本', eucjp))), why: 'as xml-decl-shift_jis.xlsx, for EUC-JP.' },
-    'xml-decl-gbk.xlsx': { bytes: rawZip(book({}, decl('GBK', '中文', gbk))), why: 'as xml-decl-shift_jis.xlsx, for GBK.' },
-    'xml-decl-big5.xlsx': { bytes: rawZip(book({}, decl('Big5', '中文', big5))), why: 'as xml-decl-shift_jis.xlsx, for Big5.' },
+    'xml-decl-euc-jp.xlsx': { bytes: rawZip(book({}, decl('EUC-JP', '日本', eucjp))), why: 'as xml-decl-shift_jis.xlsx, for EUC-JP. Ruled "Node" (G8 DX5, 2026-12-10) but NOT landed by J98-2: Node\'s ICU decoder reads 25 sequences CPython\'s codecs do not (0x8E 0xE0-0xE2, 0x8F 0xA2 0xB7, 0x8F 0xF3 0xA1 onward), a table the tree does not have; still UNRULED here.' },
+    'xml-decl-gbk.xlsx': { bytes: rawZip(book({}, decl('GBK', '中文', gbk))), why: 'as xml-decl-shift_jis.xlsx, for GBK. Ruled "Node" (G8 DX5, 2026-12-10) but NOT landed by J98-2: Node\'s gbk decoder follows GB18030-2022 (20 two- and four-byte sequences map elsewhere than CPython\'s gb18030, which is 2005), a table the tree does not have; still UNRULED here.' },
+    'xml-decl-big5.xlsx': { bytes: rawZip(book({}, decl('Big5', '中文', big5))), why: 'as xml-decl-shift_jis.xlsx, for Big5. Ruled "Node" (G8 DX5, 2026-12-10) but NOT landed by J98-2: Node\'s ICU Big5 differs from every CPython Big5 codec on over 6,000 two-byte sequences, a table the tree does not have; still UNRULED here.' },
     'xml-decl-utf-7.xlsx': {
       bytes: rawZip(book({}, Buffer.from(`<?xml version="1.0" encoding="UTF-7"?>${sheet(cellRow('x'))}`))),
       why: 'an XML declaration naming UTF-7: pyexpat raises `ValueError: multi-byte encodings are not supported`; the port raises `LookupError: unknown encoding: utf-7`. Both escape `extract`, as different classes. J96-1 recommends one DocumentReadError on both.',
@@ -493,6 +623,26 @@ function unruledShapes() {
  * (`relsMemberOf`, `test_docread_seams.py`); `docread.ts` at 9831c24e joined the same way, so it
  * predates the generated reader.
  */
+/**
+ * J98-2: the `.rels` ruling's other edge, a `..` segment (`xl/worksheets/../worksheets/
+ * sheet1.xml`), its relationships at the normalised path: both look there since the ruling.
+ */
+function j98RelsShapes() {
+  const written = 'xl/worksheets/../worksheets/sheet1.xml';
+  const drawingRels = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>';
+  return {
+    'rels-of-dotdot-segment-member.xlsx': rawZip([
+      member('[Content_Types].xml', CT),
+      member('xl/workbook.xml', WB),
+      member('xl/_rels/workbook.xml.rels', wbRels(`/${written}`)),
+      member(written, SHEET),
+      member('xl/worksheets/_rels/sheet1.xml.rels', drawingRels),
+      member('xl/media/image1.png', 'png'),
+    ]),
+  };
+}
+
 function unruledShapesJ96P() {
   const written = 'xl/./worksheets/sheet1.xml';
   const drawingRels = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
@@ -517,7 +667,6 @@ function unruledShapesJ96P() {
   };
 }
 
-/** Every file this lib adds, as `{agree: {name: bytes}, unruled: {name: {bytes, why, unit}}}`. */
 /**
  * J96-X: two Python halves no case could tell from a wrong one (J96-R's mutations M1 and M3).
  *
@@ -547,10 +696,19 @@ function j96xShapes() {
   };
 }
 
+/**
+ * Every file this lib adds, as `{agree: {name: bytes}, unruled: {name: {bytes, why, unit}},
+ * ruled: {name: {bytes, why, unit, id, side}}}`.
+ */
 export function j96Files() {
   const agree = {};
   for (const [k, v] of Object.entries(j96xShapes())) agree[`j96x-${k}`] = v;
   for (const [k, v] of Object.entries(zipShapes())) agree[`j96-zip-${k}`] = v;
+  for (const [k, v] of Object.entries(j98ZipShapes())) agree[`j98-${k}`] = v;
+  for (const [k, v] of Object.entries(j98XmlShapes())) agree[`j98-${k}`] = v;
+  for (const [k, v] of Object.entries(j98CharsetShapes())) agree[`j98-${k}`] = v;
+  for (const [k, v] of Object.entries(j98HtmlShapes())) agree[`j98-${k}`] = Buffer.from(v, 'utf8');
+  for (const [k, v] of Object.entries(j98RelsShapes())) agree[`j98-${k}`] = v;
   for (const [k, v] of Object.entries(xmlShapes())) agree[`j96-xml-${k}.xlsx`] = xmlBook(v);
   for (const [k, v] of Object.entries(xmlEncodedShapes())) agree[`j96-${k}.xlsx`] = rawZip(book({}, v));
   for (const [k, v] of Object.entries(htmlShapes())) agree[`j96-html-${k}.html`] = Buffer.from(v, 'utf8');
@@ -564,9 +722,15 @@ export function j96Files() {
   // (`stdlib312.codec_decode`) the label falls back to UTF-8 (migration row 79).
   agree['j96p-mime-charset-holds-a-nul.mht'] = mime(`charset="UTF-8${String.fromCharCode(0)}"`, 'caf=C3=A9');
   const unruled = {};
-  for (const [k, v] of Object.entries(unruledShapes())) unruled[`j96-${k}`] = { ...v, unit: 'J96-1' };
-  for (const [k, v] of Object.entries(unruledShapesJ96P())) unruled[`j96p-${k}`] = { ...v, unit: 'J96-P' };
-  return { agree, unruled };
+  const ruled = {};
+  const place = (name, v) => {
+    const r = G8_RULINGS[name];
+    if (r === undefined) unruled[name] = v;
+    else ruled[name] = { ...v, ...r };
+  };
+  for (const [k, v] of Object.entries(unruledShapes())) place(`j96-${k}`, { ...v, unit: 'J96-1' });
+  for (const [k, v] of Object.entries(unruledShapesJ96P())) place(`j96p-${k}`, { ...v, unit: 'J96-P' });
+  return { agree, unruled, ruled };
 }
 
 /**

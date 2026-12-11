@@ -29,27 +29,33 @@
  * reference pins `updatecheck.PROGRAM is selfupdate.PROGRAM`.
  *
  * `compareVersions` IS IMPORTED, because ordering is the part that can be WRONG. It comes from
- * `npminstall.ts`, which is where it lives and which `selfupdate.ts` re-exports rather than
- * owns — so this is the same function the flag uses, not a copy that agrees today. There is no
- * second comparator in this codebase and this module does not add one; `0.9.0` against
- * `0.10.0` is the pair that says so, and `test/updatecheck.test.mjs` both runs it and pins
- * structurally that nothing comparator-shaped is defined here.
+ * `versioncmp.ts` (J97-2; `npminstall.ts` before), which is where it lives and which
+ * `npminstall.ts` and `selfupdate.ts` re-export rather than own — so this is the same function
+ * the flag uses, not a copy that agrees today. There is no second comparator in this codebase and
+ * this module does not add one; `0.9.0` against `0.10.0` is the pair that says so, and
+ * `test/updatecheck.test.mjs` both runs it and pins structurally that nothing comparator-shaped
+ * is defined here.
  *
- * NO NEW DEPENDENCY: `node:fs`, `node:os`, `node:path` and `node:url`. The `str.format` substitution the
- * reference gets from CPython is the four lines of `fill` below — `selfupdate.ts` has the same
- * four and cannot be imported for them, for the reason two paragraphs up.
+ * COMPILED TO PYTHON (#316 G9, J97-2): `_generated/updatecheck.py`, under the shim
+ * `bantamkit/updatecheck.py`. The read, the JSON parse, the trim and the update command are
+ * `updateseams.ts` (not compiled), where each runtime answers from its own library: U1-U4 of
+ * J97-1 are as the owner ruled them on 2026-12-10, one answer on both (J97-L).
+ *
+ * NO NEW DEPENDENCY: `node:os`, `node:path` and the two modules above (`node:fs` and `node:url`
+ * are reached through `updateseams.ts`). The `str.format` substitution the reference gets from
+ * CPython is the four lines of `fill` below — `selfupdate.ts` has the same four and cannot be
+ * imported for them, for the reason two paragraphs up.
  *
  * Layer 5 (Composition): this module reads one file off the operator's home directory and
  * exists to be called from `mcp/status.ts`. It imports no MCP surface and reaches no network.
  */
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-import { compareVersions } from './npminstall.js';
+import { fill, parseRecordText, readRecordText, RECORD_KEY, trimText, updateCommand } from './updateseams.js';
+import { compareVersions } from './versioncmp.js';
 
-export { compareVersions };
+export { compareVersions, updateCommand };
 
 /**
  * The command the operator types — the one word that is true on npm and on PyPI both.
@@ -62,9 +68,10 @@ export const PROGRAM = 'bantamkit-mcp';
 
 /**
  * The key of the record THIS runtime reads. Divergent by construction: the reference reads
- * `pypi`. Registered as a `docs/porting.md` divergence row by J57-5.
+ * `pypi`. Registered as a `docs/porting.md` divergence row by J57-5. Since J97-2 it is the seam
+ * `updateseams.RECORD_KEY`, so the compiled Python module reads `pypi` as the reference does.
  */
-export const KEY = 'npm';
+export const KEY: string = RECORD_KEY;
 
 /**
  * The two path components, spelled once. `.bantamkit` under a HOME is this toolbox's own
@@ -91,21 +98,6 @@ export const UPDATE_NEVER = 'update: never checked.';
 export const UPDATE_AVAILABLE =
   'update: {program} {installed} is running; the package index has {latest} — run ' +
   '`{command}`, then reconnect the host.';
-
-/**
- * The command `UPDATE_AVAILABLE` tells the operator to run: THIS node, absolute (job66/#171).
- *
- * WAS: `` `{program} --update` ``, the bare command, which `--install` puts only in
- * `<prefix>/node_modules/.bin` — on nobody's PATH — so the sentence answered `command not
- * found` from a GUI-launched host's shell. `process.execPath` and this build's own `cli.js`
- * (the sibling of this module in `dist/`), each double-quoted, need no PATH and hold a home
- * directory with a space in it. The reference fills in `sys.executable -m bantamkit.mcpserver`
- * instead; the TEMPLATE stays byte-identical and the filling is the `docs/porting.md` row
- * *the update command names each runtime's own interpreter*.
- */
-export function updateCommand(): string {
-  return `"${process.execPath}" "${fileURLToPath(new URL('./cli.js', import.meta.url))}" --update`;
-}
 
 /** Names the date because the record may be months old. */
 export const UPDATE_CURRENT = 'update: {program} {installed} is current as of {date}.';
@@ -170,34 +162,8 @@ const VERSION = /^[0-9]+(?:\.[0-9A-Za-z_+-]+)*$/;
  */
 const DATE_PREFIX = /^([0-9]{4}-[0-9]{2}-[0-9]{2})/;
 
-/**
- * UTF-8, STRICTLY. `readFileSync(path, 'utf8')` would substitute U+FFFD for an undecodable
- * byte and hand this module a string the reference raises on, so a half-written record would be
- * a different state on the two sides. Decoding the bytes with `fatal` makes it the same one.
- *
- * `ignoreBOM` IS LEFT AT ITS DEFAULT OF `false`, WHICH STRIPS A LEADING BOM, AND THAT IS LOAD
- * BEARING. The reference reads with `utf-8-sig` for exactly this reason: WHAT HAS TO BE
- * ACCEPTED IS THE THREE BYTES `EF BB BF`, WHOEVER WROTE THEM, and a record a reader can plainly
- * act on is not "a shape this reader cannot act on". Setting `ignoreBOM: true` here would leave
- * the BOM in the string, `JSON.parse` would refuse it, and this side would call a perfectly good
- * record broken. The `available|current|ahead/utf-8-bom` arms in
- * `tools/conformance/suites/updatecheck.mjs`, with `unreadable/bom-not-json` as their control,
- * are what hold the two sides together on it; it is NOT a `docs/porting.md` divergence, because
- * there is no difference left to register.
- *
- * AMENDED 2026-09-21 (J62-16). This comment used to justify the setting with the sentence
- * "PowerShell's `Set-Content` and `Out-File` write UTF-8 WITH a BOM by default". THAT SENTENCE
- * IS VERSION-QUALIFIED AND HAD NEVER BEEN RUN. Measured in `mcr.microsoft.com/powershell:latest`
- * — PowerShell 7.4.2 (Core, Ubuntu 22.04, linux/amd64) — `Set-Content`, `Out-File`, `>` and
- * `Add-Content` ALL write UTF-8 with NO BOM, `-Encoding utf8` is the alias of `utf8NoBOM`, and
- * `EF BB BF` appears only under an explicit `-Encoding utf8BOM`. So it is FALSE of PowerShell 6+
- * on every platform, and UNMEASURED for WINDOWS PowerShell 5.1, which needs a Windows kernel
- * this machine does not have. The setting does not depend on it either way: `-Encoding utf8BOM`,
- * Notepad before 2019 and any editor set to "UTF-8 with BOM" all produce the same three bytes,
- * and this reader's business is the bytes, not the writer. The reference's `load_record`
- * docstring carries the same amendment.
- */
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
+// The read is `updateseams.readRecordText` (J97-2): a fatal UTF-8 decode that strips one BOM,
+// as the reference's `utf-8-sig`. Its doc comment carries the argument for both settings.
 
 /**
  * Which of the five states, and the one line that says so.
@@ -217,16 +183,8 @@ export interface LoadedRecord {
   record: Record<string, unknown> | null;
 }
 
-/**
- * `{name}` substitution, the four lines of `str.format` these sentences use.
- *
- * `selfupdate.ts` exports the same function and this module may not import it (see the module
- * docstring). Kept to exactly the braces the five sentences carry: a missing key is left alone
- * rather than rendered as `undefined`, which is what makes a typo visible instead of silent.
- */
-function fill(template: string, values: Readonly<Record<string, string>>): string {
-  return template.replace(/\{([a-z]+)\}/g, (whole, name: string) => values[name] ?? whole);
-}
+// `{name}` substitution is `updateseams.fill` (J97-2): `str.format` in the reference, the four
+// lines of `String.prototype.replace` here.
 
 /**
  * `<homedir>/.bantamkit/update-check.json`. Never relative to a cwd.
@@ -253,22 +211,13 @@ export function recordPath(home: string = homedir()): string {
  * reason.
  */
 export function loadRecord(path: string = recordPath()): LoadedRecord {
-  let text: string;
-  try {
-    text = UTF8.decode(readFileSync(path));
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return { source: SOURCE_ABSENT, record: null };
-    // Everything else is a state, not an exception: `EISDIR`, `EACCES`, and the `TypeError`
-    // a fatal `TextDecoder` throws on bytes that are not UTF-8.
-    return { source: SOURCE_UNREADABLE, record: null };
-  }
-  let payload: unknown;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    return { source: SOURCE_UNREADABLE, record: null };
-  }
+  const [found, text] = readRecordText(path);
+  if (!found) return { source: SOURCE_ABSENT, record: null };
+  // Everything else is a state, not an exception: `EISDIR`, `EACCES`, and bytes that are not
+  // UTF-8 (`updateseams.readRecordText`).
+  if (text === null) return { source: SOURCE_UNREADABLE, record: null };
+  const [parsed, payload] = parseRecordText(text);
+  if (!parsed) return { source: SOURCE_UNREADABLE, record: null };
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
     // A list or a bare number is well-formed JSON and is not a record. `typeof null` is
     // `'object'` in JavaScript and `null` is not a record either.
@@ -285,17 +234,33 @@ export function loadRecord(path: string = recordPath()): LoadedRecord {
  * the convenience surface for a caller that only wants the object.
  */
 export function readRecord(path: string = recordPath()): Record<string, unknown> | null {
-  return loadRecord(path).record;
+  const { record } = loadRecord(path);
+  return record;
 }
 
 /** `record[key].latest` when it is a version string, else `null`. Throws for nothing. */
 function latestIn(record: Record<string, unknown>, key: string): string | null {
-  const entry = record[key];
+  const entry = Object.hasOwn(record, key) ? record[key] : undefined;
   if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null;
   const latest = (entry as Record<string, unknown>)['latest'];
   if (typeof latest !== 'string') return null;
-  const trimmed = latest.trim();
-  return VERSION.test(trimmed) ? trimmed : null;
+  const trimmed = trimText(latest);
+  return versionShaped(trimmed) ? trimmed : null;
+}
+
+/** Whether a trimmed `latest` has the shape `VERSION` admits (J97-2: a name of its own). */
+function versionShaped(text: string): boolean {
+  return VERSION.test(text);
+}
+
+/**
+ * The `YYYY-MM-DD` prefix of a trimmed stamp, or `null` (J97-2: a name of its own). The prefix
+ * `DATE_PREFIX` admits is ten ASCII characters, so it is the first ten of the text: spelled as a
+ * test and a slice rather than `exec(text)?.[1]`, which the generated Python paid a match array
+ * for on every SessionStart line.
+ */
+function datePrefix(text: string): string | null {
+  return DATE_PREFIX.test(text) ? text.slice(0, 10) : null;
 }
 
 /**
@@ -303,21 +268,22 @@ function latestIn(record: Record<string, unknown>, key: string): string | null {
  * rendered.
  *
  * ONE SELECTION, THEN ONE RULE — the reference's `_checked_date`, and its docstring carries
- * the argument. `hasOwnProperty` rather than `in` is how this side spells CPython's `in` on a
+ * the argument. `Object.hasOwn` rather than `in` is how this side spells CPython's `in` on a
  * dict: `JSON.parse` hands back plain objects, so the two agree, and an entry that carries
- * the name is the entry's own answer even when the value is garbage.
+ * the name is the entry's own answer even when the value is garbage. The entry itself is read
+ * as an OWN key too (J97-2, `dict.get`): a key `Object.prototype` answers for (`toString`) was a
+ * function here, and is `undefined` now; both are "not an entry", so no answer moved.
  */
 function checkedDate(record: Record<string, unknown>, key: string): string | null {
-  const entry = record[key];
+  const entry = Object.hasOwn(record, key) ? record[key] : undefined;
   const own =
     typeof entry === 'object' &&
     entry !== null &&
     !Array.isArray(entry) &&
-    Object.prototype.hasOwnProperty.call(entry, 'checked_at');
+    Object.hasOwn(entry, 'checked_at');
   const checkedAt = own ? (entry as Record<string, unknown>)['checked_at'] : record['checked_at'];
   if (typeof checkedAt !== 'string') return null;
-  const found = DATE_PREFIX.exec(checkedAt.trim());
-  return found?.[1] ?? null;
+  return datePrefix(trimText(checkedAt));
 }
 
 /**
@@ -329,13 +295,17 @@ function checkedDate(record: Record<string, unknown>, key: string): string | nul
  * The SELECTED `checked_at` (see `checkedDate`) is validated in EVERY arm that reached a record
  * and not only on the `current` path: a record that cannot say when it was written is not a
  * record, and one rule is one thing for the two runtimes to reproduce instead of two.
+ *
+ * An omitted `command` is `updateCommand()`, asked only when the `available` sentence is
+ * rendered (J97-2; it was a default parameter, asked on every call, with the same answer): the
+ * reference's `update_command() if command is None else command` sits in that arm too.
  */
 export function decide(
   installed: string,
   source: Source,
   record: Record<string, unknown> | null,
   key: string = KEY,
-  command: string = updateCommand(),
+  command?: string,
 ): UpdateStatus {
   if (source === SOURCE_ABSENT) return { state: STATE_NEVER, line: UPDATE_NEVER };
   if (source !== SOURCE_RECORD || record === null) {
@@ -350,7 +320,12 @@ export function decide(
   if (order < 0) {
     return {
       state: STATE_AVAILABLE,
-      line: fill(UPDATE_AVAILABLE, { program: PROGRAM, installed, latest, command }),
+      line: fill(UPDATE_AVAILABLE, {
+        program: PROGRAM,
+        installed,
+        latest,
+        command: command === undefined ? updateCommand() : command,
+      }),
     };
   }
   if (order === 0) {
@@ -370,7 +345,7 @@ export function updateStatus(
   installed: string,
   key: string = KEY,
   path: string = recordPath(),
-  command: string = updateCommand(),
+  command?: string,
 ): UpdateStatus {
   const { source, record } = loadRecord(path);
   return decide(installed, source, record, key, command);
@@ -381,7 +356,7 @@ export function updateLine(
   installed: string,
   key: string = KEY,
   path: string = recordPath(),
-  command: string = updateCommand(),
+  command?: string,
 ): string {
   return updateStatus(installed, key, path, command).line;
 }

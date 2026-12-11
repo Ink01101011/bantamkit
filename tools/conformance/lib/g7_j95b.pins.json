@@ -631,27 +631,27 @@
    "ok": "<HOME>/nope/café"
   }
  },
- "touch-summary ageText/NaN seconds (J95-X, unruled move)": {
+ "touch-summary ageText/NaN seconds (G7-4, ruled Node)": {
   "pin": {
    "ok": "NaN d ago"
   }
  },
- "touch-summary ageText/Infinity seconds (J95-X, unruled move)": {
+ "touch-summary ageText/Infinity seconds (G7-4, ruled Node)": {
   "pin": {
    "ok": "Infinity d ago"
   }
  },
- "touch-summary capBytes/a NaN cap (J95-X, unruled move)": {
+ "touch-summary capBytes/a NaN cap (G7-4, ruled Node)": {
   "pin": {
    "ok": ""
   }
  },
- "touch-summary window/seq 2**60 and 2**60 - 1 (J95-X, unruled move)": {
+ "touch-summary window/seq 2**60 and 2**60 - 1 (G7-4, ruled Node)": {
   "pin": {
    "ok": []
   }
  },
- "touch-refs relPath/a dangling symlink in the repository (J95-X, unruled move)": {
+ "touch-refs relPath/a dangling symlink in the repository (G7-3, ruled Node)": {
   "pin": {
    "ok": "dangle"
   }

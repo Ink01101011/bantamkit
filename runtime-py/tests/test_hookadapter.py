@@ -3159,3 +3159,43 @@ def test_py_resolve_errors_keep_their_class_and_take_the_generated_catch(tmp_pat
         line = "".join(traceback.format_exception_only(caught.value))
         assert line.startswith(f"{cls.__name__}: ")
 
+
+
+def test_a_project_store_linked_to_the_profile_store_is_one_store(tmp_path):
+    """Owner ruling G7-1 (2026-12-10, J98-1): `sameStore` is a realpath compare on both runtimes, so
+    a project store that is a symlink to the profile store exports nothing of the profile into the
+    host's native memory (`--suite hooks` `J95-1 same-store/…` holds Node to the same answer)."""
+    home, cwd, native, transcript = _native_bed(tmp_path, "same-store")
+    profile = home / ".bantamkit" / "memory"
+    _save(profile, "user", "prof-fact", "a profile fact about saving memory", "body text")
+    (cwd / ".bantamkit").mkdir()
+    (cwd / ".bantamkit" / "memory").symlink_to(profile)
+    before = sorted(p.name for p in native.iterdir())
+
+    done = _run_hook(
+        {
+            "hook_event_name": "SessionStart",
+            "source": "startup",
+            "transcript_path": str(transcript),
+        },
+        home=home,
+        cwd=cwd,
+    )
+
+    assert done.returncode == 0, done.stderr
+    record = [x for x in _log_lines(home) if x.get("event") == "SessionStart"][-1]
+    assert record["nativeBranch"] == "transcript"
+    assert "nativeExported" not in record
+    assert record["profileInjected"] == 1
+    assert sorted(p.name for p in native.iterdir()) == before == ["MEMORY.md"]
+
+
+def test_same_store_adapter_compares_realpaths(tmp_path):
+    from bantamkit._generated import _ts2py_adapters as adapters
+
+    real = tmp_path / "store"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    assert adapters.hook_same_store(str(tmp_path / "link"), str(real)) is True
+    assert adapters.hook_same_store(str(tmp_path / "link" / ".." / "store"), str(real)) is True
+    assert adapters.hook_same_store(str(tmp_path / "other"), str(real)) is False

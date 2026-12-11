@@ -39,6 +39,8 @@ const CLASSES = [
   { file: 'src/docseams.ts', type: 'ZipReader', cls: 'DocZipReader' },
   { file: 'src/docseams.ts', type: 'XmlElement', cls: 'DocXmlElement' },
   { file: 'src/docseams.ts', type: 'ZipMemberUnreadable', cls: 'DocZipMemberUnreadable' },
+  // J98-2 (G8 DZ3): a central name flagged UTF-8 that is not (`zipKind` / `openZip` read `raw`).
+  { file: 'src/docseams.ts', type: 'ZipNameNotUtf8', cls: 'DocZipNameNotUtf8' },
 ];
 
 /** Declaring file -> the adapter (or shim) that builds that object as a plain dict. */

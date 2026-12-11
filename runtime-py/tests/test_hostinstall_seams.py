@@ -1,0 +1,546 @@
+"""The Python answers the `hostinstall` shim and its seams hold (#316 G9, J97-4).
+
+`runtime-ts/src/hostinstall.ts` is generated; where the TypeScript's own spelling would answer
+differently from the hand-written module (82fc1f3c), a seam of `runtime-ts/src/hostinstallseams.ts`
+or the shim keeps Python's answer. Each case below names what Node answers instead; none is
+reachable from the command line, which passes neither odd arguments nor an unknown host. The
+owner's rulings of 2026-12-10 (J97-L) moved D12, D15 and the unknown host's quoting to one answer
+on both runtimes; the tests below hold the ruled answers.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from bantamkit import hostinstall as M
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("APPDATA", raising=False)
+    return tmp_path
+
+
+def test_args_that_are_no_iterable_raise_cpythons_sentence(home: Path) -> None:
+    """`list(args)`, as the hand-written `entry_for` began (the spread says `Value after * must be
+    an iterable, not NoneType`); Node answers `args is not iterable`. Ruled different 2026-12-10
+    (J97-L): Python's sentence stays (`--suite install`, `install("cursor", null, null)`)."""
+    with pytest.raises(TypeError) as raised:
+        M.install("cursor", "/b", None)  # type: ignore[arg-type]
+    assert str(raised.value) == "'NoneType' object is not iterable"
+    assert M.entry_for("copilot", "c", ("a",)) == {"type": "stdio", "command": "c", "args": ["a"]}
+
+
+@pytest.mark.parametrize(
+    ("args", "line"),
+    [
+        (["\x1c"], "  command: /b \x1c"),
+        (["x\x85"], "  command: /b x\x85"),
+        (["﻿"], "  command: /b"),
+        (["x \u3000"], "  command: /b x"),
+    ],
+)
+def test_the_command_line_is_trimmed_at_javascripts_whitespace(
+    home: Path, args: list[str], line: str
+) -> None:
+    """D15, ruled as Node 2026-12-10 (J97-L): the line's end is trimmed of what JavaScript's `\\s`
+    matches, so U+001C-U+001F and U+0085 stay and U+FEFF goes (`str.rstrip` until then)."""
+    assert M.install("cursor", "/b", args).split("\n")[3] == line
+
+
+@pytest.mark.parametrize(
+    ("host", "named"),
+    [("it's", "'it's'"), ("\x00", "'\x00'"), ("ไทย", "'ไทย'")],
+)
+def test_an_unknown_host_is_quoted_as_given(home: Path, host: str, named: str) -> None:
+    """Ruled as Node 2026-12-10 (J97-L): the name between single quotes as given (`'it's'`, a raw
+    NUL); `repr(host)` until then (`"it's"`, `'\\x00'`)."""
+    with pytest.raises(M.InstallError) as raised:
+        M.install(host, "/b", [])
+    assert str(raised.value).startswith(f"unknown host {named}; choose one of: ")
+
+
+@pytest.mark.parametrize(
+    "host",
+    [("a",), b"cursor", {"a"}, 1j, None, ["cursor"], 5],
+    ids=["tuple", "bytes", "set", "complex", "None", "list", "int"],
+)
+def test_an_unknown_host_that_is_not_a_string_is_spelled_by_repr(home: Path, host: object) -> None:
+    """J97-X (S7): the ruling quotes a string as given; any other host is spelled as 2ea1bd8e
+    spelled it, `repr` (`('a',)`, `b'cursor'`, `None`, `['cursor']`), where the generated
+    `String()` raised a ts2py `TypeError` for a tuple, bytes, set or complex and wrote `'null'` or
+    `'cursor'` for `None` or `['cursor']`."""
+    with pytest.raises(M.InstallError) as raised:
+        M.install(host, "/b", [])  # type: ignore[arg-type]
+    assert str(raised.value) == (
+        f"unknown host {host!r}; choose one of: claude, claude-desktop, copilot, cursor"
+    )
+
+
+def test_a_str_path_reaches_the_read_as_given(home: Path) -> None:
+    """The hand-written `has_bantamkit_hooks(str)` handed the `str` to `_read_config`, which needs a
+    `Path` (`AttributeError` for a file that exists); the generated tiers' `str` is a `Path`, as the
+    retired adapter row made it."""
+    settings = M.claude_settings_path()
+    settings.parent.mkdir(parents=True)
+    settings.write_text("{}", encoding="utf-8")
+    with pytest.raises(AttributeError, match="'str' object has no attribute 'read_text'"):
+        M.has_bantamkit_hooks(str(settings))  # type: ignore[arg-type]
+    from bantamkit.storage import tiers
+
+    assert tiers.hook_tier(str(home), str(home)) is False
+
+
+def _nested(n: int) -> str:
+    """A host file `n` levels deep, its top-level object counted."""
+    return '{"x": ' + "[" * (n - 1) + "]" * (n - 1) + "}"
+
+
+def _install(n: int) -> str:
+    path = M.host_config_path("cursor")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_nested(n), encoding="utf-8")
+    return M.install("cursor", "/b", [], force=True)
+
+
+def test_a_file_nested_past_the_limit_is_refused_and_nothing_raises(home: Path) -> None:
+    """D12, ruled 2026-12-10 (J97-L): one refusal on both runtimes for a file nested more than 988
+    levels, the depth CPython 3.12 read and wrote from the command line before the ruling; until
+    then a `RecursionError` traceback (Python, from ~990) or a `RangeError` (Node, from ~1550).
+
+    J97-X (S1): the call no longer raises the recursion limit, so on CPython 3.11, whose C parser
+    counts the caller's frames, a file this deep under a deep caller (pytest's) is refused with
+    the same sentence; 3.12 and later read it at any caller depth and write it without recursing
+    (`_dumps_flat`)."""
+    if sys.version_info >= (3, 12):
+        assert _install(988).startswith("installed bantamkit into cursor")
+    else:
+        with pytest.raises(M.InstallError, match="is nested too deeply"):
+            _install(988)
+    for n in (989, 5_000, 100_000):
+        with pytest.raises(M.InstallError) as raised:
+            _install(n)
+        assert str(raised.value) == (
+            f"{M.host_config_path('cursor')} is nested too deeply (more than 988 levels), "
+            "so this refuses to touch it"
+        )
+    settings = M.claude_settings_path()
+    settings.parent.mkdir(parents=True)
+    deep = '{"hooks": {"Stop": [' + "[" * 5_000 + "]" * 5_000 + "]}}"
+    settings.write_text(deep, encoding="utf-8")
+    with pytest.raises(M.InstallError, match="is nested too deeply"):
+        M.install_hooks(yes=True)
+    with pytest.raises(M.InstallError, match="is nested too deeply"):
+        M.remove_hooks(yes=True)
+    assert M.has_bantamkit_hooks(settings) is False
+
+
+def _deep(n: int, call):
+    """`call()` with `n` frames of this test's own below it."""
+    return call() if n == 0 else _deep(n - 1, call)
+
+
+def test_no_call_moves_the_recursion_limit(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """J97-X (S1): `_headroom` raised the process-wide recursion limit for every install and hook
+    flag, and `_hi_level` raised it again around each read, write and comparison; two calls
+    overlapping in two threads left a raised limit behind (2084 after a 1000 start, J97-R), and
+    CPython 3.11 died of SIGBUS in a 512 KiB thread where it had raised `RecursionError`. Seen from
+    inside the write, from three threads at once (one host each), and after."""
+    limit = sys.getrecursionlimit()
+    seen: list[int] = []
+    hosts = ("claude-desktop", "copilot", "cursor")
+    gate = threading.Barrier(len(hosts))
+    real = M._write_config
+
+    def write(path, data):
+        seen.append(sys.getrecursionlimit())
+        real(path, data)
+
+    monkeypatch.setattr(M, "_write_config", write)
+    for host in hosts:
+        path = M.host_config_path(host)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_nested(900), encoding="utf-8")
+    failed: list[BaseException] = []
+
+    def one(host: str) -> None:
+        try:
+            gate.wait()
+            for _ in range(3):
+                M.install(host, "/b", [], force=True)
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            failed.append(exc)
+
+    threads = [threading.Thread(target=one, args=(host,)) for host in hosts]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert failed == []
+    M.install_hooks(yes=True, tell=lambda line: None)
+    M.remove_hooks(yes=True, tell=lambda line: None)
+    M.has_bantamkit_hooks(M.claude_settings_path())
+    assert seen and set(seen) == {limit}
+    assert sys.getrecursionlimit() == limit
+
+
+def test_a_deep_caller_gets_the_file_written_or_the_refusal(home: Path) -> None:
+    """J97-X (S1, a driver decision the owner may revisit): with no limit raised for the call, a
+    caller deep in its own stack meets the parsers' limits sooner. The answer is the bytes a
+    shallow caller writes, or the "nested too deeply" refusal (CPython 3.11, whose C parser counts
+    the caller's frames), never a `RecursionError`."""
+    written = None
+    if sys.version_info >= (3, 12):
+        _install(988)
+        written = M.host_config_path("cursor").read_bytes()
+    for depth in (300, 800):
+        try:
+            answer = _deep(depth, lambda: _install(988))
+        except M.InstallError as refused:
+            assert sys.version_info < (3, 12)
+            assert "is nested too deeply (more than 988 levels)" in str(refused)
+        else:
+            assert answer.startswith("installed bantamkit into cursor")
+            assert M.host_config_path("cursor").read_bytes() == written
+
+
+def test_the_flat_dump_is_json_dumps() -> None:
+    """`_dumps_flat`, asked where `json.dumps(indent=...)` met the recursion limit, spells what
+    `json.dumps` spells: every scalar and key kind, `NaN` / `Infinity`, subclasses, tuples, empty
+    containers, a circular list, an unserialisable value or key (J97-X: 20,000 seeded cases on
+    3.11-3.14 in the unit's scratch; 3,000 here)."""
+    rnd = random.Random(97)
+
+    class S(str):
+        pass
+
+    class F(float):
+        pass
+
+    leaves = [
+        None, True, False, 0, -7, 10**30, 1.5, -0.0, 1e300, float("nan"), float("inf"),
+        float("-inf"), "", "ไทย 🎉", 'q"\\\n\x1f\u2028', S("s"), F(2.5), (), [], {}, (1, "t"),
+    ]
+    keys = ["k", "", 3, -1, 2.5, float("nan"), True, False, None, S("s"), "ไทย"]
+
+    def value(level: int):
+        roll = rnd.random()
+        if level > 5 or roll < 0.4:
+            return rnd.choice(leaves)
+        if roll < 0.7:
+            return [value(level + 1) for _ in range(rnd.randint(0, 3))]
+        return {rnd.choice(keys): value(level + 1) for _ in range(rnd.randint(0, 3))}
+
+    def both(data, indent):
+        answers = []
+        for dump in (lambda: json.dumps(data, indent=indent, ensure_ascii=False),
+                     lambda: M._dumps_flat(data, indent)):
+            try:
+                answers.append(dump())
+            except (TypeError, ValueError) as exc:
+                answers.append((type(exc), str(exc)))
+        return answers
+
+    for _ in range(3000):
+        data = value(0)
+        indent = rnd.choice(["  ", "\t", "    ", ""])
+        first, second = both(data, indent)
+        assert first == second
+    loop: list = [1]
+    loop.append(loop)
+    for odd in ({"a": {1, 2}}, [b"x"], {(1,): 1}, {"x": loop}):
+        first, second = both(odd, "  ")
+        assert first == second and type(first) is tuple
+    deep: list = []
+    for _ in range(986):  # 987 lists, so the file is 988 levels deep
+        deep = [deep]
+    opened = "".join("\n" + "  " * level + "[" for level in range(2, 987))
+    closed = "".join("\n" + "  " * level + "]" for level in range(986, 0, -1))
+    inner = "\n" + "  " * 987 + "[]"
+    assert M._dumps_flat({"x": deep}, "  ") == '{\n  "x": [' + opened + inner + closed + "\n}"
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["node /x/bantamkit/dist/cli.js --hook", "x bantamkit", "bantamkit-hook", "other --hook"],
+)
+def test_the_ownership_tests_answer_a_bool(command: str) -> None:
+    """The hand-written tests answered `bool`; the compiled `_is_legacy_ours` answers `1` / `0`
+    for its `or` chain, so the shim answers `bool(...)` of it (on both builds)."""
+    hook = {"type": "command", "command": command}
+    for answer in (
+        M._is_legacy_ours(hook),
+        M._is_exactly_ours(hook, command),
+        M._is_our_hook(hook),
+        M._is_ours({"hooks": [hook]}),
+    ):
+        assert type(answer) is bool
+
+
+# J97-P: the read seam tags only the member of a host file the generated module reads (`hooks`, or
+# the server key and its entry) and holds every other value as `json.loads` read it.
+
+
+def test_the_members_nothing_reads_are_written_back_as_read(home: Path) -> None:
+    """Integers past 2^53, `1.0`, `-0.0`, non-ASCII text and key order, outside the member read and
+    beside the entry inside it, come back as `json.dumps` writes what `json.loads` read."""
+    text = (
+        '{\n  "z": 12345678901234567890,\n  "a": [1.0, -0.0, "\\u0e44"],\n  "mcpServers": {\n'
+        '    "other": {"n": 99999999999999999999},\n    "bantamkit": {"command": "old"}\n  },\n'
+        '  "hooks": {"Stop": []}\n}\n'
+    )
+    for path in (home / ".cursor" / "mcp.json", home / ".claude" / "settings.json"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    M.install("cursor", "/b", [], force=True)
+    M.install_hooks(yes=True, tell=lambda _: None)
+    cursor = json.loads((home / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
+    hooks = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    for written in (cursor, hooks):
+        assert list(written) == ["z", "a", "mcpServers", "hooks"]
+        assert written["z"] == 12345678901234567890
+        assert repr(written["a"]) == "[1.0, -0.0, 'ไ']"
+    assert cursor["mcpServers"]["other"] == {"n": 99999999999999999999}
+    assert list(cursor["mcpServers"]) == ["other", "bantamkit"]
+
+
+# The owner's rulings of 2026-12-10 that moved the Python package's answers (#316 G9, J97-L).
+
+
+def _seed(text: str | bytes) -> Path:
+    path = M.host_config_path("cursor")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(text, bytes):
+        path.write_bytes(text)
+    else:
+        path.write_bytes(text.encode("utf-8"))
+    return path
+
+
+def _backups(path: Path) -> list[str]:
+    return sorted(p.name for p in path.parent.iterdir() if ".backup-" in p.name)
+
+
+def test_a_null_server_table_is_refused_as_node_refuses_it(home: Path) -> None:
+    """D1, as Node: `{"mcpServers": null}` is a value that is not an object (it was taken for no
+    table: installed, backup taken)."""
+    path = _seed('{"mcpServers": null}')
+    with pytest.raises(M.InstallError) as raised:
+        M.install("cursor", "/b", [])
+    assert str(raised.value) == (
+        f"{path} has a 'mcpServers' that is not an object; refusing to touch it"
+    )
+    assert path.read_text(encoding="utf-8") == '{"mcpServers": null}' and _backups(path) == []
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"mcpServers": {"o": {"command": "caf\xe9"}}}\n',
+        b"\xff\xfe" + '{"mcpServers": {}}'.encode("utf-16-le"),
+        b'{"a": "\xed\xa0\x80"}',
+    ],
+)
+def test_a_file_that_is_not_utf8_is_refused(home: Path, raw: bytes) -> None:
+    """D2 / D3: one sentence on both runtimes (a `UnicodeDecodeError` traceback here; Node wrote
+    U+FFFD over the bytes, or for UTF-16 refused it as JSON)."""
+    path = _seed(raw)
+    with pytest.raises(M.InstallError) as raised:
+        M.install("cursor", "/b", [])
+    assert str(raised.value) == f"{path} is not UTF-8, so this refuses to touch it"
+    assert path.read_bytes() == raw and _backups(path) == []
+    settings = M.claude_settings_path()
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_bytes(raw)
+    for flag in (M.install_hooks, M.remove_hooks):
+        with pytest.raises(M.InstallError, match="is not UTF-8, so this refuses to touch it"):
+            flag(yes=True)
+
+
+@pytest.mark.parametrize("only", ["\x1c", "\x1f", "\x85", "﻿"])
+def test_only_the_whitespace_both_runtimes_trim_makes_a_file_empty(home: Path, only: str) -> None:
+    """D4 (a BOM alone, refused here already) and D5, as Node: U+001C-U+001F and U+0085 are not
+    JSON whitespace, so a file of them is refused, not taken for empty and overwritten."""
+    path = _seed(only)
+    with pytest.raises(M.InstallError, match="is not valid JSON, so this refuses to touch it"):
+        M.install("cursor", "/b", [])
+    assert path.read_text(encoding="utf-8") == only and _backups(path) == []
+
+
+def test_a_bare_cr_is_no_line_end_in_the_refusal(home: Path) -> None:
+    """D7, as Node: the bytes are read as they are (`read_text` turned CR into LF and named
+    line 3)."""
+    path = _seed('{\r"mcpServers": {\r,}\r}')
+    with pytest.raises(M.InstallError) as raised:
+        M.install("cursor", "/b", [])
+    assert str(raised.value).endswith("(line 1, column 19)")
+    assert str(raised.value).startswith(f"{path} is not valid JSON")
+
+
+def test_a_users_null_hook_entry_is_kept(home: Path) -> None:
+    """D9, as Node: `--install-hooks` keeps every foreign entry of an event list, `null` too."""
+    settings = M.claude_settings_path()
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"hooks": {"PreToolUse": [1, "x", null]}}', encoding="utf-8")
+    M.install_hooks(yes=True)
+    written = json.loads(settings.read_text(encoding="utf-8"))
+    assert written["hooks"]["PreToolUse"][:3] == [1, "x", None]
+
+
+def test_an_unsearchable_directory_and_a_parent_that_is_a_file_are_refused(home: Path) -> None:
+    """D11 ("cannot read") and D13 ("cannot write"), each with the OS's own text (D14); both raised
+    out of the installer before (`PermissionError`, `FileExistsError`)."""
+    import os
+
+    if os.name != "posix" or os.geteuid() == 0:
+        pytest.skip("needs a POSIX user a mode-000 directory stops")
+    path = _seed('{"mcpServers": {}}')
+    path.parent.chmod(0)
+    try:
+        with pytest.raises(M.InstallError) as raised:
+            M.install("cursor", "/b", [])
+    finally:
+        path.parent.chmod(0o755)
+    assert str(raised.value).startswith(f"cannot read {path}: [Errno 13] Permission denied")
+    for child in path.parent.iterdir():
+        child.unlink()
+    path.parent.rmdir()
+    path.parent.write_text("a file", encoding="utf-8")
+    with pytest.raises(M.InstallError) as raised:
+        M.install("cursor", "/b", [])
+    assert str(raised.value).startswith(f"cannot write {path}: [Errno 17] File exists")
+
+
+def test_a_rebound_read_hooks_that_changes_the_document_reaches_the_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Restored by J97-L (885af931's answer): the hand-written installer handed `_read_hooks` the
+    document it then wrote, so a rebound one's change to it was written (lost since 57ed4824)."""
+    settings = M.claude_settings_path()
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"model": "x"}\n', encoding="utf-8")
+    original = M._read_hooks
+
+    def reading(path: Path, data: dict) -> dict:
+        data["seen"] = [1, {"k": None}]
+        return original(path, data)
+
+    monkeypatch.setattr(M, "_read_hooks", reading)
+    M.install_hooks(yes=True)
+    written = json.loads(settings.read_text(encoding="utf-8"))
+    assert written["model"] == "x" and written["seen"] == [1, {"k": None}]
+    assert list(written) == ["model", "seen", "hooks"]
+
+
+@pytest.mark.parametrize(
+    ("value", "where", "error"),
+    [
+        ({1}, "top", "Object of type set is not JSON serializable"),
+        ({1}, "inside", "Object of type set is not JSON serializable"),
+        (b"ab", "top", "Object of type bytes is not JSON serializable"),
+        ((1, 2), "top", None),
+        ({1}, "member", "has a 'mcpServers' that is not an object"),
+    ],
+)
+def test_a_rebound_read_config_answer_is_written_as_the_hand_written_installer_wrote_it(
+    home: Path, monkeypatch: pytest.MonkeyPatch, value: object, where: str, error: str | None
+) -> None:
+    """Restored by J97-L (885af931's answers): what a rebound `_read_config` answers reaches
+    `json.dumps` as it is, so a `set` or `bytes` raises its `TypeError` (it raised `'set' object is
+    not subscriptable` since 57ed4824) and a `tuple` is written as a list."""
+
+    def reading(path: Path) -> dict:
+        data: dict = {"mcpServers": {"o": {"command": "x"}}}
+        if where == "top":
+            data["v"] = value
+        elif where == "member":
+            data["mcpServers"] = value
+        else:
+            data["mcpServers"]["o"]["env"] = value
+        return data
+
+    monkeypatch.setattr(M, "_read_config", reading)
+    path = _seed("{}")
+    if error is None:
+        M.install("cursor", "/b", [])
+        assert json.loads(path.read_text(encoding="utf-8"))["v"] == [1, 2]
+        return
+    with pytest.raises((TypeError, M.InstallError), match=error):
+        M.install("cursor", "/b", [])
+
+
+def test_this_command_from_a_venv_names_the_venv_interpreter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """J97-L (the owner: a bug, fixed before 1.0.0): `python -m bantamkit.mcpserver --install` run
+    from a virtual environment named the BASE interpreter (the link resolved), which cannot import
+    bantamkit. The link is what finds the environment; outside one the answer is as it was."""
+    import os
+    import sys
+
+    base = tmp_path / "base" / "python3"
+    base.parent.mkdir()
+    base.write_text("", encoding="utf-8")
+    link = tmp_path / "venv" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(base)
+    monkeypatch.setattr(sys, "argv", ["-m"])
+    monkeypatch.setattr(sys, "executable", str(link))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    assert M.this_command() == (os.path.abspath(link), ["-m", "bantamkit.mcpserver"])
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "base"))
+    assert M.this_command() == (str(base.resolve()), ["-m", "bantamkit.mcpserver"])
+
+
+def _walk_deeper_than(text: str, limit: int) -> bool:
+    """The character walk `_nested_deeper_than` was until J97-X: the reference it is held to."""
+    depth = 0
+    in_string = escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
+
+
+def test_the_depth_scan_answers_what_the_character_walk_answered() -> None:
+    """J97-X (perf): the C-level scan (one regex for a text with an escaped quote, then byte
+    translations and a running sum) answers every text as the character walk did: 20,000 seeded
+    texts over the characters that matter (quotes, backslashes, brackets, a NUL, a lone
+    surrogate, astral and CJK text) at five limits, and nestings around 988 inside and beside
+    strings that hold brackets and escapes."""
+    rnd = random.Random(97)
+    alphabet = ['[', ']', '{', '}', '"', "\\", "a", " ", "\n", ",", ":", "é", "\x00", "\ud800",
+                "\U0001f600", "字"]
+    for _ in range(20_000):
+        text = "".join(rnd.choice(alphabet) for _ in range(rnd.choice([0, 1, 2, 5, 10, 30, 80])))
+        for limit in (0, 1, 2, 3, 5):
+            want = _walk_deeper_than(text, limit)
+            assert M._nested_deeper_than(text, limit) is want, (text, limit)
+    for depth in (986, 987, 988, 989, 990):
+        body = "[" * depth + "]" * depth
+        for text in (body, '{"x": ' + body + "}", '{"k\\"[": ' + body + ', "s": "[[[\\\\"}',
+                     '{"a": "]]]]", "b": ' + body + "}"):
+            for limit in (987, 988, 989):
+                assert M._nested_deeper_than(text, limit) is _walk_deeper_than(text, limit)

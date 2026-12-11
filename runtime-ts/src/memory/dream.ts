@@ -48,10 +48,12 @@
  *     eight reachable ties (`1/16` prints `0.062` there and `0.063` here, and `5/16`,
  *     `9/16`, `13/16` likewise). `formatFixed3` does the exact BigInt arithmetic.
  *
- * `str.lower()` is NOT on that list, and that is a measurement rather than an assumption:
- * over every codepoint `toLowerCase()` and CPython's `lower()` disagree 27 times and all 27
- * are Unicode 16.0 assignments CPython 3.12 has no mapping for. The final-sigma context
- * rule fires identically on both (`ΟΔΟΣ` -> `οδος`). `toLowerCase()` is used as-is.
+ * `str.lower()` is NOT on that list: this module is compiled to Python (`_generated/dream.py`,
+ * #316 G3 J89-5c), and ts2py lowers `toLowerCase()` through its runtime's `_js_m_toLowerCase`,
+ * which answers as Node does on every code point, final sigma included (`ΟΔΟΣ` -> `οδος`;
+ * J89-7b, tools/ts2py/RULES.md G2-20). So both runtimes run Node's table, and CPython's own
+ * `lower()` (which differs from Node 26.13 on 55 code points on CPython 3.11-3.13 and 28 on 3.14)
+ * is never consulted. `toLowerCase()` is used as-is.
  */
 import { cmpCodepoint, pyStrip } from '../pysem.js';
 import {

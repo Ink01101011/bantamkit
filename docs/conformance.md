@@ -380,6 +380,58 @@ default instead of claiming the twelve-times-headroom sentence, which would be f
 override is a demonstration seam, not a knob for slow machines: if a real call needs more than
 ten minutes, the call is the thing to look at.
 
+## A suite that stops answering, and the run's deadline (#343)
+
+Each suite is named as it starts (`▶ <suite>`) and bounded at **900 s**
+(`BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS`); past it the suite is one red suite, every child the
+run started is killed, and the run carries on. That bound is a timer in the runner, and a suite
+blocked in a SYNCHRONOUS child (`spawnSync`, `execFileSync` with no `timeout`) blocks the
+runner's event loop, so the timer cannot fire. That is how the gate of 2026-12-06 sat for four
+days: `g7_j95b.mjs`'s `git hash-object -w --stdin` was fed 68 MB through `execFileSync`'s
+`input:`, its stdin never reached EOF, and the bound never ran (that call now reads the blob from a
+file and is bounded itself, J100-X). On POSIX the launcher (the process-group leader's parent,
+whose loop nothing blocks) is the watchdog, in two steps:
+
+- **Step 1**, five seconds past the bound: it kills every process of the runner's tree but the
+  runner (its process group, and every live descendant by parent link, so a grandchild that called
+  `setpgrp` or `setsid` while its parent still runs is reached too). That unblocks a runner waiting
+  on a child; the runner reports the suite as not settled and the run carries on. A suite blocked
+  in `ctx.runPython` is reported the same way (before J100-X the killed reference ended the whole
+  run with `reference script failed (exit null)`, exit 2).
+- **Step 2** (J100-X), the same suite still running five seconds after step 1: the runner itself is
+  blocked on something no kill of a child reaches (`Atomics.wait`, a busy loop, a pipe held by a
+  process that left the group after its parent exited). The launcher prints
+  `FAIL: suite <name> was still blocked 5s after the watchdog killed its children ...`, kills the
+  runner and what can still be reached of its tree, and exits 1. So a POSIX run always ends within
+  the bound plus about twelve seconds of a hung suite, with or without `CI` (measured: 14.7 s for
+  a 3 s bound, J100-X).
+
+Under `CI` the whole run also has a **25-minute deadline** (`BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS`
+sets it anywhere, 0 turns it off; `CI` empty, `0` or `false` counts as unset), and the armed
+deadline is said once on stderr. The job's `timeout-minutes: 30` also pays for checkout, installs
+and `npm test`, so the margin is 5 minutes for those; a local `--all` takes 800 to 850 s (803 s at
+J100-1's final SHA), so the deadline is about 1.8 times a laptop's run. Chosen, not measured on a
+runner. Past it the launcher prints `FAIL: the run passed its deadline of <n>s inside suite <name>`
+and the run exits 1. Either way the launcher removes the runner's `bk-conformance-*` scratch dir
+(with its scratch HOME) and its own state directory, whose files carry this run's identity, so a
+file another run left behind is never read as this run's. A setting that is not a whole number of
+milliseconds (`3s`) is refused with exit 2 rather than turning the watchdog off.
+
+**What can survive.** Only the runner, its group and its live descendants are ever signalled: never
+a pid by name or read from a file. A process that left the run's group (`setsid`) AND whose parent
+had already exited (a double-forked daemon) is tied to the run by nothing the launcher can list:
+step 2 still ends the run, and says that such a process may be running; a process step 2 reached
+and that is still alive is printed by pid. A runner blocked synchronously while its launcher is
+SIGKILLed is not reached either (its check for a vanished launcher is a timer). Windows has no
+launcher: there the bound and the deadline are the runner's own timers, and a synchronous child
+still blocks both.
+
+`runtime-py/tests/test_conformance_harness_resilience.py` holds these on POSIX: a suite blocked in a
+`spawnSync` of `sleep 417` (bound 1.5 s, deadline 3 s), in `ctx.runPython`, behind a `setpgrp`
+grandchild, and in `Atomics.wait` with no child; a bad setting; `CI=false`; the scratch dir after a
+deadline; a stale state file; and an unrelated process group that must outlive every kill. The
+first two were red before J100-1's watchdog, still running at 60 s.
+
 ## Reading the output
 
 ```

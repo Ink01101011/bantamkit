@@ -13,10 +13,14 @@ the changes 1.0.0 makes for Python users.
 Since 0.40.1, the last release, most of the Python package's core is generated from the same TypeScript the npm
 package runs (`bantamkit/_generated/`, #314, #315, #316). The public Python API is unchanged.
 The old hand-written Python skipped JavaScript semantics in a few places, so on the inputs below
-the PyPI package now gives a different answer than the 0.40 releases gave. In every entry the new answer is
-the one the npm package gives. In most entries that is the answer the npm package already gave;
-in entry 10 the npm package's answer changed as well (both runtimes now write one new sentence),
-and entry 13 is a ruled difference where the npm package answers otherwise. Each "before" answer was
+the PyPI package now gives a different answer than the 0.40 releases gave. In entries 1-79 the new
+answer is the one the npm package gives: in most of them the answer the npm package already gave; in
+entry 10 the npm package's answer changed as well (both runtimes now write one new sentence), and
+entry 13 is a ruled difference where the npm package answers otherwise. Entries 95-108 land the
+owner's rulings of 2026-12-10 on the update check, the MCP report and the host installer: each says
+whether the new answer is the npm package's, a sentence both packages now write, or Python's answer
+that the npm package moved to (*Changed (npm)*). Entry 109 is a Python bug fixed, and entry 110 is the
+release driver's decision on the recursion limit (Python only). Each "before" answer was
 measured on the released 0.40.0 source and each "after" answer on this tree, with the same
 input. 0.40.1 changed only the host install (`hostinstall`) and the version number from 0.40.0
 and gives the same "before" answers, so below "0.40" names both releases. The 1.0.0 Python migration note,
@@ -536,6 +540,180 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     labelled `charset="UTF-8<NUL>"` now reads as UTF-8 text (`café`), as an unknown label does;
     0.40 raised `ValueError: embedded null character` out of `docread.extract` (and the
     `document_read` tool). `sniff` is unchanged (`mhtml`).
+80. **`relpath` of a dangling symlink answers the link** (owner ruling G7-3 of 2026-12-10).
+    `touch.repo.relpath(repo, "<top>/dangle")`, where `dangle` is a symlink to a path that does not
+    exist, answers `dangle`, as the npm package does; 0.40 answered its target's path (`nowhere`
+    for a link to `<top>/nowhere`) or None when the target lies outside the repository. A
+    PostToolUse Edit or Write of such a path now writes the touch row `dangle` (0.40: `nowhere`).
+81. **Four direct calls with a non-finite or huge number answer as the npm package does** (owner
+    ruling G7-4 of 2026-12-10; no tool passes these values). `touch.summary.age_text(nan)` answers
+    `NaN d ago` (0.40: `just now`) and `age_text(inf)` `Infinity d ago` (0.40: ValueError);
+    `touch.summary.cap_bytes("abc", nan)` answers `""` (0.40: TypeError); `touch.context.window`
+    over rows with `seq` `2**60` and `2**60 - 1` at `2**60` answers `[]` (0.40:
+    `['Src/a.ts', 'b']`), since the npm package's numbers are doubles.
+82. **A zip member name flagged UTF-8 that is not UTF-8 is refused in the reader's words** (owner
+    ruling G8 DZ3 of 2026-12-10, "neither"). `docread.sniff` and `docread.extract` of an `.xlsx`
+    whose central directory holds the name `bad\xff\xfename.xml` with flag bit 11 raise
+    `DocumentReadError: <file> is a zip but the name of one of its members (b'bad\xff\xfename.xml')
+    is flagged UTF-8 and is not UTF-8, so this reader cannot read it`, the npm package's sentence
+    too; 0.40 let `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 3: invalid
+    start byte` escape both (the npm package read the workbook).
+83. **An XML part declared Shift_JIS is read, and one declared UTF-7 is refused as unknown, as the
+    npm package does** (owner ruling G8 DX5 of 2026-12-10, "Node"). `docread.extract` of an `.xlsx`
+    whose sheet starts `<?xml version="1.0" encoding="Shift_JIS"?>` (or `sjis`, `shift-jis`,
+    `x-sjis`, `csshiftjis`, `MS932`, `windows-31j`) reads its text (`日本`); 0.40 let `ValueError:
+    multi-byte encodings are not supported` escape. The bytes are decoded as the npm package's
+    decoder does (cp932, except that the single bytes 0x80, 0xA0 and 0xFD-0xFF are not well-formed
+    and 0x1A / 0x1C / 0x7F read as U+001C / U+007F / U+001A). Declared `UTF-7` (or `utf7`, `u7`,
+    `unicode-1-1-utf-7`, `csunicode11utf7`): `LookupError: unknown encoding: utf-7` (0.40:
+    `ValueError: multi-byte encodings are not supported`). EUC-JP, GBK and Big5 are unchanged.
+84. **An XML part declared windows-874 is read, on every Python** (owner ruling G8 DX6 of
+    2026-12-10, "Node"). `docread.extract` of an `.xlsx` whose sheet declares `windows-874` (or
+    `dos-874`, `iso885911`) reads its text (`ไทย`); 0.40 let `LookupError: unknown encoding:
+    windows-874` escape on CPython 3.11-3.13, and on 3.14 refused the bytes cp874 has no character
+    for (0x81-0x84, 0x86-0x90, 0x98-0x9F), which now read as the code points of the same value; 0x85 and 0x91-0x97
+    keep their cp874 characters.
+85. **A MIME part labelled with a text codec that is not a character set is read as UTF-8** (owner
+    rulings G8 DC3-DC5 of 2026-12-10, "Node (UTF-8)"). `docread.extract` of an MHTML / `.eml`
+    part labelled `charset=unicode_escape`, `raw_unicode_escape`, `charmap` or `punycode` decodes
+    its bytes as UTF-8 with replacement, as the npm package does: `caf\u00e9` under
+    `unicode_escape` reads `caf\u00e9` (0.40: `café`), and a body escaping a lone surrogate
+    (`A\ud800B`) is read (0.40 let `UnicodeEncodeError: 'utf-8' codec can't encode character
+    '\ud800' in position 1: surrogates not allowed` escape); `caf\xc3\xa9` under `charmap` reads
+    `café` (0.40: `cafÃ©`); `bcher-kva` under `punycode` reads `bcher-kva` (0.40: `bücher`).
+86. **HTML is read by CPython 3.12.13's `HTMLParser` on every Python** (owner ruling G8 DH1 of
+    2026-12-10). `docread.extract` of an HTML page or MHTML part parses with 3.12.13's
+    `html.parser`, vendored as `bantamkit._htmlparser312`, on 3.11, 3.13 and 3.14 too, as the npm
+    package does. Only CPython 3.13.x and 3.14.x move: `<p>a</p><!--><p>b</p><!---><p>c</p>` reads
+    `a`, `c` (0.40 on 3.13/3.14: `a`, `b`, `c`), `<!--->x<!--x--!-->` reads no row (0.40 there:
+    `x`); 3.11 and 3.12 answer as before.
+87. **The relationships of a member named with `.` / `..` segments are found where the npm
+    package finds them** (owner ruling G8 of 2026-12-10, "`.rels` of a `.`/`..` member name:
+    Node"). A workbook whose sheet is reached through a `/`-rooted Target written as
+    `xl/./worksheets/sheet1.xml` has its drawing relationships read from the normalised
+    `xl/worksheets/_rels/sheet1.xml.rels` (0.40: `xl/./worksheets/_rels/sheet1.xml.rels`), so the
+    part's `media` omission counts the image in a package that keeps them there, and no longer in
+    one that keeps them at the path as written. Members without such a segment are unchanged.
+88. **The repo map answers for a path holding a NUL instead of raising** (owner ruling G8 of
+    2026-12-10, the repomap NUL calls: "Node"). `repo_map(root)` over a root holding a NUL answers an
+    empty map (0.40: `ValueError: scandir: embedded null character in path`); a `files` entry
+    holding a NUL is counted under `unreadable-bytes` and the rest of the list is mapped (0.40:
+    `ValueError: stat: embedded null character in path`). A direct `walk_sources` call over such a
+    root still raises (not ruled).
+89. **`None` for a repo-map option is its default** (owner ruling G8 of 2026-12-10, the repomap
+    `None` options: "Node"). `repo_map(root, budget=None)`, `damping=None`, `iterations=None` or
+    `per_file=None` maps the tree as if the option were omitted and reports the default
+    (`budget` 4000, `damping` 0.2, `iterations` 30, `per_file` 4). 0.40 raised a `TypeError`
+    (`'>' not supported between instances of 'int' and 'NoneType'`, `unsupported operand type(s)
+    for *: 'NoneType' and 'float'`, `'NoneType' object cannot be interpreted as an integer`, `'<='
+    not supported between instances of 'NoneType' and 'int'`), or over an empty tree reported the
+    `None` it was given (any of the four). `iterations=None` beside a `per_file` the map cannot use
+    (`'x'`) now raises what that `per_file` alone raises.
+90. **A repo-map `iterations` or `per_file` that is not an integer is refused in one sentence**
+    (owner ruling G8 of 2026-12-10, the repomap non-integer calls: both runtimes refuse, one
+    sentence). A finite float that is not an integer raises `TypeError: iterations must be an
+    integer; got 2.5` where the tree has a file to rank, and `TypeError: per_file must be an
+    integer; got 1.5` where a file holds more definitions than `per_file` (0.40: `'float' object
+    cannot be interpreted as an integer` and `slice indices must be integers or None or have an
+    __index__ method`). Over an empty tree, or with nothing to cut, the map is answered as before.
+    `2.0`, NaN and the infinities are not in the ruling and answer as before.
+95. **A version part is a number only in ASCII digits** (owner ruling of 2026-12-10, #316 G9 V2 /
+    V3). The dotted-version compare behind `--update`, `--install` and the update line read a
+    part `str.isdigit()` accepts as a number: `compare_versions("1.²", "1.2")` raised
+    `ValueError: invalid literal for int()` and `compare_versions("1.٣", "1.3")` answered `0`.
+    Both now answer `1`: such a part is text, which sorts after every number. Parts past 2^53 are
+    still compared exactly, and text parts by code point; the npm package now does both too
+    (*Changed (npm)*, entry 30).
+96. **The update record is read as the npm package reads it** (owner ruling of 2026-12-10, #316 G9
+    U1, U2, U4). `~/.bantamkit/update-check.json` holding `NaN` or `Infinity` anywhere is
+    unreadable (`update: the update record could not be read.`); 0.40 read it and answered from
+    it. So `--update` (`selfupdate.record_update`) replaces a record holding `NaN` or nested past
+    the limit with a fresh one, dropping its `npm` entry and its record-level `checked_at`; 0.40
+    kept them beside the new `pypi` entry (`NaN`) or raised `RecursionError` (nested). A `latest` or `checked_at` padded with U+001C-U+001F or U+0085 is no longer stripped of
+    them, so the record is unreadable; 0.40 stripped them. A record nested deeper than 9,997
+    levels (or than the interpreter can parse) is unreadable; 0.40 raised `RecursionError` out of
+    `update_status` and the `bantamkit_status` tool. A `latest` led by U+FEFF is still unreadable
+    (U3); the npm package now answers that too (*Changed (npm)*, entry 31).
+97. **`--update` strips the index's version and the installer's words of the same whitespace as
+    the npm package** (owner ruling of 2026-12-10, #316 G9 U2 / U3). A version in pip's report
+    padded with U+0085 or U+001C-U+001F keeps it (`"\x850.36.0\x85"`), so pip is asked for that
+    spelling and the read-back refuses (`the update command exited 0 but did not install …`);
+    0.40 stripped it to `0.36.0` and upgraded. Installer output of only U+0085 and spaces is
+    printed (`\x85`); 0.40 printed `(nothing)`.
+98. **`--mcp-report` reads the host log's numbers and tool names as the npm package does** (owner
+    ruling of 2026-12-10, #316 G9 M1 / M3). Only ASCII digits are digits: a host line
+    `completed successfully in ٥١ms` is no completion (the call counts as incomplete) and a stamp
+    in Arabic-Indic digits is no stamp (the line is unclassified); 0.40 read both as numbers. A
+    failure message holding CR or U+2028 after its colon and a second `' failed after Ns:` beyond
+    it is a failed call of the tool before the first one; 0.40's capture ran on to the second, was
+    no tool name, and left the call incomplete.
+99. **`--mcp-report` counts a host-log line nested too deeply instead of failing** (owner ruling of
+    2026-12-10, #316 G9 M2). A line nested 100,000 levels deep is counted as unparsable and the
+    report is printed; 0.40 died with a `RecursionError` traceback (exit 1, no report). The same
+    holds for a line of bantamkit's own event log: it is counted in `event-records-unreadable`
+    (`mcpreport.parse_event_line` answers `None`), where 0.40 died with the same traceback.
+100. **`mcpreport.render` prints a float window as the npm package does** (owner ruling of
+    2026-12-10, #316 G9). `Join(250.0)` prints `window-ms: 250`; 0.40 printed `250.0`. A report
+    built from the logs only ever prints integers, where the two always agreed.
+101. **`--install`, `--install-hooks` and `--remove-hooks` refuse a host file that is not UTF-8**
+    (owner ruling of 2026-12-10, #316 G9 D2 / D3). One sentence on both packages: `<path> is not
+    UTF-8, so this refuses to touch it` (exit 1, the file untouched, no backup). Until this release
+    a file holding `caf\xe9`, a UTF-16 file or an encoded surrogate died with a `UnicodeDecodeError`
+    traceback.
+102. **`--install` refuses `{"mcpServers": null}`** (owner ruling of 2026-12-10, #316 G9 D1):
+    `<path> has a 'mcpServers' that is not an object; refusing to touch it`, as the npm package
+    did and as `"hooks": null` already was. It was taken for no table: the entry was added and a
+    backup taken.
+103. **A host file holding only U+001C-U+001F or U+0085 is refused, not overwritten** (owner ruling
+    of 2026-12-10, #316 G9 D5): only what both packages call whitespace makes a file empty, so it is
+    `not valid JSON` (exit 1). It was taken for empty and replaced, the original kept only in the
+    backup.
+104. **A refusal of a host file with bare CR line ends names the real line and column** (owner
+    ruling of 2026-12-10, #316 G9 D7): the bytes are read as they are, so `{\r"mcpServers": {\r,}\r}`
+    is refused at `(line 1, column 19)`, as the npm package says; it said `(line 3, column 1)`.
+105. **`--install-hooks` keeps a `null` in an event list of the user's** (owner ruling of
+    2026-12-10, #316 G9 D9): `{"hooks": {"PreToolUse": [1, "x", null]}}` keeps all three; the
+    `null` was dropped.
+106. **A host file nested more than 988 levels deep is refused** (owner ruling of 2026-12-10, #316
+    G9 D12): `<path> is nested too deeply (more than 988 levels), so this refuses to touch it` on
+    both packages, for a file that is not valid JSON as well (it was `is not valid JSON` with the
+    parser's line and column). 0.40 wrote a file up to a depth that hung on the interpreter and
+    the shape and died with a `RecursionError` traceback past it, counting the top-level object
+    as a level, from the command line: on Python 3.12 up to 988 levels, up to 992 where the
+    nesting sat inside the bantamkit entry (`--install`) or under `hooks` (`--remove-hooks`); on
+    3.13 and 3.14 up to 992 levels in every shape. Each of 989-992 is refused now. A direct call
+    from deep in a caller's stack gets the file written or this refusal, never a
+    `RecursionError` (on Python 3.11 see entry 110).
+107. **A host directory that cannot be searched, and a parent that is a file, are refused**
+    (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: [Errno 13] ...` and
+    `cannot write <path>: [Errno 17] ...` (exit 1); both died with a `PermissionError` /
+    `FileExistsError` traceback. The OS text after the colon is each package's own (D14).
+108. **The report's `command:` line and an unknown host are spelled as the npm package spells
+    them** (owner rulings of 2026-12-10, #316 G9 D15 and the quoting). A direct
+    `install(...)` whose last argument ends in U+001C-U+001F or U+0085 keeps it on the line, one
+    ending in U+FEFF loses it; an unknown host that is a string is quoted as given (`unknown host
+    'it's'`, a raw NUL), not by `repr` (`"it's"`, `'\x00'`). A host that is not a string (`None`,
+    `('a',)`, `b'cursor'`, `['cursor']`) is still spelled by `repr`, as 0.40 spelled it. The command
+    line passes neither.
+109. **`python -m bantamkit.mcpserver --install` from a virtual environment records the
+    environment's interpreter** (owner: a bug, fixed before 1.0.0). It recorded the base
+    interpreter the venv's `python` links to, which cannot import bantamkit, so the host's server
+    failed to start (`No module named 'bantamkit'`). An entry written that way is NOT rewritten by
+    a plain `--install <host>` after the upgrade: it refuses with `already has a bantamkit entry
+    with different settings` and asks for `--force`, which replaces it (backup taken);
+    `--install-hooks` replaces its own hook entries without `--force`. The `bantamkit-mcp` console
+    script, and an interpreter outside a venv, record what they recorded.
+110. **Nothing in the update or the install moves the interpreter's recursion limit** (#316 G9,
+    J97-X; the release driver's decision, which the owner may revisit). The Python package raised
+    `sys.getrecursionlimit()` for the whole process while it installed or updated, which could
+    leave a raised limit behind for a program calling it from two threads, and on Python 3.11
+    could crash a thread with a small stack. Where a nesting meets the limit now, the answer is a
+    refusal and never a traceback: `--update` leaves an update record nested 992-993 levels deep
+    as it was (Python 3.12, 993 on the compiled build; it was rewritten) and refuses an index answer nested 990-991 levels
+    deep as not JSON on Python 3.11 (it was read); deeper records and answers, which died with a
+    `RecursionError` traceback, get the same answers. On Python 3.11 `--install`,
+    `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested
+    too deeply (entry 106), where it died with a `RecursionError` traceback.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -547,8 +725,8 @@ The repo map (`bantamkit.repomap`, the `repo_map` tool's engine) is compiled fro
 over it. No answer changes: over 17,700 seeded calls and 127 edge calls the module answers what 0.40
 answered. Where 0.40's Python and npm packages already answered differently (a root or a `files`
 entry holding `link/..` or an absolute path, a NUL in a path, `None` or a float for an option), the
-Python package keeps its 0.40 answer; those 13 calls are pinned and wait for a ruling
-(`docs/porting.md`, *G8 as it stands*).
+Python package kept its 0.40 answer at that point; the owner ruled those 13 calls on 2026-12-10 and
+entries 88-90 below move them (`docs/porting.md`, *G8 as it stands*).
 
 The document reader (`bantamkit.docread`: `sniff`, `extract`, `page` and the `document_read` tool's
 engine) is compiled from `runtime-ts/src/docread.ts` as well (#316 G8, J96-4); `bantamkit/docread.py`
@@ -581,6 +759,58 @@ What remains moved: rebinding one of the 42 PRIVATE helpers the hand-written mod
 (`docread._cell_text`, `repomap._scan_tree` ...) no longer reaches the read, because those
 functions are now generated code and not module attributes; waiting for the owner
 (`docs/porting.md`, *G8 as it stands*, J96-X).
+
+The update line (`bantamkit.updatecheck`: `load_record`, `decide`, `update_status`, `update_line`,
+the line `bantamkit_status` and the session header print) and the version order
+(`selfupdate.compare_versions`) are compiled from `runtime-ts/src/updatecheck.ts` and
+`runtime-ts/src/versioncmp.ts` (#316 G9, J97-2); `bantamkit/updatecheck.py` keeps its public names
+and every name a caller could rebind over them, and `bantamkit.updatecheck` no longer imports
+`bantamkit.selfupdate` (the import cycle between the two is gone). The record is still read and
+parsed by the Python code 0.40 ran, and versions still compare exactly (Python's integers, and
+code points for text). Where 0.40's Python and npm packages answered differently (a version part
+past 2^53, a superscript or non-ASCII digit, NaN in a record, padding of U+001C-U+001F, U+0085 or
+U+FEFF, a record nested too deeply) the owner ruled on 2026-12-10, and the answers that moved are
+entries 95-97; otherwise, over 11,408 seeded calls and 1,877 edge calls, the module answers what
+0.40 answered. The update line takes up to 4.4 microseconds longer a call on the pure build (3.0
+compiled; J97-R); importing the four G9 modules takes 1-4 ms less.
+
+The MCP report (`--mcp-report`, `bantamkit.mcpreport`) is compiled from
+`runtime-ts/src/mcpreport.ts` (#316 G9, J97-3); `bantamkit/mcpreport.py` keeps its public names, its
+dataclasses and every name a caller could rebind over them. The logs are still read, parsed and
+stamped by the Python code 0.40 ran. Where 0.40's Python and npm packages answered differently
+(non-ASCII digits, a line nested 100,000 deep, a U+2028 or CR inside a failure message, durations
+above 2^53 ms, a float window) the owner ruled on 2026-12-10: the answers that moved are entries
+98-100, and durations above 2^53 ms keep Python's exact integers (the npm package moved to them);
+otherwise, over 36 report runs on real and synthetic host logs and 12,425 direct answers, the module
+answers what 0.40 answered. A report over 5,000 calls takes 106 ms
+instead of 1,328 (63 ms compiled; 29 ms instead of 248 on Node); a 20-call report takes 0.22 ms
+longer on the pure build and as long as before compiled (J97-P).
+
+The host installer (`--install <host>`, `--install-hooks`, `--remove-hooks`,
+`bantamkit.hostinstall`) is compiled from `runtime-ts/src/hostinstall.ts` (#316 G9, J97-4);
+`bantamkit/hostinstall.py` keeps its public names, its exception classes and every name a caller
+could rebind over them. Host configs are still backed up and written by the Python code 0.40 ran,
+and the claude CLI is still asked the same way. Where 0.40's Python and npm packages answered
+differently (a file that is not UTF-8, holds only U+001C-U+001F or U+0085, has bare CR line ends or
+is nested too deeply, a `null` server table or hook entry, a directory that cannot be searched, a
+command line ending in U+001C-U+001F, U+0085 or U+FEFF, the quoting of an unknown host) the owner
+ruled on 2026-12-10, and the answers that moved are entries 101-108 (the `TypeError` of a bad
+argument stays each package's own); `this_command` from a virtual environment names that
+environment's interpreter (entry 109). Otherwise, over 231 runs of the installer on synthetic
+configs and copies of real ones and 697 direct calls, the bytes written, the backups, modes and
+links and every printed line are what 0.40 wrote and printed. A hooks install + remove takes 0.16 ms
+longer on the pure build (1.78 ms instead of 1.62) and 0.09 ms longer compiled (J97-P).
+
+The `--update` decision (everything after the package index answered: the version read from
+pip's report, the record, the comparison, the route, the installer's report and the read-back) is
+compiled from `runtime-ts/src/selfupdatecore.ts` (#316 G9, J97-5); `bantamkit/selfupdate.py`
+keeps its public names, `UpdateRefused`, `Origin` and every name a caller could rebind over them,
+and the index request, the installer spawn and the read-back stay the hand-written Python 0.40
+ran. Over 993 direct calls and 60 `--update` runs with a stub package manager, the sentences,
+exit codes, the order of stdout and stderr, the installer's argv and the record's bytes and mode
+(0600, now on both packages) are what 0.40 printed and wrote, but for the whitespace stripped from
+the index's version and the installer's words (entry 97, ruled 2026-12-10) and the nestings past
+the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure build.
 
 120. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). `clock_out`
      on the working directory took `<cwd>.lock` in its PARENT before the read refused the path:
@@ -633,7 +863,13 @@ package to the answer the Python package now gives, where 0.40's npm package rea
 Entries 9 to 12 are `SKILL.md` files: the npm package now refuses the frontmatter the Python package
 refused (owner ruling of 2026-11-29, #316 G6, J94-2). Entries 13 to 15 are reply-native and the touch
 summary (owner rulings of 2026-12-04, #316 G7, J95-1C); entries 16 to 18 are the touch repository facts
-(owner rulings of 2026-12-04, #316 G7, J95-4). Each was measured on the 0.40.0 source and on this tree,
+(owner rulings of 2026-12-04, #316 G7, J95-4); entry 19 is the hook's same-store check (owner ruling
+G7-1 of 2026-12-10, #316 G7, J98-1); entry 20 is the document reader's zip container (owner rulings
+G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2); entry 21 is its XML parser (owner rulings G8 DX1-DX4
+and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner ruling G8 DC6 of
+2026-12-10, J98-2); entry 23 is the repo map's paths (owner ruling G8 of 2026-12-10, the repomap
+path calls, J98-3), entry 24 its non-integer options (the repomap non-integer calls, J98-3); entries from 30 are the install group (owner rulings of
+2026-12-10, #316 G9, J97-L). Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -734,6 +970,107 @@ Node v26.13.0, with the same input:
     ran past `GIT_TIMEOUT_MS` as `{"key", "ok": false}` for ten minutes; it now keeps it as
     `{"key", "timeout": true}` for `GIT_PROBE_TIMEOUT_TTL_S` (60 s), then probes again (Q13). A
     probe that could not spawn, or that a signal ended, is still not kept.
+19. **A project store that links to the profile store is the profile store.** At SessionStart, a
+    project whose `.bantamkit/memory` is a symlink to `~/.bantamkit/memory`, with the host's
+    auto-memory directory configured, exported the profile's facts into that directory (one
+    profile fact: `prof-fact.md` and an index line in `MEMORY.md`, `nativeExported: 1`), because
+    the hook compared the two paths as text. It now compares them after resolving links, as the
+    Python package does, so it is one store and nothing is exported (G7-1).
+20. **The document reader reads a zip as the Python package does** (G8 DZ1, DZ2, DZ4; DZ3 one new
+    refusal). `extract` of an `.xlsx` whose sheet's LOCAL header names another file
+    (`xl/worksheets/OTHER.xml`) refuses it (`... its xl/worksheets/sheet1.xml is damaged (File name
+    in directory 'xl/worksheets/sheet1.xml' and header b'xl/worksheets/OTHER.xml' differ.), so this
+    reader cannot read it`); 0.40 rendered the sheet. A local name flagged UTF-8 that is not lets
+    `UnicodeDecodeError` escape, as on Python. A member name holding a NUL is cut there
+    (`xl/media/a\0b.png` is the media item `xl/media/a`, `what: "?"`; 0.40: `png`). A relationship
+    Target ending in `/` (`worksheets/sheet1.xml/`) names `xl/worksheets/sheet1.xml` and the sheet is
+    read (0.40: `... has no xl/worksheets/sheet1.xml/; it contains: ...`). A central-directory name
+    flagged UTF-8 that is not UTF-8 is refused by `sniff` and `extract` in the sentence of Python
+    entry 82; 0.40 read the workbook with U+FFFD in that name.
+21. **The document reader parses XML as the Python package does** (G8 DX1-DX4, DX7). An entity
+    chain that expands past expat's guard (8 MiB in all and more than 100 times the document's own
+    bytes) is refused: `extract` of an `.xlsx` whose cell holds `&g;` (10^7 characters) answers `...
+    its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it`, where 0.40
+    rendered the 10^7 characters and, at 10^9, spent 8.5 s and 2.6 GB before `RangeError: Invalid
+    string length` (now about 0.1 s and 150 MB). A sheet nested 20,000 (or 1,000,000) elements deep
+    is read (0.40: `RangeError: Maximum call stack size exceeded`). A comment holding `--` or ending
+    `--->`, a processing instruction whose target is `XML` in any case (or `<?xml ...?>` inside the
+    DOCTYPE's internal subset or an entity) are not well-formed (0.40 read them). A declaration's
+    version is any run of letters, digits, `.`, `_`, `-`, empty included: `version="2.0"` is read
+    (0.40: not well-formed).
+22. **The document reader reads a MIME part's `charset` as Python's `email.policy.default` does**
+    (G8 DC6). `Content-Type` is parsed and re-rendered the way that policy does before the
+    parameter is read: `charset="c\p1252"` is `cp1252` and `charset=cp1252 (comment)` is `cp1252`
+    (0.40 kept the backslash and the comment, found no codec and read `caf�`); `charset='cp1252'`
+    is no charset at all and `charset=""cp1252""` an empty one (0.40 stripped the quotes and read
+    `café`; both now read `caf�`); RFC 2231 values and sections (`charset*=us-ascii'en'cp1252`,
+    `charset*0=cp; charset*1=1252`) are joined, so the checked-in `rfc2231-charset.eml` reads
+    `café au lait` (0.40: `caf� au lait`). A `charset*="utf-8''"` (an empty RFC 2231 value) lets
+    `IndexError: list index out of range` escape `extract`, and a UTF-16 RFC 2231 value cut short
+    `UnicodeDecodeError`, as on Python (0.40 read both).
+23. **The repo map leaves `..` to the OS and reads an absolute `files` entry** (G8, the repomap path
+    calls: "Python, OS path semantics"). `repoMap` and `walkSources` join with `PurePath`'s rule
+    (`pyJoin`), not `path.join`, for the root, the walk and each `files` entry. Through a directory
+    symlink `other/link -> ../real`, the root `other/link/..` is the link target's parent: the walk
+    lists that tree (0.40 joined `other/link/../real` lexically to `other/real`, which is not there,
+    and listed only the root's own files); `files: ['link/../top.py']` under `other` reads the
+    `top.py` beside `real` and is labelled `link/../top.py` (0.40: unreadable); an absolute `files`
+    entry replaces the root and is read and labelled as given (0.40 appended it to the root, an
+    unreadable path). Paths without `..` or an absolute entry open the same files as before; a
+    `files` entry ending in a separator keeps it, as in 0.40 (the Python package drops it: not ruled).
+24. **The repo map refuses an `iterations` or `perFile` that is not an integer** (G8, the repomap
+    non-integer calls: both runtimes refuse with one sentence). `repoMap(root, { iterations: 2.5 })`
+    throws `TypeError: iterations must be an integer; got 2.5` where there is a file to rank (0.40
+    ran three rounds), and `{ perFile: 1.5 }` throws `TypeError: per_file must be an integer; got
+    1.5` where a file holds more definitions than that (0.40 kept one). The name in the sentence is
+    the Python keyword, the same on both packages. A finite value only: `NaN`
+    and the infinities answer as before, as do an empty tree and a list with nothing to cut.
+30. **Version parts past 2^53 are compared exactly, and text parts by code point** (owner ruling of
+    2026-12-10, #316 G9 V1 / V4). `compareVersions('99999999999999999999',
+    '100000000000000000000')` answered `0` (both rounded to 1e20) and now answers `-1`;
+    `compareVersions('9007199254740993', '9007199254740992')` `0`, now `1`.
+    `compareVersions('1.\uffff', '1.😀')` answered `1` (UTF-16 order) and now answers `-1`, the
+    code-point order the Python package gives.
+31. **The update record is read as the Python package reads it** (owner ruling of 2026-12-10, #316
+    G9 U3 / U4). A `latest` or `checked_at` led by U+FEFF is unreadable; 0.40 trimmed the U+FEFF
+    and answered from the record. A record nested deeper than 9,997 levels is unreadable; 0.40
+    read any depth. `--update` keeps a U+FEFF before the index's version and in the installer's
+    words, as the Python package does.
+32. **The update record is written with mode 0600** (owner ruling of 2026-12-10, #316 G9).
+    `--update` wrote `~/.bantamkit/update-check.json` at the umask (0644 under the usual 022);
+    it now writes it 0600, as the Python package always has.
+33. **`--mcp-report` prints a duration past 2^53 ms as the host wrote it** (owner ruling of
+    2026-12-10, #316 G9 M4). Matched durations of `9007199254740993`, `9007199254740992` and
+    `18014398509481985` ms printed `min=9007199254740992 p50=9007199254740992
+    max=18014398509481984` (doubles) and now print `min=9007199254740992 p50=9007199254740993
+    max=18014398509481985`, as the Python package does.
+34. **The report's buckets keep two pairs apart when a part holds a NUL** (owner ruling of
+    2026-12-10, #316 G9 P1). The `(session, tool)` and `(tool, outcome)` buckets were keyed by the
+    two parts joined with a NUL, so `("a\0b", "c")` and `("a", "b\0c")` shared one; they no longer
+    do. Only a direct call can reach it: no token a log yields holds a NUL.
+35. **`--install`, `--install-hooks` and `--remove-hooks` refuse a host file that is not UTF-8**
+    (owner ruling of 2026-12-10, #316 G9 D2 / D3): `<path> is not UTF-8, so this refuses to touch
+    it`, as the Python package now says. A file holding `caf\xe9` was decoded with U+FFFD and
+    rewritten (exit 0, the original bytes only in the backup; `--remove-hooks` said no hooks were
+    installed); a UTF-16 file was refused as `not valid JSON`.
+36. **A host file holding only a BOM is refused, not overwritten** (owner ruling of 2026-12-10,
+    #316 G9 D4): `not valid JSON ... Unexpected UTF-8 BOM`, as the Python package says; `trim()`
+    took it for empty and the file was replaced.
+37. **A string holding U+2028 or U+2029 keeps the spaces after it** (owner ruling of 2026-12-10,
+    #316 G9 D8). In a host file indented by four spaces or a tab, the re-indent rewrote the spaces
+    after a literal U+2028 inside a string (another server's value changed); it no longer does.
+38. **A `claude` on PATH that cannot be run is "not on PATH"** (owner ruling of 2026-12-10, #316 G9
+    D10): Python's sentence, which names the fix; it was `could not run claude: spawnSync claude
+    EACCES`.
+39. **A host file nested more than 988 levels deep is refused** (owner ruling of 2026-12-10, #316
+    G9 D12): `<path> is nested too deeply (more than 988 levels), so this refuses to touch it`.
+    From about 1,550 levels it died with a `RangeError`; 989-1,550 levels were written, and are
+    refused now, as the Python package refuses them. A file that is not valid JSON and nests past
+    988 levels is refused as nested too deeply too, not as invalid JSON.
+40. **A host directory that cannot be searched, and a parent that is a file, are refused**
+    (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
+    said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with
+    an uncaught `Error`. The OS text after the colon is each package's own (D14).
 
 50. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). Entries 50
     to 56 are the Python package's entries 120 to 126, the same change on the same input. `clockOut`

@@ -64,7 +64,25 @@ number is a bare ASCII integer, and no locale is consulted. Given the same two f
 the same bytes out.
 
 THE OUTPUT SHAPE IS A CROSS-RUNTIME CONTRACT, specified in `docs/mcpreport.md`.
-`runtime-ts` implements from that page, not from this file.
+
+## Generated (#316 G9, J97-3)
+
+The analyst is `runtime-ts/src/mcpreport.ts` compiled by ts2py (`_generated/mcpreport.py`); this
+module is its shim. Where the two runtimes answer from their own libraries the TypeScript calls a
+seam of `runtime-ts/src/mcpreportseams.ts` (the read, the JSON parse, the stamp's digits, the call
+and error patterns, the sort, the median and the durations line, the bucket key, the printed
+window, the platform), each an adapter row whose Python half is the code this module held. M1
+and M2 of J97-1, M3, M4 and P1 of J97-3 are as the owner ruled them on 2026-12-10 (J97-L;
+`docs/porting.md`, "G9 as it stands").
+
+What stays here: the public names and their signatures, the six dataclasses (`HostRecord`,
+`HostCall`, `HostScan`, `Event`, `EventScan`, `Join`), `Path` in and out where the hand-written
+module took and gave one, the patterns and helpers it named (`_TS`, `_CALL_*`, `_ERROR_TOOL`,
+`_TOOL_TOKEN`, `_SESSION_TOKEN`, `_DAYS_BEFORE_MONTH`, `_clean`, `_candidates`, `_p50`,
+`_lines_or_none`), and the call-time reads it made: a name a caller rebinds here reaches the
+report as it reached the hand-written one (`_sync`, a `[[rebound]]` row per generated name it
+lands on; `runtime-py/tests/test_shim_rebinds_mcpreport.py` holds them to c975baf9's answers).
+`build_report` with nothing rebound runs the generated pipeline whole, with no conversion.
 """
 
 from __future__ import annotations
@@ -74,49 +92,85 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from pathlib import PurePath as _PurePath
+from typing import Any as _Any
 
-from . import stdlib312 as _stdlib312
+from . import stdlib312 as _stdlib312  # noqa: F401  (a name of the hand-written module)
+from ._generated import _ts2py_adapters as _adapters
+from ._generated import mcpreport as _g
+from ._generated._ts2py_runtime import _JS_UNDEFINED
+
+# J97-X (S2): the generated module's names as first imported, kept on it. `_resync` sets a name a
+# caller rebinds here on the generated module (a constant, or a bridge back into this module), and
+# `importlib.reload` re-runs this file against it: every capture below (`_G_*`, the constants, the
+# originals `_resync` compares with) must read the generated names, not what a rebinding left there,
+# or a reload calls its own bridge (`RecursionError`) and keeps the rebound values. So they are put
+# back first, and a reload answers as a fresh import.
+for _name, _value in vars(_g).setdefault(
+    "__bantamkit_generated__", {k: v for k, v in vars(_g).items() if not k.startswith("__")}
+).items():
+    if vars(_g).get(_name) is not _value:
+        setattr(_g, _name, _value)
+del _name, _value
 
 #: Overrides the platform default for the host-log root. The default is only KNOWN on
 #: macOS (see `default_host_log_root`), so this is what makes the analyst usable at all
 #: on Linux and Windows -- and what lets a test run against a fixture tree.
-HOST_LOG_ROOT_ENV = "BANTAMKIT_HOST_LOG_ROOT"
+HOST_LOG_ROOT_ENV: str = _g.HOST_LOG_ROOT_ENV
 
 #: The ONLY directory name read under a slug directory. `mcp-logs-clickup` and sixteen
 #: others sit beside it; globbing `mcp-logs-*` would read another program's log.
-HOST_LOG_DIRNAME = "mcp-logs-bantamkit"
+HOST_LOG_DIRNAME: str = _g.HOST_LOG_DIRNAME
 
 #: How far outside the host's `[dispatch, completion]` interval an event's `ts` may fall
 #: and still be a CANDIDATE. Not a tolerance for clock skew -- both stamps come from one
 #: machine clock -- but for the lag between the component deciding and the host stamping
 #: the reply it eventually read. Widening it produces MORE ambiguity, not more matches.
-DEFAULT_WINDOW_MS = 250
+DEFAULT_WINDOW_MS: int = _g.DEFAULT_WINDOW_MS
 
 #: Report format version. Bump when a section, a field or an order changes; both
 #: runtimes move together, exactly like `eventlog.SCHEMA_VERSION`.
-REPORT_VERSION = 1
+REPORT_VERSION: int = _g.REPORT_VERSION
 
 #: Outcomes worth asking "and then what?" about. An `escalate` that ended a session and
 #: an `escalate` followed by nine more calls are different facts about the same word.
-FOLLOW_UP_OUTCOMES = ("escalate", "raised", "refused-budget", "refused-validation")
+FOLLOW_UP_OUTCOMES = tuple(_g.FOLLOW_UP_OUTCOMES)
 
-#: `\Z`, not `$` (register (nnnn), job67 J67-9): an event-log `tool` of `"x\n"` is not a tool
-#: name, and `$` let it through on this side while `statusline.py` and the port dropped it.
-#: Both runtimes now refuse it (`tools/conformance/suites/mcpreport.mjs`, `newline-tool`).
+#: The patterns, as the hand-written module spelled them, with M1 and M3 as the owner ruled them
+#: on 2026-12-10 (J97-L): ASCII digits (`\d` took any decimal digit) and JavaScript's `.`, which
+#: stops at CR, U+2028 and U+2029 (Python's stopped only at LF). The generated module matches with
+#: the seams' copies of the same patterns (`_ts2py_adapters`); these are read only when a caller
+#: rebinds one here, through the bridges below. `\Z`, not `$`, for `_TOOL_TOKEN` (register
+#: (nnnn), job67 J67-9): an event-log `tool` of `"x\n"` is not a tool name.
 _TOOL_TOKEN = re.compile(r"^[a-z0-9_]{1,64}\Z")
 _SESSION_TOKEN = re.compile(r"^[A-Za-z0-9-]{1,64}$")
-
-# The closed set. Each pattern deliberately stops before any free text: the `failed
-# after` arm matches the colon and NOT what follows it, so the error string is never
-# even captured, let alone stored.
-_CALL_START = re.compile(r"^Calling MCP tool: (.+)$")
-_CALL_OK = re.compile(r"^Tool '(.+)' completed successfully in (\d+)ms$")
-_CALL_FAIL = re.compile(r"^Tool '(.+)' failed after (\d+)s:")
+_CALL_START = re.compile("^Calling MCP tool: ([^\n\r\u2028\u2029]+)$")
+_CALL_OK = re.compile("^Tool '([^\n\r\u2028\u2029]+)' completed successfully in ([0-9]+)ms$")
+_CALL_FAIL = re.compile("^Tool '([^\n\r\u2028\u2029]+)' failed after ([0-9]+)s:")
 _ERROR_TOOL = re.compile(r"^Error executing tool ([a-z0-9_]{1,64}):")
-
-_TS = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$")
-
+_TS = re.compile(
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z$"
+)
 _DAYS_BEFORE_MONTH = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+
+#: The generated functions this module calls, held so that a caller's rebinding of the same
+#: name (which `_sync` hands to the generated module) never calls back into itself.
+_G_PARSE_TIMESTAMP = _g.parse_timestamp
+_G_PARSE_HOST_LINE = _g.parse_host_line
+_G_PAIR_CALLS = _g.pair_calls
+_G_DEFAULT_ROOT = _g.default_host_log_root
+_G_RESOLVE_ROOT = _g.resolve_host_log_root
+_G_HOST_LOG_FILES = _g.host_log_files
+_G_SCAN_HOST_LOG = _g.scan_host_log
+_G_PARSE_EVENT_LINE = _g.parse_event_line
+_G_SCAN_EVENT_LOG = _g.scan_event_log
+_G_ALL_CANDIDATES = _g._all_candidates
+_G_JOIN = _g.join
+_G_LINES_OR_NONE = _g._lines_or_none
+_G_ESCAPE_ASCII = _g.escape_ascii
+_G_RENDER = _g.render
+_G_BUILD_REPORT = _g.build_report
+_G_RESOLVE_EVENT_LOG_PATH = _g.resolve_event_log_path
 
 
 def parse_timestamp(text: str) -> int | None:
@@ -127,20 +181,12 @@ def parse_timestamp(text: str) -> int | None:
     writes (`+00:00`, no `Z`, six fractional digits) and, before 3.11, rejected the `Z`
     the host DOES write -- so it is both wider and narrower than the input. Portability:
     `Date.parse` in Node accepts a different set again, and this is a compared field.
-    One regex that admits exactly the host's spelling is the same function on both sides.
+    One regex that admits exactly the host's spelling is the same function on both sides
+    (the generated `parseTimestamp`, whose body is the `timestampMs` seam: this function's own
+    `re` with ASCII digits since J97-L (M1, ruled as Node), `int()` and integer arithmetic).
     """
-    m = _TS.match(text)
-    if m is None:
-        return None
-    year, month, day, hour, minute, second, milli = (int(part) for part in m.groups())
-    if not (1 <= month <= 12) or not (1 <= day <= 31) or hour > 23 or minute > 59 or second > 60:
-        return None
-    years = year - 1970
-    leaps = ((year - 1) // 4 - 492) - ((year - 1) // 100 - 19) + ((year - 1) // 400 - 4)
-    days = years * 365 + leaps + _DAYS_BEFORE_MONTH[month - 1] + (day - 1)
-    if month > 2 and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
-        days += 1
-    return ((days * 24 + hour) * 60 + minute) * 60000 + second * 1000 + milli
+    _sync()
+    return _G_PARSE_TIMESTAMP(text)
 
 
 def format_timestamp(epoch_ms: int) -> str:
@@ -182,48 +228,8 @@ def parse_host_line(line: str) -> HostRecord | None:
     reads), a record with no usable timestamp, and a record whose session id is not a
     session id. All four are counted as `unclassified` by the caller and nothing else.
     """
-    text = line.strip()
-    if not text:
-        return None
-    try:
-        record = _stdlib312.json_loads(text)
-    except ValueError:
-        return None
-    if not isinstance(record, dict):
-        return None
-    stamp = record.get("timestamp")
-    ts_ms = parse_timestamp(stamp) if isinstance(stamp, str) else None
-    if ts_ms is None:
-        return None
-    session = _clean(record.get("sessionId"), _SESSION_TOKEN) or "-"
-
-    message = record.get("error")
-    if isinstance(message, str):
-        hit = _ERROR_TOOL.match(message)
-        return HostRecord(ts_ms, session, "error", hit.group(1) if hit else None)
-
-    message = record.get("debug")
-    if not isinstance(message, str):
-        return None
-    hit = _CALL_START.match(message)
-    if hit is not None:
-        tool = _clean(hit.group(1), _TOOL_TOKEN)
-        return HostRecord(ts_ms, session, "call-start" if tool else "other", tool)
-    hit = _CALL_OK.match(message)
-    if hit is not None:
-        tool = _clean(hit.group(1), _TOOL_TOKEN)
-        if tool is None:
-            return HostRecord(ts_ms, session, "other")
-        return HostRecord(ts_ms, session, "call-ok", tool, int(hit.group(2)))
-    hit = _CALL_FAIL.match(message)
-    if hit is not None:
-        tool = _clean(hit.group(1), _TOOL_TOKEN)
-        if tool is None:
-            return HostRecord(ts_ms, session, "other")
-        # SECONDS here, milliseconds on the success arm. That is the host's spelling,
-        # not a bug in this parser: `failed after 0s` is what it writes.
-        return HostRecord(ts_ms, session, "call-fail", tool, int(hit.group(2)) * 1000)
-    return HostRecord(ts_ms, session, "other")
+    _sync()
+    return _record_out(_G_PARSE_HOST_LINE(line))
 
 
 @dataclass(frozen=True)
@@ -254,37 +260,9 @@ def pair_calls(records: Sequence[HostRecord]) -> tuple[list[HostCall], int, int]
     process was killed, or the file was rotated mid-call) and completions with no
     dispatch in view (the dispatch is in an earlier file that was rotated away).
     """
-    pending: dict[tuple[str, str], list[HostRecord]] = {}
-    calls: list[HostCall] = []
-    orphan_completions = 0
-    for record in sorted(records, key=lambda r: (r.ts_ms, r.session, r.kind)):
-        if record.tool is None:
-            continue
-        key = (record.session, record.tool)
-        if record.kind == "call-start":
-            pending.setdefault(key, []).append(record)
-        elif record.kind in ("call-ok", "call-fail"):
-            queue = pending.get(key) or []
-            start = queue.pop(0) if queue else None
-            if start is None:
-                orphan_completions += 1
-            calls.append(
-                HostCall(
-                    tool=record.tool,
-                    session=record.session,
-                    start_ms=start.ts_ms if start else None,
-                    end_ms=record.ts_ms,
-                    ok=record.kind == "call-ok",
-                    duration_ms=record.duration_ms,
-                )
-            )
-    incomplete = 0
-    for queue in pending.values():
-        for start in queue:
-            incomplete += 1
-            calls.append(HostCall(start.tool or "", start.session, start.ts_ms, None, None, None))
-    calls.sort(key=lambda c: (c.anchor_ms, c.session, c.tool))
-    return calls, incomplete, orphan_completions
+    _sync()
+    paired = _G_PAIR_CALLS([_record_in(record) for record in records])
+    return _paired_out(paired)
 
 
 @dataclass
@@ -315,8 +293,12 @@ def default_host_log_root(platform: str, home: Path) -> Path | None:
     on and names `BANTAMKIT_HOST_LOG_ROOT`, and source B is reported alone. That is the
     named limitation in `docs/mcpreport.md`; `CLAUDE.md`'s parity rule is satisfied by
     the analyst RUNNING on Windows and saying what it cannot see, not by pretending.
+
+    The generated `defaultHostLogRoot` decides; the path is `home`'s own join, so a `Path`
+    in is the same kind of `Path` out, as it was.
     """
-    if platform != "darwin":
+    _sync()
+    if _G_DEFAULT_ROOT(platform, str(home)) is None:
         return None
     return home / "Library" / "Caches" / "claude-cli-nodejs"
 
@@ -324,10 +306,13 @@ def default_host_log_root(platform: str, home: Path) -> Path | None:
 def resolve_host_log_root(
     env: dict[str, str], platform: str | None = None, home: Path | None = None
 ) -> Path | None:
-    override = (env.get(HOST_LOG_ROOT_ENV) or "").strip()
-    if override:
-        return Path(override)
-    return default_host_log_root(platform or sys.platform, home or Path.home())
+    """The override (stripped, as a `Path`), else the platform's default; `home` (else
+    `Path.home()`) is asked for only then."""
+    _sync()
+    found = _G_RESOLVE_ROOT(
+        _env_in(env), platform or sys.platform, str(home) if home else _JS_UNDEFINED
+    )
+    return None if found is None else Path(found)
 
 
 def host_log_files(root: Path) -> list[Path]:
@@ -337,80 +322,16 @@ def host_log_files(root: Path) -> list[Path]:
     No `mcp-logs-*` pattern is ever built, so a sibling server's directory cannot be
     reached by this function even by accident -- `mcp-logs-clickup` is right there.
     """
-    found: list[Path] = []
-    try:
-        slugs = sorted(root.iterdir())
-    except OSError:
-        return found
-    for slug in slugs:
-        ours = slug / HOST_LOG_DIRNAME
-        if not _stdlib312.path_is_dir(ours):
-            continue
-        try:
-            found.extend(
-                sorted(
-                    p for p in ours.iterdir()
-                    if p.suffix == ".jsonl" and _stdlib312.path_is_file(p)
-                )
-            )
-        except OSError:
-            continue
-    return found
+    _sync()
+    return [Path(path) for path in _G_HOST_LOG_FILES(str(root))]
 
 
 def scan_host_log(root: Path | None, platform: str | None = None) -> HostScan:
     """`platform` is carried into the scan, not read at render time, so an injected
     platform reaches the "unknown on this platform" line and a test can see it."""
-    plat = platform or sys.platform
-    if root is None:
-        return HostScan(root=None, missing="unknown-platform", platform=plat)
-    if not _stdlib312.path_is_dir(root):
-        return HostScan(root=root, missing="not-found", platform=plat)
-    files = host_log_files(root)
-    dirs = len({path.parent for path in files})
-    records: list[HostRecord] = []
-    total = lifecycle = unclassified = errors = errors_with_tool = 0
-    for path in files:
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for line in text.split("\n"):
-            if not line.strip():
-                continue
-            total += 1
-            parsed = parse_host_line(line)
-            if parsed is None:
-                unclassified += 1
-                continue
-            if parsed.kind == "error":
-                errors += 1
-                if parsed.tool is not None:
-                    errors_with_tool += 1
-                continue
-            if parsed.kind == "other":
-                # A connection open, a SIGINT, a capability dump. Counted so the record
-                # total adds up, and separated from `unclassified` so a parser that
-                # stopped recognising tool calls cannot hide inside "lifecycle noise".
-                lifecycle += 1
-                continue
-            records.append(parsed)
-    calls, incomplete, orphans = pair_calls(records)
-    return HostScan(
-        root=root,
-        missing=None,
-        platform=plat,
-        dirs=dirs,
-        files=len(files),
-        records=total,
-        lifecycle=lifecycle,
-        unclassified=unclassified,
-        errors=errors,
-        errors_with_tool=errors_with_tool,
-        calls=calls,
-        incomplete=incomplete,
-        orphan_completions=orphans,
-    )
+    _sync()
+    scan = _G_SCAN_HOST_LOG(None if root is None else str(root), platform or sys.platform)
+    return _host_scan_out(scan, root)
 
 
 # --------------------------------------------------------------------------- source B
@@ -434,53 +355,21 @@ class EventScan:
 
 def parse_event_line(line: str) -> Event | None:
     """One `docs/eventlog.md` record. Wrong `v`, wrong shape or wrong `ts` -> `None`."""
-    text = line.strip()
-    if not text:
-        return None
-    try:
-        record = _stdlib312.json_loads(text)
-    except ValueError:
-        return None
-    if not isinstance(record, dict):
-        return None
-    tool = _clean(record.get("tool"), _TOOL_TOKEN)
-    outcome = record.get("outcome")
-    stamp = record.get("ts")
-    if tool is None or not isinstance(outcome, str) or not isinstance(stamp, str):
-        return None
-    if not re.match(r"^[a-z-]{1,32}$", outcome):
-        return None
-    ts_ms = parse_timestamp(stamp)
-    return None if ts_ms is None else Event(ts_ms, tool, outcome)
+    _sync()
+    return _event_out(_G_PARSE_EVENT_LINE(line))
 
 
 def scan_event_log(path: Path | None) -> EventScan:
     """Reads the live file AND the one rotated generation, because the rotation rule
     keeps `<path>.1` and a report that ignored it would lose the older half of a session.
     """
-    if path is None:
-        return EventScan(path=None, missing="off")
-    parts = [path.with_name(path.name + ".1"), path]
-    if not any(_stdlib312.path_is_file(p) for p in parts):
-        return EventScan(path=path, missing="not-found")
-    events: list[Event] = []
-    total = unreadable = 0
-    for part in parts:
-        try:
-            text = part.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for line in text.split("\n"):
-            if not line.strip():
-                continue
-            total += 1
-            parsed = parse_event_line(line)
-            if parsed is None:
-                unreadable += 1
-            else:
-                events.append(parsed)
-    events.sort(key=lambda e: (e.ts_ms, e.tool, e.outcome))
-    return EventScan(path=path, missing=None, records=total, unreadable=unreadable, events=events)
+    _sync()
+    if path is not None:
+        # The rotated generation's name, as the hand-written module took it: a path with no
+        # name (`/`, `.`) raises `ValueError` here, as it did.
+        path.with_name(path.name + ".1")
+    scan = _G_SCAN_EVENT_LOG(None if path is None else str(path))
+    return _event_scan_out(scan, path)
 
 
 # ------------------------------------------------------------------------------ join
@@ -505,7 +394,48 @@ class Join:
     unmatched_calls: list[HostCall] = field(default_factory=list)
 
 
-def _candidates(event: Event, calls: Sequence[HostCall], window_ms: int) -> list[int]:
+#: The types the generated join reads as the hand-written one did (J97-X, S7): a timestamp, a
+#: call end or a window that is an `int` or a `float` (not a `bool`, not a subclass), a tool and an
+#: outcome that are a `str`, and events and calls held in a `list` or a `tuple`.
+_NUMBER_TYPES = (int, float)
+_ABSENT = object()
+
+
+def _plain_event(event: _Any) -> bool:
+    return (
+        type(getattr(event, "ts_ms", _ABSENT)) in _NUMBER_TYPES
+        and type(getattr(event, "tool", _ABSENT)) is str
+        and type(getattr(event, "outcome", _ABSENT)) is str
+    )
+
+
+def _plain_call(call: _Any) -> bool:
+    if type(getattr(call, "tool", _ABSENT)) is not str:
+        return False
+    for end in (getattr(call, "start_ms", _ABSENT), getattr(call, "end_ms", _ABSENT)):
+        if end is not None and type(end) not in _NUMBER_TYPES:
+            return False
+    return True
+
+
+def _plain_join(events: _Any, calls: _Any, window_ms: _Any) -> bool:
+    """Whether the generated join answers these as the hand-written one did. Anything else (a
+    `None` or `'5'` timestamp, a `True` / `1` / unhashable / always-equal tool, a generator, a
+    `True` window, a `float` subclass) is answered by the hand-written code itself, below, with
+    what it answered at 2ea1bd8e: a match on `==`, a `TypeError` of `<=` or `len()` (J97-X, S7)."""
+    return (
+        type(window_ms) in _NUMBER_TYPES
+        and type(events) in (list, tuple)
+        and type(calls) in (list, tuple)
+        and all(_plain_event(e) for e in events)
+        and all(_plain_call(c) for c in calls)
+    )
+
+
+def _candidates_as_written(
+    event: Event, calls: Sequence[HostCall], window_ms: int
+) -> list[int]:
+    """`_candidates` as 2ea1bd8e wrote it, for what `_plain_join` does not admit."""
     out = []
     for index, call in enumerate(calls):
         if call.tool != event.tool:
@@ -518,16 +448,16 @@ def _candidates(event: Event, calls: Sequence[HostCall], window_ms: int) -> list
     return out
 
 
-def join(events: Sequence[Event], calls: Sequence[HostCall], window_ms: int) -> Join:
-    """Mutual uniqueness or nothing. See the module docstring for why.
-
-    A greedy nearest-time pass would produce a bigger `matched` number and a report that
-    lies about which session an outcome belongs to. The component rule cannot: an event
-    whose candidate call is also some other event's candidate is not paired with it, and
-    both land in one ambiguous group whose sizes are printed.
-    """
+def _join_as_written(events: Sequence[Event], calls: Sequence[HostCall], window_ms: int) -> Join:
+    """`join` as 2ea1bd8e wrote it, for what `_plain_join` does not admit. A rebound
+    `_candidates` is called as the hand-written `join` called it."""
+    candidates = (
+        _candidates_as_written
+        if globals().get("_candidates", _ABSENT) is _ORIGINAL["_candidates"]
+        else _candidates
+    )
     result = Join(window_ms=window_ms)
-    edges = [_candidates(event, calls, window_ms) for event in events]
+    edges = [candidates(event, calls, window_ms) for event in events]
     call_edges: dict[int, list[int]] = {}
     for ei, indexes in enumerate(edges):
         for ci in indexes:
@@ -576,22 +506,60 @@ def join(events: Sequence[Event], calls: Sequence[HostCall], window_ms: int) -> 
     return result
 
 
+def _candidates(event: Event, calls: Sequence[HostCall], window_ms: int) -> list[int]:
+    """The indexes of `calls` that are candidates for `event`, ascending (the generated
+    `allCandidates` asked for one event)."""
+    if not _plain_join((event,), calls, window_ms):
+        return _candidates_as_written(event, calls, window_ms)
+    _sync()
+    memo: dict[int, _Any] = {}
+    return list(
+        _G_ALL_CANDIDATES([_event_in(event)], [_call_in(c, memo) for c in calls], window_ms)[0]
+    )
+
+
+def join(events: Sequence[Event], calls: Sequence[HostCall], window_ms: int) -> Join:
+    """Mutual uniqueness or nothing. See the module docstring for why.
+
+    A greedy nearest-time pass would produce a bigger `matched` number and a report that
+    lies about which session an outcome belongs to. The component rule cannot: an event
+    whose candidate call is also some other event's candidate is not paired with it, and
+    both land in one ambiguous group whose sizes are printed.
+    """
+    if not _plain_join(events, calls, window_ms):
+        return _join_as_written(events, calls, window_ms)
+    _sync()
+    event_list = list(events)
+    call_list = list(calls)
+    memo: dict[int, _Any] = {}
+    event_dicts = [_event_in(e) for e in event_list]
+    call_dicts = [_call_in(c, memo) for c in call_list]
+    joined = _G_JOIN(event_dicts, call_dicts, window_ms)
+    back: dict[int, _Any] = {id(d): o for d, o in zip(event_dicts, event_list, strict=True)}
+    back.update({id(d): o for d, o in zip(call_dicts, call_list, strict=True)})
+    return _join_out(joined, back)
+
+
 # ---------------------------------------------------------------------------- report
 
 
 def _p50(values: Sequence[int]) -> int:
-    """The LOWER median: an element of the input, never a mean.
+    """The LOWER median: an element of the input, never a mean (the `p50` seam's Python half).
 
     A mean of two integers is a float, a float has to be formatted, and two runtimes
     format floats differently at the edges. This is the same reason `docs/eventlog.md`
     builds `ts` from an integer millisecond count.
     """
-    ordered = sorted(values)
-    return ordered[(len(ordered) - 1) // 2]
+    return _adapters.mr_p50(values)
 
 
 def _lines_or_none(lines: list[str]) -> list[str]:
-    return lines if lines else ["(none)"]
+    if type(lines) is not list:
+        # The hand-written truth test, for `None` or a tuple (J97-X, S7; the generated one reads
+        # `.length`).
+        return lines if lines else ["(none)"]
+    _sync()
+    return _G_LINES_OR_NONE(lines)
 
 
 def escape_ascii(text: str) -> str:
@@ -601,11 +569,23 @@ def escape_ascii(text: str) -> str:
     bytes in it that come from outside a closed vocabulary. Measured 2026-10-13 (#187): a
     root named `แคช-😀` reached stdout verbatim. Every character outside printable ASCII
     (0x20-0x7E) becomes `\\uXXXX`, lowercase hex, one escape per UTF-16 code unit -- so a
-    character outside the BMP is written as its surrogate pair, which is what the Node
-    half gets for free from `charCodeAt` -- and nothing else is touched: a backslash stays
-    a backslash, so a Windows path reads as typed. Not `json.dumps`, which would also
-    escape `\\` and `"`; not `ascii()`, which spells astral characters `\\U0001f600`.
+    character outside the BMP is written as its surrogate pair -- and nothing else is
+    touched: a backslash stays a backslash, so a Windows path reads as typed. Not
+    `json.dumps`, which would also escape `\\` and `"`; not `ascii()`, which spells astral
+    characters `\\U0001f600`.
+
+    Anything that is not a `str` is answered by the hand-written loop (`_escape_ascii_of`), as it
+    was before #316 G9 (J97-L restored it): `escape_ascii(5)` raises `TypeError` (`'int' object
+    is not iterable`), where the generated function answered `''`.
     """
+    _sync()
+    if not isinstance(text, str):
+        return _escape_ascii_of(text)
+    return _G_ESCAPE_ASCII(text)
+
+
+def _escape_ascii_of(text: _Any) -> str:
+    """The hand-written `escape_ascii` body of 885af931, for an argument that is not a `str`."""
     out: list[str] = []
     for char in text:
         cp = ord(char)
@@ -621,137 +601,9 @@ def escape_ascii(text: str) -> str:
 
 def render(host: HostScan, events: EventScan, joined: Join) -> str:
     """The report, as the bytes `docs/mcpreport.md` specifies. No clock is read here."""
-    out: list[str] = [f"bantamkit mcp report v{REPORT_VERSION}", "", "[sources]"]
-
-    if host.missing == "unknown-platform":
-        out.append(
-            f"host-log-root: unknown on this platform ({host.platform}); "
-            f"set {HOST_LOG_ROOT_ENV}"
-        )
-    elif host.missing == "not-found":
-        out.append(f"host-log-root: not found at {escape_ascii(str(host.root))}")
-    else:
-        out.append(f"host-log-root: {escape_ascii(str(host.root))}")
-    out += [
-        f"host-log-dirs: {host.dirs}",
-        f"host-log-files: {host.files}",
-        f"host-records: {host.records}",
-        f"host-records-lifecycle: {host.lifecycle}",
-        f"host-records-unclassified: {host.unclassified}",
-        f"host-error-records: {host.errors}",
-        f"host-calls: {len(host.calls)}",
-        f"host-calls-incomplete: {host.incomplete}",
-        f"host-calls-orphan-completion: {host.orphan_completions}",
-    ]
-    if events.missing == "off":
-        out.append("event-log: off (BANTAMKIT_EVENT_LOG unset or off)")
-    elif events.missing == "not-found":
-        out.append(f"event-log: not found at {escape_ascii(str(events.path))}")
-    else:
-        out.append(f"event-log: {escape_ascii(str(events.path))}")
-    out += [
-        f"event-records: {events.records}",
-        f"event-records-unreadable: {events.unreadable}",
-        "",
-        "[join]",
-        "method: (ts, tool) interval containment, mutually unique only",
-        "APPROXIMATE: the host stamps the dispatch, bantamkit stamps the decision,"
-        " and under concurrency the two files can disagree about order. (ts, tool)"
-        " is EVIDENCE, NOT A KEY.",
-        f"window-ms: {joined.window_ms}",
-        f"matched-pairs: {len(joined.matched)}",
-        f"ambiguous-groups: {len(joined.ambiguous_groups)}",
-        f"ambiguous-events: {joined.ambiguous_events}",
-        f"ambiguous-calls: {joined.ambiguous_calls}",
-        f"unmatched-events: {len(joined.unmatched_events)}",
-        f"unmatched-calls: {len(joined.unmatched_calls)}",
-        f"attributed-events: {len(joined.matched)} of {len(events.events)}",
-    ]
-    out += _lines_or_none(
-        [f"ambiguous-group: events={e} calls={c}" for e, c in joined.ambiguous_groups]
-    )
-
-    # --- durations: the number NEITHER file holds. `ms` is source A, `outcome` is B.
-    buckets: dict[tuple[str, str], list[int]] = {}
-    for event, call in joined.matched:
-        if call.duration_ms is not None:
-            buckets.setdefault((event.tool, event.outcome), []).append(call.duration_ms)
-    out += ["", "[durations]", "matched pairs only; ms from the host, outcome from bantamkit"]
-    out += _lines_or_none(
-        [
-            f"{tool} {outcome} n={len(v)} min={min(v)} p50={_p50(v)} max={max(v)}"
-            for (tool, outcome), v in sorted(buckets.items())
-        ]
-    )
-
-    # --- sessions: the only place a sessionId exists, plus what B could attach to it.
-    per_session: dict[str, list[HostCall]] = {}
-    for call in host.calls:
-        per_session.setdefault(call.session, []).append(call)
-    attributed: dict[str, int] = {}
-    for _event, call in joined.matched:
-        attributed[call.session] = attributed.get(call.session, 0) + 1
-    ordered_sessions = sorted(
-        per_session.items(), key=lambda kv: (min(c.anchor_ms for c in kv[1]), kv[0])
-    )
-    out += ["", "[sessions]"]
-    out += _lines_or_none(
-        [
-            f"{name} calls={len(calls)}"
-            f" ok={sum(1 for c in calls if c.ok is True)}"
-            f" fail={sum(1 for c in calls if c.ok is False)}"
-            f" incomplete={sum(1 for c in calls if c.ok is None)}"
-            f" first={format_timestamp(min(c.anchor_ms for c in calls))}"
-            f" last={format_timestamp(max(c.anchor_ms for c in calls))}"
-            f" attributed={attributed.get(name, 0)}"
-            f" tools={','.join(sorted({c.tool for c in calls}))}"
-            for name, calls in ordered_sessions
-        ]
-    )
-
-    # --- and then what? An `escalate` that ended a session is not an `escalate` that
-    #     was retried, and only the pair can tell them apart.
-    out += ["", "[after-outcome]", "matched pairs only; " + ",".join(FOLLOW_UP_OUTCOMES)]
-    follow: list[str] = []
-    for event, call in joined.matched:
-        if event.outcome not in FOLLOW_UP_OUTCOMES:
-            continue
-        later = [
-            c
-            for c in per_session.get(call.session, ())
-            if c.anchor_ms > call.anchor_ms or (c.anchor_ms == call.anchor_ms and c is not call)
-        ]
-        follow.append(
-            f"{event.tool} {event.outcome} at={format_timestamp(event.ts_ms)}"
-            f" session={call.session} later-calls={len(later)}"
-            f" later-same-tool={sum(1 for c in later if c.tool == event.tool)}"
-        )
-    out += _lines_or_none(follow)
-
-    # --- the host's errors, counted and never quoted.
-    out += [
-        "",
-        "[host-errors]",
-        f"records={host.errors} with-tool={host.errors_with_tool}"
-        f" without-tool={host.errors - host.errors_with_tool}",
-        "text withheld by design: the host log has been measured to persist argument"
-        " values inside exception text",
-    ]
-
-    out += [
-        "",
-        "[limits]",
-        "- the join is a heuristic; only mutually unique candidates are paired, and"
-        " everything else is counted above rather than guessed",
-        "- durations and sessions are reported for matched pairs only; unmatched and"
-        " ambiguous events have no session",
-        "- the host log is read-only here: nothing under its root is written, created,"
-        f" rotated or pruned, and only {HOST_LOG_DIRNAME} directories are read",
-        f"- the host-log location is measured on macOS only; elsewhere set"
-        f" {HOST_LOG_ROOT_ENV}",
-        "",
-    ]
-    return "\n".join(out)
+    _sync()
+    memo: dict[int, _Any] = {}
+    return _G_RENDER(_host_scan_in(host, memo), _event_scan_in(events), _join_in(joined, memo))
 
 
 def build_report(
@@ -761,11 +613,26 @@ def build_report(
     platform: str | None = None,
     home: Path | None = None,
 ) -> str:
+    _sync()
     plat = platform or sys.platform
-    root = resolve_host_log_root(env, platform=plat, home=home)
-    host = scan_host_log(root, plat)
-    events = scan_event_log(event_log_path)
-    return render(host, events, join(events.events, host.calls, window_ms))
+    if (event_log_path is not None and not (
+        isinstance(event_log_path, _PurePath) and event_log_path.name
+    )) or type(window_ms) not in _NUMBER_TYPES:
+        # A path the rotated generation cannot be named beside (`/`, `.`), or no path at all:
+        # the hand-written steps in their order, so the scan of source A runs (and raises what
+        # it raises) before `scan_event_log` refuses it, as it did. So is a window that is not an
+        # `int` or a `float`: `None` stays `None` (the generated `?? 250` made it 250), and `True`
+        # is the hand-written join's 1 (J97-X, S7).
+        root = resolve_host_log_root(env, platform=plat, home=home)
+        host = scan_host_log(root, plat)
+        events = scan_event_log(event_log_path)
+        return render(host, events, join(events.events, host.calls, window_ms))
+    options: dict[str, _Any] = {"windowMs": window_ms, "platform": plat}
+    if home:
+        options["home"] = str(home)
+    return _G_BUILD_REPORT(
+        _env_in(env), None if event_log_path is None else str(event_log_path), options
+    )
 
 
 def resolve_event_log_path(
@@ -783,15 +650,482 @@ def resolve_event_log_path(
     real answer, not a crash to hide: the report then names the path the walk would have
     designated, and the `not found at` line says the rest.
     """
-    from bantamkit.eventlog import resolve_path
-    from bantamkit.memory.layers import discover_project_store
+    got = _G_RESOLVE_EVENT_LOG_PATH(
+        _env_in(env),
+        str(Path(store)) if store else None,
+        None if start is None else str(start),
+    )
+    return None if got is None else Path(got)
 
-    if store:
-        root = Path(store)
-    else:
-        try:
-            root = discover_project_store(start)
-        except Exception:  # noqa: BLE001 - a pin that names nothing must not end the report
-            root = Path(start) if start else Path.cwd()
-            root = root / ".bantamkit" / "memory"
-    return resolve_path(root, env.get("BANTAMKIT_EVENT_LOG"))
+
+# --- the generated module's values, as this module's ---------------------------------------
+#
+# The generated code reads JS values: a record, a call, an event and a scan are dicts keyed by
+# the TypeScript's field names. These convert at the edge of a direct call; `build_report`, with
+# nothing rebound, never converts.
+
+
+def _env_in(env: _Any) -> dict[str, _Any]:
+    """The environment as the generated code reads it: a dict (`env.get` on anything else, as
+    the hand-written module asked)."""
+    return (
+        env
+        if type(env) is dict
+        else {key: env.get(key) for key in (HOST_LOG_ROOT_ENV, "BANTAMKIT_EVENT_LOG")}
+    )
+
+
+def _record_in(record: _Any) -> dict[str, _Any]:
+    return {
+        "tsMs": record.ts_ms,
+        "session": record.session,
+        "kind": record.kind,
+        "tool": record.tool,
+        "durationMs": record.duration_ms,
+    }
+
+
+def _record_out(found: _Any) -> HostRecord | None:
+    if found is None:
+        return None
+    return HostRecord(
+        found["tsMs"], found["session"], found["kind"], found["tool"], found["durationMs"]
+    )
+
+
+def _call_in(call: _Any, memo: dict[int, _Any]) -> dict[str, _Any]:
+    """One call as a dict, the same dict for the same call (`render` asks `c is not call`)."""
+    held = memo.get(id(call))
+    if held is not None:
+        return held[0]
+    found = {
+        "tool": call.tool,
+        "session": call.session,
+        "startMs": call.start_ms,
+        "endMs": call.end_ms,
+        "ok": call.ok,
+        "durationMs": call.duration_ms,
+    }
+    memo[id(call)] = (found, call)
+    return found
+
+
+def _call_out(found: dict[str, _Any]) -> HostCall:
+    return HostCall(
+        found["tool"],
+        found["session"],
+        found["startMs"],
+        found["endMs"],
+        found["ok"],
+        found["durationMs"],
+    )
+
+
+def _event_in(event: _Any) -> dict[str, _Any]:
+    return {"tsMs": event.ts_ms, "tool": event.tool, "outcome": event.outcome}
+
+
+def _event_out(found: _Any) -> Event | None:
+    if found is None:
+        return None
+    return Event(found["tsMs"], found["tool"], found["outcome"])
+
+
+def _paired_out(paired: _Any) -> tuple[list[HostCall], int, int]:
+    return (
+        [_call_out(c) for c in paired["calls"]],
+        paired["incomplete"],
+        paired["orphanCompletions"],
+    )
+
+
+def _host_scan_out(scan: dict[str, _Any], root: _Any) -> HostScan:
+    return HostScan(
+        root=root,
+        missing=scan["missing"],
+        platform=scan["platform"],
+        dirs=scan["dirs"],
+        files=scan["files"],
+        records=scan["records"],
+        lifecycle=scan["lifecycle"],
+        unclassified=scan["unclassified"],
+        errors=scan["errors"],
+        errors_with_tool=scan["errorsWithTool"],
+        calls=[_call_out(c) for c in scan["calls"]],
+        incomplete=scan["incomplete"],
+        orphan_completions=scan["orphanCompletions"],
+    )
+
+
+def _host_scan_in(host: _Any, memo: dict[int, _Any]) -> dict[str, _Any]:
+    return {
+        "root": str(host.root),
+        "missing": host.missing,
+        "platform": host.platform,
+        "dirs": host.dirs,
+        "files": host.files,
+        "records": host.records,
+        "lifecycle": host.lifecycle,
+        "unclassified": host.unclassified,
+        "errors": host.errors,
+        "errorsWithTool": host.errors_with_tool,
+        "calls": [_call_in(c, memo) for c in host.calls],
+        "incomplete": host.incomplete,
+        "orphanCompletions": host.orphan_completions,
+    }
+
+
+def _event_scan_out(scan: dict[str, _Any], path: _Any) -> EventScan:
+    return EventScan(
+        path=path,
+        missing=scan["missing"],
+        records=scan["records"],
+        unreadable=scan["unreadable"],
+        events=[_event_out(e) for e in scan["events"]],  # type: ignore[misc]
+    )
+
+
+def _event_scan_in(events: _Any) -> dict[str, _Any]:
+    return {
+        "path": str(events.path),
+        "missing": events.missing,
+        "records": events.records,
+        "unreadable": events.unreadable,
+        "events": [_event_in(e) for e in events.events],
+    }
+
+
+def _join_out(joined: dict[str, _Any], back: dict[int, _Any]) -> Join:
+    result = Join(window_ms=joined["windowMs"])
+    result.matched = [(back[id(pair[0])], back[id(pair[1])]) for pair in joined["matched"]]
+    result.ambiguous_groups = [(group[0], group[1]) for group in joined["ambiguousGroups"]]
+    result.ambiguous_events = joined["ambiguousEvents"]
+    result.ambiguous_calls = joined["ambiguousCalls"]
+    result.unmatched_events = [back[id(e)] for e in joined["unmatchedEvents"]]
+    result.unmatched_calls = [back[id(c)] for c in joined["unmatchedCalls"]]
+    return result
+
+
+def _join_in(joined: _Any, memo: dict[int, _Any]) -> dict[str, _Any]:
+    return {
+        "windowMs": joined.window_ms,
+        "matched": [[_event_in(e), _call_in(c, memo)] for e, c in joined.matched],
+        "ambiguousGroups": [[e, c] for e, c in joined.ambiguous_groups],
+        "ambiguousEvents": joined.ambiguous_events,
+        "ambiguousCalls": joined.ambiguous_calls,
+        "unmatchedEvents": [_event_in(e) for e in joined.unmatched_events],
+        "unmatchedCalls": [_call_in(c, memo) for c in joined.unmatched_calls],
+    }
+
+
+# --- what a caller may rebind (J97-3) -------------------------------------------------------
+#
+# Every module-level name of the hand-written module that one of its functions read at call
+# time reaches the generated module as it reached the hand-written one: `_sync` hands it each
+# constant and, for a function, class or pattern a caller has rebound here, a bridge the
+# generated code calls by that name (a `[[rebound]]` row each, so the compiled module reads it
+# too). A bridge converts the generated module's dicts to this module's values and back. The
+# classes are read by this module's own converters, so a rebound class needs no bridge.
+
+
+def _bridge_parse_timestamp(text: _Any) -> _Any:
+    return parse_timestamp(text)
+
+
+def _bridge_timestamp_ms(text: _Any) -> _Any:
+    m = _TS.match(text)
+    if m is None:
+        return None
+    year, month, day, hour, minute, second, milli = (int(part) for part in m.groups())
+    if not (1 <= month <= 12) or not (1 <= day <= 31) or hour > 23 or minute > 59 or second > 60:
+        return None
+    years = year - 1970
+    leaps = ((year - 1) // 4 - 492) - ((year - 1) // 100 - 19) + ((year - 1) // 400 - 4)
+    days = years * 365 + leaps + _DAYS_BEFORE_MONTH[month - 1] + (day - 1)
+    if month > 2 and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
+        days += 1
+    return ((days * 24 + hour) * 60 + minute) * 60000 + second * 1000 + milli
+
+
+def _bridge_call_arm(message: _Any) -> _Any:
+    hit = _CALL_START.match(message)
+    if hit is not None:
+        return ["call-start", hit.group(1), None]
+    hit = _CALL_OK.match(message)
+    if hit is not None:
+        return ["call-ok", hit.group(1), int(hit.group(2))]
+    hit = _CALL_FAIL.match(message)
+    if hit is not None:
+        return ["call-fail", hit.group(1), int(hit.group(2)) * 1000]
+    return None
+
+
+def _bridge_error_tool(error: _Any) -> _Any:
+    hit = _ERROR_TOOL.match(error)
+    return hit.group(1) if hit else None
+
+
+def _bridge_clean(token: _Any, pattern: _Any) -> _Any:
+    if pattern is _G_TOOL_TOKEN:
+        pattern = _TOOL_TOKEN
+    elif pattern is _G_SESSION_TOKEN:
+        pattern = _SESSION_TOKEN
+    return _clean(token, pattern)
+
+
+def _bridge_format_timestamp(epoch_ms: _Any) -> _Any:
+    return format_timestamp(epoch_ms)
+
+
+def _bridge_parse_host_line(line: _Any) -> _Any:
+    found = parse_host_line(line)
+    return None if found is None else _record_in(found)
+
+
+def _bridge_pair_calls(records: _Any) -> _Any:
+    calls, incomplete, orphans = pair_calls(
+        [
+            HostRecord(r["tsMs"], r["session"], r["kind"], r["tool"], r["durationMs"])
+            for r in records
+        ]
+    )
+    memo: dict[int, _Any] = {}
+    return {
+        "calls": [_call_in(c, memo) for c in calls],
+        "incomplete": incomplete,
+        "orphanCompletions": orphans,
+    }
+
+
+def _bridge_default_root(platform: _Any, home: _Any) -> _Any:
+    found = default_host_log_root(platform, Path(home))
+    return None if found is None else str(found)
+
+
+def _bridge_resolve_root(
+    env: _Any, platform: _Any = _JS_UNDEFINED, home: _Any = _JS_UNDEFINED
+) -> _Any:
+    found = resolve_host_log_root(
+        env,
+        platform=None if platform is _JS_UNDEFINED else platform,
+        home=None if home is _JS_UNDEFINED else Path(home),
+    )
+    return None if found is None else str(found)
+
+
+def _bridge_host_log_files(root: _Any) -> _Any:
+    return [str(path) for path in host_log_files(Path(root))]
+
+
+def _bridge_scan_host_log(root: _Any, platform: _Any = _JS_UNDEFINED) -> _Any:
+    scan = scan_host_log(
+        None if root is None else Path(root), None if platform is _JS_UNDEFINED else platform
+    )
+    return _host_scan_in(scan, {})
+
+
+def _bridge_parse_event_line(line: _Any) -> _Any:
+    found = parse_event_line(line)
+    return None if found is None else _event_in(found)
+
+
+def _bridge_scan_event_log(path: _Any) -> _Any:
+    return _event_scan_in(scan_event_log(None if path is None else Path(path)))
+
+
+def _bridge_all_candidates(events: _Any, calls: _Any, window_ms: _Any) -> _Any:
+    host_calls = [_call_out(c) for c in calls]
+    return [
+        _candidates(Event(e["tsMs"], e["tool"], e["outcome"]), host_calls, window_ms)
+        for e in events
+    ]
+
+
+def _bridge_join(events: _Any, calls: _Any, window_ms: _Any) -> _Any:
+    event_objs = [Event(e["tsMs"], e["tool"], e["outcome"]) for e in events]
+    call_objs = [_call_out(c) for c in calls]
+    back = {id(o): d for o, d in zip(event_objs, events, strict=True)}
+    back.update({id(o): d for o, d in zip(call_objs, calls, strict=True)})
+    found = join(event_objs, call_objs, window_ms)
+
+    def there(value: _Any) -> _Any:
+        held = back.get(id(value))
+        if held is not None:
+            return held
+        return _event_in(value) if isinstance(value, Event) else _call_in(value, {})
+
+    return {
+        "windowMs": found.window_ms,
+        "matched": [[there(e), there(c)] for e, c in found.matched],
+        "ambiguousGroups": [[e, c] for e, c in found.ambiguous_groups],
+        "ambiguousEvents": found.ambiguous_events,
+        "ambiguousCalls": found.ambiguous_calls,
+        "unmatchedEvents": [there(e) for e in found.unmatched_events],
+        "unmatchedCalls": [there(c) for c in found.unmatched_calls],
+    }
+
+
+def _bridge_duration_text(values: _Any) -> _Any:
+    return f"min={min(values)} p50={_p50(values)} max={max(values)}"
+
+
+def _bridge_lines_or_none(lines: _Any) -> _Any:
+    return _lines_or_none(lines)
+
+
+def _bridge_escape_ascii(text: _Any) -> _Any:
+    return escape_ascii(text)
+
+
+def _bridge_render(host: _Any, events: _Any, joined: _Any) -> _Any:
+    calls: dict[int, HostCall] = {}
+
+    def call(found: _Any) -> HostCall:
+        held = calls.get(id(found))
+        if held is None:
+            held = calls[id(found)] = _call_out(found)
+        return held
+
+    root = host["root"]
+    scan = HostScan(
+        root=None if root is None else Path(root),
+        missing=host["missing"],
+        platform=host["platform"],
+        dirs=host["dirs"],
+        files=host["files"],
+        records=host["records"],
+        lifecycle=host["lifecycle"],
+        unclassified=host["unclassified"],
+        errors=host["errors"],
+        errors_with_tool=host["errorsWithTool"],
+        calls=[call(c) for c in host["calls"]],
+        incomplete=host["incomplete"],
+        orphan_completions=host["orphanCompletions"],
+    )
+    path = events["path"]
+    event_scan = EventScan(
+        path=None if path is None else Path(path),
+        missing=events["missing"],
+        records=events["records"],
+        unreadable=events["unreadable"],
+        events=[Event(e["tsMs"], e["tool"], e["outcome"]) for e in events["events"]],
+    )
+    result = Join(window_ms=joined["windowMs"])
+    result.matched = [
+        (Event(e["tsMs"], e["tool"], e["outcome"]), call(c)) for e, c in joined["matched"]
+    ]
+    result.ambiguous_groups = [(g[0], g[1]) for g in joined["ambiguousGroups"]]
+    result.ambiguous_events = joined["ambiguousEvents"]
+    result.ambiguous_calls = joined["ambiguousCalls"]
+    result.unmatched_events = [
+        Event(e["tsMs"], e["tool"], e["outcome"]) for e in joined["unmatchedEvents"]
+    ]
+    result.unmatched_calls = [call(c) for c in joined["unmatchedCalls"]]
+    return render(scan, event_scan, result)
+
+
+#: The generated module's own token patterns, which `_bridge_clean` maps to this module's.
+_G_TOOL_TOKEN = _g._TOOL_TOKEN
+_G_SESSION_TOKEN = _g._SESSION_TOKEN
+
+#: Constants the generated module holds this module's value of (`FOLLOW_UP_OUTCOMES` as a list,
+#: which is what the generated code joins and searches).
+_SYNCED = ("HOST_LOG_ROOT_ENV", "HOST_LOG_DIRNAME", "REPORT_VERSION")
+_LISTED = ("FOLLOW_UP_OUTCOMES",)
+
+#: `(names here, generated name, bridge)`: while any of `names` is not this module's own, the
+#: generated module calls `bridge` by the generated name.
+_BRIDGED = (
+    (("parse_timestamp",), "parse_timestamp", _bridge_parse_timestamp),
+    (("_TS", "_DAYS_BEFORE_MONTH"), "mr_timestamp_ms", _bridge_timestamp_ms),
+    (("_CALL_START", "_CALL_OK", "_CALL_FAIL"), "mr_call_arm", _bridge_call_arm),
+    (("_ERROR_TOOL",), "mr_error_tool", _bridge_error_tool),
+    (("_clean", "_TOOL_TOKEN", "_SESSION_TOKEN"), "_clean", _bridge_clean),
+    (("format_timestamp",), "format_timestamp", _bridge_format_timestamp),
+    (("parse_host_line",), "parse_host_line", _bridge_parse_host_line),
+    (("pair_calls",), "pair_calls", _bridge_pair_calls),
+    (("default_host_log_root",), "default_host_log_root", _bridge_default_root),
+    (("resolve_host_log_root",), "resolve_host_log_root", _bridge_resolve_root),
+    (("host_log_files",), "host_log_files", _bridge_host_log_files),
+    (("scan_host_log",), "scan_host_log", _bridge_scan_host_log),
+    (("parse_event_line",), "parse_event_line", _bridge_parse_event_line),
+    (("scan_event_log",), "scan_event_log", _bridge_scan_event_log),
+    (("_candidates",), "_all_candidates", _bridge_all_candidates),
+    (("join",), "join", _bridge_join),
+    (("_p50",), "mr_duration_text", _bridge_duration_text),
+    (("_lines_or_none",), "_lines_or_none", _bridge_lines_or_none),
+    (("escape_ascii",), "escape_ascii", _bridge_escape_ascii),
+    (("render",), "render", _bridge_render),
+)
+
+_ORIGINAL = {
+    name: globals()[name]
+    for name in (*_SYNCED, *_LISTED, *(n for names, _, _ in _BRIDGED for n in names))
+}
+_GENERATED = {target: getattr(_g, target) for _, target, _ in _BRIDGED}
+_GENERATED_VALUES = {name: getattr(_g, name) for name in (*_SYNCED, *_LISTED)}
+
+
+def _sync() -> None:
+    """Hand the generated module every name above a caller may have set here, when one was.
+
+    Asked on every call into the generated module, so it costs one global read until a name of
+    this module is set or deleted (`_Shim` marks it); then `_resync` runs once."""
+    if _DIRTY:
+        _resync()
+
+
+def _resync() -> None:
+    """Hand the generated module every name above a caller may have set here."""
+    global _DIRTY
+    _DIRTY = False
+    names = globals()
+    original = _ORIGINAL
+    # A name deleted here (`delattr`) is deleted there too, and a deleted function's bridge runs, so
+    # the code that reaches it raises the hand-written `NameError` (J97-X, S7; a `KeyError` here
+    # before).
+    gone = _ABSENT
+    for name in _SYNCED:
+        value = names.get(name, gone)
+        if value is gone:
+            if name in vars(_g):
+                delattr(_g, name)
+            continue
+        want = _GENERATED_VALUES[name] if value is original[name] else value
+        if vars(_g).get(name, gone) is not want:
+            setattr(_g, name, want)
+    for name in _LISTED:
+        value = names.get(name, gone)
+        if value is gone:
+            if name in vars(_g):
+                delattr(_g, name)
+            continue
+        want = _GENERATED_VALUES[name] if value is original[name] else list(value)
+        held = vars(_g).get(name, gone)
+        if held is not want and (held is gone or held != want):
+            setattr(_g, name, want)
+    for group, target, bridge in _BRIDGED:
+        rebound = any(names.get(name, gone) is not original[name] for name in group)
+        want = bridge if rebound else _GENERATED[target]
+        if getattr(_g, target) is not want:
+            setattr(_g, target, want)
+
+
+class _Shim(type(sys)):  # type: ignore[misc]
+    """This module's own class: setting or deleting any of its names (`setattr`,
+    `monkeypatch.setattr`, `delattr`) marks it for `_sync`, which then hands the generated module
+    the names again; a name set back to its original hands back the generated one. A write into
+    `vars()` / `globals()` from outside bypasses it, and is not a rebinding this module supports."""
+
+    def __setattr__(self, name: str, value: _Any) -> None:
+        super().__setattr__(name, value)
+        self.__dict__["_DIRTY"] = True
+
+    def __delattr__(self, name: str) -> None:
+        super().__delattr__(name)
+        self.__dict__["_DIRTY"] = True
+
+
+#: Whether a name was set since the generated module was last handed them (`_Shim`).
+_DIRTY = True
+sys.modules[__name__].__class__ = _Shim

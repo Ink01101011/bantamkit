@@ -69,11 +69,6 @@ why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: 
 
 [[rebound]]
 module = "repomap.ts"
-name = "path_join"
-why = "J96-3: bantamkit/repomap.py rebinds `_generated.path_join` to `Path(a) / b`: the walk and the scan join as the hand-written Python did (a `..` is left to the file system, an absolute `files` entry replaces the root), where Node's `path.join` normalises; UNRULED, `--suite repomap`."
-
-[[rebound]]
-module = "repomap.ts"
 name = "language_of"
 why = "J96-X: the hand-written repomap module's `_scan_tree` read `language_of` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.language_of` (converted to the JS shapes), and this row makes the compiled module read it."
 
@@ -146,6 +141,286 @@ why = "J96-X: the hand-written docread module's `_sheet_rows` read `_letter` by 
 module = "docread.ts"
 name = "DocumentReadError"
 why = "J96-X: the hand-written docread module's every refusal raised `DocumentReadError` by its module name at call time, so a caller that rebound it on `bantamkit.docread` reached the read; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "updatecheck.ts"
+name = "_checked_date"
+why = "J97-2: the hand-written updatecheck module's `decide` read `_checked_date` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "updatecheck.ts"
+name = "_latest_in"
+why = "J97-2: the hand-written updatecheck module's `decide` read `_latest_in` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "updatecheck.ts"
+name = "compare_versions"
+why = "J97-2: the hand-written updatecheck module's `decide` read `compare_versions` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "updatecheck.ts"
+name = "_version_shaped"
+why = "J97-2: the hand-written updatecheck module's `_latest_in` read `_VERSION` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module (a pattern a caller rebinds there is asked `.match(latest)`, as it was), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "updatecheck.ts"
+name = "_date_prefix"
+why = "J97-2: the hand-written updatecheck module's `_checked_date` read `_DATE_PREFIX` by its module name at call time, so a caller that rebound it on `bantamkit.updatecheck` reached the decision; the shim hands such a rebinding to the generated module (a pattern a caller rebinds there is asked `.match(stamp)`, as it was), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "parse_timestamp"
+why = "J97-3: the hand-written mcpreport module's `parse_host_line` and `parse_event_line` read `parse_timestamp` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "_clean"
+why = "J97-3: the hand-written mcpreport module's `parse_host_line` and `parse_event_line` read `_clean` (and through it `_TOOL_TOKEN` / `_SESSION_TOKEN`) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "mr_timestamp_ms"
+why = "J97-3: the hand-written mcpreport module's `parse_timestamp` read `_TS` and `_DAYS_BEFORE_MONTH` (the shim hands a rebound one to the generated module through this seam's name) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "mr_call_arm"
+why = "J97-3: the hand-written mcpreport module's `parse_host_line` read `_CALL_START`, `_CALL_OK` and `_CALL_FAIL` (handed over through this seam's name) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "mr_error_tool"
+why = "J97-3: the hand-written mcpreport module's `parse_host_line` read `_ERROR_TOOL` (handed over through this seam's name) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "format_timestamp"
+why = "J97-3: the hand-written mcpreport module's `render` read `format_timestamp` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "parse_host_line"
+why = "J97-3: the hand-written mcpreport module's `scan_host_log` read `parse_host_line` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "pair_calls"
+why = "J97-3: the hand-written mcpreport module's `scan_host_log` read `pair_calls` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "default_host_log_root"
+why = "J97-3: the hand-written mcpreport module's `resolve_host_log_root` read `default_host_log_root` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "resolve_host_log_root"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `resolve_host_log_root` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "host_log_files"
+why = "J97-3: the hand-written mcpreport module's `scan_host_log` read `host_log_files` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "scan_host_log"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `scan_host_log` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "parse_event_line"
+why = "J97-3: the hand-written mcpreport module's `scan_event_log` read `parse_event_line` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "scan_event_log"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `scan_event_log` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "_all_candidates"
+why = "J97-3: the hand-written mcpreport module's `join` read `_candidates` (handed over, per event, through the generated `allCandidates`) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "join"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `join` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "mr_duration_text"
+why = "J97-3: the hand-written mcpreport module's `render` read `_p50` (handed over through the durations line's seam) by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "_lines_or_none"
+why = "J97-3: the hand-written mcpreport module's `render` read `_lines_or_none` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "escape_ascii"
+why = "J97-3: the hand-written mcpreport module's `render` read `escape_ascii` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "mcpreport.ts"
+name = "render"
+why = "J97-3: the hand-written mcpreport module's `build_report` read `render` by its module name at call time, so a caller that rebound it on `bantamkit.mcpreport` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOSTS"
+why = "J97-4: the hand-written hostinstall module's `install`'s host test and its refusal read `HOSTS` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "ENTRY"
+why = "J97-4: the hand-written hostinstall module's `install`'s membership test and write read `ENTRY` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "InstallError"
+why = "J97-4: the hand-written hostinstall module's every refusal it raised read `InstallError` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "config_key"
+why = "J97-4: the hand-written hostinstall module's `install` read `config_key` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "entry_for"
+why = "J97-4: the hand-written hostinstall module's `install` read `entry_for` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOOK_EVENTS"
+why = "J97-4: the hand-written hostinstall module's `_planned_hooks` and `_hook_plan` read `HOOK_EVENTS` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOOK_TIMEOUT"
+why = "J97-4: the hand-written hostinstall module's `_hook_entry` read `HOOK_TIMEOUT` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_EVENT_NAMES"
+why = "J97-4: the hand-written hostinstall module's `_hook_plan` and `install_hooks`' report read `_EVENT_NAMES` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HookConsentUnavailable"
+why = "J97-4: the hand-written hostinstall module's `_consent_unavailable` read `HookConsentUnavailable` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HookDeclined"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` and `remove_hooks` read `HookDeclined` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_consent_unavailable"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` and `remove_hooks` read `_consent_unavailable` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOOK_MARKER_KEY"
+why = "J97-4: the hand-written hostinstall module's `_hook_entry`, `_is_our_hook` and `_without_markers` read `HOOK_MARKER_KEY` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "HOOK_MARKER_VALUE"
+why = "J97-4: the hand-written hostinstall module's `_hook_entry` read `HOOK_MARKER_VALUE` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_hook_entry"
+why = "J97-4: the hand-written hostinstall module's `_planned_hooks` read `_hook_entry` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_is_legacy_ours"
+why = "J97-4: the hand-written hostinstall module's `_is_our_hook` read `_is_legacy_ours` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_is_exactly_ours"
+why = "J97-4: the hand-written hostinstall module's `_is_our_hook` read `_is_exactly_ours` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_is_our_hook"
+why = "J97-4: the hand-written hostinstall module's `_is_ours` and `_without_ours` read `_is_our_hook` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_is_ours"
+why = "J97-4: the hand-written hostinstall module's `_without_ours` and `has_bantamkit_hooks` read `_is_ours` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_without_ours"
+why = "J97-4: the hand-written hostinstall module's `_planned_hooks` read `_without_ours` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_read_hooks"
+why = "J97-4: the hand-written hostinstall module's `install_hooks`, `remove_hooks` and `has_bantamkit_hooks` read `_read_hooks` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_planned_hooks"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` and `remove_hooks` read `_planned_hooks` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_hook_plan"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` read `_hook_plan` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_removal_plan"
+why = "J97-4: the hand-written hostinstall module's `remove_hooks` read `_removal_plan` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_without_markers"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` read `_without_markers` by its module name at call time, so a caller that rebound it on `bantamkit.hostinstall` reached the answer; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_refusal"
+why = "J97-4: the hand-written hostinstall module's every `raise InstallError(...)` built `InstallError` by its module name at call time, so a caller that rebound the class on `bantamkit.hostinstall` got its own class raised; a compiled module builds a class it defines without reading the name, so the shim hands such a rebinding to the generated module as this builder, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_declined"
+why = "J97-4: the hand-written hostinstall module's `install_hooks` and `remove_hooks`' `raise HookDeclined(...)` built `HookDeclined` by its module name at call time, so a caller that rebound the class on `bantamkit.hostinstall` got its own class raised; a compiled module builds a class it defines without reading the name, so the shim hands such a rebinding to the generated module as this builder, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "hostinstall.ts"
+name = "_unavailable"
+why = "J97-4: the hand-written hostinstall module's `_consent_unavailable`'s `HookConsentUnavailable(...)` built `HookConsentUnavailable` by its module name at call time, so a caller that rebound the class on `bantamkit.hostinstall` got its own class raised; a compiled module builds a class it defines without reading the name, so the shim hands such a rebinding to the generated module as this builder, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "storage/tiers.ts"
+name = "has_bantamkit_hooks"
+why = "J97-4: the retired `hasBantamkitHooks` adapter row read `bantamkit.hostinstall.has_bantamkit_hooks` at call time, so a caller that rebound it there reached the hook tier; the shim hands such a rebinding to the generated tiers module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "selfupdatecore.ts"
+name = "latest_from_index_payload"
+why = "J97-5: the hand-written selfupdate module's `update` read `latest_from_index_payload` by its module name at call time, so a caller that rebound it on `bantamkit.selfupdate` reached the report; the shim hands such a rebinding to the generated module, and this row makes the compiled module read it."
+
+[[rebound]]
+module = "selfupdatecore.ts"
+name = "_version_order"
+why = "J97-5: the hand-written selfupdate module's `update` read `compare_versions` by its module name at call time, so a caller that rebound it on `bantamkit.selfupdate` reached the report; the shim hands such a rebinding to the generated module (a comparator a caller rebinds there is asked `order == 0`, then `order > 0`, by Python's rules), and this row makes the compiled module read it."
+
+[[rebound]]
+module = "selfupdatecore.ts"
+name = "_not_landed"
+why = "J97-5: the hand-written selfupdate module's `update` read `compare_versions` by its module name at call time, so a caller that rebound it on `bantamkit.selfupdate` reached the report; the shim hands such a rebinding to the generated module (asked `compare_versions(found, latest) != 0`, by Python's rules), and this row makes the compiled module read it."
 
 # The adapter seam (J86): an import (or a Node global) that ts2py does not compile resolves to
 # hand-written Python in adapters.py, and only through a row here. Every row says why the
@@ -446,6 +721,13 @@ name = "pyJoin"
 py_name = "py_join"
 kind = "function"
 why = "Python is the reference: `pyJoin` is `PurePath(*parts)` (its doc comment), so `str(PurePath(*parts))`."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyJoinKeepingTrailingSep"
+py_name = "py_join_keeping_trailing_sep"
+kind = "function"
+why = "J98-3 (#316 G8): the repo map's `files` join. Python is the reference for `..` and an absolute entry (owner ruling of 2026-12-10, the repomap path calls), so the Python half is `py_join` (`str(PurePath(directory, name))`) under its own name; the Node half keeps a trailing separator `PurePath` drops, the one difference, UNRULED and pinned (`--suite repomap`, `files-entry-with-a-trailing-slash`)."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -1199,7 +1481,7 @@ module = "runtime-ts/src/hookio.ts"
 name = "sameStore"
 py_name = "hook_same_store"
 kind = "function"
-why = "J95-7: SessionStart's \"the project store is the profile store\", `os.path.realpath` of both on the reference, `path.resolve` of both on Node (a symlinked profile is one store there and two here). The owner ruled it as Node on 2026-12-05 09:20; J95-F did not land that (Node's answer exports the profile into the host's native memory) and it is back with the owner: each runtime keeps its own answer, pinned UNRULED (`--suite hooks` `J95-1 same-store/project-store-a-link-to-the-profile-store`). J95-X: each path reaches `realpath` as the OS receives it (`_os_text`), so a cwd holding a lone surrogate no longer raises here (F1); the answer itself is unchanged."
+why = "J95-7: SessionStart's \"the project store is the profile store\", a realpath of both, compared: `os.path.realpath` here, the J74-4 port (`nativeRealpath`) on Node, so a project store that is a link to the profile store is one store on both. Owner ruling G7-1 of 2026-12-10, landed in J98-1: Node moved (it compared `path.resolve` of both and exported the profile into the host's native memory, J95-F); a compared case, `--suite hooks` `J95-1 same-store/project-store-a-link-to-the-profile-store`. An adapter because `hookio.ts` is not compiled. J95-X: each path reaches `realpath` as the OS receives it (`_os_text`), so a cwd holding a lone surrogate does not raise here (F1)."
 
 [[adapter]]
 module = "runtime-ts/src/hookio.ts"
@@ -1221,13 +1503,6 @@ name = "message"
 py_name = "hook_message"
 kind = "function"
 why = "J95-6: the text a hook arm logs for a caught error, `String(e.message || e)` on Node, `str(e) or e.__class__.__name__` on the reference (the hand-written hook's `_message`). A caught fs error is CPython's OSError in the compiled code and libuv's Error in Node, so each runtime keeps its own standard library's sentence: the ruled `nativeError` row of docs/porting.md (job62), `--suite hooks` `native-missing-dir: nativeError carries each runtime's own OS sentence` and its refusal-bit companions."
-
-[[adapter]]
-module = "runtime-ts/src/hostinstall.ts"
-name = "hasBantamkitHooks"
-py_name = "has_bantamkit_hooks"
-kind = "function"
-why = "Python is the reference: hostinstall.ts ports `bantamkit.hostinstall` (#204, S2), so the adapter is `hostinstall.has_bantamkit_hooks` of the path, the probe the reference's `hook_tier` asked; `--suite storage-tiers` and `--suite install` compare the two."
 
 [[adapter]]
 name = "process.cwd"
@@ -1590,16 +1865,10 @@ py_name = "buffer_alloc_unsafe"
 kind = "function"
 why = "Node global, `(size)`: a writable buffer of `size` bytes whose contents are unspecified (Node hands out pool memory). The adapter answers `size` zero bytes (a `bytearray`, as `Buffer.alloc`), one of the contents Node may hand out; the one caller (statusline's `readTail`) reads into it with `readSync` and keeps only `subarray(0, filled)`, so no unwritten byte ever reaches an answer. `--suite statusline` (tail cut and kept, the 256 KiB bound)."
 
-[[adapter]]
-module = "runtime-ts/src/mcpreport.ts"
-name = "resolveEventLogPath"
-py_name = "resolve_event_log_path"
-kind = "function"
-why = "Python is the reference: mcpreport.ts ports mcpreport.py (G9, not compiled); `resolveEventLogPath(env, store, start)` is `bantamkit.mcpreport.resolve_event_log_path(env, store=, start=)` (an undefined argument is None), its `Path` answered as the string the TypeScript's `pyJoin` spells (`str(Path)`), None as null. The hand-written statusline called it the same way. `--suite statusline` (off, absent, default, literal and unreadable logs) and `--suite mcp-report`."
-
 # J95-1C (#316 G7: replynative.ts, touch/refs.ts and touch/summary.ts generated). The rows that
 # reached them from G3-G6 and J95-3 are gone (`frame`, `extractRefs`, `factRefs`, `FileSet`,
-# `shortestSuffix`): the modules are compiled in the same call.
+# `shortestSuffix`): the modules are compiled in the same call. J97-3 (#316 G9): so is
+# `mcpreport.resolveEventLogPath`, which statusline imports (`mcpreport.ts` is compiled).
 [[adapter]]
 module = "runtime-ts/src/assets.ts"
 name = "loadLang"
@@ -1735,7 +2004,7 @@ module = "runtime-ts/src/docseams.ts"
 name = "decodeBody"
 py_name = "doc_decode_body"
 kind = "function"
-why = "Python is the reference: the hand-written `_decoded_body` (the punycode check, `stdlib312.codec_decode` with `errors='replace'`, UTF-8 on `LookupError` / `UnicodeError`) over the payload and charset `mimeLeaves` answered; DC1-DC6 unruled, `--suite charsets` and `--suite docread`."
+why = "Python is the reference: the hand-written `_decoded_body` (the punycode check, `stdlib312.codec_decode` with `errors='replace'`, UTF-8 on `LookupError` / `UnicodeError`) over the payload and charset `mimeLeaves` answered; DC1-DC6 ruled 2026-12-10 and landed by J98-2 (DC3-DC5: `unicode_escape`, `raw_unicode_escape`, `charmap`, `punycode` read as UTF-8), `--suite charsets` and `--suite docread`."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -1777,14 +2046,14 @@ module = "runtime-ts/src/docseams.ts"
 name = "mimeLeaves"
 py_name = "doc_mime_leaves"
 kind = "function"
-why = "Python is the reference: the hand-written `extract_mhtml`'s walk, `email.message_from_bytes(raw, policy=email.policy.default).walk()` with the multipart containers skipped, each leaf's `get_content_maintype/subtype/type()`, `get_payload(decode=True)` and `get_content_charset()` (DC6 unruled)."
+why = "Python is the reference: the hand-written `extract_mhtml`'s walk, `email.message_from_bytes(raw, policy=email.policy.default).walk()` with the multipart containers skipped, each leaf's `get_content_maintype/subtype/type()`, `get_payload(decode=True)` and `get_content_charset()` (DC6, ruled Python 2026-12-10: the port reads the charset as `policy.default` renders it, J98-2)."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
 name = "htmlRows"
 py_name = "doc_html_rows"
 kind = "function"
-why = "Python is the reference: the hand-written `html_rows`, `html.parser.HTMLParser` (`convert_charrefs=True`) with the bounded `unescape` binding, which `HtmlText` ports from CPython 3.12.13 (DH1, the interpreter's own parser on 3.13+, unruled)."
+why = "Python is the reference: the hand-written `html_rows`, `_htmlparser312.HTMLParser` (CPython 3.12.13's `html.parser.HTMLParser`, vendored; `convert_charrefs=True`) with the bounded `unescape` binding, which `HtmlText` ports from CPython 3.12.13 (DH1, ruled 2026-12-10: the reader's `HTMLParser` is 3.12.13's, vendored as `_htmlparser312`, on every Python, J98-2)."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -1826,7 +2095,7 @@ module = "runtime-ts/src/docseams.ts"
 name = "parseXml"
 py_name = "doc_parse_xml"
 kind = "function"
-why = "Python is the reference: `ET.fromstring(data)` (expat), as the hand-written `_parse`, `_rel_targets` and `_date_formats` call it, answered as an `XmlElement` tree; `ET.ParseError` is restated as `XmlParseError` so a compiled `catch` sees it, `LookupError` (an unknown declared encoding) escapes as it did. DX1-DX7 unruled: Python keeps expat's entity-amplification and depth protections."
+why = "Python is the reference: `ET.fromstring(data)` (expat), as the hand-written `_parse`, `_rel_targets` and `_date_formats` call it, answered as an `XmlElement` tree; `ET.ParseError` is restated as `XmlParseError` so a compiled `catch` sees it, `LookupError` (an unknown declared encoding) escapes as it did. DX1-DX7 ruled 2026-12-10 and landed by J98-2 (DX1-DX4, DX7 Python, so Python keeps expat's entity-amplification and depth protections; DX5 Shift_JIS and DX6 windows-874 Node, read here by `_doc_xml_as_port_reads`)."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -1840,7 +2109,7 @@ module = "runtime-ts/src/docseams.ts"
 name = "relsMemberOf"
 py_name = "doc_rels_member_of"
 kind = "function"
-why = "Python is the reference: `posixpath.join(posixpath.dirname(member), '_rels', posixpath.basename(member) + '.rels')`, the hand-written `_rel_targets` expression, which does not normalise (Node's `posix.join` does)."
+why = "Python is the reference: `posixpath.join(posixpath.dirname(member), '_rels', posixpath.basename(member) + '.rels')`, the hand-written `_rel_targets` expression, which does not normalise (Node's `posix.join` does); for a member named with a `.` / `..` segment Node's answer, ported (G8, ruled Node 2026-12-10, J98-2)."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -1937,6 +2206,13 @@ why = "Python is the reference: `ZipFile.read`'s `RuntimeError` family (its doc 
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
+name = "ZipNameNotUtf8"
+py_name = "DocZipNameNotUtf8"
+kind = "error-class"
+why = "G8 DZ3 (ruled \"neither\" on 2026-12-10, J98-2): `ZipFile()`'s `UnicodeDecodeError` for a central-directory name flagged UTF-8 that is not, restated with the name's bytes (`raw`) so `zipKind` / `openZip` word one refusal on both runtimes."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
 name = "ZipMethodUnsupported"
 py_name = "DocZipMethodUnsupported"
 kind = "error-class"
@@ -1955,6 +2231,427 @@ name = "XmlEncodingError"
 py_name = "DocXmlEncodingError"
 kind = "error-class"
 why = "Python is the reference: the `LookupError` expat raises for a declared encoding it has no decoder for (its doc comment); re-exported only (the Python parse lets the `LookupError` itself escape)."
+
+# J97-2 (#316 G9): the version compare's and the update check's seams (`versionseams.ts`,
+# `updateseams.ts`, not compiled). Each Python half is the hand-written code it replaces
+# (`selfupdate._version_key` / the tuple order, `bantamkit/updatecheck.py`), so no Python answer
+# moves; V1-V4 and U1-U4 of J97-1 are UNRULED. docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/versionseams.ts"
+name = "versionKey"
+py_name = "vc_version_key"
+kind = "function"
+why = "One rule on both runtimes since the owner ruled V1-V3 on 2026-12-10 (J97-L): `str.split('.')`, a part of ASCII digits only (`part.isascii() and part.isdigit()`, V2 / V3 as Node; `isdigit()` alone took superscripts, which `int()` then refused, and other scripts' digits) is `(0, int(part), '')`, exact past 2**53 (V1 as Python; Node reads a `BigInt` now), else `(1, 0, part)`. A seam because each runtime builds its own exact integer. `--suite updatecheck` (J97-1's `compare` specs, agreeing), `--suite version`."
+
+[[adapter]]
+module = "runtime-ts/src/versionseams.ts"
+name = "compareKeys"
+py_name = "vc_compare_keys"
+kind = "function"
+why = "The rest of the hand-written `compare_versions` after its two `_version_key` calls, unchanged: pad the shorter with `(0, 0, '')`, then -1 / 0 / 1 by list order (kind, the exact `int`, the text by code point) in one comparison; Node compares `BigInt`s and code points (V1, V4 ruled as Python on 2026-12-10, J97-L) part by part. One seam for the whole order, not one per part: the generated loop around a per-part seam cost the Python comparator 2.5x its hand-written time (J97-2 perf). `--suite updatecheck`, `--suite version`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "readRecordText"
+py_name = "uc_read_record_text"
+kind = "function"
+why = "Python is the reference: the read of the hand-written `load_record`, `Path(path).read_text(encoding='utf-8-sig')` (one leading BOM stripped, universal newlines), answered `[found, text]`: `FileNotFoundError` / `NotADirectoryError` are `[False, None]`, any other `OSError` or a `ValueError` (`UnicodeDecodeError`, an embedded NUL) `[True, None]`; anything else raises as it did. Node: `readFileSync` and a fatal `TextDecoder`. `--suite updatecheck` (absent, directory, unreadable, non-UTF-8, BOM arms)."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "parseRecordText"
+py_name = "uc_parse_record_text"
+kind = "function"
+why = "The parse of the hand-written `load_record`, `stdlib312.json_loads(text)`, `[True, value]`, as the owner ruled U1 and U4 on 2026-12-10 (J97-L): `NaN` / `Infinity` refused through `parse_constant` (U1 as Node's `JSON.parse`), and `[False, None]` for a `ValueError`, a `RecursionError` and a text nested deeper than 9,997 levels (U4: neither raises; Node checks the same depth after `JSON.parse`). `--suite updatecheck`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "trimText"
+py_name = "uc_trim_text"
+kind = "function"
+contract = "str"
+why = "One set on both runtimes since the owner ruled U2 (as Node) and U3 (as Python) on 2026-12-10 (J97-L): `str.strip(chars)` with the whitespace both `str.strip()` and `String.prototype.trim` strip (not U+001C-001F or U+0085, not U+FEFF), applied by the hand-written `_latest_in` and `_checked_date` to a string. Node strips the same set by code unit. `--suite updatecheck`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "updateCommand"
+py_name = "uc_update_command"
+kind = "function"
+contract = "str"
+why = "Ruled per runtime (`docs/porting.md`, *the update command names each runtime's own interpreter*): `bantamkit.updatecheck.update_command()` read at call time (the shim's, `\"<sys.executable>\" -m bantamkit.mcpserver --update`, a name tests patch), asked only when the `available` sentence is rendered, where the hand-written `decide` asked it; Node names `process.execPath` and its own `cli.js`."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "fill"
+py_name = "uc_fill"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `fill` ports the `str.format(**values)` the hand-written `decide` rendered each sentence with (its doc comment); the two agree on the five shipped templates, and a template a caller rebinds on the shim is rendered by `str.format`, as it was."
+
+[[adapter]]
+module = "runtime-ts/src/updateseams.ts"
+name = "RECORD_KEY"
+py_name = "UC_RECORD_KEY"
+kind = "constant"
+why = "Ruled per runtime (J57-5, `docs/porting.md`: the update record's registry key): the hand-written `updatecheck.KEY`, `pypi`; Node reads `npm`."
+
+# J97-3 (#316 G9): the mcp report's seams (`mcpreportseams.ts`, not compiled). Each Python half is
+# the hand-written `bantamkit/mcpreport.py` code it replaces, so no Python answer moves; M1 and M2
+# (J97-1), M3 and P1 (J97-3) are UNRULED. docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "readLogText"
+py_name = "mr_read_log_text"
+kind = "function"
+why = "Python is the reference: the read of the hand-written `scan_host_log` / `scan_event_log`, `Path(path).read_text(encoding='utf-8', errors='replace')` (universal newlines, U+FFFD for undecodable bytes), `None` where it raises `OSError` (the scans skip that file); anything else raises as it did. Node: `readFileSync`, a replacing `TextDecoder` that keeps a BOM, and `\\r\\n?` to `\\n`. `--suite mcpreport` (J97-1's non-UTF-8, CRLF, CR, BOM and truncated-line specs; J97-3's sweep)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "loadsOrNull"
+py_name = "mr_loads_or_null"
+kind = "function"
+why = "Python is the reference: the parse of the hand-written `parse_host_line` / `parse_event_line`, `stdlib312.json_loads(text)`, `None` where it raises `ValueError`; and since J97-L where it raises `RecursionError` (a line nested past the interpreter's limit is counted, not fatal: M2, ruled as Node 2026-12-10; it raised out of the report before). Node: pyjson's `parseJson` and `toJs`, any failure `null`. `--suite mcpreport` (M2's bed, agreeing)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "timestampMs"
+py_name = "mr_timestamp_ms"
+kind = "function"
+why = "Python is the reference: the hand-written `parse_timestamp` whole, `re` with ASCII `[0-9]` since J97-L (M1, ruled as Node 2026-12-10; Python's `\\d` took any Unicode decimal digit), `int()` of each group and its integer arithmetic; Node: the same class and `Number`. Also the speed of a small report: the generated arithmetic over JS numbers was a third of it (J97-3's profile). `--suite mcpreport` (M1's pins)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "errorTool"
+py_name = "mr_error_tool"
+kind = "function"
+why = "Python is the reference: the hand-written `parse_host_line`'s `_ERROR_TOOL.match(error)` and its group, or None; the class is ASCII and the pattern anchored, so Node's `exec` agrees on every string. A seam so that a pattern a caller rebinds as `bantamkit.mcpreport._ERROR_TOOL` is the one asked, as it was (`runtime-py/tests/test_shim_rebinds_mcpreport.py`). `--suite mcpreport`."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "callArm"
+py_name = "mr_call_arm"
+kind = "function"
+why = "Python is the reference: the three call patterns of the hand-written `parse_host_line`, tried in its order with Python's `re`, spelled as JavaScript reads them since J97-L (M1, M3 ruled as Node 2026-12-10: `[0-9]`, and `[^\\n\\r\\u2028\\u2029]` for `.`), and `int()` of the number; Node keeps a duration past 2^53 as a `BigInt` (M4). `--suite mcpreport` (M1, M3 beds, agreeing)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "sortedBy"
+py_name = "mr_sorted_by"
+kind = "function"
+why = "Python is the reference: `sorted(items, key=...)` over the tuples the hand-written module sorted records, calls, events, pairs, groups, buckets and sessions by (numbers by value, exactly; strings by code point; stable); Node's `sortedBy` is the comparator `byKey` the TypeScript always used (numbers by double, strings by `cmpCodepoint`), which agrees on every key a log yields. A generated sort calling that comparator per comparison cost more than the hand-written report (J97-3 perf). `--suite mcpreport`, J97-3's sweep."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "p50"
+py_name = "mr_p50"
+kind = "function"
+why = "Python is the reference: the hand-written `_p50`, `sorted(values)[(len(values) - 1) // 2]` over Python's integers; Node sorts the same exact values (a `BigInt` past 2^53; M4, ruled as Python 2026-12-10, J97-L). `--suite mcpreport`."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "durationText"
+py_name = "mr_duration_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: the hand-written `render`'s `min={min(v)} p50={_p50(v)} max={max(v)}` over Python's integers; Node's loops and `${n}` over the same exact values (a `BigInt` past 2^53; M4, ruled as Python 2026-12-10, J97-L). `--suite mcpreport` (M4's bed, agreeing)."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "pairKey"
+py_name = "mr_pair_key"
+kind = "function"
+why = "Python is the reference: the tuple `(session, tool)` / `(tool, outcome)` the hand-written `pair_calls` and `render` keyed their dicts by; Node keys `a`'s length, a NUL and the two, as distinct as the tuple (P1, ruled as Python 2026-12-10, J97-L; the NUL join it used merged two pairs whose parts hold one, which only a direct call can hand it). `runtime-py/tests/test_mcpreport_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "numberText"
+py_name = "mr_number_text"
+kind = "function"
+contract = "str"
+why = "The f-string the hand-written `render` printed `window-ms` and each duration with, `format(n)`, but a `float` through `_js_str` since J97-L (ruled as Node 2026-12-10: `250.0` prints `250`); JS `${n}` agrees on every integer (a log yields integers only; a direct call can hand either runtime a float). `runtime-py/tests/test_mcpreport_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/mcpreportseams.ts"
+name = "hostPlatform"
+py_name = "mr_host_platform"
+kind = "function"
+contract = "str"
+why = "Per runtime by definition: `sys.platform`, the hand-written default for `platform`; Node's `process.platform`. Both spell macOS `darwin`, the one platform the default root is measured on. `--suite mcpreport`."
+
+# J97-4 (#316 G9): hostinstall's seams (`hostinstallseams.ts`, not compiled). Each Python half is
+# the hand-written `bantamkit/hostinstall.py` code, read from that module at call time (the shim
+# keeps it), so no Python answer moves and a name a caller rebinds there is the one asked; D1-D5
+# and D7-D14 (J97-1) are UNRULED. docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "configPath"
+py_name = "hi_config_path"
+kind = "function"
+why = "Python is the reference: the hand-written `host_config_path(host)` read at call time (`Path.home()` through `_home`, `platform.system()`, pathlib's joining), as a `str`; Node joins `homedir()` with `path.join`, which folds a `..` in HOME that pathlib keeps. `--suite install` (every host file), `runtime-py/tests/test_hostinstall.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "settingsPath"
+py_name = "hi_settings_path"
+kind = "function"
+why = "Python is the reference: the hand-written `claude_settings_path()` read at call time (`_home() / '.claude' / 'settings.json'`), as a `str`. `--suite hooks`, `runtime-py/tests/test_hostinstall_hooks.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "readConfig"
+py_name = "hi_read_config"
+kind = "function"
+why = "Python is the reference: the hand-written `_read_config(path)` read at call time (`stdlib312.path_exists`, `read_bytes` decoded as strict UTF-8, `strip()` of the whitespace both runtimes trim, the depth test, `stdlib312.json_loads`, the type and non-finite refusals), its dict tagged as the `PyValue` the TypeScript holds; given the member (and the key of it) the caller reads (J97-P), only that is tagged and every other value is held as `json.loads` read it (a `held` tag, which the write seam answers unchanged and the shim's `_untag` copies), and where `_read_config` is rebound its answer is tagged by the shim's `_tag`, which carries a value no JSON text holds as it is (restored by J97-L: a `set` reaches `json.dumps`, as at 885af931). As the owner ruled on 2026-12-10 (J97-L), on both runtimes: D2/D3 one \"is not UTF-8\" refusal, D4 as Python, D5 and D7 as Node, D11 one \"cannot read\" refusal, D12 one \"nested too deeply\" refusal past 988 levels. `--suite install`, `--suite hooks`, J97-1's pins."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "writeConfig"
+py_name = "hi_write_config"
+kind = "function"
+why = "Python is the reference: the hand-written `_write_config(path, data)` read at call time (mkdir, `os.path.realpath`, the temp name, the carried mode, `_detected_indent`, `json.dumps(indent=<unit>, ensure_ascii=False)` with lone surrogates escaped, `os.replace`), over the value untagged. As the owner ruled on 2026-12-10 (J97-L): D8 as Python (Node no longer re-indents after U+2028), D13 one \"cannot write\" refusal; D14, the OS text, each runtime's own. `--suite install` compares the bytes, mode and link of every file written."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "backupTarget"
+py_name = "hi_backup_target"
+kind = "function"
+why = "Python is the reference: the hand-written `_backup_target(path)` read at call time (`date.today()`, `os.path.lexists`), as a `str`; the same name on both sides. `--suite install`, `--suite hooks` (masked dates)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "backup"
+py_name = "hi_backup"
+kind = "function"
+why = "Python is the reference: the hand-written `_backup(path)` read at call time (`shutil.copy2`, which also copies mtime and flags where libuv copies content and mode; the refusal quotes CPython's OSError, D14, ruled different 2026-12-10), the copy's name as a `str` or `None`. `--suite install` compares every backup's bytes and mode."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "pathExists"
+py_name = "hi_path_exists"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `stdlib312.path_exists`, the hand-written `_hook_plan`'s test (3.12 re-raises a PermissionError where `existsSync` answers false; the read refuses it first since J97-L, D11). `--suite hooks`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "claudeAdd"
+py_name = "hi_claude_add"
+kind = "function"
+why = "Python is the reference: the hand-written `_install_via_claude_cli(command, args)` read at call time (`shutil.which`, `subprocess.run` with utf-8/replace) and the report's `claude <argv[1:]>`; Node spawns `claude` (a shell on win32). D10 (a non-executable `claude`): Python's sentence on both, ruled 2026-12-10 (Node's EACCES is not on PATH since J97-L). `--suite install` against a stub `claude`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "ownCommand"
+py_name = "hi_own_command"
+kind = "function"
+why = "Ruled per runtime (docs/porting.md, `--install`'s recorded command; the kept install from an `npx` cache is Node's only): the hand-written `this_command()` read at call time (the name tests patch), as `{command, args}` (from a virtual environment its own interpreter since J97-L, not the base one it links to); Node's `process.execPath` and its own or the kept install's `cli.js`. `--suite install`, `--suite hooks` (masked), `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "ownHookCommand"
+py_name = "hi_own_hook_command"
+kind = "function"
+why = "Ruled per runtime, as `ownCommand`: the hand-written `_own_hook_command()` read at call time (`hook_command(*this_command())`, `None` on any exception); Node's is `null` on an `npx` cache. `--suite hooks` (the stripped-marker cases)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "hookLine"
+py_name = "hi_hook_line"
+kind = "function"
+why = "Python is the reference: the hand-written `hook_command(command, args)` read at call time, `shlex.join([command, *args, '--hook'])`; Node's `shlexJoin` transcribes `shlex.quote`. `--suite hooks`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "quoted"
+py_name = "hi_quoted"
+kind = "function"
+contract = "str"
+why = "The text between single quotes, as Node spells it (ruled 2026-12-10, J97-L; the hand-written `{host!r}` until then, which agreed on every host the CLI accepts and on both keys). `runtime-py/tests/test_hostinstall.py` (`unknown host`)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "commandLine"
+py_name = "hi_command_line"
+kind = "function"
+contract = "str"
+why = "The hand-written report line, `f\"  command: {command} {' '.join(args)}\"`, trimmed of JavaScript's `\\s` at its end (D15, ruled as Node 2026-12-10, J97-L; `str.rstrip` until then: no launcher path ends in either). `--suite install`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "noServers"
+py_name = "hi_no_servers"
+kind = "function"
+contract = "bool"
+why = "Never: a JSON `null` under the server key is refused as a value that is not an object (D1, ruled as Node 2026-12-10, J97-L; the hand-written `install` took it for no table). `--suite install` (D1's pins)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "keepsEntry"
+py_name = "hi_keeps_entry"
+kind = "function"
+contract = "bool"
+why = "An entry stays unless `_without_ours` gave back nothing, a user's JSON `null` entry included (D9, ruled as Node 2026-12-10, J97-L; the hand-written `_planned_hooks` dropped it, the `None` it was read as). `--suite install` (D9's pin)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "sameEntry"
+py_name = "hi_same_entry"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: the hand-written `existing == wanted` over Python's values (the entry untagged); Node compares the two sorted JSON texts, which agree on every entry a file and a launcher can hold. `--suite install` (`existing-same`, `existing-different`)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "entryText"
+py_name = "hi_entry_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `json.dumps(existing, sort_keys=True)`, the hand-written conflict message, over the entry untagged. `--suite install` (`existing-different`, `dup-entry`)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "wantedText"
+py_name = "hi_wanted_text"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `json.dumps(wanted, sort_keys=True)`, the hand-written conflict message, over the dict `entryFor` built. `--suite install`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "lift"
+py_name = "hi_lift"
+kind = "function"
+why = "Python is the reference: the hand-written module put the dict itself into the file's value (`servers[ENTRY] = wanted`, `kept.append(_hook_entry(...))`), which `json.dumps` wrote; the adapter tags that dict as `json.loads` would type it (`int` an int, `float` a float), where `fromJs` reads a JS number. `--suite install`, `--suite hooks`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "truthy"
+py_name = "hi_truthy"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `bool`, the truthiness the hand-written `not force`, `not yes` and `not ask()` asked; JS truthiness agrees on every value the CLI passes (`True`, `False`, `None`). `runtime-py/tests/test_hostinstall_hooks.py`."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "probeSettings"
+py_name = "hi_probe_settings"
+kind = "function"
+why = "Python is the reference: the read of the hand-written `has_bantamkit_hooks`, `_read_config(path)` with `(InstallError, OSError, ValueError, RecursionError)` answered `None` (no hooks), the `hooks` member alone tagged as `readConfig`'s (J97-P); a `str` path is the `Path` the retired `hasBantamkitHooks` adapter row made of it. `--suite storage-tiers`, `--suite hooks` (`hasBantamkitHooks` cases)."
+
+[[adapter]]
+module = "runtime-ts/src/npminstall.ts"
+name = "keptPrefix"
+py_name = "hi_kept_prefix"
+kind = "function"
+why = "Node-only by ruling (docs/porting.md, `--install` from an `npx` cache: Python has no kept install). Re-exported by hostinstall.ts for Node's callers; no Python code calls it. The adapter is the same path, `<home>/.bantamkit/mcp`, `os.path.join` over `homedir()`."
+
+[[adapter]]
+module = "runtime-ts/src/npminstall.ts"
+name = "keptCli"
+py_name = "hi_kept_cli"
+kind = "function"
+why = "Node-only by ruling, as `keptPrefix`: `<prefix>/node_modules/bantamkit-mcp/dist/cli.js`, `os.path.join`; re-exported by hostinstall.ts for Node's callers, never called from Python."
+
+# J97-5 (#316 G9): selfupdate's seams (`selfupdateseams.ts`, not compiled). Each Python half is the
+# hand-written `bantamkit/selfupdate.py` code, read from that module at call time (the shim keeps it),
+# so no Python answer moves. docs/porting.md, "G9 as it stands".
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "refusal"
+py_name = "su_refusal"
+kind = "function"
+why = "Python is the reference: the hand-written `UpdateRefused(message)`, the class the shim keeps (`class UpdateRefused(Exception)`), read from `bantamkit.selfupdate` at call time, so a caller who rebinds the class there is raised as before; Node builds its own `UpdateRefused`. `--suite cli` (`--update` arms), `runtime-py/tests/test_selfupdate.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "fill"
+py_name = "su_fill"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `fill` ports the `str.format(**values)` the hand-written `update` and `latest_from_index_payload` rendered every sentence with (its doc comment); the two agree on every shipped sentence, and a template a caller rebinds on the shim is rendered by `str.format`, as it was. `--suite cli`, `--suite updatecheck`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "article"
+py_name = "su_article"
+kind = "function"
+why = "Python is the reference: the hand-written `_article(word)` read from `bantamkit.selfupdate` at call time (`word[:1].lower()` in the five vowels); Node's `/^[aeiou]/i` agrees on every shape word. `runtime-py/tests/test_selfupdate.py` (`test_the_article_follows_the_shape_word`)."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "routeTemplate"
+py_name = "su_route_template"
+kind = "function"
+why = "Divergent by construction (docs/porting.md, J46-31: each side's route sentences name its own package manager): `ROUTES.get(shape, fallback)` over the hand-written `ROUTES` read from `bantamkit.selfupdate` at call time (a rebound table is the one asked); Node reads its own `ROUTES`. `--suite cli` (`--update` no-route arms)."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "routeText"
+py_name = "su_route_text"
+kind = "function"
+why = "Divergent by construction, as `routeTemplate`: the hand-written `route.format(source=origin.source, distribution=DISTRIBUTION, latest=latest, article=_article(origin.shape), shape=origin.shape)`, the names read from `bantamkit.selfupdate` at call time; the upgrade command is not asked (no Python row names it). Node fills `{package}` and the rendered npm command. `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "originShape"
+py_name = "su_origin_shape"
+kind = "function"
+why = "Python is the reference: `origin.shape`, the attribute of the hand-written frozen `Origin` the shim keeps (read only where the hand-written `update` read it, after the comparison); Node reads the property. `runtime-py/tests/test_selfupdate.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "parseIndexText"
+py_name = "su_parse_index_text"
+kind = "function"
+why = "Python is the reference: the parse of the hand-written `latest_from_index_payload`, `stdlib312.json_loads(text)` (NaN / Infinity read), `[True, value]`, or `[False, None]` where it raises `ValueError`; anything else raises out as it did. Node: `JSON.parse`. `--suite cli` (garbage arms), `runtime-py/tests/test_selfupdate.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "indexVersion"
+py_name = "su_index_version"
+kind = "function"
+contract = "str"
+why = "Divergent by construction (J65-19, #135): the version at `install[0].metadata.version` of pip's report, or `''`, the hand-written path; Node reads `version` at the top level of `npm view --json`. Both strip it of the whitespace both runtimes strip (`uc_trim_text`, U2 / U3 ruled 2026-12-10, J97-L). `--suite cli`, `runtime-py/tests/test_selfupdate.py` (every garbage shape), `test_selfupdate_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "recordUpdate"
+py_name = "su_record_update"
+kind = "function"
+why = "Python is the reference: the hand-written `record_update(latest)` read from `bantamkit.selfupdate` at call time (the `pypi` key, the `distribution` entry, `now or <stamp>`, `json.dumps(indent=2, ensure_ascii=False)`, `tempfile.mkstemp` (0600) and `os.replace`); Node writes its own record (`npm`, `package`, 0600 since J97-L: the owner's ruling of 2026-12-10). `--suite updatecheck` (the write arms), `runtime-py/tests/test_selfupdate.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "renderCommand"
+py_name = "su_render_command"
+kind = "function"
+why = "Python is the reference: `shlex.join(command)`, the hand-written report line, `shlex` read from `bantamkit.selfupdate` at call time; Node's `shlexJoin` transcribes `shlex.quote`. `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "printedOrNull"
+py_name = "su_printed_or_null"
+kind = "function"
+why = "The hand-written `output.strip() or NO_OUTPUT`, stripped of the whitespace both runtimes strip (`uc_trim_text`; U2 / U3 of J97-1, ruled 2026-12-10, J97-L: `str.strip()` also took U+001C-U+001F and U+0085 and `trim()` U+FEFF), or `None` where that is empty. `--suite cli`, `test_selfupdate_seams.py`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "exitedNonZero"
+py_name = "su_exited_non_zero"
+kind = "function"
+why = "Python is the reference: `code != 0`, the hand-written test of the installer's exit code; Node's `!== 0` agrees on every integer an installer returns. `--suite cli`."
+
+[[adapter]]
+module = "runtime-ts/src/selfupdateseams.ts"
+name = "joinLines"
+py_name = "su_join_lines"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `\"\\n\".join(lines)`, the hand-written success report; Node's `join('\\n')`. `--suite cli`."
 
 
 # J101-1 (#351): what the checkpoint lock asks of the host (runtime-ts/src/lockhost.ts, an adapter

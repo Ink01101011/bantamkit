@@ -1,0 +1,1191 @@
+{
+ "(none)": {
+  "arm failed": {
+   "msg": "the update command exited 1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp 0.35.1 is still installed; nothing was changed.\nthe command printed:\nERROR: no",
+   "raise": "UpdateRefused"
+  },
+  "arm failed ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0"
+   ]
+  ],
+  "arm gone": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports no readable version, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm gone ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0"
+   ]
+  ],
+  "arm padded": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nthe command printed:\\ndone\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "arm padded ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0"
+   ]
+  ],
+  "arm silent": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nthe command printed:\\n(nothing)\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "arm silent ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0"
+   ]
+  ],
+  "arm stale": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports 0.35.1, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm stale ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0"
+   ]
+  ],
+  "article": [
+   "'an'",
+   "'a'",
+   "'a'",
+   "'an'"
+  ],
+  "compare": "0",
+  "garbage no-version": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "garbage not-json": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "index command": "['<PYTHON>', '-m', 'pip', 'install', '--dry-run', '--no-deps', '--ignore-installed', '--retries', '0', '--disable-pip-version-check', '-q', '--report', '-', 'bantamkit']",
+  "latest blank": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest good": "'0.36.0'",
+  "latest no-install": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest no-version": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest not-json": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest number": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest padded": "'0.36.0'",
+  "pip reason": [
+   "'exit 1'",
+   "'b'",
+   "'y'"
+  ],
+  "record fresh": "True",
+  "record fresh text": "{\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.9.9\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "record merge": "True",
+  "record merge text": "{\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"1.0.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "seconds": [
+   "'10'",
+   "'10'",
+   "'2.5'"
+  ],
+  "timeout": {
+   "msg": "the package index did not answer within 2.5 seconds; --update needs the network, and nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "unreachable": {
+   "msg": "the package index could not be reached: No matching distribution found for bantamkit; --update needs the network, and nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 checkout": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a checkout install, which --update will not touch. It is running out of a source tree at /src/tree that no installer recorded: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 checkout ran": [],
+  "update 0.35.1 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 ephemeral": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is an ephemeral install, which --update will not touch. It is running from an environment that is discarded after the run, so there is nothing here to update: the next run fetches 0.36.0 by itself.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 ephemeral ran": [],
+  "update 0.35.1 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 linked": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a linked install, which --update will not touch. It is an editable install of the tree at /src/tree: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 linked ran": [],
+  "update 0.35.1 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 local-file": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a local-file install, which --update will not touch. It was installed from the file /src/tree, which is not the package index: reinstall it from that path, or run pip install --upgrade bantamkit to move it onto the index.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 local-file ran": [],
+  "update 0.35.1 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 registry": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nthe command printed:\\nSuccessfully installed bantamkit-0.36.0\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "update 0.35.1 registry ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0"
+   ]
+  ],
+  "update 0.35.1 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 unheard-of": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is an unheard-of install, which --update will not touch. There is no recorded update route for an unheard-of install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 unheard-of ran": [],
+  "update 0.35.1 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 checkout": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 checkout ran": [],
+  "update 0.36.0 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 ephemeral": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 ephemeral ran": [],
+  "update 0.36.0 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 linked": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 linked ran": [],
+  "update 0.36.0 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 local-file": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 local-file ran": [],
+  "update 0.36.0 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 registry": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 registry ran": [],
+  "update 0.36.0 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 unheard-of": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 unheard-of ran": [],
+  "update 0.36.0 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 checkout": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 checkout ran": [],
+  "update 0.40.0 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 ephemeral": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 ephemeral ran": [],
+  "update 0.40.0 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 linked": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 linked ran": [],
+  "update 0.40.0 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 local-file": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 local-file ran": [],
+  "update 0.40.0 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 registry": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 registry ran": [],
+  "update 0.40.0 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 unheard-of": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 unheard-of ran": [],
+  "update 0.40.0 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "upgrade command": "['<PYTHON>', '-m', 'pip', 'install', '--upgrade', 'bantamkit==0.36.0']"
+ },
+ "AHEAD": {
+  "update 0.40.0 checkout": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nTHE INSTALLED VERSION IS AHEAD OF THE PACKAGE INDEX; THERE IS NOTHING TO UPDATE TO. {program}!'",
+  "update 0.40.0 ephemeral": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nTHE INSTALLED VERSION IS AHEAD OF THE PACKAGE INDEX; THERE IS NOTHING TO UPDATE TO. {program}!'",
+  "update 0.40.0 linked": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nTHE INSTALLED VERSION IS AHEAD OF THE PACKAGE INDEX; THERE IS NOTHING TO UPDATE TO. {program}!'",
+  "update 0.40.0 local-file": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nTHE INSTALLED VERSION IS AHEAD OF THE PACKAGE INDEX; THERE IS NOTHING TO UPDATE TO. {program}!'",
+  "update 0.40.0 registry": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nTHE INSTALLED VERSION IS AHEAD OF THE PACKAGE INDEX; THERE IS NOTHING TO UPDATE TO. {program}!'",
+  "update 0.40.0 unheard-of": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.\\nTHE INSTALLED VERSION IS AHEAD OF THE PACKAGE INDEX; THERE IS NOTHING TO UPDATE TO. {program}!'"
+ },
+ "COMMAND_FAILED": {
+  "arm failed": {
+   "msg": "'CODE'",
+   "raise": "KeyError"
+  }
+ },
+ "COMPARISON": {
+  "arm failed": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "arm failed ran": [],
+  "arm gone": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "arm gone ran": [],
+  "arm padded": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "arm padded ran": [],
+  "arm silent": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "arm silent ran": [],
+  "arm stale": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "arm stale ran": [],
+  "update 0.35.1 checkout": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 ephemeral": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 linked": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 local-file": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 registry": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 registry ran": [],
+  "update 0.35.1 unheard-of": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.36.0 checkout": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.36.0 ephemeral": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.36.0 linked": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.36.0 local-file": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.36.0 registry": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.36.0 unheard-of": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.40.0 checkout": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.40.0 ephemeral": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.40.0 linked": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.40.0 local-file": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.40.0 registry": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.40.0 unheard-of": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  }
+ },
+ "DEFAULT_TIMEOUT_SECONDS": {},
+ "DISTRIBUTION": {
+  "arm failed": {
+   "msg": "the update command exited 1: <PYTHON> -m pip install --upgrade bantamkit-fork==0.36.0\nbantamkit-mcp 0.35.1 is still installed; nothing was changed.\nthe command printed:\nERROR: no",
+   "raise": "UpdateRefused"
+  },
+  "arm failed ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit-fork==0.36.0"
+   ]
+  ],
+  "arm gone": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit-fork==0.36.0\nbantamkit-mcp now reports no readable version, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm gone ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit-fork==0.36.0"
+   ]
+  ],
+  "arm padded": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit-fork==0.36.0\\nthe command printed:\\ndone\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "arm padded ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit-fork==0.36.0"
+   ]
+  ],
+  "arm silent": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit-fork==0.36.0\\nthe command printed:\\n(nothing)\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "arm silent ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit-fork==0.36.0"
+   ]
+  ],
+  "arm stale": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit-fork==0.36.0\nbantamkit-mcp now reports 0.35.1, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm stale ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit-fork==0.36.0"
+   ]
+  ],
+  "index command": "['<PYTHON>', '-m', 'pip', 'install', '--dry-run', '--no-deps', '--ignore-installed', '--retries', '0', '--disable-pip-version-check', '-q', '--report', '-', 'bantamkit-fork']",
+  "record fresh text": "{\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.9.9\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "record merge text": "{\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"1.0.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 local-file": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a local-file install, which --update will not touch. It was installed from the file /src/tree, which is not the package index: reinstall it from that path, or run pip install --upgrade bantamkit-fork to move it onto the index.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 registry": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit-fork==0.36.0\\nthe command printed:\\nSuccessfully installed bantamkit-0.36.0\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "update 0.35.1 registry ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit-fork==0.36.0"
+   ]
+  ],
+  "update 0.35.1 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit-fork\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "upgrade command": "['<PYTHON>', '-m', 'pip', 'install', '--upgrade', 'bantamkit-fork==0.36.0']"
+ },
+ "NOT_A_VERSION": {
+  "garbage no-version": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "garbage not-json": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "latest blank": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "latest no-install": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "latest no-version": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "latest not-json": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "latest number": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  }
+ },
+ "NOT_INSTALLED": {
+  "arm gone": {
+   "msg": "'LATEST'",
+   "raise": "KeyError"
+  },
+  "arm stale": {
+   "msg": "'LATEST'",
+   "raise": "KeyError"
+  }
+ },
+ "NOT_JSON": {
+  "garbage not-json": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: THE RESPONSE IS NOT JSON {program}!; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest not-json": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: THE RESPONSE IS NOT JSON {program}!; nothing was changed.",
+   "raise": "UpdateRefused"
+  }
+ },
+ "NO_INSTALLED_VERSION": {
+  "arm gone": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports NO READABLE VERSION {program}!, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  }
+ },
+ "NO_OUTPUT": {
+  "arm silent": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nthe command printed:\\n(NOTHING) {program}!\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'"
+ },
+ "NO_RECORDED_ROUTE": {
+  "update 0.35.1 unheard-of": {
+   "msg": "'ARTICLE'",
+   "raise": "KeyError"
+  }
+ },
+ "NO_ROUTE": {
+  "update 0.35.1 checkout": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 ephemeral": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 linked": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 local-file": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 unheard-of": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  }
+ },
+ "NO_VERSION_FIELD": {
+  "garbage no-version": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: THE RESPONSE CARRIES NO VERSION STRING {program}!; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest blank": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: THE RESPONSE CARRIES NO VERSION STRING {program}!; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest no-install": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: THE RESPONSE CARRIES NO VERSION STRING {program}!; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest no-version": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: THE RESPONSE CARRIES NO VERSION STRING {program}!; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest number": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: THE RESPONSE CARRIES NO VERSION STRING {program}!; nothing was changed.",
+   "raise": "UpdateRefused"
+  }
+ },
+ "Origin": {},
+ "PRINTED": {
+  "arm failed": {
+   "msg": "the update command exited 1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp 0.35.1 is still installed; nothing was changed.\nTHE COMMAND PRINTED: {program}!\nERROR: no",
+   "raise": "UpdateRefused"
+  },
+  "arm gone": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports no readable version, not 0.36.0; the tree the command names did not take the update.\nTHE COMMAND PRINTED: {program}!\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm padded": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nTHE COMMAND PRINTED: {program}!\\ndone\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "arm silent": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nTHE COMMAND PRINTED: {program}!\\n(nothing)\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "arm stale": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports 0.35.1, not 0.36.0; the tree the command names did not take the update.\nTHE COMMAND PRINTED: {program}!\ndone",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 registry": "'bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nTHE COMMAND PRINTED: {program}!\\nSuccessfully installed bantamkit-0.36.0\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'"
+ },
+ "PROGRAM": {
+  "arm failed": {
+   "msg": "the update command exited 1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbk 0.35.1 is still installed; nothing was changed.\nthe command printed:\nERROR: no",
+   "raise": "UpdateRefused"
+  },
+  "arm gone": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbk now reports no readable version, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm padded": "'bk 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nthe command printed:\\ndone\\nupdated bk from 0.35.1 to 0.36.0.\\nrestart the server: a running bk keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "arm silent": "'bk 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nthe command printed:\\n(nothing)\\nupdated bk from 0.35.1 to 0.36.0.\\nrestart the server: a running bk keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "arm stale": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbk now reports 0.35.1, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "garbage no-version": {
+   "msg": "the package index answered, but not with a version for bk: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "garbage not-json": {
+   "msg": "the package index answered, but not with a version for bk: the response is not JSON; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest blank": {
+   "msg": "the package index answered, but not with a version for bk: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest no-install": {
+   "msg": "the package index answered, but not with a version for bk: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest no-version": {
+   "msg": "the package index answered, but not with a version for bk: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest not-json": {
+   "msg": "the package index answered, but not with a version for bk: the response is not JSON; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "latest number": {
+   "msg": "the package index answered, but not with a version for bk: the response carries no version string; nothing was changed.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 checkout": {
+   "msg": "bk 0.35.1 is installed and the package index has 0.36.0, but this is a checkout install, which --update will not touch. It is running out of a source tree at /src/tree that no installer recorded: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 ephemeral": {
+   "msg": "bk 0.35.1 is installed and the package index has 0.36.0, but this is an ephemeral install, which --update will not touch. It is running from an environment that is discarded after the run, so there is nothing here to update: the next run fetches 0.36.0 by itself.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 linked": {
+   "msg": "bk 0.35.1 is installed and the package index has 0.36.0, but this is a linked install, which --update will not touch. It is an editable install of the tree at /src/tree: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 local-file": {
+   "msg": "bk 0.35.1 is installed and the package index has 0.36.0, but this is a local-file install, which --update will not touch. It was installed from the file /src/tree, which is not the package index: reinstall it from that path, or run pip install --upgrade bantamkit to move it onto the index.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 registry": "'bk 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\\nthe command printed:\\nSuccessfully installed bantamkit-0.36.0\\nupdated bk from 0.35.1 to 0.36.0.\\nrestart the server: a running bk keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.'",
+  "update 0.35.1 unheard-of": {
+   "msg": "bk 0.35.1 is installed and the package index has 0.36.0, but this is an unheard-of install, which --update will not touch. There is no recorded update route for an unheard-of install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 checkout": "'bk 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 ephemeral": "'bk 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 linked": "'bk 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 local-file": "'bk 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 registry": "'bk 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.36.0 unheard-of": "'bk 0.36.0 is installed; the package index has 0.36.0.\\nup to date.'",
+  "update 0.40.0 checkout": "'bk 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 ephemeral": "'bk 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 linked": "'bk 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 local-file": "'bk 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 registry": "'bk 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 unheard-of": "'bk 0.40.0 is installed; the package index has 0.36.0.\\nthe installed version is ahead of the package index; there is nothing to update to.'"
+ },
+ "RESTART": {
+  "arm padded": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "arm silent": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 registry": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  }
+ },
+ "ROUTES": {
+  "update 0.35.1 checkout": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a checkout install, which --update will not touch. CHECKOUT /src/tree bantamkit 0.36.0 a checkout",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 ephemeral": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is an ephemeral install, which --update will not touch. There is no recorded update route for an ephemeral install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 linked": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a linked install, which --update will not touch. There is no recorded update route for a linked install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 local-file": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a local-file install, which --update will not touch. There is no recorded update route for a local-file install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  }
+ },
+ "SHAPE_UNKNOWN": {},
+ "STAMP": {
+  "update 0.35.1 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.35.1 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.35.1 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.35.1 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.35.1 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.35.1 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.36.0 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.36.0 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.36.0 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.36.0 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.36.0 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.36.0 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.40.0 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.40.0 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.40.0 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.40.0 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.40.0 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n",
+  "update 0.40.0 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0\",\n    \"checked_at\": \"2026\"\n  }\n}\n"
+ },
+ "TIMED_OUT": {
+  "timeout": {
+   "msg": "'TIMEOUT'",
+   "raise": "KeyError"
+  }
+ },
+ "UNREACHABLE": {
+  "unreachable": {
+   "msg": "'REASON'",
+   "raise": "KeyError"
+  }
+ },
+ "UPDATED": {
+  "arm padded": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "arm silent": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 registry": {
+   "msg": "'PROGRAM'",
+   "raise": "KeyError"
+  }
+ },
+ "UPDATING": {
+  "arm padded": {
+   "msg": "'COMMAND'",
+   "raise": "KeyError"
+  },
+  "arm silent": {
+   "msg": "'COMMAND'",
+   "raise": "KeyError"
+  },
+  "update 0.35.1 registry": {
+   "msg": "'COMMAND'",
+   "raise": "KeyError"
+  }
+ },
+ "UP_TO_DATE": {
+  "update 0.36.0 checkout": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nUP TO DATE. {program}!'",
+  "update 0.36.0 ephemeral": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nUP TO DATE. {program}!'",
+  "update 0.36.0 linked": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nUP TO DATE. {program}!'",
+  "update 0.36.0 local-file": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nUP TO DATE. {program}!'",
+  "update 0.36.0 registry": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nUP TO DATE. {program}!'",
+  "update 0.36.0 unheard-of": "'bantamkit-mcp 0.36.0 is installed; the package index has 0.36.0.\\nUP TO DATE. {program}!'"
+ },
+ "UpdateRefused": {
+  "arm failed": {
+   "msg": "the update command exited 1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp 0.35.1 is still installed; nothing was changed.\nthe command printed:\nERROR: no",
+   "raise": "XRefused"
+  },
+  "arm gone": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports no readable version, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "XRefused"
+  },
+  "arm stale": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports 0.35.1, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "XRefused"
+  },
+  "garbage no-version": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "XRefused"
+  },
+  "garbage not-json": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed.",
+   "raise": "XRefused"
+  },
+  "latest blank": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "XRefused"
+  },
+  "latest no-install": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "XRefused"
+  },
+  "latest no-version": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "XRefused"
+  },
+  "latest not-json": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed.",
+   "raise": "XRefused"
+  },
+  "latest number": {
+   "msg": "the package index answered, but not with a version for bantamkit-mcp: the response carries no version string; nothing was changed.",
+   "raise": "XRefused"
+  },
+  "timeout": {
+   "msg": "the package index did not answer within 2.5 seconds; --update needs the network, and nothing was changed.",
+   "raise": "XRefused"
+  },
+  "unreachable": {
+   "msg": "the package index could not be reached: No matching distribution found for bantamkit; --update needs the network, and nothing was changed.",
+   "raise": "XRefused"
+  },
+  "update 0.35.1 checkout": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a checkout install, which --update will not touch. It is running out of a source tree at /src/tree that no installer recorded: update that tree where it was cloned, with git pull.",
+   "raise": "XRefused"
+  },
+  "update 0.35.1 ephemeral": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is an ephemeral install, which --update will not touch. It is running from an environment that is discarded after the run, so there is nothing here to update: the next run fetches 0.36.0 by itself.",
+   "raise": "XRefused"
+  },
+  "update 0.35.1 linked": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a linked install, which --update will not touch. It is an editable install of the tree at /src/tree: update that tree where it was cloned, with git pull.",
+   "raise": "XRefused"
+  },
+  "update 0.35.1 local-file": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is a local-file install, which --update will not touch. It was installed from the file /src/tree, which is not the package index: reinstall it from that path, or run pip install --upgrade bantamkit to move it onto the index.",
+   "raise": "XRefused"
+  },
+  "update 0.35.1 unheard-of": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is an unheard-of install, which --update will not touch. There is no recorded update route for an unheard-of install, so --update will not guess one.",
+   "raise": "XRefused"
+  }
+ },
+ "_article": {
+  "article": [
+   "'THE'",
+   "'THE'",
+   "'THE'",
+   "'THE'"
+  ],
+  "update 0.35.1 checkout": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is THE checkout install, which --update will not touch. It is running out of a source tree at /src/tree that no installer recorded: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 ephemeral": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is THE ephemeral install, which --update will not touch. It is running from an environment that is discarded after the run, so there is nothing here to update: the next run fetches 0.36.0 by itself.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 linked": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is THE linked install, which --update will not touch. It is an editable install of the tree at /src/tree: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 local-file": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is THE local-file install, which --update will not touch. It was installed from the file /src/tree, which is not the package index: reinstall it from that path, or run pip install --upgrade bantamkit to move it onto the index.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 unheard-of": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0, but this is THE unheard-of install, which --update will not touch. There is no recorded update route for THE unheard-of install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  }
+ },
+ "_pip_failure_reason": {
+  "pip reason": [
+   "'REASON'",
+   "'REASON'",
+   "'REASON'"
+  ]
+ },
+ "_seconds": {
+  "seconds": [
+   "'many'",
+   "'many'",
+   "'many'"
+  ],
+  "timeout": {
+   "msg": "the package index did not answer within many seconds; --update needs the network, and nothing was changed.",
+   "raise": "UpdateRefused"
+  }
+ },
+ "compare_versions": {
+  "arm padded": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports 0.36, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm silent": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports 0.36.0, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\n(nothing)",
+   "raise": "UpdateRefused"
+  },
+  "compare": "-1",
+  "update 0.35.1 registry": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports 0.36.0, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\nSuccessfully installed bantamkit-0.36.0",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 checkout": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0, but this is a checkout install, which --update will not touch. It is running out of a source tree at /src/tree that no installer recorded: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 ephemeral": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0, but this is an ephemeral install, which --update will not touch. It is running from an environment that is discarded after the run, so there is nothing here to update: the next run fetches 0.36.0 by itself.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 linked": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0, but this is a linked install, which --update will not touch. It is an editable install of the tree at /src/tree: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 local-file": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0, but this is a local-file install, which --update will not touch. It was installed from the file /src/tree, which is not the package index: reinstall it from that path, or run pip install --upgrade bantamkit to move it onto the index.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 registry": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports 0.36.0, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\nSuccessfully installed bantamkit-0.36.0",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 registry ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0"
+   ]
+  ],
+  "update 0.36.0 unheard-of": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0, but this is an unheard-of install, which --update will not touch. There is no recorded update route for an unheard-of install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.40.0 checkout": {
+   "msg": "bantamkit-mcp 0.40.0 is installed and the package index has 0.36.0, but this is a checkout install, which --update will not touch. It is running out of a source tree at /src/tree that no installer recorded: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.40.0 ephemeral": {
+   "msg": "bantamkit-mcp 0.40.0 is installed and the package index has 0.36.0, but this is an ephemeral install, which --update will not touch. It is running from an environment that is discarded after the run, so there is nothing here to update: the next run fetches 0.36.0 by itself.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.40.0 linked": {
+   "msg": "bantamkit-mcp 0.40.0 is installed and the package index has 0.36.0, but this is a linked install, which --update will not touch. It is an editable install of the tree at /src/tree: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.40.0 local-file": {
+   "msg": "bantamkit-mcp 0.40.0 is installed and the package index has 0.36.0, but this is a local-file install, which --update will not touch. It was installed from the file /src/tree, which is not the package index: reinstall it from that path, or run pip install --upgrade bantamkit to move it onto the index.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.40.0 registry": {
+   "msg": "the update command exited 0 but did not install 0.36.0: <PYTHON> -m pip install --upgrade bantamkit==0.36.0\nbantamkit-mcp now reports 0.36.0, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\nSuccessfully installed bantamkit-0.36.0",
+   "raise": "UpdateRefused"
+  },
+  "update 0.40.0 registry ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0"
+   ]
+  ],
+  "update 0.40.0 unheard-of": {
+   "msg": "bantamkit-mcp 0.40.0 is installed and the package index has 0.36.0, but this is an unheard-of install, which --update will not touch. There is no recorded update route for an unheard-of install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  }
+ },
+ "fetch_index": {},
+ "index_command": {
+  "index command": "['asked']"
+ },
+ "installed_version": {},
+ "latest_from_index_payload": {
+  "arm failed": {
+   "msg": "the update command exited 1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0.1\nbantamkit-mcp 0.35.1 is still installed; nothing was changed.\nthe command printed:\nERROR: no",
+   "raise": "UpdateRefused"
+  },
+  "arm failed ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0.1"
+   ]
+  ],
+  "arm gone": {
+   "msg": "the update command exited 0 but did not install 0.36.0.1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0.1\nbantamkit-mcp now reports no readable version, not 0.36.0.1; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm gone ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0.1"
+   ]
+  ],
+  "arm padded": {
+   "msg": "the update command exited 0 but did not install 0.36.0.1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0.1\nbantamkit-mcp now reports 0.36, not 0.36.0.1; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm padded ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0.1"
+   ]
+  ],
+  "arm silent": {
+   "msg": "the update command exited 0 but did not install 0.36.0.1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0.1\nbantamkit-mcp now reports 0.36.0, not 0.36.0.1; the tree the command names did not take the update.\nthe command printed:\n(nothing)",
+   "raise": "UpdateRefused"
+  },
+  "arm silent ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0.1"
+   ]
+  ],
+  "arm stale": {
+   "msg": "the update command exited 0 but did not install 0.36.0.1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0.1\nbantamkit-mcp now reports 0.35.1, not 0.36.0.1; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm stale ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0.1"
+   ]
+  ],
+  "latest good": "'0.36.0.1'",
+  "latest padded": "'0.36.0.1'",
+  "update 0.35.1 checkout": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0.1, but this is a checkout install, which --update will not touch. It is running out of a source tree at /src/tree that no installer recorded: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 ephemeral": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0.1, but this is an ephemeral install, which --update will not touch. It is running from an environment that is discarded after the run, so there is nothing here to update: the next run fetches 0.36.0.1 by itself.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 linked": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0.1, but this is a linked install, which --update will not touch. It is an editable install of the tree at /src/tree: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 local-file": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0.1, but this is a local-file install, which --update will not touch. It was installed from the file /src/tree, which is not the package index: reinstall it from that path, or run pip install --upgrade bantamkit to move it onto the index.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 registry": {
+   "msg": "the update command exited 0 but did not install 0.36.0.1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0.1\nbantamkit-mcp now reports 0.36.0, not 0.36.0.1; the tree the command names did not take the update.\nthe command printed:\nSuccessfully installed bantamkit-0.36.0",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 registry ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0.1"
+   ]
+  ],
+  "update 0.35.1 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.35.1 unheard-of": {
+   "msg": "bantamkit-mcp 0.35.1 is installed and the package index has 0.36.0.1, but this is an unheard-of install, which --update will not touch. There is no recorded update route for an unheard-of install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.35.1 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 checkout": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0.1, but this is a checkout install, which --update will not touch. It is running out of a source tree at /src/tree that no installer recorded: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 ephemeral": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0.1, but this is an ephemeral install, which --update will not touch. It is running from an environment that is discarded after the run, so there is nothing here to update: the next run fetches 0.36.0.1 by itself.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 linked": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0.1, but this is a linked install, which --update will not touch. It is an editable install of the tree at /src/tree: update that tree where it was cloned, with git pull.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 local-file": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0.1, but this is a local-file install, which --update will not touch. It was installed from the file /src/tree, which is not the package index: reinstall it from that path, or run pip install --upgrade bantamkit to move it onto the index.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 registry": {
+   "msg": "the update command exited 0 but did not install 0.36.0.1: <PYTHON> -m pip install --upgrade bantamkit==0.36.0.1\nbantamkit-mcp now reports 0.36.0, not 0.36.0.1; the tree the command names did not take the update.\nthe command printed:\nSuccessfully installed bantamkit-0.36.0",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 registry ran": [
+   [
+    "<PYTHON>",
+    "-m",
+    "pip",
+    "install",
+    "--upgrade",
+    "bantamkit==0.36.0.1"
+   ]
+  ],
+  "update 0.36.0 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.36.0 unheard-of": {
+   "msg": "bantamkit-mcp 0.36.0 is installed and the package index has 0.36.0.1, but this is an unheard-of install, which --update will not touch. There is no recorded update route for an unheard-of install, so --update will not guess one.",
+   "raise": "UpdateRefused"
+  },
+  "update 0.36.0 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 checkout": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.1.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 checkout record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 ephemeral": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.1.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 ephemeral record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 linked": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.1.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 linked record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 local-file": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.1.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 local-file record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 registry": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.1.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 registry record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n",
+  "update 0.40.0 unheard-of": "'bantamkit-mcp 0.40.0 is installed; the package index has 0.36.0.1.\\nthe installed version is ahead of the package index; there is nothing to update to.'",
+  "update 0.40.0 unheard-of record": "{\n  \"checked_at\": \"<STAMP>\",\n  \"npm\": {\n    \"latest\": \"0.37.0\"\n  },\n  \"pypi\": {\n    \"distribution\": \"bantamkit\",\n    \"latest\": \"0.36.0.1\",\n    \"checked_at\": \"<STAMP>\"\n  }\n}\n"
+ },
+ "record_update": {
+  "record fresh": "False",
+  "record fresh text": "(no record)",
+  "record merge": "False",
+  "record merge text": "(no record)",
+  "update 0.35.1 checkout record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.35.1 ephemeral record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.35.1 linked record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.35.1 local-file record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.35.1 registry record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.35.1 unheard-of record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.36.0 checkout record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.36.0 ephemeral record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.36.0 linked record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.36.0 local-file record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.36.0 registry record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.36.0 unheard-of record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.40.0 checkout record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.40.0 ephemeral record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.40.0 linked record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.40.0 local-file record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.40.0 registry record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}",
+  "update 0.40.0 unheard-of record": "{\"checked_at\": \"<STAMP>\", \"npm\": {\"latest\": \"0.37.0\"}}"
+ },
+ "run_installer": {},
+ "upgrade_command": {
+  "arm failed": {
+   "msg": "the update command exited 1: pip install bantamkit==0.36.0 'two words'\nbantamkit-mcp 0.35.1 is still installed; nothing was changed.\nthe command printed:\nERROR: no",
+   "raise": "UpdateRefused"
+  },
+  "arm failed ran": [
+   [
+    "pip",
+    "install",
+    "bantamkit==0.36.0",
+    "two words"
+   ]
+  ],
+  "arm gone": {
+   "msg": "the update command exited 0 but did not install 0.36.0: pip install bantamkit==0.36.0 'two words'\nbantamkit-mcp now reports no readable version, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm gone ran": [
+   [
+    "pip",
+    "install",
+    "bantamkit==0.36.0",
+    "two words"
+   ]
+  ],
+  "arm padded": "\"bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: pip install bantamkit==0.36.0 'two words'\\nthe command printed:\\ndone\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.\"",
+  "arm padded ran": [
+   [
+    "pip",
+    "install",
+    "bantamkit==0.36.0",
+    "two words"
+   ]
+  ],
+  "arm silent": "\"bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: pip install bantamkit==0.36.0 'two words'\\nthe command printed:\\n(nothing)\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.\"",
+  "arm silent ran": [
+   [
+    "pip",
+    "install",
+    "bantamkit==0.36.0",
+    "two words"
+   ]
+  ],
+  "arm stale": {
+   "msg": "the update command exited 0 but did not install 0.36.0: pip install bantamkit==0.36.0 'two words'\nbantamkit-mcp now reports 0.35.1, not 0.36.0; the tree the command names did not take the update.\nthe command printed:\ndone",
+   "raise": "UpdateRefused"
+  },
+  "arm stale ran": [
+   [
+    "pip",
+    "install",
+    "bantamkit==0.36.0",
+    "two words"
+   ]
+  ],
+  "update 0.35.1 registry": "\"bantamkit-mcp 0.35.1 is installed; the package index has 0.36.0.\\nupdating from the package index: pip install bantamkit==0.36.0 'two words'\\nthe command printed:\\nSuccessfully installed bantamkit-0.36.0\\nupdated bantamkit-mcp from 0.35.1 to 0.36.0.\\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.35.1 until the host reconnects.\"",
+  "update 0.35.1 registry ran": [
+   [
+    "pip",
+    "install",
+    "bantamkit==0.36.0",
+    "two words"
+   ]
+  ],
+  "upgrade command": "['pip', 'install', 'bantamkit==0.36.0', 'two words']"
+ }
+}

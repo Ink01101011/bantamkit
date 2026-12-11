@@ -107,9 +107,9 @@ function dump(path) {
 // The rulings: what the port answers where the reference answers something else. pdf, doc
 // and rtf are kinds this half identifies and refuses where the reference reads them; bzip2
 // and lzma are zip members the reference decompresses through stdlib modules Node core does
-// not have (job43 G2); rfc2231 is a `charset*0=`/`charset*1=` continuation the reference's
-// `policy.default` header parser joins and this port's `getParam` does not (G2, left to G3
-// to rule) — BOTH read the file, and the row differs by the one byte the charset decides.
+// not have (job43 G2). (`rfc2231-charset.eml`, a `charset*0=`/`charset*1=` continuation, was
+// here until J98-2: G8 DC6 ruled "Python" and the port now reads the header as `policy.default`
+// does, so both read `café au lait` and the file is compared like any other.)
 const DIVERGENT = new Map([
   [
     'bzip2.docx',
@@ -133,15 +133,6 @@ const DIVERGENT = new Map([
       kind: 'xlsx',
       text_bytes: 8,
       parts: [{ name: 'Sales', index: 0, row_count: 1, text_bytes: 8, rows: ['46235\tok'], omissions: [] }],
-      omissions: [],
-    },
-  ],
-  [
-    'rfc2231-charset.eml',
-    {
-      kind: 'mhtml',
-      text_bytes: 14,
-      parts: [{ name: 'document', index: 0, row_count: 1, text_bytes: 14, rows: ['caf\ufffd au lait'], omissions: [] }],
       omissions: [],
     },
   ],
