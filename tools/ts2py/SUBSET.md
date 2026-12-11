@@ -701,7 +701,7 @@ and the same exception escapes on both sides. Nothing in the subset can create o
 | J103-CX: an object type written inside a function body, on a binding or in a cast (`as`, `satisfies`, `<T>`), with a member answering a `Promise` that no module-level declaration of the call declares async | `async member of an object type written inside a function (declare the type at module level)` |
 | `Promise` itself (`new Promise`, `Promise.all`, the name as a value) | `Promise (each async call is awaited where it is made)` |
 | `.then` / `.catch` / `.finally` (unless a compiled class declares the method) | `promise method .then (await the async call instead)` (`.catch`, `.finally`) |
-| a binding annotated `Promise<T>` / `PromiseLike<T>` | `Promise-typed binding (an async call is awaited where it is made)` |
+| a parameter, `const` or `let` annotated `Promise<T>` / `PromiseLike<T>`, directly or in a union. J103-CX (review F5): a class field so typed (`p: Promise<number> \| null = null`), or a binding typed through an alias (`type P<T> = Promise<T>`, `p: P<number>`), is NOT refused. Compiled code cannot fill one (every way to make a Promise is refused here), and what a caller puts there can only be awaited, which both sides answer alike (measured by the review: same output) | `Promise-typed binding (an async call is awaited where it is made)` |
 | an async arrow function (module `const`, callback, local) | `async arrow function (declare an async function instead)` |
 | `async function*` | `async generator function` |
 | `for await` | `for await` |
