@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import contextvars
+import functools
 import importlib
 import json
 import queue
@@ -25,6 +26,7 @@ from bantamkit.textutil import truncate
 
 from . import stdlib312 as _stdlib312
 from ._generated import contractdoc as _contractdoc
+from ._generated import contractrender as _contractrender
 from ._generated._ts2py_adapters import PyUnicodeDecodeError
 
 # J103-D4 (#316 G11): the contract asset is read by the pack's YAML subset reader, compiled from
@@ -52,41 +54,48 @@ def load_contract(name: str = "default") -> dict:
         raise error.python_error from None
 
 
-def schema_instruction(schema: dict) -> str:
-    return load_contract()["schema_instruction"] + json.dumps(schema)
+def _decoded(render):
+    """A renderer compiled from `contractrender.ts`, with `load_contract`'s one Python face: a
+    contract that is not UTF-8 raises CPython's `UnicodeDecodeError` (the compiled loader raises the
+    `PyUnicodeDecodeError` that carries it)."""
+
+    @functools.wraps(render)
+    def call(*args, **kwargs):
+        try:
+            return render(*args, **kwargs)
+        except PyUnicodeDecodeError as error:
+            raise error.python_error from None
+
+    return call
 
 
-def schema_retry_feedback(error: str) -> str:
-    return load_contract()["schema_retry"].format(error=error)
-
-
-def critique_feedback(score: int, threshold: int, feedback: str) -> str:
-    return load_contract()["critique_feedback"].format(
-        score=score, threshold=threshold, feedback=feedback
-    )
-
-
-def json_answer_retry() -> str:
-    """Feedback for a final answer with no extractable JSON at all (P4)."""
-    return load_contract()["json_answer_retry"]
-
-
-def loop_note(count: int) -> str:
-    """Injected when a tool has returned the same observation `count` times in a row."""
-    return load_contract()["loop_note"].format(count=count)
-
-
-def loop_warn() -> str:
-    """The hard wording, past the warn threshold: stop calling tools, answer now."""
-    return load_contract()["loop_warn"]
-
-
-def parse_error_message(detail: object) -> str:
-    return load_contract()["parse_error"].format(detail=detail)
-
-
-def validation_error_message(where: str, detail: str) -> str:
-    return load_contract()["validation_error"].format(where=where, detail=detail)
+# J103-D5 (#316 G11): every sentence built from a contract template is rendered by the module
+# compiled from `runtime-ts/src/contractrender.ts` (`_generated/contractrender.py`), as Node renders
+# it: a template holds `{name}` fields and `{{` / `}}` only (anything else is one `BantamError`
+# naming the template, C6), a field is `str()` of its value (C7), a record is read with `[]`,
+# `.get`, `int()` and `", ".join` as CPython's builtins (C8; `contractseams.ts`), and a contract
+# without the key a renderer reads raises `BantamError: contract missing key: <key>`.
+# `render_evidence` stays here until job G's `Message` type (J103-G2).
+schema_instruction = _decoded(_contractrender.schema_instruction)
+schema_retry_feedback = _decoded(_contractrender.schema_retry_feedback)
+critique_feedback = _decoded(_contractrender.critique_feedback)
+json_answer_retry = _decoded(_contractrender.json_answer_retry)
+loop_note = _decoded(_contractrender.loop_note)
+loop_warn = _decoded(_contractrender.loop_warn)
+parse_error_message = _decoded(_contractrender.parse_error_message)
+validation_error_message = _decoded(_contractrender.validation_error_message)
+document_manifest = _decoded(_contractrender.document_manifest)
+document_page = _decoded(_contractrender.document_page)
+document_unknown = _decoded(_contractrender.document_unknown)
+document_offset_past_end = _decoded(_contractrender.document_offset_past_end)
+bantamkit_read_unknown_part = _decoded(_contractrender.bantamkit_read_unknown_part)
+document_error = _decoded(_contractrender.document_error)
+document_paste = _decoded(_contractrender.document_paste)
+tool_failed = _decoded(_contractrender.tool_failed)
+tool_arguments = _decoded(_contractrender.tool_arguments)
+tool_argument_types = _decoded(_contractrender.tool_argument_types)
+# One omission's line (`test_docread` renders an unknown subject through it).
+_omission_line = _decoded(_contractrender._omission_line)
 
 
 def _unfenced(text: str) -> str:
@@ -536,354 +545,3 @@ def render_evidence(messages: list[Message], budget: int = 4096) -> str:
     if not lines:
         return contract["evidence_empty"]
     return truncate("\n".join(lines), budget)
-
-
-# ---- the document reader pair (`document_list`, `document_read`) ------------------------
-#
-# These render what the model reads, so they live here and take PRIMITIVES: `contract.py`
-# may not import `docread` (`test_layers.py::test_import_direction`), and it does not need
-# to — a rendered row is already a string by the time a reader has one.
-
-
-def _omission_line(contract: dict, entry: dict, omission: dict) -> str:
-    """One omission, as one line. An unknown subject is PRINTED, never dropped.
-
-    That fallback is the whole point of the mechanism. `docread` can add a subject without
-    this layer being updated in the same breath, and the failure mode of that lag has to be a
-    line the model reads as slightly generic — never a count that vanishes, which is exactly
-    the silence the omission record was added to end.
-    """
-    subject = omission["subject"]
-    if subject == "media":
-        return contract["document_manifest_omitted_media"].format(
-            count=omission["count"], bytes=omission["size"]
-        )
-    if subject == "blank-rows":
-        return contract["document_manifest_omitted_blank"].format(
-            count=omission["count"], rows=entry["row_count"]
-        )
-    if subject == "number-format":
-        return contract["document_manifest_omitted_format"].format(
-            where=", ".join(omission["where"]),
-            count=omission["count"],
-            what=omission["what"],
-        )
-    if subject == "unread-page":
-        # A PDF page that rendered nothing, and WHICH of the four reasons. The reader ships
-        # four named counts and no prose; choosing between them is this layer's job, exactly as
-        # `docread._pdf_refusal` chooses between the same four one grain up. The branch order
-        # is that function's, so the page-grain sentence and the document-grain refusal cannot
-        # disagree about a file.
-        #
-        # `vouched` is the whitespace case: on a page with no rows, a character this reader
-        # mapped can only be sitting in a run the renderer dropped for stripping to nothing.
-        # That sentence is the one this fix exists for — it was previously indistinguishable
-        # from the last branch, which blames the reader, and it is not the reader's fault.
-        facts = omission.get("facts") or {}
-        show_ops = int(facts.get("show_ops", 0))
-        vouched = int(facts.get("vouched", 0))
-        unmapped = int(facts.get("unmapped", 0))
-        if show_ops == 0:
-            why = contract["document_manifest_unread_no_operator"]
-        elif vouched == 0 and unmapped:
-            why = contract["document_manifest_unread_unmapped"].format(
-                show_ops=show_ops, unmapped=unmapped
-            )
-        elif vouched:
-            why = contract["document_manifest_unread_whitespace"].format(
-                show_ops=show_ops, vouched=vouched
-            )
-        else:
-            why = contract["document_manifest_unread_no_character"].format(show_ops=show_ops)
-        return contract["document_manifest_omitted_unread_page"].format(
-            why=why,
-            count=int(facts.get("images", 0)),
-            bytes=int(facts.get("image_bytes", 0)),
-        )
-    if subject == "unmapped-text":
-        return contract["document_manifest_omitted_unmapped"].format(
-            count=omission["count"], what=omission["what"]
-        )
-    return contract["document_manifest_omitted_other"].format(
-        count=omission["count"], subject=subject, what=omission["what"]
-    )
-
-
-def document_manifest(parts: list[dict], documents: list[dict] | None = None) -> str:
-    """The answer to "what exists", as one observation.
-
-    This is the design decision of the pair, written out. A corpus of 12,001 rows cannot be
-    paged blind: 240 pages at the default limit against a 10-turn budget is a measurement of
-    the tool's ergonomics reported as the model's competence. So the first call states, per
-    part, the row COUNT and the row NUMBERING, plus three actual rows — the header (which
-    column is which), the first data row and the last. Those three are what make an offset
-    guessable: a key column whose first and last values are visible tells the model where a
-    row it has never seen must sit, and `document_read`'s `offset` takes it there.
-
-    It is deliberately not a search: it is a fixed description, identical on every call, and
-    it names no value the caller asked about. A `find`/`filter` argument would be a finder
-    primitive, which is a different axis and would make this job unable to say whether the
-    READER bought anything.
-
-    **And it states what the rendering left out.** J25 measured the alternative on the user's
-    own files: for an 18.62 MB workbook this said `4 parts, 28 rows` and stopped, when all 28
-    of those rows are empty lines and the file's content is 56 embedded images. A row count
-    with nothing beside it is not a neutral omission — it is a claim about what is there. So
-    each part's `omissions:` (and each document's, for what belongs to no part) is rendered
-    as a COUNT, right where the count it qualifies is stated. Both keys are optional and an
-    entry without them renders byte-for-byte as it did before, which is what keeps J10's nine
-    committed `document-read` rows where they are.
-    """
-    contract = load_contract()
-    if not parts:
-        return contract["document_manifest_empty"]
-    package = {entry["document"]: entry.get("omissions") or [] for entry in documents or []}
-    lines = []
-    for entry in parts:
-        rows: list[str] = entry["rows"]
-        last = entry["row_count"] - 1
-        for omission in package.pop(entry["document"], []):
-            if omission["subject"] == "media":
-                lines.append(
-                    contract["document_manifest_package_media"].format(
-                        document=entry["document"],
-                        count=omission["count"],
-                        what=omission["what"],
-                        bytes=omission["size"],
-                    )
-                )
-            else:
-                lines.append(_omission_line(contract, entry, omission))
-        lines.append(
-            contract["document_manifest_part"].format(
-                document=entry["document"],
-                kind=entry["kind"],
-                index=entry["index"],
-                part=entry["part"],
-                rows=entry["row_count"],
-                last=last,
-            )
-        )
-        if rows:
-            lines.append(contract["document_manifest_header_row"].format(row=rows[0]))
-        if len(rows) > 1:
-            lines.append(contract["document_manifest_first_row"].format(row=rows[1]))
-        if len(rows) > 2:
-            lines.append(
-                contract["document_manifest_last_row"].format(index=last, row=rows[-1])
-            )
-        for omission in entry.get("omissions") or []:
-            lines.append(_omission_line(contract, entry, omission))
-    # A document whose omissions matched no part above still gets said. `pop` is what makes
-    # this reachable at all, and it is reachable: a package can declare a sheet the manifest
-    # never lists. Dropping the line here would put the silence back one level up.
-    for document, omissions in package.items():
-        for omission in omissions:
-            lines.append(
-                contract["document_manifest_package_media"].format(
-                    document=document,
-                    count=omission["count"],
-                    what=omission["what"],
-                    bytes=omission["size"],
-                )
-                if omission["subject"] == "media"
-                else _omission_line(contract, {"row_count": 0}, omission)
-            )
-    return "\n".join(lines)
-
-
-def document_page(
-    document: str,
-    part: str,
-    offset: int,
-    rows: list[str],
-    row_count: int,
-    next_offset: int | None,
-    truncated_bytes: int = 0,
-    next_key: str = "document_page_next",
-) -> str:
-    """One page, with its own coordinates and its continuation, both in band.
-
-    Each line is prefixed with its own row number. `next_offset` is a number the caller has
-    to be able to act on, so it is spelled as the call to make and not left as a field: a
-    page that ends without saying how to get the next one is a page the model re-reads.
-
-    `next_key` names the contract sentence for that continuation, because the sentence
-    names the TOOL to call again: `document_read` for the eval pair, `bantamkit_read` for
-    the MCP reader (job43). Every other line of a page is the same bytes on both.
-    """
-    contract = load_contract()
-    end = offset + len(rows) - 1 if rows else offset
-    lines = [
-        contract["document_page_header"].format(
-            document=document, part=part, start=offset, end=end, rows=row_count
-        )
-    ]
-    lines += [f"{offset + i}\t{row}" for i, row in enumerate(rows)]
-    if truncated_bytes:
-        lines.append(
-            contract["document_page_truncated"].format(index=end, dropped=truncated_bytes)
-        )
-    if next_offset is None:
-        lines.append(contract["document_page_end"].format(part=part))
-    else:
-        lines.append(contract[next_key].format(next_offset=next_offset))
-    return "\n".join(lines)
-
-
-def document_unknown(name: str, available: list[str]) -> str:
-    return load_contract()["document_unknown"].format(name=name, available=", ".join(available))
-
-
-def document_offset_past_end(part: str, offset: int, row_count: int) -> str:
-    return load_contract()["document_offset_past_end"].format(
-        part=part, offset=offset, rows=row_count, last=row_count - 1
-    )
-
-
-def bantamkit_read_unknown_part(part: str, path: str, available: list[str]) -> str:
-    """`bantamkit_read` was asked for a part the file does not have.
-
-    Its own sentence rather than `document_unknown`'s, because a missing part is a fact
-    about the FILE ("in {path}; it has: ...") and not about "this task". The available
-    names are joined the way `document_unknown` joins its documents.
-    """
-    return load_contract()["bantamkit_read_unknown_part"].format(
-        part=part, path=path, available=", ".join(available)
-    )
-
-
-def document_error(detail: object) -> str:
-    """A reader failure, kept in the reader's own words.
-
-    `docread` was built to name what it saw rather than to re-raise the format's error, so
-    the useful sentence already exists; this puts the `error:` prefix on it that every other
-    tool observation in the harness uses.
-    """
-    return load_contract()["document_error"].format(detail=detail)
-
-
-# ---- the `paste` arm's system message (no reader attached) -------------------------------
-
-
-def document_paste(parts: list[dict]) -> str:
-    """The whole of what the `paste` arm tells the model, rendered from primitives.
-
-    The bar's §10.2 clause 4: the message states the part name, the total row count and how
-    many rows are shown, so the model is TOLD the paste is partial rather than left to infer
-    it from a sheet that simply stops. That is why the completeness sentence is a separate
-    contract string per case and not an `if` inside a format argument — the three cases
-    (complete, partial, nothing fitted) say different things to the model and each is
-    byte-pinned.
-
-    The rows are passed in already sliced and already rendered, and are emitted VERBATIM with
-    no row-number prefix. `document_page` prefixes its rows because a pager's caller has to
-    compute the next offset; a paste has no next call to make, and a prefix would put bytes in
-    front of the model that the bar's PASTE_MAX_BYTES accounting (each row plus its newline)
-    does not count. Clause 2's "the same bytes `document_read` would return" is about
-    docread's rendering of the row, which is what arrives here.
-    """
-    contract = load_contract()
-    lines = [contract["document_paste_preamble"]]
-    for entry in parts:
-        rows: list[str] = entry["rows"]
-        total = entry["row_count"]
-        last = total - 1
-        lines.append(
-            contract["document_paste_part"].format(
-                document=entry["document"],
-                kind=entry["kind"],
-                index=entry["index"],
-                part=entry["part"],
-                rows=total,
-                last=last,
-                shown=len(rows),
-            )
-        )
-        if not rows:
-            lines.append(contract["document_paste_none"].format(part=entry["part"]))
-            continue
-        if len(rows) == total:
-            lines.append(
-                contract["document_paste_complete"].format(
-                    part=entry["part"], last_shown=len(rows) - 1
-                )
-            )
-        else:
-            lines.append(
-                contract["document_paste_truncated"].format(
-                    part=entry["part"],
-                    last_shown=len(rows) - 1,
-                    first_missing=len(rows),
-                    last=last,
-                )
-            )
-        lines.extend(rows)
-    return "\n".join(lines)
-
-
-# ---- what the model is told when a tool CALL cannot be made, or fails --------------------
-#
-# Distinct from the observations above: those are a tool ANSWERING with its own error, in its
-# own words, about input it understood. These two are the dispatcher's, and they exist because
-# the dispatcher had none. Before 2026-08-20 `Agent._dispatch` formatted its own sentence and
-# interpolated the exception object, so the one failure a small model actually produces —
-# one extra argument on a tool that declares no properties — reached the model as
-# `_document_tools.<locals>.list_documents() got an unexpected keyword argument 'document'`.
-# That is model-facing text, it is Python's wording and not this repository's, no contract
-# asset owned it and no golden pinned it. X5 measured it on 5 of 5 seeds on the 4b.
-
-
-def tool_failed(tool: str, detail: object) -> str:
-    """A handler raised. `detail` is the handler's own words, never a signature fragment.
-
-    The argument-shaped failures — an undeclared key, a missing one — are settled before the
-    handler is called (`agent.select_declared_arguments` and the bind check in `_dispatch`),
-    so what reaches here is an exception from INSIDE a handler. Every tool in this repository
-    authors its model-facing errors deliberately (`docread` was built to name what it saw
-    rather than re-raise the format's error), and an exception that escapes one anyway is a
-    defect whose message is the most useful thing the transcript can carry for the operator.
-    """
-    return load_contract()["tool_failed"].format(tool=tool, detail=detail)
-
-
-def tool_arguments(tool: str, accepts: list[str]) -> str:
-    """The call could not be made with the arguments given: name what the tool does take.
-
-    The repository's convention for telling a model what it got wrong is to name what the
-    tool saw and what it has (`document_unknown`: "this task has: ..."). This follows it. The
-    empty case is a SEPARATE contract string rather than an `if` inside a format argument,
-    the same choice `document_paste` made for its three completeness cases: "it takes: " with
-    nothing after it is not a sentence, and a tool that takes nothing at all is a different
-    thing to say than a tool whose argument list the model got wrong.
-    """
-    contract = load_contract()
-    if not accepts:
-        return contract["tool_arguments_none"].format(tool=tool)
-    return contract["tool_arguments"].format(tool=tool, accepts=", ".join(accepts))
-
-
-def tool_argument_types(tool: str, problems: list[tuple[str, str, str]]) -> str:
-    """A DECLARED argument arrived with a type its schema does not declare.
-
-    `tool_arguments` above is about a name the tool does not have; this is about a name it
-    does have holding a value it cannot use. The distinction is the whole of `RB-P86`:
-    Amendment 1 stopped an UNDECLARED key from crashing a handler, and nothing stopped a
-    declared key of the wrong type, so `llama3.2:3b` reached `docs.get(name)` with a dict and
-    the model was handed `unhashable type: 'dict'` — CPython's words about a hash table, on
-    13 of 432 graded runs. Re-derived from the committed transcripts: 0 of the 13 passed and
-    11 of the 13 issued no further tool call of any kind, answering instead with invented
-    tool-call JSON. A sentence naming the argument is something the next turn can correct.
-
-    `problems` is `(argument, declared type, sent type)`, and every one of the three is data
-    off the schema and the call rather than a sentence: the wording is the asset's, and the
-    item is a SEPARATE contract string so that a call with three wrong arguments is one
-    sentence naming three, not three sentences or a count the model cannot act on.
-    """
-    contract = load_contract()
-    item = contract["tool_argument_type"]
-    rendered = "; ".join(
-        item.format(argument=argument, expected=expected, actual=actual)
-        for argument, expected, actual in problems
-    )
-    return contract["tool_argument_types"].format(tool=tool, problems=rendered)

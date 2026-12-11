@@ -2603,3 +2603,108 @@ py_name = "su_join_lines"
 kind = "function"
 contract = "str"
 why = "Python is the reference: `\"\\n\".join(lines)`, the hand-written success report; Node's `join('\\n')`. `--suite cli`."
+
+# J103-D5 (#316 G11): `contractrender.ts` is compiled in the G1 call; its seam is `contractseams.ts`
+# (not compiled), the CPython builtins the renderers apply to a caller's values. Each Python half IS
+# the builtin.
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyStr"
+py_name = "cr_str"
+kind = "function"
+why = "Python is the reference: `str(v)`, which `str.format` applies to every field the contract's templates hold (`format(v, \"\")` is `str(v)` for every builtin), and `f\"{v}\"`. J103-D5 (C7): the Node half ports it over a JS value (a string itself, an `Error` its `message`, else `reprValue(fromJs(v))`: `None`, `True`, `['a', 1]`, `{'a': 1}`), where `contract.ts` printed `String()` (`null`, `true`, `a,1`, `[object Object]`). FORCED (JS numbers are doubles): a number is read as CPython reads the JSON text `JSON.stringify` writes for it (an integral one under 1e21 an `int`, so `2.0` is `2`). `--suite validate` (J99-1 C7)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyBool"
+py_name = "cr_bool"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `bool(v)` (`if rows:`, `x or []`); the Node half ports CPython's truthiness (an empty list or object is false). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyIter"
+py_name = "cr_iter"
+kind = "function"
+why = "Python is the reference: `list(v)`, the `for` loops of the renderers (a dict its keys, a string its code points, anything else CPython's `TypeError: '<type>' object is not iterable`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyLen"
+py_name = "cr_len"
+kind = "function"
+why = "Python is the reference: `len(v)` (a string counts code points; `TypeError: object of type '<type>' has no len()`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyItem"
+py_name = "cr_item"
+kind = "function"
+why = "Python is the reference: `v[key]`, how the renderers read a record (J103-D5, C8: `KeyError: 'size'`, `IndexError`, `TypeError: '<type>' object is not subscriptable`), where `contract.ts` read `?? 0` / `?? ''` and printed a default. `--suite validate` (J99-1 C8)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyGet"
+py_name = "cr_get"
+kind = "function"
+why = "Python is the reference: `v.get(key, fallback)` (`omission.get(\"facts\")`; `AttributeError` for anything but a dict). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyHashable"
+py_name = "cr_hashable"
+kind = "function"
+why = "Python is the reference: `hash(v)`, which `document_manifest`'s `{entry[\"document\"]: ...}` and `package.pop(entry[\"document\"], [])` take (`TypeError: unhashable type: 'list'`); its answer is unused. `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyAdd"
+py_name = "cr_add"
+kind = "function"
+why = "Python is the reference: `a + b` over the row numbers a page prints (`offset + i`; CPython's `TypeError: unsupported operand type(s)` where a value is not a number). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pySub"
+py_name = "cr_sub"
+kind = "function"
+why = "Python is the reference: `a - b` (`row_count - 1`; CPython's `TypeError: unsupported operand type(s) for -`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyEq"
+py_name = "cr_eq"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `a == b` (`len(rows) == total`; `1 == 1.0 == True`), as the `if` that reads it takes it (`bool()`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyInt"
+py_name = "cr_int"
+kind = "function"
+why = "Python is the reference: `int(v)` over an unread page's facts (J103-D5, C8: `ValueError: invalid literal for int() with base 10: 'x'`, `TypeError: int() argument must be ... not 'NoneType'`), where `contract.ts` took `Math.trunc(v ?? 0)` and printed `ran NaN ... operator(s)`. The Node half ports CPython's base-10 reading (its whitespace, a sign, Unicode decimal digits, single underscores). `--suite validate` (J99-1 C8)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyStrJoin"
+py_name = "cr_str_join"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `sep.join(items)` (J103-D5, C8: `TypeError: sequence item 1: expected str instance, int found`), where `contract.ts` joined `String()` of each. `--suite validate` (J99-1 C8)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyUnpack3"
+py_name = "cr_unpack3"
+kind = "function"
+why = "Python is the reference: `argument, expected, actual = problem` in `tool_argument_types` (CPython's `ValueError: not enough values to unpack (expected 3, got N)` / `too many values to unpack (expected 3)`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyJsonDumps"
+py_name = "cr_json_dumps"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `json.dumps(schema)` in `schema_instruction`, exactly (a Python caller's `1.0` stays `1.0`); the Node half is `pyjson.dumpJson` (CPython's encoder) over the value as `pyStr` reads it (FORCED: `1.0` is `1` in JS, and a JS object lists integer-like keys first). `--suite validate`."

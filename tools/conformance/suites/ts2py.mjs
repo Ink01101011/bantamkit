@@ -232,6 +232,9 @@ const G1_SOURCES = [
   // #316 G11 (J103-D4): the pack's YAML subset reader and the contract loader (`bantamkit/contract.py`'s
   // `load_contract` calls it; `contract.ts` re-exports it and is not compiled yet).
   'runtime-ts/src/contractdoc.ts',
+  // #316 G11 (J103-D5): the contract's renderers (`bantamkit/contract.py` imports them;
+  // `contractseams.ts`, the CPython builtins they apply, is adapter rows and is not compiled).
+  'runtime-ts/src/contractrender.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

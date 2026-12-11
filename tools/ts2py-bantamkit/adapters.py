@@ -291,6 +291,20 @@ __all__ = [
     "py_ends_with_alpha",
     "realpath_sync",
     "realpath_sync_native",
+    "cr_add",
+    "cr_bool",
+    "cr_eq",
+    "cr_get",
+    "cr_hashable",
+    "cr_int",
+    "cr_item",
+    "cr_iter",
+    "cr_json_dumps",
+    "cr_len",
+    "cr_str",
+    "cr_str_join",
+    "cr_sub",
+    "cr_unpack3",
 ]
 
 
@@ -6310,3 +6324,78 @@ def su_exited_non_zero(code, *_):
 def su_join_lines(lines, *_):
     """`joinLines(lines)`: `"\\n".join(lines)`."""
     return "\n".join(lines)
+
+
+# J103-D5 (#316 G11): `contractseams.ts`, the CPython builtins `contractrender.ts` applies to a
+# caller's values. Each Python half IS the builtin, so every answer and refusal is CPython's own.
+
+
+def cr_str(value, *_):
+    """`pyStr(v)`: `str(v)` (a field of a contract template, `format(v, "")` for every builtin)."""
+    return str(value)
+
+
+def cr_bool(value, *_):
+    """`pyBool(v)`: `bool(v)`."""
+    return bool(value)
+
+
+def cr_iter(value, *_):
+    """`pyIter(v)`: `list(v)` (a dict its keys, a string its code points)."""
+    return list(value)
+
+
+def cr_len(value, *_):
+    """`pyLen(v)`: `len(v)`."""
+    return len(value)
+
+
+def cr_item(value, key, *_):
+    """`pyItem(v, key)`: `v[key]`."""
+    return value[key]
+
+
+def cr_get(value, key, fallback, *_):
+    """`pyGet(v, key, fallback)`: `v.get(key, fallback)`."""
+    return value.get(key, fallback)
+
+
+def cr_hashable(value, *_):
+    """`pyHashable(v)`: `hash(v)` (a dict key, `dict.pop`), its answer unused."""
+    hash(value)
+
+
+def cr_add(left, right, *_):
+    """`pyAdd(a, b)`: `a + b`."""
+    return left + right
+
+
+def cr_sub(left, right, *_):
+    """`pySub(a, b)`: `a - b`."""
+    return left - right
+
+
+def cr_eq(left, right, *_):
+    """`pyEq(a, b)`: `a == b`, as the `if` that reads it takes it."""
+    return bool(left == right)
+
+
+def cr_int(value, *_):
+    """`pyInt(v)`: `int(v)`."""
+    return int(value)
+
+
+def cr_str_join(separator, items, *_):
+    """`pyStrJoin(sep, items)`: `sep.join(items)`."""
+    return separator.join(items)
+
+
+def cr_unpack3(value, *_):
+    """`pyUnpack3(v)`: `a, b, c = v`, as a list of the three."""
+    first, second, third = value
+    return [first, second, third]
+
+
+def cr_json_dumps(value, *_):
+    """`pyJsonDumps(v)`: `json.dumps(v)`."""
+    return _json.dumps(value)

@@ -275,6 +275,20 @@ __all__ = [
     "py_ends_with_alpha",
     "realpath_sync",
     "realpath_sync_native",
+    "cr_add",
+    "cr_bool",
+    "cr_eq",
+    "cr_get",
+    "cr_hashable",
+    "cr_int",
+    "cr_item",
+    "cr_iter",
+    "cr_json_dumps",
+    "cr_len",
+    "cr_str",
+    "cr_str_join",
+    "cr_sub",
+    "cr_unpack3",
 ]
 
 
@@ -5132,3 +5146,62 @@ def su_exited_non_zero(code, *_):
 
 def su_join_lines(lines, *_):
     return "\n".join(lines)
+
+
+
+
+def cr_str(value, *_):
+    return str(value)
+
+
+def cr_bool(value, *_):
+    return bool(value)
+
+
+def cr_iter(value, *_):
+    return list(value)
+
+
+def cr_len(value, *_):
+    return len(value)
+
+
+def cr_item(value, key, *_):
+    return value[key]
+
+
+def cr_get(value, key, fallback, *_):
+    return value.get(key, fallback)
+
+
+def cr_hashable(value, *_):
+    hash(value)
+
+
+def cr_add(left, right, *_):
+    return left + right
+
+
+def cr_sub(left, right, *_):
+    return left - right
+
+
+def cr_eq(left, right, *_):
+    return bool(left == right)
+
+
+def cr_int(value, *_):
+    return int(value)
+
+
+def cr_str_join(separator, items, *_):
+    return separator.join(items)
+
+
+def cr_unpack3(value, *_):
+    first, second, third = value
+    return [first, second, third]
+
+
+def cr_json_dumps(value, *_):
+    return _json.dumps(value)
