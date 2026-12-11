@@ -53,9 +53,9 @@ import {
   lifecycleOf,
   parseFrontmatter,
   pyList,
-  pySplit,
   pyStrip,
   pyTruthy,
+  splitFactText,
   todayLocal,
   VALID_OUTCOMES,
 } from './factfile.js';
@@ -2634,7 +2634,8 @@ export class MemoryStore {
         throw e;
       }
 
-      const parts = pySplit(text, '---\n', 2);
+      // J103-B6: the closing fence is a `---` line (`splitFactText`), not a `---` ending a line.
+      const parts = splitFactText(text);
       if (parts.length !== 3) {
         throw malformed(`not enough values to unpack (expected 3, got ${parts.length})`);
       }

@@ -949,6 +949,13 @@ why = "The function ts2py compiled from this same TypeScript (`_generated/factfi
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
+name = "splitFactText"
+py_name = "split_fact_text"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-B6: a fact file's three parts, the closing fence a `---` line."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
 name = "pyTruthy"
 py_name = "py_truthy"
 kind = "function"
@@ -981,7 +988,15 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "parseFrontmatterCodec"
 py_name = "parse_frontmatter_codec"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the `parseFrontmatter` row is the memory store's (#315's owner ruling), and the skill file reads with the codec alone (owner ruling 2026-11-30 on J94-2's frontmatter divergences, Python as Node). `parseFrontmatterCodec` is `parseFrontmatter` on Node."
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the `parseFrontmatter` row is the memory store's (#315's owner ruling), and the hook's native mirror reads with the codec alone (J103-B1). `parseFrontmatterCodec` is `parseFrontmatter` on Node."
+
+# J103-B6: the skill file's reader, the #120 language `parseFrontmatter` was before J103-B6.
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "parseFrontmatterFlat"
+py_name = "parse_frontmatter_flat"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter_flat`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the skill file reads with the codec alone (owner ruling 2026-11-30 on J94-2's frontmatter divergences, Python as Node), in the language `parseFrontmatter` had before J103-B6 widened it for the fact-file round trip."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"

@@ -237,6 +237,7 @@ __all__ = [
     "py_scandir_probe",
     "py_search_word",
     "py_split",
+    "split_fact_text",
     "py_strip",
     "py_suffix",
     "py_truthy",
@@ -3013,9 +3014,16 @@ def parse_frontmatter(front, *_):
 
 def parse_frontmatter_codec(front, *_):
     """`parseFrontmatterCodec` (factfile.ts, J94-4): `_generated/factfile.py`'s `parse_frontmatter`
-    alone, with no PyYAML fallback (the skill file's reader: owner ruling 2026-11-30, Python as
-    Node), so a frontmatter the codec refuses raises its `FactParseError` as Node's does."""
+    alone, with no PyYAML fallback (the hook's native mirror reads with it, J103-B1), so a
+    frontmatter the codec refuses raises its `FactParseError` as Node's does."""
     return _factfile("parse_frontmatter")(front)
+
+
+def parse_frontmatter_flat(front, *_):
+    """`parseFrontmatterFlat` (factfile.ts, J103-B6): `_generated/factfile.py`'s
+    `parse_frontmatter_flat` alone, the #120 language `parseFrontmatter` had before J103-B6, with
+    no PyYAML fallback (the skill file's reader: owner ruling 2026-11-30, Python as Node)."""
+    return _factfile("parse_frontmatter_flat")(front)
 
 
 def is_text_key(key, *_):
@@ -3048,6 +3056,11 @@ def py_list(value, *_):
 def py_split(text, sep, maxsplit, *_):
     """`pySplit` (factfile.ts): `_generated/factfile.py`'s, compiled from it."""
     return _factfile("py_split")(text, sep, maxsplit)
+
+
+def split_fact_text(text, *_):
+    """`splitFactText` (factfile.ts, J103-B6): `_generated/factfile.py`'s, compiled from it."""
+    return _factfile("split_fact_text")(text)
 
 
 def py_truthy(value=_JS_UNDEFINED, *_):

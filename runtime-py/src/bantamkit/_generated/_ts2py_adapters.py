@@ -221,6 +221,7 @@ __all__ = [
     "py_scandir_probe",
     "py_search_word",
     "py_split",
+    "split_fact_text",
     "py_strip",
     "py_suffix",
     "py_truthy",
@@ -2554,6 +2555,10 @@ def parse_frontmatter_codec(front, *_):
     return _factfile("parse_frontmatter")(front)
 
 
+def parse_frontmatter_flat(front, *_):
+    return _factfile("parse_frontmatter_flat")(front)
+
+
 def is_text_key(key, *_):
     return _factfile("is_text_key")(key)
 
@@ -2575,6 +2580,10 @@ def py_list(value, *_):
 
 def py_split(text, sep, maxsplit, *_):
     return _factfile("py_split")(text, sep, maxsplit)
+
+
+def split_fact_text(text, *_):
+    return _factfile("split_fact_text")(text)
 
 
 def py_truthy(value=_JS_UNDEFINED, *_):
