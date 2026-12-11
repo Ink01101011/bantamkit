@@ -898,6 +898,12 @@ is data loss). No file that read before reads differently.
     an array index (`cannot emit key 7: an array-index key is listed first by Object.entries, so the
     mapping no longer holds its own order`). Each was written, and every later read refused the
     file (entry 202's "still refused"), so the fact dropped out of the store. `[]` is still written.
+206. **Reply-native is sent beside a refused grants config's notice** (J103-BX). With
+    `BANTAMKIT_REPLY_NATIVE=on`, a prompt not in English under a refused grants config printed the
+    notice only (or nothing, once shown): the reply-native instruction was recorded in the session
+    ledger as sent and never printed, so no later prompt of the session sent it either, even after
+    the config was fixed. It is now in `hookSpecificOutput.additionalContext` beside the
+    `systemMessage`. Recalled memory is still withheld.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1261,6 +1267,8 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     package (its entry 205): `formatFact` refuses `{}` at any depth, a list or mapping inside a key
     the store owns, and a root key that is an array index, each in a `cannot emit ...` sentence. Each
     was written, then refused by every read.
+83. **Reply-native is sent beside a refused grants config's notice** (J103-BX), as the Python
+    package (its entry 206): it was recorded as sent and never printed.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

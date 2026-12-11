@@ -4688,6 +4688,79 @@ export async function run(ctx) {
     }
   }
 
+  // ------------------------------ grants-refused-reply-native (J103-BX, J103-BR M2)
+  //
+  // Reply-native's prompt part (`BANTAMKIT_REPLY_NATIVE=on`, a prompt not in English) is not
+  // recalled memory, so a refused grants config does not withhold it. WAS (J103-B7 to J103-BX,
+  // and the same since the exception first aborted the arm): `replyNativePrompt` recorded it in
+  // the session ledger as sent, then the refusal branch returned without emitting it, so that
+  // prompt lost it and, once the config was fixed, the ledger kept the next prompts of the
+  // session from sending it. NOW it is emitted beside the notice (`hookSpecificOutput` before
+  // `systemMessage`, as SessionStart orders them). Side to side on the stdout bytes of: a prompt
+  // on the refused config, the config fixed, a second prompt in the same session; a literal per
+  // side. A valid config is the control (reply-native and recall in one context).
+  {
+    const id = 'grants-refused-reply-native';
+    const NOTICE =
+      "bantamkit refuses this project's memory grants config, so the MCP server cannot start " +
+      'with it and prompts get no recalled memory until it is fixed: ';
+    const REPLY = '[bantamkit reply-native] ';
+    const RECALL = '[project] [deploy-steps]';
+    const prompt = 'ช่วยอธิบาย deploy pipeline ให้หน่อยครับ';
+    for (const [label, bytes] of [
+      ['not-a-list', 'extra_stores: ../grant\n'],
+      ['grant-missing', 'extra_stores:\n  - ../nowhere\n'],
+      ['valid', 'extra_stores:\n  - ../../grant\n'],
+    ]) {
+      const where = join(root, id, label);
+      rmSync(where, { recursive: true, force: true });
+      mkdirSync(where, { recursive: true });
+      const base = realpathSync(where);
+      const proj = join(base, 'proj');
+      const store = join(proj, '.bantamkit', 'memory');
+      mkdirSync(join(base, 'grant', 'facts'), { recursive: true });
+      seedStore(ctx, store, [{ type: 'project', name: 'deploy-steps', description: 'how the deploy pipeline runs on release day' }]);
+      const cfg = join(proj, '.bantamkit', 'config.yaml');
+      const probe = (side) => {
+        writeFileSync(cfg, bytes);
+        const h = home(`${id}-${label}`, side);
+        const call = () =>
+          runHook(ctx, side, {
+            payload: { hook_event_name: 'UserPromptSubmit', session_id: `${id}-a`, cwd: proj, prompt },
+            cwd: proj,
+            home: h,
+            env: { BANTAMKIT_RETENTION: 'off', BANTAMKIT_REPLY_NATIVE: 'on' },
+          });
+        const first = call();
+        writeFileSync(cfg, 'extra_stores:\n  - ../../grant\n');
+        const second = call();
+        const out = [first, second].map((r) => dec(r.stdout));
+        const parsed = out.map((t) => (t ? JSON.parse(t) : null));
+        const ctxOf = (o) => String(o?.hookSpecificOutput?.additionalContext ?? '');
+        return {
+          raw: { exit: [first.exit, second.exit], stdout: out },
+          seen: {
+            keys: parsed.map((o) => (o === null ? null : Object.keys(o))),
+            replyNative: parsed.map((o) => ctxOf(o).startsWith(REPLY)),
+            recall: parsed.map((o) => ctxOf(o).includes(RECALL)),
+            notice: parsed.map((o) => (o === null ? null : String(o['systemMessage'] ?? '').startsWith(NOTICE))),
+          },
+        };
+      };
+      const py = probe('py');
+      const nd = probe('node');
+      const expected =
+        label === 'valid'
+          ? // The second prompt repeats what this session was shown: nothing (job64; reply-native once).
+            { keys: [['hookSpecificOutput'], null], replyNative: [true, false], recall: [true, false], notice: [false, null] }
+          : { keys: [['hookSpecificOutput', 'systemMessage'], ['hookSpecificOutput']], replyNative: [true, false], recall: [false, true], notice: [true, false] };
+      cases.push(
+        { name: `${id}: ${label} — a prompt, the config fixed, a prompt: stdout bytes and exits, side to side`, kind: 'json', expected: py.raw, actual: nd.raw },
+        ...literalCases(py.seen, nd.seen, `${id}: ${label} — ${label === 'valid' ? 'reply-native beside recall' : 'reply-native emitted beside the notice, not lost'}`, expected),
+      );
+    }
+  }
+
   notes.push(
     'every hook run in this suite asserted that the adapter followed the throwaway HOME ' +
       '(both HOME and USERPROFILE) before a byte it wrote was read; a run that did not stops the suite',

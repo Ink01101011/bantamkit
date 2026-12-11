@@ -1101,13 +1101,24 @@ function userPromptSubmit(run: HookRun, input: HookInput): void {
   try {
     recall = recallContext(run, input, prompt);
   } catch (e) {
-    // J103-B7: a refused grants config is said to the user once per session; nothing reaches
-    // the model (fail-closed: the arm injects nothing, as before). Any other error is as before.
+    // J103-B7: a refused grants config is said to the user once per session; no recalled memory
+    // reaches the model (fail-closed: the recall arm injects nothing, as before). Any other
+    // error is as before.
+    // J103-BX (M2): the reply-native instruction is not recalled memory, so fail-closed does not
+    // cover it, and `replyNativePrompt` has already recorded it in the session ledger as sent.
+    // WAS: dropped here, so this prompt lost it and the ledger kept the next prompts (the config
+    // fixed) from sending it in that window. NOW: emitted beside the notice, as the arm with no
+    // refusal emits it beside recall.
     const notice = grantsNotice(e, input.cwd || process.cwd());
     if (notice === null) throw e;
     const shown = firstShowing(run, input.session_id, notice);
     log(run, { event: 'UserPromptSubmit', action: 'grants-refused', refusal: message(e), shown });
-    if (shown) emit({ systemMessage: notice });
+    if (reply || shown) {
+      emit({
+        ...(reply ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: reply } } : {}),
+        ...(shown ? { systemMessage: notice } : {}),
+      });
+    }
     return;
   }
   const parts = [reply, recall].filter((x): x is string => !!x);
