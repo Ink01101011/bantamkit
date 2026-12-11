@@ -36,6 +36,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const PINS = join(HERE, 'reader_j96.pins.json');
 export const UNRULED_J96 = 'UNRULED DIVERGENCE (J96-1): not ruled in docs/porting.md and not fixed; ';
 export const UNRULED_J96P = 'UNRULED DIVERGENCE (J96-P): not ruled in docs/porting.md and not fixed; ';
+export const UNRULED_J103 = 'UNRULED DIVERGENCE (J103-A4): reported by J98-2, pinned nowhere until J103-A4; ';
 
 /**
  * The owner's rulings of 2026-12-10 on the shapes below (G8; landed in J98-2): the row id and
@@ -668,6 +669,88 @@ function unruledShapesJ96P() {
 }
 
 /**
+ * J103-A4 (#316, J102-A U6): the five differences J98-2 reported and nothing pinned
+ * (docs/porting.md, the two "Pre-existing, outside every G8 row" paragraphs of J98-2), one file or
+ * two each, so either side moving is red:
+ *
+ *   (a) `get_content_type()` reads the RENDERED `Content-Type` (`policy.default`'s header parser,
+ *       then `str()`) on Python and the raw header on Node;
+ *   (b) a multipart's `boundary`, read the same two ways (`get_boundary()`);
+ *   (c) an `IndexError` out of that header parser (an empty RFC 2231 value of a parameter other than
+ *       `charset`, a parameter name that ends `*` with nothing after it): Python lets it escape
+ *       `extract`, Node reads;
+ *   (d) the `.rels` path of a member named with a doubled `/` or a trailing `/`: `posixpath` keeps
+ *       them, Node's `posix` folds / skips them;
+ *   (e) expat 2.6.3 converts a non-UTF-8 document's prolog tokens to UTF-8 in 1,024-byte chunks for
+ *       ElementTree's default handler, which reads a chunk that starts with `&` as an undefined
+ *       entity: an entity value, attribute default or system literal holding `&` at that boundary is
+ *       refused ("undefined entity"); the port reads it.
+ */
+function unruledShapesJ103() {
+  const multi = (params) =>
+    Buffer.from(
+      `MIME-Version: 1.0\nContent-Type: multipart/mixed; ${params}\n\npre\n--b\nContent-Type: text/plain\n\none\n--b\n` +
+        'Content-Type: text/html\n\n<p>two</p>\n--b--\n',
+      'latin1',
+    );
+  const leaf = (ctype) => Buffer.from(`MIME-Version: 1.0\nContent-Type: ${ctype}\nContent-Transfer-Encoding: quoted-printable\n\ncaf=E9\n`, 'latin1');
+  const drawingRels = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>';
+  const relsPkg = (written) => rawZip([
+    member('[Content_Types].xml', CT),
+    member('xl/workbook.xml', WB),
+    member('xl/_rels/workbook.xml.rels', wbRels(`/${written}`)),
+    member(written, SHEET),
+    member('xl/worksheets/_rels/sheet1.xml.rels', drawingRels),
+    member('xl/media/image1.png', 'png'),
+  ]);
+  const chunked = (encoding, codec) =>
+    rawZip(book({}, codec(`<?xml version="1.0" encoding="${encoding}"?><!DOCTYPE worksheet [<!ENTITY d "x"><!ENTITY e "${'y'.repeat(1023)}&d;">]>${sheet(cellRow('&e;'))}`)));
+  return {
+    'mime-type-encoded-word.mht': {
+      bytes: leaf('text/=?utf-8?q?plain?=; charset=cp1252'),
+      why: '(a) a `Content-Type` whose subtype is an RFC 2047 encoded word: Python renders the header first (`text/plain`) and reads `café`; Node splits the raw header, finds `text/=?utf-8?q?plain?=` and counts the part as media, refusing the file as carrying no text.',
+    },
+    'mime-type-8bit-bytes.mht': {
+      bytes: leaf('text/plain\xc3\xa9'),
+      why: '(a) UTF-8 bytes after the type: Python renders the header, decoding them (`text/plainé`); Node reads the raw bytes one character each (`text/plainã©`). Both count the part as media and refuse the file, naming the type in the sentence.',
+    },
+    'mime-boundary-comment.mht': {
+      bytes: multi('boundary=b (c)'),
+      why: '(b) `boundary=b (c)`: Python reads the rendered header, where the comment is not part of the value, so the boundary is `b` and both parts are read; Node reads `b (c)` from the raw header, finds no boundary line and refuses the file as carrying no text.',
+    },
+    'mime-boundary-rfc2231.mht': {
+      bytes: multi("boundary*=utf-8''b"),
+      why: "(b) an RFC 2231 `boundary*=utf-8''b`: Python's `get_boundary()` decodes it to `b` and reads both parts; Node's raw `get_param` finds no `boundary` and refuses the file.",
+    },
+    'mime-multipart-empty-rfc2231-value.mht': {
+      bytes: multi(`boundary=b; x*="utf-8''"`),
+      why: "(c) an empty RFC 2231 value of a parameter other than `charset` on a multipart header: Python's header parser raises `IndexError: list index out of range`, which escapes `extract`; Node never renders a multipart's header and reads both parts.",
+    },
+    'mime-param-name-ends-star.mht': {
+      bytes: leaf('text/plain; charset*'),
+      why: "(c) a parameter name that ends `*` with nothing after it: Python's `get_parameter` indexes an empty string (`IndexError: string index out of range`, out of `extract`); Node's port of it raises a `HeaderParseError` there, which the parameter loop recovers from, and reads `café`.",
+    },
+    'rels-of-double-slash-member.xlsx': {
+      bytes: relsPkg('xl//worksheets/sheet1.xml'),
+      why: '(d) a sheet member literally named `xl//worksheets/sheet1.xml` whose relationships sit at `xl/worksheets/_rels/sheet1.xml.rels`: Node\'s `posix.join` folds the `//` and counts the image on the part; Python\'s `posixpath.join` looks at `xl//worksheets/_rels/sheet1.xml.rels` and does not.',
+    },
+    'rels-of-trailing-slash-member.xlsx': {
+      bytes: relsPkg('xl/worksheets/sheet1.xml/'),
+      why: '(d) a sheet member literally named `xl/worksheets/sheet1.xml/`: Node\'s `dirname` / `basename` skip the trailing `/` and look at `xl/worksheets/_rels/sheet1.xml.rels` (the image counted); Python\'s look at `xl/worksheets/sheet1.xml/_rels/.rels` (nothing).',
+    },
+    'xml-entity-chunk-latin1.xlsx': {
+      bytes: chunked('ISO-8859-1', (s) => Buffer.from(s, 'latin1')),
+      why: '(e) an ISO-8859-1 sheet whose entity value puts `&` at byte 1,024 of the quoted literal: expat hands the literal to ElementTree\'s default handler in 1,024-byte UTF-8 chunks, the second starts with `&` and is read as an undefined entity, so Python refuses the sheet as not well-formed; Node reads it.',
+    },
+    'xml-entity-chunk-utf16.xlsx': {
+      bytes: chunked('UTF-16', (s) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(s, 'utf16le')])),
+      why: '(e) the same in UTF-16 with a byte-order mark: the chunk is counted in UTF-8 bytes after conversion, so the boundary is the same character; Python refuses, Node reads.',
+    },
+  };
+}
+
+/**
  * J96-X: two Python halves no case could tell from a wrong one (J96-R's mutations M1 and M3).
  *
  * - `xlsx-budget-multibyte`: one workbook whose rendering crosses `XLSX_MAX_TEXT_BYTES` in
@@ -730,6 +813,7 @@ export function j96Files() {
   };
   for (const [k, v] of Object.entries(unruledShapes())) place(`j96-${k}`, { ...v, unit: 'J96-1' });
   for (const [k, v] of Object.entries(unruledShapesJ96P())) place(`j96p-${k}`, { ...v, unit: 'J96-P' });
+  for (const [k, v] of Object.entries(unruledShapesJ103())) place(`j103-${k}`, { ...v, unit: 'J103-A4' });
   return { agree, unruled, ruled };
 }
 
