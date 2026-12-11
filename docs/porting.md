@@ -1559,6 +1559,60 @@ in a second run, load 79.75 / 86.64 ms and a `save` 113.19 / 110.86 ms (Node 25.
 65.36 / 64.64). Python's load is about 8% slower: each key now asks whether the store owns it and
 reads its value through one more call. The compiled build's figures are in J103-B6's report.
 
+### J103-B7: a refused grants config is said out loud (owner ruling 2026-12-12)
+
+The question J103-B2 raised ("when a grants config is refused, the server exits 1 and the hooks
+stay silent: add a user-visible warning?"), ruled **yes**. WAS, measured at 35235543 on both
+runtimes (scratch HOME, `extra_stores: ../grant`): the server exited 1 with `bantamkit-mcp: invalid
+memory config <path>: extra_stores must be a list of paths` on stderr (it names the file);
+`SessionStart` injected the project index and logged `warn: "queries: <sentence>"`;
+`UserPromptSubmit` printed nothing and logged an `error` record; `PreToolUse`, `PostToolUse`,
+`PreCompact` and `PostCompact` were unaffected; `Stop` logged `dream-failed`; `--statusline`
+(`bantamkit Unknown ⚪ · event log off`) and the memory CLI (project store only) never read the
+config; `bantamkit_status` was unreachable (no server). The two runtimes agreed throughout.
+
+NOW, one sentence, `grantsRefusedNotice` (`layers.ts`, generated: `_generated/layers.py`), over the
+reader's own refusal (`grantsRefusal`, which asks `loadGrants` and returns its
+`MemoryValidationError` sentence). The hook (`hookadapter.ts`, generated) says it through
+`systemMessage`, Claude Code's user channel, on `SessionStart` always and on `UserPromptSubmit` once
+per session (the session ledger's `grantsNotice`); a refusal is the grants config's exactly when the
+reader, asked again for the store the cwd binds, gives the sentence `Memory.layered` raised, so a
+refused pin keeps its old path. `bantamkit_status` (`status.ts` and `mcpserver.py`, hand-written on
+both sides as before) appends a sixth, on-demand condition `memory-grants-refused` in the same
+sentence (`docs/status.md`, *Amendment J103-B7*). Fail-closed is kept: the prompt arm still recalls
+nothing (`loadGrants`' docstring: a wrong grant is "a mistake to surface at construction, not
+silently drop"; the server refuses to start; `docs/hooks.md` already refused to downgrade a refused
+pin to the walk). Both runtimes moved together; no ruling.
+
+**Pins.** `--suite hooks` `grants-refused: <reason>` over 17 refusal reasons (every sentence the
+reader has: not a file, EACCES, not UTF-8, a tab, a tag, a second document, a null item, a nested
+sequence, an unterminated flow sequence or quoted scalar, a flow mapping, trailing content, not a
+mapping, not a list, a NUL grant, a missing grant, a grant that is a file) and a valid control: four
+hook calls (a prompt, the same prompt, a session start, a prompt in it) whose stdout bytes are
+compared side to side, and a literal per side of every channel, notice and log record.
+`test_hookadapter.py` and `test_status_surface.py` (`grants`), `server.test.mjs` (`a grants config
+refused after startup …`). **Red proof**, a scratch rsync mirror with the seven source files of
+35235543 and the new tests: `--suite hooks` 34 failures (the 17 per-side literal pairs; the
+side-to-side cases agree there, both silent), pytest 2 failed (the 2 controls pass), node 1 failed.
+
+**Moved, measured (sweep, scratch `j103-b7/sweep/sweep.mjs`).** Every surface a grants config
+reaches (the ten hook calls of a session: SessionStart, a prompt twice, a short prompt, PreToolUse,
+PostToolUse twice, PreCompact, PostCompact, Stop; `--statusline`; the server start; the memory CLI
+`list`; `bantamkit_status` after the config is put in place under a running server) over 22 configs
+(no config, two valid ones, the 18 refusals, and a refused `BANTAMKIT_MEMORY_DIR` pin as the
+control): 614 calls. Against 35235543 both runtimes moved on the same calls, all in the refused
+rows: SessionStart and the two prompts (stdout, or the log record) and the status report; nothing
+else, the pin control included. Python and Node answer the same on all 307 pairs before and after
+(the hook-log byte count masked in the status text). The final counts are in J103-B7's report.
+
+**Cost, measured** (CPython 3.12.13, Node v26.13.0, a 20-fact project store and a valid config of
+two grants, one hook process per call end to end, best of 7 interleaved, 35235543 against this
+tree): pure Python SessionStart 415.13 / 400.96 ms, UserPromptSubmit 384.04 / 382.83 ms; Node
+89.29 / 97.04 and 60.87 / 62.27 ms, then in three reruns 96.02 / 101.98, 100.32 / 100.70 and (order
+reversed) 93.58 / 92.92 ms for SessionStart: noise. A valid config costs nothing new: the notice is
+computed only in the `catch` of a binding that already failed. The compiled build's figures are in
+J103-B7's report.
+
 ### Pricing and the job budget (#316 G1, J87-3)
 
 Since J87-3 `bantamkit.pricing` and `bantamkit.jobbudget` run code compiled from

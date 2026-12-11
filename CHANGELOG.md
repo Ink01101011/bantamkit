@@ -864,6 +864,19 @@ is data loss). No file that read before reads differently.
     the hot index read a native memory file holding one too (it was skipped as `frontmatter`). Still
     refused, by name: `{}` (owner ruling #120), a key that is an array index (`'7':`), and a list or
     mapping inside a key the store owns (`links`, `description`, ...).
+203. **A refused grants config is said to the user** (owner ruling 2026-12-12, J103-B7). When
+    `.bantamkit/config.yaml` beside the project store is refused (`extra_stores` not a list of
+    paths, a grant that is not a directory, YAML outside the reader, ...), the server still refuses
+    to start, but the hooks were silent: the session-start hook injected its index and said
+    nothing, and a prompt got no recall and no word why; only `~/.bantamkit/hooks/hook-log.jsonl`
+    held the reason. Now the session-start hook, and a prompt in a session that has not been told,
+    return one Claude Code `systemMessage` (shown to the user, never put into the model's context):
+    `bantamkit refuses this project's memory grants config, so the MCP server cannot start with it
+    and prompts get no recalled memory until it is fixed: invalid memory config <path>: <reason>`.
+    The prompt still gets no recalled memory (a refused config is never read as "no grants"), and
+    its log record is `{"action": "grants-refused", "refusal": ..., "shown": ...}` instead of an
+    `error` record. `bantamkit_status` (tool and prompt) reports a config refused since the server
+    started as a problem in the same sentence; the per-call footer does not read the config.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1208,6 +1221,11 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     refused. A lone surrogate escape (`"\ud800"`) at any depth of a hand-written key now reads as
     U+FFFD, as the Python package always read it; it was normalised at the top level and in a
     top-level list only. A `SKILL.md` frontmatter is read as before.
+79. **A refused grants config is said to the user** (owner ruling 2026-12-12, J103-B7), as the
+    Python package now says it (its entry 203): the session-start hook, and a prompt in a session
+    that has not been told, return one `systemMessage` naming the config file and the reader's
+    reason; the prompt still recalls nothing; `bantamkit_status` reports a config refused since
+    start. The hooks were silent before, on both packages.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
