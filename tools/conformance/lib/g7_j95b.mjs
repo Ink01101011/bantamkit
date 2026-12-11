@@ -18,7 +18,7 @@
  * `home` function filled.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -45,11 +45,30 @@ const gitHead = (head, refs = {}) => (dir) => {
   writeFileSync(join(dir, '.git', 'HEAD'), head);
   for (const [k, v] of Object.entries(refs)) writeFileSync(join(dir, '.git', k), v);
 };
-/** A repository holding one 68,000,000-byte blob tagged `big` (loose and compressed, so small on disk). */
+/**
+ * A repository holding one 68,000,000-byte blob tagged `big` (loose and compressed, so small on disk).
+ *
+ * STDIN IS A FILE, AND EACH CALL IS BOUNDED (J100-X, #343). This was `execFileSync(..., { input:
+ * <68 MB> })` with no `timeout`, and on 2026-12-06 that `git hash-object -w --stdin` never saw EOF
+ * and held `--all` for four days (the pipe-input hang `run.mjs`'s `runPython` documents). The blob is
+ * written to a file beside the repository and handed over as fd 0, which always reaches EOF; the
+ * blob, its sha and the tag are the same bytes as before. The bound is generous (the call takes
+ * about a second): it is there so a hang is an error naming git, not a silent run.
+ */
+const GIT_BOUND = { timeout: 300_000, killSignal: 'SIGKILL' };
 const bigBlob = (dir) => {
-  execFileSync('git', ['init', '-q', dir], { env: { ...process.env, ...GIT_ENV } });
-  const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: Buffer.alloc(68_000_000, 'a'), env: { ...process.env, ...GIT_ENV } }).toString().trim();
-  execFileSync('git', ['update-ref', 'refs/tags/big', sha], { cwd: dir, env: { ...process.env, ...GIT_ENV } });
+  execFileSync('git', ['init', '-q', dir], { env: { ...process.env, ...GIT_ENV }, ...GIT_BOUND });
+  const blob = `${dir}.big-blob`;
+  writeFileSync(blob, Buffer.alloc(68_000_000, 'a'));
+  const fd = openSync(blob, 'r');
+  let sha;
+  try {
+    sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, stdio: [fd, 'pipe', 'pipe'], env: { ...process.env, ...GIT_ENV }, ...GIT_BOUND }).toString().trim();
+  } finally {
+    closeSync(fd);
+    rmSync(blob, { force: true });
+  }
+  execFileSync('git', ['update-ref', 'refs/tags/big', sha], { cwd: dir, env: { ...process.env, ...GIT_ENV }, ...GIT_BOUND });
 };
 /**
  * J95-5: a repository with two commits at fixed dates (so the shas are the same on every run):
