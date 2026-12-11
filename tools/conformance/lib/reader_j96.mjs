@@ -55,6 +55,10 @@ export const G8_RULINGS = {
   'j96-pi-target-XML.xlsx': { id: 'DX4', side: 'Python' },
   'j96-xml-decl-shift_jis.xlsx': { id: 'DX5', side: 'Node' },
   'j96-xml-decl-utf-7.xlsx': { id: 'DX5', side: 'Node' },
+  // Landed in J103-A4 (J102-A U1); their tables' residue is `j103-xml-decl-*-residue.xlsx`, job E.
+  'j96-xml-decl-euc-jp.xlsx': { id: 'DX5', side: 'Node' },
+  'j96-xml-decl-gbk.xlsx': { id: 'DX5', side: 'Node' },
+  'j96-xml-decl-big5.xlsx': { id: 'DX5', side: 'Node' },
   'j96-xml-decl-windows-874.xlsx': { id: 'DX6', side: 'Node' },
   'j96-xml-decl-version-2.0.xlsx': { id: 'DX7', side: 'Python' },
   'j96-charset-unicode-escape-lone-surrogate.mht': { id: 'DC3', side: 'Node (UTF-8)' },
@@ -593,9 +597,9 @@ function unruledShapes() {
       bytes: rawZip(book({}, decl('Shift_JIS', '日本', sjis))),
       why: 'an XML declaration naming a multi-byte codec: pyexpat raises `ValueError: multi-byte encodings are not supported`, which escapes `extract` as a bare ValueError; the port decodes through TextDecoder and reads `日本`. Same for EUC-JP, GBK and Big5 below. J96-1 recommends the port\'s reading, or a DocumentReadError on both.',
     },
-    'xml-decl-euc-jp.xlsx': { bytes: rawZip(book({}, decl('EUC-JP', '日本', eucjp))), why: 'as xml-decl-shift_jis.xlsx, for EUC-JP. Ruled "Node" (G8 DX5, 2026-12-10) but NOT landed by J98-2: Node\'s ICU decoder reads 25 sequences CPython\'s codecs do not (0x8E 0xE0-0xE2, 0x8F 0xA2 0xB7, 0x8F 0xF3 0xA1 onward), a table the tree does not have; still UNRULED here.' },
-    'xml-decl-gbk.xlsx': { bytes: rawZip(book({}, decl('GBK', '中文', gbk))), why: 'as xml-decl-shift_jis.xlsx, for GBK. Ruled "Node" (G8 DX5, 2026-12-10) but NOT landed by J98-2: Node\'s gbk decoder follows GB18030-2022 (20 two- and four-byte sequences map elsewhere than CPython\'s gb18030, which is 2005), a table the tree does not have; still UNRULED here.' },
-    'xml-decl-big5.xlsx': { bytes: rawZip(book({}, decl('Big5', '中文', big5))), why: 'as xml-decl-shift_jis.xlsx, for Big5. Ruled "Node" (G8 DX5, 2026-12-10) but NOT landed by J98-2: Node\'s ICU Big5 differs from every CPython Big5 codec on over 6,000 two-byte sequences, a table the tree does not have; still UNRULED here.' },
+    'xml-decl-euc-jp.xlsx': { bytes: rawZip(book({}, decl('EUC-JP', '日本', eucjp))), why: 'as xml-decl-shift_jis.xlsx, for EUC-JP. Ruled "Node" (G8 DX5, 2026-12-10), landed in J103-A4 (J102-A U1): the Python half decodes the label through `euc_jp` before expat and reads `日本`, as the port does; the sequences the two tables still read apart are pinned UNRULED (job E).' },
+    'xml-decl-gbk.xlsx': { bytes: rawZip(book({}, decl('GBK', '中文', gbk))), why: 'as xml-decl-shift_jis.xlsx, for GBK. Ruled "Node" (G8 DX5, 2026-12-10), landed in J103-A4 (J102-A U1): the Python half decodes the label through `gb18030` before expat and reads `中文`, as the port does; the sequences the two tables still read apart are pinned UNRULED (job E).' },
+    'xml-decl-big5.xlsx': { bytes: rawZip(book({}, decl('Big5', '中文', big5))), why: 'as xml-decl-shift_jis.xlsx, for Big5. Ruled "Node" (G8 DX5, 2026-12-10), landed in J103-A4 (J102-A U1): the Python half decodes the label through `cp950` before expat and reads `中文`, as the port does; the sequences the two tables still read apart are pinned UNRULED (job E).' },
     'xml-decl-utf-7.xlsx': {
       bytes: rawZip(book({}, Buffer.from(`<?xml version="1.0" encoding="UTF-7"?>${sheet(cellRow('x'))}`))),
       why: 'an XML declaration naming UTF-7: pyexpat raises `ValueError: multi-byte encodings are not supported`; the port raises `LookupError: unknown encoding: utf-7`. Both escape `extract`, as different classes. J96-1 recommends one DocumentReadError on both.',
@@ -723,9 +727,29 @@ function unruledShapesJ103() {
     member('xl/worksheets/_rels/sheet1.xml.rels', drawingRels),
     member('xl/media/image1.png', 'png'),
   ]);
+  // U1's residue: one two-byte sequence the CPython codec and Node's TextDecoder both read, as
+  // different characters, after `日本` / `中文`, which the two read alike.
+  const residue = (encoding, lead, seq) =>
+    rawZip(book({}, Buffer.concat([
+      Buffer.from(`<?xml version="1.0" encoding="${encoding}"?>${sheet(cellRow('@'))}`.split('@')[0], 'latin1'),
+      Buffer.from(lead), Buffer.from(seq),
+      Buffer.from(`<?xml version="1.0" encoding="${encoding}"?>${sheet(cellRow('@'))}`.split('@')[1], 'latin1'),
+    ])));
   const chunked = (encoding, codec) =>
     rawZip(book({}, codec(`<?xml version="1.0" encoding="${encoding}"?><!DOCTYPE worksheet [<!ENTITY d "x"><!ENTITY e "${'y'.repeat(1023)}&d;">]>${sheet(cellRow('&e;'))}`)));
   return {
+    'xml-decl-euc-jp-residue.xlsx': {
+      bytes: residue('EUC-JP', [0xc6, 0xfc, 0xcb, 0xdc], [0xa1, 0xc1]),
+      why: 'U1 residue, job E: an EUC-JP sheet holding 0xA1 0xC1 after `日本`: CPython\'s `euc_jp` reads U+301C WAVE DASH, Node\'s TextDecoder U+FF5E FULLWIDTH TILDE. Over every one- and two-byte sequence, the 0x8F three-byte row and the 0x81-0x84 four-byte rows, the two tables read 15,418 sequences apart (7 both reading, differently; 15,411 Node reading where `euc_jp` refuses). The table is job E\'s.',
+    },
+    'xml-decl-gbk-residue.xlsx': {
+      bytes: residue('GBK', [0xd6, 0xd0, 0xce, 0xc4], [0xa6, 0xd9]),
+      why: 'U1 residue, job E: a GBK sheet holding 0xA6 0xD9 after `中文`: CPython\'s `gb18030` (2005) reads U+E78D, a private-use code point, Node\'s TextDecoder (GB18030-2022) U+FE10. Over the same sequences the two tables read 229 apart (21 both reading, differently; 208 Node reading where `gb18030` refuses, 0x80 the euro sign among them). The table is job E\'s.',
+    },
+    'xml-decl-big5-residue.xlsx': {
+      bytes: residue('Big5', [0xa4, 0xa4, 0xa4, 0xe5], [0xc6, 0xa1]),
+      why: 'U1 residue, job E: a Big5 sheet holding 0xC6 0xA1 after `中文`: CPython\'s `cp950` reads U+30FE, Node\'s TextDecoder (WHATWG Big5, HKSCS) U+F6B1. Over the same sequences the two tables read 15,510 apart (250 both reading, differently; 15,260 Node reading where `cp950` refuses). The table is job E\'s.',
+    },
     'mime-type-encoded-word.mht': {
       bytes: leaf('text/=?utf-8?q?plain?=; charset=cp1252'),
       why: '(a) a `Content-Type` whose subtype is an RFC 2047 encoded word: Python renders the header first (`text/plain`) and reads `café`; Node splits the raw header, finds `text/=?utf-8?q?plain?=` and counts the part as media, refusing the file as carrying no text.',

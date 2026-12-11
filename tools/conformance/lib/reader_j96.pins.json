@@ -1,32 +1,32 @@
 {
- "j96-xml-decl-big5.xlsx": {
+ "j103-xml-decl-big5-residue.xlsx": {
   "python": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR ValueError: multi-byte encodings are not supported"
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:eb9276d6236b0640 omissions=[]"
   },
   "node": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=6 rows=1:72726d8818f69306 omissions=[]"
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:157535eba27d62a0 omissions=[]"
   }
  },
- "j96-xml-decl-euc-jp.xlsx": {
+ "j103-xml-decl-euc-jp-residue.xlsx": {
   "python": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR ValueError: multi-byte encodings are not supported"
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:7d3805b497f194b3 omissions=[]"
   },
   "node": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=6 rows=1:cf2abf0c5be326cb omissions=[]"
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:16bbc10796ca8120 omissions=[]"
   }
  },
- "j96-xml-decl-gbk.xlsx": {
+ "j103-xml-decl-gbk-residue.xlsx": {
   "python": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR ValueError: multi-byte encodings are not supported"
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:834a42ce667a3c16 omissions=[]"
   },
   "node": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=6 rows=1:72726d8818f69306 omissions=[]"
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:312984005b270da5 omissions=[]"
   }
  },
  "j103-mime-boundary-comment.mht": {
@@ -171,6 +171,24 @@
   "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[]"
+  }
+ },
+ "j96-xml-decl-big5.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=6 rows=1:72726d8818f69306 omissions=[]"
+  }
+ },
+ "j96-xml-decl-euc-jp.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=6 rows=1:cf2abf0c5be326cb omissions=[]"
+  }
+ },
+ "j96-xml-decl-gbk.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=6 rows=1:72726d8818f69306 omissions=[]"
   }
  },
  "j96-xml-decl-shift_jis.xlsx": {

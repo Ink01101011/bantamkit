@@ -1188,7 +1188,7 @@ const AMPLIFICATION_FACTOR = 100;
  * The declared encodings (lower case, `_` as `-`) whose bytes the Python half decodes as this
  * port's `TextDecoder` does before expat sees them (G8 DX5 / DX6, ruled "Node" by the owner on
  * 2026-12-10, landed in J98-2; `_doc_xml_as_port_reads` in adapters.py): Shift_JIS and
- * windows-874. Until J98-2 the reference refused the first ("multi-byte encodings are not
+ * windows-874, and since J103-A4 (J102-A U1) EUC-JP, GBK and Big5. Until J98-2 the reference refused the first ("multi-byte encodings are not
  * supported") and had no codec for the second before CPython 3.14.
  */
 const PORT_DECODED_XML_LABELS = new Set([
@@ -1201,6 +1201,24 @@ const PORT_DECODED_XML_LABELS = new Set([
   'windows-874',
   'dos-874',
   'iso885911',
+  // J103-A4 (J102-A U1, the rest of G8 DX5): the labels this port's `TextDecoder` reads as EUC-JP,
+  // GBK or Big5, which the Python half decodes through `euc_jp` / `gb18030` / `cp950`
+  // (`_DOC_CJK_CODECS`); the sequences those tables still read apart are job E's.
+  'cseucpkdfmtjapanese',
+  'euc-jp',
+  'x-euc-jp',
+  'chinese',
+  'csgb2312',
+  'csiso58gb231280',
+  'gb2312',
+  'gbk',
+  'iso-ir-58',
+  'x-gbk',
+  'big5',
+  'big5-hkscs',
+  'cn-big5',
+  'csbig5',
+  'x-x-big5',
 ]);
 
 // `<?xml version="1.0" encoding="..." standalone="..."?>` — the three in that order, or

@@ -2403,6 +2403,21 @@ _DOC_SHIFT_JIS_LABELS = frozenset(
 _DOC_WINDOWS_874_LABELS = frozenset({"windows-874", "dos-874", "iso885911"})
 _DOC_UTF7_LABELS = frozenset({"utf-7", "utf7", "u7", "unicode-1-1-utf-7", "csunicode11utf7"})
 _DOC_SJIS_SWAP = {0x1A: 0x1C, 0x1C: 0x7F, 0x7F: 0x1A}
+# J103-A4 (#316, J102-A U1; G8 DX5, ruled "Node" on 2026-12-10): the labels Node's `TextDecoder`
+# reads as EUC-JP, GBK or Big5 (after `_` -> `-`), decoded here before expat as the port decodes
+# them, through the CPython codec nearest Node's table (measured over every one- and two-byte
+# sequence, the 0x8F three-byte row of EUC-JP and the 0x81-0x84 four-byte rows: `euc_jp` 15,418
+# sequences apart, `gb18030` 229, `cp950` 15,510, each the fewest of its candidates). The
+# sequences still apart are table work, job E's; until J103-A4 pyexpat raised "multi-byte
+# encodings are not supported" (or had no codec for the name).
+_DOC_CJK_CODECS = {
+    **dict.fromkeys(("cseucpkdfmtjapanese", "euc-jp", "x-euc-jp"), "euc_jp"),
+    **dict.fromkeys(
+        ("chinese", "csgb2312", "csiso58gb231280", "gb2312", "gbk", "iso-ir-58", "x-gbk"),
+        "gb18030",
+    ),
+    **dict.fromkeys(("big5", "big5-hkscs", "cn-big5", "csbig5", "x-x-big5"), "cp950"),
+}
 
 
 def _doc_decode_shift_jis(data):
@@ -2439,6 +2454,8 @@ def _doc_xml_as_port_reads(data):
     try:
         if name in _DOC_SHIFT_JIS_LABELS:
             return _doc_decode_shift_jis(body)
+        if name in _DOC_CJK_CODECS:
+            return body.decode(_DOC_CJK_CODECS[name])
         if name in _DOC_WINDOWS_874_LABELS:
             import codecs
 

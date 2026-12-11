@@ -1701,7 +1701,7 @@ export async function run(ctx) {
   const j96pCount = j96Names.filter((n) => j96.unruled[n].unit === 'J96-P').length;
   const j103Count = j96Names.filter((n) => j96.unruled[n].unit === 'J103-A4').length;
   notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length - j96pCount - j103Count} UNRULED DIVERGENCE files pinned per side`);
-  notes.push(`J103-A4: ${j103Count} UNRULED DIVERGENCE files pinned per side (J98-2's five unpinned differences, J102-A U6)`);
+  notes.push(`J103-A4: ${j103Count} UNRULED DIVERGENCE files pinned per side (J102-A U1: the EUC-JP, GBK and Big5 table residue, job E)`);
   notes.push(`J96-P: ${j96pCount} UNRULED DIVERGENCE files pinned per side (the .rels path of a member named with . segments, ruled Node by the owner on 2026-12-10 and agreeing since J98-2)`);
   const j103Ruled = j96Ruled.filter((n) => j96.ruled[n].unit === 'J103-A4').length;
   notes.push(`J98-2: ${j96Ruled.length - j103Ruled} files the owner ruled on 2026-12-10 (G8), compared side to side and held to one literal each`);
