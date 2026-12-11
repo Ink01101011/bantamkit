@@ -548,10 +548,10 @@ export async function run(ctx) {
       ['flow sequence, an empty entry', links('[a,, b]')],
       ['flow sequence, only a comma', links('[,]')],
     ];
-    // 3. NODE REFUSES, PYTHON READS — the deliberate difference, and BY USER RULING
-    // (2026-10-15, #120's remainder) THE FINAL ANSWER: the PyYAML scanner is not ported, so
-    // these eight stay refused by name. A store holding one still serves recall AND save on
-    // Node — the file is skipped and named (store.mjs, "#120 ruling: save skips").
+    // 3. THE CODEC REFUSES, PYYAML READS. By user ruling (2026-10-15, #120's remainder) the PyYAML
+    // scanner is not ported, so these eight stay refused by name; since J103-B1 (owner ruling R5)
+    // runtime-py refuses them too (it dropped the PyYAML fallback). A store holding one still
+    // serves recall AND save on both runtimes: the file is skipped and named (store.mjs).
     const ruled = [
       ['an anchor', desc('&a x')],
       ['a core-schema tag', desc('!!str 5')],
@@ -590,21 +590,20 @@ export async function run(ctx) {
       actual: bothRefuse.map((_, k) => refuses(nodeOf[o1 + k])),
     });
     const o2 = o1 + bothRefuse.length;
+    // J103-B1 (owner ruling R5, 2026-12-11): runtime-py dropped the PyYAML fallback, so on these
+    // eight it no longer answers as the PyYAML copy above does. Each was a `ruling:` case (Node
+    // refuses, PyYAML reads); each is now Node against runtime-py AS IT SHIPS (`runtime_parse`),
+    // compared unruled: both refuse, in the codec's one sentence.
+    const pyRuntimeRaw = ctx.runPython(REF, { op: 'runtime_parse', texts_b64: ruled.map(([, t]) => b64(t)) }).parsed;
+    const pyRuntime = pyRuntimeRaw.map(({ named, ...rest }) => (void named, rest));
     ruled.forEach(([label], k) => {
       const { named, ...nd } = nodeOf[o2 + k];
       void named;
       cases.push({
-        name: `ruling: #120 node refuses where python reads: ${label}`,
+        name: `J103-B1 #120 both refuse, in the codec's sentence: ${label}`,
         kind: 'json',
-        expected: pyOf(o2 + k),
+        expected: pyRuntime[k],
         actual: nd,
-        ruling:
-          'YAML the codec does not implement — an anchor, a tag, a flow mapping, a nested or ' +
-          'multi-line flow sequence — is REFUSED by the port with a named FactParseError, ' +
-          'where PyYAML reads it. A refusal names the file and writes nothing; the guess it ' +
-          'replaced (#120) was read as plain text and stamped back to disk. Reading these ' +
-          'would mean porting the scanner, anchors and the composer, which this codec does ' +
-          'not do. Registered in docs/porting.md ("the YAML scanner cases").',
       });
     });
 
@@ -636,10 +635,16 @@ export async function run(ctx) {
       actual: bothRefuse.map((_, k) => nodeOf[o1 + k].named === true),
     });
     cases.push({
-      name: '#120 per side: the ruled inputs — python reads every one',
+      name: '#120 per side: the codec-refused inputs — PyYAML reads every one (the copy above)',
       kind: 'json',
       expected: expectBits(ruled.length, false),
       actual: ruled.map((_, k) => refuses(pyOf(o2 + k))),
+    });
+    cases.push({
+      name: 'J103-B1 #120 per side: the codec-refused inputs — runtime-py refuses every one, with a named FactParseError',
+      kind: 'json',
+      expected: expectBits(ruled.length, true),
+      actual: pyRuntimeRaw.map((r) => typeof r.error === 'string' && r.named === true),
     });
     cases.push({
       name: '#120 per side: the ruled inputs — node refuses every one, with a named FactParseError',
@@ -909,21 +914,31 @@ export async function run(ctx) {
       ['a collection that appears twice', edges.shared, [['a', shared], ['b', shared]]],
       ['an array-index key in a nested mapping', edges.index_key, [['m', { b: 'y', 1: 'x' }]]],
     ];
-    for (const [label, pyBytes, extra] of edgeCases) {
+    // J103-B1 (owner ruling R5): runtime-py dropped the `safe_dump` write fallback, so it refuses
+    // the two shapes in the codec's sentence, as Node does. Each was a `ruling:` case (PyYAML
+    // writes, Node refuses); each is now Node against runtime-py AS IT SHIPS, compared unruled.
+    // The two `python writes` literals below stay: they pin what PyYAML writes (the copy).
+    const pyEdges = ctx.runPython(REF, { op: 'runtime_nested_edges' });
+    for (const [label, , extra] of edgeCases) {
       const node = refusal(extra);
+      const key = label.startsWith('a collection') ? 'shared' : 'index_key';
       cases.push({
-        name: `ruling: #315 node refuses where python writes: ${label}`,
+        name: `J103-B1 #315 both refuse, in the codec's sentence: ${label}`,
         kind: 'json',
-        expected: { wrote: `python: ${pyBytes}` },
+        expected: pyEdges[key],
         actual: node,
-        ruling:
-          'J86-4 (docs/porting.md, nested frontmatter values): node refuses by name a shape PyYAML writes but this emitter cannot reproduce from a JS value; its own reader never yields one',
       });
       cases.push({
         name: `#315 per side: node refuses ${label}, by name`,
         kind: 'json',
         expected: true,
         actual: 'refused' in node && /^Error: cannot emit /.test(node.refused),
+      });
+      cases.push({
+        name: `J103-B1 #315 per side: runtime-py refuses ${label}, by name`,
+        kind: 'json',
+        expected: true,
+        actual: 'refused' in pyEdges[key] && /^Error: cannot emit /.test(pyEdges[key].refused),
       });
     }
     cases.push({

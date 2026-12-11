@@ -558,12 +558,6 @@ const BETA_DOC = {
   refs: [], size: 1, tags: [], type: 'project',
 };
 const EMPTY_REPORT = { archived: [], compacted: [], deleted: [], folded: [], refused: [], rotated: [] };
-const RULING_228_HOT =
-  '#228 (docs/porting.md, the hot index row): a native fact whose frontmatter only PyYAML reads (here a flow ' +
-  'mapping, `metadata: {type: user}`) is indexed by the reference, which reads native files with ' +
-  '`divergence.parse_fact` (`yaml.safe_load`), and skipped by the port, whose codec refuses the shape by name ' +
-  "(#120). Each side's hot index holds what that side's native mirror and recall read for the same file.";
-
 /** J90-3F: the shard `word` hashes to, and the cold `temps` probe's answer. */
 const COLD_WORD_SHARD = '14';
 const COLD_TEMPS_AFTER = {
@@ -630,11 +624,12 @@ export function j90Cases(section, { py, nd, dirs }) {
       const refresh = m === 'head_invalid_utf8' ? 'rebuilt' : 'fresh';
       lit(`${why[m]}`, { refresh, ...SETTLED_INDEX }, pick(py[m]), pick(nd[m]));
     }
-    // #5: ruled under #228. The outcome bit DIFFERS, so it is pinned per side; the fact beside it
-    // (block-mapping `metadata:`) is read alike, and that half is compared.
-    cases.push({ name: 'ruling: #228 the hot index over a native fact only PyYAML reads (flow mapping) — docs and skips', kind: 'json', expected: py.native_flow, actual: nd.native_flow, ruling: RULING_228_HOT });
-    cases.push({ name: 'LITERAL: J90-1F #228 per side: the hot index over a native flow mapping — python indexes it', kind: 'json', expected: { docs: ['flow', 'plain'], skipped: [] }, actual: py.native_flow });
-    cases.push({ name: 'LITERAL: J90-1F #228 per side: the hot index over a native flow mapping — node skips it by file', kind: 'json', expected: { docs: ['plain'], skipped: ['flow.md'] }, actual: nd.native_flow });
+    // #5: was ruled under #228 (the reference read native files with `divergence.parse_fact`,
+    // PyYAML, and indexed a flow mapping Node skips). Since J103-B1 (owner ruling R5) Python reads
+    // a native fact with the generated `storage/nativefact.ts` and the codec, so both skip it:
+    // compared unruled, and each side pinned to the skip.
+    same('#228 the hot index over a native flow mapping — docs and skips (J103-B1: both skip it)', py.native_flow, nd.native_flow);
+    lit('J103-B1 #228 the hot index over a native flow mapping skips it by file', { docs: ['plain'], skipped: ['flow.md'] }, py.native_flow, nd.native_flow);
     same('#228 the native fact beside it (block-mapping metadata) is indexed on both sides', py.native_flow.docs.includes('plain'), nd.native_flow.docs.includes('plain'));
     // J90-2 found, J90-3 settled (the orchestrator's ruling: Node's answer): through a dangling
     // symlink the reference's `os.path.realpath` followed the link to its missing target where

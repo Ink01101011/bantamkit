@@ -660,20 +660,18 @@ function scenarios(ctx, real) {
     );
   }
 
+  // J103-B1 (owner ruling R5, 2026-12-11): Python drops the PyYAML fallback, so a document outside
+  // the codec's language is refused with the codec's own reason on BOTH sides. These six were
+  // `ruling:` cases (PyYAML's ScannerError / ConstructorError text with marks on Python, and for
+  // `!` Python's read of an empty value) and are ordinary compared scenarios now: the answer AND
+  // the tree, unruled.
+  list.push([
+    'malformed: outside the codec grammar',
+    malformed('---\nname: [unclosed\n---\n\nbody\n'),
+    { create: false },
+    [indexText()],
+  ]);
   const ruled = [
-    [
-      'malformed: outside the codec grammar',
-      malformed('---\nname: [unclosed\n---\n\nbody\n'),
-      { create: false },
-      [indexText()],
-      "PyYAML answers a document outside the emitter's grammar with a ScannerError carrying " +
-        'its marks and a rendered snippet; this port answers with parseFrontmatter\'s own ' +
-        'reason. Matching would mean porting PyYAML\'s scanner diagnostics — a surface larger ' +
-        'than the store — for strings no runtime-py test pins. The prefix "malformed fact ' +
-        'file <name>: ", which is what names the file, IS identical and is pinned by the ' +
-        'malformed cases above; only the reason after it differs, and the TREE still has to ' +
-        'match, so the ruling cannot hide a byte moving on disk.',
-    ],
     [
       'a sequence where a name should be',
       {
@@ -699,9 +697,10 @@ function scenarios(ctx, real) {
     ],
   ];
 
-  // The three tags whose ANSWER differs, at the width it was measured and no wider. Each is
-  // one fact file holding one plain scalar; the tree still has to match, so none of these
-  // can hide a byte moving on disk.
+  // The five plain scalars PyYAML's scanner read as a tag, an anchor or an alias. Each is one fact
+  // file holding one plain scalar. Until J103-B1 each was a `ruling:` (the `why` below, kept as the
+  // record of what Python answered before R5); since R5 both runtimes refuse with the codec's
+  // reason, compared unruled with the tree.
   for (const [label, shape, why] of [
     [
       'the merge tag',
@@ -746,7 +745,8 @@ function scenarios(ctx, real) {
       '`*` starts an alias, and the same scanner failure. Measured, not inferred from `&`.',
     ],
   ]) {
-    ruled.push([
+    void why;
+    list.push([
       `frontmatter scalar: ${label} (${shape})`,
       {
         dirs: ['facts', 'archive'],
@@ -757,7 +757,6 @@ function scenarios(ctx, real) {
       },
       { create: false },
       [indexText()],
-      why,
     ]);
   }
 
@@ -1009,19 +1008,27 @@ async function runIn(ctx, home) {
       cases.push({ name: `#199 keywords: wrong shape ${tag} — PINNED PER SIDE: node refuses in these words`, kind: 'json', expected: sentence, actual: message(b.nd) });
     }
 
-    // C.
+    // C. Two of #120's codec shapes (`{a: b}`, `[[a]]`). Until J103-B1 Python read the YAML and
+    // refused with the keywords sentence while Node's codec refused the file first (a `ruling:`
+    // case); since R5 (Python drops the PyYAML fallback) both refuse the file with the codec's
+    // reason: compared unruled, and each side pinned to that sentence.
+    const codecRefusal = {
+      '{a: b}': 'malformed fact file bad.md: "{" starts a flow mapping — YAML this codec does not implement, so it is refused rather than read as plain text: "{a: b}"',
+      '[[a]]': 'malformed fact file bad.md: a flow sequence holding a nested collection is outside this codec\'s language: "[[a]]"',
+    };
     for (const shape of ['{a: b}', '[[a]]']) {
       const c = runBoth({ 'facts/bad.md': badFile(shape) }, [lookup('bad', false)]);
       cases.push({
-        name: `ruling: #120 keywords ${shape} — python refuses with the keywords sentence, node's codec refuses the file first`,
+        name: `J103-B1 #120 keywords ${shape} — both runtimes refuse the file with the codec's reason, side to side`,
         kind: 'json',
         expected: c.py,
         actual: c.nd,
-        ruling: `#120 (docs/porting.md): ${shape} is one of the eight YAML shapes PyYAML reads and the port refuses by name; the keywords check never sees it on Node`,
       });
       const refused = (results) => ({ refused: Boolean(results[0]?.error), type: results[0]?.error?.type ?? null });
       cases.push({ name: `#199 keywords ${shape} — the refusal bit: both runtimes refuse the file`, kind: 'json', expected: refused(c.py), actual: refused(c.nd) });
-      cases.push({ name: `#199 keywords ${shape} — PINNED PER SIDE: python refuses with the keywords sentence`, kind: 'json', expected: sentence, actual: message(c.py) });
+      for (const [side, got] of [['python', c.py], ['node', c.nd]]) {
+        cases.push({ name: `J103-B1 #120 keywords ${shape} — PINNED PER SIDE: ${side} refuses with the codec's reason`, kind: 'json', expected: codecRefusal[shape], actual: message(got) });
+      }
     }
   }
 
@@ -1133,9 +1140,9 @@ async function runIn(ctx, home) {
   //   A. a file BOTH runtimes refuse (truncated): every answer and the whole tree compared
   //      side to side, plus a per-side literal, because a differential is blind to the old
   //      refusal coming back in both;
-  //   B. a file only PYTHON reads (an anchor, one of the eight ruled codec shapes): Python
-  //      reads it and Node skips it, so the answers differ — `ruling:` over them — while the
-  //      refusal bit (did the save land?) and the written fact's bytes are compared UNRULED.
+  //   B. a file the codec refuses (an anchor, one of #120's shapes): until J103-B1 Python read it
+  //      with PyYAML and Node skipped it (a `ruling:`); since R5 both skip and name it, and every
+  //      answer, the save's landing and the written fact's bytes are compared UNRULED.
   {
     const component = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'memory', 'component.js')).href);
     // A file that is not there reads as null, so a side that refused the save fails ITS case
@@ -1216,42 +1223,38 @@ async function runIn(ctx, home) {
       actual: [a.roots.py, a.roots.node].map((r) => readOr(join(r, 'facts', 'zz-bad.md')) === 'just text, no frontmatter\n'),
     });
 
-    // B. an anchored description: PyYAML reads it, the port refuses it by ruling.
+    // B. an anchored description. Until J103-B1 PyYAML read it on Python and Node skipped it (a
+    // `ruling:` over the answers); since R5 (Python drops the PyYAML fallback) BOTH runtimes skip
+    // and name it, so the answers are compared unruled and each side is pinned to the skip.
     const anchored = factFile('zz-anchored', { description: '&a anchored subject' });
     const b = runBoth('b', { 'facts/healthy.md': factFile('healthy'), 'facts/zz-anchored.md': anchored }, [
       save('project', 'fresh-fact', 'a brand new subject', 'body'),
       memorySave('project', 'second-fact', 'another unrelated subject', 'body'),
     ]);
     cases.push({
-      name: 'ruling: #120 save past a file only python reads — the answers',
+      name: 'J103-B1 #120 save past a file the codec refuses (an anchor) — the answers, side to side',
       kind: 'json',
       expected: b.py,
       actual: b.nd,
-      ruling:
-        'An anchored description is one of the eight YAML shapes PyYAML reads and the port refuses ' +
-        'by name (codec.mjs, "ruling: #120 node refuses where python reads"); the user ruled on ' +
-        '2026-10-15 that the scanner is not ported. So Python reads the file and Node skips it: ' +
-        'the save LANDS on both sides (compared unruled below), and only Node names the file as ' +
-        'skipped. The index each side rebuilds differs by that one line for the same reason. ' +
-        'Registered in docs/porting.md ("the YAML scanner cases").',
     });
     const landed = (results) => results.map((r) => r.status ?? 'refused');
-    cases.push({ name: '#120 ruling: save past a file only python reads — the save lands on both sides', kind: 'json', expected: landed(b.py), actual: landed(b.nd) });
+    cases.push({ name: 'J103-B1 #120 save past a file the codec refuses — the save lands on both sides', kind: 'json', expected: landed(b.py), actual: landed(b.nd) });
     cases.push({
-      name: '#120 ruling: save past a file only python reads — the fact written is the same bytes',
+      name: 'J103-B1 #120 save past a file the codec refuses — the fact written is the same bytes',
       kind: 'bytes',
       expected: readOr(join(b.roots.py, 'facts', 'fresh-fact.md')) ?? '<python wrote no fresh-fact.md>',
       actual: readOr(join(b.roots.node, 'facts', 'fresh-fact.md')) ?? '<node wrote no fresh-fact.md>',
     });
     cases.push({
-      name: '#120 ruling: save past a file only python reads — the anchored file is untouched on both sides',
+      name: 'J103-B1 #120 save past a file the codec refuses — the anchored file is untouched on both sides',
       kind: 'json',
       expected: [true, true],
       actual: [b.roots.py, b.roots.node].map((r) => readOr(join(r, 'facts', 'zz-anchored.md')) === anchored),
     });
     const skippedFiles = (results) => decode(results).map((r) => (r.skipped ?? []).map((x) => x.file).concat(r.reply?.includes('[project] malformed fact file zz-anchored.md') ? ['reply names zz-anchored.md'] : []));
-    cases.push({ name: '#120 ruling: PINNED PER SIDE — python reads the anchored file, so it skips nothing', kind: 'json', expected: [[], []], actual: skippedFiles(b.py) });
-    cases.push({ name: '#120 ruling: PINNED PER SIDE — node skips the anchored file and names it', kind: 'json', expected: [['zz-anchored.md'], ['reply names zz-anchored.md']], actual: skippedFiles(b.nd) });
+    for (const [side, got] of [['python', b.py], ['node', b.nd]]) {
+      cases.push({ name: `J103-B1 #120 PINNED PER SIDE — ${side} skips the anchored file and names it`, kind: 'json', expected: [['zz-anchored.md'], ['reply names zz-anchored.md']], actual: skippedFiles(got) });
+    }
 
     // J100-1 (#334): A HAND-EDITED `!!set` VALUE, an existing difference pinned as it stands.
     // `!!set` is a core-schema tag like the ruled `!!str 5` (codec.mjs), and Node refuses it the

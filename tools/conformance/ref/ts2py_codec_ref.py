@@ -7,9 +7,9 @@
           "gen":    {"files": [{"parse": ..., "rt": ...}], "facts": [format]}}
 
 `py` is runtime-py as it ships: since #315 (J86-3) the store reads and writes through the
-generated codec first and PyYAML where it refuses (`memory/factcodec.py`). `before` is the same
-store with both names pointed at the PyYAML fallbacks (`pyyaml_only`), which is runtime-py as it
-was before the switch.
+generated codec, and since J103-B1 (owner ruling R5) through the codec ALONE (`memory/factcodec.py`;
+the PyYAML fallback is gone). `before` is the same store with both names pointed at a PyYAML read
+and write (`pyyaml_only`), which is runtime-py as it was before #315.
 
 THE RUNTIME-PY ARM CALLS THE STORE, IT DOES NOT COPY IT. `load_frontmatter` is the function
 `MemoryStore._read_fact` parses a frontmatter with, `_read_fact` is the read a recall stamp
@@ -212,23 +212,63 @@ def gen_arms(gen_dir: str, package: str):
 # ------------------------------------------------------------------- runtime-py before #315
 
 
+def _pyyaml_load(text: str):
+    """runtime-py 0.40.x's fact read: `yaml.safe_load` (libyaml if present; a refusal in the pure
+    loader's words), normalised as the store normalises a frontmatter. Kept HERE since J103-B1:
+    owner ruling R5 removed it from `memory/factcodec.py`, and this arm still answers for 0.40.x."""
+    from bantamkit.memory.store import well_formed_frontmatter
+
+    loader = getattr(yaml, "CSafeLoader", None)
+    if loader is not None:
+        try:
+            return well_formed_frontmatter(text, yaml.load(text, Loader=loader))  # noqa: S506 -- SAFE
+        except Exception:  # noqa: BLE001 -- the pure loader decides what a refusal says
+            pass
+    return well_formed_frontmatter(text, factcodec.safe_load(text))
+
+
+def _pyyaml_fact_text(fact) -> str:
+    """runtime-py 0.40.x's fact write, through `yaml.safe_dump` (kept here since J103-B1)."""
+    meta = {
+        "name": fact.name,
+        "description": fact.description,
+        "type": fact.type,
+        "created": fact.created,
+        "last_recalled": fact.last_recalled,
+        "links": fact.links,
+    }
+    if fact.keywords:
+        meta["keywords"] = fact.keywords
+    if fact.outcome is not None:
+        meta["outcome"] = fact.outcome
+    if fact.status is not None and fact.status != "active":
+        meta["status"] = fact.status
+    for key, value in fact.extra.items():
+        if key not in meta:
+            meta[key] = value
+    return (
+        "---\n"
+        + yaml.safe_dump(meta, sort_keys=False, allow_unicode=True)
+        + "---\n\n"
+        + fact.body.strip()
+        + "\n"
+    )
+
+
 @contextmanager
 def pyyaml_only():
     """runtime-py as it was before #315 (J86-3): every fact file read and written by PyYAML.
 
-    The store reads through `store.load_frontmatter` and writes through `store.fact_text`, both
-    from `memory/factcodec.py`, whose PyYAML fallbacks ARE the pre-#315 code. Pointing the two
-    names at the fallbacks gives the old store exactly, so the `before` arm answers what
-    runtime-py answered before the switch, and the suite can hold the switch to the user's
-    ruling: nothing moved but the two classes it names.
+    The store reads through `factcodec.load_frontmatter` and writes through `factcodec.fact_text`
+    (the generated store reaches both through `held_frontmatter` / `held_fact_text`). Pointing
+    those names, and the store's re-exports, at the PyYAML read and write above gives the old store
+    exactly, so the `before` arm answers what runtime-py answered before the switch (0.40.x), and
+    the suite can hold each move to its ruling: #315's two classes, and R5's (J103-B1).
     """
-    # J89-4b: the generated store reaches the codec through `factcodec.held_frontmatter` /
-    # `held_fact_text`, which call factcodec's own `load_frontmatter` / `fact_text`; both modules'
-    # names are pointed at the fallbacks.
     saved = store_module.load_frontmatter, store_module.fact_text
     saved_codec = factcodec.load_frontmatter, factcodec.fact_text
-    store_module.load_frontmatter = factcodec.load_frontmatter = factcodec._pyyaml_load
-    store_module.fact_text = factcodec.fact_text = factcodec._pyyaml_fact_text
+    store_module.load_frontmatter = factcodec.load_frontmatter = _pyyaml_load
+    store_module.fact_text = factcodec.fact_text = _pyyaml_fact_text
     try:
         yield
     finally:

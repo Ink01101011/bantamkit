@@ -27,16 +27,15 @@
  * THE RULES
  *   gen = node   always, byte for byte, refusals included with their name and message. The
  *                generated module is compiled from node's source; any difference is a ts2py bug.
- *   py = node    the existing two-runtime contract. A refusal is compared as a bit (the two
- *                refusal TEXTS differ by the registered #120 ruling in `factfile.ts`). Every
- *                disagreement must fall in one of the two classes in `KNOWN` below: on the
- *                fuzz each class is a `ruling:` case that must keep occurring, on the real stores
- *                each is counted in a note, and a disagreement outside them is red everywhere.
- *                The previous-release files show none at all.
- *   py = before  the switch moved only what the user's #315 ruling (2026-11-15) names: the two
- *                classes in `RULED_315`, where `before` disagreed with node and `py` now reads as
- *                node does. Any other input whose parse, round trip or format moved is red; on the
- *                fuzz each ruled class must still be exercised, so the cases cannot go vacuous.
+ *   py = node    the two-runtime contract, with NO class excused (J103-B1, owner ruling R5: the
+ *                two J86-2 classes `KNOWN` held -- node refuses what PyYAML reads, a non-text
+ *                key -- were runtime-py's PyYAML fallback, which R5 removed). A refusal is
+ *                compared as a bit; any disagreement is red everywhere.
+ *   py = before  runtime-py moved only what a ruling names: the two classes in `RULED_315`
+ *                (#315, 2026-11-15) and the three in `RULED_R5` (R5, 2026-12-11), where `before`
+ *                disagreed with node and `py` now reads as node does. Any other input whose
+ *                parse, round trip or format moved is red; on the fuzz each ruled class must still
+ *                be exercised, so the cases cannot go vacuous.
  *   three-way    where py and node agree, gen agrees — implied by the two above, and counted in
  *                the notes, together with every input where they do not.
  *
@@ -178,19 +177,19 @@ function nodeArms(ff, yaml, store) {
 // ---------------------------------------------------------------------------- comparison
 
 /**
- * The py/node disagreements this suite found on its first run (J86-2, 2026-11-15), by class.
- * There were five; `nested-map-rewrite` was fixed in node by J86-4 (see `safeDumpMapping`).
- * NONE IS A DELIBERATE DIVERGENCE: none has a row in `docs/porting.md`. They are pre-existing
- * findings in the two-runtime contract, registered here so this suite can hold the generated
- * codec to Node without going red on them, and so each one is still SEEN: on the fuzz every
- * class is a `ruling:` case that must keep occurring (fix one and its case goes stale and
- * red, and this list is edited), and anything outside these classes is red everywhere.
+ * The two J86-2 classes that owner ruling R5 (2026-12-11, J103-B1) RESOLVED towards node: until
+ * then they were `KNOWN` (pinned as `ruling:` cases that had to keep occurring), because runtime-py
+ * read them through its PyYAML fallback. R5 dropped the fallback, so on these runtime-py now
+ * answers exactly as node: each is found by comparing `before` (runtime-py's PyYAML read) with
+ * node, and on each input of the class `py` must equal node, parse AND store round trip.
  */
-const KNOWN = {
+const RULED_R5 = {
   'node-refuses':
-    "node refuses a frontmatter PyYAML reads (#120's registered ruling: outside the language `parseFrontmatter` claims, node raises rather than guesses): a quoted key such as `'True':`, which BOTH emitters write for a Fact.extra key YAML would not read as text, and a block sequence inside a nested `metadata:` mapping, which Claude Code native memory files carry. Since #315 (J86-3) runtime-py reads these through its PyYAML fallback, exactly as `before` did (`py=before` below)",
+    "a frontmatter PyYAML reads and the codec refuses by name (#120's shapes: a quoted key such as `'True':`, a block sequence inside a nested `metadata:` mapping, ...): WAS read by runtime-py's PyYAML fallback; NOW refused by both, in the codec's sentence",
+  'refusal-text':
+    "a frontmatter PyYAML and the codec both refuse: WAS refused in PyYAML's words (with line and column marks), NOW in the codec's sentence, as node words it (the file is refused either way)",
   'non-text-key':
-    'a key YAML resolves to a non-string (`on:` is True, `null:` is None, `True:`): PyYAML keys the mapping by that value, node by the text; both stores drop such a key (`isTextKey` in factfile.ts, `isinstance(k, str)` in `_read_fact`), so it never reaches a Fact or a write: the store round trip is compared unruled (`non-text-key/rt-store`)',
+    'a key YAML resolves to a non-string (`on:` is True, `null:` is None): WAS keyed by that value in runtime-py (PyYAML), by the text in node; NOW keyed by the text in both (both stores still drop such a key)',
 };
 
 /**
@@ -228,12 +227,13 @@ function where(a, b) {
 }
 
 /**
- * Which class explains a py/node parse disagreement, or null when none does. The four J86-2
- * found; `py` today may only fall in the two `KNOWN` ones, `before` in all four.
+ * Which class explains a `before`/node parse disagreement, or null when none does. The four
+ * J86-2 found: two ruled by #315 (`RULED_315`), two by R5 (`RULED_R5`).
  */
 function parseClass(text, py, node, isTextKey) {
   if (refused(node) && !refused(py)) return 'node-refuses';
   if (refused(py) && !refused(node)) return 'pyyaml-refuses';
+  if (refused(py) && refused(node)) return null; // both refuse: no read to compare (J103-B1)
   const textKeys = (m, keep) => m.filter(([k]) => keep(k));
   if (
     same(
@@ -348,38 +348,45 @@ function readAlike(py, node, isTextKey) {
 }
 
 function threeWay(inputs, ans, isTextKey, cfs) {
-  const out = { parseGen: [], rtGen: [], unclassified: [], known: {}, readAlike: 0, refusedAlike: 0, codecRtAgree: 0, storeLayer: 0, nested: 0, nestedWritten: 0, moved: [], ruled: {}, nonTextRt: [] };
-  for (const k of Object.keys(KNOWN)) out.known[k] = [];
-  for (const k of Object.keys(RULED_315)) out.ruled[k] = { inputs: 0, asNode: 0, misread: [] };
+  const out = { parseGen: [], rtGen: [], unclassified: [], readAlike: 0, refusedAlike: 0, codecRtAgree: 0, storeLayer: 0, nested: 0, nestedWritten: 0, moved: [], ruled: {}, nonTextRt: [] };
+  for (const k of [...Object.keys(RULED_315), ...Object.keys(RULED_R5)]) out.ruled[k] = { inputs: 0, asNode: 0, misread: [] };
   inputs.forEach((input, i) => {
     const { node, py, gen, before } = ans[i];
     // #315 (J86-3): what the switch moved. `before` is runtime-py's PyYAML-only read; an input
     // in one of the two ruled classes must now read as node; any other input must not move.
+    const parseAgrees = same(asBit(py.parse), asBit(node.parse));
+    const rtAgrees = same(asBit(py.rt), asBit(node.rtStore));
     const beforeCls = ruledClass(before.parse, node.parse, cfs[i]);
+    // R5 (J103-B1): a `before`/node disagreement in one of the two classes the fallback made.
+    let r5 = beforeCls === null && !same(before.parse, node.parse)
+      ? parseClass(input.text, before.parse, node.parse, isTextKey)
+      : null;
+    if (r5 === null && beforeCls === null && refused(before.parse) && refused(node.parse) && (!same(before.parse, py.parse) || !same(before.rt, py.rt))) r5 = 'refusal-text';
     if (beforeCls !== null) {
       const r = out.ruled[beforeCls];
       r.inputs += 1;
-      if (refused(py.parse) === refused(node.parse) && (refused(py.parse) || readAlike(py.parse, node.parse, isTextKey))) r.asNode += 1;
+      // Since J103-B1 runtime-py keys a non-text key by its text, as node does, so `same` is the
+      // test where `readAlike` (which drops the keys node does not hold as text) is not.
+      if (refused(py.parse) === refused(node.parse) && (refused(py.parse) || readAlike(py.parse, node.parse, isTextKey) || same(py.parse, node.parse))) r.asNode += 1;
       else r.misread.push(input.id);
+    } else if (r5 !== null && r5 in RULED_R5) {
+      const r = out.ruled[r5];
+      r.inputs += 1;
+      if (same(asBit(py.parse), asBit(node.parse)) && (refused(py.parse) || same(py.parse, node.parse)) && rtAgrees) r.asNode += 1;
+      else r.misread.push(input.id);
+      if (r5 === 'non-text-key' && !rtAgrees) out.nonTextRt.push({ id: input.id, rtStore: where(py.rt, node.rtStore) });
     } else if (!same(py.parse, before.parse) || !same(py.rt, before.rt)) {
       out.moved.push({ id: input.id, parse: same(py.parse, before.parse) ? 'same' : where(before.parse, py.parse), rt: same(py.rt, before.rt) ? 'same' : where(before.rt, py.rt) });
     }
     if (!same(gen.parse, node.parse)) out.parseGen.push({ id: input.id, at: where(gen.parse, node.parse) });
     if (!same(gen.rt, node.rt)) out.rtGen.push({ id: input.id, at: where(gen.rt, node.rt) });
 
-    const parseAgrees = same(asBit(py.parse), asBit(node.parse));
-    const rtAgrees = same(asBit(py.rt), asBit(node.rtStore));
     // J86-4 removed a fifth class, `nested-map-rewrite` (node's `formatFact` threw `cannot emit
     // object for key metadata` where runtime-py wrote the block mapping): node now writes it,
     // byte for byte, so a store round trip that differs is unclassified and red.
-    const cls = parseAgrees ? null : parseClass(input.text, py.parse, node.parse, isTextKey);
-    if (cls === 'non-text-key' && !rtAgrees) out.nonTextRt.push({ id: input.id, rtStore: where(py.rt, node.rtStore) });
+    // J103-B1 (R5): no class excuses a py/node disagreement any more.
     if (!parseAgrees || !rtAgrees) {
-      if (cls === null) {
-        out.unclassified.push({ id: input.id, parse: parseAgrees ? 'agrees' : where(py.parse, node.parse), rtStore: rtAgrees ? 'agrees' : where(py.rt, node.rtStore) });
-      } else {
-        out.known[cls].push(input.id);
-      }
+      out.unclassified.push({ id: input.id, parse: parseAgrees ? 'agrees' : where(py.parse, node.parse), rtStore: rtAgrees ? 'agrees' : where(py.rt, node.rtStore) });
     }
     if (!refused(py.parse) && same(py.parse, node.parse)) out.readAlike += 1;
     // J86-4: a fact holding a nested mapping, and whether node's store round trip now writes
@@ -415,7 +422,7 @@ function aggregateCases(prefix, r, label, { rulings }) {
     { name: `${prefix}/py=before/outside-the-315-ruling`, kind: 'json', expected: [], actual: show(r.moved) },
     { name: `${prefix}/non-text-key/rt-store/py=node`, kind: 'json', expected: [], actual: show(r.nonTextRt) },
     ...Object.entries(r.ruled).map(([cls, x]) => ({
-      name: `${prefix}/315-ruled:${cls}/py=node`,
+      name: `${prefix}/${cls in RULED_R5 ? 'R5' : '315'}-ruled:${cls}/py=node`,
       kind: 'json',
       // On the fuzz the class must also be exercised; a store without one (CI) holds none.
       expected: rulings ? { readAsNode: x.inputs, misread: [], exercised: true } : { readAsNode: x.inputs, misread: [] },
@@ -430,29 +437,14 @@ function aggregateCases(prefix, r, label, { rulings }) {
       actual: r.readAlike > 0 ? `${label}: some inputs are read alike by all three` : `${label}: none read alike`,
     },
   ];
-  if (rulings) {
-    for (const [cls, why] of Object.entries(KNOWN)) {
-      cases.push({
-        name: `${prefix}/py=node/known:${cls}`,
-        kind: 'json',
-        expected: { [cls]: 0 },
-        actual: { [cls]: r.known[cls].length },
-        ruling: `pre-existing py/node finding (J86-2), registered in docs/porting.md (#120 / #315 rows): ${why}`,
-      });
-    }
-  }
   return cases;
 }
 
 function summarise(label, n, r) {
-  const known = Object.entries(r.known)
-    .filter(([, ids]) => ids.length > 0)
-    .map(([k, ids]) => `${k} ${ids.length}`)
-    .join(', ');
   return (
     `${label}: ${n} inputs; read alike by all three ${r.readAlike}, refused by all three ${r.refusedAlike}; ` +
-    `gen!=node parse ${r.parseGen.length} rt ${r.rtGen.length}; py!=node by known class: ${known || 'none'}; ` +
-    `unclassified ${r.unclassified.length}; moved by the #315 switch: ${Object.entries(r.ruled)
+    `gen!=node parse ${r.parseGen.length} rt ${r.rtGen.length}; ` +
+    `unclassified ${r.unclassified.length}; moved by a ruling (#315, R5): ${Object.entries(r.ruled)
       .map(([k, x]) => `${k} ${x.asNode}/${x.inputs} now read as node`)
       .join(', ')}, outside the ruling ${r.moved.length}; holding a nested mapping ${r.nested}, of which node's store round trip ` +
     `writes runtime-py's bytes ${r.nestedWritten}; round trip where runtime-py's stamp = node's codec = gen ${r.codecRtAgree}, ` +

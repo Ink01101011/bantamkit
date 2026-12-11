@@ -32,6 +32,18 @@ survive byte-exactly travel as base64, because the point of the exercise is byte
 
     {"op": "nested_edges"}                       # the two nested shapes node refuses (J86-4):
       -> {"shared": "...", "index_key": "..."}   # what safe_dump writes for each
+
+    {"op": "runtime_parse", "texts_b64": [...]}  # J103-B1: runtime-py AS IT SHIPS
+      -> {"parsed": [...]}                       # (`bantamkit`'s own read and write); a
+                                                 # refusal also says whether it is a FactParseError
+    {"op": "runtime_nested_edges"}
+      -> {"shared": {...}, "index_key": {...}}   # {"wrote": ...} or {"refused": "<Name>: ..."}
+
+THE TWO `runtime_` OPS ARE THE ONE EXCEPTION to "imports nothing from bantamkit", and they import
+it only when called. Owner ruling R5 (2026-12-11): runtime-py dropped the PyYAML fallback (#315)
+for the shapes its codec refuses, so PyYAML's answer -- what the copy above computes -- no longer
+stands for runtime-py's on exactly those shapes (#120's eight, #315's two). The suite compares
+Node with what runtime-py now does there; every other op is still the bantamkit-free copy.
 """
 
 from __future__ import annotations
@@ -102,6 +114,46 @@ def parse_text(text: str) -> dict:
         return {"error": f"{type(e).__name__}: {e}"}
 
 
+def _runtime_error(e: BaseException) -> str:
+    # A generated `_JsError` carries the JS `name` (`FactParseError`, `Error`), as Node prints it.
+    name = getattr(e, "name", None)
+    return f"{name if isinstance(name, str) else type(e).__name__}: {e}"
+
+
+def runtime_parse(text: str) -> dict:
+    """`parse_text`, through runtime-py's own reader (`store.load_frontmatter`), J103-B1."""
+    from bantamkit.memory.store import load_frontmatter
+
+    try:
+        _, front, body = text.split("---\n", 2)
+        meta = load_frontmatter(front)
+        if not isinstance(meta, dict):
+            return {"error": "frontmatter is not a mapping"}
+        return {"meta": jsonable(meta), "body": body.strip()}
+    except Exception as e:  # noqa: BLE001 -- the refusal IS the answer under test
+        from bantamkit._generated.factfile import FactParseError
+
+        return {"error": _runtime_error(e), "named": isinstance(e, FactParseError)}
+
+
+def runtime_nested_edges() -> dict:
+    """The two nested shapes `nested_edges` writes, through runtime-py's own writer, J103-B1."""
+    from bantamkit.memory.factcodec import fact_text
+    from bantamkit.memory.store import Fact
+
+    shared = ["x"]
+    out = {}
+    for label, extra in (("shared", {"a": shared, "b": shared}),
+                         ("index_key", {"m": {"b": "y", "1": "x"}})):
+        fact = Fact(name="edge", description="d", type="project", body="b", links=[],
+                    last_recalled=None, created="2026-10-13", extra=extra)
+        try:
+            out[label] = {"wrote": fact_text(fact)}
+        except Exception as e:  # noqa: BLE001 -- the refusal IS the answer under test
+            out[label] = {"refused": _runtime_error(e)}
+    return out
+
+
 def reemit_text(text: str) -> dict:
     """Parse a fact text as `_facts` does, then write it back as `_write_fact` does.
 
@@ -168,6 +220,11 @@ def main() -> None:
             },
             sys.stdout,
         )
+    elif op == "runtime_parse":
+        texts = [base64.b64decode(b).decode("utf-8") for b in request["texts_b64"]]
+        json.dump({"parsed": [runtime_parse(t) for t in texts]}, sys.stdout)
+    elif op == "runtime_nested_edges":
+        json.dump(runtime_nested_edges(), sys.stdout)
     elif op == "reemit":
         texts = [base64.b64decode(b).decode("utf-8") for b in request["texts_b64"]]
         json.dump({"reemitted": [reemit_text(t) for t in texts]}, sys.stdout)

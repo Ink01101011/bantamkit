@@ -900,40 +900,26 @@ export async function run(ctx) {
       const rpy = rsequence('py');
       const rnd = rsequence('node');
       cases.push(
+        // J103-B1 (owner ruling R5, 2026-12-11): was RULED DIFFERENT (#228, job74 J74-4: the
+        // reference mirrored with PyYAML, the port skips as `frontmatter`). Python's mirror now
+        // reads with the generated codec alone (`parseFrontmatterCodec`), so both skip every one
+        // of these shapes: compared unruled, and each side pinned to the skip.
         {
-          name: 'native-mirror-ruled: a frontmatter only PyYAML reads — the outcomes',
+          name: 'native-mirror-ruled: a frontmatter only PyYAML reads — the outcomes (J103-B1: both skip)',
           kind: 'json',
           expected: rpy.tuples,
           actual: rnd.tuples,
-          ruling:
-            'RULED DIFFERENT, and carried in `docs/porting.md` (job74 J74-4, #228). The port’s ' +
-            'frontmatter parser refuses, by #120’s standing ruling, every YAML shape it does not ' +
-            'implement — a flow mapping, a block sequence indented under its key, a list two ' +
-            'levels down — and PyYAML reads them. A native file in one of those shapes is ' +
-            'therefore mirrored by the reference and skipped as `frontmatter` by the port. ' +
-            'Making them agree means porting the scanner (#120 says no) or making the reference ' +
-            'drop a fact it can read. The skip is logged and nothing is written on either side.',
         },
         ...literalCases(
           rpy.tuples,
           rnd.tuples,
-          'native-mirror-ruled: the reference mirrors every ruled shape',
-          [
-            ['mirrored', null, 'flow'],
-            ['mirrored', null, 'indented'],
-            ['mirrored', null, 'keeper'],
-          ],
-        ).slice(0, 1),
-        ...literalCases(
-          rpy.tuples,
-          rnd.tuples,
-          'native-mirror-ruled: the port skips every ruled shape as frontmatter',
+          'native-mirror-ruled: J103-B1 both runtimes skip every codec-refused shape as frontmatter',
           [
             ['mirror-skipped', 'frontmatter', null],
             ['mirror-skipped', 'frontmatter', null],
             ['mirror-skipped', 'frontmatter', null],
           ],
-        ).slice(1),
+        ),
         {
           name: 'native-mirror-ruled: the bit the ruling does not license — exit 0, nothing printed, the native directory untouched, side to side',
           kind: 'json',
