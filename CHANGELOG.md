@@ -29,7 +29,10 @@ that the npm package moved to (*Changed (npm)*). Entry 109 is a Python bug fixed
 release driver's decision on the recursion limit (Python only). Entries 150-154 move the memory
 CLI's name, and the sentences that name it, to the npm package's `bantamkit-memory` (J103-A1).
 Entry 155 is one sentence both packages now raise for `install` arguments of the wrong type
-(J103-A2), and entry 156 the restore command the two memory tools name (J103-A2, both packages). Each "before" answer was
+(J103-A2), and entry 156 the restore command the two memory tools name (J103-A2, both packages).
+Entries 157-159 are one fixed JSON depth, 512 levels, on both packages and every CPython (J103-A3),
+and entry 160 is a security fix: an API key no HTTP header can carry is refused without being
+quoted (J103-A3, both packages). Each "before" answer was
 measured on the released 0.40.0 source and each "after" answer on this tree, with the same
 input. 0.40.1 changed only the host install (`hostinstall`) and the version number from 0.40.0
 and gives the same "before" answers, so below "0.40" names both releases. The 1.0.0 Python migration note,
@@ -774,6 +777,38 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     bytes where it was 61,609 (measured through `bantamkit-mcp` on 9f6d2e04 and on this tree, in a
     scratch HOME). The npm package's descriptions moved
     the same way (*Changed (npm)*, entry 66).
+157. **A checkpoint nested more than 512 levels is refused in one sentence** (#316, J103-A3, F11;
+    the 1.0.0 definition closes J93-2's ruling that each side raised its own class). `status`,
+    `clock_in`, `clock_out` and the plan answer `error: checkpoint is nested too deeply (more than
+    512 levels), so this refuses to read it` before the file is parsed, and write nothing. Measured
+    on ebd8ae65 (the branch base, not the 0.40 source; its `shiftwork.py` read with the same
+    `json.loads`), with `x` nested beside a valid checkpoint: CPython 3.12 answered the schema's
+    `checkpoint invalid: … ('x' was unexpected)` up to 9,996 levels and raised `RecursionError` at
+    20,000; 3.11 raised `RecursionError` from 1,000; 3.13 raised it at 20,000; 3.14 read any depth
+    and the schema refused (J93-RF; not re-measured here: no offline `rpds` wheel for 3.14). 512 levels are still read on every version. The sentence is new on both
+    packages (*Changed (npm)*, entry 70).
+158. **An update record nested more than 512 levels is unreadable** (#316, J103-A3, U7; was 9,997,
+    U4 / entry 97). `update_status` and the session header answer `unreadable` for a record nested
+    513 to 9,997 levels, which ebd8ae65 read on 3.12, 3.13 and 3.14 (3.11 read it only below about
+    1,000). Node answers the same (*Changed (npm)*, entry 71).
+159. **A package-index answer to `--update` nested more than 512 levels is refused as not JSON**
+    (#316, J103-A3, U7 / D16): `the package index answered, but not with a version for
+    bantamkit-mcp: the response is not JSON; nothing was changed.`, before the parse. On ebd8ae65 a
+    pip report nested 513 to 9,997 levels deep was read (`0.41.0`) on the pure 3.12 build, refused
+    as not JSON from about 9,995 levels on the compiled one (D16 as `docs/porting.md` records it,
+    now closed: both builds answer the same) and from about 1,000 on 3.11, and parsed at any depth
+    on 3.14 (a bare list 100,000 deep was `not a version`, not `not JSON`).
+160. **Security fix: an API key no HTTP header can carry is refused, and never quoted** (#316,
+    J103-A3, L11). `OpenAICompatible.chat` raises `BantamError: invalid API key: it must be
+    non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was
+    sent` before the first attempt, for an empty key, a key ending in a space or a tab, and a key
+    holding any other character outside printable ASCII. On ebd8ae65 (3.12) a key holding a line
+    feed, a carriage return or a NUL, or ending in a space or a tab, raised a `TransportError`
+    whose message quoted the whole key (`Illegal header value b'Bearer <key>'`), so a key that
+    reached a log through an error message leaked; an empty key raised the same error with
+    `b'Bearer '`; a key holding a non-ASCII character raised `UnicodeEncodeError`; a key holding
+    DEL or U+001F was sent. A key with an inner space or tab, or a leading space, is sent as before.
+    The npm package refuses the same keys with the same sentence (*Changed (npm)*, entry 72).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -887,7 +922,8 @@ and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner r
 2026-12-10, J98-2); entry 23 is the repo map's paths (owner ruling G8 of 2026-12-10, the repomap
 path calls, J98-3), entry 24 its non-integer options (the repomap non-integer calls, J98-3); entries from 30 are the install group (owner rulings of
 2026-12-10, #316 G9, J97-L). Entries from 60 move the npm package to the Python package's answer, or
-to one sentence both now give, under the owner's 1.0.0 definition of 2026-12-11 (#316, J103-A2).
+to one sentence both now give, under the owner's 1.0.0 definition of 2026-12-11 (#316, J103-A2,
+J103-A3; entries 67-72 were measured on ebd8ae65, the branch base).
 Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
@@ -1141,6 +1177,43 @@ Node v26.13.0, with the same input:
     `` `python -m bantamkit.memory restore <name>` `` beside it (the descriptions are shared with
     the Python package, *Changed (Python)*, entry 156). The `tools/list` answer line is 61,499
     bytes where it was 61,609, and the vendored `assets/` 307,464 bytes where they were 307,574.
+67. **`Memory.recall()` with no argument refuses as a missing query** (#316, J103-A3, C8): the
+    query defaults to `null`, so an untyped JavaScript caller's `recall()` throws
+    `MemoryValidationError: memory_recall needs a query or a file.`, the Python package's answer
+    to `recall()`. On ebd8ae65 it threw `TypeError: Cannot read properties of undefined (reading
+    'replace')`.
+68. **Test seams leave the public signatures** (#316, J103-A3, C7; types only, but one). The
+    declared `MemoryOptions` no longer has `today` or `now`, `ClockOptions` (`clockIn`,
+    `clockOut`) no longer has `now` or `lockWaitMs`, and `MemoryStore.save` no longer takes a
+    ninth `dupExempt` parameter, as the Python package's public signatures never had them. An
+    untyped caller that still passes `today` / `now` to `Memory` or `now` / `lockWaitMs` to the
+    clock calls is answered as before. **A ninth argument to `MemoryStore.save` is now ignored:**
+    a save that named the fact it duplicates there was `saved` on ebd8ae65 and is now
+    `duplicate` (`similar` names that fact), as the Python package's public `save` answers.
+69. **Nested JSON past 512 levels reads as the Python package reads it** (#316, J103-A3, F11):
+    `parseJson` stops at the 513th opener with the RangeError it threw past its stack (about 1,562
+    levels cold). So a queries sidecar nested 513 levels or more is read as malformed (no queries;
+    it was read up to the stack), as are the hook's previous-prompt transcript line, a retention
+    line and the skill catalogue's state file at that depth. The hand-written readers (the LLM
+    client, `schemaError`, the host installer, the MCP report and the MCP server's argument and
+    message reads) keep reading to the stack.
+70. **A checkpoint nested more than 512 levels is refused in one sentence** (#316, J103-A3, F11):
+    `checkpoint is nested too deeply (more than 512 levels), so this refuses to read it`, the
+    sentence the Python package now answers too (*Changed (Python)*, entry 157). On ebd8ae65 a
+    checkpoint nested 2,000 levels was read (and the schema answered) and one nested 9,996 or
+    20,000 levels threw `RangeError: Maximum call stack size exceeded`.
+71. **An update record or a package-index answer nested more than 512 levels is refused** (#316,
+    J103-A3, U7): the record is `unreadable` (it was read up to 9,997 levels) and `--update`
+    refuses the index's answer as not JSON (an npm answer nested 513 levels or more was read on
+    ebd8ae65, `0.41.0`, at any depth up to 100,000 measured). The Python package answers the same
+    (*Changed (Python)*, entries 158 and 159).
+72. **Security fix: an API key no HTTP header can carry is refused** (#316, J103-A3, L11):
+    `chat` throws `BantamError: invalid API key: it must be non-empty printable ASCII (tabs
+    allowed) that does not end in a space or tab; nothing was sent` before the first attempt, the
+    Python package's sentence (*Changed (Python)*, entry 160). On ebd8ae65 an empty key was sent as
+    `Bearer`, a key ending in a space or a tab was sent without it, a Latin-1 key was sent in
+    Latin-1, and a key holding a line feed, a carriage return, a NUL, DEL, U+001F or a character
+    past U+00FF threw `TypeError: Invalid character in header content ["authorization"]`.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

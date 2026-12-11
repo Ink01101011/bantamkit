@@ -157,13 +157,14 @@ built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`); with the group library 
 extension files (26 at G5, 37 at G6, 49 at G7, 51 at G8 J96-2, 52 at J96-3, 54 at J96-4, 56 at J97-2, 57 at J97-3, 58 at J97-4). `_ts2py_adapters` stays
 interpreted. Python imports the extension when one matches the interpreter and the `.py` file
 otherwise, so there is no switch to set. Both builds answer the same — that is gated by the
-conformance suites run against each — with one documented exception (D16, accepted by the owner
-on 2026-12-10): CPython 3.12 parses JSON against a fixed C recursion budget, and the compiled
-build's native frames spend two or three levels of it, so a JSON text nested about 9,995 levels
-deep (an update record, or a package-index answer to `--update`) that the pure build still reads
-or refuses as `not a version` is unreadable, or refused as not JSON (a `RecursionError` until
-J97-X), on the compiled build (`docs/porting.md`, *G9 as it stands*; measured on CPython 3.12
-only). Otherwise only speed differs: measured on macOS
+conformance suites run against each. (D16, accepted by the owner on 2026-12-10 as a documented
+exception, is closed by #316 J103-A3: CPython 3.12 parses JSON against a fixed C recursion
+budget and the compiled build's native frames spend two or three levels of it, so an update
+record or a package-index answer to `--update` nested about 9,995 levels deep was read or
+refused as `not a version` on the pure build and unreadable, or refused as not JSON, on the
+compiled one. Both readers now refuse a text nested more than 512 levels before any parser
+sees it, on both builds, every CPython and Node alike: the record is unreadable and the answer
+is refused as not JSON; `docs/porting.md`, *One fixed JSON depth*.) Only speed differs: measured on macOS
 arm64 in J90-P7/P7B (`docs/porting.md`), the compiled build is at or below the hand-written
 Python of 9c6bc181 on every measured path, 3.11–3.14.
 

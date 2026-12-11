@@ -580,7 +580,7 @@ refactors for the rest of J89-5's census; no runtime helper was added.
 
 | TypeScript | Python | Why it is the same function |
 |---|---|---|
-| `parseJson` (`pyjson.ts`) | `parse_json`: `json.loads`, the value tagged as `PyValue` (`{t, v}`, an int a BigInt, a dict a Map in the dict's order), a refusal `PyJSONDecodeError` (a JS Error) with CPython's message; a text nested past 512 (`_PARSE_JSON_DEPTH`, counted as `JSON.parse` nests, found without recursing) the RangeError `Maximum call stack size exceeded` (J89-5e), and `json.loads`'s `RecursionError` the same RangeError as the backstop (J89-5d) | Python is the reference: pyjson.ts is the port of CPython's json module. The RangeError is what the recursive `parseJson` throws past its stack, so a compiled `catch` sees it as it sees Node's (J89-5d, ruled: a crash is a bug). The depth is Python's own because CPython's moves with the version (3.11: the recursion limit less the caller's frames, ~980; 3.12 and 3.13: ~9,994; 3.14: none) (J89-5e, ruled: the answer must not depend on it); between 512 and Node's stack the two differ by ruling (docs/porting.md). Checked against 3.11's `json.loads` with the recursion limit set to read exactly 512: 20,000 seeded texts, 0 differences in outcome but the 31 where 3.11 itself raised `RecursionError` building a decode error within two frames of its limit (the texts are malformed no deeper than 512, and `parse_json` refuses them with `json.loads`'s message) |
+| `parseJson` (`pyjson.ts`) | `parse_json`: `json.loads`, the value tagged as `PyValue` (`{t, v}`, an int a BigInt, a dict a Map in the dict's order), a refusal `PyJSONDecodeError` (a JS Error) with CPython's message; a text nested past 512 (`_PARSE_JSON_DEPTH`, counted as `JSON.parse` nests, found without recursing) the RangeError `Maximum call stack size exceeded` (J89-5e), and `json.loads`'s `RecursionError` the same RangeError as the backstop (J89-5d) | Python is the reference: pyjson.ts is the port of CPython's json module. The RangeError is what the recursive `parseJson` throws past its stack, so a compiled `catch` sees it as it sees Node's (J89-5d, ruled: a crash is a bug). The depth is Python's own because CPython's moves with the version (3.11: the recursion limit less the caller's frames, ~980; 3.12 and 3.13: ~9,994; 3.14: none) (J89-5e, ruled: the answer must not depend on it); between 512 and Node's stack the two differed by ruling until #316 J103-A3 (F11), which made Node's `parseJson` stop at the same 512 (`PARSE_JSON_DEPTH`, `jsondepth.ts`), so the two now agree past it (docs/porting.md). Checked against 3.11's `json.loads` with the recursion limit set to read exactly 512: 20,000 seeded texts, 0 differences in outcome but the 31 where 3.11 itself raised `RecursionError` building a decode error within two frames of its limit (the texts are malformed no deeper than 512, and `parse_json` refuses them with `json.loads`'s message) |
 | `dumpJson` (`pyjson.ts`) | `dump_json`: `json.dumps` of the untagged value with `indent`, `sort_keys`, `ensure_ascii`, `separators`; any other option refused | Python is the reference, as above; the hand-written queries module wrote the sidecar with `hotindex.dumps`, which is this call |
 | `encodeBasestringAscii` (`pyjson.ts`) | `json.encoder.encode_basestring_ascii` | Python is the reference: its doc comment names `py_encode_basestring_ascii` |
 | `sha16` (`storage/hotindex.ts`) | **RETIRED by J90-2 (#316 G4):** compiled (`from .hotindex import sha16`), its realpath the `nodeRealpath` adapter row (*J90-2 rules*); was `bantamkit.storage.hotindex.sha16` | the same TypeScript, compiled |
@@ -1623,7 +1623,7 @@ Python `AssetNotFound` and CPython's symlink-loop `RuntimeError` that a compiled
 | `loadSchema`, `loadToolAsset`, `AssetNotFound` (`assets.ts`) | `bantamkit.assets.load_schema` / `load_tool_asset`; a missing asset as a `_JsError` subclass of the reference's `AssetNotFound`; a pack that is not UTF-8 `PyUnicodeDecodeError`, not JSON `SyntaxError` | Python is the reference (assets.ts mirrors it) |
 | `spawnSync` (`node:child_process`) | `subprocess.run(probe, shell=True, cwd, DEVNULL x3, timeout)`, `{status}` or `{status: null, error}` | Python is the reference (`_probe_passes`); SIGKILL at the timeout on both sides since J93-2 |
 | `pyAppendText`, `pyWriteTextExclusive`, `pyWriteBytesExclusive`, `pyReadBytesEqual`, `pyOSErrorAt`, `pyResolveTarget` (`memory/pyfs.ts`) | `Path.open("a")`, `open("x")`, `open("xb")`, `read_bytes() ==`, `_at`, `_real_target` | Python is the reference: each ports the call `shiftwork.py` made |
-| `parseJsonHostDepth`, `PyJSONDecodeError` (`pyjson.ts`) | `json.loads` with no depth of its own (not the `parseJson` row's 512, J89-5e), tagged | the reference read the checkpoint and the ledger with plain `json.loads`; the 20,000-deep ruling (J93-2) keeps each side's raise |
+| `parseJsonHostDepth`, `PyJSONDecodeError` (`pyjson.ts`) | `json.loads` with no depth of its own (not the `parseJson` row's 512, J89-5e), tagged | the reference read the checkpoint and the ledger with plain `json.loads`; since #316 J103-A3 (F11) the checkpoint is refused past `PARSE_JSON_DEPTH` by the `nestedDeeperThan` prescan before this reads it (the J93-2 ruling at 20,000 deep is closed), so only a ledger line reads to the host's depth |
 | `checkSchema`, `PyJsonSchemaUnsupported` (`pyjsonschema.ts`) | `validator_for(s).check_schema(s)`, `SchemaError` as the class | Python is the reference (`_accounting_schema`) |
 | `spent`, `CANDIDATE_DIMENSIONS` (`experiment.ts`) | `bantamkit.experiment.spent` over `exactLine`'s lines, its ints BigInts | experiment.ts is held to it (`--suite shiftwork`) |
 | (J93-4R) `repoRoot`, `followUpBriefIsFile`, the draft's error path (`shiftwork.ts`; `shiftworkhost.ts` and its three NOT-a-port rows deleted) | compiled, no row of their own: `path_resolve`, `path_dirname`, `path_join`, `py_exists`, `py_join`, `py_is_file`, `py_os_error_at` | **RULED (owner, 2026-11-28: resolve paths the way the OS does).** J93-4 kept D1-D3 per side behind `shiftworkhost.ts`; J93-4R generated one implementation over rows already in these tables. D1 Node as Python (`pyJoin`, `..` left to the OS), D2 Python as Node (`path.resolve` before the walk), D3 Python as Node (the path as given); J93-4S, a trailing separator refused on both sides (`pyStatIsFile`, row below). Pinned `ruled-j93-4/*` agreeing with a literal per side (`--suite shiftwork`, `--suite shiftwork-draft`); `docs/porting.md` *The G5 divergences settled before generation* |
@@ -3310,7 +3310,7 @@ hand-written code the TypeScript was ported from:
 - `updateseams.ts` `readRecordText` -> `uc_read_record_text` (`Path.read_text('utf-8-sig')`;
   `FileNotFoundError` / `NotADirectoryError` absent, other `OSError` and `ValueError` unreadable),
   `parseRecordText` -> `uc_parse_record_text` (`stdlib312.json_loads`; U1, U4: a `RecursionError`
-  propagates), `trimText` -> `uc_trim_text` (`str.strip`; U2, U3), `fill` -> `uc_fill`
+  propagates; the 9,997 depth check moved out to the generated `loadRecord` at 512 in #316 J103-A3), `trimText` -> `uc_trim_text` (`str.strip`; U2, U3), `fill` -> `uc_fill`
   (`str.format`), `updateCommand` -> `uc_update_command` (the shim's `update_command`, read at call
   time, so a rebinding reaches the sentence; asked only in the available arm), `RECORD_KEY` ->
   `UC_RECORD_KEY` (`kind = "constant"`, `pypi`; ruled, J57-5).
@@ -3576,3 +3576,29 @@ it stands*, J97-P).
 walk built; `test_mcpreport_seams.py::test_escape_ascii_hands_back_a_plain_string`, red with the
 `+ ''` dropped); `pairCalls` and `render` read each record field once; `join` sorts a group only
 when it holds more than one value. Node's answers are unchanged (`npm test`, `--suite mcpreport`).
+
+## J103-A3 (#316: one fixed JSON depth, F11, P6, U7 / D16)
+
+No emitter or runtime rule is new or changed. Two `[[adapter]]` rows are added (298 -> 300), over a
+new source that is not compiled, `runtime-ts/src/jsondepth.ts` (no imports, so `updatecheck.ts`,
+which may reach no writer, imports it):
+
+- `PARSE_JSON_DEPTH` -> `PARSE_JSON_DEPTH` (`kind = "constant"`): the `parseJson` adapter's own
+  `_PARSE_JSON_DEPTH` (512, J89-5e), now public under that name too. Node's `pyjson.parseJson`
+  counts the same depth (a module counter saved and restored around each read; the 513th opener
+  throws the RangeError `Maximum call stack size exceeded`), so the `parseJson` row's answer past
+  512 is now Node's as well. `parseJsonHostDepth` and `rawDecode` keep the host's depth.
+- `nestedDeeperThan` -> `nested_deeper_than` (`kind = "function"`): hostinstall's D12 bracket scan
+  outside strings, shared; the Python half counts `[` and `{` with `str.count` first and walks only
+  when there are more than `limit`. The generated `shiftwork` (`readValid`: the checkpoint,
+  `CHECKPOINT_TOO_DEEP`), `updatecheck` (`loadRecord`: the record is `unreadable`) and
+  `selfupdatecore` (`latestFromIndexPayload`: NOT_JSON) call it with `PARSE_JSON_DEPTH` before any
+  parser recurses, so their answers no longer move with the CPython version, the compiled build
+  (D16) or Node's stack.
+
+`updateseams.ts` loses `RECORD_DEPTH_LIMIT` (9,997) and its local scan; `uc_parse_record_text`
+loses the depth check and its `_uc_nested_deeper_than` (the `RecursionError` handler stays). The
+hand-written Node callers of `parseJson` that are not ports of a bounded read (`client.ts`,
+`contract.ts` `schemaError`, `hostinstallseams.ts`, `mcpreportseams.ts`, `mcp/pyargs.ts`,
+`mcp/transport.ts`, `mcp/server.ts`) read through `parseJsonHostDepth`, so their answers do not
+move.

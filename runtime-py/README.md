@@ -57,8 +57,7 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
   the repository and shipped as Python under `bantamkit/_generated/`: `pip install` needs no Rust
   and no C compiler, and the public Python API is unchanged. On macOS (Apple silicon) and glibc
   Linux (x86_64, aarch64), CPython 3.11–3.14, pip picks a wheel whose generated modules are also
-  compiled with mypyc (faster, same answers but for JSON nested about 9,995 levels deep, D16 in
-  `docs/install.md`); everywhere else, Windows included, it installs the
+  compiled with mypyc (faster, same answers); everywhere else, Windows included, it installs the
   pure-Python wheel. `build_identity`'s `compiled` field says which one runs.
 - **A Python library for small models, too.** `import bantamkit` lifts small-model agents
   (~1B–8B, any OpenAI-compatible endpoint) — see [Module API](#-module-api).
