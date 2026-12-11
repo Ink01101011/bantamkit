@@ -151,12 +151,17 @@ def harness(tmp_path: Path) -> Path:
     return root
 
 
-def _run(root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def _run(
+    root: Path, *args: str, env: dict[str, str] | None = None, timeout: float = 120
+) -> subprocess.CompletedProcess:
     node = _node_or_skip()
+    # `CI` is dropped so a CI runner's default whole-run deadline (#343) never ends a rig run;
+    # the nodes that exercise the deadline set it themselves.
+    base = {k: v for k, v in os.environ.items() if k != "CI"}
     return subprocess.run(
         [node, str(root / "run.mjs"), "--all", "--python", str(VENV_PYTHON), *args],
         cwd=root, capture_output=True, text=True, encoding="utf-8", check=False,
-        env={**os.environ, **(env or {})}, timeout=120,
+        env={**base, **(env or {})}, timeout=timeout,
     )
 
 
@@ -429,3 +434,101 @@ def test_the_harness_under_test_is_the_repository_one(harness: Path) -> None:
     assert b"MALFORMED CASE" in RUN_MJS.read_bytes(), (
         "the repository's harness no longer carries the guard these nodes exercise"
     )
+
+
+# #343 (J100-1). THE 4-DAY HANG OF 2026-12-06: `g7_j95b.mjs`'s `bigBlob` ran `git hash-object -w
+# --stdin` through `execFileSync` with a 68 MB `input:`, the child's stdin never closed, and
+# `--all` sat there for four days. The per-suite bound of #316 G4 did NOT end it, because the
+# bound is a `setTimeout` in the runner, and a SYNCHRONOUS child (`spawnSync`, `execFileSync`)
+# blocks the runner's event loop, so the timer can never fire. The two suites below reproduce
+# that shape with a child that never exits; its pid goes to a file so the test can reap it if the
+# harness does not.
+BLOCKED_IN_A_SYNC_CHILD = r"""
+import { spawnSync } from 'node:child_process';
+export const name = 'blocked';
+export const summary = 'a suite blocked in a synchronous child that never exits';
+export async function run() {
+  spawnSync('/bin/sh', ['-c', `echo $$ > "${process.env.BLOCKED_PID_FILE}"; exec sleep 417`], { stdio: 'ignore' });
+  return { cases: [{ name: 'never reached honestly', kind: 'string', expected: 'ok', actual: 'ok' }], notes: [] };
+}
+"""
+
+_POSIX_LAUNCHER = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the watchdog that ends a run blocked in a synchronous child lives in run.mjs's "
+    "launcher, which exists only on POSIX (it is the process-group leader's parent); on Windows "
+    "the in-process timers are all there is, and a synchronous child blocks them (run.mjs, "
+    "'process group')",
+)
+
+
+def _run_bounded(root: Path, pid_file: Path, env: dict[str, str], limit: float = 60.0):
+    """`_run` with a short limit; on expiry reap the blocked child, then fail naming the hang."""
+    try:
+        return _run(root, env={**env, "BLOCKED_PID_FILE": str(pid_file)}, timeout=limit)
+    except subprocess.TimeoutExpired as e:
+        if pid_file.exists():
+            _reap({"sleeper": int(pid_file.read_text(encoding="utf-8").strip())})
+        pytest.fail(f"the run was still going after {limit}s: the hung suite was never ended\n{e}")
+
+
+@_POSIX_LAUNCHER
+def test_a_suite_blocked_in_a_synchronous_child_is_ended_by_the_suite_bound(
+    harness: Path, tmp_path: Path
+) -> None:
+    """#343: the bound ends a suite whose child is waited on synchronously, names it, carries on."""
+    (harness / "suites" / "blocked.mjs").write_text(BLOCKED_IN_A_SYNC_CHILD, encoding="utf-8")
+    (harness / "suites" / "zhealthy.mjs").write_text(HEALTHY, encoding="utf-8")
+    pid_file = tmp_path / "blocked.pid"
+
+    started = time.monotonic()
+    done = _run_bounded(harness, pid_file, {"BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS": "1500"})
+    elapsed = time.monotonic() - started
+    out = done.stdout + done.stderr
+    survivors = _still_alive_after_grace({"sleeper": int(pid_file.read_text(encoding="utf-8").strip())})
+    _reap(survivors)
+
+    assert "✖ blocked: the suite did not settle within 1.5s" in out, out
+    assert "never reached honestly" not in out, f"the killed suite's case was compared\n{out}"
+    assert "✔ zhealthy" in out and "FAIL: 1 cases" in out and done.returncode == 1, out
+    assert not survivors, f"the blocked suite's child outlived the run: {survivors}\n{out}"
+    assert elapsed < 45, f"the bound took {elapsed:.1f}s to end a 1.5s suite\n{out}"
+
+
+@_POSIX_LAUNCHER
+def test_a_run_past_its_deadline_names_the_running_suite_and_ends_nonzero(
+    harness: Path, tmp_path: Path
+) -> None:
+    """#343: the whole-run deadline ends the run and names the suite it was in, even blocked.
+
+    The suite bound is left at its 15-minute default, so only the deadline can end this run; the
+    suite is blocked synchronously, so only a watchdog outside the runner's event loop can.
+    """
+    (harness / "suites" / "ablocked.mjs").write_text(
+        BLOCKED_IN_A_SYNC_CHILD.replace("'blocked'", "'ablocked'"), encoding="utf-8"
+    )
+    (harness / "suites" / "zhealthy.mjs").write_text(HEALTHY, encoding="utf-8")
+    pid_file = tmp_path / "ablocked.pid"
+
+    started = time.monotonic()
+    done = _run_bounded(harness, pid_file, {"BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS": "3000"})
+    elapsed = time.monotonic() - started
+    out = done.stdout + done.stderr
+    survivors = _still_alive_after_grace({"sleeper": int(pid_file.read_text(encoding="utf-8").strip())})
+    _reap(survivors)
+
+    assert "▶ ablocked" in out, f"the suite was not announced as it started\n{out}"
+    assert "FAIL: the run passed its deadline of 3s inside suite ablocked" in out, out
+    assert "✔ zhealthy" not in out, f"the run went on past its deadline\n{out}"
+    assert done.returncode == 1, f"a run ended by its deadline must exit 1, not {done.returncode}\n{out}"
+    assert not survivors, f"the blocked suite's child outlived the run: {survivors}\n{out}"
+    assert elapsed < 45, f"the deadline of 3s took {elapsed:.1f}s to end the run\n{out}"
+
+
+def test_each_suite_is_announced_as_it_starts(harness: Path) -> None:
+    """#343: `▶ <suite>` before each suite's work, so a log cut off by a job deadline names it."""
+    (harness / "suites" / "synthetic.mjs").write_text(MALFORMED, encoding="utf-8")
+    (harness / "suites" / "zhealthy.mjs").write_text(HEALTHY, encoding="utf-8")
+    done = _run(harness)
+    out = done.stdout
+    assert out.index("▶ synthetic") < out.index("synthetic: 3 cases") < out.index("▶ zhealthy"), out

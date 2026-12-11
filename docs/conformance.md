@@ -380,6 +380,27 @@ default instead of claiming the twelve-times-headroom sentence, which would be f
 override is a demonstration seam, not a knob for slow machines: if a real call needs more than
 ten minutes, the call is the thing to look at.
 
+## A suite that stops answering, and the run's deadline (#343)
+
+Each suite is named as it starts (`▶ <suite>`) and bounded at **900 s**
+(`BANTAMKIT_CONFORMANCE_SUITE_TIMEOUT_MS`); past it the suite is one red suite, every child the
+run started is killed, and the run carries on. That bound is a timer in the runner, and a suite
+blocked in a SYNCHRONOUS child (`spawnSync`, `execFileSync` with no `timeout`) blocks the
+runner's event loop, so the timer cannot fire. That is how the gate of 2026-12-06 sat for four
+days: `g7_j95b.mjs`'s `git hash-object -w --stdin` was fed 68 MB through `execFileSync`'s
+`input:`, its stdin never reached EOF, and the bound never ran. On POSIX the launcher (the
+process-group leader's parent, whose loop nothing blocks) is now the watchdog: five seconds past
+the bound it kills every child of the run but the runner, which unblocks it, and the runner
+reports the suite as not settled. Under `CI` the whole run also has a **20-minute deadline**
+(`BANTAMKIT_CONFORMANCE_RUN_DEADLINE_MS` sets it anywhere, 0 turns it off), below the job's
+`timeout-minutes: 30`, which also pays for checkout, installs and `npm test`: past it the
+launcher prints `FAIL: the run passed its deadline of <n>s inside suite <name>` and the run
+exits 1. Twenty minutes is chosen, not measured on a runner. Windows has no launcher: there the
+bound and the deadline are the runner's own timers, and a synchronous child still blocks both.
+`runtime-py/tests/test_conformance_harness_resilience.py` holds both arms on POSIX (a suite
+blocked in a `spawnSync` of `sleep 417`, bound 1.5 s, deadline 3 s); both nodes were red before
+the watchdog, still running at 60 s.
+
 ## Reading the output
 
 ```
