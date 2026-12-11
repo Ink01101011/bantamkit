@@ -903,9 +903,12 @@ export async function run(ctx) {
         // J103-B1 (owner ruling R5, 2026-12-11): was RULED DIFFERENT (#228, job74 J74-4: the
         // reference mirrored with PyYAML, the port skips as `frontmatter`). Python's mirror now
         // reads with the generated codec alone (`parseFrontmatterCodec`), so both skip every one
-        // of these shapes: compared unruled, and each side pinned to the skip.
+        // of these shapes: compared unruled, and each side pinned to the skip. J103-B6: the codec
+        // reads a block sequence two levels down (the keeper shape), as it must to read back what
+        // it writes, so both now MIRROR keeper.md; the flow mapping and the indented `links` list
+        // (a key the store owns keeps the #120 language) are still skipped.
         {
-          name: 'native-mirror-ruled: a frontmatter only PyYAML reads — the outcomes (J103-B1: both skip)',
+          name: 'native-mirror-ruled: a frontmatter only PyYAML reads — the outcomes (J103-B1: both skip; J103-B6: both mirror keeper)',
           kind: 'json',
           expected: rpy.tuples,
           actual: rnd.tuples,
@@ -913,11 +916,11 @@ export async function run(ctx) {
         ...literalCases(
           rpy.tuples,
           rnd.tuples,
-          'native-mirror-ruled: J103-B1 both runtimes skip every codec-refused shape as frontmatter',
+          'native-mirror-ruled: J103-B1 both runtimes skip every codec-refused shape as frontmatter; J103-B6 both mirror the keeper shape',
           [
             ['mirror-skipped', 'frontmatter', null],
             ['mirror-skipped', 'frontmatter', null],
-            ['mirror-skipped', 'frontmatter', null],
+            ['mirrored', null, 'keeper'],
           ],
         ),
         {

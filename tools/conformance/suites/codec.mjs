@@ -953,6 +953,135 @@ export async function run(ctx) {
       expected: "m:\n  b: y\n  '1': x\n",
       actual: edges.index_key,
     });
+
+    // J103-B6: the codec reads back everything it writes. Until J103-B6 each of these was WRITTEN
+    // by both runtimes (the bytes above) and then REFUSED by both readers (J103-B1 measured 301 of
+    // 1,500 fuzz facts), so a save updating a hand-written fact lost it. One fact per
+    // shape class: both write the same bytes, both read them back, and each side reads back the
+    // values it was given (red on base: both refused). `{}` stays refused (owner ruling #120,
+    // FINAL, 2026-10-15) and is pinned so below.
+    const rt = (label, over) => ({ name: `rt-${label}`, description: 'd', links: [], keywords: [], extra: [], ...over, __label: label });
+    const roundTrips = [
+      rt('a block sequence under a nested key', { extra: [['metadata', { tags: ['alpha', 'beta gamma'], type: 'user' }]] }),
+      rt('a mapping two levels down', { extra: [['metadata', { origin: { tool: { name: 'claude', version: '2' } }, type: 'project' }]] }),
+      rt('a collection inside a list', { extra: [['history', [{ at: '2026-01-02', by: 'me' }, ['a', ['b']], [], 'x']]] }),
+      rt('a key the plain pattern does not take, at the root', { extra: [['True', 'x'], ['on', 'y'], ['a b', 'z'], ['ключ', 'v'], ['-x', 'w'], ['x.y', 'u']] }),
+      rt('a quoted or odd key at depth', { extra: [['metadata', { yes: 'v', 'a b': 'v', '-x': 'v', "it's": 'v', '#c': 'v' }]] }),
+      rt('a complex (? key) at the root and at depth', { extra: [['r'.repeat(123), { a: 'b' }], ['metadata', { ['k'.repeat(123)]: 'v', '': 'empty key', 'a\nb': 'multiline key' }]] }),
+      rt('a multi-line, control or wrapped scalar at depth', { extra: [['metadata', { nl: 'a\nb', two: 'a\n\nb', ctl: 'a\x01b', one: ruler, deeper: { two: ruler }, list: [ruler] }]] }),
+      rt('a value ending in --- or holding a --- line', { description: 'a subject---', links: ['link---', '---', 'a\n---\nb'], keywords: ['kw---'] }),
+    ];
+    const nodeFact = (f) => ({ name: f.name, description: f.description, type: 'project', body: 'b', links: f.links, keywords: f.keywords, last_recalled: null, created: '2026-10-13', extra: f.extra });
+    const pyRt = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: roundTrips.map(({ __label, ...f }) => f) }).results;
+    const wanted = (f) => ({ description: f.description, links: f.links, ...(f.keywords.length ? { keywords: f.keywords } : {}), ...Object.fromEntries(f.extra) });
+    const pickRead = (meta, f) => (meta === undefined ? undefined : Object.fromEntries(Object.keys(wanted(f)).map((k) => [k, meta[k] === undefined ? '<absent>' : meta[k]])));
+    roundTrips.forEach((f, i) => {
+      let text = null;
+      let node;
+      try {
+        text = factfile.formatFact(nodeFact(f));
+        node = { wrote: text, read: factfile.parseFactText(text).meta };
+      } catch (e) {
+        node = { wrote: text, refused: `${e.name}: ${e.message}` };
+      }
+      const py = pyRt[i];
+      cases.push({ name: `J103-B6 round trip, both write the same bytes: ${f.__label}`, kind: 'bytes', expected: py.wrote ?? '', actual: node.wrote ?? '' });
+      cases.push({ name: `J103-B6 round trip, both read back alike: ${f.__label}`, kind: 'json', expected: py.read ?? { refused: py.refused }, actual: node.read ?? { refused: node.refused } });
+      cases.push({ name: `J103-B6 per side: node reads back what it wrote: ${f.__label}`, kind: 'json', expected: wanted(f), actual: pickRead(node.read, f) ?? { refused: node.refused } });
+      cases.push({ name: `J103-B6 per side: runtime-py reads back what it wrote: ${f.__label}`, kind: 'json', expected: wanted(f), actual: pickRead(py.read, f) ?? { refused: py.refused } });
+    });
+    // The one class J103-B6 leaves refused: `{}` (#120's ruling names "an empty flow mapping").
+    // Both write it (PyYAML's bytes) and both refuse it on read, in the codec's sentence.
+    const emptyMap = rt('an empty mapping {}', { extra: [['top', {}]] });
+    const emptyText = factfile.formatFact(nodeFact(emptyMap));
+    let emptyNode;
+    try {
+      emptyNode = { read: factfile.parseFactText(emptyText).meta };
+    } catch (e) {
+      emptyNode = { refused: `${e.name}: ${e.message}` };
+    }
+    const [emptyPy] = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: [(({ __label, ...f }) => f)(emptyMap)] }).results;
+    cases.push({ name: 'J103-B6 {} (ruled #120): both write the same bytes', kind: 'bytes', expected: emptyPy.wrote ?? '', actual: emptyText });
+    cases.push({
+      name: 'J103-B6 {} (ruled #120): both refuse it on read, in the codec\'s sentence',
+      kind: 'json',
+      expected: { refused: emptyPy.refused },
+      actual: emptyNode,
+    });
+
+    // J103-B6: a lone-surrogate escape below the top level reads as U+FFFD on both (#212's rule,
+    // which runtime-py's `well_formed_frontmatter` always applied at every depth and Node applied
+    // to top-level values and top-level list items only).
+    const surrogate = '---\nname: n\ndescription: d\nmetadata:\n  k: "\\ud800x"\n  deeper:\n    l:\n    - "\\udc00"\n---\n\nb\n';
+    let surrogateNode;
+    try {
+      surrogateNode = { meta: factfile.parseFactText(surrogate).meta };
+    } catch (e) {
+      surrogateNode = { error: `${e.name}: ${e.message}` };
+    }
+    const [surrogatePy] = ctx.runPython(REF, { op: 'runtime_parse', texts_b64: [b64(surrogate)] }).parsed;
+    cases.push({ name: 'J103-B6 a lone surrogate escape two levels down reads as U+FFFD, side to side', kind: 'json', expected: surrogatePy.meta ?? surrogatePy, actual: surrogateNode.meta ?? surrogateNode });
+    cases.push({ name: 'J103-B6 per side: node reads a nested lone surrogate escape as U+FFFD', kind: 'json', expected: { k: '\ufffdx', deeper: { l: ['\ufffd'] } }, actual: surrogateNode.meta?.metadata ?? surrogateNode });
+
+    // J103-B6 property, both runtimes: every fact the writer accepts reads back equal. A seeded
+    // fuzz of RT_FACTS facts whose hand-written keys hold collections to depth 4 (lists, mappings,
+    // `[]`, odd and complex keys, multi-line, wrapped and `---`-holding scalars), written by each
+    // runtime's own writer and read by its own store reader. Not generated: `{}` (#120, refused
+    // by ruling), an array-index key (the writer refuses one in a nested mapping; at the root it
+    // is the class J103-B6 stopped on), a lone surrogate (#212 normalises it on read) and U+0085 /
+    // U+2028 / U+2029 (the #315 ruling keeps the spaces after them); those are ts2py-codec's.
+    const RT_FACTS = 1500;
+    let seed = 1036;
+    const rnd = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
+    const KEYS = ['k', 'a b', 'on', 'yes', 'null', 'True', "it's", '#c', '-x', 'a: b', 'ключ', '1x', 'x.y', '"q"', 'k'.repeat(125), '', 'a\nb', 'x\ty', 'tags', 'type', 'links', '<<', '~'];
+    const SC = ['v', 'a\nb', 'a\n\nb', '', ' lead', 'trail ', '12', 'yes', 'null', '2026-01-02', 'x---', '---', '--- x', 'a\n---\nb', '...', 'a: b', '#c', ruler, 'ภาษาไทย', '🐔', 'a\x01b', 'a\tb', "it's", '"dq"', '[x]', '{x}', '- x', '? x', null];
+    const coll = (d) => {
+      const r = rnd();
+      if (d >= 4 || r < 0.35) return pick(SC);
+      if (r < 0.65) return Array.from({ length: Math.floor(rnd() * 4) }, () => coll(d + 1));
+      const o = {};
+      for (let m = 1 + Math.floor(rnd() * 3); m > 0; m -= 1) o[pick(KEYS)] = coll(d + 1);
+      return o;
+    };
+    const ROOT = ['metadata', 'history', 'zz', 'ключ ключ', 'k'.repeat(124), "'q'", 'True', 'on', 'a.b', '-y'];
+    const fuzz = Array.from({ length: RT_FACTS }, (_, i) => {
+      const extra = [];
+      for (let j = Math.floor(rnd() * 4); j > 0; j -= 1) extra.push([`${pick(ROOT)}${j}`, coll(0)]);
+      return { name: `p-${i}`, description: pick(SC.filter((x) => x !== null)), links: rnd() < 0.3 ? [pick(SC.filter((x) => x !== null))] : [], keywords: [], extra };
+    });
+    const pyFuzz = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: fuzz }).results;
+    const tally = { written: 0, bytesDiffer: [], nodeRefused: [], pyRefused: [], nodeUnequal: [], pyUnequal: [], readsDiffer: [] };
+    fuzz.forEach((f, i) => {
+      let text = null;
+      let read;
+      try {
+        text = factfile.formatFact(nodeFact(f));
+        tally.written += 1;
+        read = factfile.parseFactText(text).meta;
+      } catch (e) {
+        tally.nodeRefused.push(`${i}: ${e.message}`);
+      }
+      const py = pyFuzz[i];
+      if (py.wrote !== text) tally.bytesDiffer.push(i);
+      if (py.refused !== undefined) tally.pyRefused.push(`${i}: ${py.refused}`);
+      const want = JSON.stringify(wanted(f));
+      if (read !== undefined && JSON.stringify(pickRead(read, f)) !== want) tally.nodeUnequal.push(i);
+      if (py.read !== undefined && JSON.stringify(pickRead(py.read, f)) !== want) tally.pyUnequal.push(i);
+      if (read !== undefined && py.read !== undefined && JSON.stringify(read) !== JSON.stringify(py.read)) tally.readsDiffer.push(i);
+    });
+    for (const [what, list] of Object.entries(tally)) {
+      if (what === 'written') continue;
+      cases.push({ name: `J103-B6 property (${RT_FACTS} seeded facts): ${what}`, kind: 'json', expected: [], actual: list.slice(0, 20) });
+    }
+    cases.push({ name: `J103-B6 property: node's writer accepts all ${RT_FACTS}`, kind: 'json', expected: RT_FACTS, actual: tally.written });
+    notes.push(`J103-B6 property: ${RT_FACTS} seeded facts with nested hand-written keys; node refused ${tally.nodeRefused.length}, runtime-py refused ${tally.pyRefused.length}, unequal ${tally.nodeUnequal.length}/${tally.pyUnequal.length}`);
+    notes.push(`J103-B6 round trip: ${roundTrips.length} shape classes written and read back by both; {} refused by both (#120)`);
     notes.push(`#315 nested values: ${nested.length} facts emitted by both; 2 shapes node refuses by name`);
   }
 

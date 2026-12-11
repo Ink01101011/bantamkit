@@ -671,6 +671,41 @@ function scenarios(ctx, real) {
     { create: false },
     [indexText()],
   ]);
+  // J103-B6: the codec wrote files it then refused (J103-B1: 301 of 1,500 fuzz facts). Two of the
+  // shapes a real save path reaches. (1) a save (`memory_save`'s and the CLI's) with a description, a link or a keyword that
+  // ENDS in `---`: the writer puts it on a line of its own, and the reader took that line's end
+  // for the closing fence (`text.split("---\n", 2)`), so the next save, recall or index read
+  // refused the file (`malformed fact file …: 'type'`) or read the link back as `link`.
+  // (2) a hand-written fact whose `metadata` holds a flow list: it reads, and a save that updates
+  // it rewrites it as a block sequence under a nested key, which the reader refused, so the updated
+  // fact dropped out of the store. Both read back on both sides since J103-B6 (red on base).
+  list.push([
+    'J103-B6 a saved description, link and keyword ending in --- read back as saved',
+    { dirs: ['facts', 'archive'], files: {} },
+    { create: true },
+    [
+      save('project', 'dash-one', 'a subject---', 'b'),
+      save('project', 'dash-two', 'another subject', 'b', ['link---'], ['kw---']),
+      lookup('dash-one', false),
+      lookup('dash-two', false),
+      recall('subject', 5, false),
+      indexText(),
+    ],
+  ]);
+  list.push([
+    'J103-B6 an updated hand-written fact holding nested collections still reads',
+    {
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/nested.md':
+          '---\nname: nested\ndescription: nested probe token\ntype: project\ncreated: \'2026-08-01\'\n' +
+          'last_recalled: null\nlinks: []\nmetadata:\n  tags: [a, b]\n  owner: me\n---\n\nb\n',
+      },
+      mtimes: { 'facts/nested.md': 1755990000 },
+    },
+    { create: false },
+    [save('project', 'nested', 'nested probe token, updated', 'b2'), lookup('nested', false), recall('nested probe token', 5, false), indexText()],
+  ]);
   // J103-B3 (J102-A F5): a `name` that is a LIST or a MAPPING. Until J103-B3 this was the one
   // `ruling:` left here ('a sequence where a name should be'): both runtimes read the file and
   // interpolated the collection into the index line and the file path, Python as `['a', 'b']`
@@ -890,6 +925,63 @@ async function runIn(ctx, home) {
         });
       }
     }
+  }
+
+  // J103-B6: the two round-trip scenarios above, per side against a LITERAL, because on the tree
+  // before J103-B6 both sides refused alike and the side-to-side scenarios were green.
+  {
+    const pick = (r) =>
+      r === null || r === undefined
+        ? r
+        : r.error
+          ? { error: r.error.type, message: unb64(r.error.message) }
+          : { description: unb64(r.description), links: r.links.map(unb64), keywords: (r.keywords ?? []).map(unb64) };
+    const beds = [
+      [
+        'a saved description, link and keyword ending in --- read back as saved',
+        { dirs: ['facts', 'archive'], files: {} },
+        [
+          save('project', 'dash-one', 'a subject---', 'b'),
+          save('project', 'dash-two', 'another subject', 'b', ['link---'], ['kw---']),
+          lookup('dash-one', false),
+          lookup('dash-two', false),
+        ],
+        [2, 3],
+        [
+          { description: 'a subject---', links: [], keywords: [] },
+          { description: 'another subject', links: ['link---'], keywords: ['kw---'] },
+        ],
+      ],
+      [
+        'an updated hand-written fact holding nested collections still reads',
+        {
+          dirs: ['facts', 'archive'],
+          files: {
+            'facts/nested.md':
+              "---\nname: nested\ndescription: nested probe token\ntype: project\ncreated: '2026-08-01'\n" +
+              'last_recalled: null\nlinks: []\nmetadata:\n  tags: [a, b]\n  owner: me\n---\n\nb\n',
+          },
+          mtimes: { 'facts/nested.md': 1755990000 },
+        },
+        [save('project', 'nested', 'nested probe token, updated', 'b2'), lookup('nested', false)],
+        [1],
+        [{ description: 'nested probe token, updated', links: [], keywords: [] }],
+      ],
+    ];
+    beds.forEach(([label, spec, calls, at, want], bedN) => {
+      for (const side of ['py', 'node']) {
+        const root = join(ctx.scratch, `j103-b6-${bedN}`, side);
+        materialise(root, spec);
+        const request = { op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls };
+        const results = (side === 'py' ? ctx.runPython(REF, request) : runNode(store, request)).results;
+        cases.push({
+          name: `LITERAL: J103-B6 ${side === 'py' ? 'python' : 'node'}: ${label}`,
+          kind: 'json',
+          expected: want,
+          actual: at.map((i) => pick(results[i])),
+        });
+      }
+    });
   }
 
   // J103-B3 (J102-C row 12): `VALID_TYPES` is a sorted tuple on Python, the generated value as it

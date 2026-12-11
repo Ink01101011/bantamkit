@@ -113,7 +113,8 @@ def canon_gen(value, scalar_type):
 def py_parse(path: Path) -> dict:
     try:
         text = path.read_text(encoding="utf-8")
-        _, front, body = text.split("---\n", 2)
+        # J103-B6: split as the store splits (`splitFactText`: the closing fence is a `---` line).
+        _, front, body = importlib.import_module("bantamkit._generated.factfile").split_fact_text(text)
         meta = store_module.load_frontmatter(front)
         if not isinstance(meta, dict):
             return {"error": "frontmatter is not a mapping"}

@@ -154,6 +154,35 @@ def runtime_nested_edges() -> dict:
     return out
 
 
+def runtime_roundtrip(facts: list) -> list:
+    """J103-B6: each fact written by runtime-py's own writer, then read by its own store reader.
+
+    `fact_text(Fact(...))`, then the frontmatter split as the store splits it
+    (`split_fact_text`) and read by `store.load_frontmatter`. The answer is the bytes written and
+    the values read (`jsonable`), or the refusal of either half.
+    """
+    from bantamkit._generated.factfile import split_fact_text
+    from bantamkit.memory.factcodec import fact_text
+    from bantamkit.memory.store import Fact, load_frontmatter
+
+    out = []
+    for f in facts:
+        fact = Fact(name=f["name"], description=f["description"], type="project", body="b",
+                    links=f.get("links", []), last_recalled=None, created="2026-10-13",
+                    keywords=f.get("keywords", []), extra=dict(f.get("extra", [])))
+        try:
+            text = fact_text(fact)
+        except Exception as e:  # noqa: BLE001 -- the refusal IS the answer under test
+            out.append({"wrote": None, "refused": _runtime_error(e)})
+            continue
+        try:
+            _, front, _body = split_fact_text(text)
+            out.append({"wrote": text, "read": jsonable(load_frontmatter(front))})
+        except Exception as e:  # noqa: BLE001
+            out.append({"wrote": text, "refused": _runtime_error(e)})
+    return out
+
+
 def reemit_text(text: str) -> dict:
     """Parse a fact text as `_facts` does, then write it back as `_write_fact` does.
 
@@ -223,6 +252,8 @@ def main() -> None:
     elif op == "runtime_parse":
         texts = [base64.b64decode(b).decode("utf-8") for b in request["texts_b64"]]
         json.dump({"parsed": [runtime_parse(t) for t in texts]}, sys.stdout)
+    elif op == "runtime_roundtrip":
+        json.dump({"results": runtime_roundtrip(request["facts"])}, sys.stdout)
     elif op == "runtime_nested_edges":
         json.dump(runtime_nested_edges(), sys.stdout)
     elif op == "reemit":
