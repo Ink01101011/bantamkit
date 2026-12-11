@@ -644,11 +644,57 @@ array proven a list.
   `--runtime-module` (default `._ts2py_runtime`). Adapter classes subclass the runtime's
   `_JsObject`, so modules that use them import the runtime rather than inline it.
 
+## Async functions (J103-C1, owner ruling R1 2026-12-11)
+
+Lowered by erasure: an `async function` (module level) and an async method (instance or static)
+are plain `def`s, and `await e` is `e`. The generated Python is synchronous; I/O stays behind the
+host's adapters, and an adapter function whose TypeScript answers a `Promise` says so in its row
+(`promise = true`, `host.rs`): its Python is the synchronous function answering what the Promise
+resolves to.
+
+**The rule: every async call is the operand of `await`** (`await f(x)`, `return await f(x)`,
+`(await f(x)) * 2`, inside `try` / `catch` / `finally`, a loop, a condition, a template literal, an
+argument list). An async call is a call of: an `async function` this module declares or imports
+from a compiled module of the call; a `promise = true` adapter (imported, global, or of a
+namespace-imported module); a binding (parameter, `const`, `let`) annotated with a function type
+answering a `Promise`, directly or through a type alias of one (in any module of the call:
+`type Sampler = (q: string) => Promise<unknown>`); a member any compiled module of the call
+declares async (an async method; a class field, parameter property, interface or type-literal
+member typed as a function answering a `Promise`; an interface method signature answering a
+`Promise`). Members are matched by NAME whatever the receiver, since ts2py has no type checker:
+a same-named sync member elsewhere is held to the rule too (an extra refusal, never a silent
+difference).
+
+Under the rule an awaited call has run to its end, its effects and its throw included, before
+anything after the `await` runs, on Node and in Python alike, so effects happen in the same order
+and the same exception escapes on both sides. Nothing in the subset can create or hold a Promise:
+
+| Refused | Sentence (`unsupported <construct>: <snippet>`) |
+|---|---|
+| an async call that is not the operand of `await` (dropped, held in a binding, returned without `await`, inside a conditional that is awaited) | `async call anywhere but as the operand of await` |
+| an async function (or `promise = true` adapter) named but not called | `async function used as a value (it may only be called, as the operand of await)` |
+| an async member read but not called, or destructured | `async member read as a value (it may only be called, as the operand of await)` |
+| `Promise` itself (`new Promise`, `Promise.all`, the name as a value) | `Promise (each async call is awaited where it is made)` |
+| `.then` / `.catch` / `.finally` (unless a compiled class declares the method) | `promise method .then (await the async call instead)` (`.catch`, `.finally`) |
+| a binding annotated `Promise<T>` / `PromiseLike<T>` | `Promise-typed binding (an async call is awaited where it is made)` |
+| an async arrow function (module `const`, callback, local) | `async arrow function (declare an async function instead)` |
+| `async function*` | `async generator function` |
+| `for await` | `for await` |
+| `await` at module level | `await outside an async function` |
+
+**Residual, by design (not a difference the subset can close).** On Node other code may run at an
+`await` (an event, or another request the MCP server is serving concurrently); Python's synchronous
+code cannot interleave. Within one call chain the order is the same; across concurrent callers
+on Node it is not modelled. And a Promise-answering callable that a caller passes in through a
+parameter whose annotation does not declare it so (TypeScript accepts `(q) => Promise<T>` where
+`(q) => unknown` is expected) is not seen; compiled code itself cannot make such a value, since
+every way to make one is refused above.
+
 ## Refused (not exhaustive: anything unlisted above is refused)
 
 Generator methods and arrows, `yield*`, a `yield` used as a value or inside a `try`, a generator
-call anywhere but a for-of's iterable or an array spread (J89-4a lowers the rest), `async`
-functions and `await`, `this` outside a class body,
+call anywhere but a for-of's iterable or an array spread (J89-4a lowers the rest), the async
+forms *Async functions* refuses (J103-C1 lowers the rest), `this` outside a class body,
 labelled statements / `break label` / `continue label`, any builtin or method not in the tables
 above (`Object.create`, `Math.round`, `Math.log`, `Math.pow`, `s.trimEnd()`, `s.normalize()`,
 `String.fromCharCode()`, ...; J89-2: `Math.log`, `Math.log1p` and `Math.pow` stay refused because

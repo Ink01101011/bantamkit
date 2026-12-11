@@ -68,8 +68,11 @@ TypeScript change is both halves — plus a conformance case that compares the t
 for any other feature. A shim or adapter change is still Python-side work and must keep the
 two answers identical. The halves ts2py cannot compile because they `await` a drafter
 (`skilldraft.ts`, `skillinstall.ts`, `skillmine.ts`, `skillpropose.ts`, over their generated
-`*core` modules; #316 G6) stay hand-written in both runtimes for 1.0.0, so a change there is
-two-runtime work as above (`docs/porting.md`, *G6 as it stands*). The hook's dispatch is generated
+`*core` modules; #316 G6) stay hand-written in both runtimes for now, so a change there is
+two-runtime work as above (`docs/porting.md`, *G6 as it stands*). Since J103-C1 (owner ruling R1,
+2026-12-11) ts2py accepts `async` / `await` by erasure (`tools/ts2py/SUBSET.md`, *Async
+functions*); jobs G and H move `client.ts` and these halves onto it, and until they land the
+halves are still hand-written. The hook's dispatch is generated
 (`hookadapter.ts`, #316 G7); its process steps (`hookio.ts`: stdout, the compaction and dream
 children, the update probe) are adapter rows, and its stdin shells (`hookshell.ts`,
 `bantamkit/hookadapter.py`) stay hand-written in both runtimes (owner ruling Q2).
