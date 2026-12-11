@@ -4555,6 +4555,139 @@ export async function run(ctx) {
     );
   }
 
+  // ------------------------------------------- grants-refused (J103-B7, owner ruling 2026-12-12)
+  //
+  // A refused grants config (`.bantamkit/config.yaml` beside the project store) is said to the
+  // USER, through the hook output's `systemMessage` (Claude Code: "Warning message shown to the
+  // user"), never through `additionalContext`. MEASURED BEFORE (35235543, both runtimes): the
+  // server exits 1 naming the file; SessionStart injected its index and said nothing;
+  // UserPromptSubmit printed nothing and logged an `error` record; only hook-log.jsonl held the
+  // reason. NOW: SessionStart carries the notice every time and records it in the session
+  // ledger; UserPromptSubmit carries it only when this session has not been shown it, and still
+  // injects nothing (fail-closed: a refused config is never read as "no grants"). One sentence,
+  // generated from `layers.ts`' `grantsRefusedNotice` over the reader's own refusal sentence.
+  //
+  // EVERY REFUSAL REASON the reader has (J103-B2's `grantconfig.ts` plus `loadGrants`' own), one
+  // bed each, run by both sides in turn over the SAME bed (so the notice's path is the same
+  // bytes): side to side on the whole stdout of four calls, and per side against a literal
+  // built here from the reader's sentence. A valid config is the control: no `systemMessage`.
+  {
+    const id = 'grants-refused';
+    const NOTICE =
+      "bantamkit refuses this project's memory grants config, so the MCP server cannot start " +
+      'with it and prompts get no recalled memory until it is fixed: ';
+    const GENV = { BANTAMKIT_RETENTION: 'off' };
+    const prompt = 'how does the deploy pipeline run on release day';
+    const reasons = [
+      // [label, config bytes (null: a directory), refusal sentence after `invalid memory config <cfg>: `,
+      //  or a function of (cfg, proj) for the two sentences that name a grant]
+      ['not-a-file', null, 'not a file'],
+      ['unreadable', 'extra_stores: []\n', (cfg) => `[Errno 13] Permission denied: '${cfg}'`],
+      ['not-utf8', Buffer.from([0xff, 0x0a]), "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"],
+      ['tab', 'extra_stores:\n\t- a\n', 'line 2, column 1: a tab cannot start a YAML token; indent with spaces'],
+      ['tag', '!!map\nextra_stores: []\n', 'a tag, an anchor, an alias or a second document is outside this reader'],
+      ['not-a-root-entry', 'extra_stores: []\n---\nx: 1\n', 'line 2 is not a root "key: value" mapping entry'],
+      ['null-item', 'extra_stores:\n  -\n', 'a null item in a block sequence is outside this reader'],
+      ['nested-sequence', 'extra_stores:\n  - [a]\n', 'a nested sequence is outside this reader'],
+      ['unterminated-flow', 'extra_stores: [a\n', 'an unterminated flow sequence'],
+      ['unterminated-quote', 'extra_stores: ["a]\n', 'an unterminated quoted scalar'],
+      ['flow-mapping', 'extra_stores: {a: b}\n', 'a flow mapping is outside this reader'],
+      ['trailing-after-quote', 'extra_stores: ["a" b]\n', 'trailing content after a quoted scalar'],
+      ['not-a-mapping', '[a]\n', 'expected a mapping'],
+      ['not-a-list', 'extra_stores: ../grant\n', 'extra_stores must be a list of paths'],
+      ['nul-grant', Buffer.from('extra_stores:\n  - a\u0000b\n'), 'extra_stores must be a list of paths'],
+      ['grant-missing', 'extra_stores:\n  - ../nowhere\n', (cfg, proj) => `granted store does not exist: ${join(proj, 'nowhere')} (from ${cfg})`],
+      ['grant-not-a-directory', 'extra_stores:\n  - ../afile\n', (cfg, proj) => `granted store is not a directory: ${join(proj, 'afile')} (from ${cfg})`],
+      ['valid', 'extra_stores:\n  - ../../grant\n', null],
+    ];
+    for (const [label, bytes, why] of reasons) {
+      const where = join(root, id, label);
+      rmSync(where, { recursive: true, force: true });
+      mkdirSync(where, { recursive: true });
+      const base = realpathSync(where);
+      const proj = join(base, 'proj');
+      const store = join(proj, '.bantamkit', 'memory');
+      mkdirSync(join(base, 'grant', 'facts'), { recursive: true });
+      seedStore(ctx, store, [{ type: 'project', name: 'deploy-steps', description: 'how the deploy pipeline runs on release day' }]);
+      writeFile(join(proj, 'afile'), 'not a directory\n');
+      const cfg = join(proj, '.bantamkit', 'config.yaml');
+      if (bytes === null) mkdirSync(cfg, { recursive: true });
+      else writeFileSync(cfg, bytes);
+      if (label === 'unreadable') chmodSync(cfg, 0o000);
+      const refusal =
+        why === null ? null : typeof why === 'function' && label.startsWith('grant-') ? why(cfg, proj) : `invalid memory config ${cfg}: ${typeof why === 'function' ? why(cfg) : why}`;
+      const probe = (side) => {
+        const h = home(`${id}-${label}`, side);
+        const call = (event, session) =>
+          runHook(ctx, side, {
+            payload: { hook_event_name: event, session_id: session, cwd: proj, source: 'startup', prompt },
+            cwd: proj,
+            home: h,
+            env: GENV,
+          });
+        // A: a prompt first (no SessionStart in this session), then a second prompt.
+        // B: a SessionStart, then a prompt in the same session.
+        const runs = [call('UserPromptSubmit', `${id}-a`), call('UserPromptSubmit', `${id}-a`), call('SessionStart', `${id}-b`), call('UserPromptSubmit', `${id}-b`)];
+        const out = runs.map((r) => dec(r.stdout));
+        const parsed = out.map((t) => (t ? JSON.parse(t) : null));
+        const recs = runs[3].records;
+        const ups = recs.filter((x) => x['event'] === 'UserPromptSubmit' && x['action'] === 'grants-refused');
+        const ss = recs.filter((x) => x['event'] === 'SessionStart' && 'bytes' in x);
+        return {
+          raw: { exit: runs.map((r) => r.exit), stdout: out },
+          seen: {
+            exit: runs.map((r) => r.exit),
+            keys: parsed.map((o) => (o === null ? null : Object.keys(o))),
+            systemMessage: parsed.map((o) => (o === null ? null : o['systemMessage'] ?? null)),
+            sessionIndex: parsed[2] !== null && String(parsed[2]?.hookSpecificOutput?.additionalContext ?? '').includes('[[deploy-steps]]'),
+            promptRecall: [0, 1, 3].map((i) => parsed[i] !== null && String(parsed[i]?.hookSpecificOutput?.additionalContext ?? '').includes('[project] [deploy-steps]')),
+            noticeInContext: parsed.some((o) => o !== null && String(o?.hookSpecificOutput?.additionalContext ?? '').includes('grants config')),
+            refusedRecords: ups.map((x) => ({ refusal: x['refusal'], shown: x['shown'] })),
+            sessionGrantsRefused: ss.map((x) => x['grantsRefused'] ?? null),
+            errorRecords: recs.filter((x) => x['event'] === 'error').length,
+          },
+        };
+      };
+      const py = probe('py');
+      const nd = probe('node');
+      const notice = refusal === null ? null : `${NOTICE}${refusal}`;
+      const expected =
+        notice === null
+          ? {
+              exit: [0, 0, 0, 0],
+              // The second prompt of session A repeats the fact session A was already shown (job64).
+              keys: [['hookSpecificOutput'], null, ['hookSpecificOutput'], ['hookSpecificOutput']],
+              systemMessage: [null, null, null, null],
+              sessionIndex: true,
+              promptRecall: [true, false, true],
+              noticeInContext: false,
+              refusedRecords: [],
+              sessionGrantsRefused: [null],
+              errorRecords: 0,
+            }
+          : {
+              exit: [0, 0, 0, 0],
+              keys: [['systemMessage'], null, ['hookSpecificOutput', 'systemMessage'], null],
+              systemMessage: [notice, null, notice, null],
+              sessionIndex: true,
+              promptRecall: [false, false, false],
+              noticeInContext: false,
+              refusedRecords: [
+                { refusal, shown: true },
+                { refusal, shown: false },
+                { refusal, shown: false },
+              ],
+              sessionGrantsRefused: [true],
+              errorRecords: 0,
+            };
+      cases.push(
+        { name: `${id}: ${label} — the four calls' stdout bytes and exits, side to side`, kind: 'json', expected: py.raw, actual: nd.raw },
+        ...literalCases(py.seen, nd.seen, `${id}: ${label} — ${notice === null ? 'a valid config says nothing' : 'said to the user once per session, nothing injected'}`, expected),
+      );
+      if (label === 'unreadable') chmodSync(cfg, 0o600);
+    }
+  }
+
   notes.push(
     'every hook run in this suite asserted that the adapter followed the throwaway HOME ' +
       '(both HOME and USERPROFILE) before a byte it wrote was read; a run that did not stops the suite',
