@@ -589,7 +589,7 @@ def test_a_real_venv_migrates_the_entry_its_base_interpreter_wrote(tmp_path: Pat
     python = venv / "bin" / "python"
     site = subprocess.run(
         [str(python), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
-        check=True, capture_output=True, text=True, timeout=60,
+        check=True, capture_output=True, text=True, encoding="utf-8", timeout=60,
     ).stdout.strip()
     Path(site, "zz-deps.pth").write_text(sysconfig.get_paths()["purelib"] + "\n", encoding="utf-8")
     src = str(Path(M.__file__).resolve().parent.parent)
@@ -606,7 +606,7 @@ def test_a_real_venv_migrates_the_entry_its_base_interpreter_wrote(tmp_path: Pat
         env["PYTHONPATH"] = src
         done = subprocess.run(
             [str(python), "-B", "-m", "bantamkit.mcpserver", "--install", "cursor"],
-            cwd=home, env=env, capture_output=True, text=True, timeout=120,
+            cwd=home, env=env, capture_output=True, text=True, encoding="utf-8", timeout=120,
         )
         assert done.returncode == want, done.stderr
         if want == 0:
