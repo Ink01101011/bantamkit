@@ -7,10 +7,19 @@
  * grants config with this code, not PyYAML. WAS (J89-5b to J103-B2): this module was not compiled,
  * the generated layers module reached `firstTokenTab` and `parseConfigDocument` through adapters
  * onto `yaml.safe_load`, and a document outside this reader's language (an anchor, an alias, a
- * merge key, a tag, a flow mapping, a double-quoted escape, ...) was RULED different. It is refused
- * on both runtimes now, in one sentence (`--suite recall-strings`, `J103-B2 config family, one
- * reader: ...`). The doc comments below still describe this reader as a reduction of PyYAML's
- * `safe_load`, which is what it was written against.
+ * merge key, a tag, a flow mapping, a double-quoted escape, ...) was RULED different. Both runtimes
+ * answer it alike now (`--suite recall-strings`, `J103-B2 config family, one reader: ...`).
+ *
+ * J103-BX (J103-BR M3): WAS, from J103-B2 to J103-BX, that one answer was NOT always a refusal: an
+ * anchor, an alias or a tag on an item, a nested block sequence (`- - g`), a double-quoted escape
+ * other than `\\`, `\"`, `\/` and a backslash before a blank (`"g\t"` read as `gt`, `"\x67"` as
+ * `x67`, `"a\0b"` as `a0b`) and a no-break space after an item's `-` were read as a DIFFERENT
+ * path, and failed closed only because that path rarely exists. NOW each is refused: an item or
+ * a value starting with `!`, `&` or `*` by the tag sentence, one starting with `- ` by the
+ * nested-sequence sentence, an escape by `a double-quoted escape other than \\, \", \/ and a
+ * backslash before a blank is outside this reader`, and an item marker is a `-` followed by
+ * spaces only. A grant is never a path the document did not spell. The doc comments below still
+ * describe this reader as a reduction of PyYAML's `safe_load`, which is what it was written against.
  */
 import { resolveImplicitTag } from './pyyaml.js';
 import { pyStrip } from './factfile.js';
@@ -91,7 +100,8 @@ export function firstTokenTab(text: string): [number, number] | null {
  * anchor or alias expansion, no merge key, no multi-document stream and no constructor
  * dispatch of any kind, so there is no input that makes this build an object rather than a
  * string. `yaml.safe_load` earns the name by refusing `!!python/object`; this refuses every
- * `!`, `&` and `*` by not implementing them. The reader is a single left-to-right pass over
+ * `!`, `&` and `*` by refusing them (J103-BX: an item or value starting with one is refused, not
+ * read as text). The reader is a single left-to-right pass over
  * the lines with no backtracking, so a hostile file costs time linear in its length.
  *
  * ANYTHING OUTSIDE THAT LANGUAGE RAISES rather than guessing, and that is the same stance
@@ -183,7 +193,9 @@ function scanBlockSequence(lines: string[], from: number): [ConfigScalar[] | nul
   for (;;) {
     while (i < lines.length && (pyStrip(lines[i]!) === '' || /^\s*#/.test(lines[i]!))) i += 1;
     if (i >= lines.length) break;
-    const item = /^(\s*)-(\s+|$)/.exec(lines[i]!);
+    // J103-BX (M3): indentation and the gap after `-` are SPACES (a tab is refused earlier, by
+    // `firstTokenTab`). WAS `\s`, so `-` and a no-break space read as an item, and was granted.
+    const item = /^( *)-( +|$)/.exec(lines[i]!);
     if (!item) break;
     const rest = pyStrip(stripComment(lines[i]!.slice(item[0].length)));
     if (rest === '') {
@@ -278,6 +290,12 @@ function scanValue(text: string): ConfigValue {
 /** A value that is not a flow sequence: a quoted scalar, or a plain one resolved by tag. */
 function scanScalar(text: string): ConfigScalar {
   if (text.startsWith('{')) throw new ConfigParseError('a flow mapping is outside this reader');
+  // J103-BX (M3): a tag, an anchor or an alias, and a nested block sequence, are refused here,
+  // not read as a plain scalar that spells them (`&x g`, `*x`, `!!str g`, `- g`).
+  if (text.startsWith('!') || text.startsWith('&') || text.startsWith('*')) {
+    throw new ConfigParseError('a tag, an anchor, an alias or a second document is outside this reader');
+  }
+  if (text === '-' || text.startsWith('- ')) throw new ConfigParseError('a nested sequence is outside this reader');
   if (text.startsWith("'") || text.startsWith('"')) {
     return { kind: 'str', value: unquote(text) };
   }
@@ -287,7 +305,12 @@ function scanScalar(text: string): ConfigScalar {
   return { kind: 'other', value: text };
 }
 
-/** A single-line quoted scalar: `''` is a literal quote, and `\` escapes inside `"`. */
+/**
+ * A single-line quoted scalar: `''` is a literal quote inside `'`; inside `"`, the escapes YAML
+ * maps to the character after the backslash (`\\`, `\"`, `\/`, a backslash before a space or a
+ * tab) are read, and any other is refused (J103-BX, M3: WAS read as the character after the
+ * backslash, `\t` as `t`).
+ */
 function unquote(text: string): string {
   const quote = text[0]!;
   let out = '';
@@ -307,7 +330,11 @@ function unquote(text: string): string {
       return out;
     }
     if (quote === '"' && ch === '\\') {
-      out += text[i + 1] ?? '';
+      const esc = text[i + 1] ?? '';
+      if (esc !== '' && !'\\"/ \t'.includes(esc)) {
+        throw new ConfigParseError('a double-quoted escape other than \\\\, \\", \\/ and a backslash before a blank is outside this reader');
+      }
+      out += esc;
       i += 2;
       continue;
     }

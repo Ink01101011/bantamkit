@@ -904,6 +904,16 @@ is data loss). No file that read before reads differently.
     ledger as sent and never printed, so no later prompt of the session sent it either, even after
     the config was fixed. It is now in `hookSpecificOutput.additionalContext` beside the
     `systemMessage`. Recalled memory is still withheld.
+207. **The grants config reader refuses what it misread** (J103-BX). A double-quoted escape other
+    than `\\`, `\"`, `\/` and a backslash before a blank (`"a\tb"`, `"\x41"`, `"\u0041"`, `"\0"`, `"\n"`)
+    is refused (`a double-quoted escape other than \\, \", \/ and a backslash before a blank is
+    outside this reader`); it was kept as written, so `"../a\tb"` granted a directory named with a
+    backslash and a `t`, where 0.40 (PyYAML) read a tab. An anchor, alias or tag opening a value or
+    item (`- &a ../g`, `- *a`, `- !!str ../g`, `base: &x a`) is refused (`a tag, an anchor, an alias or
+    a second document is outside this reader`), a nested item (`- - ../g`) is refused (`a nested
+    sequence is outside this reader`), and a `-` followed by a no-break space is no item (`line <n>
+    is not a root "key: value" mapping entry`); each was read as a path spelled with those
+    characters. A grant is never read that the document did not spell.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1269,6 +1279,9 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     was written, then refused by every read.
 83. **Reply-native is sent beside a refused grants config's notice** (J103-BX), as the Python
     package (its entry 206): it was recorded as sent and never printed.
+84. **The grants config reader refuses what it misread** (J103-BX), as the Python package (its entry
+    207): an unsupported double-quoted escape, an anchor, alias or tag opening a value or item, a
+    nested sequence item and a `-` before a no-break space, each read as a path before.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

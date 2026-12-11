@@ -1452,18 +1452,21 @@ export async function run(ctx) {
     const OUTSIDE = INVALID('a tag, an anchor, an alias or a second document is outside this reader');
     const MAPPING = INVALID('expected a mapping');
     const MISSING = (name) => `MemoryValidationError: granted store does not exist: <ROOT>/.bantamkit/${name} (from ${CFG})`;
+    // J103-BX (J103-BR M3): the reader's one new sentence, for a double-quoted escape it does not decode.
+    const ESCAPE = INVALID('a double-quoted escape other than \\\\, \\", \\/ and a backslash before a blank is outside this reader');
     // [label, document, python's answer before J103-B2 (PyYAML; first line), both runtimes' answer
     // since J103-B2 (first line), family]
     const FAMILY = [
-      ['an anchored grant list (the J89-5 finding)', 'extra_stores: &a [g]\n', GRANT, NOT_A_LIST, 'ruled'],
-      ['an anchored block list', 'extra_stores: &a\n- g\n', GRANT, NOT_ROOT(2), 'ruled'],
-      ['an anchored item', 'extra_stores:\n- &x g\n', GRANT, MISSING('&x g'), 'ruled'],
-      ['an alias item', 'base: &x g\nextra_stores:\n- *x\n', GRANT, MISSING('*x'), 'ruled'],
-      ['an aliased list', 'base: &x [g]\nextra_stores: *x\n', GRANT, NOT_A_LIST, 'ruled'],
-      ['a merge key', 'base: &b\n  extra_stores: [g]\n<<: *b\n', GRANT, NOT_ROOT(2), 'ruled'],
+      ['an anchored grant list (the J89-5 finding)', 'extra_stores: &a [g]\n', GRANT, OUTSIDE, 'ruled'],
+      ['an anchored block list', 'extra_stores: &a\n- g\n', GRANT, OUTSIDE, 'ruled'],
+      ['an anchored item', 'extra_stores:\n- &x g\n', GRANT, OUTSIDE, 'ruled'],
+      ['an alias item', 'base: &x g\nextra_stores:\n- *x\n', GRANT, OUTSIDE, 'ruled'],
+      ['an alias item alone (J103-BX)', 'extra_stores:\n- *x\n', 'n/a', OUTSIDE, 'ruled'],
+      ['an aliased list', 'base: &x [g]\nextra_stores: *x\n', GRANT, OUTSIDE, 'ruled'],
+      ['a merge key', 'base: &b\n  extra_stores: [g]\n<<: *b\n', GRANT, OUTSIDE, 'ruled'],
       ['a flow merge key', '<<: {extra_stores: [g]}\n', GRANT, OUTSIDE, 'ruled'],
-      ['a !!str item', 'extra_stores:\n- !!str g\n', GRANT, MISSING('!!str g'), 'ruled'],
-      ['a !!seq list', 'extra_stores: !!seq [g]\n', GRANT, NOT_A_LIST, 'ruled'],
+      ['a !!str item', 'extra_stores:\n- !!str g\n', GRANT, OUTSIDE, 'ruled'],
+      ['a !!seq list', 'extra_stores: !!seq [g]\n', GRANT, OUTSIDE, 'ruled'],
       ['a !!map root', '!!map\nextra_stores: [g]\n', GRANT, OUTSIDE, 'ruled'],
       ['a %YAML directive', '%YAML 1.1\n---\nextra_stores: [g]\n', GRANT, MAPPING, 'ruled'],
       ['a %TAG directive', '%TAG !e! tag:yaml.org,2002:\n---\nextra_stores: !e!seq [g]\n', GRANT, MAPPING, 'ruled'],
@@ -1472,8 +1475,8 @@ export async function run(ctx) {
       ['a flow mapping document', '{extra_stores: [g]}\n', GRANT, MAPPING, 'ruled'],
       ['a flow mapping under another key', 'x: {a: 1}\nextra_stores: [g]\n', GRANT, INVALID('a flow mapping is outside this reader'), 'ruled'],
       ['a nested mapping under another key', 'x:\n  a: 1\nextra_stores: [g]\n', GRANT, NOT_ROOT(2), 'ruled'],
-      ['a double-quoted \\x escape', 'extra_stores: ["\\x67"]\n', GRANT, MISSING('x67'), 'ruled'],
-      ['a double-quoted \\u escape', 'extra_stores: ["\\u0067"]\n', GRANT, MISSING('u0067'), 'ruled'],
+      ['a double-quoted \\x escape', 'extra_stores: ["\\x67"]\n', GRANT, ESCAPE, 'ruled'],
+      ['a double-quoted \\u escape', 'extra_stores: ["\\u0067"]\n', GRANT, ESCAPE, 'ruled'],
       ['a flow sequence over three lines', 'extra_stores: [\n  g\n]\n', GRANT, INVALID('an unterminated flow sequence'), 'ruled'],
       ['a double-quoted key', '"extra_stores": [g]\n', GRANT, MAPPING, 'ruled'],
       ['a single-quoted key', "'extra_stores': [g]\n", GRANT, MAPPING, 'ruled'],
@@ -1484,18 +1487,18 @@ export async function run(ctx) {
       ['a block item on the next line', 'extra_stores:\n-\n  g\n', GRANT, INVALID('a null item in a block sequence is outside this reader'), 'ruled'],
       ['a folded scalar item', 'extra_stores:\n- >-\n  g\n', GRANT, NOT_ROOT(3), 'ruled'],
       // Both refuse, in different sentences (or, for `\t`, after reading a different path).
-      ['a !!str int item', 'extra_stores:\n- !!str 3\n', MISSING('3'), MISSING('!!str 3'), 'ruled'],
-      ['a local tag', 'extra_stores: !foo [g]\n', INVALID("could not determine a constructor for the tag '!foo'"), NOT_A_LIST, 'ruled'],
+      ['a !!str int item', 'extra_stores:\n- !!str 3\n', MISSING('3'), OUTSIDE, 'ruled'],
+      ['a local tag', 'extra_stores: !foo [g]\n', INVALID("could not determine a constructor for the tag '!foo'"), OUTSIDE, 'ruled'],
       ['a second document', 'extra_stores: [g]\n---\nother: 1\n', INVALID('expected a single document in the stream'), NOT_ROOT(2), 'ruled'],
       ['a literal block scalar item', 'extra_stores:\n- |\n  g\n', `MemoryValidationError: granted store does not exist: ${G}`, NOT_ROOT(3), 'ruled'],
       ['a literal block scalar value', 'extra_stores: |\n  g\n', NOT_A_LIST, NOT_ROOT(2), 'ruled'],
-      ['a double-quoted \\t escape', 'extra_stores:\n- "g\\t"\n', MISSING('g\t'), MISSING('gt'), 'ruled'],
+      ['a double-quoted \\t escape', 'extra_stores:\n- "g\\t"\n', MISSING('g\t'), ESCAPE, 'ruled'],
       ['a plain item over two lines', 'extra_stores:\n- g\n  h\n', MISSING('g h'), NOT_ROOT(3), 'ruled'],
-      ['a !!binary item', 'extra_stores:\n- !!binary Zw==\n', NOT_A_LIST, MISSING('!!binary Zw=='), 'ruled'],
+      ['a !!binary item', 'extra_stores:\n- !!binary Zw==\n', NOT_A_LIST, OUTSIDE, 'ruled'],
       ['a list as a key', '[a]: 1\nextra_stores: [g]\n', INVALID('while constructing a mapping'), MAPPING, 'ruled'],
       ['an empty flow item', 'extra_stores: [, g]\n', INVALID('while parsing a flow node'), NOT_A_LIST, 'ruled'],
       ['a nested flow sequence', 'extra_stores: [[g]]\n', NOT_A_LIST, INVALID('a nested sequence is outside this reader'), 'ruled'],
-      ['a nested block sequence', 'extra_stores:\n- - g\n', NOT_A_LIST, MISSING('- g'), 'ruled'],
+      ['a nested block sequence', 'extra_stores:\n- - g\n', NOT_A_LIST, INVALID('a nested sequence is outside this reader'), 'ruled'],
       // Node's answer before J103-B2: `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path'
       // must be a string, Uint8Array, or URL without null bytes.` (out of `pyResolve`).
       ['a NUL character', 'extra_stores: [g\u0000]\n', INVALID('unacceptable character #x0000: special characters are not allowed'), NOT_A_LIST, 'ruled'],
@@ -1511,8 +1514,21 @@ export async function run(ctx) {
       ['an impossible hour', 'k: 2001-02-03 25:00:00\nextra_stores: [g]\n', INVALID('hour must be in 0..23'), GRANT, 'ruled'],
       ['an int of 5000 digits', `k: ${'9'.repeat(5000)}\nextra_stores: [g]\n`, INVALID('Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit'), GRANT, 'ruled'],
       ['an impossible date as a grant', 'extra_stores:\n- 2001-02-30\n', INVALID('day is out of range for month'), NOT_A_LIST, 'ruled'],
-      ['a decoded NUL in a grant', 'extra_stores: ["a\\0b"]\n', NOT_A_LIST, MISSING('a0b'), 'ruled'],
+      ['a decoded NUL in a grant', 'extra_stores: ["a\\0b"]\n', NOT_A_LIST, ESCAPE, 'ruled'],
       ['a flow sequence 1000 deep', `extra_stores: ${'['.repeat(1000)}${']'.repeat(1000)}\n`, INVALID('the document is nested too deeply to read'), INVALID('a nested sequence is outside this reader'), 'ruled'],
+      // J103-BX (J103-BR M3). WAS, J103-B2 to J103-BX, the reader READ several of the documents
+      // above as a different path (the fourth column then: `&x g`, `*x`, `!!str g`, `gt`, `x67`,
+      // `u0067`, `a0b`, `- g`), failing closed only because that directory rarely exists. Each is
+      // refused now. These rows add the no-break space after `-` (WAS granted: `\s` matched it),
+      // an anchor under an unrelated key, and the escapes the reader still decodes as YAML does.
+      ['a no-break space after an item\'s dash', 'extra_stores:\n-\u00a0g\n', 'n/a', NOT_ROOT(2), 'ruled'],
+      ['a no-break space as an item\'s indent', 'extra_stores:\n\u00a0- g\n', 'n/a', NOT_ROOT(2), 'ruled'],
+      ['an anchor under another key', 'base: &x a\nextra_stores: [g]\n', 'n/a', OUTSIDE, 'ruled'],
+      ['a \\/ escape, read as /', 'extra_stores: ["g\\/h"]\n', 'n/a', MISSING('g/h'), 'ruled'],
+      ['a \\\\ escape, read as \\', 'extra_stores: ["g\\\\h"]\n', 'n/a', MISSING('g\\h'), 'ruled'],
+      ['a \\" escape, read as "', 'extra_stores: ["g\\"h"]\n', 'n/a', MISSING('g"h'), 'ruled'],
+      ['an escaped space, read as a space', 'extra_stores: ["g\\ h"]\n', 'n/a', MISSING('g h'), 'ruled'],
+      ['a \\n escape', 'extra_stores: ["g\\nh"]\n', 'n/a', ESCAPE, 'ruled'],
     ];
     // A literal compares the first line (the third column's PyYAML diagnostics carried a rendered
     // snippet below it; Node's raw NUL message was cut before the path it quotes).

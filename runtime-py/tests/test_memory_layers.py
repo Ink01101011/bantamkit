@@ -759,8 +759,10 @@ def _config(tmp_path, text):
     "text, reason",
     [
         # PyYAML granted every one of these; the reader does not implement the construct.
-        ("extra_stores: &a [g]\n", "extra_stores must be a list of paths"),
-        ("base: &x [g]\nextra_stores: *x\n", "extra_stores must be a list of paths"),
+        # J103-BX (J103-BR M3): an anchor or alias opening a value is refused by the reader;
+        # WAS read as the text `&a [g]` / `*x`, then "extra_stores must be a list of paths".
+        ("extra_stores: &a [g]\n", _OUTSIDE),
+        ("base: &x [g]\nextra_stores: *x\n", _OUTSIDE),
         ("<<: {extra_stores: [g]}\n", _OUTSIDE),
         ("x: {a: 1}\nextra_stores: [g]\n", "a flow mapping is outside this reader"),
         ("extra_stores: [\n  g\n]\n", "an unterminated flow sequence"),
@@ -781,12 +783,13 @@ def test_a_config_outside_the_readers_language_is_refused_as_node_does(tmp_path,
 
 def test_a_config_only_pyyaml_read_no_longer_grants(tmp_path):
     # J89-5's finding: an anchored grant list was a grant on Python and a refusal on Node.
+    # J103-BX (J103-BR M3): WAS read as a grant spelled `&x g` (refused only because no such
+    # directory existed); NOW the anchor is refused by the reader, whatever is on disk.
     store, config = _config(tmp_path, "extra_stores:\n- &x g\n")
+    (store.parent / "&x g").mkdir()
     with pytest.raises(MemoryValidationError) as raised:
         load_grants(store)
-    assert str(raised.value) == (
-        f"granted store does not exist: {store.parent / '&x g'} (from {config})"
-    )
+    assert str(raised.value) == f"invalid memory config {config}: {_OUTSIDE}"
 
 
 def test_the_plain_config_still_grants(tmp_path):

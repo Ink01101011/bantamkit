@@ -9,8 +9,11 @@ converted at every crossing.
 The grants config (`config.yaml`) is read by `bantamkit/_generated/grantconfig.py`, compiled from
 `runtime-ts/src/memory/grantconfig.ts`, the reader Node runs; not by PyYAML (J103-B2, owner ruling
 R5, 2026-12-11; WAS the `firstTokenTab` / `parseConfigDocument` adapters onto `yaml.safe_load`). A
-document outside that reader's language (an anchor, an alias, a tag, a flow mapping, ...) is
-refused on both runtimes in one sentence: `docs/porting.md`, *J103-B2*; `--suite recall-strings`.
+document outside that reader's language (an anchor, an alias, a tag, a flow mapping, a
+double-quoted escape it does not decode, a nested sequence, ...) is refused on both runtimes, in
+the reader's sentence for it: `docs/porting.md`, *J103-B2* and *J103-BX*; `--suite recall-strings`.
+WAS, from J103-B2 to J103-BX: several of those (an anchor, an alias or a tag on an item, `- - g`,
+`"g\\t"`, a no-break space after `-`) were read as a different path instead (J103-BR M3).
 """
 
 from __future__ import annotations
