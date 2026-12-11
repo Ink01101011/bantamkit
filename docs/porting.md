@@ -444,7 +444,7 @@ Surprises worth keeping: `1e+17` is a **`str`**, not a float — PyYAML's float 
 | `storeId`, `skills._same`, `component._same_directory` — a lone surrogate outside U+DC80..U+DCFF (J89-1; J89-1F, #316 G3) | **WAS a difference — fixed in Python; now agreeing, so no ruling.** Before: `os.path.realpath` (or the `.encode("utf-8")` after it) raised `UnicodeEncodeError` for `s\ud800x`, out of `store_id` and out of `skill_roots`; Node answered, hashing and comparing the U+FFFD its fs writes. After: Python hands the path over through `usage.os_realpath`, which applies the G2 path policy (`_ts2py_adapters._os_char`: a code point `os.fsencode` cannot take is U+FFFD) before `os.path.realpath`, and hashes `encode("utf-8", "surrogateescape")`; so both hash U+FFFD. Pinned by `--suite recall-usage` `J89-1F storeId — a lone surrogate` and `--suite skill-layer` `J89-1F skill_roots: a home holding a lone U+D800`. The surrogateescape range is the target-specific row below. |
 | ~~G3 as Node~~: a store root holding a lone surrogate outside U+DC80..U+DCFF (J89-1; J89-1F; **closed by J89-4b**, #316 G3 U2) | **WAS RULED AS NODE — now agreeing, so no ruling.** Before generation Python raised `UnicodeEncodeError` (`surrogates not allowed`) from the first `mkdir` and wrote nothing, where Node's fs wrote U+FFFD and saved at `<base>/s�x`. Since J89-4b the generated store reaches the OS through the `pyfs` adapters, which take the G2 path policy (`_store_path` in `tools/ts2py-bantamkit/adapters.py`: a lone surrogate CPython cannot encode is U+FFFD), and the hot index adapter hands the hand-written index the same path, so both save at `s�x` and recall it (`saved`, recall 1). The `ruling:` case went STALE as designed (`--suite store`, 2 stale, 0 other failures) and is now `J89-4b a store root holding a lone U+D800 — both answer as node (was ruled G3 as Node)` with `LITERAL: J89-4b python's / node's answer for a store root holding a lone U+D800`. |
 | ~~G3 as Node~~: a store root holding a NUL (J89-1; J89-1F; **closed by J89-4b**, #316 G3 U2) | **WAS RULED AS NODE — now agreeing, so no ruling.** Before generation Python raised `ValueError: mkdir: embedded null character in path`; Node answered `MemoryValidationError: memory store could not be created: <root>; the directory is not there and this filesystem would not make it, so nothing was written`; both wrote nothing. Since J89-4b a `pyfs` adapter handed a NUL raises the `OSError` `asPyOSError` makes of Node's `ERR_INVALID_ARG_VALUE` (errno 0; `g3_store.rs` `j89_4b_store_os_seam_answers_like_node` pins its text to Node's), so the generated `ensureDirs` answers the store's own sentence on both sides. Cases: `J89-4b a store root holding a NUL — both answer as node (was ruled G3 as Node)` (the whole answer and the directory listing, which replaces the old refusal-bit companion) and a `LITERAL: J89-4b <side>'s answer …` per side. |
-| a hand-edited `!!set` value in a fact file (J100-1, #334) | **RULED 2026-12-11 (owner, PLAN.md Q4: Node's answer, refuse the file by the `!` indicator on both runtimes; it replaced R6, "as 0.40"). LANDED in J103-B5: Python moved, Node did not. Both runtimes now answer `malformed fact file <name>: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"` for every field: recall and `index_text` raise it, a save lands and names the file in `skipped`, the hot index skips the native fact by file, and the SessionStart mirror skips it as `frontmatter`; the file is left as it was. The `links` `TypeError` regression below is CLOSED. J103-B1's named hold (`factcodec.set_hold` / `_set_hold_load`, the mirror's `parse_frontmatter_codec` rebinding and its `[[rebound]]` row) is deleted, so no fact file is read with PyYAML any more. Pinned in `tools/conformance/suites/store.mjs` as ordinary enforced cases: `J103-B5 a hand-edited !!set <field>: both runtimes refuse the file — the answers` (side to side) and `J103-B5 a hand-edited !!set <field>: <side> refuses it by the ! indicator — …` (each side against the refusal), for description, links, keywords and an extra key; `test_factcodec.py::test_a_set_value_is_refused_by_the_tag_indicator`. Red proof (the new suite in a scratch rsync mirror of b567317b): 8 failures, the four side-to-side cases and the four python literals; the `links` one shows python `TypeError: 'set' object is not iterable`. Migration row 200. WAS:** UNRULED, pinned as it stands; nobody has chosen a side. An existing difference for `description`, `keywords` and an extra key; for `links`, a Python REGRESSION since #316 G3 (below), awaiting the owner.** `!!set` is a core-schema tag, like the ruled `!!str 5` (*the YAML scanner cases* above): Node's codec refuses the file by the `!` indicator, `malformed fact file <name>: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"`, so recall and `index_text` raise that sentence and a save lands with the file named in `skipped` (#120's owner ruling). Python reads it through PyYAML, which CONSTRUCTS a Python `set`, a value #120's eight shapes never produce, and the store then answers by field: a `description` is read and printed as `str()` of the set (`{'a'}`) in recall and in the index line; an extra key is read; `keywords` is refused by the store's own check (`fact '<name>' in <name>.md: keywords must be a list of strings`, recall and `index_text` raise it, a save skips the file and names it); and `links` raises `TypeError: 'set' object is not iterable` out of recall, `index_text` AND save, so a save does not land, which is the one answer here that goes against #120's "one unreadable file costs that file, not the save". **That `links` answer MOVED at #316 G3 (85c59588, the generated store) and is a regression against #120, not an existing difference** (J100-R bisected it; J100-X re-measured, CPython 3.12.13, each tree's `runtime-py/src` alone on `sys.path`): on v0.39.0, v0.40.0, v0.40.1 and 21702e93 (G3's parent) Python reads such a file, so recall answers the fact, `index_text` lists it and a save lands; on 85c59588, 2ea1bd8e and ae06d495 all three raise the `TypeError` and the save does not land. The other three fields answer the same on every one of those trees. Not fixed here: the owner rules first, and the pins below hold today's answer until then. Neither side rewrites the file. Measured 2026-12-11 on 2ea1bd8e (CPython 3.12.13, Node 26.13). Pinned in `tools/conformance/suites/store.mjs`: `ruling: J100-1 a hand-edited !!set <field> — the answers` (UNRULED DIVERGENCE) for description, links, keywords and an extra key, each with a per-side literal `J100-1 a hand-edited !!set <field>: PINNED PER SIDE — <side>'s recall, stamped recall, save, index text and the file after`; a one-member set, because `str()` of a larger one prints in hash order. Teeth, on a scratch copy: Node reading the tag reddened the four node literals and two of the rulings (STALE RULING); Python reading a set as a sorted list reddened three python literals. |
+| a hand-edited `!!set` value in a fact file (J100-1, #334) | **RULED 2026-12-11 (owner, PLAN.md Q4: Node's answer, refuse the file by the `!` indicator on both runtimes; it replaced R6, "as 0.40"). LANDED in J103-B5: Python moved, Node did not. Both runtimes now answer `malformed fact file <name>: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"` for every field: recall and `index_text` raise it, a save lands and names the file in `skipped`, the hot index skips the native fact by file, and the SessionStart mirror skips it as `frontmatter`; the file is left as it was. The `links` `TypeError` regression below is CLOSED. J103-B1's named hold (`factcodec.set_hold` / `_set_hold_load`, the mirror's `parse_frontmatter_codec` rebinding and its `[[rebound]]` row) is deleted, so no fact file is read with PyYAML any more (true since J103-BX: J103-BR m2 found `divergence.parse_fact` still splitting with `str.split` and reading with `safe_load`; it now reads through `split_fact_text` and `load_frontmatter`). Pinned in `tools/conformance/suites/store.mjs` as ordinary enforced cases: `J103-B5 a hand-edited !!set <field>: both runtimes refuse the file — the answers` (side to side) and `J103-B5 a hand-edited !!set <field>: <side> refuses it by the ! indicator — …` (each side against the refusal), for description, links, keywords and an extra key; `test_factcodec.py::test_a_set_value_is_refused_by_the_tag_indicator`. Red proof (the new suite in a scratch rsync mirror of b567317b): 8 failures, the four side-to-side cases and the four python literals; the `links` one shows python `TypeError: 'set' object is not iterable`. Migration row 200. WAS:** UNRULED, pinned as it stands; nobody has chosen a side. An existing difference for `description`, `keywords` and an extra key; for `links`, a Python REGRESSION since #316 G3 (below), awaiting the owner.** `!!set` is a core-schema tag, like the ruled `!!str 5` (*the YAML scanner cases* above): Node's codec refuses the file by the `!` indicator, `malformed fact file <name>: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"`, so recall and `index_text` raise that sentence and a save lands with the file named in `skipped` (#120's owner ruling). Python reads it through PyYAML, which CONSTRUCTS a Python `set`, a value #120's eight shapes never produce, and the store then answers by field: a `description` is read and printed as `str()` of the set (`{'a'}`) in recall and in the index line; an extra key is read; `keywords` is refused by the store's own check (`fact '<name>' in <name>.md: keywords must be a list of strings`, recall and `index_text` raise it, a save skips the file and names it); and `links` raises `TypeError: 'set' object is not iterable` out of recall, `index_text` AND save, so a save does not land, which is the one answer here that goes against #120's "one unreadable file costs that file, not the save". **That `links` answer MOVED at #316 G3 (85c59588, the generated store) and is a regression against #120, not an existing difference** (J100-R bisected it; J100-X re-measured, CPython 3.12.13, each tree's `runtime-py/src` alone on `sys.path`): on v0.39.0, v0.40.0, v0.40.1 and 21702e93 (G3's parent) Python reads such a file, so recall answers the fact, `index_text` lists it and a save lands; on 85c59588, 2ea1bd8e and ae06d495 all three raise the `TypeError` and the save does not land. The other three fields answer the same on every one of those trees. Not fixed here: the owner rules first, and the pins below hold today's answer until then. Neither side rewrites the file. Measured 2026-12-11 on 2ea1bd8e (CPython 3.12.13, Node 26.13). Pinned in `tools/conformance/suites/store.mjs`: `ruling: J100-1 a hand-edited !!set <field> — the answers` (UNRULED DIVERGENCE) for description, links, keywords and an extra key, each with a per-side literal `J100-1 a hand-edited !!set <field>: PINNED PER SIDE — <side>'s recall, stamped recall, save, index text and the file after`; a one-member set, because `str()` of a larger one prints in hash order. Teeth, on a scratch copy: Node reading the tag reddened the four node literals and two of the rulings (STALE RULING); Python reading a set as a sorted list reddened three python literals. |
 
 **#200 (job70, the touch graph) adds no row to the table above.** Every touch surface is
 compared by `touch-log`, `touch-refs`, `touch-turn`, `touch-graph`, `touch-context`, `touch-bound`,
@@ -1525,7 +1525,7 @@ reader as it stood, adapter row `parse_frontmatter_flat`). #212's normalisation 
 (`wellFormedValue`), as `store.well_formed_frontmatter` always did on Python; Node normalised top-level
 values and top-level list items only. No sentence is new.
 
-**Stopped, for the owner.** (a) `{}`: #120's ruling (2026-10-15, FINAL) names "an empty flow
+**Stopped, for the owner** (all three closed by driver decision in J103-BX, below: the writer now refuses each, and a list or mapping in `description` / `type` is malformed on read). (a) `{}`: #120's ruling (2026-10-15, FINAL) names "an empty flow
 mapping" among the shapes refused by name, and no other form the writer could emit reads back as an
 empty mapping; both still write it and refuse it (`--suite codec`: `J103-B6 {} (ruled #120): …`).
 (b) A list or mapping inside a key the store owns (`links: [[a]]`, `description:\n  a: b`): reading
@@ -1612,6 +1612,83 @@ tree): pure Python SessionStart 415.13 / 400.96 ms, UserPromptSubmit 384.04 / 38
 reversed) 93.58 / 92.92 ms for SessionStart: noise. A valid config costs nothing new: the notice is
 computed only in the `catch` of a binding that already failed. The compiled build's figures are in
 J103-B7's report.
+
+### J103-BX: J103-BR's findings closed (driver decisions 2026-12-12)
+
+J103-BR reviewed job B (J103-B1..B7) and found two defects in job B's own work (M1, M2), one class
+the grants reader misread (M3), and minors (m1-m7), plus two older defects (`links: 5`, Node's
+`FactParseError` name). Each landed with its own commit, a red proof in a scratch rsync mirror of
+a325bb80 (the tree before J103-BX) and, where an answer moves, a CHANGELOG entry and a migration row.
+
+**M1: a `description` or `type` that is a list or a mapping** (migration row 204, npm 81). WAS: read
+by both and rendered by each runtime's own `str()` / `String()` (`['a', 'b']` against `a,b`;
+`{'a': 'b'}` against `[object Object]`), and `type: [project]` failed Python's `lint` and passed
+Node's. NOW `readFact` (`store.ts`) refuses them as J103-B3 refused a non-scalar `name`:
+`malformed fact file <file>: description is not a scalar` / `type is not a scalar` (the memory-keeper
+`metadata.type` the store falls back to as well). The Python adapter `factcodec.held_meta` wrapped
+those collections as `_Opaque` text, so the check passed there; on read it no longer wraps
+`name`/`description`/`type` (`_REFUSED_IF_COLLECTION`) nor `metadata.type`. `status`, `outcome`,
+`created`, `last_recalled` holding a list are untouched (outside the rows: a `created` list still
+renders `['a']` on Python and `a` on Node, as before). **`links: 5`** (older than job B, both
+runtimes): `TypeError: 'int' object is not iterable` out of every read and `save`; NOW a truthy
+`PyScalar` (a number, `true`) is `malformed fact file <file>: links is not a list`, a falsy one is
+still `[]`, a string still reads as its characters (`list()`), as 0.40.
+
+**m1: the writer refuses what the reader refuses** (row 205, npm 82). `formatFact` checks every
+entry before emitting (`refuseUnreadable`, an explicit stack): `{}` at any depth (`cannot emit
+<path>: an empty mapping is written as {}, which does not read back`), a list or mapping inside a
+key the store owns, or a collection as `name` / `description` / `type` (`cannot emit <path>: a list
+or mapping inside a key the store owns does not read back`), and a root key that is an array index
+(`cannot emit key <k>: an array-index key is listed first by Object.entries, so the mapping no longer
+holds its own order`). `YamlEmitError`, as the emitter's other refusals. `[]` is still written.
+
+**m3: a frontmatter line ending in `---` before body text reads again** (row 201 amended). WAS
+read before J103-B6 (the old `split("---\n", 2)` closed at that line's end) and refused since.
+`splitFactText` keeps the first `---\n` after the opening; when it differs from the line-start split,
+the line-start front does not parse and the old one does, the old split is returned. Every file that
+read at bca24f9e reads again.
+
+**m5: the store-load cost J103-B6 added is closed.** `readMapping` reads a same-line value through
+`readSameLine` (no `readValue` call frame for the common `key: value` line), and the owned-key test
+runs only for a value on the following lines (`deep` is computed lazily), `extraOf` once per fact.
+Measured, pure Python, 1,000 facts, best of 7 interleaved, one process per tree: load bca24f9e
+104.44 ms, a325bb80 112.09 ms, this tree 104.38 ms (Node 34.12 / 35.17 / 34.05); `parse_frontmatter`
+per typical fact 46.46-46.72 us (bca24f9e) against 46.86-46.97 us (was 54.46). The compiled rows
+are in J103-BX's report.
+
+**M3: the grants reader refuses what it misread** (row 207, npm 84). `grantconfig.ts`: `unquote`
+accepts only `\\`, `\"`, `\/` and a backslash before a blank, and refuses any other escape in one new
+sentence, `a double-quoted escape other than \\, \", \/ and a backslash before a blank is outside
+this reader` (it was kept as written: `"a\tb"` granted a directory named `a\tb`); `scanScalar`
+refuses a value or item opening with `!`, `&` or `*` (`a tag, an anchor, an alias or a second
+document is outside this reader`, the existing sentence; this also refuses `base: &x a` under a key
+the reader otherwise ignores) and an item that is `-` or opens with `- ` (`a nested sequence is
+outside this reader`); a block item is `-` followed by spaces or the line end only, so `-` + U+00A0
+is not an item (`line <n> is not a root "key: value" mapping entry`). The two comments that said the
+reader refused these were false; they now say what it does.
+
+**M2: reply-native beside the notice** (row 206, npm 83). `userPromptSubmit`'s refused-config branch
+emits the reply-native `additionalContext` (when this prompt produced one) beside the
+`systemMessage`, so the ledger never records as sent what was not printed. **Residual, not named:**
+an error that is NOT a grants refusal is rethrown after the ledger recorded reply-native as sent, as
+before J103-BX.
+
+**m6: the status condition from one source.** `grantsCondition(projectStore)` (`layers.ts`,
+generated into `_generated/layers.py`) maps the bound project store to `{key, sentence}` or null;
+`status.ts` and `mcpserver.py` keep only the binding access. `--suite recall-strings` compares it
+side by side for every config of the family, bound on a valid config that is then replaced
+(`J103-BX the status condition …`), with a literal per side.
+
+**m2, m4.** `divergence.parse_fact` reads through `split_fact_text` and `load_frontmatter` (row 208);
+`native.py`'s docstring names `parseNative` compiled into `_generated/nativefact.py`.
+
+**m7: no change, recorded.** The widened fact reader accepts a plain simple key of 1,100 characters,
+which PyYAML refuses (its simple-key limit is 1,024); no other reading of such a key exists, so the
+codec's answer is kept (`fuzz/hostile.py`, J103-BR: every other hostile document PyYAML refuses is
+refused).
+
+**`FactParseError`'s name** (npm 80). `override name = 'FactParseError'` (`factfile.ts`): Node's
+`String(e)` began `Error: `; the generated Python class's `name` attribute moved alike.
 
 ### Pricing and the job budget (#316 G1, J87-3)
 

@@ -221,7 +221,17 @@ moved Python on 343 and Node on the same 343, all in the two rows (340) or the n
 186-187 (3); Python and Node differ on the 9 controls before and after. A 1,500-fact seeded property
 (`--suite codec`) writes and reads back every fact on both runtimes, none refused, none unequal.
 **Still refused:** `{}`, a root key that is an array index, a list or mapping inside a key the store
-owns (all three for the owner, see `docs/porting.md`).
+owns (all three refused on write too since J103-BX, row 205).
+
+**How rows 204-208 were measured (J103-BX).** Driver decisions of 2026-12-12 on J103-BR's findings.
+"Before" is a325bb80 (the tree before J103-BX), "after" this tree; CPython 3.12.13, Node v26.13.0.
+J103-B6's sweep (fact files and writes, 3,526 calls a side) moved Python and Node on the same 278
+calls each: 263 where a codec refusal's error name reads `FactParseError` (npm 80), and 15 in rows
+204-205 (the description-list control through every surface, four lists inside `links` and one `{}`
+now refused on write). J103-B7's sweep, extended with the row-207 configs and reply-native prompts
+(563 calls a side), moved the same 56 calls on each runtime: 54 in row 207, 2 in row 206; Python and
+Node answer alike on all 563 pairs before and after. Row 208 is Python only (`test_memory_divergence.py`).
+The counts on the final commit are in J103-BX's report.
 
 **The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
 and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a
