@@ -897,6 +897,13 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      `checkpoint unwritable, last log line uncommitted: [Errno 28] No space left on device:
      '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not permitted:
      '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with `chflags uchg`).
+132. **A checkpoint path that names a directory takes no lock** (#351, J101-X). Entry 120 for `..`,
+     `a/..`, an existing directory and a link to one: `clock_out` took `<parent>.lock` beside the
+     directory and swept that directory for temps before the read refused the path, so a held file
+     of that name made it wait 5 s and answer `checkpoint locked by another clock-out, nothing
+     written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a directory: '..'` at
+     once, the answer it gave otherwise, and touches nothing; `draft` answers its `already exists`
+     at once.
 
 ### Changed (npm)
 
@@ -1194,6 +1201,13 @@ Node v26.13.0, with the same input:
      uncommitted: [Errno 28] No space left on device: '<checkpoint>'` and, for an immutable
      checkpoint, `... [Errno 1] Operation not permitted: '<checkpoint>'`, both unchanged (measured
      on a full 2 MB HFS+ volume and with `chflags uchg`).
+301. **A checkpoint path that names a directory takes no lock** (#351, J101-X; the Python package's
+     entry 132). Entry 50 for `..`, `a/..`, an existing directory and a link to one: `clockOut` took
+     `<parent>.lock` beside the directory and swept that directory for temps before the read refused
+     the path, so a held file of that name made it wait 5 s and answer `checkpoint locked by another
+     clock-out, nothing written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a
+     directory: '..'` at once, the answer it gave otherwise, and touches nothing; `draft` answers
+     its `already exists` at once.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

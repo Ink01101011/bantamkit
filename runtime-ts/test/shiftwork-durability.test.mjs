@@ -78,6 +78,35 @@ test('J101-X: a draft to an existing job with a trailing slash is refused', () =
   rmSync(root, { recursive: true, force: true });
 });
 
+test('J101-X: a directory checkpoint is refused before any lock', () => {
+  // Item 6 of J101-R. Mutation: drop `targetIsDirectory` from `workingDirectoryRefusal`: the
+  // clock_outs below create `a.lock`, `a/b.lock` and `sub.lock` beside the directories.
+  const root = fresh();
+  const work = join(root, 'a', 'b');
+  mkdirSync(join(work, 'x'), { recursive: true });
+  mkdirSync(join(root, 'sub'));
+  const home = process.cwd();
+  process.chdir(work);
+  try {
+    for (const cp of ['..', 'x/..', join(root, 'sub'), `${join(root, 'sub')}/`]) {
+      for (const answer of [out(cp, 'A', { lockWaitMs: 50 }), toJs(sw.status(cp)), toJs(sw.planBatches(cp)), toJs(sw.clockIn(cp, null, {}))]) {
+        assert.equal(answer.result, 'error', JSON.stringify([cp, answer]));
+        assert.ok(answer.reason.startsWith('checkpoint unreadable: '), answer.reason);
+      }
+    }
+    for (const cp of ['..', join(root, 'sub')]) {
+      const drafted = toJs(sw.draft({ job: fromJs(JOB), tickets: fromJs([TICKET]), repo: fromJs(REPO), checkpoint: fromJs(cp), briefsDir: fromJs('bb'), write: fromJs(true) }));
+      assert.ok(drafted.reason.endsWith(' already exists; shiftwork_draft never overwrites a job'), drafted.reason);
+    }
+  } finally {
+    process.chdir(home);
+  }
+  assert.deepEqual(readdirSync(root).sort(), ['a', 'sub']);
+  assert.deepEqual(readdirSync(join(root, 'a')), ['b']);
+  assert.deepEqual(readdirSync(work), ['x']);
+  rmSync(root, { recursive: true, force: true });
+});
+
 // ------------------------------------------------------------------------------------- item 1
 
 const fsMod = (await import('node:fs')).default;

@@ -105,6 +105,7 @@ import {
   pyMkdirParents,
   pyParent,
   pyFsyncDir,
+  pyIsDir,
   pyWriteExclusiveSynced,
 } from './memory/pyfs.js';
 import { dumpJson, fromJs, parseJsonHostDepth, PyJSONDecodeError, toJs, type PyValue } from './pyjson.js';
@@ -1177,7 +1178,21 @@ export function clockOut(
  */
 function workingDirectoryRefusal(path: string): PyValue | null {
   // A directory never reads, so the refusal is always there; were it not, nothing changes.
-  return path === '.' ? readValid(path).refusal : null;
+  return path === '.' || targetIsDirectory(path) ? readValid(path).refusal : null;
+}
+
+/**
+ * J101-X (item 6 of J101-R): any checkpoint path whose target is a directory (`..`, `a/..`, an
+ * existing directory, a link to one) is refused before the lock as `.` is: `..` took
+ * `<grandparent>/<parent>.lock` and swept the grandparent for temps before the read refused it.
+ * A path the OS will not stat is not a directory here (the read answers for it, as before).
+ */
+function targetIsDirectory(path: string): boolean {
+  try {
+    return pyIsDir(realTarget(path));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1887,7 +1902,7 @@ function draftWrite(
   }
   // #351 item 7: `.` (or `./`) is the working directory, which exists: the answer below the lock,
   // given before it, so no `<cwd>.lock` is taken in the parent (`workingDirectoryRefusal`).
-  if (pyJoin(checkpoint) === '.') {
+  if (pyJoin(checkpoint) === '.' || targetIsDirectory(checkpoint)) {
     return draftError(`checkpoint ${checkpoint} already exists; shiftwork_draft never overwrites a job`, []);
   }
   const real = realTarget(checkpoint);

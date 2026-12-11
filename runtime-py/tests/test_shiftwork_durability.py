@@ -91,6 +91,27 @@ def test_351_item7_working_directory_checkpoint_is_refused_before_any_lock(tmp_p
     assert list(work.iterdir()) == []
 
 
+def test_j101x_a_directory_checkpoint_is_refused_before_any_lock(tmp_path, monkeypatch):
+    """J101-X (item 6 of J101-R): `..`, `x/..` and an existing directory are refused as `.` is,
+    before any lock or sweep: `..` from `a/b` took `<tmp>/a.lock` (and, with a user's `a.lock`
+    there, judged it). Mutation: drop `targetIsDirectory` from `workingDirectoryRefusal` and the
+    clock_outs below create the locks beside the directories."""
+    work = tmp_path / "a" / "b"
+    (work / "x").mkdir(parents=True)
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(work)
+    for cp in ("..", "x/..", str(tmp_path / "sub"), str(tmp_path / "sub") + "/"):
+        for answer in (_out(cp), ops.status(cp), ops.plan_batches(cp), ops.clock_in(cp)):
+            assert answer["result"] == "error", (cp, answer)
+            assert answer["reason"].startswith("checkpoint unreadable: "), (cp, answer)
+    for cp in ("..", str(tmp_path / "sub")):
+        drafted = ops.draft(JOB, [TICKET], REPO, checkpoint=cp, briefs_dir="bb", write=True)
+        assert drafted["reason"].endswith(" already exists; shiftwork_draft never overwrites a job")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a", "sub"]
+    assert sorted(p.name for p in (tmp_path / "a").iterdir()) == ["b"]
+    assert sorted(p.name for p in work.iterdir()) == ["x"]
+
+
 # ------------------------------------------------------------------------------------ item 1
 
 

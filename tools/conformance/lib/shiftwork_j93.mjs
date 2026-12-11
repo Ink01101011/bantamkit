@@ -828,6 +828,40 @@ for (const [label, cp] of [['empty', ''], ['dot', '.'], ['dot-slash', './']]) {
     literal: [[1, isRefusedAsUnreadable, true], [1, leftIn('work.lock'), true], [2, isRefusedAsUnreadable, true], [3, isRefusedAsUnreadable, true], [4, isRefusedAsUnreadable, true]],
   });
 }
+// J101-X (item 6 of J101-R): any path whose target is a directory is refused the same way, before
+// any lock or sweep: `..` from `a/b` took `<dir>/a.lock` (here held, so it waited and answered
+// `locked`), and an existing directory `sub` took `sub.lock`. The read's sentence is unchanged.
+for (const [label, cp, cwd, lock] of [
+  ['dot-dot', '..', '@DIR@/a/b', 'a.lock'],
+  ['a-dot-dot', 'x/..', '@DIR@/a/b', 'a/b.lock'],
+  ['existing-directory', '@DIR@/sub', null, 'sub.lock'],
+  ['existing-directory-slash', '@DIR@/sub/', null, 'sub.lock'],
+]) {
+  add({
+    name: `j101/directory-checkpoint-${label}`,
+    files: { ...ckpt(baseDoc()), 'a/b/x/keep': b64('x'), 'sub/keep': b64('x') },
+    ...(cwd ? { cwd } : {}),
+    target: cp,
+    calls: [LOCK(lock, 1, 'none'), OUT(), ST(), PL(), IN()],
+    agree: true,
+    literal: [[1, isRefusedAsUnreadable, true], [1, leftIn(lock), true], [2, isRefusedAsUnreadable, true], [3, isRefusedAsUnreadable, true], [4, isRefusedAsUnreadable, true]],
+  });
+}
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  for (const [label, cp, cwd, lock] of [['dot-dot', '..', '@DIR@/a/b', 'a.lock'], ['existing-directory', '@DIR@/sub', null, 'sub.lock']]) {
+    draftSpecs.push({
+      name: `j101/draft-directory-checkpoint-${label}`,
+      files: { 'a/b/keep': b64('x'), 'sub/keep': b64('x') },
+      ...(cwd ? { cwd } : {}),
+      calls: [LOCK(lock, 1, 'none'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: cp, briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+      agree: true,
+      literal: [[1, (v) => String(v.reason).endsWith(' already exists; shiftwork_draft never overwrites a job'), true], [1, leftIn(lock), true], [1, leftIn('b/a.md'), false]],
+    });
+  }
+}
 {
   const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
   const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
