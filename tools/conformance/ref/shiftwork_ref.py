@@ -308,18 +308,25 @@ def _j93_calls(case: dict, root: Path, target: str, steps: list[dict], subs: dic
                 value = shiftwork.plan_batches(target)
             elif fn == "clock_out":
                 CLOCK.now = call.get("now", 0)
-                value = shiftwork.clock_out(
-                    target,
-                    call["unit"],
-                    call["status"],
-                    _j93_arg(call.get("handoff_patch")),
-                    _j93_arg(call.get("history_entry")),
-                    _j93_arg(call.get("accounting")),
-                    _j93_arg(call.get("follow_ups")),
-                    _j93_arg(call.get("agreements")),
-                    _j93_arg(call.get("conclusion")),
-                    _j93_arg(call.get("agent_id")),
-                )
+                # `lock_wait_ms` (J101-1): the wait the wrapper reads from LOCK_WAIT_MS at each call
+                waited = shiftwork.LOCK_WAIT_MS
+                if "lock_wait_ms" in call:
+                    shiftwork.LOCK_WAIT_MS = call["lock_wait_ms"]
+                try:
+                    value = shiftwork.clock_out(
+                        target,
+                        call["unit"],
+                        call["status"],
+                        _j93_arg(call.get("handoff_patch")),
+                        _j93_arg(call.get("history_entry")),
+                        _j93_arg(call.get("accounting")),
+                        _j93_arg(call.get("follow_ups")),
+                        _j93_arg(call.get("agreements")),
+                        _j93_arg(call.get("conclusion")),
+                        _j93_arg(call.get("agent_id")),
+                    )
+                finally:
+                    shiftwork.LOCK_WAIT_MS = waited
             elif fn == "draft":
                 CLOCK.now = call.get("now", 0)
                 value = shiftwork.draft(**_j93_arg(call["args"]))
@@ -332,7 +339,9 @@ def _j93_calls(case: dict, root: Path, target: str, steps: list[dict], subs: dic
             elif fn == "symlink":
                 os.symlink(call["to"], root / call["link"])
             elif fn == "utime":
-                os.utime(root / call["path"], (call["t"], call["t"]))
+                # `ago` (J101-1): seconds before the real clock, for a lock judged by its real age
+                t = time.time() - call["ago"] if "ago" in call else call["t"]
+                os.utime(root / call["path"], (t, t))
             elif fn == "lock":
                 (root / call["path"]).write_bytes(_lock_text(call, subs))
             elif fn == "fault":

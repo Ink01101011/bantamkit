@@ -4595,3 +4595,33 @@ def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
     start = None if start is _JS_UNDEFINED else start
     got = _resolve(env, store=store, start=start)
     return None if got is None else str(got)
+
+
+
+
+def lock_host_name(*_):
+    import socket as _socket
+
+    try:
+        return _socket.gethostname()
+    except OSError:
+        return ""
+
+
+def pid_alive(pid, *_):
+    if _os.name == "nt":
+        return None
+    if isinstance(pid, bool) or not isinstance(pid, (int, float)) or pid != int(pid):
+        return None
+    pid = int(pid)
+    if pid <= 0 or pid > 2147483647:
+        return None
+    try:
+        _os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True

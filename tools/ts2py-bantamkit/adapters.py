@@ -5602,3 +5602,39 @@ def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
     start = None if start is _JS_UNDEFINED else start
     got = _resolve(env, store=store, start=start)
     return None if got is None else str(got)
+
+
+# #351 (J101-1): runtime-ts/src/lockhost.ts, what the checkpoint lock asks of the host.
+
+
+def lock_host_name(*_):
+    """`lockHostName` (lockhost.ts): `os.hostname()`, which is gethostname(2), as
+    `socket.gethostname()` is; '' when it fails."""
+    import socket as _socket
+
+    try:
+        return _socket.gethostname()
+    except OSError:
+        return ""
+
+
+def pid_alive(pid, *_):
+    """`pidAlive` (lockhost.ts): `kill(pid, 0)` — False only for ESRCH, True for a process that
+    exists (EPERM included), None when nothing can be said: Windows (where `os.kill` would
+    TERMINATE the process, so it is never called there) or a pid outside 1..2**31-1."""
+    if _os.name == "nt":
+        return None
+    if isinstance(pid, bool) or not isinstance(pid, (int, float)) or pid != int(pid):
+        return None
+    pid = int(pid)
+    if pid <= 0 or pid > 2147483647:
+        return None
+    try:
+        _os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True

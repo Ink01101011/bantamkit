@@ -135,6 +135,8 @@ const OUT = (id = 'N1', status = 'done', over = {}) => ({
 });
 const WRITE = (path, content) => ({ fn: 'write', path, content: b64(content) });
 const AGED = (path, secondsOld) => ({ fn: 'utime', path, t: NOW - secondsOld });
+/** J101-1: `secondsOld` before the REAL clock (AGED is before the fixed NOW, years ago). */
+const AGO = (path, secondsOld) => ({ fn: 'utime', path, ago: secondsOld });
 const ST = () => ({ fn: 'status' });
 const PL = () => ({ fn: 'plan' });
 
@@ -208,7 +210,9 @@ add({
 add({
   name: 'lock/stale-symlink-to-a-stale-file',
   files: ckpt(baseDoc()),
-  calls: [WRITE('real.lock', '1\n'), AGED('real.lock', 100), { fn: 'symlink', to: 'real.lock', link: 'checkpoint.json.lock' }, OUT()],
+  // J101-1: the stale lock's holder is a reaped child (0.40.x-shaped), not pid 1, which is alive and
+  // so, since #351 item 2, keeps a 0.40.x lock for ten stale windows
+  calls: [{ fn: 'lock', path: 'real.lock', pid: 'dead', host: 'none' }, AGED('real.lock', 100), { fn: 'symlink', to: 'real.lock', link: 'checkpoint.json.lock' }, OUT()],
   agree: true,
 });
 add({
@@ -749,7 +753,8 @@ const draftSpecs = [];
   dspec('write/checkpoint-with-dot-dot', at({ checkpoint: '@DIR@/x/../job.json' }), [], { agree: true });
   dspec('write/name-300-long', at({ checkpoint: `@DIR@/${'c'.repeat(300)}.json` }), [], { agree: true });
   dspec('write/ticket-id-astral', at({ tickets: [T('\ud83d\ude00')] }), [], { agree: true });
-  dspec('write/stale-lock-is-taken-over', at(), [WRITE('job.json.lock', '1\n'), AGED('job.json.lock', 100)], { agree: true });
+  // J101-1: a reaped child's 0.40.x lock, not pid 1's (alive: ten windows since #351 item 2)
+  dspec('write/stale-lock-is-taken-over', at(), [{ fn: 'lock', path: 'job.json.lock', pid: 'dead', host: 'none' }, AGED('job.json.lock', 100)], { agree: true });
   // groups 14 and 16, settled by J93-2: a NUL or a lone surrogate in a drafted path, or a lone
   // surrogate in a brief's text, is refused before anything is written (the name keeps J93-1's)
   const ds = (name, args, pre = []) => dspec(`settled/${name}`, args, pre, { agree: true });
@@ -884,6 +889,30 @@ add({
     literal: [[1, (v) => v.result, 'draft'], [1, leftIn('job.json.lock'), false], [1, leftIn('job.json'), true]],
   });
 }
+
+// ---- item 2: a lock is judged by its holder. One that names this host and a pid no process
+// holds (a reaped child) is a dead holder's and is taken at once; 2ea1bd8e judged by mtime alone
+// and waited LOCK_WAIT_MS. A live holder here, any holder on another host, a 0.40.x lock
+// (`<pid>\n`: no host, so its pid proves nothing) and an unreadable one are judged by age; a
+// 0.40.x lock whose pid is alive here is given ten windows, because 0.40.x never refreshes it.
+const LOCKED = 'error: checkpoint locked by another clock-out, nothing written: <dir>/checkpoint.json.lock';
+const lockSpec = (name, setup, step1) =>
+  add({
+    name: `j101/lock-${name}`,
+    files: ckpt(baseDoc()),
+    calls: [...setup, OUT('N1', 'done', { lock_wait_ms: 300 })],
+    agree: true,
+    literal: [[setup.length, (v) => (v.result === 'ok' ? 'ok' : v.reason.startsWith('checkpoint locked by another clock-out') ? 'locked' : v.reason), step1]],
+  });
+lockSpec('dead-holder-on-this-host-is-taken-at-once', [LOCK('checkpoint.json.lock', 'dead', 'here')], 'ok');
+lockSpec('live-holder-on-this-host-is-waited-on', [LOCK('checkpoint.json.lock', 'live', 'here')], 'locked');
+lockSpec('dead-pid-on-another-host-is-waited-on', [LOCK('checkpoint.json.lock', 'dead', 'other')], 'locked');
+lockSpec('dead-pid-on-another-host-past-the-window-is-taken', [LOCK('checkpoint.json.lock', 'dead', 'other'), AGO('checkpoint.json.lock', 100)], 'ok');
+lockSpec('0.40-lock-with-a-dead-pid-is-waited-on', [LOCK('checkpoint.json.lock', 'dead', 'none')], 'locked');
+lockSpec('0.40-lock-with-a-live-pid-past-one-window-is-waited-on', [LOCK('checkpoint.json.lock', 'live', 'none'), AGO('checkpoint.json.lock', 100)], 'locked');
+lockSpec('0.40-lock-with-a-live-pid-past-ten-windows-is-taken', [LOCK('checkpoint.json.lock', 'live', 'none'), AGO('checkpoint.json.lock', 400)], 'ok');
+lockSpec('garbage-lock-is-waited-on', [WRITE('checkpoint.json.lock', 'not a pid\n')], 'locked');
+lockSpec('pid-zero-lock-is-waited-on', [WRITE('checkpoint.json.lock', '0\nh\n0123456789abcdef\n')], 'locked');
 
 export const J93_SPECS = specs;
 export const J93_DRAFT_SPECS = draftSpecs;
@@ -1118,6 +1147,7 @@ export async function j93Run(ctx, list, refPath, label) {
             ...(call.agreements ? { agreements: arg(call.agreements) } : {}),
             ...(call.conclusion ? { conclusion: arg(call.conclusion) } : {}),
             ...(call.agent_id ? { agentId: arg(call.agent_id) } : {}),
+            ...(call.lock_wait_ms !== undefined ? { lockWaitMs: call.lock_wait_ms } : {}),
           });
         } else if (call.fn === 'draft') {
           const a = arg(call.args);
@@ -1129,7 +1159,11 @@ export async function j93Run(ctx, list, refPath, label) {
           writeFileSync(p, ub(call.content));
         } else if (call.fn === 'mkdir') mkdirSync(join(c.dir, call.path), { recursive: true });
         else if (call.fn === 'symlink') symlinkSync(call.to, join(c.dir, call.link));
-        else if (call.fn === 'utime') utimesSync(join(c.dir, call.path), call.t, call.t);
+        else if (call.fn === 'utime') {
+          // `ago` (J101-1): seconds before the real clock, for a lock judged by its real age
+          const t = call.ago !== undefined ? Date.now() / 1000 - call.ago : call.t;
+          utimesSync(join(c.dir, call.path), t, t);
+        }
         else if (call.fn === 'lock') writeFileSync(join(c.dir, call.path), lockText(call, subs));
         else if (call.fn === 'fault') {
           const trace = fault(call.kind, c.dir);

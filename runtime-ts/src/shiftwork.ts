@@ -85,7 +85,7 @@ import { schemaError } from './contract.js';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { closeSync, openSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import {
   pyAppendText,
@@ -113,6 +113,9 @@ import { checkSchema, PyJsonSchemaUnsupported } from './pyjsonschema.js';
 import { pyTruthy } from './pysem.js';
 import { CANDIDATE_DIMENSIONS, spent } from './experiment.js';
 import { searchArchived } from './storage/retention.js';
+import { statStamp } from './storage/statstamp.js';
+// #351 (J101-1): what the lock asks of the host, an adapter module (not compiled).
+import { lockHostName, pidAlive } from './lockhost.js';
 // J93-3 (#316 G5): the pure half, generated for Python; this module is the I/O half around it.
 import {
   accountingRefusal,
@@ -343,6 +346,13 @@ export interface ClockOptions {
 export const LOCK_WAIT_MS = 5000;
 export const LOCK_STALE_MS = 30_000;
 export const LOCK_POLL_MS = 5;
+/**
+ * #351 item 2: a 0.40.x lock (`<pid>\n`, no host) whose pid is alive here is given this many
+ * stale windows: a 0.40.x holder never refreshes its lock, so the stale window alone would rob a
+ * live one that runs past it, and its rename would then overwrite the robber's write. Past ten
+ * windows (5 minutes) it is taken as hung, or as a pid reused by another process.
+ */
+export const LOCK_LEGACY_LIVE_WINDOWS = 10;
 
 // ------------------------------------------------------------------------ F6: the ledger
 
@@ -1188,7 +1198,8 @@ function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: Py
     } catch (e) {
       if ((e as { code?: string })?.code !== 'EEXIST') return { held: false, refusal: null };
       try {
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
+        const seen = lockSeen(lock);
+        if (seen !== null && lockIsStale(seen, LOCK_STALE_MS)) unlinkSync(lock);
       } catch {
         /* released between the open and the stat: go round again */
       }
@@ -1202,7 +1213,7 @@ function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: Py
     // and blocked every writer for the stale window. It is removed, and the clock-out goes on
     // as it does when the directory refuses the lock file itself: unlocked, so the write that
     // follows answers the cause in its own sentence (the ENOSPC sentences keep their bytes).
-    if (!writeLockFile(fd, `${process.pid}\n`)) {
+    if (!writeLockFile(fd, lockContent())) {
       try {
         unlinkSync(lock);
       } catch {
@@ -1212,6 +1223,72 @@ function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: Py
     }
     return { held: true, refusal: null };
   }
+}
+
+const LOCK_PID = /^[1-9][0-9]{0,9}$/;
+const LOCK_HOST = /^[!-~]+$/;
+const LOCK_NONCE = /^[0-9a-f]{16}$/;
+
+/**
+ * #351 item 2: what a lock holds, `<pid>\n<host>\n<nonce>\n` — the holder's pid, the host it runs
+ * on (`?` when the host has no printable ASCII name), and 16 random hex digits that make each
+ * lock's bytes its own. The first line is still the pid alone, as 0.40.x wrote it.
+ */
+function lockContent(): string {
+  const host = lockHostName();
+  return `${process.pid}\n${LOCK_HOST.test(host) ? host : '?'}\n${randomBytes(8).toString('hex')}\n`;
+}
+
+/** The holder a lock's text names: its pid and host, `legacy` for 0.40.x's `<pid>\n`. */
+interface LockHolder {
+  pid: number | null;
+  host: string | null;
+  legacy: boolean;
+}
+
+function lockHolder(text: string): LockHolder {
+  const lines = text.split('\n');
+  const first = lines[0]!;
+  const pid = LOCK_PID.test(first) && Number(first) <= 2147483647 ? Number(first) : null;
+  if (pid !== null && lines.length === 2 && lines[1] === '') return { pid, host: null, legacy: true };
+  if (pid !== null && lines.length === 4 && lines[3] === '' && lines[1] !== '?' && LOCK_HOST.test(lines[1]!) && LOCK_NONCE.test(lines[2]!)) {
+    return { pid, host: lines[1]!, legacy: false };
+  }
+  return { pid: null, host: null, legacy: false };
+}
+
+/** A lock as a waiter saw it: `stamp` (mtime, size, inode), its `body` (text), its age. */
+interface LockSeen {
+  stamp: string;
+  body: string;
+  ageMs: number;
+}
+
+/** `lock` as it is now, or null when it is gone or cannot be read. The stamp is read FIRST. */
+function lockSeen(lock: string): LockSeen | null {
+  try {
+    const stamp = statStamp(lock);
+    const body = readFileSync(lock, 'utf8');
+    return { stamp, body, ageMs: Date.now() - statSync(lock).mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #351 item 2: is the lock seen a dead holder's? Its holder is PROVABLY dead when the lock names
+ * this host and the OS answers that no process has its pid (`pidAlive` false: kill(pid, 0) is
+ * ESRCH): stale at once. Otherwise only its age can tell, and a live holder keeps it young (its
+ * heartbeat, item 4), so a lock older than `staleMs` is one whose holder stopped refreshing it:
+ * dead on another host, frozen, or a pid reused by another process. A 0.40.x lock names no host
+ * and is never refreshed: its pid alive here gives it `LOCK_LEGACY_LIVE_WINDOWS` windows, else
+ * one, as 0.40.x itself judges. Windows never answers a pid (`pidAlive` null): age alone.
+ */
+function lockIsStale(seen: LockSeen, staleMs: number): boolean {
+  const holder = lockHolder(seen.body);
+  if (holder.pid !== null && holder.host !== null && holder.host === lockHostName() && pidAlive(holder.pid) === false) return true;
+  if (holder.legacy && pidAlive(holder.pid!) === true) return seen.ageMs > staleMs * LOCK_LEGACY_LIVE_WINDOWS;
+  return seen.ageMs > staleMs;
 }
 
 /** Write `content` (ASCII) into the new lock `fd` and close it: whether all of it was written. */

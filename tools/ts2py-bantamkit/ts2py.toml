@@ -1955,3 +1955,20 @@ name = "XmlEncodingError"
 py_name = "DocXmlEncodingError"
 kind = "error-class"
 why = "Python is the reference: the `LookupError` expat raises for a declared encoding it has no decoder for (its doc comment); re-exported only (the Python parse lets the `LookupError` itself escape)."
+
+
+# J101-1 (#351): what the checkpoint lock asks of the host (runtime-ts/src/lockhost.ts, an adapter
+# module like retentionfs.ts: not compiled, its CPython body in adapters.py).
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "lockHostName"
+py_name = "lock_host_name"
+kind = "function"
+why = "Node builtin (#351 item 2): `os.hostname()` is gethostname(2) (libuv `uv_os_gethostname`), which `socket.gethostname()` calls; '' when it fails. The lock records it so a waiter asks about the holder's pid only on the holder's own host. Windows unmeasured (the name only matters where `pidAlive` answers, which is not Windows)."
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "pidAlive"
+py_name = "pid_alive"
+kind = "function"
+why = "Node builtin (#351 item 2): `process.kill(pid, 0)` is kill(2) with signal 0, `os.kill(pid, 0)` the same call: ESRCH answers false (no such process), success or EPERM true (it exists), anything else null. On Windows neither side asks (null): CPython's `os.kill` there calls TerminateProcess for a signal that is not a console event, so it would kill the holder. A pid outside 1..2^31-1 is null on both, so kill(0) or kill(-1) is never sent. `--suite shiftwork` (`j101/lock-*`) holds both sides to the same answers for a reaped child's pid and a live one."

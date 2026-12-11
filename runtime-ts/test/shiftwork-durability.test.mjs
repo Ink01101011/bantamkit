@@ -158,3 +158,54 @@ test('#351 item 5: a lock whose pid line cannot be written is removed', () => {
   assert.equal(out(path, 'B', { lockWaitMs: 50 }).result, 'ok');
   rmSync(root, { recursive: true, force: true });
 });
+
+// ------------------------------------------------------------------------------------- item 2
+
+const { spawnSync } = await import('node:child_process');
+const { hostname } = await import('node:os');
+const deadPid = () => spawnSync(process.execPath, ['-e', '0']).pid;
+
+test('#351 item 2: a dead holder on this host is taken at once', () => {
+  // Mutation: drop the `pidAlive(...) === false` arm of `lockIsStale`: this clock_out waits and
+  // answers `checkpoint locked by another clock-out`.
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  writeFileSync(`${path}.lock`, `${deadPid()}\n${hostname()}\n0123456789abcdef\n`);
+  const began = performance.now();
+  assert.equal(out(path, 'A', { lockWaitMs: 3000 }).result, 'ok');
+  assert.ok(performance.now() - began < 2500);
+  assert.equal(readdirSync(root).includes('cp.json.lock'), false);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#351 item 2: a holder that is not provably dead is waited on', () => {
+  for (const text of [
+    `${process.pid}\n${hostname()}\n0123456789abcdef\n`,
+    `${deadPid()}\nhost-that-is-not-this-one.invalid\n0123456789abcdef\n`,
+    `${deadPid()}\n`,
+    'garbage\n',
+  ]) {
+    const root = fresh();
+    const path = checkpoint(join(root, 'cp.json'));
+    writeFileSync(`${path}.lock`, text);
+    const answer = out(path, 'A', { lockWaitMs: 50 });
+    assert.ok(String(answer.reason).startsWith('checkpoint locked by another clock-out'), JSON.stringify([text, answer]));
+    assert.equal(readFileSync(`${path}.lock`, 'utf8'), text);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('#351 item 2: a live 0.40.x holder is given ten windows', () => {
+  // Mutation: drop the `holder.legacy` arm of `lockIsStale`: the 100 s old lock is taken.
+  const { utimesSync } = fsMod;
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'));
+  writeFileSync(`${path}.lock`, `${process.pid}\n`);
+  let old = Date.now() / 1000 - 100;
+  utimesSync(`${path}.lock`, old, old);
+  assert.ok(String(out(path, 'A', { lockWaitMs: 50 }).reason).startsWith('checkpoint locked by another clock-out'));
+  old = Date.now() / 1000 - 400;
+  utimesSync(`${path}.lock`, old, old);
+  assert.equal(out(path, 'A', { lockWaitMs: 50 }).result, 'ok');
+  rmSync(root, { recursive: true, force: true });
+});

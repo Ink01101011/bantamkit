@@ -176,3 +176,75 @@ def _ino(path: Path) -> int | None:
         return path.stat().st_ino
     except OSError:
         return None
+
+
+# ------------------------------------------------------------------------------------ item 2
+
+
+def _dead_pid() -> int:
+    """A pid no process holds: a child this test started and reaped."""
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-c", "0"])
+    child.wait()
+    return child.pid
+
+
+def test_351_item2_a_dead_holder_on_this_host_is_taken_at_once(tmp_path, monkeypatch):
+    """A fresh lock whose holder is dead (this host, a reaped pid) blocked every writer for the
+    30 s stale window. Mutation: drop the `pidAlive(...) === false` arm of `lockIsStale` and this
+    clock_out waits LOCK_WAIT_MS and answers `checkpoint locked by another clock-out`."""
+    import socket
+    import time
+
+    path = _checkpoint(tmp_path / "cp.json")
+    lock = tmp_path / "cp.json.lock"
+    lock.write_text(f"{_dead_pid()}\n{socket.gethostname()}\n0123456789abcdef\n", encoding="utf-8")
+    monkeypatch.setattr(ops, "LOCK_WAIT_MS", 3000)
+    began = time.monotonic()
+    assert _out(path)["result"] == "ok"
+    assert time.monotonic() - began < 2.5
+    assert not lock.exists()
+
+
+def test_351_item2_a_holder_that_is_not_provably_dead_is_waited_on(tmp_path, monkeypatch):
+    """A live holder here, a dead pid on another host, a 0.40.x lock (no host) and garbage are
+    judged by age alone, and each of these is fresh: refused, the lock left as it was."""
+    import os
+    import socket
+
+    monkeypatch.setattr(ops, "LOCK_WAIT_MS", 50)
+    for text in (
+        f"{os.getpid()}\n{socket.gethostname()}\n0123456789abcdef\n",
+        f"{_dead_pid()}\nhost-that-is-not-this-one.invalid\n0123456789abcdef\n",
+        f"{_dead_pid()}\n",
+        "garbage\n",
+    ):
+        path = _checkpoint(tmp_path / "cp.json")
+        lock = tmp_path / "cp.json.lock"
+        lock.write_text(text, encoding="utf-8")
+        answer = _out(path)
+        assert answer["reason"].startswith("checkpoint locked by another clock-out"), (text, answer)
+        assert lock.read_text(encoding="utf-8") == text
+        lock.unlink()
+
+
+def test_351_item2_a_live_0_40_holder_is_given_ten_windows(tmp_path, monkeypatch):
+    """0.40.x never refreshes its lock, so its live holder is not robbed after one window (its
+    rename would then overwrite the robber's write); after ten it is. Mutation: drop the
+    `holder.legacy` arm of `lockIsStale` and the 100 s old lock below is taken."""
+    import os
+    import time
+
+    monkeypatch.setattr(ops, "LOCK_WAIT_MS", 50)
+    path = _checkpoint(tmp_path / "cp.json")
+    lock = tmp_path / "cp.json.lock"
+    lock.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    old = time.time() - 100
+    os.utime(lock, (old, old))
+    assert _out(path)["reason"].startswith("checkpoint locked by another clock-out")
+    old = time.time() - 400
+    os.utime(lock, (old, old))
+    assert _out(path)["result"] == "ok"
+    assert not lock.exists()
