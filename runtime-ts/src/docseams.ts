@@ -1132,6 +1132,47 @@ const CP1252_HIGH = [
 interface XmlWidth {
   unit: number;
   bom: number;
+  /**
+   * Whether expat converts the document to its internal UTF-8 as it reads (J103-A4, J102-A U6
+   * (e)): any encoding but its own `UTF-8` and `US-ASCII` (UTF-16, ISO-8859-1, and every name
+   * it hands Python's unknown-encoding handler, `utf8` and `ascii` included); a label the Python
+   * half decodes itself (`PORT_DECODED_XML_LABELS`) reaches expat as UTF-8.
+   */
+  converted: boolean;
+}
+
+/**
+ * Expat's default-handler chunk (J103-A4, J102-A U6 (e)), for a document expat converts
+ * (`XmlWidth.converted`): a markup-declaration literal of the internal subset that no handler
+ * takes (an entity value, general or parameter, a duplicate one too; an `ATTLIST` default; an
+ * `ENTITY` / `NOTATION` system literal; not the `DOCTYPE`'s own) is handed to `_elementtree`'s
+ * default handler in pieces of at most 1,024 bytes of whole UTF-8 characters, from its opening
+ * quote, and a piece of two bytes or more that starts with `&` is taken for an entity reference
+ * and refused "undefined entity" with the piece's first 100 bytes. `literal` is the literal's
+ * text with its quotes, as the document spells it (a CR of a CRLF counted). Measured against
+ * expat 2.6.3 / CPython 3.12.13: refused at `&` 1,024 and 2,048 bytes into the literal.
+ */
+function expatChunkCheck(literal: string): void {
+  const pieces: [number, number][] = [];
+  let from = 0;
+  let size = 0;
+  let k = 0;
+  for (const ch of literal) {
+    const len = utf8Length(ch);
+    if (size + len > 1024) {
+      pieces.push([from, k]);
+      from = k;
+      size = 0;
+    }
+    size += len;
+    k += ch.length;
+  }
+  pieces.push([from, k]);
+  for (const [lo, hi] of pieces) {
+    if (literal[lo] !== '&' || utf8Length(literal.slice(lo, hi)) < 2) continue;
+    const head = Buffer.from(literal.slice(lo, hi), 'utf8').subarray(0, 100).toString('utf8');
+    throw new XmlParseError(`undefined entity ${head}`);
+  }
 }
 
 /**
@@ -1184,10 +1225,11 @@ const XML_DECL =
  * Every other name goes to `TextDecoder`, which has the single-byte codecs CPython has
  * (windows-125x, iso-8859-x, koi8) but not utf-7 — the docs/porting.md utf-7 row.
  */
-function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0 }): string {
+function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0, converted: false }): string {
   let bytes = data;
   width.unit = 1;
   width.bom = 0;
+  width.converted = true;
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     bytes = bytes.subarray(3);
     width.bom = 3;
@@ -1214,6 +1256,7 @@ function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0 }
     encoding = m[3] === undefined ? null : m[3].toLowerCase();
   }
   const name = (encoding ?? 'utf-8').replace(/_/g, '-');
+  width.converted = !(encoding === null || encoding === 'utf-8' || encoding === 'us-ascii' || PORT_DECODED_XML_LABELS.has(name));
   if (['utf-8', 'utf8'].includes(name)) {
     width.unit = 0;
     const scan = utf8Scan(bytes, true);
@@ -1366,14 +1409,37 @@ function reservedPiTarget(text: string, at: number): boolean {
  * inside the subset are skipped, so an `<!ENTITY>` inside a comment declares nothing.
  * Measured against `ET.fromstring` on fourteen subset shapes (job43 G2).
  */
-function parseDoctype(src: string, at: number): { end: number; entities: EntityMap } {
+/** Whether an entity value's `&` references are all well-formed and it holds no `%`. */
+function entityValueStorable(value: string): boolean {
+  if (value.includes('%')) return false;
+  let k = 0;
+  for (;;) {
+    const amp = value.indexOf('&', k);
+    if (amp < 0) return true;
+    const semi = value.indexOf(';', amp + 1);
+    if (semi < 0) return false;
+    const body = value.slice(amp + 1, semi);
+    if (!/^#x[0-9a-fA-F]+$|^#[0-9]+$|^[A-Za-z_:][-.:A-Za-z0-9_]*$/.test(body)) return false;
+    k = semi + 1;
+  }
+}
+
+function parseDoctype(
+  src: string,
+  at: number,
+  literal: ((open: number, close: number) => void) | null = null,
+): { end: number; entities: EntityMap } {
   const entities: EntityMap = new Map();
   const n = src.length;
   let i = at + 2;
+  // `inSubset`: a literal of a markup declaration, which `literal` sees (U6 (e)); the
+  // `DOCTYPE`'s own external identifier is not one.
+  let inSubset = false;
   const skipQuoted = (): void => {
     const q = src[i] as string;
     const close = src.indexOf(q, i + 1);
     if (close < 0) throw new XmlParseError('unterminated declaration');
+    if (inSubset && literal !== null) literal(i, close);
     i = close + 1;
   };
   // The prolog of the declaration: up to `[` or `>`, honouring quoted external identifiers.
@@ -1387,6 +1453,7 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
   if (i >= n) throw new XmlParseError('unterminated declaration');
   if (src[i] === '>') return { end: i + 1, entities };
   i += 1;
+  inSubset = true;
   for (;;) {
     while (i < n && ' \t\n'.includes(src[i] as string)) i += 1;
     if (i >= n) throw new XmlParseError('unterminated declaration');
@@ -1432,6 +1499,9 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
         const q = src[i] as string;
         const close = src.indexOf(q, i + 1);
         if (close < 0) throw new XmlParseError('unterminated declaration');
+        // Expat stores an entity value (its references checked) before the default handler
+        // sees it: a value it refuses there is refused as before, not by the chunk (U6 (e)).
+        if (literal !== null && entityValueStorable(src.slice(i + 1, close))) literal(i, close);
         if (!parameter) {
           name = m[0];
           value = src.slice(i + 1, close);
@@ -1492,7 +1562,7 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
  * expanded is "recursive entity reference". Measured against `ET.fromstring` (job43 G2).
  */
 export function parseXml(data: Uint8Array): XmlElement {
-  const width: XmlWidth = { unit: 0, bom: 0 };
+  const width: XmlWidth = { unit: 0, bom: 0, converted: false };
   const decoded = decodeXmlSource(data, width);
   const src = decoded.replace(/\r\n?/g, '\n');
   if (NOT_XML_CHAR.test(src)) throw new XmlParseError('not well-formed (invalid token)');
@@ -1513,6 +1583,21 @@ export function parseXml(data: Uint8Array): XmlElement {
       else out += 1;
     }
   }
+  // U6 (e): a literal's text as the document spells it, a removed CR put back (`src` position
+  // `p` is `decoded` position `p` plus the CRs removed at or before it).
+  const decodedAt = (pos: number): number => {
+    let lo = 0;
+    let hi = removedCr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((removedCr[mid] as number) <= pos) lo = mid + 1;
+      else hi = mid;
+    }
+    return pos + lo;
+  };
+  const chunkCheck = width.converted
+    ? (open: number, close: number): void => expatChunkCheck(decoded.slice(decodedAt(open), decodedAt(close) + 1))
+    : null;
   let directPos = 0;
   let directBytes = 0;
   let crSeen = 0;
@@ -1668,7 +1753,7 @@ export function parseXml(data: Uint8Array): XmlElement {
           fail('not well-formed (invalid token)');
         }
         doctypeSeen = true;
-        const doctype = parseDoctype(text, i);
+        const doctype = parseDoctype(text, i, inEntity ? null : chunkCheck);
         entities = doctype.entities;
         i = doctype.end;
         continue;

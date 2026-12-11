@@ -1,24 +1,4 @@
 {
- "j103-xml-entity-chunk-latin1.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR DocumentReadError: j103-xml-entity-chunk-latin1.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=1024 rows=1:0014c7f44574c59c omissions=[]"
-  }
- },
- "j103-xml-entity-chunk-utf16.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR DocumentReadError: j103-xml-entity-chunk-utf16.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=1024 rows=1:0014c7f44574c59c omissions=[]"
-  }
- },
  "j96-xml-decl-big5.xlsx": {
   "python": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
@@ -95,6 +75,18 @@
   "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}},{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
+  }
+ },
+ "j103-xml-entity-chunk-latin1.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103-xml-entity-chunk-latin1.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
+  }
+ },
+ "j103-xml-entity-chunk-utf16.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103-xml-entity-chunk-utf16.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
   }
  },
  "j96-charset-backslash-escape.mht": {
