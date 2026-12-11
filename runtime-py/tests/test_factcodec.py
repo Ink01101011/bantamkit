@@ -135,7 +135,8 @@ def test_every_read_is_the_codecs_and_its_values_are_pyyamls():
 
 @pytest.mark.parametrize(("extra", "sentence"), [
     ({"a": ["x"], "b": None}, None),
-    ({"m": {"b": "y", "1": "x"}}, "cannot emit key 1 under m: an array-index key is listed first by "
+    ({"m": {"b": "y", "1": "x"}},
+     "cannot emit key 1 under m: an array-index key is listed first by "
      "Object.entries, so the mapping no longer holds its own order"),
     ({"s": {"a"}}, "cannot emit object for key s"),
     ({"t": ("a", "b")}, "cannot emit object for key t"),
@@ -170,7 +171,8 @@ def test_an_empty_frontmatter_is_none(front):
 def test_non_text_keys_are_the_codecs_text_keys():
     # Node keys the mapping by the text; so does Python since R5 (PyYAML keyed it by `True`).
     front = "name: n\non: 1\nyes: 2\nnull: 3\nTrue: 4\n"
-    assert factcodec.load_frontmatter(front) == {"name": "n", "on": 1, "yes": 2, "null": 3, "True": 4}
+    expected = {"name": "n", "on": 1, "yes": 2, "null": 3, "True": 4}
+    assert factcodec.load_frontmatter(front) == expected
 
 
 def test_the_two_ruled_classes_read_as_node():
@@ -188,7 +190,8 @@ def test_the_two_ruled_classes_read_as_node():
 @pytest.mark.parametrize(("front", "sentence"), [
     ("a: &x 1\nb: *x\n", '"&" starts an anchor \u2014 YAML this codec does not implement, so it is '
      'refused rather than read as plain text: "&x 1"'),
-    ("a: b: c\n", 'a plain scalar containing ": " is not readable YAML \u2014 PyYAML rejects it too: '
+    ("a: b: c\n",
+     'a plain scalar containing ": " is not readable YAML \u2014 PyYAML rejects it too: '
      '"b: c"'),
     ("a: {b: 1}\n", '"{" starts a flow mapping \u2014 YAML this codec does not implement, so it is '
      'refused rather than read as plain text: "{b: 1}"'),
@@ -264,7 +267,8 @@ def test_only_the_generated_answers_are_kept_and_the_cache_is_bounded(monkeypatc
     # J86-R finding 1 sent these to PyYAML (two raw keys that fold to one native key). Since R5
     # the keys are the codec's text: a repeated key keeps its first place and its last value.
     ("k:\n  yes: 1\n  on: 2\n  yes: 3\n", {"k": {"yes": 3, "on": 2}}),
-    ("name: n\nyes: first\non: second\nyes: third\n", {"name": "n", "yes": "third", "on": "second"}),
+    ("name: n\nyes: first\non: second\nyes: third\n",
+     {"name": "n", "yes": "third", "on": "second"}),
     ("k:\n  null: 1\n  Null: 2\n  null: 3\n", {"k": {"null": 3, "Null": 2}}),
 ])
 def test_raw_keys_are_the_codecs_text_keys(front, want, monkeypatch):

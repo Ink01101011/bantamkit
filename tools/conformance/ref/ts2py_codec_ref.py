@@ -221,7 +221,7 @@ def _pyyaml_load(text: str):
     loader = getattr(yaml, "CSafeLoader", None)
     if loader is not None:
         try:
-            return well_formed_frontmatter(text, yaml.load(text, Loader=loader))  # noqa: S506 -- SAFE
+            return well_formed_frontmatter(text, yaml.load(text, Loader=loader))  # a SAFE loader
         except Exception:  # noqa: BLE001 -- the pure loader decides what a refusal says
             pass
     return well_formed_frontmatter(text, factcodec.safe_load(text))
