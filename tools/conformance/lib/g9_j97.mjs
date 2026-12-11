@@ -218,12 +218,11 @@ const W = {
 // RULED 2026-12-10 (the owner; landed by J97-L): D1, D5, D7 and D9 as Node, D4 and D8 as Python,
 // D10 Python's sentence, D2 / D3 one "is not UTF-8" refusal, D12 one "nested too deeply" refusal;
 // those beds now agree. D11 and D13 are one "cannot read" / "cannot write" refusal, whose OS text
-// is D14's: each runtime's own, ruled different (as the hooks `nativeError` row).
-const LANDED = new Set([W.keyNull, W.nonUtf8, W.utf16, W.bomOnly, W.stripOnly, W.crLines, W.u2028, W.claudeNoexec, W.hookNull, W.crashDeep]);
-const D14 = new Set([W.osSentence, W.parentUnreadable, W.crashParentFile]);
-export const RULED_D14 = 'RULED 2026-12-10 (the owner, #316 G9 D14; J97-L): an OS error while reading, backing up or writing a host file is refused on both runtimes with the same sentence up to the OS text, which is each standard library\'s own (CPython `[Errno 13] Permission denied: \'<p>\'`, libuv `EACCES: permission denied, open \'<p>\'`), as the hooks `nativeError` row; D11 (a directory that cannot be searched: "cannot read") and D13 (a parent that is a file: "cannot write") end in that text too.';
-export const RULED_ARGS = 'RULED 2026-12-10 (the owner, #316 G9; J97-L): `install(host, None, None)` raises `TypeError` on both runtimes and the sentence stays each runtime\'s own (CPython `\'NoneType\' object is not iterable`, from the shim\'s `list(args)`).';
-const classify = (why) => (!why || LANDED.has(why) ? {} : D14.has(why) ? { ruled: RULED_D14 } : { why });
+// is D14's. D14 (each runtime's own OS text) was ruled different, as the hooks `nativeError` row;
+// the 2026-12-11 definition superseded that ruling and J103-A2 moved Node to CPython's
+// `str(OSError)` (`pyOSErrorMessage`), so those beds agree too (`RULED_D14` is gone).
+const LANDED = new Set([W.keyNull, W.nonUtf8, W.utf16, W.bomOnly, W.stripOnly, W.crLines, W.u2028, W.claudeNoexec, W.hookNull, W.crashDeep, W.osSentence, W.parentUnreadable, W.crashParentFile]);
+const classify = (why) => (!why || LANDED.has(why) ? {} : { why });
 const SEEDS = [
   ['absent', null],
   ['dir-only', { dir: true }],
@@ -381,8 +380,18 @@ function observeCli(ctx, root, st, spec, idx) {
 
 // Direct calls of `install` (J97-L): the refusal sentences the owner ruled on 2026-12-10 that only a
 // caller of the function reaches (the unknown host's quoting, D15's trimmed line, the TypeError).
+// F8 (J103-A2): a command that is not a string or args that are not a list is one `TypeError`
+// sentence on both (`ARGS_REFUSAL`; `RULED_ARGS` held each runtime's own until then), raised after
+// the host check and before anything is read or run. A tuple is Python's alone (refused there too;
+// `--suite install` has no way to send one, the J103-A2 sweep does).
 const INSTALL_CALLS = [
-  ['cursor', null, null, RULED_ARGS],
+  ['cursor', null, null],
+  ['cursor', '/x', null],
+  ['cursor', null, []],
+  ['cursor', '/x', 'ab'],
+  ['cursor', '/x', { a: 1 }],
+  ['claude', '/x', null],
+  ['nope', null, null],
   ["it's", '/x', []],
   ['a\u0000b', '/x', []],
   ['Cursor', '/x', []],
@@ -393,9 +402,9 @@ const INSTALL_CALLS = [
 ];
 function installDirectSpecs() {
   return [
-    ...INSTALL_CALLS.map(([host, command, args, ruled]) => ({
+    ...INSTALL_CALLS.map(([host, command, args]) => ({
       name: `install(${JSON.stringify(host)}, ${JSON.stringify(command)}, ${JSON.stringify(args)})`,
-      fn: 'install', args: [host, command, args], writes: host === 'cursor' && args !== null, ...(ruled ? { ruled } : {}),
+      fn: 'install', args: [host, command, args], writes: host === 'cursor' && typeof command === 'string' && Array.isArray(args),
     })),
     // J97-X: `this_command` from a virtual environment (J97-L, CHANGELOG 109) names the
     // interpreter it runs under, as Node's `thisCommand` names `process.execPath`: each side's
@@ -662,16 +671,13 @@ function casesFor(suite, specs, observed, pins, record, notes, how) {
     const same = JSON.stringify(o.py) === JSON.stringify(o.node);
     if (record) {
       if (spec.why && same) bad.push(`${key}: UNRULED but agrees`);
-      if (spec.ruled && same) bad.push(`${key}: ruled different but agrees`);
-      if (!spec.why && !spec.ruled && !same) bad.push(`${key}: agree but differs:\n  py   ${JSON.stringify(o.py).slice(0, 600)}\n  node ${JSON.stringify(o.node).slice(0, 600)}`);
+      if (!spec.why && !same) bad.push(`${key}: agree but differs:\n  py   ${JSON.stringify(o.py).slice(0, 600)}\n  node ${JSON.stringify(o.node).slice(0, 600)}`);
       record[key] = { py: o.py, node: o.node };
       return;
     }
     const pin = pins[key];
     if (spec.why) {
       cases.push({ name: `J97-1 ${key}`, kind: 'json', expected: o.py, actual: o.node, ruling: UNRULED_J97 + spec.why });
-    } else if (spec.ruled) {
-      cases.push({ name: `J97-1 ${key}`, kind: 'json', expected: o.py, actual: o.node, ruling: spec.ruled });
     } else {
       cases.push({ name: `J97-1 ${key}`, kind: 'json', expected: o.py, actual: o.node });
     }
@@ -680,7 +686,7 @@ function casesFor(suite, specs, observed, pins, record, notes, how) {
     }
   });
   if (bad.length) throw new Error(`g9_j97: refusing to record pins:\n${bad.join('\n')}`);
-  notes.push(`J97-1 (#316 G9 prep): ${specs.filter((s) => !s.why && !s.ruled).length} agreeing, ${specs.filter((s) => s.ruled).length} ruled-different and ${specs.filter((s) => s.why).length} UNRULED DIVERGENCE specs (${cases.length} cases); ${how}`);
+  notes.push(`J97-1 (#316 G9 prep): ${specs.filter((s) => !s.why).length} agreeing and ${specs.filter((s) => s.why).length} UNRULED DIVERGENCE specs (${cases.length} cases); ${how}`);
   return cases;
 }
 

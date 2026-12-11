@@ -29,13 +29,21 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def test_args_that_are_no_iterable_raise_cpythons_sentence(home: Path) -> None:
-    """`list(args)`, as the hand-written `entry_for` began (the spread says `Value after * must be
-    an iterable, not NoneType`); Node answers `args is not iterable`. Ruled different 2026-12-10
-    (J97-L): Python's sentence stays (`--suite install`, `install("cursor", null, null)`)."""
-    with pytest.raises(TypeError) as raised:
-        M.install("cursor", "/b", None)  # type: ignore[arg-type]
-    assert str(raised.value) == "'NoneType' object is not iterable"
+def test_a_command_or_args_of_the_wrong_type_raise_one_sentence(home: Path) -> None:
+    """J103-A2 (F8): a command that is not a string or args that are not a list raise `TypeError`
+    with `ARGS_REFUSAL` on both runtimes (`--suite install`, the `install(...)` direct calls),
+    after the host check and before anything is read or written. It was each runtime's own until
+    then (`'NoneType' object is not iterable` from `list(args)` here, `args is not iterable` on
+    Node; ruled different 2026-12-10, superseded by the 2026-12-11 definition), and a string or a
+    tuple of args installed here."""
+    for command, args in (("/b", None), (None, []), ("/b", "ab"), ("/b", ("a",)), ("/b", {"a": 1})):
+        with pytest.raises(TypeError) as raised:
+            M.install("cursor", command, args)  # type: ignore[arg-type]
+        assert type(raised.value) is TypeError
+        assert str(raised.value) == "install takes the command as a string and its args as a list"
+    assert not (home / ".cursor").exists()
+    with pytest.raises(M.InstallError):
+        M.install("nope", None, None)  # type: ignore[arg-type]
     assert M.entry_for("copilot", "c", ("a",)) == {"type": "stdio", "command": "c", "args": ["a"]}
 
 

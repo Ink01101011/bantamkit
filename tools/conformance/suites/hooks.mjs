@@ -29,25 +29,18 @@
  * refuses to return until `<home>/.bantamkit/hooks/hook-log.jsonl` exists under the throwaway
  * home it was given. Both `HOME` and `USERPROFILE` are set, always, on both sides.
  *
- * WHAT IS RULED AND WHAT IS NOT. Three differences are ruled here (four until J95-7 retired
- * row 8, below), and every one of them carries the companion the rule demands:
+ * WHAT IS RULED AND WHAT IS NOT. One difference is ruled here (four until J95-7 retired row 8
+ * and J103-A2 the two below it):
  *
- *   - `nativeError`'s OS sentence — a REFUSAL, so the ruling is accompanied by a non-ruled
- *     case over the refusal BIT and by per-side literals, because a ruling only ever proves
- *     the two sides still DIFFER and never that either still refuses.
  *   - `--install-hooks`' recorded command — a spelling, so no refusal companion; the rest of
  *     the written document is compared unruled with the one command masked.
- *   - the 600/400 cut on the compact child's output (`docs/porting.md`, job62 J62-9 row 7).
+ *   - RETIRED by J103-A2 (the 2026-12-11 definition superseded both rulings): `nativeError`'s OS
+ *     sentence (Node now logs CPython's `str(OSError)`; the refusal-bit cases stay) and the
+ *     600/400 cut on the compact child's output (`docs/porting.md`, job62 J62-9 row 7: Node now
+ *     cuts by code point). Each is a compared case now, with its per-side literal.
  *   - the `.shiftwork` scan's filename tie-break (row 8): RETIRED by the owner's ruling of
  *     2026-12-04, Q12, landed in J95-7 (#316 G7): both runtimes break the tie by code point
  *     (`cmpCodepoint`), so the row-8 case is a compared case now, with its per-side literal.
- *
- * THE LAST TWO WERE NOT DELIBERATE, AND THE RULINGS SAY SO. They are latent parity bugs found
- * by J62-3B, written down as documentation, and MEASURED here for the first time. A ruling is
- * how this harness pins a difference that exists; it is not an endorsement. Both rulings name
- * the repair and the unit that owns it, and both carry per-side literals so that a repair
- * landing on ONE side reddens the ruling (stale) while a repair landing on BOTH reddens the
- * literals — which is the pair of failures that tells a reader what happened.
  *
  * AMENDED 2026-09-21 (job63, J63-4): THE MARKER-PRESENCE PROPERTY IS GATED HERE NOW. J62-22
  * decides whether a hook entry is bantamkit's by the PRESENCE of the `bantamkit` key on the
@@ -973,27 +966,30 @@ export async function run(ctx) {
     const nd = runHook(ctx, 'node', { payload, cwd, home: home(id, 'node'), env });
     const ndMadeIt = existsSync(missing);
 
-    // THE RULING. One field, and its content is the operating system's sentence rather than
-    // bantamkit's: libuv's `CODE: message, syscall 'path'` against CPython's
-    // `[Errno n] strerror: 'path'`.
+    // ENFORCED SINCE J103-A2. One field, the operating system's sentence for the failed `open()`.
+    // It was RULED DIFFERENT (job62 J62-9, `docs/porting.md`): libuv's `ENOENT: no such file or
+    // directory, open '<p>'` on Node against CPython's `[Errno 2] No such file or directory: '<p>'`.
+    // The 2026-12-11 definition superseded that ruling; Node's hook `message` now restates a libuv
+    // error as CPython's `str(OSError)` (`pyOSErrorMessage`, through `asPyOSError`).
     cases.push({
-      name: 'native-missing-dir: nativeError carries each runtime’s own OS sentence',
+      name: 'native-missing-dir: nativeError, CPython’s OS sentence on both',
       kind: 'string',
       expected: py.last['nativeError'],
       actual: nd.last['nativeError'],
-      ruling:
-        'RULED DIFFERENT, and carried in `docs/porting.md` (job62 J62-9). `nativeError` holds ' +
-        'the sentence each language’s standard library spells for one `open()` that failed — ' +
-        "libuv's `ENOENT: no such file or directory, open '<p>'` on the port, CPython's " +
-        "`[Errno 2] No such file or directory: '<p>'` on the reference. It is not a bantamkit " +
-        'sentence, and there is no third spelling both could adopt without one of them ' +
-        "hand-rolling the other's strerror table — the same class as the three `open()` rows " +
-        'already in that table. The field is LOG-ONLY: it never reaches stdout. The refusal ' +
-        'BIT is compared unruled below, and pinned per side, because this case would stay ' +
-        'green if one runtime stopped refusing and started writing.',
     });
-    // THE REFUSAL BIT — the case the ruling cannot be. A ruling proves the two sides still
-    // DIFFER; it never proves either still refuses.
+    // PER SIDE, with the bed's directory masked, because a sentence that moved on BOTH sides keeps
+    // the comparison above green.
+    const sentence = (r) => String(r.last['nativeError']).split(missing).join('<DIR>');
+    cases.push(
+      ...literalCases(
+        sentence(py),
+        sentence(nd),
+        'native-missing-dir: nativeError against a literal',
+        "[Errno 2] No such file or directory: '<DIR>/alpha.md'",
+        'string',
+      ),
+    );
+    // THE REFUSAL BIT, kept from the ruled days: both still refuse, export nothing and exit 0.
     const bit = (r) => ({
       errorPresent: typeof r.last['nativeError'] === 'string' && r.last['nativeError'].length > 0,
       exported: r.last['nativeExported'],
@@ -1022,13 +1018,12 @@ export async function run(ctx) {
         stdoutObjects: 1,
       }),
     );
-    // The half the ruling does not license: everything else in the record is identical.
-    const masked = (r) => ({ ...NATIVE_FIELDS(r.last), nativeError: '<ruled above>' });
+    // Every native* field of the record, the sentence included.
     cases.push({
-      name: 'native-missing-dir: every other native* field agrees, with the ruled sentence masked',
+      name: 'native-missing-dir: every native* field agrees',
       kind: 'json',
-      expected: masked(py),
-      actual: masked(nd),
+      expected: NATIVE_FIELDS(py.last),
+      actual: NATIVE_FIELDS(nd.last),
     });
     // The directory really is not there afterwards. `mkdir` is a thing A must never do, and a
     // runtime that created it would turn this scenario into a successful export next session.
@@ -2209,92 +2204,55 @@ export async function run(ctx) {
     cases.push(
       ...literalCases(
         { astralInStorePath: astralCount(join(cwd, '.bantamkit', 'memory')), cutFired: codePoints(pyCtx) > prefixLen(pyRec) + 599 },
-        { astralInStorePath: astralCount(join(cwd, '.bantamkit', 'memory')), cutFired: codePoints(ndCtx) > prefixLen(ndRec) + 500 },
+        { astralInStorePath: astralCount(join(cwd, '.bantamkit', 'memory')), cutFired: codePoints(ndCtx) > prefixLen(ndRec) + 599 },
         'row7: precondition — eight astral characters sit in front of both cuts and both cuts fired',
         { astralInStorePath: 8, cutFired: true },
       ),
     );
 
+    // ENFORCED SINCE J103-A2. Until then this was ruled different and called a bug (job62
+    // J62-3B, `docs/porting.md` row 7): Node cut with `out.slice(0, 600)` (UTF-16 units) and the
+    // reference with `out[:600]` (code points), so each astral character in front of the cut cost
+    // Node one character of the report, on stdout, in the model's context (measured: 659 code
+    // points against 667 over this bed's eight emoji). Node now cuts by code point (`pyCut`, in
+    // the generated dispatch), so the text is one answer.
     cases.push({
-      name: 'row7: the compact report cut into additionalContext — 600 code points against 600 UTF-16 units',
+      name: 'row7: the compact report cut into additionalContext — 600 code points on both',
       kind: 'string',
       expected: pyCtx,
       actual: ndCtx,
-      ruling:
-        'RULED DIFFERENT AND IT IS A BUG, recorded rather than endorsed — `docs/porting.md` ' +
-        'row 7 (job62, J62-3B; the row itself is J62-9’s to write). `postSave` cuts the compact ' +
-        "child's output with `out.slice(0, 600)` on the port and `out[:600]` on the reference. " +
-        'Those are not the same cut: JavaScript counts UTF-16 code units, Python counts code ' +
-        'points, so every astral character before the cut costs the port one character of ' +
-        'content. MEASURED here for the first time, over a project directory carrying eight ' +
-        'emoji — which the compact report prints, twice — the port emits 8 code points fewer ' +
-        'than the reference ON STDOUT, into the model’s context. The repair is one line per ' +
-        'runtime (cut by code point on both: `[...out].slice(0, 600).join("")`), it lands in ' +
-        'BOTH or in neither, and when it lands this ruling goes stale and reddens, which is ' +
-        'the point of writing it down as a case instead of as a sentence. The unruled ' +
-        'companion below pins that the divergence is a CUT POINT and nothing else.',
     });
-    // The half the ruling does not license: the port's text is a PREFIX of the reference's,
-    // so the two agree on every character they both emitted and differ only in where they
-    // stopped. A port that also changed the wording would redden here while the ruling stayed
-    // green.
-    cases.push({
-      name: 'row7: the divergence is a cut point and nothing else — the port’s text is a prefix of the reference’s',
-      kind: 'json',
-      expected: { prefix: true, shorterByCodePoints: 8 },
-      actual: { prefix: pyCtx.startsWith(ndCtx), shorterByCodePoints: codePoints(pyCtx) - codePoints(ndCtx) },
-    });
-    // PER SIDE, against a literal: how many code points survived each cut. 600 on the
-    // reference; 600 units minus the eight astral characters = 592 on the port. A repair
-    // landing on BOTH sides reddens these two while the ruling above reddens as stale — the
-    // pair of failures that tells a reader which of the two things happened.
+    // PER SIDE, against a literal: how many code points survived each cut. A cut that moved on
+    // BOTH sides (back to UTF-16 units, or to bytes) would keep the comparison above green.
     cases.push(
-      {
-        name: 'row7: code points that survived the 600 cut, against a literal — the reference',
-        kind: 'json',
-        expected: 600,
-        actual: codePoints(pyCtx) - prefixLen(pyRec),
-      },
-      {
-        name: 'row7: code points that survived the 600 cut, against a literal — the port (600 units, eight of them paired)',
-        kind: 'json',
-        expected: 592,
-        actual: codePoints(ndCtx) - prefixLen(ndRec),
-      },
+      ...literalCases(
+        codePoints(pyCtx) - prefixLen(pyRec),
+        codePoints(ndCtx) - prefixLen(ndRec),
+        'row7: code points that survived the 600 cut, against a literal',
+        600,
+      ),
     );
-    // The SAME divergence in the log, under the 400 cut. Ruled for the same reason, and the
-    // two lengths are a literal per side for the same reason.
+    // The same cut in the log, at 400. Enforced since J103-A2 for the same reason (it was the
+    // second ruled half of row 7: 392 against 400 code points on this bed).
     cases.push({
       name: 'row7: the same cut in the log record’s `out`, at 400',
       kind: 'string',
       expected: pyRec['out'],
       actual: ndRec['out'],
-      ruling:
-        'RULED DIFFERENT AND IT IS THE SAME BUG one field over — `docs/porting.md` row 7. ' +
-        '`out[:400]` against `out.slice(0, 400)` in the `auto-compact` log line. This half is ' +
-        'log-only and costs nobody context; it is ruled beside the stdout half because the two ' +
-        'lines are repaired together or the repair is half done. The unruled companion below ' +
-        'pins that every OTHER field of that record agrees.',
     });
     cases.push(
-      {
-        name: 'row7: code points that survived the 400 cut, against a literal — the reference',
-        kind: 'json',
-        expected: 400,
-        actual: codePoints(pyRec['out']),
-      },
-      {
-        name: 'row7: code points that survived the 400 cut, against a literal — the port (400 units, eight of them paired)',
-        kind: 'json',
-        expected: 392,
-        actual: codePoints(ndRec['out']),
-      },
+      ...literalCases(
+        codePoints(pyRec['out']),
+        codePoints(ndRec['out']),
+        'row7: code points that survived the 400 cut, against a literal',
+        400,
+      ),
     );
     cases.push({
-      name: 'row7: every other field of the auto-compact record agrees, with the ruled `out` masked',
+      name: 'row7: every field of the auto-compact record agrees',
       kind: 'json',
-      expected: { ...pyRec, out: '<ruled above>', ts: '<clock>', ms: '<clock>' },
-      actual: { ...ndRec, out: '<ruled above>', ts: '<clock>', ms: '<clock>' },
+      expected: { ...pyRec, ts: '<clock>', ms: '<clock>' },
+      actual: { ...ndRec, ts: '<clock>', ms: '<clock>' },
     });
     notes.push(
       `row 7: additionalContext is ${codePoints(pyCtx)} code points on the reference and ${codePoints(ndCtx)} on the port; ` +
@@ -2625,42 +2583,25 @@ export async function run(ctx) {
         { astral: 3, codePoints: 62 },
       ),
     );
+    // ENFORCED SINCE J103-A2. Until then `chars` was ruled different and called a bug (J62-10,
+    // the `promptFingerprint.chars` paragraph of `docs/porting.md`): `prompt.length` (UTF-16
+    // units) on Node against `len(prompt)` (code points), 65 against 62 on this prompt. Node now
+    // counts code points (`[...prompt].length`, in the generated dispatch).
     cases.push({
-      name: 'prompt-fingerprint: chars — code points against UTF-16 code units',
+      name: 'prompt-fingerprint: sha256, chars (code points) and bytes',
       kind: 'json',
-      expected: { chars: py.last['prompt']['chars'] },
-      actual: { chars: nd.last['prompt']['chars'] },
-      ruling:
-        'RULED DIFFERENT AND IT IS A BUG, recorded rather than endorsed — `docs/porting.md`, ' +
-        'the `promptFingerprint.chars` paragraph under the divergence table. The ' +
-        '`UserPromptSubmit` arm logs `{sha256, chars, bytes}` for the prompt it answered; ' +
-        '`chars` is `String.prototype.length` on the port and `len(str)` on the reference, ' +
-        'so the two agree below U+10000 and part company by one per astral character. It is ' +
-        'the same class as row 7 and the same one-line repair closes both. Until J62-10 this ' +
-        'was named in prose and gated by nothing, on the stated grounds that a case would ' +
-        'have to read a hook log field nothing else reads — which this suite already does. ' +
-        'When the repair lands this ruling goes stale and reddens, and the per-side literals ' +
-        'below redden with it; that pair of failures is the whole reason it is a case.',
+      expected: py.last['prompt'],
+      actual: nd.last['prompt'],
     });
-    // The half the ruling does not license: the digest and the byte count are the same
-    // function on both sides, and a port that started hashing something else would redden
-    // here while the ruling stayed green.
-    cases.push({
-      name: 'prompt-fingerprint: everything the ruling does NOT license — sha256 and bytes',
-      kind: 'json',
-      expected: { sha256: py.last['prompt']['sha256'], bytes: py.last['prompt']['bytes'] },
-      actual: { sha256: nd.last['prompt']['sha256'], bytes: nd.last['prompt']['bytes'] },
-    });
-    // PER SIDE, because a repair landing on BOTH leaves the ruling stale but the differential
-    // green — the symmetric-regression shape.
+    // PER SIDE, because a count that moved on BOTH (back to UTF-16 units) keeps the comparison
+    // above green.
     cases.push(
       ...literalCases(
         py.last['prompt']['chars'],
         nd.last['prompt']['chars'],
-        'prompt-fingerprint: PINNED PER SIDE: 62 code points on the reference, 65 UTF-16 units on the port',
-        undefined,
-        'json',
-      ).map((c, i) => ({ ...c, expected: i === 0 ? 62 : 65 })),
+        'prompt-fingerprint: chars against a literal, 62 code points',
+        62,
+      ),
     );
   }
 

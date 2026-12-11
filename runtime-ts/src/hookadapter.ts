@@ -67,7 +67,7 @@ import {
 import { message } from './hookmessage.js';
 import { exclusive } from './storage/lock.js';
 import { assignOwn, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
-import { cmpCodepoint, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
+import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { maybeSpawn } from './storage/retention.js';
@@ -82,10 +82,8 @@ import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previou
 import {
   compactChild,
   contextWeight,
-  cutOut,
   dreamChild,
   nativeRealpath,
-  promptChars,
   sameStore,
   setEnv,
   updateSignal,
@@ -823,7 +821,7 @@ function scoreHeader(head: string, queryTokens: Set<string>): ScoredHeader | nul
 function promptFingerprint(prompt: string): { sha256: string; chars: number; bytes: number } {
   return {
     sha256: createHash('sha256').update(prompt, 'utf8').digest('hex'),
-    chars: promptChars(prompt),
+    chars: [...prompt].length, // code points, `len(prompt)` (UTF-16 units on Node until J103-A2)
     bytes: Buffer.byteLength(prompt),
   };
 }
@@ -1763,6 +1761,8 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
   // The child is each runtime's own memory CLI (`hookio.compactChild`, an adapter row).
   const r = compactChild(m[STORE].root, budget, reserve);
   const out = r.out;
+  // Both cuts count CODE POINTS (`pyCut`, CPython's `out[:n]`), so an astral character in the
+  // report costs one of the 400 / 600, not two (job62 row 7; Node cut UTF-16 units until J103-A2).
   log(run, {
     event: 'PostToolUse',
     action: 'auto-compact',
@@ -1773,12 +1773,12 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
     budgetSource,
     budgetScope,
     exit: r.status,
-    out: cutOut(out, 400),
+    out: pyCut(out, 400),
   });
   emit({
     hookSpecificOutput: {
       hookEventName: 'PostToolUse',
-      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; auto-compacted to ≤${target} B. ${cutOut(out, 600)}`,
+      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; auto-compacted to ≤${target} B. ${pyCut(out, 600)}`,
     },
   });
 }

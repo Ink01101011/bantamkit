@@ -569,6 +569,23 @@ export function asPyOSError(
   return new PyOSError(finalErrno, finalCode, strerror, filename, filename2, winerror);
 }
 
+/**
+ * The text CPython's `str(e)` gives for the error a Node `fs` call threw (J103-A2): a libuv
+ * rejection (a numeric `errno`, a string `code` and `syscall`) restated through `asPyOSError`, so
+ * `EACCES: permission denied, open '<p>'` reads `[Errno 13] Permission denied: '<p>'`; anything
+ * else (a `PyOSError` already, Node's own `ERR_INVALID_ARG_VALUE` TypeError, a JS error) keeps its
+ * message. `fallbackPath` names the file for a call whose rejection carries no path (a `read` of
+ * a directory: `EISDIR`). For the Node-only seams that print an OS error where the Python half
+ * prints `str(OSError)`: the hooks' `message` and the host installer's refusals.
+ */
+export function pyOSErrorMessage(error: unknown, fallbackPath?: string): string {
+  const e = error as NodeFsError & { syscall?: unknown };
+  if (e instanceof Error && typeof e.errno === 'number' && typeof e.code === 'string' && typeof e.syscall === 'string') {
+    return asPyOSError(error, fallbackPath).message;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 // -------------------------------------------------------------------------- utf-8 text
 
 /** `UnicodeDecodeError`, which is a `ValueError` in Python and is NOT an `OSError`. */
@@ -1346,6 +1363,20 @@ export class PyRuntimeError extends Error {
 }
 
 /**
+ * The `ValueError` CPython's `os.lstat` / `os.stat` raise for a path holding a NUL
+ * (`lstat: embedded null character in path`), before any system call. NOT an `OSError`, so
+ * `realpath`'s non-strict `except OSError` does not swallow it and `Path.resolve()` raises it
+ * (J103-A2: Node treated the refused `lstat` as "not a link" and answered the path, so the next fs
+ * call threw `ERR_INVALID_ARG_VALUE`; the ruled G7-2 row).
+ */
+export class PyEmbeddedNulError extends Error {
+  constructor(syscall: string) {
+    super(`${syscall}: embedded null character in path`);
+    this.name = 'ValueError';
+  }
+}
+
+/**
  * `Path.home()`, which is `os.path.expanduser('~')`.
  *
  * `$HOME` FIRST, and only then the passwd database — verified by overriding it. That order
@@ -1446,8 +1477,10 @@ export function pyCwd(): string {
  */
 export function pyResolve(path: string): string {
   if (process.platform === 'win32') return resolveWindows(path);
-  const [resolved] = joinRealpath('', pyJoin(path), new Map<string, string | null>());
+  const [resolved] = joinRealpath('', pyJoin(path), new Map<string, string | null>(), true);
   const absolute = posixAbspath(resolved);
+  // `p.stat()` after a non-strict realpath that stopped at a loop before the NUL's component.
+  if (absolute.includes('\0')) throw new PyEmbeddedNulError('stat');
   try {
     statSync(absolute);
   } catch (e) {
@@ -1468,7 +1501,9 @@ export function pyResolve(path: string): string {
 export function pyResolveTarget(path: string): string {
   try {
     return pyResolve(path);
-  } catch {
+  } catch (e) {
+    // `except (OSError, RuntimeError)`: the NUL's `ValueError` is neither (J103-A2).
+    if (e instanceof PyEmbeddedNulError) throw e;
     return path;
   }
 }
@@ -1507,6 +1542,7 @@ function joinRealpath(
   path: string,
   rest: string,
   seen: Map<string, string | null>,
+  nulRaises = false,
 ): [string, boolean] {
   let current = path;
   let remaining = rest;
@@ -1530,6 +1566,9 @@ function joinRealpath(
       continue;
     }
     const newpath = posixJoin(current, name);
+    // `os.lstat` raises `ValueError` for a NUL, which the non-strict `except OSError` lets out.
+    // Only `pyResolve` asks for it: `pyRealpath`'s callers keep the answer they had (J103-A2).
+    if (nulRaises && newpath.includes('\0')) throw new PyEmbeddedNulError('lstat');
     let isLink = false;
     try {
       isLink = lstatSync(newpath).isSymbolicLink();
@@ -1549,7 +1588,7 @@ function joinRealpath(
       return [posixJoin(newpath, remaining), false]; // a loop; non-strict leaves it alone
     }
     seen.set(newpath, null);
-    const [resolved, ok] = joinRealpath(current, readlinkSync(newpath), seen);
+    const [resolved, ok] = joinRealpath(current, readlinkSync(newpath), seen, nulRaises);
     if (!ok) return [posixJoin(resolved, remaining), false];
     current = resolved;
     seen.set(newpath, current);

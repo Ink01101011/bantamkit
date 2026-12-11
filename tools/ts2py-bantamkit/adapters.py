@@ -4861,17 +4861,6 @@ def hook_same_store(store, profile, *_):
     return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
 
 
-def hook_cut_out(text, n, *_):
-    """`cutOut` (runtime-ts/src/hookio.ts): the first `n` code points (job62 row 7)."""
-    return text[: int(n)]
-
-
-def hook_prompt_chars(prompt, *_):
-    """`promptChars` (runtime-ts/src/hookio.ts): `len(prompt)`, code points (the ruled
-    `promptFingerprint.chars` row; J95-7B)."""
-    return len(prompt)
-
-
 def process_cwd(*_):
     """`process.cwd()`: `os.getcwd()`, the reference's `current_cwd`; a deleted directory raises
     CPython's FileNotFoundError, which a compiled `catch` sees as Node's ENOENT."""

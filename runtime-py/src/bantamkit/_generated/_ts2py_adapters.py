@@ -4033,14 +4033,6 @@ def hook_same_store(store, profile, *_):
     return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
 
 
-def hook_cut_out(text, n, *_):
-    return text[: int(n)]
-
-
-def hook_prompt_chars(prompt, *_):
-    return len(prompt)
-
-
 def process_cwd(*_):
     return _os.getcwd()
 

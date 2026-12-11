@@ -19,9 +19,11 @@
  *   as unreadable (D11) and a file nested deeper than `DEPTH_LIMIT` refused (D12);
  * - `writeConfig`: the mkdir, the temp file, the carried mode, the indent and the text, the
  *   rename -> `_write_config` (D8 as Python: no re-indent inside a string after U+2028; D13: a
- *   parent that cannot be made refused as a write that fails; D14 ruled different);
+ *   parent that cannot be made refused as a write that fails; D14: the OS text is CPython's
+ *   `str(OSError)` on both since J103-A2, `pyOSErrorMessage` here; it was ruled different);
  * - `backupTarget`, `backup`: the dated name and the copy -> `_backup_target` / `_backup`
- *   (`shutil.copy2`; D14's OS sentences); `pathExists`: `existsSync` -> `stdlib312.path_exists`
+ *   (`shutil.copy2`; D14's OS sentences, CPython's on both since J103-A2); `pathExists`:
+ *   `existsSync` -> `stdlib312.path_exists`
  *   (D11: 3.12 re-raises EACCES);
  * - `claudeAdd`: `claude mcp add` and the line the report prints -> `_install_via_claude_cli`
  *   (`shutil.which`, `subprocess.run`; D10: a `claude` that cannot be run for want of the right is
@@ -46,15 +48,18 @@
  *   `_read_config` with the four exception classes `has_bantamkit_hooks` caught.
  *
  * D1-D5 and D7-D15 are J97-1's and J97-4's, ruled by the owner on 2026-12-10 and landed by J97-L
- * (`tools/conformance/lib/g9_j97.pins.json`; D14, the OS text, stays each runtime's own).
+ * (`tools/conformance/lib/g9_j97.pins.json`). D14, the OS text, was ruled each runtime's own; the
+ * 2026-12-11 definition superseded that and J103-A2 made it CPython's `str(OSError)` on both.
  */
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -69,6 +74,7 @@ import { fileURLToPath } from 'node:url';
 
 import { type CommandOptions, ENTRY, type Host, InstallError, type PyDict } from './hostinstall.js';
 import { currentInstall, Undetermined } from './mcp/identity.js';
+import { asPyOSError, pyOSErrorMessage } from './memory/pyfs.js';
 import { bantamkitDirFor, ensureBantamkitGitignore } from './memory/store.js';
 import { compareVersions, keptCli, keptManifest, keptPrefix, PACKAGE, runInstaller, shlexJoin } from './npminstall.js';
 import { dumpJson, fromJs, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
@@ -204,7 +210,7 @@ function present(path: string): boolean {
     if (typeof err.errno !== 'number' || ['ENOENT', 'ENOTDIR', 'EBADF', 'ELOOP'].includes(err.code ?? '')) {
       return false;
     }
-    throw new InstallError(`cannot read ${path}: ${err.message}`);
+    throw new InstallError(`cannot read ${path}: ${pyOSErrorMessage(err, path)}`);
   }
 }
 
@@ -262,7 +268,7 @@ export function readConfig(path: string, member?: string, within?: string): PyDi
   try {
     bytes = readFileSync(path);
   } catch (e) {
-    throw new InstallError(`cannot read ${path}: ${(e as Error).message}`);
+    throw new InstallError(`cannot read ${path}: ${pyOSErrorMessage(e, path)}`);
   }
   let text: string;
   try {
@@ -342,7 +348,7 @@ export function writeConfig(path: string, data: PyValue): void {
     target = writeTarget(path);
     if (target !== path) mkdirSync(dirname(target), { recursive: true });
   } catch (e) {
-    throw new InstallError(`cannot write ${path}: ${(e as Error).message}`);
+    throw new InstallError(`cannot write ${path}: ${pyOSErrorMessage(e, path)}`);
   }
   const tmp = `${target}.bantamkit-tmp`;
   // The mode of the file being replaced, carried onto its replacement. A host config holds
@@ -356,7 +362,7 @@ export function writeConfig(path: string, data: PyValue): void {
     renameSync(tmp, target);
   } catch (e) {
     rmSync(tmp, { force: true });
-    throw new InstallError(`cannot write ${path}: ${(e as Error).message}`);
+    throw new InstallError(`cannot write ${path}: ${pyOSErrorMessage(e, tmp)}`);
   }
 }
 
@@ -477,9 +483,28 @@ export function backup(path: string): string | null {
   try {
     copyFileSync(path, target);
   } catch (e) {
-    throw new InstallError(`cannot back up ${path}: ${(e as Error).message}`);
+    throw new InstallError(`cannot back up ${path}: ${copyErrorText(e, path, target)}`);
   }
   return target;
+}
+
+/**
+ * `str(OSError)` of the copy that failed, as `shutil.copy2` raises it (J103-A2; D14's OS text,
+ * ruled different until then): libuv's `copyfile` names both files, CPython's copy opens the source
+ * and then creates the copy, and its error names the one file the failing `open` was given. So the
+ * source is opened first here, and a copy that fails after that names the copy.
+ */
+function copyErrorText(e: unknown, source: string, target: string): string {
+  try {
+    closeSync(openSync(source, 'r'));
+  } catch (opened) {
+    return pyOSErrorMessage(opened, source);
+  }
+  const err = e as NodeJS.ErrnoException;
+  if (typeof err?.errno === 'number' && typeof err.code === 'string' && typeof err.syscall === 'string') {
+    return asPyOSError({ code: err.code, errno: err.errno }, target).message;
+  }
+  return pyOSErrorMessage(e);
 }
 
 /** `existsSync`, where the reference asks `stdlib312.path_exists`. */

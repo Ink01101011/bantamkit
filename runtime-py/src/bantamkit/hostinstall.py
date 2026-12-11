@@ -74,7 +74,7 @@ from typing import Any as _Any
 
 from . import stdlib312 as _stdlib312
 from ._generated import hostinstall as _g
-from ._generated._ts2py_runtime import _JsBigInt, _JsMap
+from ._generated._ts2py_runtime import _JsBigInt, _JsMap, _JsTypeError
 
 # J97-X (S2): the generated module's names as first imported, kept on it. `_resync` sets a name a
 # caller rebinds here on the generated module (a constant, or a bridge back into this module), and
@@ -586,7 +586,15 @@ def install(host: str, command: str, args: list[str], force: bool = False) -> st
     comparison is against the entry this run WOULD write, so a second run with the same
     command is a no-op that says so rather than a rewrite that looks like work.
     """
-    return _G_INSTALL(host, command, args, force)
+    try:
+        return _G_INSTALL(host, command, args, force)
+    except _JsTypeError as exc:
+        # J103-A2 (F8): the generated `install`'s refusal of a command that is not a string or
+        # args that are not a list, raised here as CPython's own `TypeError` (the class Node's
+        # caller sees), the sentence unchanged.
+        if str(exc) == _g.ARGS_REFUSAL:
+            raise TypeError(str(exc)) from None
+        raise
 
 
 def this_command() -> tuple[str, list[str]]:
@@ -1316,14 +1324,9 @@ _ORIGINAL = {
 }
 
 
-def _entry_for_listed(host: _Any, command: _Any, args: _Any) -> _Any:
-    """The generated `entry_for` behind `list(args)`, as the hand-written one began: so `install`
-    with `args` that is no iterable raises CPython's `TypeError` sentence (`'NoneType' object is
-    not iterable`), not the spread's (`Value after * must be an iterable`)."""
-    return _G_ENTRY_FOR(host, command, list(args))
-
-
-_g.entry_for = _entry_for_listed
+# (`_entry_for_listed`, the generated `entry_for` behind `list(args)` so that `install` with args
+# that are no iterable raised CPython's `'NoneType' object is not iterable`, is retired: J103-A2's
+# `ARGS_REFUSAL` refuses them in the generated `install` first, one sentence on both runtimes.)
 _GENERATED = {target: getattr(_g, target) for _, target, _ in _BRIDGED}
 _GENERATED_VALUES = {
     "HOSTS": _g.HOSTS,

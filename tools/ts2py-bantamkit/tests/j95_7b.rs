@@ -5,9 +5,10 @@
 //!   with no options, Node's default `'utf8'` (the usage-event prune, `writeJsonSafe`).
 //! - `hash.update(string)` with no encoding (`'utf8'`, `storeFingerprint`) and
 //!   `hash.update(string, 'latin1')` (`factContentDigest`): the low byte of each UTF-16 unit.
-//! - (`promptChars`, the `hookio.ts` row this unit added, answers each runtime's own value by
-//!   design; `--suite hooks` pins it, not this probe. Its twin `mirrorRefusal` was removed by
-//!   J95-F: H3 is ruled as Node, every throw out of the mirror's save is `mirror-refused`.)
+//! - (`promptChars`, the `hookio.ts` row this unit added, answered each runtime's own value by
+//!   design until J103-A2 removed it (code points on both, compiled); `--suite hooks` pins it, not
+//!   this probe. Its twin `mirrorRefusal` was removed by J95-F: H3 is ruled as Node, every throw
+//!   out of the mirror's save is `mirror-refused`.)
 //!
 //! The expected line is what Node v26.13.0 printed for `tests/fixtures/j95_7b_probe.ts` (the
 //! command is in its header), in `fixtures/j95_7b_probe.node.txt`. Each piece is shown red under a

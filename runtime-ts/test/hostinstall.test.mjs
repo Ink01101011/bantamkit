@@ -982,13 +982,24 @@ test('a directory that cannot be searched is unreadable, a parent that is a file
     const path = seedConfig(h, '{"mcpServers": {}}\n');
     spawnSync('/bin/chmod', ['000', dirname(path)]);
     try {
-      assert.throws(() => h.install('cursor', CMD, []), { message: new RegExp(`^cannot read ${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: EACCES`) });
+      // J103-A2: CPython's `str(OSError)` on both runtimes (it was libuv's `EACCES: ...` here).
+      assert.throws(() => h.install('cursor', CMD, []), { message: `cannot read ${path}: [Errno 13] Permission denied: '${path}'` });
     } finally {
       spawnSync('/bin/chmod', ['755', dirname(path)]);
     }
     rmSync(dirname(path), { recursive: true, force: true });
     writeFileSync(dirname(path), 'a file');
-    assert.throws(() => h.install('cursor', CMD, []), { message: new RegExp(`^cannot write ${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: `) });
+    assert.throws(() => h.install('cursor', CMD, []), { message: `cannot write ${path}: [Errno 17] File exists: '${dirname(path)}'` });
+  });
+});
+
+test('a command that is not a string or args that are not a list are one TypeError (F8, J103-A2)', async () => {
+  await withHome(async (h) => {
+    const sentence = 'install takes the command as a string and its args as a list';
+    for (const [host, command, args] of [['cursor', '/b', null], ['cursor', null, []], ['cursor', '/b', 'ab'], ['claude', '/b', undefined]]) {
+      assert.throws(() => h.install(host, command, args), (e) => e.constructor === TypeError && e.message === sentence);
+    }
+    assert.throws(() => h.install('nope', null, null), { message: /^unknown host 'nope'/ });
   });
 });
 

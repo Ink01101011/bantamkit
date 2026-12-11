@@ -121,11 +121,21 @@ export function entryFor(host: Host, command: string, args: string[]): Record<st
     : { command, args: [...args] };
 }
 
+/**
+ * `install`'s refusal of a `command` that is not a string or `args` that are not a list (J103-A2,
+ * F8): a `TypeError` with this sentence on both runtimes, before anything is read or run. Until
+ * then each runtime raised its own language's error (`'NoneType' object is not iterable` from the
+ * Python shim's `list(args)`, `args is not iterable` here) and a string `args` installed its
+ * characters on Python (`list('ab')`) and failed on `args.join` here.
+ */
+export const ARGS_REFUSAL = 'install takes the command as a string and its args as a list';
+
 /** Register this server with `host`. Returns the report to print; throws `InstallError`. */
 export function install(host: Host, command: string, args: string[], force = false): string {
   if (!(HOSTS as readonly string[]).includes(host)) {
     throw refusal(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
   }
+  if (typeof command !== 'string' || !Array.isArray(args)) throw new TypeError(ARGS_REFUSAL);
 
   if (host === 'claude') {
     return `installed bantamkit into claude\n  ran    : ${claudeAdd(command, args)}`;

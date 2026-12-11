@@ -371,6 +371,8 @@ test('A never mkdirs: the env override naming a directory that is not there writ
   assert.ok(!existsSync(missing), 'the directory is still not there');
   assert.equal(r.record.nativeExported, 0);
   assert.ok(r.record.nativeError, 'the failure is logged rather than thrown');
+  // J103-A2: CPython's `str(OSError)`, as the Python hook logs it (libuv's `ENOENT: ..., open` before).
+  assert.equal(r.record.nativeError, `[Errno 2] No such file or directory: '${join(missing, 'alpha.md')}'`);
 });
 
 test('a directory that is not writable costs one log line, not an error on the screen', (ctx) => {
