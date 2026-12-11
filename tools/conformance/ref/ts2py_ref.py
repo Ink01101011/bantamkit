@@ -123,6 +123,15 @@ def _zip_infolist(adapters) -> list:
     return getattr(adapters.DocZipReader, "from")(buf.getvalue()).infolist()
 
 
+def _older_commands_sample(adapters) -> list:
+    """`hi_older_commands` with the shim's `_older_commands` answering one fixed entry."""
+    from unittest import mock
+
+    fixed = [("/base/bin/python3", ["-m", "bantamkit.mcpserver"])]
+    with mock.patch.object(adapters._hostinstall(), "_older_commands", lambda: fixed):
+        return adapters.hi_older_commands()
+
+
 def _probe_options(cwd: str) -> dict:
     """The options `probePasses` hands `spawnSync` (shiftwork.ts), at a short timeout."""
     return {"shell": True, "cwd": cwd, "stdio": "ignore", "timeout": 5000, "killSignal": "SIGKILL"}
@@ -230,6 +239,9 @@ def _adapters(request) -> dict:
                 {"remaining": 1 << 24, "total": 0, "dropped": 0},
             )
         ],
+        # J103-A5: `olderCommands`'s `{command, args}` items, over a fixed older command (what
+        # `_older_commands()` answers depends on whether this interpreter is a venv's).
+        "hi_older_commands": _older_commands_sample(adapters),
         "component._context_in": [
             component._context_in(
                 types.SimpleNamespace(weights={}, strong_window=["p"], graph=None)

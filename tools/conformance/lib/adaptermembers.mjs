@@ -74,6 +74,8 @@ const DICTS = [
   // `{rows, blank, dated, unplaced, duplicated}`.
   { file: 'src/docseams.ts', type: 'Utf8Prefix', provider: 'doc_utf8_prefix' },
   { file: 'src/docseams.ts', type: 'SheetTally', provider: 'doc_sheet_tally' },
+  // J103-A5 (#316): the `{command, args}` an older release wrote for this launcher (`olderCommands`).
+  { file: 'src/hostinstallseams.ts', type: 'OlderCommand', provider: 'hi_older_commands' },
 ];
 
 /**
