@@ -1,4 +1,4 @@
-"""The operator's half of the lifecycle position: `python -m bantamkit.memory`.
+"""The operator's half of the lifecycle position: the `bantamkit-memory` command.
 
 `docs/memory.md` states, as a design decision, that `lint`, `archived` and
 `restore` are **not** agent tools — "lifecycle is an operator decision, not a
@@ -13,10 +13,15 @@ operator no lever is not a position, it is an omission.
 
 Why a separate entry point rather than a flag on `bantamkit-mcp`: that process
 speaks the MCP protocol over stdout, so anything a lifecycle report printed there
-would corrupt the wire. Lifecycle needs a stream it owns. `python -m` is also the
-invocation this repo already treats as the one a host reaches for when the
-console script is not on PATH (see the `__main__` guard in `mcpserver.py`), and
-it adds no packaging surface and no dependency.
+would corrupt the wire. Lifecycle needs a stream it owns.
+
+The command is `bantamkit-memory`, the console script `pyproject.toml` declares beside
+`bantamkit-mcp`, exactly as `runtime-ts/package.json` declares the same two `bin`s. It
+was `python -m bantamkit.memory` until J103-A1 (2026-12-11), on the claim that CPython
+does not install a `bantamkit-memory` console script; that was a packaging choice, not
+a platform fact, so the two runtimes now name the same program. `python -m
+bantamkit.memory` still runs (the guard at the bottom of this file) and prints the same
+`bantamkit-memory` prog, as `python -m bantamkit.mcpserver` prints `bantamkit-mcp`.
 
 Scope is deliberately the writable project layer only. `Memory.layered()` also
 mounts read-only grants and the profile store, and `MemoryStore.compact()`
@@ -47,19 +52,17 @@ from bantamkit.memory.store import (
 from ..stdlib312 import argparse
 
 #: The one place this CLI's own name is spelled, and `runtime-ts` has the same constant
-#: under the same name (`PROG` in `src/memory/cli.ts`) holding `bantamkit-memory`. The
-#: `memorycli` conformance suite compares the two CLIs after substituting one for the
-#: other, so everything downstream of it -- the usage line, every `...: error:` prefix,
-#: the sentence `main` prints for a store it could not read, and the two remediation
-#: lines that name a command for the operator to RUN -- has to move with it or the two
-#: halves drift apart one string at a time.
+#: under the same name (`PROG` in `src/memory/cli.ts`) holding the same string. Everything
+#: downstream of it -- the usage line, every `...: error:` prefix, the sentence `main`
+#: prints for a store it could not read, and the two remediation lines that name a command
+#: for the operator to RUN -- is compared byte for byte by the `memorycli` conformance
+#: suite with no substitution (J103-A1; it was `python -m bantamkit.memory` before).
 #:
-#: One remediation line in this runtime is NOT downstream of this constant and cannot be
-#: without the MCP server importing this module: the `index-budget-low` sentence in
-#: `mcpserver.py` spells the same command as a literal. It is held to this value from the
-#: outside instead, by `tests/test_status_surface.py`'s
-#: `test_the_index_remedy_names_the_command_this_install_actually_provides`.
-_PROG = "python -m bantamkit.memory"
+#: It is the name of the `bantamkit-memory` console script in `pyproject.toml`. The
+#: `index-budget-low` remedy in `mcpserver.py` spells the same command as a literal (the
+#: MCP server does not import this module); `tests/test_status_surface.py` holds the two
+#: together from the outside.
+_PROG = "bantamkit-memory"
 
 
 def _lf_utf8(stream: object) -> None:
@@ -431,8 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     unreadable, unlistable, malformed -- and every one of them already carries a sentence
     that names the directory and says what the consequence would have been. The prefix is
     this CLI's own `prog`, so the line reads as the program speaking rather than as an
-    error string from nowhere, and it is byte-identical to the port's after the one
-    substitution the conformance suite makes.
+    error string from nowhere, and it is byte-identical to the port's.
 
     `SystemExit` is deliberately not caught: argparse's usage errors are exit 2 and
     `_open`'s empty-`--store` refusal is its own sentence already on stderr.
