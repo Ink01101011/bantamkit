@@ -36,7 +36,7 @@ import { join } from 'node:path';
 import { AssetNotFound, assetsRoot } from '../assets.js';
 import type { EventLog } from '../eventlog.js';
 import { Memory } from '../memory/component.js';
-import { grantsRefusal, grantsRefusedNotice, type StoreBinding } from '../memory/layers.js';
+import { grantsCondition as grantsConditionOf, type StoreBinding } from '../memory/layers.js';
 import { INDEX_PRESSURE_PERCENT } from '../memory/store.js';
 import { statusLine } from '../memory/usage.js';
 import { statusLine as queriesStatusLine } from '../memory/queries.js';
@@ -418,10 +418,9 @@ export function degradedConditions(memory: Memory, log: EventLog): Condition[] {
  * `binding` is read by element access, as `unreadableLayerCondition` reads `layers`.
  */
 export function grantsCondition(memory: Memory): Condition | null {
+  // J103-BX (m6): the decision is `layers.ts`'s `grantsCondition`, compiled for Python too.
   const binding = memory['binding'] as StoreBinding | null;
-  if (binding === null) return null;
-  const refusal = grantsRefusal(binding.path);
-  return refusal === null ? null : { key: 'memory-grants-refused', sentence: grantsRefusedNotice(refusal) };
+  return grantsConditionOf(binding === null ? null : binding.path);
 }
 
 /** What `bantamkit_status` (tool and prompt) reports: `degradedConditions`, then `grantsCondition`. */

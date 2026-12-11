@@ -1574,6 +1574,67 @@ export async function run(ctx) {
       });
     }
     notes.push(`J103-B2: ${FAMILY.length} config documents outside the reader's language, each compared (one reader since R5); per-side literals`);
+
+    // J103-BX (J103-BR m6): the `bantamkit_status` condition for a config broken after start,
+    // compared byte for byte. The decision and the key are `layers.ts`'s `grantsCondition`
+    // (compiled for Python); each side's status surface (`status.ts` `grantsCondition`,
+    // `mcpserver._grants_condition`) only reads its memory's binding. A layered memory is bound on
+    // a valid config, the config is replaced by the family's document, the condition is asked.
+    // WAS: the decision and the key literal written in each status module, compared by no case.
+    const status = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'mcp', 'status.js')).href);
+    const cbeds = { py: [], node: [] };
+    const docs = [['a valid config', 'extra_stores: []\n'], ...FAMILY.map((row) => [row[0], row[1]])];
+    docs.forEach(([, text], k) => {
+      for (const side of ['py', 'node']) {
+        const bed = join(scratch, 'j103-bx-condition', side, String(k));
+        materialise(bed, merge(storeSpec('.bantamkit/memory'), { dirs: ['.bantamkit/g'] }));
+        writeFileSync(join(bed, '.bantamkit', 'config.yaml'), 'extra_stores: []\n');
+        cbeds[side].push(bed);
+      }
+    });
+    const pyCond = ctx.runPython(REF, {
+      op: 'grants_condition',
+      starts: cbeds.py.map(b64),
+      configs: docs.map(([, text]) => b64(text)),
+    }, { HOME: join(scratch, 'probe-home'), BANTAMKIT_MEMORY_DIR: '' }).conditions;
+    const condText = (c, bed) =>
+      c === null ? 'no condition' : c.error ? scrub(answer(c), bed) : `${unb64(c.key)}: ${scrub(unb64(c.sentence), bed)}`;
+    const said = { py: [], node: [] };
+    docs.forEach(([label, text], k) => {
+      const py = condText(pyCond[k], cbeds.py[k]);
+      let nd;
+      try {
+        const memory = mod.Memory.layered(cbeds.node[k]);
+        writeFileSync(join(cbeds.node[k], '.bantamkit', 'config.yaml'), text);
+        const c = status.grantsCondition(memory);
+        nd = c === null ? 'no condition' : `${c.key}: ${scrub(c.sentence, cbeds.node[k])}`;
+      } catch (e) {
+        nd = scrub(`${e?.name}: ${e?.message}`, cbeds.node[k]);
+      }
+      said.py.push(py);
+      said.node.push(nd);
+      cases.push({ name: `J103-BX status condition, a config broken after start: ${label}`, kind: 'string', expected: py, actual: nd });
+    });
+    // The literal: the key and the sentence around the reader's own refusal (the family's fourth
+    // column, `MemoryValidationError: ` dropped), per side; a grant the config names that does
+    // not exist is the reader's refusal too.
+    const NOTICE = (refusal) =>
+      "memory-grants-refused: bantamkit refuses this project's memory grants config, so the MCP server cannot " +
+      `start with it and prompts get no recalled memory until it is fixed: ${refusal}`;
+    const wantCond = docs.map(([label], k) => {
+      if (k === 0) return [label, 'no condition'];
+      const row = FAMILY[k - 1][3];
+      return [label, row.startsWith('grants: ') ? 'no condition' : NOTICE(row.replace(/^MemoryValidationError: /, ''))];
+    });
+    for (const [side, who] of [['py', 'python'], ['node', 'node']]) {
+      cases.push({
+        name: `LITERAL: J103-BX ${who}: the status condition over the config family, every answer`,
+        kind: 'json',
+        expected: wantCond,
+        actual: docs.map(([label], k) => [label, said[side][k]]),
+      });
+    }
+    notes.push(`J103-BX: the status condition over ${docs.length} configs broken after start, compared; per-side literals`);
   }
 
   {

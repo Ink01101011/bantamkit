@@ -17,6 +17,10 @@ Every string that must survive byte-exactly travels as base64.
     {"op": "resolve",     "starts": [b64]}  -> {"bindings": [{...} | {"error": ...}]}
     {"op": "discover",    "starts": [b64]}  -> {"paths": [b64 | {"error": ...}]}
     {"op": "grants",      "stores": [b64]}  -> {"grants": [[b64] | {"error": ...}]}
+    {"op": "grants_condition", "starts": [b64], "configs": [b64]}
+      -> {"conditions": [{"key": b64, "sentence": b64} | None | {"error": ...}]}
+         (J103-BX: a layered memory bound at each start, its config then replaced, and the
+         `bantamkit_status` condition asked, as `mcpserver._grants_condition` asks it)
     {"op": "normalize",   "names": [b64|null]} -> {"names": [b64|null]}
     {"op": "labels",      "roots": [b64]}   -> {"labels": [b64]}
     {"op": "profile"}                       -> {"profile": b64}
@@ -204,6 +208,21 @@ def main() -> None:
             "grants": [
                 guard(lambda r=r: [b64(str(p)) for p in load_grants(unb64(r))])
                 for r in request["stores"]
+            ]
+        }
+    elif op == "grants_condition":
+        from bantamkit.mcpserver import _grants_condition
+
+        def condition(start: str, config: str):
+            memory = Memory.layered(start)
+            (Path(start) / ".bantamkit" / "config.yaml").write_text(config, encoding="utf-8")
+            found = _grants_condition(memory)
+            return None if found is None else {"key": b64(found.key), "sentence": b64(found.sentence)}
+
+        out = {
+            "conditions": [
+                guard(lambda s=s, c=c: condition(unb64(s), unb64(c)))
+                for s, c in zip(request["starts"], request["configs"], strict=True)
             ]
         }
     elif op == "normalize":

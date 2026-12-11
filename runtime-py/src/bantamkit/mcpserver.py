@@ -40,7 +40,7 @@ from bantamkit import (
     updatecheck,
     workplan,
 )
-from bantamkit._generated.layers import grants_refusal, grants_refused_notice
+from bantamkit._generated.layers import grants_condition
 from bantamkit.assets import AssetNotFound, assets_root, load_skill, load_tool_asset
 from bantamkit.client import BantamError
 from bantamkit.contract import (
@@ -986,19 +986,16 @@ def _grants_condition(memory: Memory) -> Condition | None:
     read NOW, is refused. A running server read it at start and could not have started on a
     refused one, so this is a config broken since: the next start refuses, and the prompt hook
     recalls nothing meanwhile. The sentence is the generated `grants_refused_notice`, the one
-    the hooks show.
+    the hooks show. J103-BX (m6): the decision and the key are the generated `grants_condition`
+    (`layers.ts`), the one `status.ts` asks; only the binding is read here.
 
     ON DEMAND ONLY (`_report_conditions`), never on the per-call footer: reading the config
     parses a file and resolves every grant, which `degraded_conditions`' cost excludes. A
     memory bound with `--store` has no binding, reads no grants and has none.
     """
     binding = memory._binding
-    if binding is None:
-        return None
-    refusal = grants_refusal(str(binding.path))
-    if refusal is None:
-        return None
-    return Condition(key="memory-grants-refused", sentence=grants_refused_notice(refusal))
+    found = grants_condition(None if binding is None else str(binding.path))
+    return None if found is None else Condition(key=found["key"], sentence=found["sentence"])
 
 
 def _report_conditions(memory: Memory, log: EventLog) -> list[Condition]:

@@ -345,6 +345,19 @@ export function grantsRefusedNotice(refusal: string): string {
   );
 }
 
+/**
+ * J103-BX (J103-BR m6): the `bantamkit_status` condition for a refused grants config, written
+ * once: `{key, sentence}` for the project store a memory is bound to (`null` for a memory bound
+ * with `--store`, which reads no grants), or `null` when its config reads. Each runtime's status
+ * surface only reads its own binding and wraps the answer in its `Condition`. WAS: this decision
+ * and the key literal spelled in `status.ts` and in `mcpserver.py`, compared by no case.
+ */
+export function grantsCondition(projectStore: string | null): { key: string; sentence: string } | null {
+  if (projectStore === null) return null;
+  const refusal = grantsRefusal(projectStore);
+  return refusal === null ? null : { key: 'memory-grants-refused', sentence: grantsRefusedNotice(refusal) };
+}
+
 // ------------------------------------------------------------------------- the config
 
 /**
