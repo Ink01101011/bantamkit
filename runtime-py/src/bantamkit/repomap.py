@@ -314,15 +314,6 @@ def _references_js(references: dict[str, set[str]]) -> _JsMap:
 # --- Python's answers the TypeScript does not give, kept here (J96-3) ---------------------
 
 
-def _refuse_nul_root(top: str) -> None:
-    # `os.walk` lets `scandir`'s ValueError out (its `onerror` sees only OSError); Node's
-    # `readdirSync` throws and `walkSources` catches it, an empty walk. Kept for a direct
-    # `walk_sources` call only: the G8 ruling of 2026-12-10 ("Node") names `repo_map`'s root
-    # and `files` entries, not this function, which still differs (unruled, J98-3).
-    if "\x00" in top:
-        os.scandir(top)
-
-
 def _not_text(value: object) -> None:
     # The hand-written scanner's first operation on a value that is not a `str`, so a wrong
     # argument raises what it raised (the generated code refuses it in ts2py's words).
@@ -362,9 +353,10 @@ def reference_names(text: str, language: str) -> set[str]:
 
 def walk_sources(root: str | os.PathLike[str]) -> list[str]:
     """Every path under `root`, relative, POSIX, code-point sorted (`repomap.ts`,
-    `walkSources`). Directory symlinks are NOT followed."""
+    `walkSources`). Directory symlinks are NOT followed. A root holding a NUL is an empty
+    walk, as on Node (J103-A4, J102-A U3: the G8 NUL ruling of 2026-12-10 extended from
+    `repo_map` to a direct call; until then `scandir`'s ValueError escaped here)."""
     top = os.fspath(Path(root))
-    _refuse_nul_root(top)
     _sync()
     return list(_GENERATED["walk_sources"](top))
 

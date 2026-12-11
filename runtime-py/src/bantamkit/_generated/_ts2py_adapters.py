@@ -200,7 +200,6 @@ __all__ = [
     "py_float_repr",
     "py_is_dir",
     "py_join",
-    "py_join_keeping_trailing_sep",
     "py_lexists",
     "py_list",
     "py_log",
@@ -1335,10 +1334,6 @@ def py_join(*parts):
     if all(type(p) is str for p in parts):
         return _pure_join(parts)
     return str(_pathlib.PurePath(*parts))
-
-
-def py_join_keeping_trailing_sep(directory, name):
-    return py_join(directory, name)
 
 
 def py_parent(path):

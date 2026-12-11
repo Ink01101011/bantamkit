@@ -724,13 +724,6 @@ why = "Python is the reference: `pyJoin` is `PurePath(*parts)` (its doc comment)
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
-name = "pyJoinKeepingTrailingSep"
-py_name = "py_join_keeping_trailing_sep"
-kind = "function"
-why = "J98-3 (#316 G8): the repo map's `files` join. Python is the reference for `..` and an absolute entry (owner ruling of 2026-12-10, the repomap path calls), so the Python half is `py_join` (`str(PurePath(directory, name))`) under its own name; the Node half keeps a trailing separator `PurePath` drops, the one difference, UNRULED and pinned (`--suite repomap`, `files-entry-with-a-trailing-slash`)."
-
-[[adapter]]
-module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyParent"
 py_name = "py_parent"
 kind = "function"

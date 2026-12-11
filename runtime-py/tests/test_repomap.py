@@ -694,9 +694,9 @@ def test_a_nul_in_the_root_or_a_files_entry_is_not_refused(tmp_path):
     result = repo_map(tmp_path, files=["a\x00.py", "a.py"])
     assert [e.path for e in result.ranked] == ["a.py"]
     assert [(o.subject, o.count, o.size) for o in result.omissions] == [(OMIT_UNREADABLE, 1, 0)]
-    # A direct `walk_sources` call is not named by the ruling and still raises (unruled, J98-3).
-    with pytest.raises(ValueError, match="embedded null character"):
-        walk_sources(f"{tmp_path}/\x00x")
+    # A direct `walk_sources` call answers an empty walk too (J103-A4, J102-A U3); it raised
+    # until then.
+    assert walk_sources(f"{tmp_path}/\x00x") == []
 
 
 @pytest.mark.parametrize("option", ["budget", "damping", "iterations", "per_file"])

@@ -1096,24 +1096,6 @@ export function pyJoin(...parts: string[]): string {
 }
 
 /**
- * `pyJoin(directory, name)`, except that a separator ending `name` is kept, as `path.join` kept it.
- *
- * The repo map's `files` entries (#316 G8, J98-3). The owner ruled the map's paths "Python, OS
- * path semantics" on 2026-12-10, so a `..` reaches the OS and an absolute entry replaces the root
- * (`pyJoin`). `PurePath` also drops a TRAILING separator, which no ruled call names: `files:
- * ['a.py/']` stats `a.py` on Python (its size counted under `unknown-language`) and `a.py/` on
- * Node (`ENOTDIR`, size 0), as in 0.40. Held, not moved: UNRULED, `--suite repomap`
- * (`files-entry-with-a-trailing-slash`). The `[[adapter]]` row's Python half calls `py_join`, so
- * the Python answer is `PurePath`'s.
- */
-export function pyJoinKeepingTrailingSep(directory: string, name: string): string {
-  const joined = pyJoin(directory, name);
-  const sep = process.platform === 'win32' ? '\\' : '/';
-  const trailing = name.endsWith('/') || (process.platform === 'win32' && name.endsWith('\\'));
-  return trailing && !joined.endsWith(sep) ? joined + sep : joined;
-}
-
-/**
  * `PurePath`'s parsing of ONE path string: its anchor and its `_tail` components.
  *
  * Empty and `.` components are dropped, `..` is kept, and exactly two leading separators are

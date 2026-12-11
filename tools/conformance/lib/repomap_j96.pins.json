@@ -51,11 +51,9 @@
   "pin": "{\"ok\":{\"text\":\"c.py\\n  1 def gamma\",\"ranked\":[[\"c.py\",1000000000]],\"nodes\":1,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":1.5}}"
  },
  "files-entry-with-a-trailing-slash": {
-  "python": "{\"ok\":[[\"unknown-language\",1,39]]}",
-  "node": "{\"ok\":[[\"unknown-language\",1,0]]}"
+  "pin": "{\"ok\":[[\"unknown-language\",1,39]]}"
  },
  "walk-holding-a-nul": {
-  "python": "{\"raise\":\"ValueError: scandir: embedded null character in path\"}",
-  "node": "{\"ok\":[]}"
+  "pin": "{\"ok\":[]}"
  }
 }

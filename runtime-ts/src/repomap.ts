@@ -113,7 +113,7 @@
  */
 import { readdirSync, statSync } from 'node:fs';
 
-import { pyJoin, pyJoinKeepingTrailingSep, pyReadText } from './memory/pyfs.js';
+import { pyJoin, pyReadText } from './memory/pyfs.js';
 import { cmpCodepoint } from './pysem.js';
 
 // --- pinned constants -------------------------------------------------------------
@@ -633,7 +633,8 @@ function namesIn(lines: readonly string[]): Set<string> {
  * `link/..` lexically, so a root or a `files` entry through a link and back up named a directory
  * that is not there. Labels are never the joined path: a walk label is the prefix and the name, a
  * `files` label the entry as given.
- * A `files` entry's trailing separator is kept on Node (`pyJoinKeepingTrailingSep`): unruled.
+ * A `files` entry's trailing separator is dropped, as `PurePath` drops it (J103-A4, J102-A U2): `a.py/`
+ * stats `a.py`; until then Node kept it (`ENOTDIR`, size 0).
  */
 export function walkSources(root: string): string[] {
   const found: string[] = [];
@@ -697,7 +698,7 @@ function scanTree(root: string, candidates: readonly string[]): Scanned {
   try {
     for (const rel of candidates) {
       const language = languageOf(rel);
-      const full = pyJoinKeepingTrailingSep(root, rel);
+      const full = pyJoin(root, rel);
       let size = 0;
       try {
         size = statSync(full).size;
