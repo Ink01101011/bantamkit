@@ -39,7 +39,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsMap,
     _JsSet,
 )
-from ._ts2py_adapters import buffer_alloc, buffer_alloc_unsafe, close_sync, fstat_sync, open_sync, read_sync, resolve_event_log_path, TextDecoder
+from ._ts2py_adapters import buffer_alloc, buffer_alloc_unsafe, close_sync, fstat_sync, open_sync, read_sync, TextDecoder
+from .mcpreport import resolve_event_log_path
 
 __all__ = ["ABSENT", "ACTIVE", "ADVERSE", "DEGRADED", "ELLIPSIS", "EMPTY", "OFF", "OUTCOMES", "SEP", "SURPRISE", "TAIL_BYTES", "UNKNOWN", "UNREADABLE", "WIDTH", "WINDOW", "columns", "parse", "probe", "read_tail", "render", "status_line", "summarise"]
 

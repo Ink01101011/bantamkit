@@ -1529,11 +1529,16 @@ function updateRegistryCases(spec, py, node) {
 
 /**
  * The `  command: ` line with the three machine facts in it named: this node, this python as
- * `Path(sys.executable).resolve()` spells it, and the side's HOME. Everything else is the record.
+ * `this_command` spells it, and the side's HOME. Everything else is the record. `python` is the
+ * interpreter's path as the harness launches it and as `Path(sys.executable).resolve()` spells it:
+ * from a virtual environment `this_command` names the first since J97-L (the owner: the base
+ * interpreter it resolved to cannot import bantamkit), outside one the second.
  */
 function maskedCommandLine(buf, home, python) {
   const line = dec(buf).split('\n').find((l) => l.startsWith('  command: ')) ?? '';
-  return line.split(process.execPath).join('<NODE>').split(python).join('<PYTHON>').split(home).join('<HOME>');
+  let out = line.split(process.execPath).join('<NODE>');
+  for (const spelled of [python].flat()) out = out.split(spelled).join('<PYTHON>');
+  return out.split(home).join('<HOME>');
 }
 
 /** The port's refusal when it cannot derive its own install shape (J51-4, `hostinstall.thisCommand`). */
@@ -2111,7 +2116,7 @@ export async function run(ctx) {
   // How the reference spells its own interpreter in `  command: `: `Path(sys.executable).resolve()`,
   // and `cli_ref.py` launches the child with the harness's python. Resolved here so a literal
   // can name `<PYTHON>` without pinning this laptop's interpreter path into the file.
-  const pythonResolved = realpathSync(ctx.python);
+  const pythonResolved = [ctx.python, realpathSync(ctx.python)];
 
   const specs = matrix(ctx.scratch);
 

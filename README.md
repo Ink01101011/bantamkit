@@ -139,7 +139,8 @@ same OS, CPU architecture and Python version, then `pip install --no-index --fin
 
 pip picks a mypyc-compiled wheel on macOS (Apple silicon) and on glibc Linux (x86_64, aarch64)
 for CPython 3.11–3.14, and the pure-Python `py3-none-any` wheel everywhere else, Windows
-included. Both give the same answers; the compiled one is faster. Neither needs Rust or a C
+included. Both give the same answers (one documented exception: JSON nested about 9,995 levels
+deep, D16); the compiled one is faster. Neither needs Rust or a C
 compiler to install. `build_identity` says which one is running (`compiled`):
 [compiled wheels and the pure fallback](docs/install.md#compiled-wheels-and-the-pure-fallback).
 

@@ -35,6 +35,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { j97Suite } from '../lib/g9_j97.mjs';
 
 export const name = 'mcpreport';
 export const summary = 'bantamkit-mcp --mcp-report over one synthetic fixture pair, as a process';
@@ -516,5 +517,11 @@ export async function run(ctx) {
       'died with RangeError on this bed and the reference did not.',
   );
 
+  // J97-1 (#316 G9 prep): the user paths no case above compared, and the pinned divergences.
+  {
+    const j97 = await j97Suite(ctx, 'mcpreport');
+    cases.push(...j97.cases);
+    notes.push(...j97.notes);
+  }
   return { cases, notes };
 }

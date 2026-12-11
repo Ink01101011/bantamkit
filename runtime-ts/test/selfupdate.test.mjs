@@ -26,7 +26,7 @@ import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { createHook } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1429,6 +1429,23 @@ test('the stamp is UTC and shaped the way the reader slices it', () => {
   const written = record.npm.checked_at;
   assert.match(written, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, written);
   assert.equal(updateStatus('0.31.0').state, 'current');
+});
+
+test('the record is written 0600 less the umask (ruled 2026-12-10, J97-L)', () => {
+  // As the reference's `mkstemp`: 0600, which the umask still masks (an owner bit it clears is
+  // cleared, 0400 under 0277, on both runtimes: `test_selfupdate_seams.py`). Node wrote at the
+  // umask (0644 under 022) until J97-L. Not "whatever the umask" (J97-X).
+  for (const [umask, mode] of [[0o022, 0o600], [0o077, 0o600], [0o000, 0o600], [0o277, 0o400]]) {
+    clearRecord();
+    const before = process.umask(umask);
+    try {
+      assert.equal(recordUpdate('0.31.0', '2026-09-19T21:04:11Z'), true);
+    } finally {
+      process.umask(before);
+    }
+    const file = join(FILE_HOME, '.bantamkit', 'update-check.json');
+    assert.equal(statSync(file).mode & 0o777, mode, umask.toString(8));
+  }
 });
 
 test('the writer leaves no temporary file behind', () => {

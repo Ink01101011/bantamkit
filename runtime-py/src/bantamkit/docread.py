@@ -175,6 +175,19 @@ from . import _htmlparser312
 from . import stdlib312 as _stdlib312
 from ._generated import docread as _g
 
+# J97-X (S2): the generated module's names as first imported, kept on it. `_resync` sets a name a
+# caller rebinds here on the generated module (a constant, or a bridge back into this module), and
+# `importlib.reload` re-runs this file against it: every capture below (`_G_*`, the constants, the
+# originals `_resync` compares with) must read the generated names, not what a rebinding left there,
+# or a reload calls its own bridge (`RecursionError`) and keeps the rebound values. So they are put
+# back first, and a reload answers as a fresh import.
+for _name, _value in vars(_g).setdefault(
+    "__bantamkit_generated__", {k: v for k, v in vars(_g).items() if not k.startswith("__")}
+).items():
+    if vars(_g).get(_name) is not _value:
+        setattr(_g, _name, _value)
+del _name, _value
+
 NS_S = _g.NS_S
 NS_W = _g.NS_W
 NS_R = _g.NS_R

@@ -39,6 +39,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { j97Suite } from '../lib/g9_j97.mjs';
 
 export const name = 'install';
 export const summary = 'install-shape self-diagnosis (AS-7a), over matched constructed installs';
@@ -970,5 +971,11 @@ export async function run(ctx) {
     )}`,
   );
 
+  // J97-1 (#316 G9 prep): the user paths no case above compared, and the pinned divergences.
+  {
+    const j97 = await j97Suite(ctx, 'install');
+    cases.push(...j97.cases);
+    notes.push(...j97.notes);
+  }
   return { cases, notes };
 }

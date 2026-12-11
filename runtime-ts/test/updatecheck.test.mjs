@@ -42,6 +42,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { compareVersions as npmCompareVersions } from '../dist/npminstall.js';
+import { compareVersions as vcCompareVersions } from '../dist/versioncmp.js';
 import { PROGRAM as SELFUPDATE_PROGRAM, compareVersions as selfupdateCompareVersions } from '../dist/selfupdate.js';
 import {
   KEY,
@@ -248,6 +249,44 @@ test('the ten ordering that a string compare gets backwards', () => {
   });
 });
 
+test('version parts compare as the owner ruled V1-V4 (2026-12-10, J97-L)', () => {
+  // V1 (as Python): a numeric part is exact, so parts past 2**53 no longer tie.
+  assert.equal(vcCompareVersions('99999999999999999999', '100000000000000000000'), -1);
+  assert.equal(vcCompareVersions('9007199254740993', '9007199254740992'), 1);
+  // V2 / V3 (as Node, unchanged here): only ASCII digits are a number.
+  assert.equal(vcCompareVersions('1.\u00b2', '1.2'), 1);
+  assert.equal(vcCompareVersions('1.\u0663', '1.3'), 1);
+  // V4 (as Python): text parts by code point, not UTF-16 unit.
+  assert.equal(vcCompareVersions('1.\uffff', '1.\u{1f600}'), -1);
+  assert.equal(vcCompareVersions('1.\u{1f600}', '1.\uffff'), 1);
+  assert.equal(vcCompareVersions('1.a\u{1f600}', '1.a\u{1f600}'), 0);
+});
+
+test('a record nested past the limit, or holding NaN, is unreadable and never throws (U1, U4)', () => {
+  withHome((home) => {
+    const entry = '"npm":{"latest":"0.36.0","checked_at":"2026-09-19T21:04:11Z"}';
+    writeRecord(home, `{${entry},"x":${'['.repeat(9996)}${']'.repeat(9996)}}`);
+    assert.equal(updateStatus('0.36.0').state, STATE_CURRENT);
+    writeRecord(home, `{${entry},"x":${'['.repeat(9997)}${']'.repeat(9997)}}`);
+    assert.equal(updateStatus('0.36.0').state, STATE_UNREADABLE);
+    writeRecord(home, `{${entry},"x":"${'['.repeat(20000)}"}`);
+    assert.equal(updateStatus('0.36.0').state, STATE_CURRENT);
+    writeRecord(home, `{${entry},"x":NaN}`);
+    assert.equal(updateStatus('0.36.0').state, STATE_UNREADABLE);
+  });
+});
+
+test('a record string is trimmed of the whitespace both runtimes strip (U2, U3)', () => {
+  withHome((home) => {
+    writeRecord(home, record({ npm: '\u3000 0.36.0\u2028' }));
+    assert.equal(updateStatus('0.36.0').state, STATE_CURRENT);
+    for (const pad of ['\ufeff', '\u0085', '\u001c']) {
+      writeRecord(home, record({ npm: `${pad}0.36.0` }));
+      assert.equal(updateStatus('0.36.0').state, STATE_UNREADABLE, JSON.stringify(pad));
+    }
+  });
+});
+
 test('padding makes an unpadded release agree', () => {
   // `0.36` and `0.36.0` are one release on either registry, so they are `current`.
   withHome((home) => {
@@ -258,8 +297,10 @@ test('padding makes an unpadded release agree', () => {
 
 test('there is no second comparator', () => {
   // The ordering is the shared `compareVersions` itself, not a copy that agrees today. It comes
-  // from `npminstall.ts`, which is where it lives; `selfupdate.ts` re-exports the same binding,
-  // so all three are one function and this asserts it by identity.
+  // from `versioncmp.ts` (J97-2; `npminstall.ts` before), which is where it lives; `npminstall.ts`
+  // and `selfupdate.ts` re-export the same binding, so all four are one function and this asserts
+  // it by identity.
+  assert.equal(compareVersions, vcCompareVersions);
   assert.equal(compareVersions, npmCompareVersions);
   assert.equal(compareVersions, selfupdateCompareVersions);
 
@@ -727,8 +768,15 @@ test('the source writes nothing and reaches no network', () => {
   const source = code(readFileSync(SRC, 'utf8'));
 
   const imported = [...source.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
-  // `node:url` since job66/#171: `updateCommand()` resolves this build's own `cli.js`.
-  assert.deepEqual(imported.sort(), ['./npminstall.js', 'node:fs', 'node:os', 'node:path', 'node:url']);
+  // `node:url` since job66/#171: `updateCommand()` resolves this build's own `cli.js`. J97-2
+  // (#316 G9) moved the read, the parse, the trim, `fill` and `updateCommand` into
+  // `updateseams.ts` and the comparator into `versioncmp.ts` (each over `versionseams.ts`), so the
+  // file and URL imports are theirs now; the scan below covers all four files.
+  assert.deepEqual(imported.sort(), ['./updateseams.js', './versioncmp.js', 'node:os', 'node:path']);
+  const seams = code(readFileSync(join(dirname(SRC), 'updateseams.ts'), 'utf8'));
+  assert.deepEqual([...seams.matchAll(/from '([^']+)'/g)].map((m) => m[1]).sort(), ['node:fs', 'node:url']);
+  const versions = ['versioncmp.ts', 'versionseams.ts'].map((name) => code(readFileSync(join(dirname(SRC), name), 'utf8')));
+  assert.deepEqual([...versions.join('\n').matchAll(/from '([^']+)'/g)].map((m) => m[1]), ['./versionseams.js']);
 
   for (const forbidden of [
     'fetch(',
@@ -752,6 +800,8 @@ test('the source writes nothing and reaches no network', () => {
     'createWriteStream',
   ]) {
     assert.ok(!source.includes(forbidden), `\`${forbidden}\` appears in updatecheck.ts's CODE`);
+    assert.ok(!seams.includes(forbidden), `\`${forbidden}\` appears in updateseams.ts's CODE`);
+    for (const text of versions) assert.ok(!text.includes(forbidden), `\`${forbidden}\` appears in the version compare's CODE`);
   }
 
   // RED-PROOF ON A SAMPLE, watched rather than asserted from the shape of the regex: the first

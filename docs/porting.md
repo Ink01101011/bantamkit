@@ -1067,6 +1067,8 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts runtime-ts/src/hooknative.ts \
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
+  runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
+  runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -5620,6 +5622,710 @@ against the last commit (CPython 3.12.13 pure, Node v26.13.0), while another job
 
 The path change alone (its own run): 1947.7 / 1938.4 and 358.1 / 359.1 Python, 399.4 / 402.1 and
 73.3 / 73.6 Node. No row moved beyond run-to-run noise (under 1 %). The compiled build was not timed.
+
+### G9 as it stands (#316 G9)
+
+**J97-2: `versioncmp` and `updatecheck` generated.** `runtime-ts/src/versioncmp.ts` and
+`runtime-ts/src/updatecheck.ts` are compiled in the G1-G9 call (the regenerate commands under
+*Generated modules*) to `_generated/versioncmp.py` and `_generated/updatecheck.py`. No emitter rule
+or runtime helper is new; eight adapter rows and five `[[rebound]]` rows are (`tools/ts2py/RULES.md`,
+*J97-2*).
+
+- *Moved, not copied.* `compareVersions` left `npminstall.ts` for `versioncmp.ts`;
+  `npminstall.ts` and `selfupdate.ts` re-export it, so Node's callers and answers are unchanged
+  (`npm test`; `test/updatecheck.test.mjs` pins the binding identity and the new modules' imports).
+- *Seams.* What a version part is and how two keys order (`versionseams.ts`), and the read, the
+  parse, the trim, the `{name}` fill, the update command and the record key (`updateseams.ts`) are
+  not compiled: each is an adapter row whose Python half is the hand-written code. So V1-V4 and
+  U1-U4 (J97-1, `tools/conformance/lib/g9_j97.pins.json`, UNRULED) kept Python's answers, and the
+  pins did not move. Where a ruling later says "as Node" for one of them, that row is the one to
+  swap for a compiled port. (Ruled 2026-12-10; J97-L landed the rulings, *G9: the owner rulings of
+  2026-12-10 landed* below.)
+- *The shim.* `bantamkit/updatecheck.py` keeps every public name of the hand-written module (31,
+  counted with `vars()` at e2aabb5f, `test_every_public_name_of_the_hand_written_module_is_still_there`),
+  `UpdateStatus`, `_home` / `record_path` (read by the shim, so a rebinding reaches them as before),
+  `update_command`, `_latest_in`, `_checked_date`, `_VERSION`, `_DATE_PREFIX` and `KEY`. `_sync()`
+  hands the generated module each constant and, for a rebound function or pattern, a bridge (a
+  `[[rebound]]` row each, so the compiled module reads it too); it runs only after a name of the
+  module was set or deleted (the module's class marks it), so an unpatched call pays one global
+  read. 28 rebindings answer as e2aabb5f's module did (`test_shim_rebinds_updatecheck.py`; `KEY`
+  is inert there and here: every default was bound at definition time).
+- *Values no JSON text holds.* The generated code reads JS values; `decide` called directly with a
+  record whose key is not a `str`, or whose entry is a tuple, a set or an object, is handed a view
+  that reads `record.get(key)` as the hand-written module did, and a record that is not a `dict` is
+  no record (`test_a_direct_decide_reads_the_record_as_the_hand_written_module_did`, red with the
+  view switched off). A comparator a caller rebinds is read by Python's `<` and `==`
+  (`False` is current, `None` raises `TypeError`; `test_a_rebound_comparator_is_asked_by_pythons_rules`).
+- *The cycle.* The hand-written `updatecheck` imported `selfupdate` (for `PROGRAM` and
+  `compare_versions`), and `selfupdate.record_update` imported `updatecheck` inside the function to
+  break the loop. Now `selfupdate` imports `PROGRAM` and `compare_versions` from the generated
+  modules and the shim imports neither `selfupdate` nor anything that imports it, so there is no
+  cycle; `updatecheck.PROGRAM is selfupdate.PROGRAM` still holds (`--suite updatecheck`), and
+  `record_update` keeps its import local for the network-free gate.
+- *Edited tests (implementation details):* `test_updatecheck.py`'s import-set pin (the shim imports
+  the generated modules instead of `selfupdate`; the generated modules are walked for imports,
+  adapter names and writing calls instead); `test_selfupdate.py`'s defined-name sets
+  (`_version_key` and `compare_versions` are no longer defined in `selfupdate.py`; `compare_versions`
+  is still a name of it).
+- *Not retired:* the `resolveEventLogPath` adapter row is `mcpreport`'s; neither module reaches it.
+
+**Measured (J97-2; CPython 3.12.13 and 3.11.15, Node v26.13.0; macOS arm64).** A seeded sweep
+(11,408 calls: 3,000 `compare_versions`, 7,204 `update_status` over 1,200 record files with BOMs,
+undecodable bytes, NaN, duplicate keys, deep nesting and exotic whitespace, 1,204 `load_record` /
+`read_record`) answers byte-identically on v0.40.0's hand-written Python, e2aabb5f's and this tree's
+(3.12; 3.11: e2aabb5f's and this tree's identical), and Node's answers are identical before and
+after. Python against Node: 867 calls differ, every one a V1-V4 or U1-U4 case. 1,877 edge calls
+(non-`str` keys and installed versions, tuple / set / object / subclass entries, `toString` and
+`constructor` keys, odd paths and commands) and 8 read-only observations (a lone surrogate in a
+foreign record, an empty `HOME`) are identical on all three Python trees.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (J97-1's method and record
+fixture, J97-2's `perf/run.mjs`; sandboxed environment, scratch HOME; before = e2aabb5f pure and
+Node, and 885af931's compiled build (J96-X's gate; `updatecheck` and `selfupdate` were not compiled
+there either); after = this tree pure and Node, and 38b92ed7's compiled build from this unit's
+compiled gate):
+
+| workload | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| import the four G9 modules | 99.50 | 95.59 | 97.52 | 96.43 | 10.84 | 11.10 |
+| import `updatecheck` | 93.47 | 92.97 | 96.53 | 95.13 | - | - |
+| update line, record present | 0.0200 | 0.0222 | 0.0201 | 0.0218 | 0.0136 | 0.0135 |
+| update line, record absent | 0.0043 | 0.0051 | 0.0043 | 0.0051 | 0.0037 | 0.0038 |
+| update line, default path | 0.0219 | 0.0251 | 0.0221 | 0.0245 | - | - |
+| `compare_versions` | 0.0006 | 0.0007 | 0.0006 | 0.0007 | - | - |
+
+Reported, not closed: the update line costs 0.8-3.2 us more a call (the generated decision's JS
+value reads and `@_js_late` calls; a `_sync()` that ran its loop on every call cost 0.58 us twice a
+line and now costs 0.013 us; the comparator went 0.0015 -> 0.0007 ms by making the whole order one
+seam; the date prefix is a test and a slice). Importing the four modules costs 1-4 ms less. The
+SessionStart path reads the line once per session. J97-R's re-measurement of the SessionStart
+update line at 6edb3d10 (record present, against 2ea1bd8e): +4.4 us pure and +3.0 us compiled a
+call, past the 0.8-3.2 us above, which stands corrected.
+
+**The compiled build counts.** The compile set is 55 modules (54 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 56 interpreted)` on a checkout and `mypyc (55
+compiled, 1 interpreted)` on the platform wheel (the compiled gate at 38b92ed7: `55 of 55
+compile-set modules from extensions`). The regenerate commands above gain `versioncmp.ts` and
+`updatecheck.ts`.
+
+
+**J97-3: `mcpreport` generated.** `runtime-ts/src/mcpreport.ts` is compiled in the G1-G9 call to
+`_generated/mcpreport.py`. No emitter rule or runtime helper is new; eleven adapter rows are added,
+one retired, and twenty `[[rebound]]` rows are new (`tools/ts2py/RULES.md`, *J97-3*).
+
+- *Seams.* The read of a log (`Path.read_text(errors="replace")`), the JSON parse
+  (`stdlib312.json_loads`), the stamp (`parse_timestamp` whole), the call and error patterns, the
+  sort (`sorted` with list keys), the lower median and the durations line, the bucket key (a
+  tuple), a printed number (`f"{n}"`) and the platform are `runtime-ts/src/mcpreportseams.ts`, not
+  compiled: each is an adapter row whose Python half is the hand-written code. M1 and M2 (J97-1)
+  keep Python's answers and their pins did not move. Three divergences J97-1's beds did not reach
+  are held the same way (ruled 2026-12-10 and landed by J97-L, below) and pinned UNRULED in `tools/conformance/lib/g9_j97.pins.json` (three new
+  `--suite mcpreport` pins; the 19 recorded before are byte-identical):
+  - *M3:* a failure message with U+2028 or CR after its colon and a second `' failed after Ns:`
+    beyond it. Python's `.` crosses both, so the greedy capture is no tool name and the call is
+    incomplete; JavaScript's stops, so the call failed. Recommend: Node.
+  - *M4:* matched durations above 2^53 ms. Python orders and prints the integers the host wrote;
+    Node prints doubles (`max=18014398509481985` against `18014398509481984`). Recommend: either.
+  - *P1:* the `(session, tool)` and `(tool, outcome)` buckets. Python keys a tuple; Node joins the
+    two with a NUL, so `("a\0b", "c")` and `("a", "b\0c")` share a bucket there. Only a direct
+    call can reach it (no token a log yields holds a NUL); held by `test_mcpreport_seams.py`.
+  A float window a direct caller passes prints `250.0` in Python and `250` in Node (the
+  `numberText` seam; no log yields one).
+- *The join.* The candidate edges are asked only of the calls of the event's tool, with the
+  predicate and bounds the per-pair scan used: every pair when a tool has at most 4,096, a sweep by
+  interval when it has more. Same edges, same order; a 5,000-call report is 12.6 times faster pure
+  and 21 times compiled (below), and Node's 8.7 times.
+- *The shim.* `bantamkit/mcpreport.py` keeps every public name of the hand-written module (31,
+  counted with `vars()` at c975baf9, `test_every_name_of_the_hand_written_module_is_still_there`),
+  its private patterns and helpers, the six dataclasses, `Path` in and out where it took and gave
+  one, and the identity of what `join` returns (the matched and unmatched objects are the ones
+  passed in). `build_report` with nothing rebound runs the generated pipeline whole, with no
+  conversion. `_sync` hands the generated module each constant and, for a rebound function,
+  pattern or class, a bridge; 36 rebindings answer as c975baf9's module did
+  (`test_shim_rebinds_mcpreport.py`; `DEFAULT_WINDOW_MS` is inert there and here).
+- *Retired:* the `resolveEventLogPath` adapter row; `_generated/statusline.py` imports the
+  generated function.
+- *Edited tests:* none.
+
+**Measured (J97-3; CPython 3.12.13, Node v26.13.0; macOS arm64).** `--mcp-report` over 36 runs on
+24 beds (copies of this machine's real host logs and both real event logs, never committed; empty,
+a 30,000-call log with a rotated event log, a 6,000-call two-session log, a truncated last line,
+undecodable bytes, CRLF and lone CR, a BOM, 26 odd JSON lines, nesting 1,000 and 100,000 deep, the
+M1 / M3 / M4 shapes, sibling servers' directories, a Unicode slug, simultaneous calls, and the
+darwin default root under a scratch HOME; padded, missing, empty and file roots): v0.40.0's
+hand-written Python, c975baf9's, this tree's and its compiled build answer byte-identically on all
+36; Node before and after on all 36; Python against Node differs on exactly the M1, M2, M3 and M4
+beds. Direct calls (430 keys, 12,425 answers: every public function, `_candidates`, `_p50`,
+`_lines_or_none`, six windows, dataclasses a caller built, NUL parts, float windows, `/` and `.`
+event paths) are identical on the four Python builds but for two whose answer names each tree's own
+working directory.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (J97-1's method and fixture
+generator, J97-3's `perf/run.mjs`; sandboxed environment, scratch HOME; before = c975baf9 pure and
+Node, and J97-2's compiled build of c975baf9; after = this tree and 375e3aed's compiled build from
+this unit's compiled gate):
+
+| workload | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| a report over 5,000 calls | 1328.0 | 105.6 | 1333.5 | 63.3 | 248.8 | 28.5 |
+| a report over 20 calls | 0.355 | 0.645 | 0.359 | 0.387 | 0.208 | 0.196 |
+| import `bantamkit.mcpreport` alone | 97.0 | 110.5 | 98.8 | 99.2 | 10.2 | 10.1 |
+| import `bantamkit.mcpserver` | 318.4 | 316.9 | 320.7 | 323.7 | - | - |
+
+Reported, not closed: a 20-call report costs 0.29 ms more pure and 0.03 ms more compiled (the
+generated code's JS value reads, measured stage by stage: the host scan +100 us, the join +100 us,
+`render` +60 us; the stamp's arithmetic, a third of it, is now the `timestampMs` seam). Importing
+the module alone costs 13.5 ms more pure, because the generated module imports `layers` for
+`discover_project_store` at load where the hand-written one deferred it; `mcpserver`, which already
+imports `layers`, loads one module more (0.2 ms) and its import time does not move.
+
+**The compiled build counts.** The compile set is 56 modules (55 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 57 interpreted)` on a checkout and `mypyc (56
+compiled, 1 interpreted)` on the platform wheel (the compiled gate at 375e3aed: `56 of 56
+compile-set modules from extensions`). The regenerate commands above gain `mcpreport.ts`.
+
+**J97-4: `hostinstall` generated.** `runtime-ts/src/hostinstall.ts` is compiled in the G1-G9 call to
+`_generated/hostinstall.py`. One runtime rule is new (G9-1: `new Map(undefined)` is an empty Map);
+twenty-three adapter rows are added, one retired, and twenty-eight `[[rebound]]` rows are new
+(`tools/ts2py/RULES.md`, *J97-4*).
+
+- *Seams.* What each runtime answers from its own library or launcher is
+  `runtime-ts/src/hostinstallseams.ts`, not compiled: the paths, the read (`_read_config`), the
+  write (`_write_config`, its indent, its non-ASCII and surrogate escapes, the temp file and
+  replace, the mode, a symlink written through), the backup, the `claude` spawn, `this_command`
+  (the venv base-interpreter answer J97-1 reported included; the owner's question), `hook_command`,
+  the ownership probe, the conflict texts and truthiness. Each is an adapter row whose Python half
+  is the hand-written code the shim keeps, read from `bantamkit.hostinstall` at call time.
+  `installSelf` and the kept install stay Node-only. D1-D5 and D7-D14 (J97-1) kept Python's
+  answers; their pins in `tools/conformance/lib/g9_j97.pins.json` did not move. (Ruled on
+  2026-12-10 and landed by J97-L: *G9: the owner rulings of 2026-12-10 landed*, below.) Held the same way,
+  found by this unit's direct-call sweep and reachable only by a direct call:
+  - *D15:* the report's `command:` line. Python `rstrip`s U+001C-U+001F and U+0085; JavaScript's
+    `\s` strips U+FEFF instead (the `commandLine` seam). Recommend: either; no launcher path holds
+    one. **Ruled 2026-12-10: Node** (landed by J97-L).
+  - an unknown host is named by `repr` (`"it's"`, `'\x00'`); Node quotes it as given (the `quoted`
+    seam). **Ruled 2026-12-10: Node** (landed by J97-L).
+  - `args` that is no iterable: CPython's `'NoneType' object is not iterable` (the shim's
+    `list(args)`), not the spread's sentence. **Ruled 2026-12-10: each runtime's own** (a
+    `ruling:` case, `--suite install`, `install("cursor", null, null)`).
+  - the four ownership tests answer a `bool`: the compiled `_is_legacy_ours` answers `1` / `0`
+    for its `or` chain (mypyc 2.4.1); the shim answers `bool(...)`. **Ruled 2026-12-10: the shim
+    stays**, pending the reviewer's root cause.
+  Held by `test_hostinstall_seams.py`.
+- *Depth.* The shim's entry, the generated function and the seam are interpreted frames the
+  hand-written `install` did not have. J97-4 gave them back to the recursion limit around each
+  read, write and comparison (`_hi_level`), and J97-L raised the limit for every install and hook
+  flag (`_headroom`); both raised it for the whole process, so two calls overlapping in two threads
+  left a raised limit behind (2084 after 1000, J97-R) and CPython 3.11 died of SIGBUS in a 512 KiB
+  thread where it had raised `RecursionError`. J97-X (S1) removed both: nothing in G9 sets the
+  limit. The D12 limit (988) is held without it: the host file's dump falls back to `_dumps_flat`,
+  `json.dumps(indent=...)` spelled with a stack of its own, where the encoder meets the limit (equal
+  to `json.dumps` over 20,000 seeded values on 3.11-3.14 and 3,000 in the tests), and
+  `_read_config` spells `json.loads` for a `str` two frames shorter (equal to
+  `stdlib312.json_loads` over 30,000 mutated texts on 3.11-3.14). From the command line every
+  shape (the top level, the entry, `--install-hooks`, `--remove-hooks`) is read and written up to
+  988 levels and refused past it on 3.12, 3.13 and 3.14, as at 6edb3d10. **Moved on 3.11 only (a
+  driver decision, J97-X, the owner may revisit):** CPython 3.11's C parser counts the caller's
+  frames, so a file nested 987-988 deep is refused there from the command line (`... is nested too
+  deeply ...`, exit 1), where 6edb3d10 wrote it and 2ea1bd8e died with a `RecursionError`
+  traceback; up to 986 it is written, as at 2ea1bd8e. A direct call from deep in a caller's stack
+  gets the file written (3.12 and later, any caller depth tried up to 900 frames) or that refusal
+  (3.11), never a `RecursionError` (`test_hostinstall_seams.py`).
+- *The shim.* `bantamkit/hostinstall.py` keeps every public name of the hand-written module (23,
+  counted with `vars()` at 82fc1f3c) with its signature, every private name, the three refusal
+  classes (the generated ones, named `bantamkit.hostinstall.*`), and the hand-written halves the
+  seams read. Private helpers a test calls (`_is_ours`, `_planned_hooks`, `_read_hooks`, ...)
+  convert to the tagged values and back, handing back the caller's own objects where the generated
+  code returned them unchanged. `_resync` hands the generated module each rebound constant and
+  class, and for a rebound function a bridge (a rebound refusal class through its builder, which
+  the compiled module reads by name); 42 rebindings answer, and leave the bytes in a
+  scratch HOME, as 82fc1f3c's did (`test_shim_rebinds_hostinstall.py`, recorded from the base tree).
+- *Retired:* the `hasBantamkitHooks` adapter row; `_generated/tiers.py` imports the generated
+  function (a `[[rebound]]` name, so rebinding `has_bantamkit_hooks` on the shim still reaches the
+  hook tier).
+- *Edited tests:* none.
+
+**Measured (J97-4; CPython 3.12.13, Node v26.13.0; macOS arm64).** J97-1's sweep of `--install
+<host>`, `--install-hooks` and `--remove-hooks` (226 scenarios, and five runs over copies of this
+machine's three real host configs, never committed; plus ten under a HOME with a space and with Thai and an emoji):
+v0.40.0's hand-written Python, 82fc1f3c's, this tree's and its compiled build leave the same bytes,
+modes, links and backups and print the same output on every run, but for the frames of a traceback
+(D2, D3, D11-D13: 20 runs, the last line identical); v0.40.0 differs from 82fc1f3c and this tree on
+the same 20 runs. Python against Node agrees and differs on the same scenarios as J97-1 (197 of 197).
+Direct calls: 697 (every public function and the private ones tests call, over odd types, 25 seeded
+files per host with and without `--force`, symlinks, 14 settings shapes times 7 hook operations),
+identical on 82fc1f3c, this tree and its compiled build.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (J97-1's method and fixture
+generator, J97-3's `perf/run.mjs`; sandboxed environment, scratch HOME, bytecode compiled in every
+tree; before = 82fc1f3c pure, J97-3's compiled build and Node; after = this tree and its compiled
+build):
+
+| workload | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| `--install cursor` | 1.008 | 1.051 | 0.998 | 1.071 | 1.017 | 0.957 |
+| hooks install + remove | 1.657 | 1.850 | 1.646 | 1.818 | 1.547 | 1.533 |
+| import `bantamkit.hostinstall` alone | 93.8 | 93.4 | 95.3 | 95.5 | - | - |
+| import `bantamkit.mcpserver` | 318.4 | 315.1 | 319.0 | 318.1 | - | - |
+
+Reported, not closed: a hooks install + remove costs 0.19 ms more pure (+12%) and 0.17 ms more
+compiled; `--install cursor` 0.04 ms more pure and 0.07 ms compiled (two earlier runs agree within
+0.02 ms). Measured stage by stage on the pure build (1.117 -> 1.335 ms in a profiling harness): the
+document's conversion to JS values and back is 0.088 ms of the 0.22 (`_tagged` 0.045, `_untagged`
+0.043, a settings file of about 200 values read twice and written twice), and the rest is the
+generated plan's JS value reads (`_planned_hooks` and `_without_ours` over `_JsMap`s) and the paths
+the seams build again. No adapter row to a CPython primitive closes it without moving the plan back
+into hand-written Python. The import cost of the SessionStart path does not grow.
+
+**The compiled build counts.** The compile set is 57 modules (56 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 58 interpreted)` on a checkout and `mypyc (57
+compiled, 1 interpreted)` on the platform wheel (the compiled gate: `57 of 57 compile-set modules
+from extensions`). The regenerate commands above gain `hostinstall.ts`.
+
+**J97-5: the self-update decision generated.** `runtime-ts/src/selfupdatecore.ts` is compiled in the
+G1-G9 call to `_generated/selfupdatecore.py`: `updateDecide(installed, origin, body, seams)` (all of
+`--update` once the index body is in hand: parse, record, compare, route, the installer through a
+seam, the read-back, the report), `latestFromIndexPayload` and every sentence. No emitter or
+runtime rule is new; thirteen adapter rows and three `[[rebound]]` rows are added, none retired
+(`tools/ts2py/RULES.md`, *J97-5*).
+
+- *Not compiled.* The async shell stays hand-written per runtime (owner ruling 2026-12-02): on Node
+  `selfupdate.ts` keeps `fetchIndex`, the installer spawn (`runInstaller`), `readInstalledVersion`,
+  `upgradeCommand`, `update` (the fetch and its two refusals, then `updateDecide`) and `runUpdate`;
+  in Python `bantamkit/selfupdate.py` keeps `fetch_index`, `run_installer`, `installed_version`,
+  `upgrade_command`, `index_command` and `update`'s fetch. The mcp / identity edge is untouched
+  (G10). `cli.ts` is still the only importer of `selfupdate.ts`.
+- *Seams.* What each runtime answers from its own library is `runtime-ts/src/selfupdateseams.ts`,
+  not compiled: the refusal class, `fill` (`str.format`), the article, the route table and its
+  fields (pip's and npm's texts differ by construction), the JSON parse and the version path
+  (pip's report, npm's top-level `version`), the record (`recordUpdate` / `record_update` whole:
+  key, entry, stamp, key order, indent, trailing newline, mode 0600 against Node's umask mode,
+  atomic replace), the command's rendering (`shlex.join`), the installer's printed words and its
+  exit test. Each is an adapter row whose Python half is the hand-written code the shim keeps,
+  read from `bantamkit.selfupdate` at call time. U2 / U3 (J97-1: `str.strip` against `trim()`)
+  and the record's mode keep Python's answers; the pins in `tools/conformance/lib/g9_j97.pins.json`
+  did not move. Python unpacks the installer's answer itself (`code, output = ...`, a three-item
+  answer still a `ValueError`) and tests `code != 0`.
+- *Depth.* The shim's entry, the generated function and the seam are interpreted frames the
+  hand-written `update` did not have: a record nested 990 deep was written 991 levels deep at
+  dfa1f2b3 and 989 before this was closed (CPython 3.12.13). The parse and the record seams give
+  those frames back to the recursion limit for the call (`_su_level`, as J97-4's `_hi_level`).
+  J97-X (S1) removed `_su_level` (it raised the limit for the whole process, and overlapping calls
+  left it raised: 1003 after 1000, J97-R). A `RecursionError` out of the index parse is now the
+  NOT_JSON refusal and one out of the record's `json.dumps` writes nothing (the update answers as
+  for a record it cannot write). **Three narrow bands moved from an answer to a refusal (a driver
+  decision, J97-X, the owner may revisit; migration row 110):** a record nested 992-993 levels
+  deep on 3.12 pure (993 on the compiled build) is left as it was where 2ea1bd8e and 6edb3d10 wrote it;
+  an index answer nested 990-991 deep on 3.11 is refused as not JSON where it was read. Past them
+  the answer was a `RecursionError` traceback and is now the same refusal: a record nested
+  994-9,997 deep on 3.12 is left as it was; an index answer nested 992 or more deep on 3.11, 9,998
+  or more on 3.12, 9,999 on 3.13, 9,994 or more on the compiled build (D16) is refused as not
+  JSON (the compiled bands measured at 9b5d2c3f against the 6edb3d10 compiled build: a record
+  written to 993 levels then, to 992 now; an index answer a `RecursionError` from 9,994 then).
+- *UNRULED, new, reported (D16; accepted by the owner 2026-12-10 as a documented compiled-build
+  difference; since J97-X the index answer in the band is refused as not JSON, row 110; measured
+  on CPython 3.12 only: 3.11 counts Python frames instead, 3.13 has its own budget and 3.14 none,
+  and the compiled build was not measured there):* CPython 3.12 parses JSON against a fixed C recursion budget
+  (`sys.setrecursionlimit` does not move it), and the compiled build's native frames spend 2-3 of
+  it: an index answer nested 9995-9997 deep is refused (`... not with a version ...`) on the pure
+  build and at dfa1f2b3, and a `RecursionError` on the compiled build (9996-9997 for
+  `latest_from_index_payload` called directly). The same window exists since J97-2 for
+  `updatecheck.load_record` (a record nested 9996-9997 deep: `unreadable` pure, `RecursionError`
+  compiled, measured on dfa1f2b3's compiled build). No adapter can give C budget back on 3.12.
+  Recommend: accept (pip never answers that nesting) or rule that the compiled build may refuse
+  earlier. Pinned that 9000 levels are refused on both builds (`test_selfupdate_seams.py`).
+- *The shim.* `bantamkit/selfupdate.py` keeps every public name of the hand-written module (40,
+  counted with `vars()` at dfa1f2b3), `UpdateRefused` (still `class UpdateRefused(Exception)` of
+  this module), the frozen `Origin`, `ROUTES`, `compare_versions` (re-exported), `run_installer`
+  and every private name a test or `mcpserver` reads. The sentences and `PROGRAM` are synced to the
+  generated module while rebound; `latest_from_index_payload` and `compare_versions` reach it
+  through `[[rebound]]` rows and bridges. 37 rebindings, 31 of which change an answer, answer as
+  dfa1f2b3's did and leave the same record in a scratch HOME
+  (`test_shim_rebinds_selfupdate.py`, recorded from the base tree; red with `_resync` disabled).
+- *Not an answer, reported:* a traceback through `update` has the generated frames in it (the
+  missing-installer `FileNotFoundError`: same exception, last line, exit code and record), and
+  the `NOT_JSON` refusal no longer carries the `JSONDecodeError` as its suppressed `__context__`
+  (it was raised `from None` inside the `except`; now built after it).
+- *Edited tests:* `test_selfupdate.py`'s network gate (`test_the_network_lives_in_exactly_one_function_of_this_module`)
+  lists the module's names; the shim's helpers are added to its allow-lists (an implementation
+  detail, as in J97-2).
+
+**Measured (J97-5; CPython 3.12.13 and 3.11.15, Node v26.13.0; macOS arm64).** Direct calls of
+`update` (with a stub fetch, installer and read-back) and `latest_from_index_payload`: 993 answers
+(33 index-answer shapes and 4 odd types; 7 bodies x 9 installed versions x 12 origin shapes; 19
+installer answers x 7 read-backs; 6 record states, missing, unreadable, a directory and
+unwritable among them, through `update` and `record_update`; odd origins; 4 fetch failures x 3
+timeouts; the constants), each with the installer's argv and the record's bytes and mode:
+identical on v0.40.0's hand-written Python, dfa1f2b3, this tree and its compiled build on 3.12.13,
+and on dfa1f2b3 and this tree on 3.11.15. The command line (`mcpserver.main()` with `--update`,
+the package manager a stub, 60 runs over 7 shapes, 4 installed versions, 5 fetch failures, 4 index
+answers, 7 installer outcomes and 5 record states): exit code, stdout, stderr, their interleaving,
+the argv and the record identical on the three Python trees but for the checkout's own path and
+the frames of one traceback (the missing installer). Node: `update` over 439 scenarios answers the
+same before and after. Python against Node: `--suite updatecheck`, `--suite version` and
+`--suite install`, J97-1's pins unchanged.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (J97-4's `perf/run.mjs`;
+sandboxed environment, scratch HOME, bytecode compiled in every tree; before = dfa1f2b3 pure, its
+compiled build (J97-4's) and Node; after = this tree and its compiled build):
+
+| workload | pure before | pure after | compiled before | compiled after | Node before | Node after |
+|---|---|---|---|---|---|---|
+| `update`, up to date | 0.1671 | 0.1769 | 0.1687 | 0.1742 | 0.1489 | 0.1453 |
+| `update`, available, declined (checkout) | 0.1734 | 0.1812 | 0.1702 | 0.1776 | 0.1520 | 0.1521 |
+| update line, record present (SessionStart) | 0.0231 | 0.0227 | 0.0222 | 0.0217 | 0.0137 | 0.0138 |
+| update line, record absent | 0.0052 | 0.0051 | 0.0051 | 0.0051 | 0.0039 | 0.0039 |
+| import `bantamkit.selfupdate` alone | 92.5 | 90.8 | 92.0 | 93.2 | 5.3 | 5.6 |
+| import `bantamkit.mcpserver` | 314.9 | 317.0 | 317.8 | 316.2 | - | - |
+
+Reported, not closed: the decision costs 0.008-0.010 ms more pure (+5-6%) and 0.007 ms compiled,
+once per `--update`. The SessionStart line does not move; the import rows move within run-to-run
+noise in both directions.
+
+**The compiled build counts.** The compile set is 58 modules (57 generated and `_ts2py_runtime`);
+`build_identity` answers `none (0 compiled, 59 interpreted)` on a checkout and `mypyc (58
+compiled, 1 interpreted)` on the platform wheel. The regenerate commands above gain
+`selfupdatecore.ts`.
+
+**J97-P: the G9 perf residue.** Every row the units left above noise was measured again, interleaved,
+best of 7 (median in brackets where it matters), one process per tree and workload, sandboxed
+environment, scratch HOME, bytecode compiled in every tree; CPython 3.12.13, Node v26.13.0, macOS
+arm64. Before G9 = 885af931 (pure, its compiled build, Node); the units = 57ed4824; after = this
+tree (49754c2e's code) and its compiled build.
+
+| workload | pure: before G9 / units / J97-P | compiled: before G9 / units / J97-P | Node: before G9 / units / J97-P |
+|---|---|---|---|
+| a report over 20 calls | 0.351 / 0.629 / 0.569 | 0.348 / 0.383 / 0.348 | 0.208 / 0.193 / 0.193 |
+| import `bantamkit.mcpreport` alone | 92.5 / 91.5 / 91.0 | 93.8 / 95.5 / 93.2 | 8.6 / 8.9 / 8.9 |
+| `--install cursor` | 0.981 / 1.061 / 1.014 | 0.993 / 1.011 / 1.019 | 0.984 / 0.956 / 0.951 |
+| hooks install + remove | 1.621 / 1.853 / 1.780 | 1.650 / 1.803 / 1.743 | 1.602 / 1.576 / 1.607 |
+| `update`, up to date | 0.163 / 0.177 / 0.178 | 0.165 / 0.172 / 0.173 | 0.144 / 0.142 / 0.141 |
+| `update`, available, declined | 0.167 / 0.178 / 0.180 | 0.167 / 0.174 / 0.174 | 0.147 / 0.149 / 0.151 |
+| update line, record present | 0.0200 / 0.0226 / 0.0225 | 0.0200 / 0.0216 / 0.0218 | 0.0135 / 0.0138 / 0.0135 |
+| update line, record absent | 0.0043 / 0.0050 / 0.0052 | 0.0042 / 0.0052 / 0.0051 | 0.0036 / 0.0038 / 0.0039 |
+| import `bantamkit.mcpserver` | 312.0 / 315.5 / 314.5 | 313.9 / 316.8 / 316.5 | - |
+
+- *Inside noise, left alone:* the lone `mcpreport` import (J97-3's 97.0 -> 110.5 does not
+  reproduce: 92.5 / 91.5, medians 93.6 / 94.3) and the `mcpserver` import (medians 316-323 in every
+  tree). The compiled `--install cursor` row moved 0.993 -> 1.052 in the first measurement and
+  0.993 -> 1.011 in this one: within its run-to-run spread. J97-R measured it at 6edb3d10 against
+  2ea1bd8e as +0.03-0.04 ms compiled, which this row reads as.
+- *The small report, closed compiled, a third closed pure.* Stages (unprofiled, us, before G9 /
+  units / J97-P): host log scan 178 / 279 / 266, pairing 16 / 64 / 54, join 32 / 104 / 93, render
+  38 / 124 / 83. `escapeAscii` was most of render (2.0 us before G9, 18.2 us at 57ed4824 for one
+  78-character path); it now answers a printable-ASCII text by one regex test. `pairCalls` and
+  `render` read each record field once and `join` sorts only groups of two or more
+  (`tools/ts2py/RULES.md`, *J97-P*). What remains pure (+0.22 ms) is the generated Python's value
+  reads: 1,727 `_js_get` calls per report (pairing 459, render 291, the host-line parse 280),
+  plus `_js_le` and `_JsSet` adds. The next option is the guarded inline expansion of `_js_get`
+  at those sites, an emitter rule J90-P6 and J94-9P declined for its wheel size; the compiled
+  build, which most installs run, is already back to before G9.
+- *Hooks and install, partly closed.* J97-4's conversion (`_tagged` / `_untagged`, 80,000 /
+  79,600 calls per 200 hooks runs) fell to 24,000 / 22,400: the read seam now tags only the
+  member the installer reads (`readConfig(path, member, within)`) and holds the rest as
+  `json.loads` read it, written back unchanged. Body only, ms (`perf/prof_hooks.py`): hooks
+  1.15 before G9, 1.34 at 57ed4824, 1.29 now; install 0.52, 0.58, 0.56. What remains is the
+  generated plan over tagged values (`_planned_hooks`, `_without_ours`, `_entry_without_markers`),
+  1.6x the `pathlib` parses (4,600 against 2,800 per 200 runs) and the `_hi_level` frame walks
+  (gone since J97-X).
+  Closing it means a seam that plans the hooks over CPython values, which is moving the plan back
+  into hand-written Python: not done. Reported: +0.16 ms pure, +0.09 ms compiled, per install or
+  remove.
+- *`update` and the update line, reported, not closed.* `update` is 0.011 ms slower pure and
+  0.007 ms compiled, once per `--update` (which also asks the package index): two `_su_level`
+  walks (0.65 us each, gone since J97-X) and the generated decision. The SessionStart line is 2.5 us slower with a
+  record and 0.9 us without, once per session. Not worth a seam or an emitter rule each.
+- *Answers:* J97-3's direct calls (13,422 answers over 430 keys) identical on 885af931,
+  57ed4824 and this tree; its 36 CLI runs identical on the three Python trees, Node unchanged;
+  J97-4's 231 installer runs (and the 5 + 5 path variants) identical on 57ed4824 and this tree
+  but for the source text of generated frames in the 20 crash tracebacks (last lines equal), its
+  697 direct calls and 1,371 depth cases (3.12.13 and 3.11.15) identical, Python against Node as
+  J97-4 recorded; 152 J97-P edge calls (`escape_ascii` on `str` subclasses and non-strings,
+  rebound `_read_config` / `_read_hooks` / `_write_config` / `ENTRY` / `config_key`, deep and
+  wide members, integers past 2^53) identical on 57ed4824 and this tree; J97-2's 11,408 calls
+  and J97-5's 997 answers identical (neither module changed).
+
+### G9: the owner rulings of 2026-12-10 landed (#316 G9, J97-L)
+
+The owner ruled every G9 divergence on 2026-12-10 (`.shiftwork/briefs-job97/RULINGS-2026-12-10.md`,
+"ตามคำแนะนำทั้งหมด" to the driver's table). J97-L landed them: each seam that held one runtime's
+answer now gives the ruled answer on both, the pins in `tools/conformance/lib/g9_j97.pins.json`
+moved from UNRULED to agreeing (or to `ruling:` cases where the ruling keeps a difference), and
+every Python answer that moved has a row in `docs/python-1.0.0-migration.md` and an entry in
+`CHANGELOG.md` (*Changed (Python)*), every npm answer one in *Changed (npm)*.
+
+**The version compare and the update record (V1-V4, U1-U4, the record's mode, D16).**
+
+| divergence (J97-1) | ruled | what moved |
+|---|---|---|
+| V1, a part past 2^53 | Python (exact) | Node: `versionKey` reads a `BigInt` (`versionseams.ts`); `99999999999999999999` < `100000000000000000000` |
+| V2, a superscript part | Node (ASCII digits) | Python: `vc_version_key` takes a part as a number only when `part.isascii() and part.isdigit()`; `1.²` is text (`1`), not `ValueError` |
+| V3, other scripts' digits | Node | Python: the same test; `1.٣` / `1.𝟗` are text (`1`), not `0` |
+| V4, text across the BMP | Python (code points) | Node: `compareKeys` orders text by code point (`byCodePoint`, the rule of `pysem.cmpCodepoint`) |
+| U1, `NaN` / `Infinity` in the record | Node (unreadable) | Python: `uc_parse_record_text` refuses the three constants through `parse_constant` |
+| U2, U+001C-001F / U+0085 padding | Node (kept, so unreadable) | Python: `uc_trim_text` strips one explicit set, the whitespace both `str.strip()` and `trim()` strip |
+| U3, U+FEFF padding | Python (kept, so unreadable) | Node: `trimText` strips the same set by code unit |
+| U4, a record nested past the limit | neither raises: `unreadable` on both | Python: `RecursionError` is `[False, None]`; both: a record nested deeper than 9,997 levels is unreadable |
+| the record's mode | 0600 on both | Node: `writeFileSync(..., { mode: 0o600 })` |
+| D16, the compiled build's JSON budget | accepted, documented | `docs/install.md`, the README and `runtime-py/README.md` no longer claim the two builds answer every call identically |
+
+- *The limit (U4).* "Past the limit" needed a number both runtimes can hold: 9,997 levels, the
+  depth CPython 3.12's `json` reads before it raises (measured, 9,998 raises), so no record the
+  reference read before is refused now. Node's `JSON.parse` has no limit (200,000 levels read);
+  it now refuses past 9,997 (`nestedDeeperThan`, after the parse). Python checks the same depth
+  first (a bracket count in C, a walk only when there are more brackets than the limit) and also
+  catches `RecursionError`, so a caller whose own frames use up CPython's budget earlier (under
+  pytest the pure build stops below 9,996), the compiled build (D16) and 3.11 (whose `json`
+  recurses against the interpreter's limit) answer `unreadable` where Node still reads. That
+  window, 3.11's above all (about 1,000 levels on Python, 9,997 on Node), is not closed: neither
+  runtime raises, which is the ruling, and no writer writes such a record.
+- *`--update` too.* U2 / U3 were J97-5's two `selfupdate` strips as well (the version in the
+  index's answer and the installer's words; `selfupdateseams.ts` named them): both now use
+  `trimText` / `uc_trim_text`. Not moved: the index answer's parse (`NaN` in pip's or npm's
+  answer, and past CPython's budget, which D16 covers), which no ruling names.
+- *Red, before the change.* This lib, its re-recorded pins and the new tests over d40748d7's code:
+  `--suite updatecheck` FAIL, 72 of 501 (the 34 specs that moved: their differential case, or
+  the side's literal); `test/updatecheck.test.mjs` and `test/selfupdate.test.mjs` 4 of 136
+  (V1 / V4, U1 / U4, U2 / U3, the mode); the pytest tests of rows 95-97, 4 of 74.
+
+**The mcp report (M1-M4, P1, the float window) and one restored answer.**
+
+| divergence (J97-1, J97-3) | ruled | what moved |
+|---|---|---|
+| M1, non-ASCII digits in a duration or stamp | Node | Python: `_MR_TS`, `_MR_CALL_OK`, `_MR_CALL_FAIL` (and the shim's own `_TS`, `_CALL_*`, read when a caller rebinds one) spell `[0-9]` |
+| M2, a host-log line nested past the parser's limit | Node (counted) | Python: `mr_loads_or_null` answers `None` for a `RecursionError` too. The event log's line parser (`parse_event_line`, `scan_event_log`) reads through the same seam, so an event-log line nested past the parser is one unreadable record (`event-records-unreadable`) and `--mcp-report` prints its report, where 2ea1bd8e raised `RecursionError` (J97-X, S3; `--suite mcpreport`: `… an event-log line nested 100,000 levels`, `test_mcpreport_seams.py`) |
+| M3, CR / U+2028 / U+2029 inside a capture | Node | Python: the three call patterns spell JavaScript's `.` as `[^\n\r\u2028\u2029]` |
+| M4, a duration past 2^53 | Python (exact) | Node: `callArm` keeps such a duration as a `BigInt` (`exactMs`; a `number` below 2^53); `p50` compares with `<` and `>` |
+| P1, a bucket key over parts holding a NUL | Python (distinct) | Node: `pairKey` is `a`'s length, a NUL, `a` and `b`, injective as the tuple is |
+| a float window a direct caller passes | Node (`250`) | Python: `mr_number_text` prints a `float` through `_js_str` |
+
+- *Restored (J97-P's finding 3).* `mcpreport.escape_ascii(5)` answered `''` since J97-3 (the
+  generated function); at 885af931 the hand-written loop raised `TypeError: 'int' object is not
+  iterable`. The shim hands anything that is not a `str` to that loop (`_escape_ascii_of`), so
+  `5`, `None` and `bytes` raise what they raised and a list of characters is escaped as it was
+  (measured equal to v0.40.0's module on five inputs). `test_mcpreport_seams.py`
+  (`test_escape_ascii_of_a_non_string_answers_as_the_hand_written_loop`), red on d40748d7.
+- *Red, before the change.* This lib and its pins over d40748d7's code: `--suite mcpreport` FAIL,
+  14 of 102; `test/mcpreport.test.mjs` 2 of 25 (M4, P1); `test_mcpreport_seams.py` 5 of 11.
+
+**The installer (D1-D15, the unknown host, the `TypeError`) and two restored answers.**
+
+| divergence (J97-1, J97-4) | ruled | what moved |
+|---|---|---|
+| D1, `{"mcpServers": null}` | Node (refuse) | Python: `noServers` answers no; the generated refusal `has a 'mcpServers' that is not an object` |
+| D2 / D3, bytes that are not UTF-8 (UTF-16 too) | one refusal | both: `<path> is not UTF-8, so this refuses to touch it` (Python decodes `read_bytes()` strictly, Node a fatal `TextDecoder`); was a `UnicodeDecodeError` traceback / U+FFFD written (`not valid JSON` for UTF-16) |
+| D4, a file of U+FEFF only | Python (refuse) | Node: empty only when `bothTrimmed` leaves nothing (the characters `trim()` and `strip()` share) |
+| D5, a file of U+001C-U+001F / U+0085 only | Node (refuse) | Python: `strip(_BOTH_SPACE)`, the same set |
+| D7, bare CR line ends in a refusal | Node | Python: `read_bytes()`, no newline translation |
+| D8, spaces after U+2028 in a 4-space / tab file | Python | Node: `hostJsonText` re-indents line by line at LF, no multiline `^` |
+| D9, a user's `null` hook entry | Node (kept) | Python: `keepsEntry` is `trimmed is not None` |
+| D10, a `claude` that cannot be run | Python's sentence | Node: spawn EACCES is "not on PATH" |
+| D11, a directory that cannot be searched | one "cannot read" refusal | both: the presence test refuses an OS error other than ENOENT / ENOTDIR / EBADF / ELOOP (`stdlib312.path_exists`'s set); the OS text is D14's |
+| D12, a file nested past the parsers | one "nested too deeply" refusal | both: `<path> is nested too deeply (more than 988 levels), so this refuses to touch it`, read off the text before parsing; Python walks the non-finite test iteratively and, where `json.dumps` meets the recursion limit, dumps without recursing (`_dumps_flat`); nothing raises the recursion limit (J97-X; `_headroom` is gone), so on 3.11 a file nested 987-988 deep is refused from the command line (row 110) |
+| D13, a parent that is a file | one "cannot write" refusal | both: the mkdir inside the write's refusal; the OS text is D14's |
+| D14, the OS text in a refusal | each runtime's own | nothing: a `ruling:` case per bed (`RULED_D14`), D11 and D13 included |
+| D15, the `command:` line's trailing whitespace | Node | Python: `rstrip` of JavaScript's `\s` |
+| an unknown host's quoting | Node | Python: `'<host>'` as given |
+| `install(host, None, None)` | Python's sentence stays | nothing: a `ruling:` case (`RULED_ARGS`) |
+| the compiled `bool` | the shim stays | nothing |
+
+- *988.* The limit is what CPython 3.12.13 read and wrote from the command line at the default
+  recursion limit before the ruling (measured by bisection over six shapes: a file 988 levels
+  deep, the top-level object counted, was written; 989 crashed, except where the nesting sat
+  inside the bantamkit entry or under `hooks` for `--remove-hooks`, written to 992). Node wrote to
+  about 1,554 levels and crashed past them. So the only answers that moved that agreed before are
+  those 989-992 bands on Python and 989-1,554 on Node, now refused on both; an invalid JSON text
+  nested past 988 is refused as nested too deeply, not as invalid. **Owner question:** the limit's
+  value (a design the ruling does not give).
+- *Restored (J97-P's findings 1 and 2).* A rebound `_read_hooks` is handed the document the
+  installer goes on to write, so what it changes is written (the shim's `_read_hooks` bridge
+  tags the document back after the call); a rebound `_read_config`'s answer is tagged by the
+  shim's `_tag`, which carries a `set`, `tuple` or `bytes` as it is, so `json.dumps` meets it as
+  at 885af931 (`Object of type set is not JSON serializable`; a `tuple` written as a list; a
+  `set` server table refused as not an object). Measured equal to 885af931 on nine rebound
+  answers; `test_hostinstall_seams.py`, red on d40748d7.
+- *`this_command` from a virtual environment.* It resolved `sys.executable`, the venv's link, to
+  the base interpreter, which cannot import bantamkit: a scratch venv over d40748d7 recorded
+  `<base>/python3.12 -m bantamkit.mcpserver`, and that line exits with `No module named
+  'bantamkit'`. Inside a venv (`sys.prefix != sys.base_prefix`) it now answers
+  `os.path.abspath(sys.executable)`; outside one, and the console-script arm, as before. Node's
+  `thisCommand` answers `process.execPath`, which Node resolves itself, and its own `cli.js`;
+  Node has no environment for a link to find.
+- *Red, before the change.* This lib, its pins and reference over d40748d7's code: `--suite
+  install` FAIL, 67 of 452; `test/hostinstall.test.mjs` 6 of 142; `test_hostinstall_seams.py` 23 of
+  33.
+
+**Measured (J97-L; CPython 3.12.13, Node v26.13.0, macOS arm64), d40748d7 against this tree, each
+runtime against itself.** The earlier units' sweep scripts were gone from scratch, so these are
+new sweeps over the same surfaces, not reruns of J97-2-J97-5's counts:
+- *The installer from the command line:* 60 seeds (whitespace-only files, BOMs, bare CR, the
+  indents, U+2028 in strings and keys, four kinds of bytes that are not UTF-8, nestings 900-20,000,
+  null tables and hook entries, a directory of mode 000, a parent that is a file, a read-only
+  directory) under `--install cursor`, `--install copilot`, `--install cursor --force`,
+  `--install-hooks --yes` and `--remove-hooks --yes`: 600 runs per tree and runtime, 2,400 in
+  all, the Python launcher and the tree path masked in the bytes. 174 of 1,200 pairs differ, every
+  one a ruled row (D1, D2/D3, D4, D5, D7, D8, D9, D11, D12, D13); no file is written differently on
+  any other seed.
+- *Direct calls:* `compare_versions` over 3,481 pairs, `update_status` over 642 records,
+  the index answer, the installer's words, `parse_host_line` / `parse_event_line` over 451 lines,
+  `parse_timestamp`, `escape_ascii`: 5,091 Python and 5,087 Node calls per tree; 698 and 109
+  differ, all V1-V4, U1-U4, M1-M4 or the restored `escape_ascii`. `hostinstall` directly
+  (`config_key`, `entry_for`, `install` over hosts, commands, args, seeds and `--force`,
+  `hook_command`, `_is_ours`, `_without_ours`): 1,786 Python calls; 626 differ, 360 the unknown
+  host's quoting and 266 the D15 line, no file's bytes. `update(...)` with stub seams (no
+  installer runs): 336 calls, 90 differ, all U2 or V2/V3.
+
+Timings, interleaved, best of 7, one process per tree and workload, ms (pure Python, bytecode
+compiled in both trees; sandboxed HOME):
+
+| workload | Python before | Python after | Node before | Node after |
+|---|---|---|---|---|
+| `compare_versions`, 3,481 pairs | 1.94 | 1.91 | 0.72 | 0.98 |
+| `update_status`, 96 records | 2.04 | 2.10 | 1.33 | 1.45 |
+| `parse_host_line`, 4,500 lines | 10.68 | 7.86 | 4.15 | 4.06 |
+| `install` over a 200-server config, 10 times | 15.16 | 15.98 | 15.19 | 18.02 |
+| `install_hooks` over 50 foreign hooks, 5 times | 6.41 | 6.32 | 4.59 | 4.75 |
+
+Reported, not closed: Node's `install` costs 0.28 ms more a call on a 40 KB config (the strict
+decode, the shared trim and the depth scan read the whole text), Node's version comparison 0.07
+us more a pair (the `BigInt` key). The compiled build was not timed.
+
+### G9: the review's findings fixed (#316 G9, J97-X)
+
+J97-R reviewed `feat/316-g9` at 6edb3d10 (`.shiftwork/briefs-job97/J97-X.md` lists its findings).
+J97-X fixed them, one commit each.
+
+**S1, no G9 call moves the recursion limit.** `_hi_level`, `_su_level` and `_headroom`'s raise are
+gone; *G9 as it stands* (*Depth*, under J97-4 and J97-5) says what holds D12's 988 without them and
+which three narrow bands moved from an answer to a refusal (a driver decision the owner may revisit;
+migration row 110). `grep setrecursionlimit` over the shims, the adapters and `_generated/` finds
+nothing.
+
+**S2, `importlib.reload` of a shim answers as a fresh import.** A shim hands a name a caller rebinds
+on it to its generated module (`_resync`), and a reload re-ran the shim against that same module, so
+it captured the rebound values and the bridges back into itself: `hostinstall` answered every call
+with `RecursionError` after a plain reload (its first call had bridged `entry_for`), and
+`selfupdate`, `updatecheck`, `mcpreport` and the G8 `docread` and `repomap` did after a rebinding,
+keeping the rebound constants (`UPDATE_NEVER`, `PROGRAM`, `DEFAULT_WINDOW_MS`, `MIN_REFERENCE_LENGTH`)
+besides. Each of the six now keeps the generated module's names as first imported on that module
+(`__bantamkit_generated__`) and puts them back before it captures any. The G7 `hookadapter` binds
+nothing of its generated module at import and answered after a reload already.
+`test_shim_reload.py` (12 cases, each in its own interpreter; 7 red at 6edb3d10).
+
+**S3, the deep event-log line.** M2's seam (`mr_loads_or_null`) also reads the event log, so its
+ruling covers an event-log line nested past the parser: `parse_event_line` answers `None`,
+`scan_event_log` counts the line unreadable and `--mcp-report` prints its report, on both runtimes,
+where 2ea1bd8e raised `RecursionError` (a traceback, exit 1). Named in the M2 row above, migration
+row 99 and CHANGELOG entry 99; pinned by a new `--suite mcpreport` bed (its pins on both sides; the
+22 recorded before are byte-identical) and `test_mcpreport_seams.py`.
+
+**S4, the `--update` network gate sees the decision.** `test_selfupdate.py`'s gate walked
+`selfupdate.py` only, and since J97-5 everything after the index answered is the generated
+`update_decide` over the `su_*` seams: a `urllib` call planted in `update_decide` or in the
+`su_record_update` / `su_article` halves passed 142 tests (J97-R). The new gate walks
+`_generated/selfupdatecore.py` (which may import only the ts2py runtime, the adapter module and the
+generated comparator) and the Python half of every seam it imports, as `test_updatecheck.py` walks
+`uc_*`, for a network module imported or named at any level, or a module reached by name
+(`__import__`, `import_module`). Red on each of the three plants, on a scratch copy and in the test
+itself.
+
+**Tests that could not fail (J97-R note 3).**
+- *U4 on Python, by its three parts* (`test_updatecheck.py::test_u4_*`): the prescan (a record
+  nested 9,998 levels is `unreadable` and the parser is never called; the parser is replaced by one
+  that would read it), the handler (a parser raising `RecursionError` is `unreadable`) and the limit
+  (the parser runs at the caller's limit, and it is the same afterwards). Each goes red under its
+  own mutation of `uc_parse_record_text` (the prescan removed, `RecursionError` dropped from the
+  handler, the limit raised around the parse) on CPython 3.11, 3.12, 3.13 and 3.14; the U4 test
+  before could not see the first two on 3.12, nor any on 3.11-3.13.
+- *The record's mode*: `test_selfupdate_seams.py::test_the_record_is_written_0600_less_the_umask`
+  (0600 under 022, 077 and 000, 0400 under 0277; red when the write lets the umask's 0644
+  through). Node's test said "0600 whatever the umask", which is not so on either runtime (a umask
+  that clears an owner bit clears it: 0400 under 0277); it now says so and tests the four.
+- *Conformance cases* (`tools/conformance/lib/g9_j97.mjs`, 20 new pins; the earlier pins are
+  byte-identical): P1 as four `pairKey[...] is pairKey[...]` cases of `--suite mcpreport` (the
+  seam asked directly: a host-log tool or session cannot hold a NUL, so the command line cannot
+  reach it); the float window as six `build_report window ...` cases (`250`, `2.5`, `1e21`, `-0`,
+  `NaN`, `Infinity`); the record's mode as three `recordUpdate mode under umask ...` cases of
+  `--suite updatecheck` (POSIX only); U2 / U3 in `--update` as six `update/index .../installer
+  printed ...` cases (the command each runtime names masked); the `this_command` venv branch as
+  `--suite install`'s `this_command() from the harness interpreter` (each side classified against
+  its own interpreter and entry). Each goes red under its mutation, run on a scratch copy of the
+  tree: Node's `pairKey` joined on a NUL (4 failures), Python's float window printed by `repr` (8),
+  `this_command` resolving the venv's link (2), Node's record written without `mode` (2), Node's
+  index version `trim()`med (2).
+
+**Perf, the depth scan.** `_nested_deeper_than` (D12's prescan in `_read_config`) walked every
+character of a config with more than 988 brackets in a Python loop. It is now one C-level pass a
+step: a text with an escaped quote loses its strings to one regex, the bytes are cut to quotes and
+brackets (`bytes.translate`), `""` is dropped, a quote then remains only around a string holding a
+bracket and what it holds goes (`split`), and the depth is the running sum of the bracket steps
+(`itertools.accumulate` over a signed `array`). Exact against the walk on 1,000,180 fuzzed cases
+on CPython 3.11, 3.12, 3.13 and 3.14 and in `test_hostinstall_seams.py` (red under each of three
+mutations of the scan). `_read_config` / a no-op `install("cursor", …)`, pure build, CPython
+3.12.13, best of 300 (30 KB) and 30 (764 KB) calls, ms:
+
+| config | 2ea1bd8e (no scan) | 58af1d1f (the walk) | J97-X |
+|---|---|---|---|
+| 35 KB, 1,502 brackets | 0.358 / 0.365 | 1.552 / 1.587 | 0.570 / 0.613 |
+| 766 KB, 12,452 brackets | 5.449 / 5.534 | 27.446 / 28.207 | 8.611 / 8.872 |
+
+The scan alone is 1.68 ms of the 766 KB read (`json.loads` of it: 1.82). A config with at most 988
+brackets is answered by the bracket count, as before. `updatecheck`'s U4 prescan
+(`_uc_nested_deeper_than`) reads records, a few hundred bytes, and is unchanged.
+
+**S6, the G9 pins off macOS.** `g9_j97.mjs` seeded `copilot` and `claude-desktop` under
+`Library/Application Support` and its pins spelled that path, so `--suite install` failed on the
+ubuntu runner (CI runs ubuntu and windows only). The seeds now go where `host_config_path` /
+`configPath` write on the platform the harness runs on (`Library/Application Support`, `.config`,
+`AppData/Roaming` under the sandbox's `APPDATA`), the masks spell that directory `<CONFIG>`, its
+ancestors are left out of a snapshot and a snapshot's names are in code-point order; re-recorded,
+24 pins changed and every change is that spelling (no pin added or removed). Measured on macOS, and
+on macOS with the platform faked to Linux (Node's `process.platform`, Python's `platform.system()`,
+in the harness and in every process it starts): `--suite install` 455, `mcpreport` 135,
+`updatecheck` 528 cases, 0 failures; the pins before this change fail 48 cases there.
+`test_shim_rebinds_hostinstall.py` runs off macOS too: on Linux its answers are read back in the
+record's spelling of the two config paths and held to the same record (3 passed with the platform
+faked to Linux; skipped on Windows only).
+- *Withheld on win32* (`process.platform === 'win32'`, each with a note, as `hooks_j95.mjs` and
+  `repomap_j96.mjs` withhold theirs): the 123 `--suite install` and 23 `--suite mcpreport`
+  command-line specs (each runtime runs under `#!/bin/sh` stubs on a `:`-joined PATH, and the beds
+  seed POSIX modes and symlinks and reopen them with `/bin/chmod`), the 4 direct `install(...)`
+  calls that write a file (the answer names the path), and the 3 `recordUpdate mode` specs (a
+  umask). What runs there: the 5 other direct `install` calls and `this_command`, the 10 direct
+  `mcpreport` specs and the 106 other `updatecheck` specs (measured with the platform faked to
+  win32 and `TEMP` set: 71, 66 and 517 cases, 0 failures).
+- *Unmeasured:* a real Linux or Windows run of these suites (the fake moves only the two platform
+  reads; a real Linux `realpath`, a real Windows path, `\`, `APPDATA` and file modes are not
+  exercised here).
+
+**S7, the direct calls answer as at 2ea1bd8e outside the generated subset.** No ruling moved these,
+so each is the base answer again, at the shim edge (`test_hostinstall_seams.py`,
+`test_mcpreport_seams.py`; 23 of the new cases red at 6edb3d10):
+- `hostinstall.install` of an unknown host that is not a string spells it by `repr` (`hi_quoted`):
+  `('a',)`, `b'cursor'`, a set or a complex raised a ts2py `TypeError`, and `None` / `['cursor']`
+  read `'null'` / `'cursor'`. The ruled quoting holds for a string only (CHANGELOG 108, row 108).
+- `has_bantamkit_hooks(str)` of a file that exists raises the hand-written `AttributeError` naming
+  `read_text` again (D7's bytes read named `read_bytes`).
+- `mcpreport.join` and `_candidates` hand what the generated join does not read as the hand-written
+  one did to that code, kept as `_join_as_written` / `_candidates_as_written`: a timestamp that is
+  not an `int` or a `float` (`None`, `'5'`: the `<=` `TypeError`), a tool that is not a `str`
+  (`True` matches `1`, a list matches an equal list, an always-equal object makes an ambiguous
+  group), events or calls that are not a `list` or a `tuple` (a generator: the `len()` /
+  subscript `TypeError`), a window that is not an `int` or a `float` (`True` is 1). Plain inputs
+  take the generated join as before; the check is one pass over the inputs, and the command line
+  does not reach it (`build_report` hands the generated join its own records).
+- `build_report` with a window that is not an `int` or a `float` takes the hand-written steps:
+  `None` prints `window-ms: None` (the generated `?? 250` printed 250), a `float` subclass prints
+  as Python prints it. The ruled float window (`250`, row 100) is a `float`'s.
+- `_lines_or_none` of a non-list tests its truth (`None` is `['(none)']`).
+- `delattr` of a shim name, then a report: the hand-written `NameError` where the report reaches
+  the name (`_resync` deletes a deleted constant from the generated module and bridges a deleted
+  function); it raised `KeyError` from `_resync`. Not on the compiled build for a deleted
+  constant the generated code reaches (`HOST_LOG_DIRNAME`): mypyc's module-global read raises
+  `KeyError: 'HOST_LOG_DIRNAME'` there (measured at 9b5d2c3f; pinned as a strict `xfail` on the
+  compiled build). Open for the owner; a deleted function is bridged and raises `NameError` on both.
+- Node's `p50` orders by `a - b` again unless a `BigInt` is one side (M4), so `['b', 'a', 'c']`
+  answers `'a'` as at 2ea1bd8e (`test/mcpreport.test.mjs`).
 
 ## Concurrency
 

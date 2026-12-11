@@ -54,6 +54,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { j97Suite } from '../lib/g9_j97.mjs';
 
 export const name = 'updatecheck';
 export const summary = 'the stale-install signal: one record, five states, two registry keys';
@@ -1160,5 +1161,11 @@ export async function run(ctx) {
   notes.push(`the available sentence (the port): ${JSON.stringify(node.answers.pypi['available/one-minor-behind'].line)}`);
   notes.push(`a fresh record (the reference): ${JSON.stringify(py.writes['write/fresh'].body)}`);
 
+  // J97-1 (#316 G9 prep): the user paths no case above compared, and the pinned divergences.
+  {
+    const j97 = await j97Suite(ctx, 'updatecheck');
+    cases.push(...j97.cases);
+    notes.push(...j97.notes);
+  }
   return { cases, notes };
 }

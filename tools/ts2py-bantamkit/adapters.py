@@ -149,6 +149,14 @@ __all__ = [
     "doc_utf8_length",
     "doc_utf8_prefix",
     "doc_utf8_scan",
+    "UC_RECORD_KEY",
+    "uc_fill",
+    "uc_parse_record_text",
+    "uc_read_record_text",
+    "uc_trim_text",
+    "uc_update_command",
+    "vc_compare_keys",
+    "vc_version_key",
     "BigIntStats",
     "CountsView",
     "Date",
@@ -249,7 +257,6 @@ __all__ = [
     "skillreportDeps",
     "spawn_retention_child",
     "hook_message",
-    "has_bantamkit_hooks",
     "process_cwd",
     "unlink_sync",
     "path_relative",
@@ -4865,14 +4872,6 @@ def hook_prompt_chars(prompt, *_):
     return len(prompt)
 
 
-def has_bantamkit_hooks(path, *_):
-    """`hasBantamkitHooks` (runtime-ts/src/hostinstall.ts): `bantamkit.hostinstall.
-    has_bantamkit_hooks` of the path, which it ports (#204, S2)."""
-    from ..hostinstall import has_bantamkit_hooks as _probe
-
-    return bool(_probe(_pathlib.Path(path)))
-
-
 def process_cwd(*_):
     """`process.cwd()`: `os.getcwd()`, the reference's `current_cwd`; a deleted directory raises
     CPython's FileNotFoundError, which a compiled `catch` sees as Node's ENOENT."""
@@ -5775,14 +5774,624 @@ def is_os_error(e, *_):
     return False
 
 
-def resolve_event_log_path(env, store=_JS_UNDEFINED, start=_JS_UNDEFINED, *_):
-    """`resolveEventLogPath(env, store, start)` (runtime-ts/src/mcpreport.ts, G9, not compiled):
-    Python is the reference, `bantamkit.mcpreport.resolve_event_log_path`, an undefined argument
-    handed over as None and its `Path` answered as the string `pyJoin` spells (`str(Path)`), None
-    as null (J95-2)."""
-    from bantamkit.mcpreport import resolve_event_log_path as _resolve
+# J97-2 (#316 G9): the version compare's seams (`runtime-ts/src/versionseams.ts`, not compiled).
+# The hand-written `selfupdate._version_key` and the tuple order its `compare_versions` took,
+# with V1-V4 (J97-1) as the owner ruled them on 2026-12-10 (J97-L): a number is ASCII digits only
+# (V2, V3 as Node) and exact (V1 as Python); text orders by code point (V4 as Python).
 
-    store = None if store is _JS_UNDEFINED else store
-    start = None if start is _JS_UNDEFINED else start
-    got = _resolve(env, store=store, start=start)
-    return None if got is None else str(got)
+
+def vc_version_key(version, *_):
+    """`versionKey(version)`: split on `.`; a part of ASCII digits only is `(0, int(part), '')`
+    (exact past 2**53), anything else `(1, 0, part)`. Until J97-L `str.isdigit()` decided, so a
+    superscript raised `ValueError` from `int()` and `٣` / `𝟗` were numbers (V2, V3, ruled as
+    Node)."""
+    key = []
+    for part in version.split("."):
+        if part.isascii() and part.isdigit():
+            key.append((0, int(part), ""))
+        else:
+            key.append((1, 0, part))
+    return key
+
+
+def vc_compare_keys(left, right, *_):
+    """`compareKeys(left, right)`: the hand-written `compare_versions` after its two
+    `_version_key` calls, unchanged: the shorter padded with `(0, 0, '')`, then -1, 0 or 1 by list
+    order (kind, the exact int, the text by code point), in one comparison. The keys are copied, so
+    the caller's lists are left as they were."""
+    left, right = list(left), list(right)
+    pad = (0, 0, "")
+    while len(left) < len(right):
+        left.append(pad)
+    while len(right) < len(left):
+        right.append(pad)
+    if left == right:
+        return 0
+    return 1 if left > right else -1
+
+
+# J97-2 (#316 G9): the update check's seams (`runtime-ts/src/updateseams.ts`, not compiled).
+# The hand-written `bantamkit/updatecheck.py`'s own calls, with U1-U4 (J97-1) as the owner ruled
+# them on 2026-12-10 (J97-L): NaN / Infinity unreadable (U1 as Node), one whitespace set (U2 as
+# Node, U3 as Python), and no raise: a record nested past `_UC_DEPTH_LIMIT` is unreadable (U4).
+
+#: `RECORD_KEY`: the record key this runtime reads (ruled, J57-5); Node reads `npm`.
+UC_RECORD_KEY = "pypi"
+
+
+def uc_read_record_text(path, *_):
+    """`readRecordText(path)` -> `[found, text]`: the hand-written `load_record`'s read,
+    `Path(path).read_text(encoding='utf-8-sig')`. Nothing there (`FileNotFoundError`,
+    `NotADirectoryError`) is `[False, None]`; any other `OSError`, and a `ValueError`
+    (`UnicodeDecodeError`, an embedded NUL), is `[True, None]`."""
+    try:
+        text = _pathlib.Path(path).read_text(encoding="utf-8-sig")
+    except (FileNotFoundError, NotADirectoryError):
+        return [False, None]
+    except (OSError, ValueError):
+        return [True, None]
+    return [True, text]
+
+
+#: `RECORD_DEPTH_LIMIT`: the deepest nesting a record may have (U4); CPython 3.12's `json` reads
+#: 9,997 levels and raises `RecursionError` at 9,998.
+_UC_DEPTH_LIMIT = 9997
+
+
+def _uc_nested_deeper_than(text, limit):
+    """Whether `text` nests arrays and objects deeper than `limit` (`nestedDeeperThan`). The
+    bracket count answers most texts in C; only a text with more brackets than `limit` is walked."""
+    if text.count("[") + text.count("{") <= limit:
+        return False
+    depth = 0
+    in_string = False
+    escaped = False
+    for c in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c == "[" or c == "{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif c == "]" or c == "}":
+            depth -= 1
+    return False
+
+
+def _uc_no_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
+def uc_parse_record_text(text, *_):
+    """`parseRecordText(text)` -> `[parsed, value]`: the hand-written `load_record`'s parse,
+    `stdlib312.json_loads(text)`, with `NaN`, `Infinity` and `-Infinity` refused (U1, as
+    `JSON.parse`), and `[False, None]` for a text nested deeper than `_UC_DEPTH_LIMIT` or one
+    the parser raises `ValueError` or `RecursionError` on (U4: neither runtime raises)."""
+    if type(text) is str and _uc_nested_deeper_than(text, _UC_DEPTH_LIMIT):
+        return [False, None]
+    try:
+        return [True, _stdlib312().json_loads(text, parse_constant=_uc_no_constant)]
+    except (ValueError, RecursionError):
+        return [False, None]
+
+
+#: The whitespace both `str.strip()` and JS `trim()` strip (`bothStrip`): not U+001C-001F or
+#: U+0085 (U2, as Node), not U+FEFF (U3, as Python).
+_UC_BOTH_STRIP = (
+    "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def uc_trim_text(text, *_):
+    """`trimText(text)`: `text.strip(_UC_BOTH_STRIP)`. Until J97-L `str.strip()`, which also
+    stripped U+001C-001F and U+0085 (U2)."""
+    return text.strip(_UC_BOTH_STRIP)
+
+
+def uc_fill(template, values, *_):
+    """`fill(template, values)`: `template.format(**values)`, as the hand-written `decide`."""
+    return template.format(**values)
+
+
+def uc_update_command(*_):
+    """`updateCommand()`: `bantamkit.updatecheck.update_command()` (this interpreter, absolute),
+    read at call time, so a caller who rebinds it there is answered as the hand-written `decide`
+    answered; outside the package, the same sentence."""
+    try:
+        from .. import updatecheck as module
+    except ImportError:
+        import sys as _sys
+
+        return f'"{_sys.executable}" -m bantamkit.mcpserver --update'
+    return module.update_command()
+
+
+# J97-3 (#316 G9): the mcp report's seams (`runtime-ts/src/mcpreportseams.ts`, not compiled).
+# Each is the hand-written `bantamkit/mcpreport.py` code it replaces, with M1-M4 and P1 as the
+# owner ruled them on 2026-12-10 (J97-L): ASCII digits and a capture that stops at CR, U+2028 and
+# U+2029 (M1, M3 as Node), a line past the parser's limit counted (M2 as Node), the integers the
+# host wrote (M4) and the tuple key (P1) as Python, and a float window printed as Node prints it.
+
+_MR_TS = _re.compile(
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z$"
+)
+#: JavaScript's `.`: anything but LF, CR, U+2028 and U+2029 (M3).
+_MR_ANY = "[^\n\r\u2028\u2029]"
+_MR_CALL_START = _re.compile(rf"^Calling MCP tool: ({_MR_ANY}+)$")
+_MR_CALL_OK = _re.compile(rf"^Tool '({_MR_ANY}+)' completed successfully in ([0-9]+)ms$")
+_MR_CALL_FAIL = _re.compile(rf"^Tool '({_MR_ANY}+)' failed after ([0-9]+)s:")
+_MR_ERROR_TOOL = _re.compile(r"^Error executing tool ([a-z0-9_]{1,64}):")
+
+
+def mr_read_log_text(path, *_):
+    """`readLogText(path)`: the hand-written scans' read, `Path(path).read_text(encoding="utf-8",
+    errors="replace")` (universal newlines, one U+FFFD per undecodable subpart); `None` where it
+    raises `OSError`, which the scans skipped. Anything else raises out of the scan as it did."""
+    try:
+        return _pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def mr_loads_or_null(text, *_):
+    """`loadsOrNull(text)`: the hand-written line parsers' `stdlib312.json_loads(text)`; `None` where
+    it raises `ValueError` or `RecursionError` (a line nested past the interpreter's limit is
+    counted, M2 ruled as Node; it raised out of the report until J97-L)."""
+    try:
+        return _stdlib312().json_loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+_MR_DAYS_BEFORE_MONTH = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+
+
+def mr_timestamp_ms(text, *_):
+    """`timestampMs(text)`: the hand-written `parse_timestamp`, whole: its match (ASCII digits
+    since J97-L, M1 ruled as Node; `\\d` took any decimal digit), `int()` of each group, and its
+    integer arithmetic; `None` where it does not match or a field is out of range."""
+    m = _MR_TS.match(text)
+    if m is None:
+        return None
+    year, month, day, hour, minute, second, milli = (int(part) for part in m.groups())
+    if not (1 <= month <= 12) or not (1 <= day <= 31) or hour > 23 or minute > 59 or second > 60:
+        return None
+    years = year - 1970
+    leaps = ((year - 1) // 4 - 492) - ((year - 1) // 100 - 19) + ((year - 1) // 400 - 4)
+    days = years * 365 + leaps + _MR_DAYS_BEFORE_MONTH[month - 1] + (day - 1)
+    if month > 2 and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
+        days += 1
+    return ((days * 24 + hour) * 60 + minute) * 60000 + second * 1000 + milli
+
+
+def mr_call_arm(message, *_):
+    """`callArm(message)`: the hand-written `parse_host_line`'s three call patterns in order (`re`,
+    ASCII digits and JavaScript's `.` since J97-L: M1, M3 ruled as Node), the raw tool capture and
+    `int()` of the number: `["call-start", tool, None]`, `["call-ok", tool, ms]`,
+    `["call-fail", tool, s * 1000]`, or `None`."""
+    hit = _MR_CALL_START.match(message)
+    if hit is not None:
+        return ["call-start", hit.group(1), None]
+    hit = _MR_CALL_OK.match(message)
+    if hit is not None:
+        return ["call-ok", hit.group(1), int(hit.group(2))]
+    hit = _MR_CALL_FAIL.match(message)
+    if hit is not None:
+        return ["call-fail", hit.group(1), int(hit.group(2)) * 1000]
+    return None
+
+
+def mr_error_tool(error, *_):
+    """`errorTool(error)`: the hand-written `parse_host_line`'s `_ERROR_TOOL.match(error)`, its group
+    or `None`."""
+    hit = _MR_ERROR_TOOL.match(error)
+    return hit.group(1) if hit else None
+
+
+def mr_sorted_by(items, key, *_):
+    """`sortedBy(items, key)`: `sorted(items, key=key)`, the order the hand-written module sorted
+    by: each key a list of numbers and strings compared by Python's rules (numbers by value,
+    exactly; strings by code point), stable."""
+    return sorted(items, key=key)
+
+
+def mr_p50(values, *_):
+    """`p50(values)`: the hand-written `_p50`, `sorted(values)[(len(values) - 1) // 2]` (M4:
+    Python's integers, exact past 2^53)."""
+    ordered = sorted(values)
+    return ordered[(len(ordered) - 1) // 2]
+
+
+def mr_duration_text(values, *_):
+    """`durationText(values)`: the hand-written `render`'s `f"min={min(v)} p50={_p50(v)}
+    max={max(v)}"` over Python's integers (M4)."""
+    return f"min={min(values)} p50={mr_p50(values)} max={max(values)}"
+
+
+def mr_pair_key(a, b, *_):
+    """`pairKey(a, b)`: the tuple `(a, b)` the hand-written module keyed its queues and buckets by
+    (P1: Node's NUL-joined string merges two pairs whose parts hold a NUL)."""
+    return (a, b)
+
+
+def mr_number_text(n, *_):
+    """`numberText(n)`: `f"{n}"`, as the hand-written `render` printed the window and durations,
+    but a `float` as JavaScript prints a number (`250.0` is `250`; ruled as Node 2026-12-10)."""
+    if type(n) is float:
+        return _js_str(n)
+    return f"{n}"
+
+
+def mr_host_platform(*_):
+    """`hostPlatform()`: `sys.platform`, the hand-written default."""
+    import sys as _sys
+
+    return _sys.platform
+
+
+
+# J97-4 (#316 G9): hostinstall's seams (`runtime-ts/src/hostinstallseams.ts`, not compiled).
+# Python is the reference: each is the hand-written `bantamkit/hostinstall.py` code, which the shim
+# keeps, read from that module at call time, so a name a caller rebinds there is the one asked.
+# D1-D5 and D7-D14 (J97-1) are unruled.
+
+_HOSTINSTALL = None
+
+
+def _hostinstall():
+    """`bantamkit.hostinstall`, the shim that holds the hand-written halves (looked up once)."""
+    global _HOSTINSTALL
+    if _HOSTINSTALL is None:
+        try:
+            from .. import hostinstall as module
+        except ImportError:
+            import bantamkit.hostinstall as module
+        _HOSTINSTALL = module
+    return _HOSTINSTALL
+
+
+def hi_config_path(host, *_):
+    """`configPath(host)`: the hand-written `host_config_path(host)`, as a `str`."""
+    return str(_hostinstall().host_config_path(host))
+
+
+def hi_settings_path(*_):
+    """`settingsPath()`: the hand-written `claude_settings_path()`, as a `str`."""
+    return str(_hostinstall().claude_settings_path())
+
+
+def hi_read_config(path, member=_JS_UNDEFINED, within=_JS_UNDEFINED, *_):
+    """`readConfig(path, member?, within?)`: the hand-written `_read_config(Path(path))` (D2-D5, D7,
+    D11, D12 as the owner ruled them, J97-L), its dict tagged. Given the member the caller reads (and the key
+    of it it reads), only that is tagged and every other value is held as read (`_hi_document`)."""
+    module = _hostinstall()
+    reader = module._read_config
+    return _hi_document(module, reader, reader(_pathlib.Path(path)), member, within)
+
+
+def _hi_held_dict(loaded, member, within=_JS_UNDEFINED, tag=None):
+    tag = _tagged if tag is None else tag
+    entries = {}
+    for key, value in loaded.items():
+        if key != member:
+            entries[key] = {"t": "held", "v": value}
+        elif type(within) is str and type(value) is dict:
+            entries[key] = _hi_held_dict(value, within, _JS_UNDEFINED, tag)
+        else:
+            entries[key] = tag(value)
+    held = _JsMap()
+    held._entries = entries
+    return {"t": "dict", "v": held}
+
+
+def _hi_document(module, reader, loaded, member, within=_JS_UNDEFINED):
+    # J97-P: the document as the generated module holds it. The generated hostinstall reads one
+    # member of a host file (`hooks`, or the host's server key) and hands the whole document back
+    # to `hi_write_config`; tagging every other member only to untag it again was most of a hooks
+    # install's conversion cost. Those members are `{"t": "held", "v": <the value json.loads
+    # read>}`: `_untagged` answers `v` itself, which is the value tag-then-untag rebuilt, and the
+    # shim's `_untag` (a rebound `_read_hooks`) a copy of it, as it was handed one before.
+    # Held only where the reader is the shim's own `_read_config` (`_READ_CONFIG`), whose answer is
+    # what `json.loads` built: a rebound reader has its whole answer tagged, as before.
+    # A rebound reader's answer may hold what no JSON text does (a `set`, a `tuple`, `bytes`): it
+    # is tagged by the shim's `_tag`, which carries such a value as it is ("opaque"), and held the
+    # same way, so the write hands it to `json.dumps` and the error is the one the hand-written
+    # installer met (`Object of type set is not JSON serializable`, 885af931; restored by J97-L).
+    if reader is not module._READ_CONFIG:
+        def tag(value):
+            return module._tag(value, {})
+        if type(member) is not str or type(loaded) is not dict:
+            return tag(loaded)
+        return _hi_held_dict(loaded, member, within, tag)
+    if type(member) is not str or type(loaded) is not dict:
+        return _tagged(loaded)
+    return _hi_held_dict(loaded, member, within)
+
+
+def hi_write_config(path, data, *_):
+    """`writeConfig(path, data)`: the hand-written `_write_config(Path(path), data)` over the value
+    untagged (D8 and D13 as ruled, J97-L; D14 its own OS text); a member `readConfig` held is its value as read."""
+    _hostinstall()._write_config(_pathlib.Path(path), _hi_untagged(data))
+    return _JS_UNDEFINED
+
+
+def _hi_untagged(value):
+    # `_untagged`, but a `{"t": "held"}` value (`_hi_document`) is the value it holds. Held values
+    # sit in the document's top-level dict and in its focused member's dict, nowhere deeper; every
+    # other value is `_untagged`'s, and the keys are read as `_untagged_general` reads them.
+    if type(value) is dict and value.get("t") == "dict" and type(value.get("v")) is _JsMap:
+        return {key: _hi_member(item, True) for key, item in value["v"]}
+    return _hi_plain(value)
+
+
+def _hi_member(item, nested):
+    if type(item) is dict:
+        tag = item.get("t")
+        if tag == "held":
+            return item["v"]
+        if nested and tag == "dict" and type(item.get("v")) is _JsMap:
+            return {key: _hi_member(x, False) for key, x in item["v"]}
+    return _hi_plain(item)
+
+
+def _hi_plain(item):
+    # `_untagged`, or where the value holds what the shim's `_tag` carried as it is (an "opaque"
+    # value of a rebound reader's answer, `_hi_document`), the shim's `_untag`, which hands it on.
+    try:
+        return _untagged(item)
+    except TypeError:
+        return _hostinstall()._untag(item, {})
+
+
+def hi_backup_target(path, *_):
+    """`backupTarget(path)`: the hand-written `_backup_target(Path(path))`, as a `str`."""
+    return str(_hostinstall()._backup_target(_pathlib.Path(path)))
+
+
+def hi_backup(path, *_):
+    """`backup(path)`: the hand-written `_backup(Path(path))` (`shutil.copy2`; D14), its name as a
+    `str`, or `None`."""
+    copied = _hostinstall()._backup(_pathlib.Path(path))
+    return None if copied is None else str(copied)
+
+
+def hi_path_exists(path, *_):
+    """`pathExists(path)`: `stdlib312.path_exists(Path(path))`, the hand-written `_hook_plan`'s test
+    (3.12 re-raises EACCES; the read refuses it first since J97-L, D11)."""
+    return bool(_stdlib312().path_exists(_pathlib.Path(path)))
+
+
+def hi_claude_add(command, args, *_):
+    """`claudeAdd(command, args)`: the hand-written `_install_via_claude_cli(command, args)` (D10),
+    and the report's `claude <argv[1:]>`."""
+    argv = _hostinstall()._install_via_claude_cli(command, args)
+    return f"claude {' '.join(argv[1:])}"
+
+
+def hi_own_command(*_):
+    """`ownCommand(options)`: the hand-written `this_command()` (the name tests patch), as
+    `{command, args}`. Ruled per runtime; Node's options are its own."""
+    command, extra = _hostinstall().this_command()
+    return {"command": command, "args": extra}
+
+
+def hi_own_hook_command(*_):
+    """`ownHookCommand(options)`: the hand-written `_own_hook_command()`."""
+    return _hostinstall()._own_hook_command()
+
+
+def hi_hook_line(command, args, *_):
+    """`hookLine(command, args)`: the hand-written `hook_command(command, args)`, `shlex.join`."""
+    return _hostinstall().hook_command(command, args)
+
+
+def hi_quoted(text, *_):
+    """`quoted(text)`: the text between single quotes, as JavaScript's template spells it (ruled
+    as Node 2026-12-10, J97-L: an unknown host `it's` is `'it's'`; the hand-written `{host!r}`
+    answered `"it's"`, and `'\\x00'` for a NUL). Only a string is quoted so: any other value is
+    spelled as the hand-written `{host!r}` spelled it (J97-X, S7: `('a',)`, `b'cursor'`, `None`,
+    `['cursor']`), where `String()` of a tuple, bytes, set or complex raised a ts2py `TypeError`."""
+    if not isinstance(text, str):
+        return repr(text)
+    return f"'{_js_str(text)}'"
+
+
+# JavaScript's `\s`: what `commandLine`'s `/\s+$/` takes off the end of the line.
+_HI_JS_SPACE = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+
+
+def hi_command_line(command, args, *_):
+    """`commandLine(command, args)`: the hand-written report line, trimmed at the end of what
+    JavaScript's `\\s` matches (D15, ruled as Node 2026-12-10, J97-L: a trailing U+FEFF goes, a
+    trailing U+001C-U+001F or U+0085 stays; `str.rstrip` until then)."""
+    return f"  command: {command} {' '.join(args)}".rstrip(_HI_JS_SPACE)
+
+
+def hi_no_servers(raw, *_):
+    """`noServers(raw)`: never; a JSON `null` under the server key is refused as a value that is
+    not an object (D1, ruled as Node 2026-12-10, J97-L: the hand-written `install` took it for no
+    table, installed and took a backup)."""
+    return False
+
+
+def hi_keeps_entry(trimmed, *_):
+    """`keepsEntry(trimmed)`: whether an entry is left once ours are taken out of it; a JSON `null`
+    entry of the user's is kept (D9, ruled as Node 2026-12-10, J97-L: the hand-written
+    `trimmed is not None` dropped it, the `None` it was read as)."""
+    return trimmed is not None
+
+
+def hi_same_entry(existing, wanted, *_):
+    """`sameEntry(existing, wanted)`: the hand-written `existing == wanted`."""
+    return bool(_hi_plain(existing) == wanted)
+
+
+def hi_entry_text(existing, *_):
+    """`entryText(existing)`: `json.dumps(existing, sort_keys=True)`."""
+    return _hi_sorted_text(_hi_plain(existing))
+
+
+def hi_wanted_text(wanted, *_):
+    """`wantedText(wanted)`: `json.dumps(wanted, sort_keys=True)`."""
+    return _hi_sorted_text(wanted)
+
+
+def _hi_sorted_text(value):
+    return _json.dumps(value, sort_keys=True)
+
+
+def hi_lift(value, *_):
+    """`lift(value)`: the dict itself, as the file's value (tagged as `json.loads` types it)."""
+    return _tagged(value)
+
+
+def hi_truthy(value, *_):
+    """`truthy(value)`: `bool(value)`, Python's truthiness."""
+    return bool(value)
+
+
+def hi_probe_settings(path, member=_JS_UNDEFINED, *_):
+    """`probeSettings(path, member?)`: the hand-written `has_bantamkit_hooks`' read, `_read_config(path)`
+    tagged, `None` where it raised `InstallError`, `OSError`, `ValueError` or `RecursionError`. A
+    `str` is the `Path` the retired adapter row made of it (the generated tiers pass one); behind
+    the shim's `_Given` is the caller's own object, handed on as given, as the hand-written
+    function took it."""
+    module = _hostinstall()
+    if type(path) is module._Given:
+        target = path.given
+    elif type(path) is str:
+        target = _pathlib.Path(path)
+    else:
+        target = path
+    try:
+        reader = module._read_config
+        return _hi_document(module, reader, reader(target), member)
+    except (module.InstallError, OSError, ValueError, RecursionError):
+        return None
+
+
+def hi_kept_prefix(home=_JS_UNDEFINED, *_):
+    """`keptPrefix(home?)`: Node-only (no Python kept install); `<home>/.bantamkit/mcp`."""
+    return _os.path.join(homedir() if home is _JS_UNDEFINED else home, ".bantamkit", "mcp")
+
+
+def hi_kept_cli(prefix=_JS_UNDEFINED, *_):
+    """`keptCli(prefix?)`: Node-only; `<prefix>/node_modules/bantamkit-mcp/dist/cli.js`."""
+    root = hi_kept_prefix() if prefix is _JS_UNDEFINED else prefix
+    return _os.path.join(root, "node_modules", "bantamkit-mcp", "dist", "cli.js")
+
+
+# J97-5 (#316 G9): selfupdate's seams (`runtime-ts/src/selfupdateseams.ts`, not compiled). Python
+# is the reference: each Python half is the hand-written `bantamkit/selfupdate.py` code, read from
+# that module (the shim keeps it) at call time, so a name a caller rebinds there is the one asked.
+
+_SELFUPDATE = None
+
+
+def _selfupdate():
+    """`bantamkit.selfupdate`, the shim that holds the hand-written halves (looked up once)."""
+    global _SELFUPDATE
+    if _SELFUPDATE is None:
+        try:
+            from .. import selfupdate as module
+        except ImportError:
+            import bantamkit.selfupdate as module
+        _SELFUPDATE = module
+    return _SELFUPDATE
+
+
+def su_refusal(message, *_):
+    """`refusal(message)`: the hand-written `UpdateRefused(message)`, the class read by name."""
+    return _selfupdate().UpdateRefused(message)
+
+
+def su_fill(template, values, *_):
+    """`fill(template, values)`: `template.format(**values)`, as the hand-written `update`."""
+    return template.format(**values)
+
+
+def su_article(word, *_):
+    """`article(word)`: the hand-written `_article(word)`."""
+    return _selfupdate()._article(word)
+
+
+def su_route_template(shape, fallback, *_):
+    """`routeTemplate(shape, fallback)`: `ROUTES.get(shape, fallback)` over the hand-written table."""
+    return _selfupdate().ROUTES.get(shape, fallback)
+
+
+def su_route_text(route, origin, installed, latest, *_):
+    """`routeText(route, origin, installed, latest, command)`: the hand-written `route.format(...)`
+    with `source`, `distribution`, `latest`, `article` and `shape`; the command is not asked."""
+    module = _selfupdate()
+    return route.format(
+        source=origin.source,
+        distribution=module.DISTRIBUTION,
+        latest=latest,
+        article=module._article(origin.shape),
+        shape=origin.shape,
+    )
+
+
+def su_origin_shape(origin, *_):
+    """`originShape(origin)`: `origin.shape`."""
+    return origin.shape
+
+
+def su_parse_index_text(text, *_):
+    """`parseIndexText(text)` -> `[parsed, value]`: `stdlib312.json_loads(text)`, `[False, None]`
+    where it raises `ValueError`; anything else raises as it did."""
+    try:
+        return [True, _selfupdate()._stdlib312.json_loads(text)]
+    except (ValueError, RecursionError):
+        return [False, None]
+
+
+def su_index_version(payload, *_):
+    """`indexVersion(payload)`: the version at `install[0].metadata.version`, stripped of the
+    whitespace both runtimes strip (`uc_trim_text`; `str.strip()` until J97-L, U2 / U3), or `''`."""
+    version = ""
+    if isinstance(payload, dict):
+        install = payload.get("install")
+        first = install[0] if isinstance(install, list) and install else None
+        meta = first.get("metadata") if isinstance(first, dict) else None
+        if isinstance(meta, dict) and isinstance(meta.get("version"), str):
+            version = uc_trim_text(meta["version"])
+    return version
+
+
+def su_record_update(latest, *_):
+    """`recordUpdate(latest)`: the hand-written `record_update(latest)`."""
+    return _selfupdate().record_update(latest)
+
+
+def su_render_command(command, *_):
+    """`renderCommand(command)`: `shlex.join(command)`."""
+    return _selfupdate().shlex.join(command)
+
+
+def su_printed_or_null(output, *_):
+    """`printedOrNull(output)`: `output` stripped of the whitespace both runtimes strip
+    (`uc_trim_text`; `str.strip()` until J97-L, U2 / U3), or `None` where that is empty."""
+    return uc_trim_text(output) or None
+
+
+def su_exited_non_zero(code, *_):
+    """`exitedNonZero(code)`: `code != 0`."""
+    return code != 0
+
+
+def su_join_lines(lines, *_):
+    """`joinLines(lines)`: `"\\n".join(lines)`."""
+    return "\n".join(lines)
