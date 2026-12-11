@@ -844,6 +844,24 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     NUL ruling of 2026-12-10, "Node", extended from `repo_map` to a direct call). On e02a96dd
     `walk_sources("a/\x00b")` raised `ValueError: scandir: embedded null character in path`;
     `repo_map` over the same root already answered an empty map.
+165. **`--install` from a virtual environment replaces the entry an older release wrote there,
+    without `--force`** (#316, J103-A5). Until J97-L (row 109) `python -m bantamkit.mcpserver
+    --install <host>` from a venv recorded the base interpreter the venv's `python` links to. A host
+    file holding exactly that entry (the base interpreter, `-m bantamkit.mcpserver`) is now replaced
+    by a plain `--install`, which adds the line `  upgrade: replaced the entry an older bantamkit
+    wrote here, which ran <base interpreter>` (and takes the backup as before). On 2d1ad9e4 it
+    refused with `already has a bantamkit entry with different settings … re-run with --force`
+    (exit 1), measured from a real scratch venv. Any other entry, the same base interpreter with
+    other args included, is still refused. Hook entries needed nothing: their command always names
+    `bantamkit` and ends in ` --hook`, so `--install-hooks` already replaced them (measured: seven
+    entries, not eight).
+166. **A final release orders above its pre-releases** (#316, J103-A5; PEP 440 and semver). The
+    update check, `--update` and `--install`'s kept-install guard compare `aN` < `bN` < `rcN` < the
+    release, in PyPI's (`1.0.0rc1`) and npm's (`1.0.0-rc.1`) spelling, and the two spellings of one
+    pre-release are equal; `rc10` is above `rc9`. On 2d1ad9e4 `compare_versions("0.31.0",
+    "0.31.0rc1")` was `-1` (now `1`), `compare_versions("1.0.0-rc.1", "1.0.0")` `1` (now `-1`),
+    `compare_versions("1.0.0rc9", "1.0.0rc10")` `1` (now `-1`), so a 0.36.0 user with `0.36.0rc1`
+    in the update record was told an update is `available` (now `ahead`).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1270,6 +1288,11 @@ Node v26.13.0, with the same input:
     separator is dropped, as `PurePath` drops it, so `files: ['a.py/']` stats `a.py` and counts its
     size under `unknown-language`, the Python package's answer. On e02a96dd it was stat'ed as
     `a.py/` (`ENOTDIR`, size 0).
+300. **A final release orders above its pre-releases** (#316, J103-A5; Python entry 166; numbered
+    outside job A's full 60-74 range by the orchestrator's leave). `compareVersions` orders `-alpha.N`
+    < `-beta.N` < `-rc.N` < the release, and PEP 440's `aN` / `bN` / `rcN` the same; the update line,
+    `--update` and the `npx`-cache kept-install guard read it. On 2d1ad9e4 `compareVersions("1.0.0-rc.1",
+    "1.0.0")` was `1` (now `-1`) and `compareVersions("0.31.0", "0.31.0rc1")` `-1` (now `1`).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

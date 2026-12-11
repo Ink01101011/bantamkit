@@ -499,14 +499,16 @@ replace it`. Measured on Cursor: exit 1, then exit 0 with a `.backup-<date>` bes
 npx -y bantamkit-mcp@latest --install cursor --force
 ```
 
-**An entry recorded from a virtual environment before 1.0.0 needs `--force` once.** `python -m
+**An entry recorded from a virtual environment before 1.0.0 is replaced on its own.** `python -m
 bantamkit.mcpserver --install <host>` run from a venv now records that venv's interpreter
-(`<venv>/bin/python`), where 0.40 recorded the base interpreter the venv links to. A host file
-written by the older install therefore holds different settings, and a plain re-run refuses with
-`already has a bantamkit entry with different settings … re-run with --force to replace it` (exit
-1). Re-run it with `--force`: the old file is kept as a `.backup-<date>` beside it. The
-`bantamkit-mcp` console script, and an interpreter outside a venv, record what they recorded, so
-their entries need nothing.
+(`<venv>/bin/python`), where 0.40 recorded the base interpreter the venv links to (which cannot
+import bantamkit). When the host file holds exactly the entry the older install wrote from this
+venv (that base interpreter, `-m bantamkit.mcpserver`), a plain re-run replaces it and says so in
+one line, `  upgrade: replaced the entry an older bantamkit wrote here, which ran <base
+interpreter>`; the old file is kept as a `.backup-<date>` beside it. Any other existing entry still
+refuses with `already has a bantamkit entry with different settings … re-run with --force` (#316
+J103-A5). The `bantamkit-mcp` console script, an interpreter outside a venv, and the npm package
+record what they recorded, so their entries need nothing; hook entries were always replaced.
 
 **What the writer promises about YOUR file (job65: #118, #129, #136, #138).** Each is gated in
 `tools/conformance/suites/install.mjs` (the `install-foreign-bytes`, `install-non-finite`,
