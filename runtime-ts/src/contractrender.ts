@@ -64,17 +64,20 @@ export function fillTemplate(template: string, key: string, fields: Record<strin
     if (PARSED.size < PARSED_LIMIT) PARSED.set(template, parsed);
   }
   const out: string[] = [];
-  const pieces = parsed.pieces;
-  for (let j = 0; j < pieces.length; j += 1) {
-    const piece = pieces[j]!;
-    if (j % 2 === 0) {
+  // J103-D7: a for-of over the pieces, text and field name alternating (`field` flips after each),
+  // which ts2py lowers to a Python `for`; the counted form over `parsed.pieces` was a JS loop of
+  // `_js_lt` / `_js_len` / `_js_mod` per piece (`parsed` comes out of a Map, so nothing proves
+  // `pieces` a list), 60% of `document_manifest`'s time.
+  let field = false;
+  for (const piece of parsed.pieces) {
+    if (!field) {
       out.push(piece);
-      continue;
-    }
-    if (!Object.hasOwn(fields, piece)) {
+    } else if (!Object.hasOwn(fields, piece)) {
       throw new BantamError(`contract template '${key}' wants field '${piece}'`);
+    } else {
+      out.push(pyStr(fields[piece]));
     }
-    out.push(pyStr(fields[piece]));
+    field = !field;
   }
   if (parsed.error !== null) throw new BantamError(`contract template '${key}' ${parsed.error}`);
   return out.join('');

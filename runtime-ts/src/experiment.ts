@@ -66,12 +66,11 @@ export function rank(entries: readonly Entry[], direction: string): Entry[] {
     return { k, e };
   });
   if (keyed.every((x) => typeof x.e.id === 'string')) {
-    return keyed
-      .sort((a, b) => {
-        if (a.k !== b.k) return a.k < b.k ? -1 : 1;
-        return cmpCodepoint(a.e.id, b.e.id);
-      })
-      .map((x) => x.e);
+    // J103-D7: one `||` chain of a difference and `cmpCodepoint`, which ts2py lowers to a key sort
+    // (`_js_sort_lex`). Its sign is the old comparator's on every pair: no key is NaN (a score is a
+    // JSON number or 0), `x - y` of two finite doubles is 0 only when they are equal, and two equal
+    // infinities give NaN, which falls to the id as `!==` did.
+    return keyed.sort((a, b) => a.k - b.k || cmpCodepoint(a.e.id, b.e.id)).map((x) => x.e);
   }
   // `tuplerichcompare`: `==` down the tuple, then `<` on the first element that differs.
   const lt = (x: { k: number; e: Entry }, y: { k: number; e: Entry }): boolean =>
@@ -186,11 +185,12 @@ export function spent(lines: readonly unknown[], unitId: string): Record<Candida
     if (typeof line !== 'object' || line === null || Array.isArray(line)) continue;
     const record = line as Record<string, unknown>;
     if (record.unit !== unitId) continue;
-    if (record.event === 'uncommitted') {
+    const event = record.event;
+    if (event === 'uncommitted') {
       counted.pop();
       continue;
     }
-    if (record.event === undefined || record.event === null) counted.push(record);
+    if (event === undefined || event === null) counted.push(record);
   }
   const total = (key: string): bigint | null => {
     let sum = 0n;

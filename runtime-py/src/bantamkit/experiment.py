@@ -65,5 +65,17 @@ def spent(lines: list[Any], unit_id: str) -> dict[str, int | None]:
     just above it, as `jobbudget` counts. A figure that is not a non-negative number counts 0;
     a figure that is not finite makes that dimension None (J93-2F).
     """
-    used = _experiment.spent([_exact(line) for line in lines], unit_id)
+    # J103-D7: the lines are copied only when one holds an int past 2**53 (one scan over every
+    # value; the compiled `spent` reads the lines and never changes them).
+    lines = list(lines)
+    ints = [
+        value
+        for line in lines
+        if isinstance(line, dict)
+        for value in line.values()
+        if type(value) is int
+    ]
+    if ints and (max(ints) > _EXACT or min(ints) < -_EXACT):
+        lines = [_exact(line) for line in lines]
+    used = _experiment.spent(lines, unit_id)
     return {key: None if value is None else int(value.value) for key, value in used.items()}
