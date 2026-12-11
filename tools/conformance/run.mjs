@@ -85,8 +85,10 @@ const suitesDir = join(here, 'suites');
  * addon. There is no re-exec; when the bound fires, and at the end of a run in which it fired,
  * the runner lists its own children (`Get-CimInstance Win32_Process`, by ParentProcessId) and
  * ends each one's whole tree with `taskkill /T /F`. What that cannot reach: a grandchild whose
- * parent already exited, because Windows keeps no live parent link for it. Not exercised on
- * this machine (macOS); the CI matrix runs this file on windows-latest.
+ * parent already exited, because Windows keeps no live parent link for it. THIS BRANCH HAS NEVER
+ * RUN (#343): it was written and read on macOS, and the CI workflow whose matrix holds
+ * windows-latest is disabled (`disabled_manually`), so neither it nor the resilience test's
+ * Windows path has been exercised anywhere.
  *
  * THE LAUNCHER IS ALSO THE WATCHDOG (#343, J100-1). The suite bound below is a `setTimeout` in
  * the runner, and a suite blocked in a SYNCHRONOUS child (`spawnSync`, `execFileSync`) blocks the
@@ -246,7 +248,11 @@ function killRunChildren() {
       ],
       { encoding: 'utf8', timeout: 60_000, windowsHide: true },
     );
+    // The listing names the powershell that made it (a child of this process too, by then
+    // exited), so its pid is skipped: a `taskkill /T` of a pid Windows may already have handed
+    // to an unrelated process would end that process's tree (#343).
     for (const pid of (listed.stdout ?? '').split(/\s+/).filter(Boolean)) {
+      if (Number(pid) === listed.pid) continue;
       spawnSync('taskkill', ['/T', '/F', '/PID', pid], { stdio: 'ignore', timeout: 60_000, windowsHide: true });
     }
     return;
