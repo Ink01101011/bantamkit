@@ -798,6 +798,30 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `bantamkit_read_unknown_part` the same. Every other answer of the renderers is as before,
     the record errors included (`document_manifest` over an omission without `size` still raises
     `KeyError: 'size'`).
+228. **A caller schema the schema check refuses raises `PyJsonSchemaUnsupported` with the npm
+    package's sentence, not `jsonschema.SchemaError`** (#316 G11 F18, J103-D6: `schema_error`,
+    `extract_json` and the schema check are compiled from `runtime-ts/src/contract.ts` and
+    `schemacheck.ts`; the engine is still `jsonschema`). The refusal bit is unchanged; the class and
+    the words moved. `schema_error('{"a": 1}', {"required": "a"})` raised `SchemaError: 'a' is not
+    of type 'array'` followed by the metaschema path, and now raises `PyJsonSchemaUnsupported:
+    jsonschema seam: the schema: required must be an array, got str`; a pattern `re` cannot compile
+    (`{"pattern": "("}`) raised `SchemaError: '(' is not a 'regex'` and now `... jsonschema seam:
+    pattern "(" is not a regular expression: missing ), unterminated subpattern`. What raised a
+    builtin error raises that class too: a schema that is neither an object nor a boolean (`3`,
+    `null`: `TypeError: argument of type 'int' is not iterable`) now `jsonschema seam: the schema
+    must be an object or a boolean, got int`; a `$schema` that is not a string (`3`:
+    `AttributeError: 'int' object has no attribute 'decode'`) now `jsonschema seam: $schema must be
+    a string, got int` (`null`, which was read as no `$schema`, `got null`); a repetition past
+    `re`'s bound (`a{4294967296}`: `OverflowError: the repetition number is too large`) now
+    `jsonschema seam: OverflowError: the repetition number is too large`. `validate_json` records
+    the class `PyJsonSchemaUnsupported` in the event log where it recorded `SchemaError`. A breaking
+    change for `except jsonschema.SchemaError` around `schema_error`; `PyJsonSchemaUnsupported`
+    (`bantamkit.contract.PyJsonSchemaUnsupported`) is an `Exception`, not a `ValueError`. A schema only `jsonschema`'s metaschema refuses
+    (`{"title": 3}`, `{"prefixItems": []}`) still raises `SchemaError`, as before.
+229. **A refusal quoting a schema value spells a non-ASCII character as itself** (#316 G11,
+    J103-D6; the npm package's sentence). `schema_error("true", {"$ref": "é"})` answered `the
+    reference "\u00e9" cannot be resolved: ...` and now `the reference "é" cannot be resolved:
+    ...`; the same for the draft-3 `$schema`, a pointer to nowhere and an unknown anchor.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1203,6 +1227,18 @@ Node v26.13.0, with the same input:
     `bantamkit.contract` answers. They are module-internal: the package's `exports` map and
     `index.ts` do not name them (they are not the agent API). `render_evidence` is not ported
     yet (it reads the Python `Message` dataclass; job G).
+100. **`extractJson` with no JSON in the text throws an error named `ValueError`** (#316 G11 C10,
+    J103-D6; CPython's builtin name). `extractJson('')` threw `PyValueError: no JSON object found
+    in output` and now `ValueError: no JSON object found in output`; it is still an instance of
+    `PyValueError` (a subclass).
+101. **A pattern with incompatible inline flags is refused in CPython 3.12's words** (#316 G11,
+    J103-D6). `{"pattern": "(?au)x"}` was refused `... is not a regular expression: bad inline
+    flag: flags 'a', 'u' and 'L' are incompatible` and now `... bad inline flags: flags 'a', 'u'
+    and 'L' are incompatible`, as `re` says it.
+102. **A fenced block whose body starts with U+FEFF keeps it** (#316 G11, J103-D6; `str.strip`
+    does not strip U+FEFF). `schemaError('```json\uFEFF"x"```', {})` read the string `"x"` and now
+    answers `output was not parseable JSON: no JSON object found in output`, as the Python package
+    does; an object or array in such a block is still found (by `extractJson`).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

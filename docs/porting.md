@@ -1040,7 +1040,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` and, G11, `experiment.ts`, `assets.ts`, `contractdoc.ts` and `contractrender.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` and, G11, `experiment.ts`, `assets.ts`, `contractdoc.ts`, `contractrender.ts`, `schemacheck.ts` and `contract.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1071,7 +1071,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
   runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
   runtime-ts/src/experiment.ts runtime-ts/src/assets.ts runtime-ts/src/contractdoc.ts \
-  runtime-ts/src/contractrender.ts \
+  runtime-ts/src/contractrender.ts runtime-ts/src/schemacheck.ts runtime-ts/src/contract.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -6469,7 +6469,7 @@ masked by the suite; one sentence is F13, J103-G2).
 | C7 | 13 | `document_error(null)`, `tool_failed('t', true)`, `parse_error_message(['a', 1])`, `{a: 1}`, a boolean omission count | `str()`: `error: None`, `True`, `['a', 1]`, `{'a': 1}`, `True embedded file(s)` | `String()`: `error: null`, `true`, `a,1`, `[object Object]`, `true embedded file(s)` | no | **Node moves** to Python's `str()` spelling, through one `str()` helper in the TS | none (no refusal) | J103-D5: **landed** (Node moved to `str()` through the `pyStr` seam; see *J103-D5* below) |
 | C8 | 9 | an unread-page omission with `show_ops: 'x'` / `null`; omissions without `size`, `where`, `what`, `subject`; a part without `rows`; `document_page(..., 'nope')`; a part name `1` | raises: `ValueError: invalid literal for int() with base 10: 'x'`; `TypeError: int() argument must be ... not 'NoneType'`; `KeyError: 'size'` (`'where'`, `'what'`, `'subject'`, `'rows'`, `'nope'`); `TypeError: sequence item 1: expected str instance, int found` | defaults or prints: `ran NaN text-showing operator(s)`, `0 bytes`, `column(s) : `, `2 brand-new ()`, `a, 1, `; `BantamError: contract template wants field 'subject'`; `TypeError: Cannot read properties of undefined (reading 'length')`; `BantamError: contract missing key: nope` | no | **Node moves** to Python's raise where it defaults or prints NaN; **Python moves** to Node's `BantamError` for an unknown contract key (`document_page` next key) | Python's present sentences under the builtin names (`KeyError: 'size'`, ...); `contract missing key: nope` | J103-D5: **landed** (Node moved to Python's raise; Python moved for the unknown contract key only, `contract missing key: <key>`; see *J103-D5* below) |
 | C9 | 2 | `extract_json` / `schema_error` over `[` x 100,000 then `]` x 100,000 | `RecursionError: maximum recursion depth exceeded while decoding a JSON array from a unicode string` | `RangeError: Maximum call stack size exceeded` | no | **both move**: one "nested too deeply" refusal, read off the text before parsing, at J103-A3's fixed limit (G9 D12 style) | `the model output is nested too deeply (more than <A3's limit> levels)` | J103-DM (after job A) |
-| C10 | 1 | `extract_json('')` | `ValueError: no JSON object found in output` | `PyValueError: no JSON object found in output` | no (a JS error's `name` is a value) | **Node moves** to the builtin name `ValueError`. Caution for D4: `PyValueError` is shared across pyjson's callers; rename only what this path shows, and sweep | the present sentence, class `ValueError` | J103-D4: **NOT landed** (not on the loader's path: `extract_json` is in `contract.ts`, which is compiled with `pyjsonschema`; left pinned for J103-D6) |
+| C10 | 1 | `extract_json('')` | `ValueError: no JSON object found in output` | `PyValueError: no JSON object found in output` | no (a JS error's `name` is a value) | **Node moves** to the builtin name `ValueError`. Caution for D4: `PyValueError` is shared across pyjson's callers; rename only what this path shows, and sweep | the present sentence, class `ValueError` | J103-D4: NOT landed (not on the loader's path); J103-D6: **landed** (Node moved: `PyBuiltinValueError`, named `ValueError`, a `PyValueError` subclass; see *J103-D6* below) |
 | A1 | 2 | `BANTAMKIT_ASSETS=/x//y/`; `/x/y/.` | `/x/y` (pathlib-normalised `Path`) | `/x//y/`, `/x/y/.` (verbatim string) | the TYPE only (Q3b: Python keeps `Path`, Node a string; recorded language difference) | **Node moves** to Python's normalised VALUE | none | J103-D3: **landed** (Node answers Python's value; the type ruled Q3b; see *J103-D3* below) |
 | A2 | 2 | `load_tool('nameless')` (no `name`); `load_tool('list')` (`[1, 2]`) | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | a Tool with `name: undefined` (and every field undefined for the list) | no | **Node moves** to Python's raise | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | J103-D3: **landed** (both raise Python's; see *J103-D3* below) |
 | A3 | 12 | tool assets holding `NaN`, `12345678901234567890`, a BOM, `{"name": `, 100,000 levels; schemas `{"a": 1} x`, empty | CPython `json`: NaN read; the int exact; `JSONDecodeError: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: line 1 column 10 (char 9)`, `Extra data: line 1 column 10 (char 9)`; deep: `RecursionError` | `JSON.parse`: `SyntaxError` for NaN, the BOM, broken, trailing, empty (V8's sentences); the int rounded (`12345678901234567000`); deep: `RangeError` | no (pyjson carries the exact int) | **Node moves**: the loaders read through pyjson (CPython's answers) | CPython's `JSONDecodeError` sentences as pyjson prints them; deep nesting: the "nested too deeply" refusal of J103-A3 | J103-D3: **landed** but two parts (CPython's values and sentences on both; the class name of a malformed asset `SyntaxError` on Node until `shiftwork.ts` reads `PyJSONDecodeError`; deep nesting: J103-DM) |
@@ -6705,3 +6705,49 @@ is a double (`1152921504606846976 rows, numbered 0 to 1152921504606846976`), an 
 (`2.0`) types as `int` in a sentence naming its type, and a JS object lists integer-like keys first
 (`schema_instruction({"b": 1, "1": 2})` dumps `{"1": 2, "b": 1}` on Node). Python: CHANGELOG
 *Changed (Python)* 226-227, migration rows 226-227; Node: *Changed (npm)* 96-99.
+
+### J103-D6: `schema_error` and the schema check generated; F18 and C10 enforced; the engine stays per runtime
+
+**What is generated.** `runtime-ts/src/contract.ts` (`extractJson`, `schemaError`, `unfenced`,
+`clipDetail`) and the new `runtime-ts/src/schemacheck.ts` (the caller-schema half that was in
+`pyjsonschema.ts`: the dialect (`dialectOf`, `pyUrlNormalize`, the draft-3 sentence), `pyEqual`,
+`clipText`, the one-resource pre-scan, the pattern pre-scan, `checkSchema` with its tables, and
+every sentence: the unsupported-pattern, pattern-budget, not-a-regular-expression,
+pointer-to-nowhere and unknown-anchor sentences) are compiled in the G1-G9 call
+(`_generated/contract.py`, `_generated/schemacheck.py`). `prepareSchema` runs the four steps
+`schemaError` and `validate` run first, in the order both runtimes ran them. Python's
+`schema_error` and `extract_json` are the generated functions behind thin wrappers that convert
+the value and re-raise CPython's own `ValueError` / `JSONDecodeError`. Adapter 154
+(`schemaError`) is retired: the generated shift work calls the generated `schemaError`.
+
+**What stays per runtime, and why (FORCED).** The JSON Schema ENGINE: Python runs the
+`jsonschema` library (`bantamkit/contract.py` `_schema_failure`: `check_schema` under the chosen
+dialect's validator class, then `best_match(iter_errors(...))`), Node runs
+`runtime-ts/src/pyjsonschema.ts` (`schemaFailure`: `iterErrors`, `bestMatch`, `absolutePath`;
+not compiled), reached from the generated code through the `schemaFailure` row. Pattern
+compilation: Python's `re` (`_re_pattern_error`, `_pattern_unsupported`), Node's translator
+(`pyRePatternError`, `pyRePatternUnsupported`). The pattern budget's mechanism: a child
+interpreter on Python (`_PatternChild`, `_BoundedRe`), `node:vm` on Node; the 500 ms constant and
+its sentence are `schemacheck.ts`'s. The engine's own sentences (a validation error's message)
+are each library's, held equal by `--suite validate` as before.
+
+**Rows.** F18 (Python moved, 50 pins flipped to enforced equality): a malformed caller schema is
+refused with the port's sentence, `PyJsonSchemaUnsupported: jsonschema seam: the schema: <keyword
+path> <must ...>, got <shape>`, where Python raised `jsonschema.SchemaError` quoting the 2020-12
+metaschema path. The 33 gated shapes refused under a dialect now compare their words too (32
+cases); the one the engine refuses lazily (`{"$ref": 3}` under draft 4, whose metaschema has no
+`$ref`: Python `AttributeError: 'int' object has no attribute 'startswith'` from `referencing`,
+Node `jsonschema seam: $ref must be a string, got int`) stays compared by the bit, named in
+`validate.mjs` (`ENGINE_LAZY`). C10 (Node moved): `extractJson('')` throws an error named
+`ValueError`. Red proof: the new harness and pins over the starting SHA e8eb4d24: 84 failures
+(50 + 32 F18 word cases, 2 C10). Python: CHANGELOG *Changed (Python)* 228-229, migration rows
+228-229; Node: *Changed (npm)* 100-102.
+
+**Still apart, measured, not moved here.** A schema the compiled check accepts and only
+`jsonschema`'s metaschema refuses (`{"title": 3}`, `{"prefixItems": []}`, a `dependentRequired`
+list with a repeat): Python raises `SchemaError`, Node validates (30 of J103-D6's 6,183 swept
+pairs; unchanged from the base). Recursion past the stack (`{"$ref": "#"}`): `RecursionError` /
+`RangeError` (8). A draft-4 `patternProperties` key `re` cannot compile, searched lazily: Python
+`re.error`, Node the port's sentence (1). `JSONDecodeError` / `PyJSONDecodeError` from
+`extract_json` (60; the class name of a malformed text, A3's family). An int past 4,300 digits:
+Python's `ValueError` is answered as unparseable, Node reads it (FORCED, as before).

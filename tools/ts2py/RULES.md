@@ -3676,3 +3676,34 @@ sweep (36,904 calls per runtime over 18 renderers, 302 packs): pure Python, comp
 Node answer the same on every call but the forced ones (a JS double: `2.0`, an int past 2**53, a
 JS object's integer-like keys first).
 
+## J103-D6 (#316 G11): `schemacheck.ts` and `contract.ts` generated; the engine stays an adapter
+
+The caller-schema half of the validator moved out of `pyjsonschema.ts` into
+`runtime-ts/src/schemacheck.ts` (the dialect and `pyUrlNormalize`, `pyEqual`, the one-resource and
+pattern pre-scans, `checkSchema` and its tables, every sentence), compiled in the G1-G9 call with
+`contract.ts` (`extractJson`, `schemaError`): `_generated/schemacheck.py`, `_generated/contract.py`
+(60 sources). `pyjsonschema.ts` keeps the engine (`iterErrors`, `bestMatch`, the pattern
+translator, the `vm` budget) and is NOT compiled: the engine is per runtime (FORCED), reached
+through NEW rows `schemaFailure` -> `schema_failure` (`jsonschema` under the chosen dialect, the
+child-process budget) and `pyRePatternError` / `pyRePatternUnsupported` (`re`'s own refusal and
+tree walk). Also NEW: `PyJsonSchemaRefusal` (error class), `rawDecode` -> `raw_decode` and, in
+`contractseams.ts`, `PyBuiltinValueError` (error class: a `_JsError` that is also the builtin
+`ValueError`, named `ValueError`) and `pyJsonLoads` -> `cr_json_loads`. RETIRED: adapter 154
+`schemaError`. `[[adapter]]` rows 308 -> 314. `check_schema` (the row `shiftwork.ts` calls) runs
+the generated check, then `jsonschema`'s metaschema as before, so a shape only the metaschema
+refuses is still skipped by the accounting check.
+
+No emitter or runtime rule is new or changed. Three constructs are spelled inside the subset: a
+generator (`yield*`, unsupported) by an array collector (`collectSubschemas`); the fence regex
+(`/```(?:json)?\s*([\s\S]*?)```/`, a lazy `[\s\S]`, unsupported) by `indexOf` over the text,
+which is Python's `_unfenced` statement for statement; and a builtin `ValueError` raised inside a
+compiled `try` (which `_js_catch` re-raises when it is not a `_JsError`) by `cr_json_loads` /
+`raw_decode` wrapping it in `PyBuiltinValueError`, the original kept as `python_error`.
+
+Measured: `--suite validate` (F18 enforced: 50 + 32 word cases; C10 enforced) and J103-D6's sweep
+(12,273 calls per runtime: `schema_error` over 6,183 (schema, output) pairs, `extract_json` over
+1,042 texts, `check_schema` over 5,048 schemas): base against new, Python moved only on the F18
+inputs (and the non-ASCII quoting of row 229), Node only on C10, the `bad inline flags` wording,
+a fence followed by U+FEFF and the internal `checkSchema` called alone, which no longer runs the
+pattern pre-scan (`prepareSchema` does, before it, in `validate` and `schemaError`).
+
