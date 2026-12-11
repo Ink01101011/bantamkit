@@ -36,6 +36,8 @@ survive byte-exactly travel as base64, because the point of the exercise is byte
     {"op": "runtime_parse", "texts_b64": [...]}  # J103-B1: runtime-py AS IT SHIPS
       -> {"parsed": [...]}                       # (`bantamkit`'s own read and write); a
                                                  # refusal also says whether it is a FactParseError
+    {"op": "runtime_parse_split", "texts_b64": [...]}  # J103-BX: the generated parse_fact_text
+      -> {"parsed": [{"meta": ..., "body": ...} | {"error": "..."}]}
     {"op": "runtime_nested_edges"}
       -> {"shared": {...}, "index_key": {...}}   # {"wrote": ...} or {"refused": "<Name>: ..."}
 
@@ -252,6 +254,18 @@ def main() -> None:
     elif op == "runtime_parse":
         texts = [base64.b64decode(b).decode("utf-8") for b in request["texts_b64"]]
         json.dump({"parsed": [runtime_parse(t) for t in texts]}, sys.stdout)
+    elif op == "runtime_parse_split":
+        # J103-BX: the generated `parse_fact_text` (`splitFactText`, then the codec), as Node's.
+        from bantamkit._generated.factfile import parse_fact_text
+
+        def one(text: str) -> dict:
+            try:
+                return jsonable(dict(parse_fact_text(text)))
+            except Exception as e:  # noqa: BLE001 -- the refusal IS the answer under test
+                return {"error": _runtime_error(e)}
+
+        texts = [base64.b64decode(b).decode("utf-8") for b in request["texts_b64"]]
+        json.dump({"parsed": [one(t) for t in texts]}, sys.stdout)
     elif op == "runtime_roundtrip":
         json.dump({"results": runtime_roundtrip(request["facts"])}, sys.stdout)
     elif op == "runtime_nested_edges":

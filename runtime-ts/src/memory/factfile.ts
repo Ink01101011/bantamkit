@@ -385,10 +385,22 @@ export function splitFactText(text: string): string[] {
   const open = text.indexOf('---\n');
   if (open === -1) return [text];
   const start = open + 4;
-  let at = text.indexOf('---\n', start);
+  const first = text.indexOf('---\n', start);
+  let at = first;
   while (at !== -1 && at !== start && text[at - 1] !== '\n') at = text.indexOf('---\n', at + 1);
   if (at === -1) return pySplit(text, '---\n', 2);
-  return [text.slice(0, open), text.slice(start, at), text.slice(at + 4)];
+  const parts = [text.slice(0, open), text.slice(start, at), text.slice(at + 4)];
+  // J103-BX (J103-BR m3): WAS, from J103-B6, a hand-written file whose frontmatter line ENDED in
+  // `---` with body text before the next `---` line (`note: x---` then `body line`, then `---`)
+  // stopped reading (`frontmatter line is not a plain "key:" mapping entry: "body line"`); it read
+  // before, closed at that line end. NOW, only when the two splits differ and the line-start one
+  // does not parse while the old one does, the old one is the answer: every file that read
+  // before J103-B6 reads again, and every file J103-B6 made readable keeps its new reading.
+  if (first !== at) {
+    const old = [parts[0]!, text.slice(start, first), text.slice(first + 4)];
+    if (!parses(parts[1]!) && parses(old[1]!)) return old;
+  }
+  return parts;
 }
 
 /** Whether `parseFrontmatter` reads `front` (for `splitFactText`'s fallback only). */

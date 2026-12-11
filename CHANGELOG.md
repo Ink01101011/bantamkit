@@ -852,7 +852,9 @@ is data loss). No file that read before reads differently.
     on a line of its own (`description: a subject---`), and the reader took that line's end for the
     closing fence, so a save of description `a subject---` left a file every later read refused
     (`malformed fact file <name>.md: 'type'`), and a link or keyword `link---` read back as `link`.
-    The closing fence is now a line that is `---` alone; a file with no such line splits as before.
+    The closing fence is now a line that is `---` alone; a file with no such line splits as before,
+    and so does a hand-written file whose frontmatter line ENDS in `---` before body text when
+    only the old split reads it (J103-BX).
 202. **A hand-written frontmatter key holding nested lists and mappings reads back after a
     rewrite.** A save that updates a fact rewrites its hand-written keys (`metadata:`,
     `history:`, ...) as PyYAML writes them, and the reader refused most of what came out: a block

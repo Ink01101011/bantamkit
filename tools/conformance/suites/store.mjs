@@ -761,6 +761,22 @@ function scenarios(ctx, real) {
     { create: false },
     [indexText(), recall('shared probe token', 5, false), lookup('odd', false), save('project', 'fresh-one', 'an unrelated subject entirely', 'b'), indexText()],
   ]);
+  // J103-BX (J103-BR m3): a hand-written file whose frontmatter line ENDS in `---` with body
+  // text before the next `---` line read before J103-B6 (closed at that line end) and stopped
+  // reading at J103-B6; it reads again, its body as before J103-B6. Literal below.
+  list.push([
+    'J103-BX a frontmatter line ending in --- with body text before a --- line reads as before J103-B6',
+    {
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/glued.md': '---\nname: glued\ndescription: shared probe token\ntype: project\nlinks: []\nnote: x---\nbody line\n\n---\n\nmore\n',
+        'facts/good.md': factFile('good', { description: 'shared probe token' }),
+      },
+      mtimes: { 'facts/glued.md': 1755990000, 'facts/good.md': 1755990000 },
+    },
+    { create: false },
+    [indexText(), lookup('glued', false), recall('shared probe token', 5, false)],
+  ]);
   // J103-B3 (J102-A F5): a `name` that is a LIST or a MAPPING. Until J103-B3 this was the one
   // `ruling:` left here ('a sequence where a name should be'): both runtimes read the file and
   // interpolated the collection into the index line and the file path, Python as `['a', 'b']`
@@ -1015,6 +1031,21 @@ async function runIn(ctx, home) {
           actual: said,
         });
       }
+    }
+    k += 1;
+    for (const side of ['py', 'node']) {
+      const r = runOne(
+        side,
+        k,
+        { 'facts/glued.md': '---\nname: glued\ndescription: d\ntype: project\nlinks: []\nnote: x---\nbody line\n\n---\n\nmore\n' },
+        [lookup('glued', false)],
+      )[0];
+      cases.push({
+        name: `LITERAL: J103-BX ${side === 'py' ? 'python' : 'node'}: a frontmatter line ending in --- before body text reads as before J103-B6`,
+        kind: 'json',
+        expected: { description: 'd', body: 'body line\n\n---\n\nmore' },
+        actual: r === null || r.error ? r : { description: unb64(r.description), body: unb64(r.body) },
+      });
     }
   }
 

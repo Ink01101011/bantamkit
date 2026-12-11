@@ -1074,6 +1074,20 @@ export async function run(ctx) {
     cases.push({ name: 'LITERAL: J103-BX node: parseFactText refuses with an error named FactParseError', kind: 'json', expected: { name: 'FactParseError', isFactParseError: true, message: "expected 3 parts from split('---\\n', 2), got 1" }, actual: parseErr });
     cases.push({ name: 'LITERAL: J103-BX python: the codec refuses with an error named FactParseError', kind: 'json', expected: true, actual: typeof pyParseErr.error === 'string' && pyParseErr.error.startsWith('FactParseError: ') && pyParseErr.named === true });
 
+    // J103-BX (J103-BR m3): `splitFactText` keeps the pre-J103-B6 split for a hand-written file
+    // whose frontmatter line ENDS in `---` with body text before the next `---` line (the
+    // line-start split does not parse there, the old one does). Side to side and a literal.
+    const glued = '---\nname: g\ndescription: d\ntype: project\nnote: x---\nbody line\n\n---\n\nmore\n';
+    let gluedNode;
+    try {
+      gluedNode = factfile.parseFactText(glued);
+    } catch (e) {
+      gluedNode = { error: `${e.name}: ${e.message}` };
+    }
+    const [gluedPy] = ctx.runPython(REF, { op: 'runtime_parse_split', texts_b64: [b64(glued)] }).parsed;
+    cases.push({ name: 'J103-BX a line ending in --- before body text, side to side', kind: 'json', expected: gluedPy, actual: gluedNode });
+    cases.push({ name: 'LITERAL: J103-BX node: a line ending in --- before body text reads as before J103-B6', kind: 'json', expected: { meta: { name: 'g', description: 'd', type: 'project', note: 'x' }, body: 'body line\n\n---\n\nmore' }, actual: gluedNode });
+
     // J103-B6: a lone-surrogate escape below the top level reads as U+FFFD on both (#212's rule,
     // which runtime-py's `well_formed_frontmatter` always applied at every depth and Node applied
     // to top-level values and top-level list items only).
