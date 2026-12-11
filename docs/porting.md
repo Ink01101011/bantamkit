@@ -6751,3 +6751,19 @@ pairs; unchanged from the base). Recursion past the stack (`{"$ref": "#"}`): `Re
 `re.error`, Node the port's sentence (1). `JSONDecodeError` / `PyJSONDecodeError` from
 `extract_json` (60; the class name of a malformed text, A3's family). An int past 4,300 digits:
 Python's `ValueError` is answered as unparseable, Node reads it (FORCED, as before).
+
+### J103-D7: the G11 perf residue (no answer moves)
+
+J103-D2, D3, D5 and D6 measured the generated `experiment`, `assets`, contract renderers and
+schema check slower than the code they replaced. J103-D7 profiled each (cProfile on pure Python,
+the pieces timed on the mypyc build) and fixed the causes where they live: eleven runtime fast
+paths (`tools/ts2py/RULES.md`, *J103-D7*), three adapter rows that keep the tagged `PyValue` tree
+off two hot paths (`parseJsonPlainHostDepth` for the asset loaders; `jsonDocument` /
+`documentFailure` for the output `schemaError` validates), and behaviour-neutral respellings in
+`experiment.ts`, `contractrender.ts` (`fillTemplate`) and `contract.ts` (`extractJsonSource`).
+The Python `spent` wrapper scans the lines for an int past 2**53 once and copies them only when
+one is there. No answer moved: J103-D2's (3,165 calls), D3's (4,061), D4's (9,332), D5's (36,904)
+and D6's (12,273) sweeps, base 70599e80 against the new tree, 0 differing calls pure and Node (one
+D3 Node call names the checkout's ignored `runtime-ts/assets` packing copy, present in the
+worktree and absent in the fresh base: the tree, not the code). The perf table, the targets met
+and the rows left above target with their floor are in J103-D7's report.

@@ -3707,3 +3707,45 @@ inputs (and the non-ASCII quoting of row 229), Node only on C10, the `bad inline
 a fence followed by U+FEFF and the internal `checkSchema` called alone, which no longer runs the
 pattern pre-scan (`prepareSchema` does, before it, in `validate` and `schemaError`).
 
+
+## J103-D7 (#316 G11: the G11 perf residue)
+
+No emitter rule is new or changed. Eleven runtime helpers gain a first test that answers at once
+what the helper's general path answers for the same arguments (each commented `J103-D7` in
+`python/ts2py/runtime.py`): `_js_truthy` (a float), `_js_is_number` (an exact `int` or `float`),
+`_js_add` (two BigInts), `_js_less` and `_js_ge` (a float against a float or a safe int, either
+order; NaN is `None` / false), `_js_m_indexOf` (an ASCII `str` and a `str` needle, the position
+absent or an int, clamped into [0, length]), `_js_mul` (a float and a safe int, either order),
+`_js_number` (a non-empty ASCII string of `[0-9.eE+-]` that `float()` reads: Python's float
+grammar over those characters is `_JS_DECIMAL`'s finite branch), `_js_bigint` (a safe int),
+`_js_number_is_finite` (a float, a safe int) and `_js_trunc` (a safe int is itself; a float skips
+`_js_math_arg`). Pinned by `tests/j103_d7.rs`: the shipped runtime against the same runtime with
+the eleven taken out, 139,402 calls over seeded and edge values, answer and type, raise and
+message; one mutant per fast path goes red.
+
+Three `[[adapter]]` rows are added (314 -> 317), each with both halves:
+
+- `parseJsonPlainHostDepth` -> `parse_json_plain_host_depth` (`pyjson.ts`): a JSON text as plain
+  data in one call, what `plainValue(parseJsonHostDepth(s))` answers (the asset loaders' read
+  until J103-D7, which built the tagged tree and walked it back). Python: `json.loads` (the
+  16-digit-run check of `parse_json_js`; an int past 2**53 a `_JsBigInt`), its `JSONDecodeError`
+  as `PyJSONDecodeError`. Node: `JSON.parse` when the text holds no 16-digit run, no int `-0` and
+  nests at most 256 deep (`JSON.parse` reads past any depth, CPython does not), else the tagged
+  read. `assets.ts` reads every asset through it (`decodeAsset`); `loadTool`'s three keys are read
+  over the plain value (`pyItem`). Pinned by `runtime-ts/test/pyjson-plain.test.mjs` (each guard
+  red when disabled) and J103-D3's sweep (4,061 calls).
+- `jsonDocument` -> `cr_json_document` and `documentFailure` -> `cr_document_failure`
+  (`contractseams.ts`): a decoded output held for the JSON Schema engine alone, a `JsonDocument`
+  (Node `{tagged}`, the port's input; Python the untagged value, `jsonschema`'s input), and the
+  `schemaFailure` row over one. `pyJsonLoads` -> `cr_json_loads` answers a `JsonDocument` (its
+  Python half no longer tags the value the engine untagged again). `schemaError` reads its output
+  through them; no compiled code reads into a `JsonDocument`.
+
+`experiment.ts` is respelled, behaviour-neutral: `rank`'s comparator is one `||` chain of a
+difference and `cmpCodepoint` (`_js_sort_lex`, a key sort); `spent` reads `record.event` once.
+`contractrender.ts`'s `fillTemplate` iterates the pieces with a for-of and a flag (a Python `for`;
+the counted loop over a value read out of a Map was the general lowering). `contract.ts` splits
+`extractJsonSource` out of `extractJson` (the text it decodes); the Python `extract_json` decodes
+that text with CPython's `raw_decode` (the `rawDecode` row's Python half) and hands back the value
+it builds. Measured by J103-D2's, D3's, D5's and D6's sweeps: 0 calls moved, pure, compiled and
+Node.
