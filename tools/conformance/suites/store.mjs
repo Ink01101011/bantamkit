@@ -671,31 +671,43 @@ function scenarios(ctx, real) {
     { create: false },
     [indexText()],
   ]);
-  const ruled = [
-    [
-      'a sequence where a name should be',
+  // J103-B3 (J102-A F5): a `name` that is a LIST or a MAPPING. Until J103-B3 this was the one
+  // `ruling:` left here ('a sequence where a name should be'): both runtimes read the file and
+  // interpolated the collection into the index line and the file path, Python as `['a', 'b']`
+  // (`{'a': 1}`) and JS as `a,b` (`[object Object]`). Both now refuse the file as malformed,
+  // `malformed fact file seq.md: name is not a scalar` (`store.ts` `readFact`, one source), and
+  // these are compared scenarios: the answer and the tree, unruled, beside a readable fact so the
+  // recall, the lookup and the save past the refused file are compared too. The sentence itself
+  // is pinned per side below (`J103-B3 … LITERAL`). The plain non-string SCALARS (`name: 7`,
+  // `true`, `null`, a date) are still read; the 37 `frontmatter scalar:` scenarios above compare
+  // them at every place the store renders one.
+  for (const [label, line] of [
+    ['a block list', 'name:\n- a\n- b'],
+    ['a flow list', 'name: [a, b]'],
+    ['an empty flow list', 'name: []'],
+    ['a block mapping', 'name:\n  a: 1'],
+  ]) {
+    list.push([
+      `J103-B3 a name that is ${label}: the file is malformed on both sides`,
       {
         dirs: ['facts', 'archive'],
-        files: { 'facts/seq.md': '---\nname:\n- a\n- b\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n' },
-        mtimes: { 'facts/seq.md': 1755990000 },
+        files: {
+          'facts/seq.md': `---\n${line}\ndescription: shared probe token\ntype: project\nlinks: []\n---\n\nb\n`,
+          'facts/good.md': factFile('good', { description: 'shared probe token' }),
+        },
+        mtimes: { 'facts/seq.md': 1755990000, 'facts/good.md': 1755990000 },
       },
       { create: false },
-      [indexText()],
-      'A `name` that resolved to a LIST is interpolated by Python as `[\'a\', \'b\']` and by ' +
-        'JS as `a,b`. `pyText` reproduces `None` because a null name is a plausible ' +
-        'hand-edit; a list is not, and reproducing `list.__repr__` means reproducing ' +
-        '`str.__repr__`, which means the Unicode printability table. Both runtimes produce ' +
-        'garbage for this file — the ruling is about WHICH garbage, and it is written down ' +
-        'here rather than discovered later. THE RULING COVERS THE COLLECTION SHAPES ONLY: a ' +
-        'list, and (measured) a MAP, where Python says `{\'a\': 1}` and JS says `{a: 1}`. ' +
-        'The plain non-string SCALARS were once here too, as a defect awaiting a unit; they ' +
-        'are NOT a divergence any more. N10 ported `SafeConstructor`, and the 37 ' +
-        '`frontmatter scalar:` scenarios above compare `name: 7`, `description: 2026`, ' +
-        '`type: true`, `created: 2026-08-23` and 33 more at every place the store renders ' +
-        'one — index line, file path, token text, tie-break, both truthiness tests, and the ' +
-        'bytes `_stamp` writes back — with the whole tree diffed and nothing ruled.',
-    ],
-  ];
+      [
+        indexText(),
+        recall('shared probe token', 5, false),
+        lookup('good', false),
+        save('project', 'fresh-one', 'an unrelated subject entirely', 'b'),
+        indexText(),
+      ],
+    ]);
+  }
+  const ruled = [];
 
   // The five plain scalars PyYAML's scanner read as a tag, an anchor or an alias. Each is one fact
   // file holding one plain scalar. Until J103-B1 each was a `ruling:` (the `why` below, kept as the
@@ -840,6 +852,69 @@ async function runIn(ctx, home) {
     });
   }
   notes.push(`${list.length} scenarios compared, ${ruled.length} ruled to differ in their answer`);
+
+  // J103-B3 (J102-A F5): the sentence a list or mapping `name` is refused with, per side against
+  // a LITERAL, because a regression that lands in both (both read the file again, both print
+  // another reason) leaves the side-to-side scenarios above green. A save past the file names it
+  // in `skipped` and lands.
+  {
+    const want = { status: 'saved', skipped: [['seq.md', 'malformed fact file seq.md: name is not a scalar']] };
+    let bedN = 0;
+    for (const [label, line] of [
+      ['a block list', 'name:\n- a\n- b'],
+      ['a flow list', 'name: [a, b]'],
+      ['a block mapping', 'name:\n  a: 1'],
+    ]) {
+      bedN += 1;
+      const spec = {
+        dirs: ['facts', 'archive'],
+        files: { 'facts/seq.md': `---\n${line}\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n` },
+        mtimes: { 'facts/seq.md': 1755990000 },
+      };
+      const said = {};
+      for (const side of ['py', 'node']) {
+        const root = join(ctx.scratch, `j103-b3-${bedN}`, side);
+        materialise(root, spec);
+        const request = { op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls: [save('project', 'fresh-one', 'an unrelated subject entirely', 'b')] };
+        const r = (side === 'py' ? ctx.runPython(REF, request) : runNode(store, request)).results[0];
+        said[side] = r.error
+          ? { error: r.error.type, message: unb64(r.error.message) }
+          : { status: r.status, skipped: (r.skipped ?? []).map((x) => [unb64(x.file), unb64(x.reason)]) };
+      }
+      for (const side of ['py', 'node']) {
+        cases.push({
+          name: `LITERAL: J103-B3 ${side === 'py' ? 'python' : 'node'}: a name that is ${label} is refused as not a scalar`,
+          kind: 'json',
+          expected: want,
+          actual: said[side],
+        });
+      }
+    }
+  }
+
+  // J103-B3 (J102-C row 12): `VALID_TYPES` is a sorted tuple on Python, the generated value as it
+  // is, and Node's readonly array. It was a `set`, so its iteration order moved with
+  // PYTHONHASHSEED (seed 0 iterated `reference, feedback, user, project`, seed 12345 `user,
+  // feedback, reference, project`). Read under two seeds, in order, against Node's.
+  {
+    const node = [...store.VALID_TYPES];
+    for (const seed of ['0', '12345']) {
+      const r = spawnSync(
+        ctx.python,
+        ['-c', "import sys, json; sys.path.insert(0, sys.argv[1]); from bantamkit.memory.store import VALID_TYPES as v; print(json.dumps([type(v).__name__, list(v)]))", join(ctx.repoRoot, 'runtime-py', 'src')],
+        { encoding: 'utf8', env: { ...process.env, PYTHONHASHSEED: seed } },
+      );
+      let py;
+      try {
+        py = JSON.parse(r.stdout);
+      } catch {
+        py = ['unreadable', r.stdout + r.stderr];
+      }
+      cases.push({ name: `J103-B3 VALID_TYPES in iteration order, PYTHONHASHSEED=${seed}`, kind: 'json', expected: py[1], actual: node });
+      cases.push({ name: `LITERAL: J103-B3 python: VALID_TYPES is a sorted tuple, PYTHONHASHSEED=${seed}`, kind: 'json', expected: ['tuple', ['feedback', 'project', 'reference', 'user']], actual: py });
+    }
+    cases.push({ name: 'LITERAL: J103-B3 node: VALID_TYPES in sorted order', kind: 'json', expected: ['feedback', 'project', 'reference', 'user'], actual: node });
+  }
 
   // #199 (job68 J68-3): THE `keywords` FACT FIELD. Optional, a list of strings, written after
   // `links` and only when non-empty; any other shape refuses the file with

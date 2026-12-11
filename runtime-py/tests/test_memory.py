@@ -3631,3 +3631,47 @@ def test_a_key_safe_load_does_not_read_as_text_is_not_carried(tmp_path):
     s = MemoryStore(tmp_path / "store", create=True)
     _old(s, extra="on: 1\nnull: 2\nkeep: 3\n")
     assert s.lookup("old", stamp=False).extra == {"keep": 3}
+
+
+@pytest.mark.parametrize(
+    "line", ["name:\n- a\n- b", "name: [a, b]", "name: []", "name:\n  a: 1"]
+)
+def test_a_name_that_is_a_list_or_a_mapping_makes_the_file_malformed(tmp_path, line):
+    """J103-B3 (J102-A F5): read and printed as `['a', 'b']` before; Node printed `a,b`. Both
+    runtimes now refuse the file, in one sentence (`--suite store`, `J103-B3 ...`)."""
+    s = MemoryStore(tmp_path / "store", create=True)
+    (s.root / "facts" / "seq.md").write_text(
+        f"---\n{line}\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n", encoding="utf-8"
+    )
+    with pytest.raises(MemoryValidationError) as e:
+        s.list_facts()
+    assert str(e.value) == "malformed fact file seq.md: name is not a scalar"
+    with pytest.raises(MemoryValidationError, match="name is not a scalar"):
+        s.lint()
+    got = s.save("project", "fresh-one", "an unrelated subject entirely", "b")
+    assert got.status == "saved"
+    assert got.skipped == (
+        {"file": "seq.md", "reason": "malformed fact file seq.md: name is not a scalar"},
+    )
+
+
+def test_a_scalar_name_that_is_not_text_is_still_read(tmp_path):
+    s = MemoryStore(tmp_path / "store", create=True)
+    (s.root / "facts" / "7.md").write_text(
+        "---\nname: 7\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n", encoding="utf-8"
+    )
+    assert [f.name for f in s.list_facts()] == [7]
+
+
+def test_valid_types_is_the_sorted_tuple_under_any_hash_seed():
+    """J103-B3 (J102-C row 12): a tuple, Node's order; it was a set whose order moved with
+    PYTHONHASHSEED."""
+    from bantamkit.memory.store import VALID_TYPES
+
+    assert VALID_TYPES == ("feedback", "project", "reference", "user")
+    for seed in ("0", "12345"):
+        out = subprocess.run(
+            [sys.executable, "-c", "from bantamkit.memory.store import VALID_TYPES as v; print(v)"],
+            capture_output=True, text=True, env={**os.environ, "PYTHONHASHSEED": seed}, check=True,
+        ).stdout
+        assert out.strip() == "('feedback', 'project', 'reference', 'user')", (seed, out)
