@@ -876,7 +876,7 @@ def _index_pressure_condition(memory: Memory) -> Condition | None:
     return Condition(
         "index-budget-low",
         f"the memory index is {size} bytes of a {budget}-byte budget, {consequence} — "
-        "archive or shorten facts with `python -m bantamkit.memory compact`.",
+        "archive or shorten facts with `bantamkit-memory compact`.",
     )
 
 
@@ -2464,7 +2464,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # It had no flag: 4096 was reachable only by editing `store.py`, which made
     # `docs/memory.md`'s "lifecycle is an operator decision" true of the design and
     # false of the deployment. Lifecycle ACTIONS stay off this process — it speaks MCP
-    # over stdout — and live on `python -m bantamkit.memory`.
+    # over stdout — and live on `bantamkit-memory`.
     parser.add_argument(
         "--index-budget",
         type=int,

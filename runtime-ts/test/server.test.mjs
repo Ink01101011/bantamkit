@@ -1458,11 +1458,13 @@ test('the same store one byte of budget tighter reports Degraded, and names the 
    * THE REMEDY NAMES A COMMAND THIS INSTALL ACTUALLY PROVIDES, from outside the server.
    *
    * The mirror of `tests/test_status_surface.py`'s
-   * `test_the_index_remedy_names_the_command_this_install_actually_provides`, which pins the
-   * reference to `python -m bantamkit.memory` and requires `bantamkit-memory` to be absent.
-   * Here it is the other way round, and both halves are needed: the equality above would
-   * still pass if `package.json` stopped shipping the bin, and the ABSENCE is what catches a
-   * report that named both spellings or reverted one of two occurrences.
+   * `test_the_index_remedy_names_the_command_this_install_actually_provides` and
+   * `test_the_command_the_remedy_names_is_a_console_script_this_package_declares`: since
+   * J103-A1 both runtimes name `bantamkit-memory compact`, and each side holds that its own
+   * package actually installs the command (the npm `bin` here, the console script there).
+   * Both halves are needed: the equality above would still pass if `package.json` stopped
+   * shipping the bin, and the ABSENCE of the old `python -m bantamkit.memory` spelling is what
+   * catches a report that named both spellings or reverted one of two occurrences.
    *
    * `bin` is read rather than spelled, so a renamed console script fails here rather than
    * shipping a report that names a command npm no longer installs.
@@ -1472,7 +1474,7 @@ test('the same store one byte of budget tighter reports Degraded, and names the 
   assert.match(rows[18], /`bantamkit-memory compact`/);
   assert.ok(
     !report.includes('python -m bantamkit.memory'),
-    `the degraded report names a command a pure-npm install cannot run:\n${report}`,
+    `the degraded report names the retired python -m spelling:\n${report}`,
   );
   // THE REPORT ITSELF NEVER CARRIES THE FOOTER: it already lists every condition in full.
   assert.ok(!report.includes(FOOTER_HEAD));

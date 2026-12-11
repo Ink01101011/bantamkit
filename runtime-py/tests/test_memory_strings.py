@@ -372,13 +372,13 @@ def test_186_at_or_over_the_budget_the_note_says_every_save_is_refused(tmp_path)
         assert condition is not None and condition.sentence == (
             f"the memory index is {size} bytes of a {budget}-byte budget, so it is full and "
             "every save is refused until it is compacted — archive or shorten facts with "
-            "`python -m bantamkit.memory compact`."
+            "`bantamkit-memory compact`."
         )
     condition = _index_pressure_condition(_seeded(tmp_path / "c", size + 1))
     assert condition is not None and condition.sentence == (
         f"the memory index is {size} bytes of a {size + 1}-byte budget, so the next save is "
         "close to being refused — archive or shorten facts with "
-        "`python -m bantamkit.memory compact`."
+        "`bantamkit-memory compact`."
     )
 
 
