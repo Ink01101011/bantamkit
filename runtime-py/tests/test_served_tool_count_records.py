@@ -196,11 +196,25 @@ CLAIM = re.compile(
     # singular `tool` stays OUT: "17 of the 18 tool-argument failures" is not a count.
     rf"({_SPELLED}|\d+)(?:-tool|[-\s]+(?:served[-\s]+)?tools)\b"
     # And the noun-first form with no verb at all: "the N-tool surface".
-    rf"|\b({_SPELLED}|\d+)-tool\s+surface\b",
+    rf"|\b({_SPELLED}|\d+)-tool\s+surface\b"
+    # #334 (2026-12-11), three more verbless shapes, each a record that names the whole served
+    # surface by its form rather than with a verb (each was red here before it was added): a
+    # line that opens with the count and "tools, listed" (`docs/mcp.md`'s list), a link whose
+    # text is "the N tools" (the README docs index), and a count of tools followed at once by a
+    # count of prompts (the README table's "N tools, three prompts").
+    rf"|^\W*({_SPELLED}|\d+)\s+tools,\s+listed\b"
+    rf"|\[the\s+({_SPELLED}|\d+)\s+tools\]"
+    rf"|\b({_SPELLED}|\d+)\s+tools,\s+(?:{_SPELLED}|\d+)\s+prompts\b",
     re.IGNORECASE,
 )
 
 MARKER = "served-tools: dated"
+
+
+def _count(match: re.Match[str]) -> int:
+    """The served count a `CLAIM` match states: whichever alternative's group caught it."""
+    token = next(group for group in match.groups() if group is not None).lower()
+    return WORDS[token] if token in WORDS else int(token)
 
 #: Directories holding a FROZEN, byte-for-byte snapshot of something measured on a date.
 #
@@ -349,10 +363,7 @@ def test_every_stated_tool_count_matches_what_is_served() -> None:
                 exempt_by_marker += 1
                 continue
             checked += 1
-            token = (match.group(1) or match.group(2)).lower()
-            stated = WORDS.get(token, None)
-            if stated is None:
-                stated = int(token)
+            stated = _count(match)
             if stated != served:
                 offenders.append(f"{rel}:{number}: says {stated}, served is {served}")
 
@@ -443,9 +454,8 @@ def test_the_served_count_is_spellable_by_this_gate() -> None:
     ):
         match = CLAIM.search(line)
         assert match is not None, f"CLAIM cannot see a live-shaped claim: {line!r}"
-        token = (match.group(1) or match.group(2)).lower()
-        assert WORDS.get(token) == served, (
-            f"{line!r} matched but resolved to {WORDS.get(token)!r}, not {served}"
+        assert _count(match) == served, (
+            f"{line!r} matched but resolved to {_count(match)!r}, not {served}"
         )
 
     # And the pattern must still refuse the number BELOW the surface in the same shapes,
@@ -454,7 +464,7 @@ def test_the_served_count_is_spellable_by_this_gate() -> None:
     assert stale is not None
     match = CLAIM.search(f"serves {stale} tools")
     assert match is not None
-    assert WORDS[(match.group(1) or match.group(2)).lower()] == served - 1
+    assert _count(match) == served - 1
 
 
 # --------------------------------------------------------------- register item (g)
@@ -480,8 +490,7 @@ def test_claim_sees_a_token_between_the_verb_and_with() -> None:
     assert match is not None, (
         f"CLAIM does not see the row 8 item (g) escaped shape -- still invisible: {escaped!r}"
     )
-    token = (match.group(1) or match.group(2)).lower()
-    assert WORDS.get(token) == 10, f"matched the wrong count: {token!r}"
+    assert _count(match) == 10, f"matched the wrong count: {_count(match)!r}"
 
     # The past-tense sibling from the same item's quoted example ("answered ... with").
     # served-tools: dated
@@ -561,3 +570,34 @@ def test_the_frozen_snapshot_exemption_names_a_directory_and_stops_there() -> No
         assert not _is_frozen_snapshot(outside), (
             f"the exemption reaches {outside!r}, which is not inside a frozen snapshot"
         )
+
+
+# --------------------------------------------------------------- #334: three shapes with no verb
+
+
+def test_claim_sees_the_three_verbless_shapes_334_names() -> None:
+    """#334 (the #316 G3 review): three live records stated the served count in a shape with no
+    serving verb, so this gate could not see them at all — `docs/mcp.md`'s "Sixteen tools, listed
+    here in the order both servers answer", the README docs index's link text "[the sixteen
+    tools](#-what-it-serves)" and the README table's "16 tools, three prompts, two resource
+    templates". Each would have outlived a seventeenth tool unseen.
+
+    The fixtures below are the issue's own quotes, written when the surface was smaller; they are
+    not claims about today, so each carries the marker on its own line.
+    """
+    for line, count in (
+        ("Fourteen tools, listed here in the order both servers answer", 14),  # served-tools: dated
+        ("  [the fifteen tools](#-what-it-serves).", 15),  # served-tools: dated
+        ("| What it serves | 15 tools, three prompts, two templates |", 15),  # served-tools: dated
+    ):
+        match = CLAIM.search(line)
+        assert match is not None, f"CLAIM cannot see a verbless served-count record: {line!r}"
+        assert _count(match) == count, f"{line!r} matched but resolved to {_count(match)!r}"
+
+    # Still narrow: the same words where they do not count the served surface stay unseen.
+    for line in (
+        "the two tools, listed in a table, disagree",
+        "pick one of two tools [below](#x)",
+        "two tools, the prompts and a template",
+    ):
+        assert CLAIM.search(line) is None, f"the widening reaches a sentence, no count: {line!r}"

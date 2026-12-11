@@ -444,6 +444,7 @@ Surprises worth keeping: `1e+17` is a **`str`**, not a float — PyYAML's float 
 | `storeId`, `skills._same`, `component._same_directory` — a lone surrogate outside U+DC80..U+DCFF (J89-1; J89-1F, #316 G3) | **WAS a difference — fixed in Python; now agreeing, so no ruling.** Before: `os.path.realpath` (or the `.encode("utf-8")` after it) raised `UnicodeEncodeError` for `s\ud800x`, out of `store_id` and out of `skill_roots`; Node answered, hashing and comparing the U+FFFD its fs writes. After: Python hands the path over through `usage.os_realpath`, which applies the G2 path policy (`_ts2py_adapters._os_char`: a code point `os.fsencode` cannot take is U+FFFD) before `os.path.realpath`, and hashes `encode("utf-8", "surrogateescape")`; so both hash U+FFFD. Pinned by `--suite recall-usage` `J89-1F storeId — a lone surrogate` and `--suite skill-layer` `J89-1F skill_roots: a home holding a lone U+D800`. The surrogateescape range is the target-specific row below. |
 | ~~G3 as Node~~: a store root holding a lone surrogate outside U+DC80..U+DCFF (J89-1; J89-1F; **closed by J89-4b**, #316 G3 U2) | **WAS RULED AS NODE — now agreeing, so no ruling.** Before generation Python raised `UnicodeEncodeError` (`surrogates not allowed`) from the first `mkdir` and wrote nothing, where Node's fs wrote U+FFFD and saved at `<base>/s�x`. Since J89-4b the generated store reaches the OS through the `pyfs` adapters, which take the G2 path policy (`_store_path` in `tools/ts2py-bantamkit/adapters.py`: a lone surrogate CPython cannot encode is U+FFFD), and the hot index adapter hands the hand-written index the same path, so both save at `s�x` and recall it (`saved`, recall 1). The `ruling:` case went STALE as designed (`--suite store`, 2 stale, 0 other failures) and is now `J89-4b a store root holding a lone U+D800 — both answer as node (was ruled G3 as Node)` with `LITERAL: J89-4b python's / node's answer for a store root holding a lone U+D800`. |
 | ~~G3 as Node~~: a store root holding a NUL (J89-1; J89-1F; **closed by J89-4b**, #316 G3 U2) | **WAS RULED AS NODE — now agreeing, so no ruling.** Before generation Python raised `ValueError: mkdir: embedded null character in path`; Node answered `MemoryValidationError: memory store could not be created: <root>; the directory is not there and this filesystem would not make it, so nothing was written`; both wrote nothing. Since J89-4b a `pyfs` adapter handed a NUL raises the `OSError` `asPyOSError` makes of Node's `ERR_INVALID_ARG_VALUE` (errno 0; `g3_store.rs` `j89_4b_store_os_seam_answers_like_node` pins its text to Node's), so the generated `ensureDirs` answers the store's own sentence on both sides. Cases: `J89-4b a store root holding a NUL — both answer as node (was ruled G3 as Node)` (the whole answer and the directory listing, which replaces the old refusal-bit companion) and a `LITERAL: J89-4b <side>'s answer …` per side. |
+| a hand-edited `!!set` value in a fact file (J100-1, #334) | **UNRULED, pinned as it stands; nobody has chosen a side. An existing difference for `description`, `keywords` and an extra key; for `links`, a Python REGRESSION since #316 G3 (below), awaiting the owner.** `!!set` is a core-schema tag, like the ruled `!!str 5` (*the YAML scanner cases* above): Node's codec refuses the file by the `!` indicator, `malformed fact file <name>: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"`, so recall and `index_text` raise that sentence and a save lands with the file named in `skipped` (#120's owner ruling). Python reads it through PyYAML, which CONSTRUCTS a Python `set`, a value #120's eight shapes never produce, and the store then answers by field: a `description` is read and printed as `str()` of the set (`{'a'}`) in recall and in the index line; an extra key is read; `keywords` is refused by the store's own check (`fact '<name>' in <name>.md: keywords must be a list of strings`, recall and `index_text` raise it, a save skips the file and names it); and `links` raises `TypeError: 'set' object is not iterable` out of recall, `index_text` AND save, so a save does not land, which is the one answer here that goes against #120's "one unreadable file costs that file, not the save". **That `links` answer MOVED at #316 G3 (85c59588, the generated store) and is a regression against #120, not an existing difference** (J100-R bisected it; J100-X re-measured, CPython 3.12.13, each tree's `runtime-py/src` alone on `sys.path`): on v0.39.0, v0.40.0, v0.40.1 and 21702e93 (G3's parent) Python reads such a file, so recall answers the fact, `index_text` lists it and a save lands; on 85c59588, 2ea1bd8e and ae06d495 all three raise the `TypeError` and the save does not land. The other three fields answer the same on every one of those trees. Not fixed here: the owner rules first, and the pins below hold today's answer until then. Neither side rewrites the file. Measured 2026-12-11 on 2ea1bd8e (CPython 3.12.13, Node 26.13). Pinned in `tools/conformance/suites/store.mjs`: `ruling: J100-1 a hand-edited !!set <field> — the answers` (UNRULED DIVERGENCE) for description, links, keywords and an extra key, each with a per-side literal `J100-1 a hand-edited !!set <field>: PINNED PER SIDE — <side>'s recall, stamped recall, save, index text and the file after`; a one-member set, because `str()` of a larger one prints in hash order. Teeth, on a scratch copy: Node reading the tag reddened the four node literals and two of the rulings (STALE RULING); Python reading a set as a sorted list reddened three python literals. |
 
 **#200 (job70, the touch graph) adds no row to the table above.** Every touch surface is
 compared by `touch-log`, `touch-refs`, `touch-turn`, `touch-graph`, `touch-context`, `touch-bound`,
@@ -2455,6 +2456,38 @@ hand-written dream did the same. This was not changed: the adapter is Python's o
 14.0, 680 on 15.0 and 15.1, 760 on 16.0 (3.14). An unknown version is red. Each count went red on
 3.11 and 3.12 when moved by one. A `ruling:` case pins the 3.11 Kawi answer, with each side's
 literal; from UCD 15.0 the same case is an agreeing one.
+
+**Re-sweep the two tables when Node or CPython moves its Unicode version (#334).** `_JS_LOWER_NODE`
+(the 55 code points) and `_JS_SIGMA_NODE` (Node's Case_Ignorable / Cased class where the tables part)
+in `tools/ts2py/python/ts2py/runtime.py` are DATA, true for one pairing: Node 26.13 (ICU 78.3,
+Unicode 17.0) against CPython 3.11.15 (UCD 14.0), 3.12.13 (15.0), 3.13.18 (15.1) and 3.14.10 (16.0).
+A Node whose ICU carries a later Unicode version changes Node's answer, and a CPython on a later UCD
+changes which code points the two tables classify apart, and neither change turns anything red by
+itself unless a pinned input happens to sit on a moved code point. So whenever the Node the port is
+measured against, or a supported CPython, reports a new `process.versions.unicode` /
+`unicodedata.unidata_version`, re-run J89-7b's sweep (every code point alone and in the eleven
+sigma contexts, both walk directions, the fuzz and the pairs) and regenerate the tables from it.
+Re-measured on 2026-12-11 (J100-1, this machine: Node v26.13.0, unicode 17.0, ICU 78.3; the four
+CPythons above, the same versions and UCDs): the helper against Node's `toLowerCase()` over every
+code point alone and in three sigma contexts (`ΑΣ<c>`, `Α<c>Σ`, `ΑΣ<c>Α`), 4,448,256 strings per
+interpreter, 0 wrong and 0 raised on each; and `str.lower()` itself still maps 55 single code points
+apart from Node on 3.11 to 3.13 and 28 on 3.14. CPython 3.15 (J100-X, 3.15.2, UCD 17.0, the same
+Unicode version as this Node): the same 4,448,256 strings, 0 wrong and 0 raised, and `str.lower()`
+maps 0 single code points apart from Node.
+
+**A run of U+03A3 skips the walk (#334, J100-1).** Text heavy in U+03A3 lowered up to ~80x slower
+than `str.lower()` (all U+03A3: 0.32 s per million characters), because each one walked out both
+ways through `_js_sigma_class`. A U+03A3 followed directly by another is never final (U+03A3 is
+Cased on every CPython and not in `_JS_SIGMA_NODE`), so `_js_m_toLowerCase` now writes `σ` for it
+without a walk; the last of a run still walks. Answer-neutral by construction and by measure: the
+old helper against the new over every code point in twelve U+03A3 contexts and 400,000 seeded
+strings (an alphabet weighted to U+03A3, the table's 307 code points, case-ignorable marks and
+random code points), 13,744,768 strings on each of CPython 3.11.15, 3.12.13, 3.13.18 and 3.14.10, 0
+differ; the same fuzz against a helper writing `ς` there differs on 7,784,467. Timed on 3.12.13
+(pure, interleaved medians of 7): all U+03A3, 1 MB, 317 -> 38 ms (`str.lower()` 3.9 ms); Greek
+words, U+03A3-heavy, 1 MB, 110 -> 109 ms; random Greek, 1 MB, 22.2 -> 22.1 ms; a 63-character Thai
+and Latin string, 0.570 -> 0.567 µs; a 40-character Greek sentence, 2.52 -> 2.51 µs. Node is not
+touched (`toLowerCase()` is V8's).
 
 ### The component (#316 G3 U4, J89-6): generated, behind its shim
 

@@ -416,6 +416,12 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 | [Conformance](docs/conformance.md) | The two-runtime diff harness and what a `ruling:` pins |
 | [1.0.0 roadmap](docs/roadmap-1.0.0.md) | One TypeScript source, npm and PyPI targets, and release criteria |
 | [Releasing to npm](docs/release-npm.md) | What ships and the pre-publish checklist |
+| [Storage](docs/storage.md) | The indexes, logs, cold tier and the daily Retention job under the memory store |
+| [Touch graph](docs/touch.md) | What the agent touched, linked to what it remembers |
+| [Repo map](docs/repomap.md) | A ranked listing of a source tree's definitions, cut to a byte budget |
+| [Record vs pointer](docs/record-vs-pointer.md) | Which evidence is amend-only (a record) and which is corrected in place (a pointer), and the checker (`tools/amendguard`) |
+| [Roadmap: agent toolbox](docs/roadmap-toolbox.md) | bantamkit as the master agent toolbox: the plan and what was measured |
+| [Roadmap: agent stack](docs/roadmap-agent-stack.md) | The nine agent-stack concerns, audited against what bantamkit has |
 
 ## 📁 Repo layout
 
