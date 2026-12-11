@@ -3654,3 +3654,25 @@ packs and 2 new names; the shipped asset read by `yaml.safe_load` as a witness) 
 3,106 packs, 13 names, `REQUIRED_KEYS`): pure Python and Node answer the same on every
 `load_contract` call; the 10 calls still apart are `parse_error_message` over C6's templates
 (J103-D5).
+
+## J103-D5 (#316 G11): `contractrender.ts` generated; Python's builtins as 14 `cr_*` adapter rows
+
+The renderers moved out of `contract.ts` into `runtime-ts/src/contractrender.ts`, compiled in the
+G1-G9 call (`_generated/contractrender.py`); `contract.ts` re-exports every name and
+`bantamkit/contract.py` binds each renderer to the generated function. The renderers take Python
+records (`dict` reads that raise `KeyError`, `int()`, `str.join`, a three-way unpack, `hash()` of
+a dict key), which compiled code would read with JS semantics (`_js_get` answers `undefined`), so
+every such operation is a call into `runtime-ts/src/contractseams.ts`, a module that is NOT
+compiled: 14 NEW rows, `pyStr` -> `cr_str`, `pyBool`, `pyIter`, `pyLen`, `pyItem`, `pyGet`,
+`pyHashable`, `pyAdd`, `pySub`, `pyEq`, `pyInt`, `pyStrJoin`, `pyUnpack3`, `pyJsonDumps` (each
+`cr_<name>`; the Python half is the builtin, the Node half its port with CPython's sentence).
+`[[adapter]]` rows 294 -> 308. No emitter or runtime rule is new or changed. Two constructs are
+spelled inside the subset: `Array.prototype.findIndex` / `splice` (unsupported) by a loop over
+parallel `keys` / `values` / `alive` arrays (a text key through a `Map`), and `Map.clear`
+(unsupported) by a size limit on the parsed-template cache.
+
+Measured: `--suite validate` (C6-C8 enforced, 66 new specs: 32 pins changed, 0 gone) and J103-D5's
+sweep (36,904 calls per runtime over 17 renderers, 302 packs): pure Python, compiled Python and
+Node answer the same on every call but the forced ones (a JS double: `2.0`, an int past 2**53, a
+JS object's integer-like keys first).
+

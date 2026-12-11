@@ -775,6 +775,29 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `BantamError` is now raised by the generated module: a subclass of `BantamError` carrying the
     npm package's Error face (`except BantamError` catches it as before; `type(e) is BantamError`
     is now false). The npm package gives the same answers (*Changed (npm)*, entries 94 and 95).
+226. **A contract template holds `{name}` fields only, and a template it cannot fill raises one
+    `BantamError` naming it** (#316 G11 C6, J103-D5: the renderers are compiled from
+    `runtime-ts/src/contractrender.ts`, as the npm package renders; `bantamkit.contract` no longer
+    calls `str.format`). A pack template (`BANTAMKIT_ASSETS=<pack>`) that `str.format` filled with
+    a conversion, a format spec, an index or an attribute is refused: `parse_error: "got
+    {detail!r}"` rendered `got 'D'` and now raises `BantamError: contract template 'parse_error'
+    wants field 'detail!r'`; `{detail:>12}` rendered `got            D`, `{detail[0]}` `got D`
+    (both now `wants field ...`). What raised a builtin error raises that one sentence: `{nope}`
+    (`KeyError: 'nope'`), `{0}` and `{}` (`IndexError: Replacement index 0 out of range ...`),
+    `{detail.x}` (`AttributeError`) now raise `contract template 'parse_error' wants field '<the
+    text between the braces>'`; a lone `}` (`ValueError: Single '}' encountered in format string`)
+    now `contract template 'parse_error' has an unmatched '}'`, a lone `{` `... has an unmatched
+    '{'`. `{{` and `}}` are a brace, as before; a value is never re-read for braces. The shipped
+    contract renders every sentence as before. The `BantamError` is the generated module's
+    subclass (`except BantamError` catches it; `type(e) is BantamError` is false). A breaking
+    change for a pack template outside `{name}`.
+227. **A renderer asked for a contract key the contract does not hold raises `BantamError:
+    contract missing key: <key>`** (#316 G11 C8, J103-D5; the npm package's sentence). It raised
+    `KeyError`: `document_page(..., next_key="nope")` raised `KeyError: 'nope'` and now raises
+    `BantamError: contract missing key: nope`; a pack contract without
+    `bantamkit_read_unknown_part` the same. Every other answer of the renderers is as before,
+    the record errors included (`document_manifest` over an omission without `size` still raises
+    `KeyError: 'size'`).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1147,6 +1170,39 @@ Node v26.13.0, with the same input:
     contract asset not found: <pack>/contracts/nothere/../default.yaml`, the OS refusing the
     missing directory; `loadContract('/nonexistent/x')` named `<pack>/contracts/nonexistent/x.yaml`
     and now names `/nonexistent/x.yaml` (an absolute name replaces the pack, as `pathlib` joins).
+96. **A contract template holds `{name}` fields only, and the refusal names the template** (#316
+    G11 C6, J103-D5; `contractrender.ts` is the one renderer both packages run). The refusals
+    `contract template wants field 'nope'` and `unmatched '{' in contract template` are now
+    `contract template 'parse_error' wants field 'nope'` and `contract template 'parse_error' has
+    an unmatched '{'` (the key read); a lone `}`, which was printed (`got } D`), is refused
+    `contract template 'parse_error' has an unmatched '}'`.
+97. **A non-string detail is spelled as Python's `str()`** (#316 G11 C7, J103-D5).
+    `documentError(null)` answered `error: null` and now `error: None`; `true` `True`; `['a', 1]`
+    `a,1` and now `['a', 1]`; `{a: 1}` `[object Object]` and now `{'a': 1}`. The same in
+    `parseErrorMessage`, `toolFailed`, `documentPage`, `documentOffsetPastEnd`,
+    `bantamkitReadUnknownPart`, `schemaRetryFeedback`, `validationErrorMessage` and the
+    `documentManifest` lines. A number is the JSON number (`2.0` is `2`: JS holds no float `2.0`,
+    a difference the platform forces).
+98. **A record missing a key, or holding a value Python cannot use, throws as Python raises**
+    (#316 G11 C8, J103-D5). `documentManifest` printed a default where Python raised: an omission
+    without `size` printed `0 bytes` and now throws `KeyError: 'size'` (without `where` / `what`
+    the same, `'where'` / `'what'`); an `unread-page` omission with `show_ops: 'x'` printed `ran
+    NaN ... operator(s)` and now throws `ValueError: invalid literal for int() with base 10:
+    'x'` (`null`: `TypeError: int() argument must be a string, a bytes-like object or a real
+    number, not 'NoneType'`); a part without `rows` threw `TypeError: Cannot read properties of
+    undefined (reading 'length')` and now `KeyError: 'rows'`; an omission without `subject` threw
+    `BantamError: contract template wants field 'subject'` and now `KeyError: 'subject'`;
+    `bantamkitReadUnknownPart('x', 'd', ['a', 1])` answered `... it has: a, 1, ` and now throws
+    `TypeError: sequence item 1: expected str instance, int found`. The error is a JS `Error`
+    whose `name` is the builtin class's (`KeyError`, `TypeError`, `ValueError`, `IndexError`,
+    `AttributeError`, `OverflowError`) and whose `message` is CPython's text.
+99. **The contract module gains nine of the sentences only the Python package rendered** (#316
+    G11, J103-D5, J102-C row 17): `schemaInstruction`, `critiqueFeedback`, `jsonAnswerRetry`,
+    `loopNote`, `loopWarn`, `documentUnknown`, `documentPaste`, `toolArguments` and
+    `toolArgumentTypes` in `dist/contract.js`, with `fillTemplate`, each answering as
+    `bantamkit.contract` answers. They are module-internal: the package's `exports` map and
+    `index.ts` do not name them (they are not the agent API). `render_evidence` is not ported
+    yet (it reads the Python `Message` dataclass; job G).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
