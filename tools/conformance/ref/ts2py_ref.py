@@ -140,14 +140,13 @@ def _adapters(request) -> dict:
 
     classes = {name: sorted(getattr(adapters, name)._js_own) for name in request["classes"]}
     # J103-B1: `parse_native` is gone (`storage/nativefact.ts` is compiled, adapter 63 retired).
+    # J103-B2: `parse_config_document` is gone (`memory/grantconfig.ts` is compiled, adapters
+    # 106/107 retired).
     # The scratch directory the probes below run in (it held the `parse_native` sample's file).
     scratch = Path(request["scratch"])
     scratch.mkdir(parents=True, exist_ok=True)
     samples = {
         "py_relative_scan": [adapters.py_relative_scan("met 3 days ago and yesterday, then")],
-        "parse_config_document": [
-            adapters.parse_config_document(text) for text in ("", "- 1\n", "a: [x, 1]\nb: 2\n")
-        ],
         "parse_json": [adapters.parse_json('{"a": [1, 1.5, "s", true, null, {}]}')],
         # J94-4P: `{t, tags, value}` of a dict document, of one with a 16-digit run, and of a list.
         "parse_json_js": [

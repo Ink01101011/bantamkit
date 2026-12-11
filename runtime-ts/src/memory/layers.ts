@@ -287,7 +287,14 @@ export function loadGrants(projectStore: string): string[] {
   // `entries` a data field for ts2py (J87-12) rather than `Map.prototype.entries`.
   const mapping: ConfigMapping = data;
   const raw = mapping.entries.get('extra_stores') ?? { kind: 'seq', items: [] };
-  if (raw.kind !== 'seq' || !raw.items.every((item) => item.kind === 'str')) {
+  // J89-5d's ruling (a crash is a bug), written once here since J103-B2: a string holding NUL
+  // names no path, so the list is not one of paths. Python's PyYAML adapter refused it so; with
+  // the compiled reader both runtimes reached `pyResolve` and raised their OS layer's own error.
+  if (
+    raw.kind !== 'seq' ||
+    !raw.items.every((item) => item.kind === 'str') ||
+    raw.items.some((item) => item.value.includes('\0'))
+  ) {
     throw new MemoryValidationError(
       `invalid memory config ${configPath}: extra_stores must be a list of paths`,
     );

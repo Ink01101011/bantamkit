@@ -1380,13 +1380,12 @@ export function pyHome(): string {
  * `/~/x` and `a/~` are left alone. An MCP host passes `env` verbatim with no shell, so the
  * tilde arrives literal and this is the only thing that expands it — see `_pinned_store`.
  *
- * RULING — `~someone-else`. Python asks the passwd database and resolves any account on the
- * machine (measured: `~root` -> `/var/root`). Node has no `getpwnam`, so this resolves `~`
- * and `~<the current user>` and raises Python's own `RuntimeError` for anything else, where
- * Python would have answered a path. Reproducing it means shelling out to `dscl`/`getent` at
- * runtime — a subprocess, in a pure-Node package, for a spelling of the pin nothing has ever
- * used. Carried as a must-differ case in `tools/conformance/suites/recall-strings.mjs`, so
- * it is re-measured on every run rather than remembered.
+ * `~someone-else`. Node has no `getpwnam`, so this resolves `~` and `~<the current user>`
+ * and raises Python's own `RuntimeError` for anything else. Since J103-B2 (owner ruling
+ * 2026-12-11, "same unless forced"; J102-A F19) the Python adapter refuses it the same way;
+ * it USED to ask the passwd database and resolve any account (measured: `~root` ->
+ * `/var/root`), which was a ruled difference. `tools/conformance/suites/recall-strings.mjs`
+ * compares both runtimes on it.
  */
 export function pyExpanduser(path: string): string {
   const { anchor, parts } = parsePath(path);

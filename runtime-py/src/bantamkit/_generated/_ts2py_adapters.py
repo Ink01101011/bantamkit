@@ -249,8 +249,7 @@ __all__ = [
     "today_local",
     "write_file_sync",
     "write_sync",
-    "first_token_tab",
-    "parse_config_document",
+    "resolve_implicit_tag",
     "py_cwd",
     "py_expanduser",
     "py_is_absolute",
@@ -3110,80 +3109,11 @@ def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
 
 
 
-_TAB_PROBLEM = "found character '\\t' that cannot start any token"
 
-_GRANT_CONFIG = []
+def resolve_implicit_tag(value, *_):
+    from .pyyaml import resolve_implicit_tag as resolve
 
-_GRANT_TOO_DEEP = "the document is nested too deeply to read"
-
-
-class _GrantConfigUnreadable(Exception):
-    """A config `yaml.safe_load` raised on with something other than a `yaml.YAMLError` (J89-5d):
-    refused through the same `invalid memory config <path>: <reason>` sentence."""
-
-
-def _grant_config_load(text):
-    if _GRANT_CONFIG and _GRANT_CONFIG[0][0] == text:
-        return _GRANT_CONFIG[0][1], _GRANT_CONFIG[0][2]
-    import yaml
-
-    value, error = None, None
-    try:
-        value = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        error = e
-    except RecursionError:
-        error = _GrantConfigUnreadable(_GRANT_TOO_DEEP)
-    except ValueError as e:
-        error = _GrantConfigUnreadable(str(_stdlib312().pin_datetime_error(e)))
-    _GRANT_CONFIG[:] = [(text, value, error)]
-    return value, error
-
-
-def first_token_tab(text, *_):
-    if not isinstance(text, str):
-        raise TypeError("ts2py: firstTokenTab of anything but a string is outside the subset")
-    import yaml.scanner
-
-    try:
-        _, error = _grant_config_load(text)
-    except BaseException:
-        _GRANT_CONFIG.clear()
-        raise
-    if not isinstance(error, yaml.scanner.ScannerError) or error.problem != _TAB_PROBLEM:
-        return None
-    mark = error.problem_mark
-    if mark is None:
-        return None
-    return [mark.line + 1, mark.column + 1]
-
-
-def _config_item(item):
-    if isinstance(item, str) and "\0" not in item:
-        return {"kind": "str", "value": item}
-    return {"kind": "other", "value": None}
-
-
-def parse_config_document(text, *_):
-    if not isinstance(text, str):
-        raise TypeError("ts2py: parseConfigDocument of anything but a string is outside the subset")
-    value, error = _grant_config_load(text)
-    _GRANT_CONFIG.clear()
-    if error is not None:
-        raise _JsError(str(error))
-    if value is None:
-        return {"kind": "null"}
-    if not isinstance(value, dict):
-        return {"kind": "other"}
-    entries = _JsMap()
-    for key, entry in value.items():
-        if type(key) is not str:
-            continue
-        if isinstance(entry, list):
-            entries.set(key, {"kind": "seq", "items": [_config_item(i) for i in entry]})
-        else:
-            entries.set(key, {"kind": "other", "value": None})
-    return {"kind": "mapping", "entries": entries}
+    return resolve(value)
 
 
 def py_is_file(path, *_):
@@ -3291,8 +3221,24 @@ def py_cwd(*_):
     return str(_pathlib.Path.cwd())
 
 
+def _current_user_name():
+    if _os.name == "nt":
+        return _os.environ.get("USERNAME")
+    import pwd
+
+    try:
+        return pwd.getpwuid(_os.geteuid()).pw_name
+    except KeyError:
+        return None
+
+
 def py_expanduser(path, *_):
-    return str(_pathlib.Path(path).expanduser())
+    p = _pathlib.Path(path)
+    first = p.parts[0] if p.parts else ""
+    if not (p.drive or p.root) and first[:1] == "~" and first != "~":
+        if first[1:] != _current_user_name():
+            raise RuntimeError("Could not determine home directory.")
+    return str(p.expanduser())
 
 
 def py_is_absolute(path, *_):

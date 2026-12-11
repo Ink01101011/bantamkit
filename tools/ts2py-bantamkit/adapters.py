@@ -265,8 +265,7 @@ __all__ = [
     "today_local",
     "write_file_sync",
     "write_sync",
-    "first_token_tab",
-    "parse_config_document",
+    "resolve_implicit_tag",
     "py_cwd",
     "py_expanduser",
     "py_is_absolute",
@@ -3729,106 +3728,17 @@ def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
 
 # ------------------------------------------------------------ J89-5b (#316 G3 U3): layers
 #
-# The grants config is read by PyYAML, as `load_grants` always read it: the orchestrator's ruling
-# on J89-5's stop (option b), following the owner's #315 ruling for fact files. `firstTokenTab`
-# and `parseConfigDocument` (runtime-ts/src/memory/grantconfig.ts) are the port's reduction of
-# `yaml.safe_load`; here they are `yaml.safe_load` itself.
-
-#: PyYAML's own wording for a tab where a token would start (job65/#158), matched exactly as the
-#: reference's `_TAB_PROBLEM` is, so a PyYAML that rewords it falls back to the generic sentence.
-_TAB_PROBLEM = "found character '\\t' that cannot start any token"
-
-# One text's `yaml.safe_load` outcome, `(text, value, error)`: `loadGrants` asks `firstTokenTab`
-# and then `parseConfigDocument` of the same text, and the reference loads it once.
-_GRANT_CONFIG = []
-
-#: J89-5d: the reason `load_grants` gives for a config nested past CPython's recursion limit.
-_GRANT_TOO_DEEP = "the document is nested too deeply to read"
+# J103-B2 (owner ruling R5, 2026-12-11): the grants config is no longer read by PyYAML.
+# `runtime-ts/src/memory/grantconfig.ts` is compiled with layers.ts, so `firstTokenTab` and
+# `parseConfigDocument` are generated code and their adapters (`yaml.safe_load`) are retired. Its
+# one import outside the call is the codec's resolver, below.
 
 
-class _GrantConfigUnreadable(Exception):
-    """A config `yaml.safe_load` raised on with something other than a `yaml.YAMLError` (J89-5d):
-    refused through the same `invalid memory config <path>: <reason>` sentence."""
+def resolve_implicit_tag(value, *_):
+    """`resolveImplicitTag` (memory/pyyaml.ts): `_generated/pyyaml.py`'s, compiled from it."""
+    from .pyyaml import resolve_implicit_tag as resolve
 
-
-def _grant_config_load(text):
-    if _GRANT_CONFIG and _GRANT_CONFIG[0][0] == text:
-        return _GRANT_CONFIG[0][1], _GRANT_CONFIG[0][2]
-    import yaml
-
-    value, error = None, None
-    try:
-        value = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        error = e
-    except RecursionError:
-        # J89-5d (ruled: a crash is a bug): a document nested past CPython's limit is refused by
-        # name, as every other config refusal is, instead of leaving `load_grants` raw.
-        error = _GrantConfigUnreadable(_GRANT_TOO_DEEP)
-    except ValueError as e:
-        # J89-5d: a scalar PyYAML resolves but cannot construct (an implicit timestamp such as
-        # `2001-02-30` or `25:00:00`, an int past CPython's 4,300-digit limit) is refused with
-        # CPython's own reason, as a `yaml.YAMLError` is -- 3.12's, which the port spells (J90-P8F:
-        # 3.14 rewrote the timestamp sentences, gh-109798; `stdlib312.pin_datetime_error`).
-        error = _GrantConfigUnreadable(str(_stdlib312().pin_datetime_error(e)))
-    _GRANT_CONFIG[:] = [(text, value, error)]
-    return value, error
-
-
-def first_token_tab(text, *_):
-    """`firstTokenTab` (grantconfig.ts): the 1-based `[line, column]` of the tab PyYAML refused,
-    read off its `ScannerError`'s mark as the reference's `_token_tab` reads it, or null. An
-    exception that is not a `yaml.YAMLError` (the reference never caught one) is raised here, out
-    of `loadGrants`, as it left `load_grants`."""
-    if not isinstance(text, str):
-        raise TypeError("ts2py: firstTokenTab of anything but a string is outside the subset")
-    import yaml.scanner
-
-    try:
-        _, error = _grant_config_load(text)
-    except BaseException:
-        _GRANT_CONFIG.clear()
-        raise
-    if not isinstance(error, yaml.scanner.ScannerError) or error.problem != _TAB_PROBLEM:
-        return None
-    mark = error.problem_mark
-    if mark is None:
-        return None
-    return [mark.line + 1, mark.column + 1]
-
-
-def _config_item(item):
-    # J89-5d: a string holding NUL (PyYAML decodes `"\0"`) names no path, so it is not one: the
-    # validator refuses the list (`extra_stores must be a list of paths`) where `Path.resolve`
-    # raised a raw `ValueError` out of `load_grants`.
-    if isinstance(item, str) and "\0" not in item:
-        return {"kind": "str", "value": item}
-    return {"kind": "other", "value": None}
-
-
-def parse_config_document(text, *_):
-    """`parseConfigDocument` (grantconfig.ts): `yaml.safe_load(text)` as the `ConfigDocument` the
-    compiled validator reads (the adapter row says how each shape converts); a `yaml.YAMLError` is
-    a `_JsError` whose message is `str(e)`, the text `load_grants` interpolates."""
-    if not isinstance(text, str):
-        raise TypeError("ts2py: parseConfigDocument of anything but a string is outside the subset")
-    value, error = _grant_config_load(text)
-    _GRANT_CONFIG.clear()
-    if error is not None:
-        raise _JsError(str(error))
-    if value is None:
-        return {"kind": "null"}
-    if not isinstance(value, dict):
-        return {"kind": "other"}
-    entries = _JsMap()
-    for key, entry in value.items():
-        if type(key) is not str:
-            continue
-        if isinstance(entry, list):
-            entries.set(key, {"kind": "seq", "items": [_config_item(i) for i in entry]})
-        else:
-            entries.set(key, {"kind": "other", "value": None})
-    return {"kind": "mapping", "entries": entries}
+    return resolve(value)
 
 
 def py_is_file(path, *_):
@@ -3963,9 +3873,32 @@ def py_cwd(*_):
     return str(_pathlib.Path.cwd())
 
 
+def _current_user_name():
+    # The account name Node's `os.userInfo().username` gives (libuv: the passwd entry of the
+    # effective uid on POSIX; the process token's user on Windows, where `USERNAME` is what
+    # CPython's `ntpath.expanduser` compares), or None when there is no entry.
+    if _os.name == "nt":
+        return _os.environ.get("USERNAME")
+    import pwd
+
+    try:
+        return pwd.getpwuid(_os.geteuid()).pw_name
+    except KeyError:
+        return None
+
+
 def py_expanduser(path, *_):
-    """`pyExpanduser` (pyfs.ts): `str(Path(path).expanduser())`, its `RuntimeError` included."""
-    return str(_pathlib.Path(path).expanduser())
+    """`pyExpanduser` (pyfs.ts): `str(Path(path).expanduser())`, its `RuntimeError` included.
+
+    J103-B2 (owner ruling 2026-12-11, "same unless forced"; J102-A F19): `~<another user>` is
+    refused with the `RuntimeError` CPython raises for an unknown user, as Node refuses it (Node
+    has no `getpwnam`). `~` and `~<the current user>` expand as before."""
+    p = _pathlib.Path(path)
+    first = p.parts[0] if p.parts else ""
+    if not (p.drive or p.root) and first[:1] == "~" and first != "~":
+        if first[1:] != _current_user_name():
+            raise RuntimeError("Could not determine home directory.")
+    return str(p.expanduser())
 
 
 def py_is_absolute(path, *_):

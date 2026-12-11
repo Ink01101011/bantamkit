@@ -1,19 +1,16 @@
 /**
- * The `config.yaml` reader `layers.ts`'s `loadGrants` asks, kept in its own module (#316 G3 U3,
- * J89-5b) so that the generated Python can reach PyYAML instead of a translation of this.
+ * The `config.yaml` reader `layers.ts`'s `loadGrants` asks, in its own module since #316 G3 U3
+ * (J89-5b).
  *
- * WHY A MODULE OF ITS OWN. `runtime-py` reads the grants config with `yaml.safe_load`; this is a
- * TypeScript REDUCTION of that call to the three answers `load_grants` asks of the document.
- * `layers.ts` is compiled to Python by `tools/ts2py`; this module is not. The generated layers
- * module reaches `firstTokenTab` and `parseConfigDocument` through ts2py ADAPTERS onto PyYAML
- * (`tools/ts2py-bantamkit/ts2py.toml`), which is the orchestrator's ruling on J89-5's stop: Python
- * keeps PyYAML for the config, as #315 kept it for fact files. Node's answers are unchanged by the
- * move: the functions below are the ones `layers.ts` held, byte for byte.
- *
- * Where the two readers give a different OUTCOME for one document (an anchor, an alias, a merge
- * key, a tag, a flow mapping, a double-quoted escape, ...) the difference is ruled, not fixed:
- * `docs/porting.md`'s divergence table and `--suite recall-strings` (`RULED: config outside the
- * reader's language — ...`) pin both answers.
+ * ONE READER ON BOTH RUNTIMES (J103-B2, owner ruling R5, 2026-12-11). This module is compiled to
+ * Python by `tools/ts2py` with layers.ts (`_generated/grantconfig.py`), so `runtime-py` reads the
+ * grants config with this code, not PyYAML. WAS (J89-5b to J103-B2): this module was not compiled,
+ * the generated layers module reached `firstTokenTab` and `parseConfigDocument` through adapters
+ * onto `yaml.safe_load`, and a document outside this reader's language (an anchor, an alias, a
+ * merge key, a tag, a flow mapping, a double-quoted escape, ...) was RULED different. It is refused
+ * on both runtimes now, in one sentence (`--suite recall-strings`, `J103-B2 config family, one
+ * reader: ...`). The doc comments below still describe this reader as a reduction of PyYAML's
+ * `safe_load`, which is what it was written against.
  */
 import { resolveImplicitTag } from './pyyaml.js';
 import { pyStrip } from './factfile.js';
@@ -127,7 +124,8 @@ export function parseConfigDocument(text: string): ConfigDocument {
   let i = 0;
   const isBlank = (line: string): boolean => pyStrip(line) === '' || /^\s*#/.test(line);
   while (i < lines.length && isBlank(lines[i]!)) i += 1;
-  if (i < lines.length && lines[i]!.trimEnd() === '---') {
+  // `/^---\s*$/` is `trimEnd() === '---'`: JS's `\s` is exactly the set `trimEnd` strips.
+  if (i < lines.length && /^---\s*$/.test(lines[i]!)) {
     i += 1;
     while (i < lines.length && isBlank(lines[i]!)) i += 1;
   }
@@ -149,7 +147,12 @@ export function parseConfigDocument(text: string): ConfigDocument {
     }
     // A key: not starting with a flow indicator, a quote or a comment, and followed by a
     // colon and whitespace — `a:b` is a plain SCALAR in YAML, not a mapping entry.
-    const head = /^([ \t]*)([^\s#:'"[\]{}&*!][^:]*):([ \t]|$)/.exec(line);
+    // The first character's class is `[^\s#:'"[\]{}&*!]` with JS's `\s` spelled out (ts2py
+    // takes no `\s` inside a class: J103-B2, the same set, G3-25's list).
+    const head =
+      /^([ \t]*)([^\t\n\x0b\x0c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff#:'"\[\]{}&*!][^:]*):([ \t]|$)/.exec(
+        line,
+      );
     if (!head || (indent !== null && head[1] !== indent)) {
       // The very first content line deciding not to be a mapping entry is a scalar
       // document, which is what PyYAML answers too; anything later is malformed. A key at
@@ -194,20 +197,86 @@ function scanBlockSequence(lines: string[], from: number): [ConfigScalar[] | nul
   return [items.length === 0 ? null : items, i];
 }
 
-/** One value: a flow sequence, a quoted scalar, or a plain one resolved by tag. */
+/**
+ * One value: a flow sequence, a quoted scalar, or a plain one resolved by tag.
+ *
+ * J103-B2: a flow sequence is read in ONE pass over its text, not by recursing into a nested one
+ * and splitting each level's body again. The recursive reader ran out of CPython's recursion
+ * limit in the compiled Python on `[[[...]]]` 1,000 deep (Node read it, and overflowed its own
+ * stack near 4,400), and re-splitting every level was quadratic in the depth (minutes in pure
+ * Python for 20,000). The answers are the recursive reader's, byte for byte:
+ *
+ * - A level's body is split at every `,` outside quotes (`'...'`, and `"..."` where `\` takes
+ *   the next character), as before; a body that ends inside a quote is `an unterminated quoted
+ *   scalar`. The quotes are scanned once, over the outermost body: a nested level the reader
+ *   enters is a piece that ended outside quotes and whose closing `]` was read outside quotes,
+ *   so its own scan would see the very states the outer scan saw, and never ends inside one.
+ * - A nested sequence is always refused, so only one path is walked: at each level the pieces
+ *   before the first one starting with `[` are read (and may refuse), and that piece is entered;
+ *   the deepest level's own refusal wins, else `a nested sequence is outside this reader`.
+ * - Trimming is JS's `trim()`, whose set is exactly JS's `\s`.
+ */
 function scanValue(text: string): ConfigValue {
-  if (text.startsWith('[')) {
-    if (!text.endsWith(']')) throw new ConfigParseError('an unterminated flow sequence');
-    const body = text.slice(1, -1).trim();
-    if (body === '') return { kind: 'seq', items: [] };
-    const items: ConfigScalar[] = [];
-    for (const piece of splitFlow(body)) {
-      const value = scanValue(piece.trim());
-      if (value.kind === 'seq') throw new ConfigParseError('a nested sequence is outside this reader');
-      items.push(value);
+  if (!text.startsWith('[')) return scanScalar(text);
+  if (!text.endsWith(']')) throw new ConfigParseError('an unterminated flow sequence');
+  let start = 1;
+  let end = text.length - 1;
+  while (start < end && /\s/.test(text[start]!)) start += 1;
+  while (end > start && /\s/.test(text[end - 1]!)) end -= 1;
+  if (start === end) return { kind: 'seq', items: [] };
+  const commas: number[] = [];
+  let quote: string | null = null;
+  for (let i = start; i < end; i += 1) {
+    const ch = text[i]!;
+    if (quote !== null) {
+      if (ch === '\\' && quote === '"') i += 1;
+      else if (ch === quote) quote = null;
+      continue;
     }
-    return { kind: 'seq', items };
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === ',') commas.push(i);
   }
+  if (quote !== null) throw new ConfigParseError('an unterminated quoted scalar');
+  const items: ConfigScalar[] = [];
+  let next = 0; // the first comma not yet passed; pieces only move forward
+  let depth = 0;
+  for (;;) {
+    let inner = -1;
+    let innerEnd = -1;
+    let from = start;
+    for (;;) {
+      while (next < commas.length && commas[next]! < from) next += 1;
+      const to = next < commas.length && commas[next]! < end ? commas[next]! : end;
+      let lo = from;
+      let hi = to;
+      while (lo < hi && /\s/.test(text[lo]!)) lo += 1;
+      while (hi > lo && /\s/.test(text[hi - 1]!)) hi -= 1;
+      if (lo < hi && text[lo] === '[') {
+        inner = lo;
+        innerEnd = hi;
+        break;
+      }
+      const value = scanScalar(text.slice(lo, hi));
+      if (depth === 0) items.push(value);
+      if (to >= end) break;
+      from = to + 1;
+    }
+    if (inner < 0) {
+      if (depth > 0) throw new ConfigParseError('a nested sequence is outside this reader');
+      return { kind: 'seq', items };
+    }
+    if (text[innerEnd - 1] !== ']') throw new ConfigParseError('an unterminated flow sequence');
+    start = inner + 1;
+    end = innerEnd - 1;
+    while (start < end && /\s/.test(text[start]!)) start += 1;
+    while (end > start && /\s/.test(text[end - 1]!)) end -= 1;
+    if (start === end) throw new ConfigParseError('a nested sequence is outside this reader');
+    depth += 1;
+  }
+}
+
+/** A value that is not a flow sequence: a quoted scalar, or a plain one resolved by tag. */
+function scanScalar(text: string): ConfigScalar {
   if (text.startsWith('{')) throw new ConfigParseError('a flow mapping is outside this reader');
   if (text.startsWith("'") || text.startsWith('"')) {
     return { kind: 'str', value: unquote(text) };
@@ -216,40 +285,6 @@ function scanValue(text: string): ConfigValue {
   if (tag === 'tag:yaml.org,2002:str') return { kind: 'str', value: text };
   if (tag === 'tag:yaml.org,2002:null') return { kind: 'other', value: null };
   return { kind: 'other', value: text };
-}
-
-/** `a, b` at flow level 0. A comma inside quotes is content, not a separator. */
-function splitFlow(body: string): string[] {
-  const out: string[] = [];
-  let current = '';
-  let quote: string | null = null;
-  for (let i = 0; i < body.length; i += 1) {
-    const ch = body[i]!;
-    if (quote !== null) {
-      current += ch;
-      if (ch === '\\' && quote === '"') {
-        current += body[i + 1] ?? '';
-        i += 1;
-      } else if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-    if (ch === ',') {
-      out.push(current);
-      current = '';
-      continue;
-    }
-    current += ch;
-  }
-  if (quote !== null) throw new ConfigParseError('an unterminated quoted scalar');
-  out.push(current);
-  return out;
 }
 
 /** A single-line quoted scalar: `''` is a literal quote, and `\` escapes inside `"`. */

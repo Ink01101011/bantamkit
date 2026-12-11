@@ -1180,20 +1180,13 @@ py_name = "write_file_sync"
 kind = "function"
 why = "Node builtin, `(path, string, 'utf8')` only: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode 0o666 under the umask, binary on Windows) and every byte of the string's UTF-8 written (Node loops until it is; a lone surrogate is U+FFFD's three bytes, as Node's encoder writes it), the path under the G2 path policy. The flags and mode are what `Path.write_text` opens with, which the hand-written queries module used for the sidecar and the term cache (tests/g3_store.rs `j89_5a_*`). J94-8: `(path, buffer)` with no options too, the buffer's bytes written the same way (the miner's proposals file and cache, written with `open(tmp, 'wb')` by the hand-written skillmine: the same flags and mode)."
 
-# J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts that is not compiled.
+# J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts (and, since J103-B2, of grantconfig.ts) that is not compiled.
 [[adapter]]
-module = "runtime-ts/src/memory/grantconfig.ts"
-name = "firstTokenTab"
-py_name = "first_token_tab"
+module = "runtime-ts/src/memory/pyyaml.ts"
+name = "resolveImplicitTag"
+py_name = "resolve_implicit_tag"
 kind = "function"
-why = "Python is the reference, by the orchestrator's ruling on J89-5's stop (option b: Python keeps PyYAML for the config, as #315 kept it for fact files). `firstTokenTab` is the port's search for the byte PyYAML refuses with `found character '\\t' that cannot start any token` (its doc comment); the reference reads that byte off the error, `_token_tab`: a `ScannerError` with exactly that problem and a mark. The adapter runs `yaml.safe_load` (once per text, shared with `parseConfigDocument`) and answers that mark's 1-based `[line, column]`, or null. An exception `load_grants` never caught (anything but `yaml.YAMLError`, e.g. CPython's `ValueError` from an implicit timestamp that is no date) is raised here, outside the compiled `try`, so it leaves `loadGrants` as it left `load_grants`."
-
-[[adapter]]
-module = "runtime-ts/src/memory/grantconfig.ts"
-name = "parseConfigDocument"
-py_name = "parse_config_document"
-kind = "function"
-why = "Python is the reference (the ruling above): `parseConfigDocument` is `yaml.safe_load` reduced to the three answers `load_grants` asks (its doc comment). The adapter is `yaml.safe_load` of the same text, its value converted to the `ConfigDocument` the compiled validator reads: `None` is `{kind: 'null'}`, a dict `{kind: 'mapping', entries}` (a Map of its `str` keys; `data.get('extra_stores')` matches no other key), anything else `{kind: 'other'}`; an entry that is a list is `{kind: 'seq', items}` with each `str` item `{kind: 'str', value}` and any other `{kind: 'other', value: null}` (`isinstance(p, str)` is the one question asked of an item), any other entry `{kind: 'other', value: null}`. A `yaml.YAMLError` is a `_JsError` whose message is `str(e)`, the text the reference interpolates (`--suite recall-strings` config battery and `RULED: config outside the reader's language`)."
+why = "The function ts2py compiled from this same TypeScript (`_generated/pyyaml.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-B2 (owner ruling R5): `grantconfig.ts` is compiled with layers.ts, and its plain-scalar question is this resolver, the one the codec uses."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -1242,7 +1235,7 @@ module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyExpanduser"
 py_name = "py_expanduser"
 kind = "function"
-why = "Python is the reference: `pyExpanduser` is `Path(raw).expanduser()` (its doc comment), so `str(Path(raw).expanduser())`, its `RuntimeError` included; `~<another user>` is the ruled difference (`RULED: ~someone-else needs a passwd lookup`), and Python keeps its passwd lookup."
+why = "Python is the reference: `pyExpanduser` is `Path(raw).expanduser()` (its doc comment), so `str(Path(raw).expanduser())`, its `RuntimeError` included. J103-B2 (owner ruling 2026-12-11; J102-A F19): `~<another user>` is refused with that `RuntimeError` as Node refuses it (WAS the ruled difference `RULED: ~someone-else needs a passwd lookup`, Python resolving any account through passwd); `~` and `~<the current user>` expand as before."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"

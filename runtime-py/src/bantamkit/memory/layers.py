@@ -6,11 +6,11 @@
 callers use (`Path` answers, `StoreBinding` with its snake_case fields, `PROJECT_STORE` a `Path`),
 converted at every crossing.
 
-The grants config is still read by PyYAML (`yaml.safe_load`), by the orchestrator's ruling on
-J89-5's stop: the TypeScript's own reader (`runtime-ts/src/memory/grantconfig.ts`) is reached
-through the `firstTokenTab` / `parseConfigDocument` adapters, which ARE `yaml.safe_load` here.
-Where the two readers answer one document differently (an anchor, an alias, a tag, ...), the
-difference is ruled: `docs/porting.md`'s divergence table, `--suite recall-strings`.
+The grants config (`config.yaml`) is read by `bantamkit/_generated/grantconfig.py`, compiled from
+`runtime-ts/src/memory/grantconfig.ts`, the reader Node runs; not by PyYAML (J103-B2, owner ruling
+R5, 2026-12-11; WAS the `firstTokenTab` / `parseConfigDocument` adapters onto `yaml.safe_load`). A
+document outside that reader's language (an anchor, an alias, a tag, a flow mapping, ...) is
+refused on both runtimes in one sentence: `docs/porting.md`, *J103-B2*; `--suite recall-strings`.
 """
 
 from __future__ import annotations
