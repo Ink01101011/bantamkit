@@ -526,6 +526,39 @@ def test_j101x_a_holder_whose_temp_was_swept_answers_lock_lost(tmp_path, monkeyp
     assert left == ["cp.json", "cp.json.lock", "cp.json.log.jsonl"]
 
 
+def test_j101x_a_draft_whose_lock_was_taken_writes_no_checkpoint(tmp_path, monkeypatch):
+    """J101-X (item 7 of J101-R): the draft is fenced. Its lock is replaced by another writer's
+    right after it wrote it; 76a5d8a4 renamed the checkpoint anyway. Mutation: drop the `held`
+    fence in `landed` and the answer is a written draft."""
+    import os
+    import stat
+
+    lock = tmp_path / "job.json.lock"
+    robber = b"1\nrobber.invalid\nfedcba9876543210\n"
+    real_write = os.write
+
+    def write(fd, data):
+        n = real_write(fd, data)
+        st = os.fstat(fd)
+        if stat.S_ISREG(st.st_mode) and st.st_ino == _ino(lock):
+            lock.write_bytes(robber)
+        return n
+
+    monkeypatch.setattr(os, "write", write)
+    drafted = ops.draft(
+        JOB, [TICKET], REPO, checkpoint=str(tmp_path / "job.json"), briefs_dir=str(tmp_path / "b"),
+        write=True,
+    )
+    monkeypatch.setattr(os, "write", real_write)
+    held = os.path.join(os.path.realpath(tmp_path), "job.json.lock")
+    assert drafted["result"] == "error"
+    assert drafted["reason"] == (
+        f"checkpoint lock lost to another clock-out, checkpoint not written: {held}"
+    )
+    assert not (tmp_path / "job.json").exists()
+    assert lock.read_bytes() == robber
+
+
 # ------------------------------------------------------------------------------------ item 4
 
 

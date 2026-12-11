@@ -904,6 +904,11 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a directory: '..'` at
      once, the answer it gave otherwise, and touches nothing; `draft` answers its `already exists`
      at once.
+133. **A draft whose lock was taken writes no checkpoint** (#351, J101-X). `draft` renamed its
+     checkpoint without checking that it still held the lock, so a draft frozen past the stale
+     window could land over a job another writer had made meanwhile. It now checks, as `clock_out`
+     does, and answers `checkpoint lock lost to another clock-out, checkpoint not written: <lock>`
+     (a new sentence) with the briefs it wrote in `written`.
 
 ### Changed (npm)
 
@@ -1208,6 +1213,11 @@ Node v26.13.0, with the same input:
      clock-out, nothing written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a
      directory: '..'` at once, the answer it gave otherwise, and touches nothing; `draft` answers
      its `already exists` at once.
+302. **A draft whose lock was taken writes no checkpoint** (#351, J101-X; the Python package's entry
+     133). `draft` renamed its checkpoint without checking that it still held the lock, so a draft
+     frozen past the stale window could land over a job another writer had made meanwhile. It now
+     checks, as `clockOut` does, and answers `checkpoint lock lost to another clock-out, checkpoint
+     not written: <lock>` (a new sentence) with the briefs it wrote in `written`.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

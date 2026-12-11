@@ -1121,6 +1121,28 @@ add({
   });
 }
 
+// ---- J101-X (item 7 of J101-R): a draft is fenced as clock_out is. Its lock is taken over right
+// after it wrote it (`rob-lock-after-acquire`): 76a5d8a4 renamed the checkpoint anyway (`draft`),
+// over whatever the new holder made; now it writes the briefs it had, no checkpoint, and answers
+// the lock-lost sentence, leaving the other writer's lock.
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-fence-a-robbed-holder-writes-no-checkpoint',
+    files: {},
+    calls: [FAULT('rob-lock-after-acquire'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }, FAULT('off')],
+    agree: true,
+    literal: [
+      [1, (v) => v.result, 'error'],
+      [1, (v) => String(v.reason).startsWith('checkpoint lock lost to another clock-out, checkpoint not written: /') && String(v.reason).endsWith('/job.json.lock'), true],
+      [1, leftIn('job.json'), false],
+      [1, leftIn('job.json.lock'), true],
+    ],
+  });
+}
+
 export const J93_SPECS = specs;
 export const J93_DRAFT_SPECS = draftSpecs;
 

@@ -1864,14 +1864,27 @@ export function draft(args: DraftArgs): PyValue {
   return draftWrite(composed.checkpoint, doc!, composed.briefs, composed.answer!);
 }
 
-/** `tmp.open("xb").write(data); tmp.replace(dest)` with the parent made first — `landed`. */
-function landed(dest: string, data: string): void {
+/**
+ * `tmp.open("xb").write(data); tmp.replace(dest)` with the parent made first — `landed`. J101-X
+ * (item 7 of J101-R): with `held`, the fence clock_out has: when the lock is no longer this
+ * process's bytes just before the rename, the temp is removed and nothing lands (`false`).
+ */
+function landed(dest: string, data: string, held: HeldLock | null = null): boolean {
   pyMkdirParents(pyParent(dest));
   const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     pyWriteExclusiveSynced(tmp, data, false); // #351 item 1, as clock_out's temp
+    if (held !== null && !stillHeld(held)) {
+      try {
+        pyUnlink(tmp);
+      } catch {
+        /* `contextlib.suppress(OSError)` */
+      }
+      return false;
+    }
     pyReplace(tmp, dest);
     pyFsyncDir(pyParent(dest));
+    return true;
   } catch (e) {
     try {
       pyUnlink(tmp);
@@ -1917,10 +1930,15 @@ function draftWrite(
   if (locked !== null) return draftError(text((locked as PyDict).v.get('reason')!), []);
   try {
     if (held !== null) sweepLeftovers(real, lock, LOCK_STALE_MS);
-    return draftWriteLocked(checkpoint, real, doc, briefs, answer);
+    return draftWriteLocked(checkpoint, real, doc, briefs, answer, held);
   } finally {
     releaseLock(held);
   }
+}
+
+/** J101-X: the draft's answer when its lock was taken before the checkpoint's rename. */
+function draftLockLost(held: HeldLock, written: readonly string[]): PyValue {
+  return draftError(`checkpoint lock lost to another clock-out, checkpoint not written: ${held.path}`, written);
 }
 
 function draftWriteLocked(
@@ -1929,6 +1947,7 @@ function draftWriteLocked(
   doc: PyDict,
   briefs: readonly DraftBrief[],
   answer: Map<string, PyValue>,
+  held: HeldLock | null,
 ): PyValue {
   // J101-X (item 4 of J101-R): `cp.json/` does not exist to `lexists` (ENOTDIR) but resolves to
   // `cp.json`, the file the rename lands on: the job there is refused, as by its own name.
@@ -1959,11 +1978,14 @@ function draftWriteLocked(
     }
     written.push(brief.path);
   }
+  // J101-X (item 7 of J101-R): the checkpoint lands under the fence (`landed`'s `held`): a draft
+  // that lost its lock while frozen must not rename over the job a later writer made.
   try {
     // The checkpoint's bytes are clock_out's dump, written LF on every platform.
-    landed(real, `${dumpJson(doc, { indent: 2 })}\n`);
+    if (!landed(real, `${dumpJson(doc, { indent: 2 })}\n`, held)) return draftLockLost(held!, written);
   } catch (e) {
     if (!(e instanceof PyOSError)) throw e;
+    if (held !== null && !stillHeld(held)) return draftLockLost(held, written);
     return draftError(`checkpoint ${checkpoint} unwritable: ${atCheckpoint(e, checkpoint)}`, written);
   }
   written.push(checkpoint);

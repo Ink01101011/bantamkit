@@ -395,6 +395,39 @@ test('J101-X: a holder whose temp was swept before its rename answers lock lost'
   rmSync(root, { recursive: true, force: true });
 });
 
+test('J101-X: a draft whose lock was taken writes no checkpoint', () => {
+  // Item 7 of J101-R. Mutation: drop the `held` fence in `landed`: the answer is a written draft.
+  const root = fresh();
+  const lock = join(root, 'job.json.lock');
+  const robber = '1\nrobber.invalid\nfedcba9876543210\n';
+  const { fstatSync, statSync, writeSync } = fsMod;
+  const inoOf = (p) => {
+    try {
+      return statSync(p).ino;
+    } catch {
+      return null;
+    }
+  };
+  const restore = swap({
+    writeSync: (fd, ...rest) => {
+      const n = writeSync(fd, ...rest);
+      if (fstatSync(fd).ino === inoOf(lock)) writeFileSync(lock, robber);
+      return n;
+    },
+  });
+  let drafted;
+  try {
+    drafted = toJs(sw.draft({ job: fromJs(JOB), tickets: fromJs([TICKET]), repo: fromJs(REPO), checkpoint: fromJs(join(root, 'job.json')), briefsDir: fromJs(join(root, 'b')), write: fromJs(true) }));
+  } finally {
+    restore();
+  }
+  assert.equal(drafted.result, 'error');
+  assert.equal(drafted.reason, `checkpoint lock lost to another clock-out, checkpoint not written: ${lock}`);
+  assert.equal(readdirSync(root).includes('job.json'), false);
+  assert.equal(readFileSync(lock, 'utf8'), robber);
+  rmSync(root, { recursive: true, force: true });
+});
+
 // ------------------------------------------------------------------------------------- item 4
 
 test('#351 item 4: a holder slower than the window keeps its lock young', () => {
