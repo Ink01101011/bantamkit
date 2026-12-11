@@ -534,14 +534,16 @@ export async function run(ctx) {
     expected: pyAnswers['http-origin'].refusal,
     actual: nodeAnswers['http-origin'].shape,
     ruling:
-      'RULED DIFFERENT, and carried in `docs/porting.md`. PEP 610 records an http archive as ' +
-      'a direct URL that is not a path, and the reference will not round it to a word. On the ' +
-      'port the npm registry IS an https URL, and telling a published tarball URL from the ' +
-      'configured index would mean knowing which index was configured — a guess. Either way ' +
-      'the origin is REMOTE, so it can never be the dangling-local-path defect this surface ' +
-      'exists for, and both routes out are a reinstall from a name or from that same URL. ' +
-      'The refusal BIT is compared unruled above, because this case would stay green if the ' +
-      'reference stopped refusing and started answering some other word.',
+      'FORCED (platform: what each installer writes down), decided by #316 J103-A5 and carried in ' +
+      '`docs/porting.md`. pip writes a PEP 610 `direct_url.json` ONLY for an install that did not ' +
+      'come from an index, so an https URL there is positive evidence of an explicit archive URL, ' +
+      'which the reference will not round to a word. npm writes the same https `resolved` URL into ' +
+      'its lockfile for EVERY registry install and for an explicit tarball URL alike, so the port ' +
+      'cannot tell the two apart without knowing which index was configured (a guess): refusing ' +
+      'there would refuse every registry install. The evidence the reference refuses on cannot ' +
+      'exist in an npm tree. Either way the origin is REMOTE, never the dangling-local-path defect ' +
+      'this surface exists for. The refusal BIT is compared unruled above, because this case would ' +
+      'stay green if the reference stopped refusing and started answering some other word.',
   });
 
   // D3 — no `package.json` above the running file.
@@ -551,12 +553,16 @@ export async function run(ctx) {
     expected: pyAnswers['unowned-file'].shape,
     actual: nodeAnswers['unowned-file'].refusal,
     ruling:
-      'RULED DIFFERENT, and carried in `docs/porting.md`. The reference identifies the package ' +
-      'from the DISTRIBUTIONS on `sys.path` and needs no manifest beside the running file, so ' +
-      'the absence of any installer record is positive evidence of a checkout. The port has no ' +
-      'equivalent index: without a `package.json` above the running file it cannot name the ' +
-      'package at all, and a `checkout` answered there would be a guess about which package ' +
-      'this even is. The refusal BIT is compared unruled above.',
+      'FORCED (platform: what each module system calls a package), decided by #316 J103-A5 and ' +
+      'carried in `docs/porting.md`. CPython names a package by its import path: the reference ' +
+      'finds itself through the DISTRIBUTIONS on `sys.path`, needs no file beside the running code, ' +
+      'and a module no installer RECORD lists is a source tree on the path, a `checkout`. Node names ' +
+      'a package by the nearest `package.json` above a module (its package scope); npm never ' +
+      'installs without one and a checkout of this repository always has `runtime-ts/package.json`, ' +
+      'so a running file with none above it is neither, and the port refuses rather than guess. The ' +
+      'reference cannot refuse the same way: CPython has no manifest a module must sit under, so ' +
+      'the same test would refuse every source tree on `sys.path`. The refusal BIT is compared ' +
+      'unruled above.',
   });
 
   // D4 — the `registry` reason, one clause apart.
@@ -971,6 +977,13 @@ export async function run(ctx) {
     )}`,
   );
 
+  // #316 J103-A5: an entry an older release wrote from a virtual environment.
+  {
+    const older = olderVenvEntryCases(ctx, join(ctx.scratch, 'install-older-venv'));
+    cases.push(...older.cases);
+    notes.push(...older.notes);
+  }
+
   // J97-1 (#316 G9 prep): the user paths no case above compared, and the pinned divergences.
   {
     const j97 = await j97Suite(ctx, 'install');
@@ -978,4 +991,99 @@ export async function run(ctx) {
     notes.push(...j97.notes);
   }
   return { cases, notes };
+}
+
+/**
+ * #316 J103-A5: `--install cursor` over an entry an OLDER RELEASE wrote for the same launcher.
+ *
+ * Until J97-L the Python package, run as `python -m bantamkit.mcpserver` from a virtual
+ * environment, recorded the base interpreter the venv's `python` links to (`Path(sys.executable)
+ * .resolve()`, since #88), which cannot import bantamkit. A plain `--install` from the same venv
+ * then refused that entry ("different settings ... --force"). It is replaced now, with one line
+ * saying so; which commands an older release wrote is each runtime's own (`olderCommands`, an
+ * adapter row: the venv's base interpreter on Python, none on Node, whose `npx -y bantamkit-mcp`
+ * of v0.29-v0.33 had other args). The decision is generated, so an entry that is NOT an older
+ * release's, here another interpreter, is refused by both with one sentence.
+ *
+ * A REAL scratch venv (`-m venv --without-pip` from the harness interpreter's base, its
+ * site-packages reached through a `.pth`), a scratch HOME per run; never a real host config.
+ */
+function olderVenvEntryCases(ctx, root) {
+  const notes = [];
+  const base = spawnSync(ctx.python, ['-c', 'import sys, sysconfig; print(sys._base_executable); print(sysconfig.get_paths()["purelib"])'], { encoding: 'utf8' });
+  const [basePython, deps] = base.stdout.trim().split('\n');
+  const venv = join(root, 'venv');
+  const made = spawnSync(basePython, ['-m', 'venv', '--without-pip', venv], { encoding: 'utf8', timeout: 120_000 });
+  if (made.status !== 0) throw new Error(`install: could not make a scratch venv: ${made.stderr}`);
+  const python = join(venv, 'bin', 'python');
+  const site = spawnSync(python, ['-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], { encoding: 'utf8' }).stdout.trim();
+  writeFileSync(join(site, 'zz-deps.pth'), `${deps}\n`);
+  const real = spawnSync(python, ['-c', 'import os, sys; print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim();
+  const cliJs = join(ctx.runtimeTs, 'dist', 'cli.js');
+  const run = (side, home) => {
+    const env = { PATH: '/usr/bin:/bin', HOME: home, USERPROFILE: home, PYTHONPATH: join(ctx.repoRoot, 'runtime-py', 'src'), PYTHONDONTWRITEBYTECODE: '1', LANG: 'en_US.UTF-8' };
+    const [exe, argv] = side === 'py' ? [python, ['-B', '-m', 'bantamkit.mcpserver']] : [process.execPath, [cliJs]];
+    const r = spawnSync(exe, [...argv, '--install', 'cursor'], { cwd: home, env, encoding: 'utf8', timeout: 120_000 });
+    return { exit: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  const seeded = (command) => `${JSON.stringify({ mcpServers: { bantamkit: { command, args: ['-m', 'bantamkit.mcpserver'] } } })}\n`;
+  const observe = (label, side, command) => {
+    const home = join(root, label, side);
+    mkdirSync(join(home, '.cursor'), { recursive: true });
+    const file = join(home, '.cursor', 'mcp.json');
+    writeFileSync(file, seeded(command));
+    const r = run(side, home);
+    const mask = (t) => t.split(home).join('<H>').split(real).join('<BASE>').split(venv).join('<VENV>')
+      .split(`${process.execPath} ${cliJs}`).join('<NODE-CMD>').split(JSON.stringify(process.execPath).slice(1, -1)).join('<NODE>')
+      .split(JSON.stringify(cliJs).slice(1, -1)).join('<CLI>').replace(/\d{4}-\d{2}-\d{2}/g, '<DATE>');
+    return { exit: r.exit, stdout: mask(r.stdout), stderr: mask(r.stderr), file: mask(readFileSync(file, 'utf8')), unchanged: readFileSync(file, 'utf8') === seeded(command) };
+  };
+  const pyOlder = observe('older', 'py', real);
+  const pyOther = observe('other', 'py', '/usr/bin/python3');
+  const nodeOther = observe('other', 'node', '/usr/bin/python3');
+  const seams = spawnSync(process.execPath, ['--input-type=module', '-e', `import(${JSON.stringify(pathToFileURL(join(ctx.runtimeTs, 'dist', 'hostinstallseams.js')).href)}).then((m) => process.stdout.write(JSON.stringify(m.olderCommands())))`], { encoding: 'utf8' });
+  const pyOlderCommands = spawnSync(python, ['-B', '-c', 'import json; from bantamkit import hostinstall as h; print(json.dumps(h._older_commands()))'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', PYTHONPATH: join(ctx.repoRoot, 'runtime-py', 'src') } });
+  notes.push(`older venv entry: a real scratch venv at ${venv} whose python resolves to ${real}`);
+  const refusal = (r) => r.stderr.split('\n').filter((l) => !l.startsWith('  proposed:')).join('\n');
+  return {
+    notes,
+    cases: [
+      {
+        name: 'install: an entry an older Python release wrote from this venv is replaced without --force (the reference, a real venv)',
+        kind: 'json',
+        expected: {
+          exit: 0,
+          stderr: '',
+          stdout:
+            'installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n' +
+            '  command: <VENV>/bin/python -m bantamkit.mcpserver\n' +
+            '  upgrade: replaced the entry an older bantamkit wrote here, which ran <BASE>\n' +
+            '  backup : <H>/.cursor/mcp.json.backup-<DATE>\n',
+          file: `${JSON.stringify({ mcpServers: { bantamkit: { command: '<VENV>/bin/python', args: ['-m', 'bantamkit.mcpserver'] } } }, null, 2)}\n`,
+        },
+        actual: { exit: pyOlder.exit, stderr: pyOlder.stderr, stdout: pyOlder.stdout, file: pyOlder.file },
+      },
+      {
+        name: 'install: the commands an older release of each runtime wrote for this launcher, against this file',
+        kind: 'json',
+        expected: { python: [['<BASE>', ['-m', 'bantamkit.mcpserver']]], node: [] },
+        actual: {
+          python: JSON.parse(pyOlderCommands.stdout || 'null')?.map(([c, a]) => [c === real ? '<BASE>' : c, a]) ?? pyOlderCommands.stderr,
+          node: JSON.parse(seams.stdout || 'null') ?? seams.stderr,
+        },
+      },
+      {
+        name: 'install: an entry naming another interpreter is still refused, the file untouched',
+        kind: 'json',
+        expected: { exit: pyOther.exit, stdout: pyOther.stdout, refusal: refusal(pyOther), unchanged: pyOther.unchanged },
+        actual: { exit: nodeOther.exit, stdout: nodeOther.stdout, refusal: refusal(nodeOther), unchanged: nodeOther.unchanged },
+      },
+      {
+        name: 'install: an entry naming another interpreter is still refused — the bit, against this file',
+        kind: 'json',
+        expected: { python: { exit: 1, unchanged: true }, node: { exit: 1, unchanged: true } },
+        actual: { python: { exit: pyOther.exit, unchanged: pyOther.unchanged }, node: { exit: nodeOther.exit, unchanged: nodeOther.unchanged } },
+      },
+    ],
+  };
 }

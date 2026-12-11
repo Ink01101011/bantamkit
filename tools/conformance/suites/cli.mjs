@@ -479,12 +479,15 @@ const NEWER_KEPT_INSTALL_RULING =
   'line differs: every other byte, stderr and the exit code are compared unruled beside this.';
 
 const UNDETERMINED_INSTALL_RULING =
-  'RULED DIFFERENT, and carried in `docs/porting.md` (J51-4). A port whose install shape cannot ' +
-  'be derived — here a `git+https` origin in the lockfile — REFUSES `--install`: which copy a ' +
-  'host should launch depends on the shape (an `npx` cache means the kept install), and ' +
-  'recording one anyway would be a guess. The reference does not consult the shape to register ' +
-  'itself — it records the console script it is running as — so it writes the entry. This is a ' +
-  'refusal on ONE side, so the refusal bit and the written file are pinned PER SIDE, unruled, ' +
+  'FORCED (platform: only npm records an ephemeral environment), decided by #316 J103-A5 and ' +
+  'carried in `docs/porting.md` (J51-4, AS-7a D1). The port here runs from an `npx` cache, which ' +
+  'npm marks with an `_npx` record, and its origin is a `git+https` URL it cannot derive a shape ' +
+  'from: which copy a host should launch depends on that (an `npx` cache means the kept install, ' +
+  '`npm install --prefix` of THIS version from the registry, not the git build that is running), ' +
+  'so it REFUSES `--install` rather than guess. `pipx run` and `uvx` leave no such record, so the ' +
+  'reference can never know it is in a throwaway environment and records the interpreter it runs ' +
+  'as, which is all it has. The evidence the port refuses on cannot exist on the reference. This ' +
+  'is a refusal on ONE side, so the refusal bit and the written file are pinned PER SIDE, unruled, ' +
   'beside this: a ruling only proves the two still differ, never that the port still refuses.';
 
 // `PARSE_ERROR_RULING` RETIRED (J65-18, #118). It ruled the reason after the colon of
@@ -559,12 +562,12 @@ const UPDATE_ARMS = [
   // `0.30` and `0.30.0` are one release, and both runtimes pad the shorter with zeros.
   { id: 'up-to-date-padded', installed: '0.30', shape: 'registry', source: '/s', latest: '0.30.0' },
   { id: 'ahead', installed: '0.31.0', shape: 'registry', source: '/s', latest: '0.30.0' },
-  // THE PRERELEASE, AND IT IS PINNED WRONG ON PURPOSE. `0.31.0 < 0.31.0rc1` by the rule both
-  // runtimes implement and NOT by PEP 440 or semver. A case over `0.30.0` vs `0.31.0` alone
-  // would prove nothing about it, exactly as J46-6's ceiling sweep proved that a
-  // round-budget-only corpus hides a missing `-1`. What matters is that both sides are wrong
-  // in the same direction; a correct comparison on ONE side would be a divergence.
-  { id: 'ahead-prerelease', installed: '0.31.0rc1', shape: 'registry', source: '/s', latest: '0.31.0' },
+  // THE PRERELEASE. A final release is above its pre-releases (#316 J103-A5, PEP 440 and
+  // semver), so a `0.31.0` with `0.31.0rc1` on the index is AHEAD and runs no installer. A case
+  // over `0.30.0` vs `0.31.0` alone would prove nothing about it, exactly as J46-6's ceiling sweep
+  // proved that a round-budget-only corpus hides a missing `-1`. Until J103-A5 this arm was
+  // `0.31.0rc1` against `0.31.0`, pinned "ahead": wrong by PEP 440, the same wrong on both.
+  { id: 'ahead-prerelease', installed: '0.31.0', shape: 'registry', source: '/s', latest: '0.31.0rc1' },
   // --- behind, and the shape HAS a route through this flag: the installer runs.
   {
     id: 'behind-prefix-tree',
@@ -682,6 +685,14 @@ const UPDATE_COMPARE_PAIRS = [
   ['0.31.0', '0.31.0rc1'],
   ['0.31.0rc1', '0.31.0'],
   ['1.0.0', '1.0'],
+  // #316 J103-A5: the pre-release phases in order, both registries' spellings, and rc10 > rc9.
+  ['1.0.0a1', '1.0.0b1'],
+  ['1.0.0b1', '1.0.0rc1'],
+  ['1.0.0rc9', '1.0.0rc10'],
+  ['1.0.0-rc.1', '1.0.0'],
+  ['1.0.0-alpha.1', '1.0.0-beta.1'],
+  ['1.0.0rc1', '1.0.0-rc.1'],
+  ['1.0', '1.0.0rc1'],
 ];
 
 const UPDATE_COMMAND_RULING =
@@ -3496,16 +3507,23 @@ export async function run(ctx) {
     actual: updateNode.compare,
   });
 
-  // ---- the prerelease, PINNED PER SIDE AND PINNED WRONG. `0.31.0 < 0.31.0rc1` is wrong by
-  // PEP 440 and by semver, and it is kept because bantamkit has never published a prerelease
-  // to either registry and implementing PEP 440 would be a second, larger thing to keep
-  // byte-identical. A CORRECT comparison on one side would be a divergence, not an
-  // improvement — and the differential above cannot say so, because a fix on BOTH sides
-  // moves both answers together. This is the case that notices either way.
-  const PRERELEASE = { 'release vs rc': -1, 'rc vs release': 1 };
-  const prereleaseOf = (compare) => ({ 'release vs rc': compare[8], 'rc vs release': compare[9] });
+  // ---- the prerelease order, against this file on BOTH sides (#316 J103-A5). A final release is
+  // above its pre-releases (`aN` < `bN` < `rcN` < final, PEP 440; `-alpha.N` < `-beta.N` < `-rc.N`
+  // < final, semver), and one pre-release in the two spellings is one version. The differential
+  // above cannot see a change that moves both sides together, so the order is held to literals.
+  // Until J103-A5 this case pinned `0.31.0` BELOW `0.31.0rc1` on both: wrong by PEP 440 and kept
+  // because no pre-release had been published; #318 builds a release candidate.
+  const PRERELEASE = {
+    'release vs rc': 1, 'rc vs release': -1, 'a vs b': -1, 'b vs rc': -1, 'rc9 vs rc10': -1,
+    'semver rc vs release': -1, 'semver alpha vs beta': -1, 'rc1 vs -rc.1': 0, '1.0 vs 1.0.0rc1': 1,
+  };
+  const prereleaseOf = (compare) => ({
+    'release vs rc': compare[8], 'rc vs release': compare[9], 'a vs b': compare[11], 'b vs rc': compare[12],
+    'rc9 vs rc10': compare[13], 'semver rc vs release': compare[14], 'semver alpha vs beta': compare[15],
+    'rc1 vs -rc.1': compare[16], '1.0 vs 1.0.0rc1': compare[17],
+  });
   cases.push({
-    name: 'update/PINNED PER SIDE: 0.31.0 sorts BELOW 0.31.0rc1 — wrong by PEP 440, and the same wrong on both',
+    name: 'update/a final release orders above its pre-releases, on both sides, against this file',
     kind: 'json',
     expected: { python: PRERELEASE, node: PRERELEASE },
     actual: { python: prereleaseOf(updatePy.compare), node: prereleaseOf(updateNode.compare) },
