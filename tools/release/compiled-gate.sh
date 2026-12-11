@@ -27,7 +27,12 @@
 #   6. after both: any compile-set module loaded from a `.py` under the worktree's runtime-py/src
 #      fails the gate, and so does a run in which no process loaded a compiled module at all.
 #      Modules loaded from elsewhere (a test's deliberate pure copy in a temp dir) are counted
-#      and printed, not failed.
+#      and printed, not failed;
+#   7. with `--all` (#343): `node --test runtime-ts/test/pypackage-copy.test.mjs`, in the worktree.
+#      Under this gate the reference venv's editable install puts the checkout's runtime-py/src on
+#      `sys.path`, so a `copyPythonPackage` that left the mypyc group library behind still imports
+#      it and `--all` stays green (J90-RR2 F1); only that synthetic-tree test sees the copy site
+#      break. `npm test` runs it too, but this gate runs no `npm test`, so it runs it itself.
 #
 # HOME and USERPROFILE are a directory under the work dir for every step: no suite, test or
 # build here reads or writes the operator's ~/.bantamkit, ~/.claude or caches. pip and npm caches
@@ -149,6 +154,9 @@ if [ "$ONLY" != pytest ]; then
   step "node tools/conformance/run.mjs --all (log: $LOGS/all.log)"
   if (cd "$WT" && node tools/conformance/run.mjs --all --python "$VPY" >"$LOGS/all.log" 2>&1); then :; else STATUS=1; fi
   echo "   $(grep -E '^(PASS|FAIL):' "$LOGS/all.log" | tail -n 1 || echo 'no PASS/FAIL line')"
+  step "node --test runtime-ts/test/pypackage-copy.test.mjs, the copy site --all cannot see (log: $LOGS/pypackage-copy.log)"
+  if (cd "$WT" && node --test runtime-ts/test/pypackage-copy.test.mjs >"$LOGS/pypackage-copy.log" 2>&1); then :; else STATUS=1; fi
+  echo "   $(grep -E '^(ℹ|#) (pass|fail) ' "$LOGS/pypackage-copy.log" | tr '\n' ' ' || echo 'no pass/fail count')"
 fi
 
 step "load check over $(wc -l <"$LOADLOG" | tr -d ' ') recorded processes"
