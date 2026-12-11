@@ -120,9 +120,9 @@ skills: off; miner never ran; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO
 - the memory index is 87 bytes of a 70-byte budget, so it is full and every save is refused until it is compacted — archive or shorten facts with `bantamkit-memory compact`.
 ```
 
-(It is the same 2026-10-27 capture with `--index-budget 70`; the Node spelling of the remedy is shown, the
-reference names `python -m bantamkit.memory compact` — the `index-budget-low` row of
-[porting.md](porting.md).)
+(It is the same 2026-10-27 capture with `--index-budget 70`. Both runtimes name
+`bantamkit-memory compact` since J103-A1; the reference named `python -m bantamkit.memory compact`
+before — the `index-budget-low` row of [porting.md](porting.md).)
 
 Field by field:
 

@@ -12,14 +12,14 @@
  * MEASURED, NOT TRANSCRIBED. Every expected string was produced by
  * `python -m bantamkit.memory` on CPython 3.12.13 against the same four fact files this file
  * writes, at `COLUMNS=200`, then run through ONE substitution:
- * `python -m bantamkit.memory` -> `bantamkit-memory`. That substitution is the whole
- * declared divergence (see the header of `src/memory/cli.ts`); nothing else was edited.
+ * `python -m bantamkit.memory` -> `bantamkit-memory`, which was the reference's prog until
+ * J103-A1; nothing else was edited. Since J103-A1 the reference prints `bantamkit-memory`
+ * itself (the console script `runtime-py/pyproject.toml` declares), so the strings below are
+ * its bytes with no substitution, and `--suite memorycli` compares the two CLIs raw.
  *
- * WHY `COLUMNS=200`. The prog strings differ in length, so argparse's hanging indent —
- * `len('usage: ') + len(prog) + 1` — differs whenever a usage line has to wrap. At a width
- * where nothing wraps, the substitution is exact and this file can pin bytes. The 80-column
- * wrap is a separate property and is pinned separately below, against the arithmetic rather
- * than against the reference's column count.
+ * WHY `COLUMNS=200`. At a width where nothing wraps this file can pin bytes without
+ * restating argparse's wrap arithmetic. The 80-column wrap is a separate property and is
+ * pinned separately below, against the arithmetic (`len('usage: ') + len(prog) + 1`).
  *
  * THIS FILE IS NOT THE PARITY GATE. `tools/conformance/suites/` runs both processes and
  * compares them; this is the fast loop beside it, and it is the one that runs on a machine
@@ -105,8 +105,8 @@ test('the five subcommands answer, in sequence, exactly as the reference does', 
   // fact. It is now measured from the WARNING line instead of from the budget:
   // `(400 - undegradedIndexCeiling(400)) + charlie` = `(400 - 359) + 94` = 135, target 265,
   // and TWO facts leave. Nine commands were run against both CLIs on the identical fixture
-  // and every byte matched but the prog name, which is the one declared divergence this file
-  // already substitutes.
+  // and every byte matched but the prog name, which was the reference's `python -m` spelling
+  // then and is `bantamkit-memory` on both since J103-A1.
   const reserve = 41 + charlie; // 41 = 400 - undegradedIndexCeiling(400), the pressure headroom
   const index2 = index4 - alpha - charlie; // after the stalest AND the largest are archived
   const target = 400 - reserve;

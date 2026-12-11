@@ -432,8 +432,8 @@ a failure to act on (over budget, a malformed fact, a refused restore), `2` a us
 `lint` drops into a pre-commit hook or CI job unchanged. `compact` prints every name it moved,
 because `archive/` is a directory nothing reads back on its own.
 
-The Python install has no such console script: there the same CLI is
-`python -m bantamkit.memory`, identical bytes apart from the program name and its wrap. Full
+The Python install ships the same `bantamkit-memory` console script, and the two print identical
+bytes (`--suite memorycli` compares them). Full
 reference: [docs/memory.md → The operator CLI](https://github.com/Ink01101011/bantamkit/blob/main/docs/memory.md#the-operator-cli).
 
 ## 🧠 Memory stores are layered by default

@@ -333,11 +333,10 @@ forms is `runtime-ts/mcp.json.example`.
 
 **The package declares two bins.** `bantamkit-mcp` is the server the config line above
 launches. `bantamkit-memory` is the operator CLI for memory lifecycle — `status`,
-`lint`, `compact`, `archived`, `restore` — and it is this install's spelling of the
-Python distribution's `python -m bantamkit.memory`, which the Python distribution has
-no console script for. Both spellings are documented together in
-[memory.md](memory.md#the-operator-cli) and the divergence is ruled in
-[porting.md](porting.md#where-the-two-runtimes-deliberately-differ). It is deliberately
+`lint`, `compact`, `archived`, `restore` — and the Python distribution declares the same
+console script (since J103-A1; `python -m bantamkit.memory` runs it too). It is documented in
+[memory.md](memory.md#the-operator-cli), and the two runtimes print the same bytes
+(`tools/conformance/suites/memorycli.mjs`). It is deliberately
 not an MCP surface: lifecycle prints reports, and this server's stdout is the wire.
 
 **Typing the server's name is now a way to check an install.** Added 2026-09-11
@@ -1020,22 +1019,26 @@ headroom: 24000
 archived: 0
 ```
 
-**The Python install does not provide this command**, measured against the distribution in this
+**The Python install provides the same command** since J103-A1 (it did not before: the
+distribution declared only `bantamkit-mcp`), measured against the distribution in this
 repository's venv:
 
 ```console
 $ .venv/bin/python -c "from importlib.metadata import distribution; d=distribution('bantamkit'); print(sorted(e.name for e in d.entry_points if e.group=='console_scripts'))"
-['bantamkit-mcp']
+['bantamkit-mcp', 'bantamkit-memory']
 $ env PATH="$PWD/.venv/bin:/usr/bin:/bin" sh -c 'command -v bantamkit-memory'
-$ echo $?
-1
+$PWD/.venv/bin/bantamkit-memory
+$ bantamkit-memory status --store pystore
+store: pystore
+facts: 0
+index: 0 bytes
+budget: 24000
+headroom: 24000
+archived: 0
 ```
 
-One console script, and it is the server, so the Python operator types
-`python -m bantamkit.memory`. The two CLIs are identical bytes after substituting one for the
-other — except the wrap, because argparse's hanging indent is `len(prefix) + len(prog) + 1`. Why
-there is no third spelling lives in the `prog` row of
-[porting.md's divergence table](porting.md#where-the-two-runtimes-deliberately-differ);
+`python -m bantamkit.memory` runs the same CLI and prints the same `bantamkit-memory` name. The
+two runtimes' CLIs print identical bytes, the wrap included, with nothing substituted;
 `tools/conformance/suites/memorycli.mjs` is the gate that compares the two.
 
 ### Python package: measured detail

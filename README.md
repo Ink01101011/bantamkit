@@ -398,7 +398,7 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 | [Install](docs/install.md) | Requirements, editable install, endpoints, `BANTAMKIT_ASSETS`, measured MCP install detail |
 | [Architecture](docs/architecture.md) | The 5-layer model and the no-mixing rule |
 | [Usage](docs/usage.md) | Client, agent, tools, components, `structured()`, errors, recommended defaults |
-| [Memory](docs/memory.md) | Store layout, the four ops, dedupe and budget, layers, the operator CLI (`python -m bantamkit.memory` / `bantamkit-memory`) |
+| [Memory](docs/memory.md) | Store layout, the four ops, dedupe and budget, layers, the operator CLI (`bantamkit-memory`) |
 | [File-access graph](docs/filegraph.md) | The read ledger and the `file_graph` query tool |
 | [Eval](docs/eval.md) | Running the suite, the config matrix, [current results](docs/eval.md#current-results) |
 | [MCP](docs/mcp.md) | `bantamkit-mcp` for Claude Code, Codex and any MCP client |

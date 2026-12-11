@@ -8,6 +8,12 @@ the changes 1.0.0 makes for Python users.
 
 ## [Unreleased] — 1.0.0
 
+### Added (Python)
+
+- **A `bantamkit-memory` console script** (#316, J103-A1): `pip install bantamkit` puts the memory
+  store's operator CLI on `PATH` beside `bantamkit-mcp`, under the same name the npm package's
+  second `bin` has. It is `python -m bantamkit.memory`, which still works (entries 150-154).
+
 ### Changed (Python)
 
 Since 0.40.1, the last release, most of the Python package's core is generated from the same TypeScript the npm
@@ -20,7 +26,8 @@ entry 13 is a ruled difference where the npm package answers otherwise. Entries 
 owner's rulings of 2026-12-10 on the update check, the MCP report and the host installer: each says
 whether the new answer is the npm package's, a sentence both packages now write, or Python's answer
 that the npm package moved to (*Changed (npm)*). Entry 109 is a Python bug fixed, and entry 110 is the
-release driver's decision on the recursion limit (Python only). Each "before" answer was
+release driver's decision on the recursion limit (Python only). Entries 150-154 move the memory
+CLI's name, and the sentences that name it, to the npm package's `bantamkit-memory` (J103-A1). Each "before" answer was
 measured on the released 0.40.0 source and each "after" answer on this tree, with the same
 input. 0.40.1 changed only the host install (`hostinstall`) and the version number from 0.40.0
 and gives the same "before" answers, so below "0.40" names both releases. The 1.0.0 Python migration note,
@@ -714,6 +721,34 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `RecursionError` traceback, get the same answers. On Python 3.11 `--install`,
     `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested
     too deeply (entry 106), where it died with a `RecursionError` traceback.
+
+150. **The memory CLI calls itself `bantamkit-memory`** (#316, J103-A1; under the owner's 1.0.0
+    definition of 2026-12-11 the old name was a packaging choice, not a difference the platform
+    forces). Its help and usage line read `usage: bantamkit-memory [-h] …` (`usage: bantamkit-memory
+    status [-h] …` under a command), where 0.40 printed `usage: python -m bantamkit.memory [-h] …`;
+    a usage line long enough to wrap now wraps where the npm package's does (at `COLUMNS=80` the
+    continuation lines are indented 24 columns, not 34). Before/after: `python -m bantamkit.memory -h`
+    at `COLUMNS=80`. `python -m bantamkit.memory` still runs, and prints the new name. The answer is
+    the npm package's.
+151. **Every memory CLI error names `bantamkit-memory`** (#316, J103-A1). A usage error reads
+    `bantamkit-memory status: error: argument --budget: must be >= 1` (`status --budget 0`), where
+    0.40 printed `python -m bantamkit.memory status: error: …`, and a store the CLI cannot read
+    reads `bantamkit-memory: memory store is unreadable: …` (`status` over a `facts/` at mode 000),
+    where 0.40 printed `python -m bantamkit.memory: …`. Exit codes do not change. The answer is the
+    npm package's.
+152. **`lint` over budget suggests `bantamkit-memory compact`** (#316, J103-A1):
+    `  try: bantamkit-memory compact --store <dir> --budget 100` (`lint --budget 100` over a
+    258-byte index), where 0.40 printed `  try: python -m bantamkit.memory compact …`. The answer is
+    the npm package's.
+153. **`compact` says `restore one with: bantamkit-memory restore <name> --store <dir>`**
+    (#316, J103-A1; `compact --budget 200` over the same store), where 0.40 printed
+    `restore one with: python -m bantamkit.memory restore …`. The answer is the npm package's.
+154. **The full-index warning names `bantamkit-memory compact`** (#316, J103-A1). In
+    `bantamkit_status`, the status prompt and the footer a degraded server adds to a tool reply,
+    the `index-budget-low` sentence ends `` archive or shorten facts with `bantamkit-memory
+    compact`. `` (`--index-budget 51` after one 46-byte save), where 0.40 ended it
+    `` … with `python -m bantamkit.memory compact`. ``. The command now exists in a Python install
+    (*Added (Python)*). The answer is the npm package's.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

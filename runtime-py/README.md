@@ -82,7 +82,7 @@ Then restart the host (in Claude Code, open a new session) and ask the agent to 
 | [What it serves](#-what-it-serves) | 16 tools, three prompts, two resource templates |
 | [Requirements](#-requirements) | Python and dependencies |
 | [The asset pack](#-the-asset-pack) | `--assets-root`, `BANTAMKIT_ASSETS` |
-| [The operator CLI: `python -m bantamkit.memory`](#-the-operator-cli-python--m-bantamkitmemory) | status, lint, compact, archived, archive, restore |
+| [The operator CLI: `bantamkit-memory`](#-the-operator-cli-bantamkit-memory) | status, lint, compact, archived, archive, restore |
 | [Where the Python and Node servers differ](#-where-the-python-and-node-servers-differ) | One store; pdf/.doc/.rtf, CLI name, `build_id`, YAML only PyYAML reads |
 | [Module API](#-module-api) | `import bantamkit`: the library half, measured from the wheel |
 | [Development](#-development) | Clone, test, lint, conformance |
@@ -343,18 +343,21 @@ Contracts, schemas, eval tasks, rubrics and tool manifests ship inside the packa
 `BANTAMKIT_ASSETS` overrides it. A build that cannot find the pack fails instead of shipping
 without it.
 
-## 🧹 The operator CLI: `python -m bantamkit.memory`
+## 🧹 The operator CLI: `bantamkit-memory`
 
-Store maintenance, not served over MCP:
+Store maintenance, not served over MCP. The package installs a second console script beside
+`bantamkit-mcp`:
 
 ```bash
-python -m bantamkit.memory status     # index size, budget, headroom, archive count
-python -m bantamkit.memory lint       # exit 1 if the store is malformed or over budget
-python -m bantamkit.memory compact    # archive the stalest facts
-python -m bantamkit.memory archived   # list what compaction has moved out
-python -m bantamkit.memory archive <name>
-python -m bantamkit.memory restore <name>
+bantamkit-memory status     # index size, budget, headroom, archive count
+bantamkit-memory lint       # exit 1 if the store is malformed or over budget
+bantamkit-memory compact    # archive the stalest facts
+bantamkit-memory archived   # list what compaction has moved out
+bantamkit-memory archive <name>
+bantamkit-memory restore <name>
 ```
+
+`python -m bantamkit.memory …` runs the same CLI when the script is not on `PATH`.
 
 `archive` moves a fact out without deleting it; `restore` brings it back by name.
 Full reference: [docs/memory.md → The operator CLI](https://github.com/Ink01101011/bantamkit/blob/main/docs/memory.md#the-operator-cli).
@@ -362,14 +365,12 @@ Full reference: [docs/memory.md → The operator CLI](https://github.com/Ink0110
 ## 🔀 Where the Python and Node servers differ
 
 Both servers read and write the same on-disk store. Every feature lands in both in one change, and
-a conformance case compares their answers. Four differences are deliberate, each ruled in the
+a conformance case compares their answers. Three differences are deliberate, each ruled in the
 [divergence table](https://github.com/Ink01101011/bantamkit/blob/main/docs/porting.md#where-the-two-runtimes-deliberately-differ):
 
 - **pdf, `.doc` and `.rtf`:** this side's reader (`bantamkit.docread`) reads them, pdf with a
   stdlib reader and `.doc`/`.rtf` through macOS `/usr/bin/textutil`; the Node side refuses them
   by name.
-- **The operator CLI** is `python -m bantamkit.memory` here and `bantamkit-memory` there, in help
-  text and errors alike.
 - **`build_id`** hashes the executing tree, so it differs by construction; `assets_digest` is
   identical, and that is the one that carries meaning.
 - **Hand-edited YAML that only this side reads.** A fact file's frontmatter is read by PyYAML

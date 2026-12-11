@@ -24,7 +24,8 @@
  * `archived` and `lint` remain operator-only, as `docs/memory.md` rules.
  *
  * What the trace could not see is the OTHER surface. `runtime-py` gives the operator that
- * decision at `python -m bantamkit.memory`; `runtime-ts` gave them nothing, so an operator
+ * decision at its memory CLI (then `python -m bantamkit.memory`, `bantamkit-memory` on both
+ * runtimes since J103-A1); `runtime-ts` gave them nothing, so an operator
  * who ran `npx bantamkit-mcp` and nothing else could not compact, could not lint, and could
  * not restore an archived fact. A position that hands lifecycle to an operator and ships
  * half its runtimes without a lever is not a position. `memory/cli.ts` is that lever and
