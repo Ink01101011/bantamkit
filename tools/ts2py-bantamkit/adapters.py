@@ -15,6 +15,7 @@ import pathlib as _pathlib
 import re as _re
 import secrets as _secrets
 import stat as _stat
+import sys as _sys
 import time as _time
 import typing as _typing
 import unicodedata as _unicodedata
@@ -1241,11 +1242,39 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
+_F_BARRIERFSYNC = 85  # <sys/fcntl.h> on darwin; the `fcntl` module does not name it
+
+
+def _uv_fsync(fd):
+    """What `fs.fsyncSync` does, libuv's `uv__fs_fsync` (#351, J101-X): on darwin
+    `fcntl(fd, F_FULLFSYNC)`, which asks the drive to flush its own cache (plain fsync(2) there
+    only hands the data to the drive), then, if that fails, `fcntl(fd, F_BARRIERFSYNC)`, then
+    fsync(2); elsewhere fsync(2) (Linux: libuv's `fsync`; Windows: `os.fsync` is `_commit`, which
+    is `FlushFileBuffers`, libuv's call). A failure is the last call's OSError, as libuv reports
+    the last call's error. `fcntl.fcntl` and `os.fsync` are looked up when called, so a test that
+    patches either sees them."""
+    if _sys.platform == "darwin":
+        import fcntl as _fcntl
+
+        try:
+            _fcntl.fcntl(fd, _fcntl.F_FULLFSYNC)
+            return
+        except OSError:
+            pass
+        try:
+            _fcntl.fcntl(fd, _F_BARRIERFSYNC)
+            return
+        except OSError:
+            pass
+    _os.fsync(fd)
+
+
 def fsync_sync(fd, *_):
-    """`fs.fsyncSync(fd)` (J94-4): fsync(2) (`os.fsync`); a failure is CPython's OSError."""
+    """`fs.fsyncSync(fd)` (J94-4): libuv's fsync (`_uv_fsync`: F_FULLFSYNC on darwin, fsync(2)
+    elsewhere, J101-X); a failure is CPython's OSError."""
     if isinstance(fd, bool) or not isinstance(fd, int):
         raise TypeError("ts2py: fs.fsyncSync of anything but a descriptor is outside the subset")
-    _os.fsync(fd)
+    _uv_fsync(fd)
     return _JS_UNDEFINED
 
 
@@ -4620,7 +4649,7 @@ def _fsync_dir(directory):
     except OSError:
         return
     try:
-        _os.fsync(fd)
+        _uv_fsync(fd)
         retentionFs.syncs += 1
     except OSError:
         pass
@@ -4655,7 +4684,7 @@ class _RetentionFs(_JsObject):
             with open(tmp, "wb") as handle:
                 handle.write(gz)
                 handle.flush()
-                _os.fsync(handle.fileno())
+                _uv_fsync(handle.fileno())
                 self.syncs += 1
             _os.replace(tmp, target)
             _fsync_dir(directory)
@@ -5093,12 +5122,12 @@ def py_write_exclusive_synced(path, text, newlines, *_):
         with target.open("x", encoding="utf-8") as handle:
             handle.write(text)
             handle.flush()
-            _os.fsync(handle.fileno())
+            _uv_fsync(handle.fileno())
     else:
         with target.open("xb") as handle:
             handle.write(text.encode("utf-8"))
             handle.flush()
-            _os.fsync(handle.fileno())
+            _uv_fsync(handle.fileno())
     return _JS_UNDEFINED
 
 
@@ -5113,7 +5142,7 @@ def py_fsync_dir(directory, *_):
     except OSError:
         return False
     try:
-        _os.fsync(fd)
+        _uv_fsync(fd)
         return True
     except OSError:
         return False

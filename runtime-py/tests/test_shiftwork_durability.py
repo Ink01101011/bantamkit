@@ -8,7 +8,10 @@ hold the Python surface (`bantamkit.shiftwork`) on its own. Every test works in 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+
+import pytest
 
 from bantamkit import shiftwork as ops
 
@@ -98,9 +101,11 @@ def test_351_item1_temp_is_fsynced_before_the_rename_and_the_directory_after(tmp
     import os
     import stat
 
+    from bantamkit._generated import _ts2py_adapters as adapters
+
     path = _checkpoint(tmp_path / "cp.json")
     events = []
-    real_fsync, real_replace = os.fsync, os.replace
+    real_fsync, real_replace = adapters._uv_fsync, os.replace
 
     def fsync(fd):
         kind = "dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"
@@ -111,7 +116,8 @@ def test_351_item1_temp_is_fsynced_before_the_rename_and_the_directory_after(tmp
         events.append(f"replace {Path(b).name}")
         return real_replace(a, b, **kw)
 
-    monkeypatch.setattr(os, "fsync", fsync)
+    # J101-X: every fsync goes through `_uv_fsync` (libuv's call: F_FULLFSYNC on darwin)
+    monkeypatch.setattr(adapters, "_uv_fsync", fsync)
     monkeypatch.setattr(os, "replace", replace)
     assert _out(path)["result"] == "ok"
     assert events == ["fsync file", "replace cp.json", "fsync dir"]
@@ -123,13 +129,15 @@ def test_351_item1_a_failed_fsync_refuses_and_leaves_the_checkpoint(tmp_path, mo
     import errno
     import os
 
+    from bantamkit._generated import _ts2py_adapters as adapters
+
     path = _checkpoint(tmp_path / "cp.json")
     before = path.read_bytes()
 
     def fsync(fd):
         raise OSError(errno.EIO, os.strerror(errno.EIO))
 
-    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(adapters, "_uv_fsync", fsync)
     answer = _out(path)
     assert answer == {
         "result": "error",
@@ -138,6 +146,76 @@ def test_351_item1_a_failed_fsync_refuses_and_leaves_the_checkpoint(tmp_path, mo
     }
     assert path.read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["cp.json", "cp.json.log.jsonl"]
+
+
+def _sync_calls(monkeypatch, refuse=()):
+    """Record the calls `_uv_fsync` makes (fcntl commands, os.fsync); `refuse` names the ones
+    that fail with ENOTSUP / EIO, as a file system that does not support them would."""
+    import errno
+    import fcntl
+    import os
+
+    calls = []
+    real_fcntl, real_fsync = fcntl.fcntl, os.fsync
+
+    def fcntl_(fd, cmd, *rest):
+        name = {fcntl.F_FULLFSYNC: "F_FULLFSYNC", 85: "F_BARRIERFSYNC"}.get(cmd)
+        if name is None:
+            return real_fcntl(fd, cmd, *rest)
+        calls.append(name)
+        if name in refuse:
+            raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+        return real_fcntl(fd, cmd, *rest)
+
+    def fsync(fd):
+        calls.append("fsync")
+        if "fsync" in refuse:
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return real_fsync(fd)
+
+    monkeypatch.setattr(fcntl, "fcntl", fcntl_)
+    monkeypatch.setattr(os, "fsync", fsync)
+    return calls
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="F_FULLFSYNC is darwin's call only")
+def test_j101x_the_checkpoint_fsync_is_a_full_flush_on_darwin(tmp_path, monkeypatch):
+    """J101-X (item 2 of J101-R): Node's `fs.fsyncSync` is libuv's `uv__fs_fsync`, which on darwin
+    is `fcntl(F_FULLFSYNC)` (the drive flushes its cache); Python's `os.fsync` is plain fsync(2),
+    which does not. Both now make libuv's call. Mutation: `_uv_fsync` back to `os.fsync` and the
+    calls below are `["fsync", "fsync"]`."""
+    calls = _sync_calls(monkeypatch)
+    assert _out(_checkpoint(tmp_path / "cp.json"))["result"] == "ok"
+    assert calls == ["F_FULLFSYNC", "F_FULLFSYNC"]  # the temp, then its directory
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the fallbacks are libuv's on darwin only")
+def test_j101x_the_fsync_falls_back_as_libuv_does(tmp_path, monkeypatch):
+    """Where the file system refuses F_FULLFSYNC, libuv asks for F_BARRIERFSYNC, then fsync(2),
+    and reports the last call's error: here fsync's EIO, the existing `checkpoint unwritable`
+    sentence."""
+    import errno
+    import os
+
+    calls = _sync_calls(monkeypatch, refuse=("F_FULLFSYNC",))
+    assert _out(_checkpoint(tmp_path / "a.json"))["result"] == "ok"
+    assert calls == ["F_FULLFSYNC", "F_BARRIERFSYNC", "F_FULLFSYNC", "F_BARRIERFSYNC"]
+    calls = _sync_calls(monkeypatch, refuse=("F_FULLFSYNC", "F_BARRIERFSYNC", "fsync"))
+    path = _checkpoint(tmp_path / "b.json")
+    answer = _out(path)
+    assert calls == ["F_FULLFSYNC", "F_BARRIERFSYNC", "fsync"]
+    assert answer["reason"] == (
+        "checkpoint unwritable, last log line uncommitted: "
+        f"[Errno 5] {os.strerror(errno.EIO)}: {str(path)!r}"
+    )
+
+
+@pytest.mark.skipif(sys.platform in ("darwin", "win32"), reason="POSIX off darwin: fsync(2) alone")
+def test_j101x_the_fsync_is_plain_fsync_off_darwin(tmp_path, monkeypatch):
+    """Linux and the other POSIX systems: libuv calls fsync(2), and so does `_uv_fsync`."""
+    calls = _sync_calls(monkeypatch)
+    assert _out(_checkpoint(tmp_path / "cp.json"))["result"] == "ok"
+    assert calls == ["fsync", "fsync"]
 
 
 # ------------------------------------------------------------------------------------ item 5

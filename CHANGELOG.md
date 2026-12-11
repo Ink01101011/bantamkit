@@ -866,6 +866,14 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable, last log line
      uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the checkpoint
      as missing when it was the holder's own temp that had been removed.
+128. **Every fsync is a full flush on macOS, as Node's is** (#351, J101-X). Python synced each
+     file with `os.fsync`, plain fsync(2), which on macOS hands the data to the drive and does not
+     make the drive write its cache; Node's `fs.fsyncSync` is libuv's, which asks for
+     `fcntl(F_FULLFSYNC)` there. Python now makes libuv's calls (F_FULLFSYNC, then
+     F_BARRIERFSYNC, then fsync(2) where a file system refuses the first) for the checkpoint temp
+     and its directory, the draft's files, the retention archive and the skill file writes; on
+     Linux both make fsync(2), on Windows both `FlushFileBuffers`. Answers do not change; a
+     `clock_out` costs more on macOS (see `docs/shiftwork.md`, *Durability*).
 
 ### Changed (npm)
 

@@ -90,6 +90,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
 from bantamkit import shiftwork
+from bantamkit._generated import _ts2py_adapters as _adapters
 
 
 def b64(text: str) -> str:
@@ -166,6 +167,17 @@ def _j93_arg(text: str | None):
 
 _TEMP = re.compile(r"\.\d+\.[0-9a-f]{8}\.tmp$")
 _SAVED = {"fsync": os.fsync, "replace": os.replace, "rename": os.rename, "write": os.write}
+# J101-X (#351): every fsync the generated code makes goes through the adapters' `_uv_fsync`
+# (libuv's: F_FULLFSYNC on darwin), so the trace swaps it, as Node's swaps `fs.fsyncSync`.
+# A tree before J101-X has no `_uv_fsync`: its syncs are `os.fsync`, which the trace swaps instead.
+_SAVED_SYNC = getattr(_adapters, "_uv_fsync", None)
+try:
+    import fcntl as _fcntl
+
+    _SAVED_FCNTL = _fcntl.fcntl
+except ImportError:  # Windows: no fcntl, and `_uv_fsync` never asks for it there
+    _fcntl = None
+    _SAVED_FCNTL = None
 _TRACE: list[str] | None = None
 #: the bytes `rob-lock-after-acquire` puts in a lock: another writer's, on another host
 _ROBBER = b"1\nrobber.invalid\nfedcba9876543210\n"
@@ -228,6 +240,10 @@ def _fault(kind: str, root: Path):
     global _TRACE
     if kind == "off":
         os.fsync, os.replace, os.rename, os.write = (_SAVED[k] for k in ("fsync", "replace", "rename", "write"))
+        if _SAVED_SYNC is not None:
+            _adapters._uv_fsync = _SAVED_SYNC
+        if _fcntl is not None:
+            _fcntl.fcntl = _SAVED_FCNTL
         trace, _TRACE = _TRACE, None
         return trace
     if kind == "trace":
@@ -244,7 +260,7 @@ def _fault(kind: str, root: Path):
 
         def fsync(fd):
             trace.append(f"fsync {_templess(_name_of_inode(root, os.fstat(fd).st_ino))}")
-            return _SAVED["fsync"](fd)
+            return (_SAVED_SYNC or _SAVED["fsync"])(fd)
 
         def replace(a, b, **kw):
             trace.append(f"rename {inside(a)} -> {inside(b)}")
@@ -254,7 +270,34 @@ def _fault(kind: str, root: Path):
             trace.append(f"rename {inside(a)} -> {inside(b)}")
             return _SAVED["rename"](a, b, **kw)
 
-        os.fsync, os.replace, os.rename = fsync, replace, rename
+        if _SAVED_SYNC is not None:
+            _adapters._uv_fsync = fsync
+        else:
+            os.fsync = fsync
+        os.replace, os.rename = replace, rename
+    elif kind == "trace-sync-kind":
+        # J101-X (#351 item 2 of J101-R): which call each fsync is, as the OS receives it: the
+        # fcntl commands (F_FULLFSYNC, F_BARRIERFSYNC) and plain fsync(2)
+        _TRACE = []
+        trace = _TRACE
+
+        def named(fd) -> str:
+            return _templess(_name_of_inode(root, os.fstat(fd).st_ino))
+
+        def fcntl_(fd, cmd, *rest):
+            if _fcntl is not None and cmd == getattr(_fcntl, "F_FULLFSYNC", None):
+                trace.append(f"F_FULLFSYNC {named(fd)}")
+            elif cmd == 85:
+                trace.append(f"F_BARRIERFSYNC {named(fd)}")
+            return _SAVED_FCNTL(fd, cmd, *rest)
+
+        def fsync_(fd):
+            trace.append(f"fsync {named(fd)}")
+            return _SAVED["fsync"](fd)
+
+        if _fcntl is not None:
+            _fcntl.fcntl = fcntl_
+        os.fsync = fsync_
     elif kind == "rob-lock-after-acquire":
 
         def write(fd, data):

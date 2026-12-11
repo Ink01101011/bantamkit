@@ -855,6 +855,18 @@ add({
   agree: true,
   literal: [[2, (v) => v, [`fsync ${TEMP_OF('checkpoint.json')}`, `rename ${TEMP_OF('checkpoint.json')} -> checkpoint.json`, 'fsync .']]],
 });
+// J101-X (item 2 of J101-R): each of those fsyncs is the call Node's is (libuv's `uv__fs_fsync`):
+// F_FULLFSYNC on darwin, which flushes the drive's cache; 1d62ab44's Python made plain fsync(2)
+// there, which does not, so a power cut could still lose a checkpoint Python had renamed.
+// Windows is not run (no fcntl; both sides call FlushFileBuffers by their sources).
+const SYNC = process.platform === 'darwin' ? 'F_FULLFSYNC' : 'fsync';
+add({
+  name: 'j101/fsync-is-libuvs-call-on-this-platform',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('trace-sync-kind'), OUT(), FAULT('off')],
+  agree: true,
+  literal: [[2, (v) => v, [`${SYNC} ${TEMP_OF('checkpoint.json')}`, `${SYNC} .`]]],
+});
 {
   const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
   const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
@@ -1154,6 +1166,17 @@ function fault(kind, root) {
       };
       tracing.push(`rename ${inside(a)} -> ${inside(b)}`);
       return SAVED.renameSync(a, b);
+    };
+  } else if (kind === 'trace-sync-kind') {
+    // J101-X (#351, item 2 of J101-R): the call the OS receives for each `fs.fsyncSync`. Node does
+    // not expose it; this is libuv's `uv__fs_fsync` as written: F_FULLFSYNC on darwin (it falls
+    // back to F_BARRIERFSYNC, then fsync(2), only where the file system refuses it), fsync(2)
+    // elsewhere. The reference traces the calls CPython actually makes.
+    tracing = [];
+    const how = process.platform === 'darwin' ? 'F_FULLFSYNC' : 'fsync';
+    fs.fsyncSync = (fd) => {
+      tracing.push(`${how} ${templess(nameOfInode(root, fs.fstatSync(fd, { bigint: true }).ino))}`);
+      return SAVED.fsyncSync(fd);
     };
   } else if (kind === 'rob-lock-after-acquire') {
     // the moment a lock is written, another writer's bytes replace it: a holder robbed at once
