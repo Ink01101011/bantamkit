@@ -3017,6 +3017,8 @@ New rows (`hookio.ts`, kind `function`), each so a runtime keeps its own answer:
 code points on Python) and `mirrorRefusal` → `hook_mirror_refusal` (Node catches every error the
 mirror's save throws; Python re-raises an `OSError`, the hand-written answer, held for J95-F: owner
 ruling H3 of 2026-12-05 is "as Node"; J95-F removed the row).
+J103-A2 removed `promptChars` and `cutOut` (`hook_cut_out`) too: the dispatch counts and cuts by
+code point on both (`[...prompt].length`, `pysem.pyCut`), which ts2py compiles.
 
 Widened (`tools/ts2py-bantamkit/adapters.py`, probe `tests/j95_7b.rs` against Node v26.13.0, each
 piece red under a mutation): `write_file_sync(fd, string)` writes the string's UTF-8 (a lone

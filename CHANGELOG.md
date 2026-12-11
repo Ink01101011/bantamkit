@@ -27,7 +27,9 @@ owner's rulings of 2026-12-10 on the update check, the MCP report and the host i
 whether the new answer is the npm package's, a sentence both packages now write, or Python's answer
 that the npm package moved to (*Changed (npm)*). Entry 109 is a Python bug fixed, and entry 110 is the
 release driver's decision on the recursion limit (Python only). Entries 150-154 move the memory
-CLI's name, and the sentences that name it, to the npm package's `bantamkit-memory` (J103-A1). Each "before" answer was
+CLI's name, and the sentences that name it, to the npm package's `bantamkit-memory` (J103-A1).
+Entry 155 is one sentence both packages now raise for `install` arguments of the wrong type
+(J103-A2). Each "before" answer was
 measured on the released 0.40.0 source and each "after" answer on this tree, with the same
 input. 0.40.1 changed only the host install (`hostinstall`) and the version number from 0.40.0
 and gives the same "before" answers, so below "0.40" names both releases. The 1.0.0 Python migration note,
@@ -749,6 +751,18 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     compact`. `` (`--index-budget 51` after one 46-byte save), where 0.40 ended it
     `` … with `python -m bantamkit.memory compact`. ``. The command now exists in a Python install
     (*Added (Python)*). The answer is the npm package's.
+155. **`hostinstall.install` refuses a command that is not a string or args that are not a list**
+    (#316, J103-A2; the owner's ruling of 2026-12-10 that kept each package's own sentence is
+    superseded by the 1.0.0 definition). It raises `TypeError: install takes the command as a
+    string and its args as a list`, after the unknown-host check and before anything is read,
+    written or run. Measured on 9f6d2e04 (not on the 0.40 source, whose hand-written `entry_for`
+    began with the same `list(args)`; read, not run): `install("cursor", "/x", None)` raised `TypeError: 'NoneType' object
+    is not iterable`, `install("cursor", "/x", "ab")` installed the args `["a", "b"]`,
+    `install("cursor", "/x", ("a",))` installed `["a"]`, `install("cursor", None, [])` wrote
+    `"command": null` (the report said `command: None`) and `install("claude", "/x", None)` ran
+    `claude` (with no `claude` on PATH: refused as not on PATH). A list of args is installed as
+    before. The sentence
+    is new on both packages (*Changed (npm)*, entry 65).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -861,7 +875,9 @@ G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2); entry 21 is its XML parser (owner rul
 and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner ruling G8 DC6 of
 2026-12-10, J98-2); entry 23 is the repo map's paths (owner ruling G8 of 2026-12-10, the repomap
 path calls, J98-3), entry 24 its non-integer options (the repomap non-integer calls, J98-3); entries from 30 are the install group (owner rulings of
-2026-12-10, #316 G9, J97-L). Each was measured on the 0.40.0 source and on this tree,
+2026-12-10, #316 G9, J97-L). Entries from 60 move the npm package to the Python package's answer, or
+to one sentence both now give, under the owner's 1.0.0 definition of 2026-12-11 (#316, J103-A2).
+Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -1063,6 +1079,49 @@ Node v26.13.0, with the same input:
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
     said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with
     an uncaught `Error`. The OS text after the colon is each package's own (D14).
+
+60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
+    J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that
+    compacts puts the first 600 code points of the compact report into `additionalContext`, and
+    the hook log's `out` holds the first 400, as the Python package does: every astral character
+    before the cut cost one character. Over a project directory named with eight emoji (16 facts,
+    `--index-budget 300`): `additionalContext` 659 code points before, 667 now; `out` 392 before,
+    400 now.
+61. **The hook log's prompt fingerprint counts code points** (#316, J103-A2): `chars` in the
+    `UserPromptSubmit` record is `[...prompt].length`, as the Python package's `len(prompt)`, not
+    `prompt.length`. A 62-code-point prompt holding three emoji: 65 before, 62 now; `sha256` and
+    `bytes` do not change.
+62. **The hook log's `nativeError` is CPython's OS sentence** (#316, J103-A2; job62's ruled
+    difference superseded). A `SessionStart` export into a directory that is not there
+    (`CLAUDE_COWORK_MEMORY_PATH_OVERRIDE`) logs `[Errno 2] No such file or directory: '<dir>/alpha.md'`,
+    as the Python package does, where it logged `ENOENT: no such file or directory, open
+    '<dir>/alpha.md'`. Every hook log line that holds a caught file-system error (`warn`, `error`,
+    `reason`) is spelled the same way.
+63. **A hook cwd holding a NUL logs CPython's `ValueError`** (#316, J103-A2; the owner's G7-2
+    ruling of 2026-12-10 superseded). `SessionStart` warns `lstat: embedded null character in
+    path` (twice), `UserPromptSubmit` logs `ValueError: lstat: embedded null character in path`
+    and `Stop` dream-skips with that text, as the Python package does; they logged `[Errno 0]
+    ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null
+    bytes. Received '…'` (on `UserPromptSubmit` as an `OSError`). The exported `pyResolve` raises
+    that `ValueError` for a path holding a NUL (`stat: …` when a symlink loop comes first), where
+    it answered the path.
+64. **`--install`, `--install-hooks` and `--remove-hooks` give CPython's OS text in a refusal**
+    (#316, J103-A2; the owner's D14 ruling of 2026-12-10 superseded). After `cannot read <path>: `,
+    `cannot write <path>: ` and `cannot back up <path>: ` the text is the Python package's:
+    `[Errno 13] Permission denied: '<path>'` for a host file at mode 000 (it was `EACCES:
+    permission denied, open '<path>'`), and for a directory that cannot be searched (`…, stat
+    '<path>'`); `[Errno 21] Is a directory: '<path>'` for a host file that is a directory (`EISDIR:
+    illegal operation on a directory, read`); `[Errno 17] File exists: '<dir>'` for a parent that
+    is a file (`EEXIST: file already exists, mkdir '<dir>'`); `[Errno 13] Permission denied:
+    '<path>.backup-<date>'` for a read-only directory, naming the backup only (`EACCES: permission
+    denied, copyfile '<path>' -> '<path>.backup-<date>'`).
+65. **`install` refuses a command that is not a string or args that are not a list** (#316,
+    J103-A2): `TypeError: install takes the command as a string and its args as a list`, the
+    sentence the Python package now raises too (*Changed (Python)*, entry 155), after the
+    unknown-host check. `install("cursor", "/x", null)` threw `TypeError: args is not iterable`,
+    `install("cursor", "/x", "ab")` `TypeError: args.join is not a function`, `install("cursor",
+    null, [])` wrote `"command": null`, and `install("claude", "/x", null)` threw `args is not
+    iterable`.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
