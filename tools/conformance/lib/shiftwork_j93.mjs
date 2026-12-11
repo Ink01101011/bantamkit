@@ -29,7 +29,10 @@
  * POSIX only: the specs plant symlinks and read modes the way the `shiftwork` suite's own symlink
  * session does, and that session is withheld on win32 for the same reason.
  */
-import { mkdirSync, readFileSync, readdirSync, lstatSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, readFileSync, readdirSync, lstatSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { hostname } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
@@ -788,6 +791,51 @@ const draftSpecs = [];
   });
 }
 
+// ============================================================== J101-1 (#351): lock and write durability
+//
+// Each block below is red on 2ea1bd8e (the tree before #351) and green after; the commit that
+// added it says which item it pins. `fault` and `lock` are the two verbs J101-1 added to both
+// runners: `lock` plants a lock whose holder is a reaped child (`dead`), this process (`live`) or
+// a pid as given, on this host, another one or none (0.40.x's `<pid>\n`); `fault` traces or fails
+// an OS call (`trace`, `lock-write-enospc`, `off` answering the trace).
+const LOCK = (path, pid, host = 'here') => ({ fn: 'lock', path, pid, host });
+const FAULT = (kind) => ({ fn: 'fault', kind });
+const isRefusedAsUnreadable = (v) => typeof v.reason === 'string' && v.reason.startsWith('checkpoint unreadable: ');
+const leftIn = (name) => (v, raw, files) => Object.prototype.hasOwnProperty.call(files, name);
+
+// ---- item 7: a checkpoint path of '' or '.' names the working directory. clock_out took the
+// lock `<cwd>.lock` in the PARENT directory before the read refused the path, so a lock held
+// there (here pid 1's, alive, 0.40.x-shaped) made it wait LOCK_WAIT_MS and answer `checkpoint
+// locked by another clock-out`. Now every tool refuses before any lock, with the sentence the
+// read has always answered (an errno sentence, so it is held by its head, not pinned), and the
+// lock in the parent is never touched; draft answers its existing `already exists`.
+for (const [label, cp] of [['empty', ''], ['dot', '.'], ['dot-slash', './']]) {
+  add({
+    name: `j101/working-directory-checkpoint-${label}`,
+    files: { ...ckpt(baseDoc()), 'work/keep': b64('x') },
+    cwd: '@DIR@/work',
+    target: cp,
+    calls: [LOCK('work.lock', 1, 'none'), OUT(), ST(), PL(), IN()],
+    agree: true,
+    literal: [[1, isRefusedAsUnreadable, true], [1, leftIn('work.lock'), true], [2, isRefusedAsUnreadable, true], [3, isRefusedAsUnreadable, true], [4, isRefusedAsUnreadable, true]],
+  });
+}
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  for (const [label, cp] of [['dot', '.'], ['dot-slash', './']]) {
+    draftSpecs.push({
+      name: `j101/draft-working-directory-checkpoint-${label}`,
+      files: { 'work/keep': b64('x') },
+      cwd: '@DIR@/work',
+      calls: [LOCK('work.lock', 1, 'none'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: cp, briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+      agree: true,
+      literal: [[1, leftIn('work.lock'), true], [1, leftIn('b/a.md'), false]],
+    });
+  }
+}
+
 export const J93_SPECS = specs;
 export const J93_DRAFT_SPECS = draftSpecs;
 
@@ -820,6 +868,126 @@ function normal(step) {
 
 const withDir = (v, dir) => JSON.parse(JSON.stringify(v).split('@DIR@').join(dir.replace(/\\/g, '\\\\').replace(/"/g, '\\"')));
 
+// ---- J101-1 (#351): the lock a spec plants, and the OS calls a spec traces or fails, per side.
+
+/**
+ * A pid no process holds: a child this harness started and reaped. Each side makes its own, so
+ * the snapshot masks it (`<dead>`), as it masks this process's own pid (`<live>`) and the host.
+ */
+function deadPid() {
+  const r = spawnSync(process.execPath, ['-e', '0']);
+  return r.pid;
+}
+
+/**
+ * `{fn: 'lock', path, pid, host, nonce}`: plant `path` as a lock file. `pid` is `dead`, `live` (this
+ * process) or a number; `host` is `here`, `other` or `none` (a 0.40.x lock: `<pid>\n` alone); the
+ * nonce, when asked for, is a fixed one. `raw` plants the bytes as given instead.
+ */
+function lockText(call, subs) {
+  if (call.raw !== undefined) return Buffer.from(call.raw, 'base64');
+  let pid = call.pid;
+  if (pid === 'dead') {
+    pid = deadPid();
+    subs.set(String(pid), '<dead>');
+  } else if (pid === 'live') {
+    pid = process.pid;
+    subs.set(String(pid), '<live>');
+  }
+  if (call.host === 'none') return `${pid}\n`;
+  const host = call.host === 'here' ? hostname() : 'host-that-is-not-this-one.invalid';
+  if (call.host === 'here') subs.set(host, '<host>');
+  return `${pid}\n${host}\n${'0123456789abcdef'}\n`;
+}
+
+/** The snapshot with every lock-like file's pids and host masked (`lockText`). */
+function masked(files, subs) {
+  if (subs.size === 0) return files;
+  const out = {};
+  for (const [name, content] of Object.entries(files)) {
+    if (!/\.(lock|steal)$/.test(name) || content.startsWith('->')) {
+      out[name] = content;
+      continue;
+    }
+    const text = Buffer.from(content, 'base64').toString('utf8');
+    const lines = text.split('\n').map((line) => subs.get(line) ?? line);
+    out[name] = Buffer.from(lines.join('\n'), 'utf8').toString('base64');
+  }
+  return out;
+}
+
+/** The name, relative to `root`, of the entry under it with this inode, or `null`. */
+function nameOfInode(root, ino) {
+  const walk = (d) => {
+    if (lstatSync(d, { bigint: true }).ino === ino) return relative(root, d) || '.';
+    let names = [];
+    try {
+      names = readdirSync(d).sort();
+    } catch {
+      return null;
+    }
+    for (const n of names) {
+      const p = join(d, n);
+      const st = lstatSync(p, { bigint: true });
+      if (st.ino === ino) return relative(root, p);
+      if (st.isDirectory()) {
+        const hit = walk(p);
+        if (hit !== null) return hit;
+      }
+    }
+    return null;
+  };
+  return walk(root);
+}
+
+const TEMP = /\.\d+\.[0-9a-f]{8}\.tmp$/;
+const templess = (name) => (name === null ? '(outside)' : name.replace(TEMP, '.<pid>.<random>.tmp'));
+const SAVED = { fsyncSync: fs.fsyncSync, renameSync: fs.renameSync, writeSync: fs.writeSync };
+let tracing = null;
+
+/**
+ * `{fn: 'fault', kind}`: `trace` records each fsync (of what, by inode) and rename under the case
+ * directory; `lock-write-enospc` makes a write to an open `*.lock` file fail ENOSPC; `off` puts the
+ * calls back and answers the trace. Node's own `fs` exports are swapped (`syncBuiltinESMExports`),
+ * so the compiled modules' named imports see it; the reference swaps `os.fsync` / `os.replace` /
+ * `os.write` the same way.
+ */
+function fault(kind, root) {
+  if (kind === 'off') {
+    Object.assign(fs, SAVED);
+    syncBuiltinESMExports();
+    const trace = tracing;
+    tracing = null;
+    return trace;
+  }
+  if (kind === 'trace') {
+    tracing = [];
+    fs.fsyncSync = (fd) => {
+      tracing.push(`fsync ${templess(nameOfInode(root, fs.fstatSync(fd, { bigint: true }).ino))}`);
+      return SAVED.fsyncSync(fd);
+    };
+    const real = fs.realpathSync(root);
+    fs.renameSync = (a, b) => {
+      const inside = (p) => {
+        for (const r of [root, real]) if (String(p).startsWith(`${r}/`)) return templess(relative(r, String(p)));
+        return '(outside)';
+      };
+      tracing.push(`rename ${inside(a)} -> ${inside(b)}`);
+      return SAVED.renameSync(a, b);
+    };
+  } else if (kind === 'lock-write-enospc') {
+    fs.writeSync = (fd, ...rest) => {
+      const name = nameOfInode(root, fs.fstatSync(fd, { bigint: true }).ino);
+      if (name !== null && name.endsWith('.lock')) {
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', errno: -28, syscall: 'write' });
+      }
+      return SAVED.writeSync(fd, ...rest);
+    };
+  } else throw new Error(`unknown fault ${kind}`);
+  syncBuiltinESMExports();
+  return null;
+}
+
 /** Run `list` on each side over the same directories; answers `{ py, nd, dirs }`. */
 export async function j93Run(ctx, list, refPath, label) {
   const dist = pathToFileURL(join(ctx.runtimeTs, 'dist', '/'));
@@ -830,7 +998,8 @@ export async function j93Run(ctx, list, refPath, label) {
     name: s.name,
     dir: dirs[i],
     files: s.files,
-    target: s.target ? s.target.split('@DIR@').join(dirs[i]) : null,
+    target: typeof s.target === 'string' ? s.target.split('@DIR@').join(dirs[i]) : null,
+    cwd: s.cwd ? s.cwd.split('@DIR@').join(dirs[i]) : null,
     calls: list[i].calls.map((c) => {
       const x = withDir(c, dirs[i]);
       return x.fn === 'draft' ? { ...x, args: J(x.args) } : x;
@@ -877,8 +1046,14 @@ export async function j93Run(ctx, list, refPath, label) {
         /* the same setup failure as the reference's */
       }
     }
-    const target = c.target || join(c.dir, 'checkpoint.json');
+    const target = c.target ?? join(c.dir, 'checkpoint.json');
     const steps = [];
+    const home = process.cwd();
+    const subs = new Map();
+    if (c.cwd) {
+      mkdirSync(c.cwd, { recursive: true });
+      process.chdir(c.cwd);
+    }
     for (const call of c.calls) {
       let r;
       try {
@@ -906,13 +1081,19 @@ export async function j93Run(ctx, list, refPath, label) {
         } else if (call.fn === 'mkdir') mkdirSync(join(c.dir, call.path), { recursive: true });
         else if (call.fn === 'symlink') symlinkSync(call.to, join(c.dir, call.link));
         else if (call.fn === 'utime') utimesSync(join(c.dir, call.path), call.t, call.t);
-        else throw new Error(`unknown j93 fn ${call.fn}`);
+        else if (call.fn === 'lock') writeFileSync(join(c.dir, call.path), lockText(call, subs));
+        else if (call.fn === 'fault') {
+          const trace = fault(call.kind, c.dir);
+          if (trace !== null) v = parseJson(JSON.stringify(trace));
+        } else throw new Error(`unknown j93 fn ${call.fn}`);
         r = { value: v === null ? null : dumpJson(v) };
       } catch (e) {
         r = { raised: e?.constructor?.name ?? 'Error', msg: String(e?.message ?? e) };
       }
-      steps.push({ r, files: snapshot(c.dir) });
+      steps.push({ r, files: masked(snapshot(c.dir), subs) });
     }
+    fault('off', c.dir);
+    process.chdir(home);
     return { name: c.name, steps };
   });
   for (const d of dirs) rmSync(d, { recursive: true, force: true });

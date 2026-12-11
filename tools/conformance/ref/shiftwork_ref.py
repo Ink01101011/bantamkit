@@ -76,8 +76,13 @@ carried as a ruled case in the suite and never reaches here.
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
+import re
+import socket
+import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -156,6 +161,113 @@ def _j93_arg(text: str | None):
     return None if text is None else json.loads(unb64(text))
 
 
+# ---- J101-1 (#351): the lock a spec plants, and the OS calls a spec traces or fails (the Node
+# runner's `lockText`, `masked` and `fault`, call for call).
+
+_TEMP = re.compile(r"\.\d+\.[0-9a-f]{8}\.tmp$")
+_SAVED = {"fsync": os.fsync, "replace": os.replace, "rename": os.rename, "write": os.write}
+_TRACE: list[str] | None = None
+
+
+def _dead_pid() -> int:
+    child = subprocess.Popen([sys.executable, "-c", "0"])
+    child.wait()
+    return child.pid
+
+
+def _lock_text(call: dict, subs: dict[str, str]) -> bytes:
+    if call.get("raw") is not None:
+        return base64.b64decode(call["raw"])
+    pid = call["pid"]
+    if pid == "dead":
+        pid = _dead_pid()
+        subs[str(pid)] = "<dead>"
+    elif pid == "live":
+        pid = os.getpid()
+        subs[str(pid)] = "<live>"
+    if call["host"] == "none":
+        return f"{pid}\n".encode()
+    host = socket.gethostname() if call["host"] == "here" else "host-that-is-not-this-one.invalid"
+    if call["host"] == "here":
+        subs[host] = "<host>"
+    return f"{pid}\n{host}\n0123456789abcdef\n".encode()
+
+
+def _masked(files: dict[str, str], subs: dict[str, str]) -> dict[str, str]:
+    if not subs:
+        return files
+    out = {}
+    for name, content in files.items():
+        if not name.endswith((".lock", ".steal")) or content.startswith("->"):
+            out[name] = content
+            continue
+        lines = base64.b64decode(content).decode("utf-8").split("\n")
+        out[name] = b64b("\n".join(subs.get(line, line) for line in lines).encode("utf-8"))
+    return out
+
+
+def _name_of_inode(root: Path, ino: int) -> str | None:
+    if os.lstat(root).st_ino == ino:
+        return "."
+    for p in sorted(root.rglob("*")):
+        try:
+            if os.lstat(p).st_ino == ino:
+                return str(p.relative_to(root))
+        except OSError:
+            continue
+    return None
+
+
+def _templess(name: str | None) -> str:
+    return "(outside)" if name is None else _TEMP.sub(".<pid>.<random>.tmp", name)
+
+
+def _fault(kind: str, root: Path):
+    global _TRACE
+    if kind == "off":
+        os.fsync, os.replace, os.rename, os.write = (_SAVED[k] for k in ("fsync", "replace", "rename", "write"))
+        trace, _TRACE = _TRACE, None
+        return trace
+    if kind == "trace":
+        _TRACE = []
+        trace = _TRACE
+        real = Path(os.path.realpath(root))
+
+        def inside(p) -> str:
+            p = os.fspath(p)
+            for r in (str(root), str(real)):
+                if p.startswith(r + os.sep):
+                    return _templess(os.path.relpath(p, r))
+            return "(outside)"
+
+        def fsync(fd):
+            trace.append(f"fsync {_templess(_name_of_inode(root, os.fstat(fd).st_ino))}")
+            return _SAVED["fsync"](fd)
+
+        def replace(a, b, **kw):
+            trace.append(f"rename {inside(a)} -> {inside(b)}")
+            return _SAVED["replace"](a, b, **kw)
+
+        def rename(a, b, **kw):
+            trace.append(f"rename {inside(a)} -> {inside(b)}")
+            return _SAVED["rename"](a, b, **kw)
+
+        os.fsync, os.replace, os.rename = fsync, replace, rename
+    elif kind == "lock-write-enospc":
+
+        def write(fd, data):
+            st = os.fstat(fd)
+            name = _name_of_inode(root, st.st_ino) if stat.S_ISREG(st.st_mode) else None
+            if name is not None and name.endswith(".lock"):
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            return _SAVED["write"](fd, data)
+
+        os.write = write
+    else:  # pragma: no cover - a typo in the suite, not a difference
+        raise SystemExit(f"unknown fault {kind!r}")
+    return None
+
+
 def j93_case(case: dict) -> list[dict]:
     """One `j93` case: set up, then run each call, catching whatever it raises (see the module docstring)."""
     root = Path(case["dir"])
@@ -167,8 +279,22 @@ def j93_case(case: dict) -> list[dict]:
             p.write_bytes(base64.b64decode(content))
         except OSError:
             pass
-    target = case.get("target") or str(root / "checkpoint.json")
+    target = case["target"] if case.get("target") is not None else str(root / "checkpoint.json")
     steps = []
+    home = os.getcwd()
+    subs: dict[str, str] = {}
+    if case.get("cwd"):
+        Path(case["cwd"]).mkdir(parents=True, exist_ok=True)
+        os.chdir(case["cwd"])
+    try:
+        _j93_calls(case, root, target, steps, subs)
+    finally:
+        _fault("off", root)
+        os.chdir(home)
+    return steps
+
+
+def _j93_calls(case: dict, root: Path, target: str, steps: list[dict], subs: dict[str, str]) -> None:
     for call in case["calls"]:
         fn = call["fn"]
         try:
@@ -207,13 +333,16 @@ def j93_case(case: dict) -> list[dict]:
                 os.symlink(call["to"], root / call["link"])
             elif fn == "utime":
                 os.utime(root / call["path"], (call["t"], call["t"]))
+            elif fn == "lock":
+                (root / call["path"]).write_bytes(_lock_text(call, subs))
+            elif fn == "fault":
+                value = _fault(call["kind"], root)
             else:  # pragma: no cover - a typo in the suite, not a difference
                 raise SystemExit(f"unknown j93 fn {fn!r}")
             answer = {"value": None if value is None else json.dumps(value)}
         except BaseException as e:  # noqa: BLE001 - what is raised IS the measurement
             answer = {"raised": type(e).__name__, "msg": str(e)}
-        steps.append({"r": answer, "files": _snapshot(root)})
-    return steps
+        steps.append({"r": answer, "files": _masked(_snapshot(root), subs)})
 
 
 def main() -> None:

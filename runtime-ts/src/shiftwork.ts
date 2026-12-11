@@ -1124,6 +1124,8 @@ export function clockOut(
   if (unnamed !== null) return unnamed;
   const wrongKind = argumentsRefusal(handoffPatch, options.followUps, options.agreements);
   if (wrongKind !== null) return errorResult(wrongKind);
+  const here = workingDirectoryRefusal(path);
+  if (here !== null) return here;
   const real = realTarget(path);
   const lock = `${real}.lock`;
   const { held, refusal: locked } = acquireLock(lock, options.lockWaitMs ?? LOCK_WAIT_MS);
@@ -1139,6 +1141,19 @@ export function clockOut(
       }
     }
   }
+}
+
+/**
+ * #351 item 7: a checkpoint path of `''` or `.` (anything `pyJoin` folds to `.`) names the working
+ * directory, and `realTarget` resolves it to the directory itself, so the lock beside it was
+ * `<cwd>.lock`, taken in the PARENT of the working directory before the read refused the path.
+ * It is refused here, before any lock, with the sentence the read has always answered for it
+ * (`checkpoint unreadable: [Errno 21] Is a directory: '.'` on POSIX): no answer moves, only the
+ * lock in the parent is gone. `..` and `a/..` are not this case and keep their answers.
+ */
+function workingDirectoryRefusal(path: string): PyValue | null {
+  // A directory never reads, so the refusal is always there; were it not, nothing changes.
+  return path === '.' ? readValid(path).refusal : null;
 }
 
 /**
@@ -1552,6 +1567,11 @@ function draftWrite(
     if (LONE_SURROGATE.test(brief.bytes)) {
       return draftError(`brief ${brief.path} unwritable: its text holds a lone surrogate, which UTF-8 cannot encode`, []);
     }
+  }
+  // #351 item 7: `.` (or `./`) is the working directory, which exists: the answer below the lock,
+  // given before it, so no `<cwd>.lock` is taken in the parent (`workingDirectoryRefusal`).
+  if (pyJoin(checkpoint) === '.') {
+    return draftError(`checkpoint ${checkpoint} already exists; shiftwork_draft never overwrites a job`, []);
   }
   const real = realTarget(checkpoint);
   try {
