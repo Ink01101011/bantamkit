@@ -326,7 +326,7 @@ export class Document {
     }
     const numeric = typeof key === 'number' ? key : /^[0-9]+$/.test(key.replace(/^-+/, '')) ? pyInt(key) : null;
     if (numeric !== null) {
-      if (numeric >= 0 && numeric < this.parts.length) return this.parts[numeric] as Part;
+      if (numeric >= 0 && numeric < this.parts.length) return this.parts[Number(numeric)] as Part;
     }
     const names = this.parts.map((p) => pyRepr(p.name)).join(', ');
     const shown = typeof key === 'number' ? String(key) : pyRepr(key);
@@ -868,7 +868,8 @@ function dateFormats(zf: ZipReader): string[] {
     if (isUnreadableOptional(err)) return [];
     throw err;
   }
-  const custom = new Map<number, string>();
+  // A `numFmtId` past 2**53 is a `bigint` (`pyInt`), a key of its own, as `int()`'s is.
+  const custom = new Map<number | bigint, string>();
   for (const node of root.iter(NS_S + 'numFmt')) {
     const id = pyInt(node.get('numFmtId') || '-1');
     if (id === null) continue;
@@ -884,6 +885,8 @@ function dateFormats(zf: ZipReader): string[] {
     }
     const code = custom.get(fmtId);
     if (code !== undefined) out.push(isDateFormat(code) ? code : '');
+    // A `bigint` id (past 2**53) is no built-in one.
+    else if (typeof fmtId !== 'number') out.push('');
     else if (BUILTIN_DATE_FORMATS.has(fmtId)) out.push(BUILTIN_DATE_FORMATS.get(fmtId) as string);
     else if (isLocaleDateId(fmtId)) out.push(`built-in numFmtId ${fmtId} (locale-dependent date)`);
     else out.push('');

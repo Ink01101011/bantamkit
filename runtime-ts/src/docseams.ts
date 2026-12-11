@@ -146,8 +146,11 @@ function digitValue(ch: string): number {
  * string '١٢'". `_` between digit groups, a sign, and Unicode whitespace around are `int()`'s
  * too. A decimal string past 4300 digits is `ValueError` since CPython 3.11 (the cap
  * `mcpserver._ArgMetadata` documents), and is `null` here rather than `Infinity`.
+ *
+ * Past 2**53 the value is a `bigint`, exact, as `int()` is (J103-A4, J102-A U5); a number until
+ * then, rounded (`'9' * 30` read `1e+30`), so two keys past 2**53 could meet on Node only.
  */
-export function pyInt(text: string): number | null {
+export function pyInt(text: string): number | bigint | null {
   const m = PY_INT.exec(text);
   if (!m) return null;
   const digits = (m[2] as string).replace(/_/g, '');
@@ -155,6 +158,10 @@ export function pyInt(text: string): number | null {
   let ascii = '';
   for (const ch of digits) ascii += digitValue(ch);
   const n = Number(ascii);
+  if (!Number.isSafeInteger(n)) {
+    const big = BigInt(ascii);
+    return m[1] === '-' ? -big : big;
+  }
   return m[1] === '-' ? -n : n;
 }
 
@@ -689,6 +696,16 @@ export class ZipNameNotUtf8 extends Error {
 }
 
 
+/**
+ * `ZipFile.getinfo`'s `KeyError` for a member the archive does not hold, as a `RangeError` whose
+ * message is the KeyError's `str` (J103-A4, J102-A U5): `repr` of the sentence, so it is quoted
+ * (`"There is no item named 'nope' in the archive"`), as the Python half restates it. Until
+ * J103-A4 Node's sentence was bare.
+ */
+function missingItem(name: string): RangeError {
+  return new RangeError(pyRepr(`There is no item named ${pyRepr(name)} in the archive`));
+}
+
 /** `zipfile.ZipFile` read-only: the central directory, and `read(name)` with a CRC check. */
 export class ZipReader {
   private readonly byName = new Map<string, ZipEntry>();
@@ -826,14 +843,14 @@ export class ZipReader {
   /** `getinfo(name).file_size`: what the central directory DECLARES, before any inflate. */
   declaredSize(name: string): number {
     const entry = this.byName.get(name);
-    if (entry === undefined) throw new RangeError(`There is no item named ${pyRepr(name)} in the archive`);
+    if (entry === undefined) throw missingItem(name);
     return entry.fileSize;
   }
 
   /** `ZipFile.read(name)`; a missing member is a `KeyError` — here `RangeError`, see `readMember`. */
   read(name: string): Buffer {
     const entry = this.byName.get(name);
-    if (entry === undefined) throw new RangeError(`There is no item named ${pyRepr(name)} in the archive`);
+    if (entry === undefined) throw missingItem(name);
     const at = entry.headerOffset + this.concat;
     const data = this.data;
     // `ZipFile.open` seeks to `header_offset`, and a NEGATIVE offset — an EOCD whose
@@ -1415,6 +1432,17 @@ function reservedPiTarget(text: string, at: number): boolean {
 }
 
 /**
+ * Expat's words for a reserved target `reservedPiTarget` refuses (J103-A4, J102-A U5): `xml` in
+ * lower case is a misplaced declaration, "XML or text declaration not at start of entity", or
+ * after the root element "junk after document element"; any other case (`XML`, `Xml`) is "not
+ * well-formed (invalid token)" wherever it stands. Until J103-A4 the port said the first for all.
+ */
+function reservedPiMessage(text: string, at: number, epilog: boolean): string {
+  if (text.slice(at + 2, at + 5) !== 'xml') return 'not well-formed (invalid token)';
+  return epilog ? 'junk after document element' : 'XML or text declaration not at start of entity';
+}
+
+/**
  * The internal subset of a `<!DOCTYPE ... [ ... ]>`: its `<!ENTITY name "value">`
  * declarations, and where the declaration ends.
  *
@@ -1483,7 +1511,7 @@ function parseDoctype(
     if (src.startsWith('<?', i)) {
       const j = src.indexOf('?>', i + 2);
       if (j < 0) throw new XmlParseError('unterminated processing instruction');
-      if (reservedPiTarget(src, i)) throw new XmlParseError('XML or text declaration not at start of entity');
+      if (reservedPiTarget(src, i)) throw new XmlParseError(reservedPiMessage(src, i, false));
       i = j + 2;
       continue;
     }
@@ -1761,7 +1789,7 @@ export function parseXml(data: Uint8Array): XmlElement {
         // already. The target in any other case (`<?XML x?>`), at the start too, and any of
         // them in an entity's text, is refused as well (DX4, `reservedPiTarget`).
         if (reservedPiTarget(text, i) && (i !== 0 || inEntity || !text.startsWith('<?xml', i))) {
-          fail('XML or text declaration not at start of entity');
+          fail(reservedPiMessage(text, i, !inEntity && root !== undefined && stack.length === 0));
         }
         i = j + 2;
         continue;
@@ -3805,7 +3833,9 @@ export function readPythonOnly(path: string, kind: string): Document | null {
 const SHEET_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}';
 
 /** `seq[index]` for a Python list: a negative index counts from the end (a copy of `docread.ts`'s). */
-function pyIndex<T>(list: readonly T[], index: number): T | undefined {
+function pyIndex<T>(list: readonly T[], index: number | bigint): T | undefined {
+  // A `bigint` (`pyInt` past 2**53) is out of every list's range, either end.
+  if (typeof index === 'bigint') return undefined;
   const i = index < 0 ? list.length + index : index;
   return i >= 0 && i < list.length ? list[i] : undefined;
 }

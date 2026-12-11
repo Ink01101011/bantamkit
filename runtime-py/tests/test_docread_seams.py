@@ -76,6 +76,8 @@ const tree = (root) => {
 };
 const shape = (v) => {
   if (v instanceof Uint8Array) return { b: Buffer.from(v).toString('base64') };
+  // J103-A4: `pyInt` past 2**53 is a bigint, written as the exact integer `json.loads` reads.
+  if (typeof v === 'bigint') return JSON.rawJSON(v.toString());
   if (v instanceof Map) return { map: [...v.entries()].map(([k, x]) => [k, shape(x)]) };
   if (v instanceof s.XmlElement) return tree(v);
   if (Array.isArray(v)) return v.map(shape);
@@ -173,14 +175,6 @@ def _raised(error: BaseException) -> dict:
 _SAME_CLASS = {("BinasciiError", "Error"), ("BinasciiError", "ValueError")}
 
 
-def _quoted_key_error(n_cls: str, n_msg: str, p_cls: str, p_msg: str) -> bool:
-    """`ZipReader.read` / `declaredSize` of a missing member: the Python half restates
-    `zipfile`'s `KeyError` as a `RangeError` from the KeyError's `str`, which wraps the sentence in
-    double quotes; Node's sentence is bare. Unobservable in the reader, which asks `has` before a
-    read and catches only the class (`isUnreadableOptional`); held to exactly this difference."""
-    return n_cls == p_cls == "RangeError" and p_msg == f'"{n_msg}"'
-
-
 def _same(node, python) -> bool:
     if node == python:
         return True
@@ -189,8 +183,6 @@ def _same(node, python) -> bool:
     if set(node) != {"raised"} or set(python) != {"raised"}:
         return False
     (n_cls, n_msg), (p_cls, p_msg) = node["raised"], python["raised"]
-    if _quoted_key_error(n_cls, n_msg, p_cls, p_msg):
-        return True
     return (n_cls, p_cls) in _SAME_CLASS and n_msg == p_msg
 
 
@@ -281,7 +273,12 @@ _WS = [
     "a b", " a  b ", "a\tb\nc\x0bd\x0ce\rf", "a\x1cb\x1dc\x1ed\x1fe", "a\x85b", "a b c",
     "a　b", "a​b", "a b", "a\r\nb\n\rc", "line\n", "\n\n", "a\x1c\x1d",
 ]
-_INTS = ["0", "007", "-1", "--1", "+1", " 1", "1 ", "1_0", "١٢", "x", "", "-", "1" * 4301, "9" * 30]
+_INTS = [
+    "0", "007", "-1", "--1", "+1", " 1", "1 ", "1_0", "١٢", "x", "", "-", "1" * 4301, "9" * 30,
+    # J103-A4 (U5): either side of 2**53, both signs, and the 4,300-digit cap.
+    "9007199254740991", "9007199254740992", "9007199254740993", "-9007199254740993",
+    "18446744073709551616", "1" * 4300, "-" + "9" * 4300,
+]
 _HEADS = [
     "<!DOCTYPE html>", "<!doctype\nhtml>", "<html>", "<HTML lang=en>", "<htmlx>", "<head>",
     "<body>", "<bodyx", "x" * 3000 + "<html>", "<p>no</p>", "<html_>", "<htmlé>",
@@ -317,6 +314,15 @@ _XML = [
     b'<?xml version="1.0" encoding="ms932"?><a>a\x7f</a>',
     b'<?xml version="1.0" encoding="windows-874"?><a>\xe4\x81</a>',
     b'<?xml version="1.0" encoding="UTF-7"?><a/>',
+    # J103-A4 (U5): the reserved target in each case at each place expat words differently.
+    *(
+        doc % pi
+        for pi in (b"<?XML x?>", b"<?Xml?>", b"<?xml x?>", b"<?xml?>")
+        for doc in (
+            b"%s<a/>", b" %s<a/>", b"<!--c-->%s<a/>", b"<!DOCTYPE a [%s]><a/>", b"<a>%s</a>",
+            b"<a><b>x%s</b></a>", b"<a/>%s", b"<a/> %s", b'<!DOCTYPE a [<!ENTITY e "%s">]><a>&e;</a>',
+        )
+    ),
 ]
 _HTML = [
     "<p>a</p><p>b</p>", "<table><tr><td>1</td><td>2</td></tr></table>", "x<br>y",
@@ -497,6 +503,9 @@ def _cases() -> list:
     cases += [["zip", [_b(good), "has", n]] for n in ("d/a.xml", "nope")]
     cases += [["zip", [_b(good), "declaredSize", n]] for n in ("x.bin", "nope")]
     cases += [["zip", [_b(good), "read", n]] for n in ("d/a.xml", "x.bin", "nope")]
+    # J103-A4 (U5): the KeyError's `str` quotes the sentence, whichever quote the name takes.
+    for name in ("it's", "a\"b'c", "\u00e9\\x"):
+        cases += [["zip", [_b(good), "read", name]], ["zip", [_b(good), "declaredSize", name]]]
     cases += [["zip", [_b(stored), "read", "s.txt"]], ["zip", [_b(b"not a zip"), "namelist"]]]
     # J98-2 (G8 DZ1-DZ3, ruled 2026-12-10): the local-header name check, the NUL cut and a name
     # flagged UTF-8 that is not, each on the `ZipReader` row's two halves.
@@ -529,22 +538,11 @@ def _j98_zips() -> list[tuple[bytes, list[list]]]:
 
 
 # Seam answers this probe found differing between the two halves, each kept per side by the seam
-# (no Python answer moves without a ruling) and reported UNRULED:
-KNOWN: set[str] = {
-    # `pyInt` past 2**53: Node's number is a float, Python's `int()` exact. Unobservable in the
-    # reader: every use (`numFmtId`, a style index, a shared-string index, a part key) is a
-    # lookup both sides miss at that size, and none is printed.
-    "pyInt('999999999999999999999999999999',): node 1e+30 python 999999999999999999999999999999",
-    # J98-X, seen once the probe compared a raise's sentence: `<?XML x?>` (G8 DX4's reserved target
-    # in another case) is refused by both halves as an `XmlParseError`, in expat's words on Python
-    # and the port's own on Node. Unobservable in the reader: `parsePart` words the refusal with
-    # no parser phrase, on purpose (docread.ts), and every other caller only catches the class.
-    "parseXml({'b': 'PD9YTUwgeD8+PGEvPg=='},): node {'raised': ['XmlParseError', 'XML or text "
-    "declaration not at start of entity']} python {'raised': ['XmlParseError', 'not well-formed "
-    "(invalid token)']}",
-    # (Until J98-2 also `relsMemberOf` of a member named with `.` / `..` segments, found by
-    # J96-4: ruled "Node" by the owner on 2026-12-10, both halves answer alike since.)
-}
+# (no Python answer moves without a ruling) and reported UNRULED. None since J103-A4 (J102-A U5):
+# `pyInt` past 2**53 is exact on Node too (a bigint), Node refuses a reserved `<?XML?>` target in
+# expat's words, and a missing zip member's message is the KeyError's quoted `str` on both
+# (until then `_quoted_key_error` excused exactly that).
+KNOWN: set[str] = set()
 
 
 def test_every_seam_answers_the_same_on_both_sides():
