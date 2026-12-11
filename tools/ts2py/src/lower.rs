@@ -1586,7 +1586,6 @@ impl<'s> Lowerer<'s> {
         self.declared.insert((owner, name.to_string()), fields);
     }
 
-    /// J87: the receiver's declared type proves `name` is a data field, not a method.
     /// J103-CX: refuse an object type in `t` whose member answering a `Promise` is not among the
     /// call's `async_members` (each module-level declaration's are; one written in a body is not).
     fn check_inline_async(&mut self, t: &TSType<'_>, span: Span) {
@@ -1620,6 +1619,7 @@ impl<'s> Lowerer<'s> {
         };
     }
 
+    /// J87: the receiver's declared type proves `name` is a data field, not a method.
     fn declared_data(&self, object: &Expression<'_>, name: &str) -> bool {
         let Expression::Identifier(id) = strip_parens(object) else {
             return false;
