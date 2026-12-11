@@ -181,6 +181,23 @@ entries 75, 76); Python and Node then answer the same on every call. **To keep a
 and a leading `---` allowed; no anchors, tags, merge keys, flow mappings or escapes. **To pin
 another account's store,** write its absolute path (`/var/root/mem`), not `~root/mem`.
 
+| # | change | pinned by | recorded in `docs/porting.md` |
+|---|---|---|---|
+| 198 | `bantamkit.memory.store.VALID_TYPES` is the tuple `('feedback', 'project', 'reference', 'user')`, Node's sorted array; it was a `set`, iterated in an order that moved with `PYTHONHASHSEED` (seed 0: `reference, feedback, user, project`; seed 12345: `user, feedback, reference, project`). `in`, `len`, `sorted()` and iteration work as before; `.add()`, `.discard()` and the set operators (`VALID_TYPES \| {...}`, `- {...}`) raise `AttributeError` / `TypeError` | `--suite store`: `J103-B3 VALID_TYPES in iteration order, PYTHONHASHSEED=<0, 12345>` and its python and node literals; `test_memory.py``::test_valid_types_is_the_sorted_tuple_under_any_hash_seed` | *J103-B3: `VALID_TYPES` and a non-scalar `name`* |
+| 199 | a fact file whose `name` is a list or a mapping (`name:\n- a\n- b`, `name: [a, b]`, `name: []`, `name:\n  a: 1`) is malformed: `malformed fact file <file>: name is not a scalar`, as any malformed fact file is: `list_facts`, `lint`, `compact`, `recall` and `lookup` raise it and the `list` / `lint` CLI exit 1 with it, while `readable_facts`, a `recall` given `skipped` (the MCP tool's), `save` and the hot index skip the file and name it. It was read: the index line said `- [[['a', 'b']]] (project) — d`, `lint` asked to rename the file to `['a', 'b'].md`, and recall could return it. A scalar `name` (`7`, `true`, `null`, a date) is read as before | `--suite store`: `J103-B3 a name that is <a block list, a flow list, an empty flow list, a block mapping>: the file is malformed on both sides` (answer and tree) and `LITERAL: J103-B3 <python, node>: a name that is … is refused as not a scalar`; `test_memory.py``::test_a_name_that_is_a_list_or_a_mapping_makes_the_file_malformed` | *J103-B3: `VALID_TYPES` and a non-scalar `name`* |
+
+**How rows 198-199 were measured (J103-B3).** J102-C row 12 and J102-A F5. "Before" is 57a43f5d
+(the tree before J103-B3), which answers as 0.40.0 for both rows (0.40's `VALID_TYPES` was the same
+set; 0.40 read a list `name` with PyYAML and printed it the same way), and "after" this tree, CPython
+3.12.13. A sweep of 1,324 calls a side (every synthetic `--suite store` scenario and `name:` as a
+block, flow, empty and nested list, a block, flow and empty mapping, a number, a float, a bool,
+`null`, `~`, a date, a datetime, empty, quoted and plain, each alone, beside a readable fact and
+with `type` missing, through `list_facts`, `lint`, `readable_facts`, `recall`, `lookup`, `save`, the
+hot index and the `list` / `lint` CLI, plus `VALID_TYPES` under three hash seeds) moved Python on 84
+calls (`VALID_TYPES` 3, the list or mapping `name` 81) and Node on the same 81 (npm entry 77).
+**To keep such a fact:** give it a text `name`, the file's stem (`name: seq` in `seq.md`).
+**If you mutated `VALID_TYPES`:** build your own set, `set(VALID_TYPES) | {...}`.
+
 **The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
 and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a
 missing directory and `..` (`briefs/nosuch/../F1.md`) is refused as not a file, where 0.40's npm

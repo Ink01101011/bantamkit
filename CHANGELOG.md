@@ -815,6 +815,22 @@ one-line flow list (`[../shared, ../other]`) of plain or quoted paths.
     error an unknown user (`~nobody-here/mem`) always raised. `~` and `~<you>` are unchanged.
     Rewrite: the absolute path, `/var/root/mem`.
 
+Entries 198 and 199 move two store answers to the npm package's (#316, J103-B3; J102-C row 12,
+J102-A F5).
+
+198. **`VALID_TYPES` is a sorted tuple.** `bantamkit.memory.store.VALID_TYPES` was a `set`, so
+    iterating it gave an order that moved with `PYTHONHASHSEED` (`reference, feedback, user,
+    project` under seed 0); it is now `('feedback', 'project', 'reference', 'user')`, the npm
+    package's order. Membership, `len` and `sorted()` are unchanged; `.add()` and the set operators
+    now fail. Rewrite: `set(VALID_TYPES)` where you need a set.
+199. **A fact file whose `name` is a list or a mapping is malformed.** `name:\n- a\n- b` was read
+    and printed as `['a', 'b']` (the index line `- [[['a', 'b']]] (project) — d`, and `lint` asked
+    to rename the file to `['a', 'b'].md`); it is now `malformed fact file seq.md: name is not a
+    scalar`, raised where any malformed fact file is (`list_facts`, `lint`, `compact`, `recall`)
+    and reported as a skipped file where one is (`save`, the hot index, the recall tool). A mapping (`name:\n  a: 1`, printed `{'a': 1}`) and an empty list
+    are refused the same way; a scalar `name` (`7`, `true`, a date) is still read. Rewrite: a text
+    `name`.
+
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
 (#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
@@ -1141,6 +1157,14 @@ ruling R5, #316, J103-B2):
     sequence nested 20,000 deep (from about 4,400 levels, measured once) was `invalid memory config
     <path>: Maximum call stack size exceeded`; it is now `... a nested sequence is outside this
     reader`, as every shallower nesting already was. The reader no longer recurses.
+
+Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-A F5):
+
+77. **A fact file whose `name` is a list or a mapping is malformed.** `name:\n- a\n- b` was read
+    and printed as `a,b` (the index line `- [[a,b]] (project) — d`), and a mapping as `[object
+    Object]`; it is now `malformed fact file seq.md: name is not a scalar`, thrown where any
+    malformed fact file is (`listFacts`, `lint`, `compact`, `recall`) and reported as a skipped file
+    where one is (`save`, the hot index, the recall tool), as the Python package does. A scalar `name` is still read.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

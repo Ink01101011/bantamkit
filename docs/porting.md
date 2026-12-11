@@ -1404,6 +1404,58 @@ per round; a 100-fact project store granted ten 20-fact stores by a 10-entry `co
 8.86 / 8.77 ms); `import bantamkit.memory` in that process 92.8 / 95.7 ms (Node 18.4 / 18.3 ms). The
 compiled build's figures are in J103-B2's report (after only; the compiled gate's `--keep` tree).
 
+### J103-B3: `VALID_TYPES` and a non-scalar `name` (J102-C row 12, J102-A F5)
+
+**C12, `VALID_TYPES`.** WAS: `memory/store.py` re-exported the generated constant as
+`set(_g.VALID_TYPES)`, a mutable set iterated in string-hash order (measured: `reference, feedback,
+user, project` under `PYTHONHASHSEED=0`, `user, feedback, reference, project` under 12345), where
+Node exports the sorted readonly array `['feedback', 'project', 'reference', 'user']`. Nothing in the
+tree mutated it or used a set operation (the memory CLI takes `sorted(VALID_TYPES)`); `g3_ref.py`
+compared it sorted, which hid the order. NOW: `tuple(_g.VALID_TYPES)`, the generated value as it is;
+Python moved, Node did not (migration row 198). Pinned in `--suite store`: `J103-B3 VALID_TYPES in
+iteration order, PYTHONHASHSEED=<0, 12345>` side to side, with a python literal (`['tuple', [...]]`)
+per seed and a node literal.
+
+**F5, a `name` that is a list or a mapping.** WAS RULED (`tools/conformance/suites/store.mjs`,
+`ruling: a sequence where a name should be`, the one ruled scenario left in that list): both
+runtimes READ the file and interpolated the collection into the index line, the token text, `lint`'s
+rename advice and the file path, Python as `['a', 'b']` / `{'a': 1}` (the `parse_frontmatter`
+adapter, `factcodec.held_meta`, carried a collection in a text field opaque so `str()` was Python's)
+and JS as `a,b` / `[object Object]`. NOW: `store.ts` `readFact` refuses a `name` that is not `null`,
+a string or a `PyScalar`, after the required-key and `type` checks, with `malformed fact file <file>:
+name is not a scalar` (one source; `_generated/store.py` regenerated); `held_meta` no longer makes a
+READ `name` opaque (a `name` on its way to a write still is), so the generated check sees the list or
+mapping as Node does. Both runtimes moved (migration row 199, npm entry 77). The file is then
+treated as every malformed fact file is, measured on both: `list_facts`, `lint`, `compact`,
+`recall` and `lookup` raise the sentence, the `list` / `lint` CLI exit 1 with it, and
+`readable_facts`, `save` (`skipped`), the recall tool's closing paragraph and the hot index
+(`skipped`, keyed by the file) skip it and name it. A flow mapping (`name: {a: 1}`) and a nested
+flow list were already refused by the codec, in its own sentence, and still are. Pinned: the ruled
+scenario became four compared ones, `J103-B3 a name that is <a block list | a flow list | an empty
+flow list | a block mapping>: the file is malformed on both sides` (answer and tree, beside a
+readable fact: index text, recall, lookup, a save past the file, index text), and `LITERAL: J103-B3
+<python | node>: a name that is … is refused as not a scalar` over three shapes. `--suite store` went
+from 443 cases, 6 ruled-different (57a43f5d) to 460 cases, 5 ruled-different, 0 failures.
+
+**Red proof** (the new `store.mjs` and `test_memory.py` in a scratch rsync mirror of 57a43f5d, built
+as that tree): `--suite store` 18 failures, every one a `J103-B3` case (the 8 scenario cases, the 6
+name literals, the 2 seed cases and the 2 python seed literals; the node literal passes, as Node did
+not move on C12); `test_memory.py` 5 of the 6 new nodes failed (the scalar-name control passed).
+
+**Moved, measured (sweep).** 1,324 calls a side (every synthetic `--suite store` scenario, `name:`
+in 17 shapes alone, beside a readable fact and without `type`, through the store's public calls, the
+hot index and the `list` / `lint` CLI, and `VALID_TYPES` under three seeds), 57a43f5d against this
+tree: Python moved on 84 (C12 3, F5 81), Node on 81 (F5) and on one hot-index `refresh` result
+(`patched` / `rebuilt` over a store with no `facts/` directory) that also changes between three runs
+of the base tree alone, a timing flake. Python and Node differed on 93 calls before and 18 after:
+the type name of `VALID_TYPES` (`tuple` / `array`) and 17 calls where the sweep's two drivers spell
+the same answer differently (an OSError subclass name, a traceback, a sort of non-ASCII names).
+
+**Cost, measured** (CPython 3.12.13, Node v26.13.0, best of 7 interleaved, one process per tree per
+round; a 1,000-fact store; 57a43f5d against this tree): load (`MemoryStore(...).list_facts()`)
+84.21 / 83.82 ms pure (Node 27.35 / 27.29 ms); a `save` into it 120.54 / 118.41 ms pure (Node
+70.19 / 67.94 ms). The compiled build's figures are in J103-B3's report.
+
 ### Pricing and the job budget (#316 G1, J87-3)
 
 Since J87-3 `bantamkit.pricing` and `bantamkit.jobbudget` run code compiled from
@@ -2001,7 +2053,7 @@ shape cannot hold as Python holds it is carried OPAQUE (`factcodec._Opaque`, a `
 collection met twice (written back as PyYAML's anchor and alias), a dict with a non-text key, and a
 list or dict where the store prints the value (`name`, `description`, `type`, the stamps, the
 lifecycle fields, a `links` item, a `metadata` value), so the index line still prints Python's
-`['a', 'b']` and not JS's `a,b`. The #120 rulings and the malformed-message rulings are unchanged
+`['a', 'b']` and not JS's `a,b` (**J103-B3:** not for a READ `name` any more: a list or mapping `name` makes the file malformed on both runtimes). The #120 rulings and the malformed-message rulings are unchanged
 (`--suite store`: none STALE).
 
 **3. `snapshot()` stays Python-only**, hand-written in the shim on the generated `candidates` /
