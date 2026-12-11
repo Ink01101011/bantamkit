@@ -21,7 +21,7 @@ Every string that must survive byte-exactly travels as base64.
     {"op": "labels",      "roots": [b64]}   -> {"labels": [b64]}
     {"op": "profile"}                       -> {"profile": b64}
     {"op": "is_profile",  "roots": [b64]}   -> {"is_profile": [bool]}
-    {"op": "expanduser",  "raws": [b64]}    -> {"expanded": [b64 | {"error": ...}]}
+    {"op": "expanduser",  "raws": [b64]}    -> {"expanded": [b64 | {"error": ...}]}  (the pin's)
     {"op": "resolve_path","raws": [b64]}    -> {"resolved": [b64 | {"error": ...}]}
     {"op": "parents",     "raws": [b64]}    -> {"parents": [[b64]]}
 
@@ -39,6 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
 from bantamkit import stdlib312
+from bantamkit._generated._ts2py_adapters import py_expanduser
 from bantamkit.memory.component import (
     Memory,
     _layer_label,
@@ -219,10 +220,11 @@ def main() -> None:
     elif op == "is_profile":
         out = {"is_profile": [Memory._is_profile_store(Path(unb64(r))) for r in request["roots"]]}
     elif op == "expanduser":
+        # J103-B2: the expansion the pin runs (`_pinned_store` -> the generated layers module's
+        # `py_expanduser`), not CPython's `Path.expanduser()`: since F19 it refuses
+        # `~<another user>` as Node does, where CPython asks passwd.
         out = {
-            "expanded": [
-                guard(lambda r=r: b64(str(Path(unb64(r)).expanduser()))) for r in request["raws"]
-            ]
+            "expanded": [guard(lambda r=r: b64(py_expanduser(unb64(r)))) for r in request["raws"]]
         }
     elif op == "resolve_path":
         out = {

@@ -1665,8 +1665,9 @@ async function runIn(ctx, home) {
   //
   // WAS: the port's reader took `[ \t]*` as indentation and LAYERED a tab-indented grant list;
   // PyYAML refused the same file at startup — one config, two verdicts. Now both refuse, in one
-  // sentence: Python rewrites PyYAML's `found character '\t' that cannot start any token` from
-  // its own mark, Node finds the same byte with `firstTokenTab`. A differential per document and
+  // sentence: Python rewrote PyYAML's `found character '\t' that cannot start any token` from
+  // its own mark, Node finds the same byte with `firstTokenTab` (since J103-B2 Python runs the
+  // same compiled `firstTokenTab`, owner ruling R5). A differential per document and
   // a literal per side (a symmetric regression keeps a differential green). The last two rows
   // are the boundary: a tab inside a quoted scalar and inside a comment is NOT refused by
   // PyYAML, so it must not be refused here either.
