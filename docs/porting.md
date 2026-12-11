@@ -4965,6 +4965,11 @@ both (Node moved; CHANGELOG npm 63). The three specs are `agree` specs pinned on
 `ruledMask` are gone. P7 (J102-A): the masked comparison failed under a long TMPDIR because Node's
 `Received '…'` cut the path at 128 UTF-16 units; with no masked comparison left, the three specs pass
 under a 172-character TMPDIR (J103-A2, measured; they fail on 9f6d2e04 under the same TMPDIR).
+One answer outside the hooks moved with it: Node's `loadGrants` over `extra_stores: [g\0]` raises
+`ValueError: lstat: embedded null character in path`, where it raised the errno-0 `OSError`
+(`--suite recall-strings`, the J89-5b NUL row's Node literal and outcome bit; Python still refuses
+the document at PyYAML, ruled J89-5b). Found by `--all`, not by the J103-A2 sweep, which did not
+call `loadGrants`.
 
 **Ruled "Node" on 2026-12-10 (G7-3, G7-4): the answers that moved to Node's in G7 (J95-X, from
 J95-R's findings C and D).** No ruling covered these when they moved: J95-R found them, J95-X found

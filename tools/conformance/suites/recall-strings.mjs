@@ -1455,7 +1455,9 @@ export async function run(ctx) {
       ['an empty flow item', 'extra_stores: [, g]\n', INVALID('while parsing a flow node'), NOT_A_LIST, 'ruled'],
       ['a nested flow sequence', 'extra_stores: [[g]]\n', NOT_A_LIST, INVALID('a nested sequence is outside this reader'), 'ruled'],
       ['a nested block sequence', 'extra_stores:\n- - g\n', NOT_A_LIST, MISSING('- g'), 'ruled'],
-      ['a NUL character', 'extra_stores: [g\u0000]\n', INVALID('unacceptable character #x0000: special characters are not allowed'), "OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes.", 'ruled'],
+      ['a NUL character', 'extra_stores: [g\u0000]\n', INVALID('unacceptable character #x0000: special characters are not allowed'), 'ValueError: lstat: embedded null character in path', 'ruled'],
+      // J103-A2 (F7): Node's `pyResolve` raises CPython's NUL `ValueError` (`Path.resolve`'s text) where it
+      // raised the errno-0 `OSError` restating Node's ERR_INVALID_ARG_VALUE; Python still refuses at PyYAML.
       // J89-5d (ruled: a crash is a bug): seven documents where CPython raised out of `load_grants`
       // what it never caught. Python now refuses each by name, `invalid memory config <path>:
       // <reason>`: a value PyYAML resolves but cannot construct with CPython's own reason, nesting
