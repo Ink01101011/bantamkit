@@ -29,7 +29,7 @@ that the npm package moved to (*Changed (npm)*). Entry 109 is a Python bug fixed
 release driver's decision on the recursion limit (Python only). Entries 150-154 move the memory
 CLI's name, and the sentences that name it, to the npm package's `bantamkit-memory` (J103-A1).
 Entry 155 is one sentence both packages now raise for `install` arguments of the wrong type
-(J103-A2). Each "before" answer was
+(J103-A2), and entry 156 the restore command the two memory tools name (J103-A2, both packages). Each "before" answer was
 measured on the released 0.40.0 source and each "after" answer on this tree, with the same
 input. 0.40.1 changed only the host install (`hostinstall`) and the version number from 0.40.0
 and gives the same "before" answers, so below "0.40" names both releases. The 1.0.0 Python migration note,
@@ -763,6 +763,17 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `claude` (with no `claude` on PATH: refused as not on PATH). A list of args is installed as
     before. The sentence
     is new on both packages (*Changed (npm)*, entry 65).
+156. **`memory_compact` and `memory_dream` name one restore command** (#316, J103-A2; the release
+    driver's decision under the owner's 1.0.0 definition). In `tools/list` their descriptions say
+    `` `bantamkit-memory restore <name>` on the store `` (`memory_compact`) and `` … on the profile
+    store `` (`memory_dream`), where they named both commands: `` `bantamkit-memory restore <name>`
+    (Node) or `python -m bantamkit.memory restore <name>` (Python) `` (`memory_compact`) and
+    `` `bantamkit-memory restore <name>` or `python -m bantamkit.memory restore <name>` ``
+    (`memory_dream`). `bantamkit-memory` is on `PATH` in a Python install now (*Added (Python)*).
+    The two descriptions are 63 and 47 bytes shorter, and the `tools/list` answer line is 61,499
+    bytes where it was 61,609 (measured through `bantamkit-mcp` on 9f6d2e04 and on this tree, in a
+    scratch HOME). The npm package's descriptions moved
+    the same way (*Changed (npm)*, entry 66).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1122,6 +1133,11 @@ Node v26.13.0, with the same input:
     `install("cursor", "/x", "ab")` `TypeError: args.join is not a function`, `install("cursor",
     null, [])` wrote `"command": null`, and `install("claude", "/x", null)` threw `args is not
     iterable`.
+66. **`memory_compact` and `memory_dream` name one restore command** (#316, J103-A2): their
+    `tools/list` descriptions name only `` `bantamkit-memory restore <name>` ``, and no longer
+    `` `python -m bantamkit.memory restore <name>` `` beside it (the descriptions are shared with
+    the Python package, *Changed (Python)*, entry 156). The `tools/list` answer line is 61,499
+    bytes where it was 61,609, and the vendored `assets/` 307,464 bytes where they were 307,574.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
