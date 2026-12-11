@@ -32,7 +32,9 @@ Entry 155 is one sentence both packages now raise for `install` arguments of the
 (J103-A2), and entry 156 the restore command the two memory tools name (J103-A2, both packages).
 Entries 157-159 are one fixed JSON depth, 512 levels, on both packages and every CPython (J103-A3),
 and entry 160 is a security fix: an API key no HTTP header can carry is refused without being
-quoted (J103-A3, both packages). Each "before" answer was
+quoted (J103-A3, both packages). Entries 161-164 land J102-A's leftovers in the document reader and
+the repo map (J103-A4): one refusal both packages raise (161), and the npm package's answer for a
+member path, three CJK declarations and a NUL walk (162-164). Each "before" answer was
 measured on the released 0.40.0 source and each "after" answer on this tree, with the same
 input. 0.40.1 changed only the host install (`hostinstall`) and the version number from 0.40.0
 and gives the same "before" answers, so below "0.40" names both releases. The 1.0.0 Python migration note,
@@ -809,6 +811,39 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `b'Bearer '`; a key holding a non-ASCII character raised `UnicodeEncodeError`; a key holding
     DEL or U+001F was sent. A key with an inner space or tab, or a leading space, is sent as before.
     The npm package refuses the same keys with the same sentence (*Changed (npm)*, entry 72).
+161. **A MIME message whose header the parser cannot parse is refused in one sentence** (#316,
+    J103-A4, J102-A U6 (c)). `extract` of a `.mht` / `.eml` whose `Content-Type` holds an empty
+    RFC 2231 value (`charset*="utf-8''"`, `x*="utf-8''"`) or a parameter name ending `*` with
+    nothing after it (`text/plain; charset*`) raises `DocumentReadError: <name> is a MIME message
+    but one of its headers cannot be parsed, so this reader cannot read it`, chained to the
+    parser's `IndexError`. On e02a96dd (the branch base; the 0.40 source read the message with the
+    same `email.message_from_bytes(..., policy=email.policy.default)`, read, not run) the bare
+    `IndexError: list index out of range` / `string index out of range` escaped `extract`. The npm
+    package raises the same sentence (*Changed (npm)*, entry 73).
+162. **A member named with a doubled or a trailing `/` finds its relationships as the npm package
+    does** (#316, J103-A4, J102-A U6 (d); G8's `.rels` ruling of 2026-12-10, "Node", extended to
+    one member-path rule). The `.rels` file of a part and the directory its relative targets
+    resolve against are Node's `posix.join` / `dirname` / `basename`: a sheet stored as
+    `xl//worksheets/sheet1.xml` reads `xl/worksheets/_rels/sheet1.xml.rels`, and one stored as
+    `xl/worksheets/sheet1.xml/` reads the same file and resolves `../media/image1.png` to
+    `xl/media/image1.png`, so its image is counted on the part (`omissions` gains the part's
+    `media` entry). On e02a96dd the first read `xl//worksheets/_rels/sheet1.xml.rels` and the second
+    `xl/worksheets/sheet1.xml/_rels/.rels` (`posixpath`), and neither counted the image on the part.
+163. **An XML part declaring EUC-JP, GBK or Big5 is read** (#316, J103-A4, J102-A U1; the rest of
+    G8 DX5, ruled "Node" on 2026-12-10). A workbook, sheet or document part whose declaration names
+    a label the npm package reads as EUC-JP (`EUC-JP`, `x-euc-jp`, `cseucpkdfmtjapanese`), GBK
+    (`GBK`, `gb2312`, `x-gbk`, `chinese`, `csgb2312`, `csiso58gb231280`, `iso-ir-58`) or Big5 (`Big5`,
+    `big5-hkscs`, `cn-big5`, `csbig5`, `x-x-big5`) is decoded through `euc_jp`, `gb18030` or
+    `cp950` before expat and read (`日本`, `中文`). On e02a96dd pyexpat raised `ValueError:
+    multi-byte encodings are not supported` (or, for a name CPython has no codec for, refused it),
+    which escaped `extract`. Where the CPython codec and the npm package's decoder read a byte
+    sequence differently (15,418 sequences for EUC-JP, 229 for GBK, 15,510 for Big5, measured over
+    every one- and two-byte sequence and the multi-byte rows) the two packages still differ; that
+    table is not part of this change.
+164. **`walk_sources` over a root holding a NUL is an empty walk** (#316, J103-A4, J102-A U3; G8's
+    NUL ruling of 2026-12-10, "Node", extended from `repo_map` to a direct call). On e02a96dd
+    `walk_sources("a/\x00b")` raised `ValueError: scandir: embedded null character in path`;
+    `repo_map` over the same root already answered an empty map.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -923,7 +958,8 @@ and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner r
 path calls, J98-3), entry 24 its non-integer options (the repomap non-integer calls, J98-3); entries from 30 are the install group (owner rulings of
 2026-12-10, #316 G9, J97-L). Entries from 60 move the npm package to the Python package's answer, or
 to one sentence both now give, under the owner's 1.0.0 definition of 2026-12-11 (#316, J103-A2,
-J103-A3; entries 67-72 were measured on ebd8ae65, the branch base).
+J103-A3; entries 67-72 were measured on ebd8ae65, the branch base; entries 73-74, J103-A4, on
+e02a96dd).
 Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
@@ -1214,6 +1250,26 @@ Node v26.13.0, with the same input:
     `Bearer`, a key ending in a space or a tab was sent without it, a Latin-1 key was sent in
     Latin-1, and a key holding a line feed, a carriage return, a NUL, DEL, U+001F or a character
     past U+00FF threw `TypeError: Invalid character in header content ["authorization"]`.
+73. **The document reader's MIME and XML edges answer as the Python package's** (#316, J103-A4,
+    J102-A U5 and U6 (a), (b), (c), (e); measured on e02a96dd, the branch base). A `.mht` / `.eml`
+    part's type is read off its `Content-Type` as CPython's `email` (`policy.default`) renders it,
+    so an RFC 2047 encoded word (`text/=?utf-8?q?plain?=`) is `text/plain` and read, and UTF-8 bytes
+    after the type are decoded (`text/plainé`, where they were `text/plainÃ©`); the multipart
+    boundary is that header's `boundary` parameter with comments dropped and RFC 2231 decoded
+    (`boundary=b (c)` is `b`, `boundary*=utf-8''b` is `b`), so the parts are read where the file was
+    refused as carrying no text. A header the parser cannot parse raises `DocumentReadError: <name>
+    is a MIME message but one of its headers cannot be parsed, so this reader cannot read it`
+    (*Changed (Python)*, entry 161), where a multipart's own such header was read and a `charset`
+    one threw `IndexError`. In an XML part expat converts to UTF-8 as it reads (UTF-16, ISO-8859-1,
+    windows-1252 and any label but `UTF-8` and `US-ASCII`), a markup-declaration literal whose byte
+    1,024 (or 2,048, …) is `&` is refused as not well-formed, as expat's default handler refuses
+    it. And the reader's seams: `pyInt` is exact past 2**53 (a BigInt), a `<?XML?>` processing
+    instruction is refused in expat's words for its case and place, and a missing zip member's
+    message is quoted as `KeyError`'s.
+74. **A repo map `files` entry ending in `/` is read as the file** (#316, J103-A4, J102-A U2): the
+    separator is dropped, as `PurePath` drops it, so `files: ['a.py/']` stats `a.py` and counts its
+    size under `unknown-language`, the Python package's answer. On e02a96dd it was stat'ed as
+    `a.py/` (`ENOTDIR`, size 0).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

@@ -3605,3 +3605,27 @@ hand-written Node callers of `parseJson` that are not ports of a bounded read (`
 `contract.ts` `schemaError`, `hostinstallseams.ts`, `mcpreportseams.ts`, `mcp/pyargs.ts`,
 `mcp/transport.ts`, `mcp/server.ts`) read through `parseJsonHostDepth`, so their answers do not
 move.
+
+## J103-A4 (#316: J102-A's docread and repomap leftovers, U1-U3, U5, U6)
+
+No emitter or runtime rule is new or changed. The `[[adapter]]` rows stay at 300: one is added and
+one retired.
+
+- `isMimeHeaderUnparsable` -> `doc_is_mime_header_unparsable` (`kind = "function"`, docseams.ts):
+  whether an error is the `IndexError` `email`'s header parser lets out of `mimeLeaves` (U6 (c));
+  `extractMhtml` restates it as the reader's refusal. The Python half is `isinstance(err,
+  IndexError)`; `doc_mime_leaves` raises it as `DocMimeHeaderIndexError` (a `_JsError` that is
+  still an `IndexError`, its context the library's), because a compiled `catch` hands back only a
+  JS error (`_js_catch`).
+- `pyJoinKeepingTrailingSep` -> `py_join_keeping_trailing_sep` (memory/pyfs.ts) is retired (U2):
+  `repomap.ts` joins a `files` entry with `pyJoin`, as `PurePath` does, and the generated
+  `repomap.py` imports `py_join` alone.
+
+Changed Python halves (rows kept): `doc_rels_member_of` and `doc_posix_dirname` are Node's path
+functions on every name (U6 (d), one member-path rule), and `doc_parse_xml` decodes the EUC-JP,
+GBK and Big5 labels before expat (`_DOC_CJK_CODECS`, U1). Node halves changed in docseams.ts, which
+is not compiled: the MIME type and boundary off the rendered header (U6 (a), (b)), expat's
+default-handler chunk (U6 (e), `expatChunkCheck`), `pyInt` a BigInt past 2**53, expat's words for
+a reserved PI target and the quoted `KeyError` text (U5). The generated `docread.py` gains
+`_mime_leaves_of` and a `bigint` branch for `numFmtId`; `runtime-py/src/bantamkit/repomap.py` loses
+`_refuse_nul_root` (U3).

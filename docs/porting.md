@@ -5201,12 +5201,12 @@ half for the generated port of the TypeScript beside it, or drop the row and com
 | seam (`docseams.ts`) | Python half | divergences it holds (J96-1) |
 |---|---|---|
 | `ZipReader` (open / from / namelist / infolist / has / declaredSize / read), `isDamagedMember`, `isUnreadableOptional`, `crc32` | `zipfile.ZipFile`, `zlib` | DZ1-DZ3 (ruled 2026-12-10 and landed, J98-2 below) |
-| `parseXml`, `XmlElement` | `ET.fromstring` (expat) | DX1-DX7 (ruled 2026-12-10; DX1-DX4, DX7, DX6 and DX5's Shift_JIS / UTF-7 landed, DX5's EUC-JP / GBK / Big5 not: J98-2 below) |
+| `parseXml`, `XmlElement` | `ET.fromstring` (expat) | DX1-DX7 (ruled 2026-12-10; DX1-DX4, DX7, DX6 and DX5's Shift_JIS / UTF-7 landed in J98-2, DX5's EUC-JP / GBK / Big5 in J103-A4, their table residue job E's: J98-2 below) |
 | `htmlRows`, `unescape` | `HTMLParser` with the capped `unescape` | DH1 (ruled 2026-12-10 and landed, J98-2 below) |
 | `mimeLeaves`, `decodeBody`, `decodeCharset`, `pyCodecModule`, `pyNormalizeEncoding` | `email` (default policy), `stdlib312.codec_decode` | DC1-DC6 (ruled 2026-12-10 and landed, J98-2 below) |
 | `decodeQuotedPrintable`, `a2bUu`, `decodeUu` | `binascii`, `email.message._decode_uu` | none found |
 | `normJoin`, `relsMemberOf`, `posixDirname` | `posixpath` | DZ4; NEW: `relsMemberOf` of a member named with `.` / `..` segments (below); both ruled 2026-12-10 and landed (J98-2 below) |
-| `utf8Scan`, `decodeUtf8`, `utf8Length`, `utf8Cut`, `bytesRepr`, `pySplit`, `pySplitlines`, `pyInt`, `htmlHead` | the CPython call the hand-written reader made | none (`pyInt` past 2**53 differs and is unobservable) |
+| `utf8Scan`, `decodeUtf8`, `utf8Length`, `utf8Cut`, `bytesRepr`, `pySplit`, `pySplitlines`, `pyInt`, `htmlHead` | the CPython call the hand-written reader made | none (`pyInt` past 2**53 differed, unobservably, until J103-A4: a BigInt on Node since) |
 | `statPath`, `readPrefix`, `fileSize`, `isOsError`, `errorMessage`, `readPythonOnly` | `pathlib` / `os` through `stdlib312`, `str(exc)`, the pdf and textutil arms | — (`readPythonOnly` is roadmap decision 1, not a divergence) |
 
 `runtime-py/tests/test_docread_seams.py` asks each seam's two halves the same 632 questions (every
@@ -5514,7 +5514,7 @@ db0b5f5e's code). Where the ruled side is Python, its pin is the J96-1 Python pi
 | DX2 | `XmlElement.iter` walks an explicit stack, never `yield*` | Node | `RangeError: Maximum call stack size exceeded` near 5,000 levels -> read; 10^6 levels read |
 | DX3 | a comment ends at its first `--`, which must be `-->` (content, prolog, internal subset, entity text) | Node | `<!-- c -- d -->`, `<!-- c --->` read -> not well-formed |
 | DX4 | a processing-instruction target `xml` in any case is refused except the document's own lowercase declaration at its very start; `<?xml ...?>` in the internal subset or an entity's text too | Node | `<?XML x?>`, `<!DOCTYPE a [<?xml x?>]>` read -> not well-formed |
-| DX5 | a declaration naming Shift_JIS (labels `shift_jis`, `shift-jis`, `sjis`, `x-sjis`, `csshiftjis`, `ms932`, `windows-31j`) is decoded as Node's `TextDecoder` does, then parsed as characters (`_doc_xml_as_port_reads`, adapters.py): cp932 refusing the single bytes 0x80, 0xA0, 0xFD-0xFF and mapping 0x1A / 0x1C / 0x7F to U+001C / U+007F / U+001A, ICU's table. UTF-7 (`utf-7`, `utf7`, `u7`, `unicode-1-1-utf-7`, `csunicode11utf7`) answers Node's `LookupError: unknown encoding: <label>` | Python | `ValueError: multi-byte encodings are not supported` out of `extract` -> read (`日本`); UTF-7: -> `LookupError: unknown encoding: utf-7` (migration row 83) |
+| DX5 | a declaration naming Shift_JIS (labels `shift_jis`, `shift-jis`, `sjis`, `x-sjis`, `csshiftjis`, `ms932`, `windows-31j`) is decoded as Node's `TextDecoder` does, then parsed as characters (`_doc_xml_as_port_reads`, adapters.py): cp932 refusing the single bytes 0x80, 0xA0, 0xFD-0xFF and mapping 0x1A / 0x1C / 0x7F to U+001C / U+007F / U+001A, ICU's table. UTF-7 (`utf-7`, `utf7`, `u7`, `unicode-1-1-utf-7`, `csunicode11utf7`) answers Node's `LookupError: unknown encoding: <label>`. J103-A4 (J102-A U1): the labels Node reads as EUC-JP, GBK or Big5 are decoded through `euc_jp`, `gb18030` and `cp950` (`_DOC_CJK_CODECS`), the residue pinned UNRULED for job E | Python | `ValueError: multi-byte encodings are not supported` out of `extract` -> read (`日本`); UTF-7: -> `LookupError: unknown encoding: utf-7` (migration row 83); EUC-JP / GBK / Big5 the same, since J103-A4 (migration row 163) |
 | DX6 | a declaration naming windows-874 (`windows-874`, `dos-874`, `iso885911`) is decoded as cp874 reading the bytes it leaves undefined (0x81-0x84, 0x86-0x90, 0x98-0x9F) as the code points of the same value (U+0081-U+009F less U+0085 and U+0091-U+0097), while 0x85 and 0x91-0x97 keep their cp874 characters (`…`, the curly quotes, `•`, `–`, `—`), measured equal to Node's decoder, on every CPython (3.14's own `windows-874` alias is cp874, which refuses those bytes) | Python | `LookupError: unknown encoding: windows-874` (3.11-3.13) -> read (`ไทย`) (migration row 84) |
 | DX7 | the declaration's version is any run of `[A-Za-z0-9._-]`, empty included | Node | `version="2.0"` / `"1"` / `""` refused -> read; `"1:0"` refused on both still |
 | DC1 / DC2 | nothing: `johab`, `cp950`, the four JIS X 0213 modules and the five `iso2022_jp_*` beyond 0208 stay as they are; `lib/charsets_j96.mjs` moves them from UNRULED to `G8_RULED_DIFFERENT`, a `ruling:` case each ("no decoder on Node"), STALE if they ever agree; J98-2 dropped their per-side pins and J98-X restored them (`charsets_j96.pins.json`, the J96-1 digests unchanged), so either side moving is red | neither | unchanged (ruled different) |
@@ -5560,6 +5560,18 @@ windows-874 (`tis-620`, `iso-8859-11`: 20 and 15 of 116 probe documents differ, 
 after) and the labels Node does not know that Python routes to a multi-byte codec (`ms_kanji`,
 `cp932`: Node `LookupError`, Python `ValueError`).
 
+*J103-A4 (J102-A U1; owner ruling Q10 of 2026-12-11).* DX5 landed for EUC-JP, GBK and Big5 as far
+as CPython has a table: the Python half decodes every label Node's `TextDecoder` reads as one of
+them (after `_` -> `-`: 3, 7 and 5 labels; `gb_2312` and `gb_2312-80` are no label to Node once
+the `_` is a `-`) through the CPython codec nearest Node's table, before expat, as it decodes
+Shift_JIS. Measured over every one- and two-byte sequence, the 0x8F three-byte row and the
+0x81-0x84 four-byte rows (J103-A4 scratch, Node 26 fatal `TextDecoder` against each candidate):
+`euc_jp` 15,418 apart (`euc_jis_2004` 19,231, `euc_jisx0213` 19,221), `gb18030` 229 (`gbk`
+42,442), `cp950` 15,510 (`big5` 15,564, `big5hkscs` 15,524 but 13,497 of them both reading,
+differently). The sequences still apart are the table job E owns: one per codec is pinned UNRULED
+with "job E" in its text (`j103-xml-decl-{euc-jp,gbk,big5}-residue.xlsx`), and the three DX5 files
+are ruled (`G8_RULINGS`). The 25 / 20 / 6,230 counts above were J98-2's, over other sequence sets.
+
 The charset rows' edges are agreeing shapes (`j98-charset-*`: a comment before the value, RFC 2231
 plain / sectioned / quoted, an encoded word inside the quotes, a comment that never closes, a quote
 inside a comment, an unquoted duplicate, the empty RFC 2231 value (`IndexError` on both), a UTF-16
@@ -5580,6 +5592,11 @@ answer, and on no other. 4,029 names WITHOUT such a segment still differ and are
 because the ruling names `.` / `..` only: a doubled `/` (`a//b.xml`: Node folds it, `posixpath`
 keeps it) and a trailing `/` (Node's `dirname` / `basename` skip it, `posixpath`'s do not). Both are
 reachable the same way (a `/`-rooted Target used as written). Reported to the owner, not decided.
+**Landed in J103-A4 (J102-A U6 (d), ruling Q10): one member-path rule.** `relsMemberOf` and
+`posixDirname` (the base a relative Target resolves against) are Node's on both halves; over the
+same 75,390 names the Python half moved on the 16,012 that differed, each to Node's answer, and on
+no other; `posixDirname` alone moved the join of `../media/image1.png` on 15,736 of them, every one
+a doubled or a trailing `/` (`j103-rels-of-{double,trailing}-slash-member.xlsx`, ruled).
 
 Pre-existing, outside every G8 row, found by that sweep and NOT changed: `get_content_type()` reads
 the RENDERED header on Python and the raw one on Node, so a `Content-Type` whose type carries a
@@ -5588,12 +5605,34 @@ comment, a stray quote or junk before the first `;` (`text/plain(c)`, `text/plai
 same counts before and after J98-2. By the same construction (read from the code, not swept): a
 multipart's `boundary` (the same `get_param` over the raw header on Node), and the `IndexError`
 Python raises for an empty RFC 2231 value of any OTHER parameter (`x*="utf-8''"`), which Node
-reads. Reported to the owner, not decided (J98-2).
+reads. Reported to the owner, not decided (J98-2). **Landed in J103-A4 (J102-A U6 (a)-(c), ruling
+Q10).** Node reads the type and the boundary off the header as `policy.default` renders it
+(`renderedContentType`, `policyParam`, `collapse_rfc2231_value`, `rstrip`), and the `IndexError`
+the header parser lets out (an empty RFC 2231 value, a name ending `*` with nothing after it, which
+`hvParameter` now raises too) reaches the user on both as one refusal, `<name> is a MIME message
+but one of its headers cannot be parsed, so this reader cannot read it` (`isMimeHeaderUnparsable`,
+a new `[[adapter]]` row). The examples above answer ALIKE at the type on e02a96dd (measured: the
+type differed only for an encoded word or 8-bit bytes, the rendering not the split); over the same
+20,000 + 30,000 random headers Node moved 2,572 leaf and 2,522 multipart answers, every one that
+differed, and the 10 of 19 boundary shapes that differed; 0 differ after, 0 moved where the sides
+agreed. The agreeing `j98-charset-rfc2231-empty-value.mht` moved on both, from the bare
+`IndexError` to the refusal.
 
 Pre-existing, outside every G8 row, found by the amplification probe: expat 2.6.3 refuses a
 document in a single-byte or UTF-16 encoding whose internal entity holds a reference and more than
 about 1,024 bytes (`<!ENTITY e "&d;&d;...">`, 342 references: "undefined entity"), where the port
 reads it; UTF-8 documents are read on both. Pinned nowhere, reported to the owner (J98-2).
+**Landed in J103-A4 (J102-A U6 (e), ruling Q10).** The cause is expat's default handler, not the
+entity: in a document expat converts to UTF-8 as it reads (any encoding but its own `UTF-8` and
+`US-ASCII`, so `utf8`, `ascii` and every UTF-16 too), a markup-declaration literal no handler takes
+(an entity value, general, parameter or duplicate; an `ATTLIST` default; an `ENTITY` / `NOTATION`
+system literal; not the `DOCTYPE`'s own) reaches `_elementtree`'s default handler in pieces of at
+most 1,024 bytes of whole UTF-8 characters from the opening quote, CRs of CRLF counted, and a piece
+of two bytes or more starting with `&` is "undefined entity" plus its first 100 bytes. `parseXml`
+refuses the same pieces (`expatChunkCheck`), after the literal's own checks; over the swept
+documents (11 literal and markup shapes x 10 encodings x 5 fills x 4 references x lengths around
+1,024 and 2,048) Node moved on the 1,120 that differed, and on no other, 0 differ after; 27 edge probes (BOMs, labels,
+CRLF, two-byte characters at the cut, a 100-byte cut through a character) agree.
 
 **J98-3: the owner's repomap rulings of 2026-12-10 landed.** RULINGS (G8, the 13 repomap calls):
 path (4) Python, OS path semantics; NUL (2) Node; options `None` (5) Node; non-integer (2) both
@@ -5609,7 +5648,8 @@ differences found on the way are not ruled and stay pinned UNRULED per side:
 `files-absolute-entry-through-a-link-then-dotdot`, ruled; `iterations-2.5-empty-tree`,
 `per-file-1.5-nothing-to-cut`, plain): `--suite repomap` holds 29 J96-3 calls, 15 ruled, 2 UNRULED.
 J98-X moved the last two into `RULED` as the non-integer ruling's other edge, each held to one
-literal too: 17 ruled, 2 UNRULED.
+literal too: 17 ruled, 2 UNRULED. J103-A4 landed the two UNRULED ones (J102-A U2, U3; ruling Q10 of
+2026-12-11): 19 ruled, 0 UNRULED.
 
 *Path (Python).* `walkSources` and the scan join with `pyJoin` (`PurePath`, `memory/pyfs.ts`) where
 they joined with `path.join`; on Python the generated module now calls the `py_join` adapter
@@ -5624,6 +5664,10 @@ the path_join `[[rebound]]` out, one `[[adapter]]` in) whose Python half is `py_
 also drops a trailing separator, which no ruled call names, so Node keeps it as 0.40 did and the
 difference is pinned NEW and UNRULED (`files-entry-with-a-trailing-slash`: `files: ['a.py/']`
 stats `a.py` on Python, its 39 bytes counted under `unknown-language`, and fails on Node, 0 bytes).
+**J103-A4 (J102-A U2): Node moved.** The scan joins a `files` entry with `pyJoin`, the separator
+dropped, and `pyJoinKeepingTrailingSep` and its `[[adapter]]` row are retired; the call is ruled
+(`RULED_TRAILING_SEP`). Over the 703-call sweep Node moved 8 answers (four `files` lists ending in
+`/`, each with and without a focus), every one to Python's base answer.
 Labels do not move: a walk label is the prefix and the name, a `files` label the entry as given
 (`link/../top.py`, an absolute entry as written). Two calls are new and ruled the same way
 (`walk-through-a-link-into-a-subdir-then-dotdot-twice`, `files-absolute-entry-through-a-link-then-dotdot`).
@@ -5646,7 +5690,10 @@ their `catch` and count it under `unreadable-bytes`, as on Node (Python migratio
 Python 88). Python 14 of 703 answers moved, each to Node's answer; Node 0. NEW and not ruled: a
 direct `walk_sources` call over a root holding a NUL still raises on Python (`_refuse_nul_root`
 kept for it) and answers `[]` on Node; the ruling names `repo_map`, so it is pinned UNRULED
-(`walk-holding-a-nul`).
+(`walk-holding-a-nul`). **J103-A4 (J102-A U3): Python moved.** `_refuse_nul_root` is deleted, so a
+direct `walk_sources` over such a root is the generated walk's empty walk, as on Node; ruled
+(`RULED_WALK_NUL`). Over the 703-call sweep Python moved 2 answers (the two NUL walks), both to
+Node's; cross-runtime differences are 83 after, against 93 on e02a96dd, every one left an option.
 
 *Options `None` (Node).* The shim reads `None` for `budget`, `damping`, `iterations` or `per_file`
 as the option's default (the values `repo_map`'s signature holds, `_OPTION_DEFAULTS`) before
