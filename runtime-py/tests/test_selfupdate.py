@@ -181,7 +181,13 @@ def test_the_index_being_behind_is_decided_numerically_not_alphabetically():
         ("0.9.0", "0.10.0", -1, "numeric, not alphabetic"),
         ("0.10.0", "0.9.0", 1, "and the same in reverse"),
         ("1.0.0", "0.99.99", 1, "the major component dominates"),
-        ("0.31.0", "0.31.0rc1", -1, "a non-numeric component sorts after every number"),
+        ("0.31.0", "0.31.0rc1", 1, "a release is above its release candidate (PEP 440)"),
+        ("0.31.0rc1", "0.31.0", -1, "and the candidate below its release"),
+        ("1.0.0a1", "1.0.0b1", -1, "alpha before beta"),
+        ("1.0.0b1", "1.0.0rc1", -1, "beta before the release candidate"),
+        ("1.0.0rc9", "1.0.0rc10", -1, "the pre-release number is a number"),
+        ("1.0.0-rc.1", "1.0.0", -1, "npm's spelling of a release candidate"),
+        ("1.0.0rc1", "1.0.0-rc.1", 0, "one pre-release, two registry spellings"),
     ],
 )
 def test_compare_versions_orders_the_pairs_the_sentences_depend_on(
@@ -189,12 +195,10 @@ def test_compare_versions_orders_the_pairs_the_sentences_depend_on(
 ):
     """The comparator, pinned pair by pair, because three sentences branch on its sign.
 
-    The last row is the documented WRONG answer by PEP 440 — a release candidate is not
-    newer than its release — and it is pinned rather than fixed. `_version_key`'s docstring
-    carries the reason: bantamkit has never published a prerelease to either registry, and
-    implementing PEP 440 would be a second and much larger thing for `runtime-ts` to
-    reproduce exactly. What this row buys is that both runtimes are wrong in the SAME
-    direction, which is a thing a conformance case can compare and a reader can check.
+    The pre-release rows are PEP 440's order (#316 J103-A5): `aN` < `bN` < `rcN` < the release,
+    and semver's `-rc.N` the same. Until then both runtimes read `rc1` as a text part above every
+    number, so `0.31.0` sorted below `0.31.0rc1` (pinned here as the same wrong on both), and an
+    update check would have offered a release candidate to a user of its release.
     """
     assert compare_versions(installed, latest) == expected, why
 

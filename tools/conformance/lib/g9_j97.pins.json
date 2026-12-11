@@ -3777,18 +3777,18 @@
  },
  "updatecheck::compareVersions(\"0.31.0\", \"0.31.0rc1\")": {
   "py": {
-   "ok": -1
+   "ok": 1
   },
   "node": {
-   "ok": -1
+   "ok": 1
   }
  },
  "updatecheck::compareVersions(\"0.31.0-rc.1\", \"0.31.0\")": {
   "py": {
-   "ok": 1
+   "ok": -1
   },
   "node": {
-   "ok": 1
+   "ok": -1
   }
  },
  "updatecheck::compareVersions(\"0.9.0\", \"0.10.0\")": {
