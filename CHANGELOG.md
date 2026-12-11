@@ -874,6 +874,15 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      and its directory, the draft's files, the retention archive and the skill file writes; on
      Linux both make fsync(2), on Windows both `FlushFileBuffers`. Answers do not change; a
      `clock_out` costs more on macOS (see `docs/shiftwork.md`, *Durability*).
+129. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X). A
+     checkpoint named `yarn` takes `yarn.lock` as its lock, so `clock_out('yarn', ...)` or
+     `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or `Cargo.lock`, `Gemfile.lock`,
+     `flake.lock`) older than 30 s judged it a dead writer's lock and DELETED it, then went on (0.40
+     did the same); a fresh one made it wait 5 s and answer `checkpoint locked by another clock-out,
+     nothing written: <lock>`. A lock path holding text no clock-out writes (anything but empty,
+     `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one being written) is now refused at
+     once and left as it is: `checkpoint lock is a file no clock-out wrote, nothing written:
+     <lock>` (a new sentence), from `clock_out` and `draft` alike.
 
 ### Changed (npm)
 
@@ -1147,6 +1156,15 @@ Node v26.13.0, with the same input:
     uncommitted: <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable,
     last log line uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the
     checkpoint as missing when it was the holder's own temp that had been removed.
+58. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X; the Python
+    package's entry 129). A checkpoint named `yarn` takes `yarn.lock` as its lock, so
+    `clockOut('yarn', ...)` or `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or
+    `Cargo.lock`, `Gemfile.lock`, `flake.lock`) older than 30 s judged it a dead writer's lock and
+    DELETED it, then went on (0.40 did the same); a fresh one made it wait 5 s and answer
+    `checkpoint locked by another clock-out, nothing written: <lock>`. A lock path holding text no
+    clock-out writes (anything but empty, `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one
+    being written) is now refused at once and left as it is: `checkpoint lock is a file no clock-out
+    wrote, nothing written: <lock>` (a new sentence), from `clockOut` and `draft` alike.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

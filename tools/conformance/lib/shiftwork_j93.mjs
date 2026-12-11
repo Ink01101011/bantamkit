@@ -968,8 +968,17 @@ const lockSpec = (name, setup, step1) =>
     files: ckpt(baseDoc()),
     calls: [...setup, OUT('N1', 'done', { lock_wait_ms: 300 })],
     agree: true,
-    literal: [[setup.length, (v) => (v.result === 'ok' ? 'ok' : String(v.reason).startsWith('checkpoint locked by another clock-out') ? 'locked' : v.reason), step1]],
+    literal: [[setup.length, LOCK_ANSWER, step1]],
   });
+// J101-X: `foreign` is the refusal of a lock path holding a file no clock-out wrote (item 3 of J101-R)
+const LOCK_ANSWER = (v) =>
+  v.result === 'ok'
+    ? 'ok'
+    : String(v.reason).startsWith('checkpoint locked by another clock-out')
+      ? 'locked'
+      : String(v.reason).startsWith('checkpoint lock is a file no clock-out wrote, nothing written: ')
+        ? 'foreign'
+        : v.reason;
 // J101-X (BLOCKER 1 of J101-R): a live holder on this host is never taken by age alone below
 // LOCK_LIVE_CAP_WINDOWS (10) windows; 76a5d8a4 took it past one window, which let a holder frozen
 // after its fence overwrite the taker's update. Past the cap it is taken (a reused pid).
@@ -982,8 +991,34 @@ lockSpec('dead-pid-on-another-host-past-the-window-is-taken', [LOCK('checkpoint.
 lockSpec('0.40-lock-with-a-dead-pid-is-waited-on', [LOCK('checkpoint.json.lock', 'dead', 'none')], 'locked');
 lockSpec('0.40-lock-with-a-live-pid-past-one-window-is-waited-on', [LOCK('checkpoint.json.lock', 'live', 'none'), AGO('checkpoint.json.lock', 100)], 'locked');
 lockSpec('0.40-lock-with-a-live-pid-past-ten-windows-is-taken', [LOCK('checkpoint.json.lock', 'live', 'none'), AGO('checkpoint.json.lock', 400)], 'ok');
-lockSpec('garbage-lock-is-waited-on', [WRITE('checkpoint.json.lock', 'not a pid\n')], 'locked');
-lockSpec('pid-zero-lock-is-waited-on', [WRITE('checkpoint.json.lock', '0\nh\n0123456789abcdef\n')], 'locked');
+// J101-X (item 3 of J101-R): a lock path holding a file no clock-out wrote (a user's `yarn.lock`
+// beside a checkpoint named `yarn`) is refused at once and kept, fresh or old: 76a5d8a4 waited on a
+// fresh one and REMOVED an old one, then wrote. An empty lock, and a lock half written (a prefix of
+// the format), are a clock-out's and keep their answers.
+lockSpec('garbage-lock-is-refused-and-kept', [WRITE('checkpoint.json.lock', 'not a pid\n')], 'foreign');
+lockSpec('pid-zero-lock-is-refused-and-kept', [WRITE('checkpoint.json.lock', '0\nh\n0123456789abcdef\n')], 'foreign');
+lockSpec('a-users-old-lock-file-is-refused-and-kept', [WRITE('checkpoint.json.lock', '# yarn lockfile v1\n'), AGO('checkpoint.json.lock', 3600)], 'foreign');
+lockSpec('an-old-empty-lock-is-taken', [WRITE('checkpoint.json.lock', ''), AGO('checkpoint.json.lock', 3600)], 'ok');
+lockSpec('an-old-half-written-lock-is-taken', [WRITE('checkpoint.json.lock', '4242\nho'), AGO('checkpoint.json.lock', 3600)], 'ok');
+add({
+  name: 'j101/a-users-lock-file-is-never-removed',
+  files: ckpt(baseDoc()),
+  calls: [WRITE('checkpoint.json.lock', '# yarn lockfile v1\n'), AGO('checkpoint.json.lock', 3600), OUT('N1', 'done', { lock_wait_ms: 300 })],
+  agree: true,
+  literal: [[2, leftIn('checkpoint.json.lock'), true], [2, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true]],
+});
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-a-users-lock-file-is-never-removed',
+    files: {},
+    calls: [WRITE('job.json.lock', '# yarn lockfile v1\n'), AGO('job.json.lock', 3600), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+    agree: true,
+    literal: [[2, (v) => v.result, 'error'], [2, leftIn('job.json.lock'), true], [2, leftIn('job.json'), false], [2, leftIn('b/a.md'), false]],
+  });
+}
 
 // ---- item 6: under the lock, a killed writer's `<checkpoint>.<pid>.<8 hex>.tmp` is removed when
 // its pid is provably gone (99999999: past every host's pid_max, so kill(pid, 0) is ESRCH on both

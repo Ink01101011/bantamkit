@@ -1211,6 +1211,12 @@ function acquireLock(lock: string, waitMs: number, staleMs: number): { held: Hel
       fd = openSync(lock, 'wx', 0o644);
     } catch (e) {
       if ((e as { code?: string })?.code !== 'EEXIST') return { held: null, refusal: null };
+      // J101-X (item 3 of J101-R): a file that is not a lock (`yarn.lock` beside a checkpoint
+      // named `yarn`) is never taken over or removed: it is the user's, and no holder will free it.
+      const there = lockSeen(lock);
+      if (there !== null && lockForeign(there.body)) {
+        return { held: null, refusal: errorResult(`checkpoint lock is a file no clock-out wrote, nothing written: ${lock}`) };
+      }
       if (stealIfStale(lock, staleMs)) continue;
       if (performance.now() >= deadline) {
         return { held: null, refusal: errorResult(`checkpoint locked by another clock-out, nothing written: ${lock}`) };
@@ -1361,6 +1367,26 @@ function lockHolder(text: string): LockHolder {
     return { pid, host: lines[1]!, legacy: false };
   }
   return { pid: null, host: null, legacy: false };
+}
+
+const LOCK_NONCE_PART = /^[0-9a-f]{0,16}$/;
+
+/**
+ * J101-X (item 3 of J101-R): is `body` something no clock-out writes? A lock is empty for the instant
+ * between its O_EXCL create and its one write, and that write can be seen half done, so the empty
+ * text and every prefix of `<pid>\n<host>\n<nonce>\n` (0.40.x's `<pid>\n` among them, and a `?`
+ * host) are a lock's; anything else (a `yarn.lock`, `Cargo.lock`) is foreign.
+ */
+function lockForeign(body: string): boolean {
+  if (body === '') return false;
+  const lines = body.split('\n');
+  const pid = lines[0]!;
+  if (lines.length === 1) return !LOCK_PID.test(pid);
+  if (!LOCK_PID.test(pid)) return true;
+  if (lines.length === 2) return lines[1] !== '' && !LOCK_HOST.test(lines[1]!);
+  if (!LOCK_HOST.test(lines[1]!)) return true;
+  if (lines.length === 3) return !LOCK_NONCE_PART.test(lines[2]!);
+  return !(lines.length === 4 && lines[3] === '' && LOCK_NONCE.test(lines[2]!));
 }
 
 /** A lock as a waiter saw it: `stamp` (mtime, size, inode), its `body` (text), its age. */
