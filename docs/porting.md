@@ -1482,10 +1482,20 @@ did not move).
 (the hold's tree): `--suite store` 8 failures, all `J103-B5` cases (the four side-to-side and the
 four python literals; the node literals pass); `test_factcodec.py -k set_value` 12 failed.
 
-**Moved, measured (sweep).** See J103-B5's report for the counts: the J103-B1 sweep with every YAML
-tag (`!!set`, `!!omap`, `!!pairs`, `!!binary`, `!!timestamp`, `!!python/...`, `!x`, a verbatim tag,
-`!!str`) on every frontmatter key, as a `links` item and nested under `metadata`, and `!!set` beside
-each J103-B1 construct; against b567317b only `!!set` documents moved, and only on Python.
+**Moved, measured (sweep).** The J103-B1 sweep with every YAML tag (`!!set`, `!!omap`, `!!pairs`,
+`!!binary`, `!!timestamp`, `!!python/...`, `!x`, a verbatim tag, `!!str`) on every frontmatter key,
+as a `links` item and nested under `metadata`, and `!!set` beside each J103-B1 construct: 2,950
+calls a side (276 parse inputs, 237 stores, 16 native and 17 mirror cases). Against b567317b Python
+moved on 617, every one a `!!set` document (`!!set` alone 518, beside a control 66, beside a
+J103-B1 construct the codec reads 33), and Node on none; Python and Node differed on 626 calls
+before and 9 after (the 9 controls that differed before J103-B1: an empty or comment-only
+frontmatter, the pinned description-list ruling). No other tag moved.
+
+**Cost, measured** (CPython 3.12.13, Node v26.13.0, best of 7 interleaved, a 1,000-fact store,
+b567317b against this tree): load 103.69 / 103.33 ms pure (Node 33.04 / 33.14), `recall` 4.33 /
+4.44 ms (Node 4.12 / 4.21), the SessionStart hook 481.96 / 487.87 ms (Node 102.56 / 105.66); in a
+second run, load 82.04 / 82.43 ms and a `save` 116.53 / 116.34 ms (Node 65.78 / 66.58). Flat. The
+compiled build's figures are in J103-B5's report.
 
 ### Pricing and the job budget (#316 G1, J87-3)
 
