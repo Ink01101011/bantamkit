@@ -138,3 +138,41 @@ def test_351_item1_a_failed_fsync_refuses_and_leaves_the_checkpoint(tmp_path, mo
     }
     assert path.read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["cp.json", "cp.json.log.jsonl"]
+
+
+# ------------------------------------------------------------------------------------ item 5
+
+
+def test_351_item5_a_lock_whose_pid_line_cannot_be_written_is_removed(tmp_path, monkeypatch):
+    """Writing the holder's line into the new lock fails (ENOSPC): 0.40 raised out of clock_out
+    and left the lock behind, blocking every writer for the stale window. Mutation: drop the
+    `unlinkSync(lock)` in `acquireLock` and the lock stays (and the next clock_out waits)."""
+    import errno
+    import os
+    import stat
+
+    path = _checkpoint(tmp_path / "cp.json", ("A", "B"))
+    Path(str(path) + ".log.jsonl").write_text(
+        '{"event": "brief", "role": "implementer", "ts": "x", "unit": "B"}\n', encoding="utf-8"
+    )
+    real_write = os.write
+
+    def write(fd, data):
+        st = os.fstat(fd)
+        if stat.S_ISREG(st.st_mode) and st.st_ino == _ino(tmp_path / "cp.json.lock"):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real_write(fd, data)
+
+    monkeypatch.setattr(os, "write", write)
+    assert _out(path)["result"] == "ok"
+    monkeypatch.setattr(os, "write", real_write)
+    assert not (tmp_path / "cp.json.lock").exists()
+    monkeypatch.setattr(ops, "LOCK_WAIT_MS", 50)
+    assert _out(path, "B")["result"] == "ok"
+
+
+def _ino(path: Path) -> int | None:
+    try:
+        return path.stat().st_ino
+    except OSError:
+        return None

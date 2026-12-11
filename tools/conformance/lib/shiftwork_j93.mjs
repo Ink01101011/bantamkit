@@ -860,6 +860,31 @@ add({
   });
 }
 
+// ---- item 5: writing the holder's line into a new lock fails (here ENOSPC, injected on a write
+// to an open `*.lock`). 2ea1bd8e raised out of clock_out (`OSError` / Node's `Error`) and left the
+// lock behind, blocking every writer for the stale window; now the lock is removed and the call
+// goes on as it does when the directory refuses the lock file itself (unlocked, so the write that
+// follows answers the cause), here landing.
+add({
+  name: 'j101/lock-write-fails-the-lock-is-removed',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('lock-write-enospc'), OUT(), FAULT('off'), ST()],
+  agree: true,
+  literal: [[1, (v) => v.result, 'ok'], [1, leftIn('checkpoint.json.lock'), false]],
+});
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-lock-write-fails-the-lock-is-removed',
+    files: {},
+    calls: [FAULT('lock-write-enospc'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }, FAULT('off')],
+    agree: true,
+    literal: [[1, (v) => v.result, 'draft'], [1, leftIn('job.json.lock'), false], [1, leftIn('job.json'), true]],
+  });
+}
+
 export const J93_SPECS = specs;
 export const J93_DRAFT_SPECS = draftSpecs;
 

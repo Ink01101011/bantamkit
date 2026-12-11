@@ -1198,13 +1198,36 @@ function acquireLock(lock: string, waitMs: number): { held: boolean; refusal: Py
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_POLL_MS);
       continue;
     }
-    try {
-      writeSync(fd, `${process.pid}\n`);
-    } finally {
-      closeSync(fd);
+    // #351 item 5: a lock whose holder line could not be written (ENOSPC, EIO) was left behind
+    // and blocked every writer for the stale window. It is removed, and the clock-out goes on
+    // as it does when the directory refuses the lock file itself: unlocked, so the write that
+    // follows answers the cause in its own sentence (the ENOSPC sentences keep their bytes).
+    if (!writeLockFile(fd, `${process.pid}\n`)) {
+      try {
+        unlinkSync(lock);
+      } catch {
+        /* gone already: nothing to remove */
+      }
+      return { held: false, refusal: null };
     }
     return { held: true, refusal: null };
   }
+}
+
+/** Write `content` (ASCII) into the new lock `fd` and close it: whether all of it was written. */
+function writeLockFile(fd: number, content: string): boolean {
+  let written = false;
+  try {
+    written = writeSync(fd, content) === content.length;
+  } catch {
+    written = false;
+  }
+  try {
+    closeSync(fd);
+  } catch {
+    written = false;
+  }
+  return written;
 }
 
 /**

@@ -123,3 +123,38 @@ test('#351 item 1: a failed fsync refuses with the checkpoint path and leaves th
   assert.deepEqual(readdirSync(root).sort(), ['cp.json', 'cp.json.log.jsonl']);
   rmSync(root, { recursive: true, force: true });
 });
+
+// ------------------------------------------------------------------------------------- item 5
+
+test('#351 item 5: a lock whose pid line cannot be written is removed', () => {
+  // Mutation: drop the `unlinkSync(lock)` in `acquireLock`: the lock stays and the next clock_out
+  // waits and answers `checkpoint locked by another clock-out`.
+  const root = fresh();
+  const path = checkpoint(join(root, 'cp.json'), ['A', 'B']);
+  writeFileSync(`${path}.log.jsonl`, '{"event": "brief", "role": "implementer", "ts": "x", "unit": "B"}\n');
+  const lock = `${path}.lock`;
+  const { fstatSync, statSync, writeSync } = fsMod;
+  const inoOf = (p) => {
+    try {
+      return statSync(p).ino;
+    } catch {
+      return null;
+    }
+  };
+  const restore = swap({
+    writeSync: (fd, ...rest) => {
+      if (fstatSync(fd).ino === inoOf(lock)) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', errno: -28, syscall: 'write' });
+      return writeSync(fd, ...rest);
+    },
+  });
+  let first;
+  try {
+    first = out(path);
+  } finally {
+    restore();
+  }
+  assert.equal(first.result, 'ok', JSON.stringify(first));
+  assert.equal(readdirSync(root).includes('cp.json.lock'), false);
+  assert.equal(out(path, 'B', { lockWaitMs: 50 }).result, 'ok');
+  rmSync(root, { recursive: true, force: true });
+});
