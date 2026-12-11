@@ -2455,6 +2455,22 @@ hand-written dream did the same. This was not changed: the adapter is Python's o
 3.11 and 3.12 when moved by one. A `ruling:` case pins the 3.11 Kawi answer, with each side's
 literal; from UCD 15.0 the same case is an agreeing one.
 
+**Re-sweep the two tables when Node or CPython moves its Unicode version (#334).** `_JS_LOWER_NODE`
+(the 55 code points) and `_JS_SIGMA_NODE` (Node's Case_Ignorable / Cased class where the tables part)
+in `tools/ts2py/python/ts2py/runtime.py` are DATA, true for one pairing: Node 26.13 (ICU 78.3,
+Unicode 17.0) against CPython 3.11.15 (UCD 14.0), 3.12.13 (15.0), 3.13.18 (15.1) and 3.14.10 (16.0).
+A Node whose ICU carries a later Unicode version changes Node's answer, and a CPython on a later UCD
+changes which code points the two tables classify apart, and neither change turns anything red by
+itself unless a pinned input happens to sit on a moved code point. So whenever the Node the port is
+measured against, or a supported CPython, reports a new `process.versions.unicode` /
+`unicodedata.unidata_version`, re-run J89-7b's sweep (every code point alone and in the eleven
+sigma contexts, both walk directions, the fuzz and the pairs) and regenerate the tables from it.
+Re-measured on 2026-12-11 (J100-1, this machine: Node v26.13.0, unicode 17.0, ICU 78.3; the four
+CPythons above, the same versions and UCDs): the helper against Node's `toLowerCase()` over every
+code point alone and in three sigma contexts (`ΑΣ<c>`, `Α<c>Σ`, `ΑΣ<c>Α`), 4,448,256 strings per
+interpreter, 0 wrong and 0 raised on each; and `str.lower()` itself still maps 55 single code points
+apart from Node on 3.11 to 3.13 and 28 on 3.14.
+
 ### The component (#316 G3 U4, J89-6): generated, behind its shim
 
 Since J89-6 `bantamkit.memory.component` runs `_generated/component.py`, compiled from
