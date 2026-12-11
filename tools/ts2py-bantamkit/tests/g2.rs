@@ -233,6 +233,8 @@ fn g2_modules_compile_together() {
         "runtime-ts/src/tokenledger.ts",
         // J90-2 (#316 G4): the lock is compiled now, not an adapter.
         "runtime-ts/src/storage/lock.ts",
+        // J103-D3 (#316 G11): `assets` is compiled; its adapter rows are retired.
+        "runtime-ts/src/assets.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

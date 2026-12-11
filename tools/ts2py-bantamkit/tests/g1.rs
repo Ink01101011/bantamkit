@@ -188,15 +188,19 @@ except TypeError as e:
     );
 }
 
-/// `runtime-ts/src/pricing.ts` and `jobbudget.ts` compiled together (`pyRepr`, `cmpCodepoint`,
-/// `assetsRoot`, `BantamError`, `existsSync`, `readFileSync`, `path.join` and `process.env`
+/// `runtime-ts/src/pricing.ts` and `jobbudget.ts` compiled together, with `assets.ts` (J103-D3:
+/// `assetsRoot` is compiled, no longer an adapter row) (`pyRepr`, `cmpCodepoint`, `BantamError`, `existsSync`, `readFileSync`, `path.join` and `process.env`
 /// through the adapter seam): a budget view and its refusals, a validated table, two prices, three
 /// table faults (one where `.sort()` and code-point order name different offenders), two amounts and
 /// a missing table. The expected line is Node's `JSON.stringify` of the same calls.
 #[test]
 fn g1_modules_compile_and_answer_like_node() {
     let root = repo_root();
-    let paths = ["runtime-ts/src/pricing.ts", "runtime-ts/src/jobbudget.ts"];
+    let paths = [
+        "runtime-ts/src/pricing.ts",
+        "runtime-ts/src/jobbudget.ts",
+        "runtime-ts/src/assets.ts",
+    ];
     let sources: Vec<String> = paths
         .iter()
         .map(|p| std::fs::read_to_string(root.join(p)).unwrap())
@@ -208,8 +212,13 @@ fn g1_modules_compile_and_answer_like_node() {
         .collect();
     let modules = compile_package(&pairs);
     assert!(modules[0].code.contains(
-        "from ._ts2py_adapters import assets_root, BantamError, cmp_codepoint, exists_sync, path_join, process_env, py_repr, read_file_sync\n"
+        "from ._ts2py_adapters import BantamError, cmp_codepoint, exists_sync, path_join, process_env, py_repr, read_file_sync\n"
     ));
+    assert!(
+        modules[0]
+            .code
+            .contains("from .assets import assets_root\n")
+    );
     assert!(
         modules[0]
             .code

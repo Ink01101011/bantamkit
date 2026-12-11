@@ -278,6 +278,8 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/storage/coldindex.ts",
         // J95-1C (#316 G7): the hot index imports the compiled touch refs (no adapter row since).
         "runtime-ts/src/touch/refs.ts",
+        // J103-D3 (#316 G11): `assets` is compiled; its adapter rows are retired.
+        "runtime-ts/src/assets.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -874,6 +876,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/touch/graph.ts",
         "runtime-ts/src/touch/recallfile.ts",
         "runtime-ts/src/hooknative.ts",
+        // J103-D3 (#316 G11): `assets` is compiled; its adapter rows are retired.
+        "runtime-ts/src/assets.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
