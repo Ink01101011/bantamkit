@@ -844,6 +844,27 @@ U4, owner ruling Q4).
     `skipped`, the hot index and the session-start mirror skip it. No fact file is read with
     PyYAML any more. Rewrite: a list (`links: [a]`) or a text value.
 
+Entries 201-202 close a round trip the fact codec left open: it wrote shapes it then refused on
+read, on both runtimes (#316, J103-B6; driver decision 2026-12-11: a saved fact that cannot be read
+is data loss). No file that read before reads differently.
+
+201. **A fact whose description, link or keyword ends in `---` reads back.** The value is written
+    on a line of its own (`description: a subject---`), and the reader took that line's end for the
+    closing fence, so a save of description `a subject---` left a file every later read refused
+    (`malformed fact file <name>.md: 'type'`), and a link or keyword `link---` read back as `link`.
+    The closing fence is now a line that is `---` alone; a file with no such line splits as before.
+202. **A hand-written frontmatter key holding nested lists and mappings reads back after a
+    rewrite.** A save that updates a fact rewrites its hand-written keys (`metadata:`,
+    `history:`, ...) as PyYAML writes them, and the reader refused most of what came out: a block
+    list under a nested key (`metadata:\n  tags: [a, b]` is rewritten `  tags:\n  - a\n  - b`), a
+    mapping two levels down, a list or mapping inside a list, a nested multi-line or wrapped
+    scalar, a key outside `[A-Za-z_][A-Za-z0-9_-]*` (`'on':`, `a b:`, `ключ:`, `-x:`, `? <long key>`).
+    So the updated fact dropped out of the store (`malformed fact file ...: frontmatter line is not
+    a plain "key:" mapping entry`). Each now reads as PyYAML reads it; the session-start mirror and
+    the hot index read a native memory file holding one too (it was skipped as `frontmatter`). Still
+    refused, by name: `{}` (owner ruling #120), a key that is an array index (`'7':`), and a list or
+    mapping inside a key the store owns (`links`, `description`, ...).
+
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
 (#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
@@ -1178,6 +1199,15 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     Object]`; it is now `malformed fact file seq.md: name is not a scalar`, thrown where any
     malformed fact file is (`listFacts`, `lint`, `compact`, `recall`) and reported as a skipped file
     where one is (`save`, the hot index, the recall tool), as the Python package does. A scalar `name` is still read.
+78. **The fact codec reads back what it writes** (J103-B6), as the Python package now does (its
+    entries 201-202): a description, link or keyword ending in `---` (the reader took that line's
+    end for the closing fence: the file was then refused as `malformed fact file <name>.md: 'type'`,
+    or `link---` read back as `link`), and a hand-written key holding a list or mapping below one
+    level, a collection inside a list, a nested multi-line or wrapped scalar, or a key outside
+    `[A-Za-z_][A-Za-z0-9_-]*`, each of which a save updating the fact wrote and every later read
+    refused. A lone surrogate escape (`"\ud800"`) at any depth of a hand-written key now reads as
+    U+FFFD, as the Python package always read it; it was normalised at the top level and in a
+    top-level list only. A `SKILL.md` frontmatter is read as before.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
