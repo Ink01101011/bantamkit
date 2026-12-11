@@ -877,6 +877,17 @@ is data loss). No file that read before reads differently.
     its log record is `{"action": "grants-refused", "refusal": ..., "shown": ...}` instead of an
     `error` record. `bantamkit_status` (tool and prompt) reports a config refused since the server
     started as a problem in the same sentence; the per-call footer does not read the config.
+204. **A fact file whose `description` or `type` is a list or a mapping is malformed, and so is one
+    whose `links` is a number or `true`** (J103-BX). `description:\n- a\n- b` was read and printed
+    as `['a', 'b']` (a mapping as `{'a': 'b'}`) in the index line, recall and lookup, where the npm
+    package printed `a,b` and `[object Object]`; `type: [project]` (or a metadata `type` holding a
+    list) was refused by `lint` here and passed by the npm package's. `links: 5` made `list_facts`,
+    `lint`, `recall`, `index_text` and `save` raise `TypeError: 'int' object is not iterable` (the
+    memory CLI died with a traceback), against #120's "one unreadable file costs that file, not the
+    save". Each is now `malformed fact file <file>: description is not a scalar` (`type is not a
+    scalar`, `links is not a list`), raised where any malformed fact file is and reported as a
+    skipped file where one is (`save`, the hot index, the recall tool), as entry 199 does for `name`.
+    A `status`, `outcome`, `created` or `last_recalled` holding a list reads as before.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1230,6 +1241,12 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     so `String(e)` and a stack began `Error: expected 3 parts from split('---\\n', 2), got 1`; they
     now begin `FactParseError: `, as the Python package names the class. `instanceof` and the
     message are unchanged. (The generated Python class's `name` attribute moved alike.)
+81. **A fact file whose `description` or `type` is a list or a mapping is malformed, and so is one
+    whose `links` is a number or `true`** (J103-BX), as the Python package (its entry 204):
+    `description:\n- a\n- b` was printed as `a,b` and a mapping as `[object Object]`, `type:
+    [project]` passed `lint`, and `links: 5` threw a `TypeError` out of every read and `save`. Now
+    `malformed fact file <file>: description is not a scalar` (`type is not a scalar`, `links is not
+    a list`).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

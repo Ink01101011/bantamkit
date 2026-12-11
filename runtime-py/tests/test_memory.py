@@ -429,8 +429,9 @@ def test_the_eviction_rank_never_raises_on_a_hand_edited_type(tmp_path):
     (root / "facts").mkdir(parents=True)
     # J103-B1 (owner ruling R5): `{a: 1}` and `!!binary ...` are no longer read (the codec refuses
     # a flow mapping and a tag, as Node does), so they left this list; a list, a number and null
-    # still reach the rank.
-    weird = ["[1, 2]", "2026", "null"]
+    # still reach the rank. J103-BX (J103-BR M1): a list `type` is a malformed fact file now
+    # (`type is not a scalar`), as on Node, so it left too; a number and null still reach it.
+    weird = ["2026", "null"]
     for i, spelled in enumerate(weird):
         (root / "facts" / f"w{i}.md").write_text(
             f"---\nname: w{i}\ndescription: weird {i}\ntype: {spelled}\n"

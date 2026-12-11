@@ -706,6 +706,61 @@ function scenarios(ctx, real) {
     { create: false },
     [save('project', 'nested', 'nested probe token, updated', 'b2'), lookup('nested', false), recall('nested probe token', 5, false), indexText()],
   ]);
+  // J103-BX (J103-BR M1): the same for `description` and `type` (and the memory-keeper
+  // `metadata.type` the store falls back to). WAS: read, and rendered by each runtime's own
+  // `str()` / `String()` into the index, recall and lookup (`['a', 'b']` against `a,b`,
+  // `{'a': 'b'}` against `[object Object]`), and `type: [project]` passed Node's lint where
+  // Python's refused it; no case compared it. NOW malformed on both sides, `<key> is not a
+  // scalar` (`store.ts` `readFact`), compared here beside a readable fact; literals below.
+  // J103-BX (an older defect, J103-BR): `links: 5` made every read AND `save` raise
+  // `TypeError: 'int' object is not iterable` on both sides; now `links is not a list`.
+  for (const [label, front] of [
+    ['a description that is a block list', 'description:\n- a\n- b\ntype: project'],
+    ['a description that is a flow list', 'description: [a, b]\ntype: project'],
+    ['a description that is a mapping', 'description:\n  a: b\ntype: project'],
+    ['a type that is a block list', 'description: shared probe token\ntype:\n- project'],
+    ['a type that is a flow list', 'description: shared probe token\ntype: [project]'],
+    ['a type that is a mapping', 'description: shared probe token\ntype:\n  a: b'],
+    ['a metadata type that is a list', 'description: shared probe token\nmetadata:\n  type:\n  - project'],
+    ['links that are a number', 'description: shared probe token\ntype: project\nlinks: 5'],
+    ['links that are true', 'description: shared probe token\ntype: project\nlinks: true'],
+  ]) {
+    list.push([
+      `J103-BX ${label}: the file is malformed on both sides`,
+      {
+        dirs: ['facts', 'archive'],
+        files: {
+          'facts/odd.md': `---\nname: odd\n${front}\n---\n\nb\n`,
+          'facts/good.md': factFile('good', { description: 'shared probe token' }),
+        },
+        mtimes: { 'facts/odd.md': 1755990000, 'facts/good.md': 1755990000 },
+      },
+      { create: false },
+      [
+        indexText(),
+        recall('shared probe token', 5, false),
+        lookup('good', false),
+        save('project', 'fresh-one', 'an unrelated subject entirely', 'b'),
+        indexText(),
+      ],
+    ]);
+  }
+  // A status or outcome holding a list still reads (they were read alike). NOT here: a `created`
+  // or `last_recalled` holding a list, which reads on both but renders by each runtime's own
+  // `str()` / `String()` (`['a']` against `a`), as before J103-BX: outside the rows J103-BX moves.
+  list.push([
+    'J103-BX a status and outcome holding lists still read, alike',
+    {
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/odd.md': '---\nname: odd\ndescription: shared probe token\ntype: project\nstatus:\n- done\noutcome: [error]\n---\n\nb\n',
+        'facts/good.md': factFile('good', { description: 'shared probe token' }),
+      },
+      mtimes: { 'facts/odd.md': 1755990000, 'facts/good.md': 1755990000 },
+    },
+    { create: false },
+    [indexText(), recall('shared probe token', 5, false), lookup('odd', false), save('project', 'fresh-one', 'an unrelated subject entirely', 'b'), indexText()],
+  ]);
   // J103-B3 (J102-A F5): a `name` that is a LIST or a MAPPING. Until J103-B3 this was the one
   // `ruling:` left here ('a sequence where a name should be'): both runtimes read the file and
   // interpolated the collection into the index line and the file path, Python as `['a', 'b']`
@@ -922,6 +977,42 @@ async function runIn(ctx, home) {
           kind: 'json',
           expected: want,
           actual: said[side],
+        });
+      }
+    }
+  }
+
+  // J103-BX (J103-BR M1, the older `links: 5` defect, m3): per side against a LITERAL, because a
+  // regression that lands in both leaves the side-to-side scenarios above green.
+  {
+    const runOne = (side, k, files, calls) => {
+      const root = join(ctx.scratch, `j103-bx-${k}`, side);
+      const mt = Object.fromEntries(Object.keys(files).map((f) => [f, 1755990000]));
+      materialise(root, { dirs: ['facts', 'archive'], files, mtimes: mt });
+      const request = { op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls };
+      return (side === 'py' ? ctx.runPython(REF, request) : runNode(store, request)).results;
+    };
+    let k = 0;
+    for (const [label, front, reason] of [
+      ['a description list', 'description:\n- a\n- b\ntype: project', 'description is not a scalar'],
+      ['a description mapping', 'description:\n  a: b\ntype: project', 'description is not a scalar'],
+      ['a type list', 'description: d\ntype: [project]', 'type is not a scalar'],
+      ['a type mapping', 'description: d\ntype:\n  a: b', 'type is not a scalar'],
+      ['a metadata type list', 'description: d\nmetadata:\n  type:\n  - project', 'type is not a scalar'],
+      ['links: 5', 'description: d\ntype: project\nlinks: 5', 'links is not a list'],
+    ]) {
+      k += 1;
+      const want = { status: 'saved', skipped: [['odd.md', `malformed fact file odd.md: ${reason}`]] };
+      for (const side of ['py', 'node']) {
+        const r = runOne(side, k, { 'facts/odd.md': `---\nname: odd\n${front}\n---\n\nb\n` }, [save('project', 'fresh-one', 'an unrelated subject entirely', 'b')])[0];
+        const said = r.error
+          ? { error: r.error.type, message: unb64(r.error.message) }
+          : { status: r.status, skipped: (r.skipped ?? []).map((x) => [unb64(x.file), unb64(x.reason)]) };
+        cases.push({
+          name: `LITERAL: J103-BX ${side === 'py' ? 'python' : 'node'}: ${label} is refused, and a save past it lands`,
+          kind: 'json',
+          expected: want,
+          actual: said,
         });
       }
     }

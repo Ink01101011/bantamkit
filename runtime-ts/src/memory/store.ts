@@ -2662,6 +2662,19 @@ export class MemoryStore {
       if (!(rawName === null || typeof rawName === 'string' || rawName instanceof PyScalar)) {
         throw malformed('name is not a scalar');
       }
+      // J103-BX (J103-BR M1): the same for `description` and `type` (top level, or the
+      // memory-keeper `metadata.type` it falls back to). WAS: read, and rendered as text by each
+      // runtime's own `str()` (`['a', 'b']`, `{'a': 'b'}`) or `String()` (`a,b`, `[object Object]`)
+      // into the index, recall and list, and `type: [project]` passed Node's lint (`'project'`)
+      // where Python's refused it. NOW malformed on both runtimes, as `name` since J103-B3.
+      const rawDescription = meta['description'];
+      if (!(rawDescription === null || typeof rawDescription === 'string' || rawDescription instanceof PyScalar)) {
+        throw malformed('description is not a scalar');
+      }
+      const rawType = alias.type as unknown;
+      if (!(rawType === null || typeof rawType === 'string' || rawType instanceof PyScalar)) {
+        throw malformed('type is not a scalar');
+      }
       const name = rawName as FactValue;
       const stamps: Record<string, FactValue | FactValue[] | undefined> = {};
       for (const key of ['created', 'last_recalled']) {
@@ -2698,13 +2711,23 @@ export class MemoryStore {
           );
         }
       }
-      const links = pyList(meta['links'] as FactValue | FactValue[] | undefined);
+      // J103-BX (J103-BR, a defect older than job B): a `links` holding a non-zero number, `true`
+      // or a date made `list()` raise `TypeError: 'int' object is not iterable` out of every read
+      // AND out of `save`, on both runtimes (`facts` skips only the store's own errors), so one
+      // hand-edited file stopped every save (#120). NOW that file is malformed, like the others.
+      const rawLinks = meta['links'];
+      if (rawLinks instanceof PyScalar) {
+        if (rawLinks.truthy) throw malformed('links is not a list');
+      }
+      const links = pyList(rawLinks as FactValue | FactValue[] | undefined);
       // #199: absent is `[]`; any other shape — a scalar, `null`, a list holding a non-string
       // — refuses the file with the reference's sentence, after the required keys and `links`.
       const keywords = 'keywords' in meta ? meta['keywords'] : [];
       if (!(Array.isArray(keywords) && keywords.every((k) => typeof k === 'string'))) {
         throw new MemoryValidationError(`fact '${pyText(name)}' in ${file}: keywords must be a list of strings`);
       }
+      // J103-BX (m5): built once (it was built twice, for the test and for the value).
+      const extra = extraOf(meta);
       return {
         name,
         description,
@@ -2713,7 +2736,7 @@ export class MemoryStore {
         links,
         keywords: [...(keywords as string[])],
         // #199 Task 6: every key the store does not own, in file order; absent when none.
-        ...(extraOf(meta).length > 0 ? { extra: extraOf(meta) } : {}),
+        ...(extra.length > 0 ? { extra } : {}),
         last_recalled: (stamps['last_recalled'] as FactValue) ?? null,
         // `or`, not `??`: every FALSY value falls back to the mtime, and that is now more
         // than the empty string — `created: 0`, `created: false` and `created: 0.0` are all

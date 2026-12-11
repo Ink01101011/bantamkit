@@ -248,9 +248,9 @@ def _plain_spelling(value: Any) -> str:
 # store holds the codec's shape (`PyScalar`, plain lists and dicts); a value that shape cannot hold
 # the way Python holds it is carried OPAQUELY (`_Opaque`): a set, bytes, a tuple, a collection met
 # twice, a dict with a non-text key, and a list or dict where the store interpolates the value as
-# text (`name` on a write only, a read one is refused since J103-B3; `description`, `type`, the
-# stamps, the lifecycle fields, a `links` item, a `metadata` value), so `str()` of it is still
-# Python's. An opaque value prints, compares (never
+# text (`name`, `description` and `type` on a write only, a read one is refused since J103-B3 /
+# J103-BX; the stamps, the lifecycle fields, a `links` item, a `metadata` value), so `str()` of it
+# is still Python's. An opaque value prints, compares (never
 # equal, `<` a TypeError naming its type) and tests truthy as Python's value does, and the write
 # hands the original object back to `fact_text`, which writes it as the codec does or refuses it.
 # A `Fact` a caller builds is the only source of such a value now.
@@ -258,6 +258,8 @@ def _plain_spelling(value: Any) -> str:
 _TEXT_FIELDS = frozenset(
     {"name", "description", "type", "created", "last_recalled", "outcome", "status"}
 )
+# The text fields `readFact` refuses as a list or a mapping (J103-B3 `name`, J103-BX the others).
+_REFUSED_IF_COLLECTION = frozenset({"name", "description", "type"})
 
 
 class _Opaque(_genyaml.PyScalar):
@@ -340,7 +342,11 @@ def held_meta(meta: dict, read: bool = True) -> dict:
 
     J103-B3 (J102-A F5): a `name` READ as a list or a mapping is handed to the store as the list or
     mapping, as Node's codec hands it, and `readFact` refuses the file (`name is not a scalar`).
-    It used to be carried opaque here, so Python read the fact and printed `['a', 'b']`."""
+    It used to be carried opaque here, so Python read the fact and printed `['a', 'b']`.
+
+    J103-BX (J103-BR M1): the same for a `description` or `type` READ as a list or a mapping, and
+    for the memory-keeper `metadata.type` the store falls back to: handed over as read, and
+    `readFact` refuses the file (`description is not a scalar`, `type is not a scalar`), as Node."""
     shared = _shared_ids(meta)
     out: dict = {}
     for key, value in meta.items():
@@ -351,9 +357,12 @@ def held_meta(meta: dict, read: bool = True) -> dict:
         elif key == "metadata" and type(value) is dict and id(value) not in shared and all(
             type(k) is str for k in value
         ):
-            out[key] = {k: _held_or_opaque(v, shared, text=True) for k, v in value.items()}
+            out[key] = {
+                k: _held_or_opaque(v, shared, text=not (read and k == "type"))
+                for k, v in value.items()
+            }
         else:
-            text = key in _TEXT_FIELDS and not (read and key == "name")
+            text = key in _TEXT_FIELDS and not (read and key in _REFUSED_IF_COLLECTION)
             out[key] = _held_or_opaque(value, shared, text=text)
     return out
 
