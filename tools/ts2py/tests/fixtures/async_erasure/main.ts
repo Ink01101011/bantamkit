@@ -111,11 +111,24 @@ class Relay {
   }
 }
 
-export async function askBoth(a: Asker, sample: Sampler): Promise<string> {
+// J103-CX: a Promise-callable binding read where the subset allows it: tested against null or
+// for truth, bound to a binding annotated so, handed to a parameter annotated so.
+async function viaParam(s: Sampler, q: string): Promise<string> {
+  return `param ${await s(q)}`;
+}
+
+export async function askBoth(a: Asker, sample: Sampler | null): Promise<string> {
+  if (sample === null || !sample) {
+    return 'no sampler';
+  }
   const x = await a.ask('q1');
   const y = await sample('q2');
   const z = await new Relay(sample).relay('q3');
-  return `${x}|${y}|${z}`;
+  const g: Sampler = sample;
+  const w = await g('q4');
+  const v = await viaParam(sample, 'q5');
+  const t = sample ? 'set' : 'unset';
+  return `${x}|${y}|${z}|${w}|${v}|${t}`;
 }
 
 export async function probe(): Promise<string> {

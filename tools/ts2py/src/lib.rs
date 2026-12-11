@@ -218,7 +218,16 @@ pub fn compile_modules(
     for program in &programs {
         let promise_fns = &ctx.promise_fns;
         let members = lower::async_members(program, &|n| promise_fns.contains(n));
+        let params = lower::promise_params(program, &|n| promise_fns.contains(n));
         ctx.async_members.extend(members);
+        // J103-CX: a name declared twice keeps only the parameters both annotate so.
+        for (name, flags) in params {
+            let merged = match ctx.promise_params.get(&name) {
+                Some(seen) => seen.iter().zip(&flags).map(|(a, b)| *a && *b).collect(),
+                None => flags,
+            };
+            ctx.promise_params.insert(name, merged);
+        }
     }
     if !errors.is_empty() {
         return Err(errors);

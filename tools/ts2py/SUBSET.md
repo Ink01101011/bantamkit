@@ -657,13 +657,28 @@ resolves to.
 argument list). An async call is a call of: an `async function` this module declares or imports
 from a compiled module of the call; a `promise = true` adapter (imported, global, or of a
 namespace-imported module); a binding (parameter, `const`, `let`) annotated with a function type
-answering a `Promise`, directly or through a type alias of one (in any module of the call:
-`type Sampler = (q: string) => Promise<unknown>`); a member any compiled module of the call
-declares async (an async method; a class field, parameter property, interface or type-literal
-member typed as a function answering a `Promise`; an interface method signature answering a
-`Promise`). Members are matched by NAME whatever the receiver, since ts2py has no type checker:
-a same-named sync member elsewhere is held to the rule too (an extra refusal, never a silent
-difference).
+answering a `Promise`, directly or through a type alias of one, generic or not (in any module of
+the call: `type Sampler = (q: string) => Promise<unknown>`, `type AF<T> = (x: T) => Promise<T>`
+used as `AF<number>`); a member any compiled module of the call declares async (an async method;
+a class field, parameter property, interface or object-type member typed as a function answering
+a `Promise`; a method signature answering a `Promise`). J103-CX: an object type counts wherever a
+module-level declaration writes it, at any depth: an alias, an interface, a class member's type,
+a function's or module-level arrow's parameters and return, a module-level variable's annotation
+(`o: { start(): Promise<void> }`, `{ inner: { start: Fn<void> }[] }`). Members are matched by NAME
+whatever the receiver, since ts2py has no type checker: a same-named sync member elsewhere is held
+to the rule too (an extra refusal, never a silent difference).
+
+**J103-CX: a Promise-callable binding is called, or read only where the read cannot start a call
+unseen:** as the callee of an awaited call; tested against `null` / `undefined` or for truth
+(`s === null`, `s != null`, `if (s)`, `!s`, `s ? a : b`, a `while` / `for` test); as the
+initializer of a binding, or the right-hand side of an assignment to a binding or member, itself
+annotated Promise-callable (`const g: Sampler = s`, `this.send = send`); as the argument for a
+parameter annotated Promise-callable of a module-level function or class constructor of the call
+(`await relayVia(s)`, `new Relay(s)`; matched by the callee's name, and a name two modules declare
+keeps only the parameters both annotate so). Any other read is refused: an alias without the
+annotation (`const g = s`), an array or object literal (`[s]`), an argument for a parameter not
+annotated so (`call(s)` where `call(cb: (x: number) => unknown)`). So compiled code never holds
+such a callable where a call of it would not be checked.
 
 Under the rule an awaited call has run to its end, its effects and its throw included, before
 anything after the `await` runs, on Node and in Python alike, so effects happen in the same order
@@ -674,6 +689,8 @@ and the same exception escapes on both sides. Nothing in the subset can create o
 | an async call that is not the operand of `await` (dropped, held in a binding, returned without `await`, inside a conditional that is awaited) | `async call anywhere but as the operand of await` |
 | an async function (or `promise = true` adapter) named but not called | `async function used as a value (it may only be called, as the operand of await)` |
 | an async member read but not called, or destructured | `async member read as a value (it may only be called, as the operand of await)` |
+| J103-CX: a Promise-callable binding read anywhere the rule above does not allow | `Promise-callable binding read as a value (it may only be called, as the operand of await)` |
+| J103-CX: an object type written inside a function body, on a binding or in a cast (`as`, `satisfies`, `<T>`), with a member answering a `Promise` that no module-level declaration of the call declares async | `async member of an object type written inside a function (declare the type at module level)` |
 | `Promise` itself (`new Promise`, `Promise.all`, the name as a value) | `Promise (each async call is awaited where it is made)` |
 | `.then` / `.catch` / `.finally` (unless a compiled class declares the method) | `promise method .then (await the async call instead)` (`.catch`, `.finally`) |
 | a binding annotated `Promise<T>` / `PromiseLike<T>` | `Promise-typed binding (an async call is awaited where it is made)` |
@@ -685,10 +702,14 @@ and the same exception escapes on both sides. Nothing in the subset can create o
 **Residual, by design (not a difference the subset can close).** On Node other code may run at an
 `await` (an event, or another request the MCP server is serving concurrently); Python's synchronous
 code cannot interleave. Within one call chain the order is the same; across concurrent callers
-on Node it is not modelled. And a Promise-answering callable that a caller passes in through a
-parameter whose annotation does not declare it so (TypeScript accepts `(q) => Promise<T>` where
-`(q) => unknown` is expected) is not seen; compiled code itself cannot make such a value, since
-every way to make one is refused above.
+on Node it is not modelled. And a Promise-answering callable that a caller OUTSIDE compiled code
+passes in through a parameter whose annotation does not declare it so (TypeScript accepts
+`(q) => Promise<T>` where `(q) => unknown` is expected) is not seen. Compiled code itself cannot
+make or pass on such a value: every way to make one is refused above, and (J103-CX) a
+Promise-callable binding is only handed to a binding or parameter annotated so. An object type
+written only inside a function body is reached only through `unknown`, `any` or a cast; on a
+binding or a cast it is checked (the table), elsewhere (a callback's return annotation, a type
+argument) it is not read.
 
 ## Refused (not exhaustive: anything unlisted above is refused)
 

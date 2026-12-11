@@ -130,6 +130,7 @@ fn accepted_forms_answer_like_node() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(js.contains("escaped failed: escaping"), "{js}");
     assert!(js.contains("chat end 3 6"), "{js}");
+    assert!(js.contains("|param S:q5|set"), "{js}");
     assert_eq!(py, js, "the generated Python differs from Node");
 }
 
@@ -269,6 +270,53 @@ fn refused_forms_are_named() {
         (
             "import { work } from './lib.js';\nexport const x = await work(1);\n",
             "src/main.ts:2:18: unsupported await outside an async function: await work(1)",
+        ),
+        // J103-CX (review F1): a Promise-callable binding read as a value, aliased (`const`,
+        // `let`), stored in an array, or handed to a parameter not annotated Promise-callable.
+        (
+            "export async function go(fn: (x: number) => Promise<number>): Promise<void> {\n  const g = fn;\n  g(1);\n}\n",
+            "src/main.ts:2:13: unsupported Promise-callable binding read as a value (it may only be called, as the operand of await): fn",
+        ),
+        (
+            "export async function go(fn: (x: number) => Promise<number>): Promise<void> {\n  let g = fn;\n  g(1);\n}\n",
+            "src/main.ts:2:11: unsupported Promise-callable binding read as a value (it may only be called, as the operand of await): fn",
+        ),
+        (
+            "export async function go(fn: (x: number) => Promise<number>): Promise<void> {\n  const fns = [fn];\n  for (const f of fns) {\n    f(1);\n  }\n}\n",
+            "src/main.ts:2:16: unsupported Promise-callable binding read as a value (it may only be called, as the operand of await): fn",
+        ),
+        (
+            "function call(cb: (x: number) => unknown): void {\n  cb(1);\n}\nexport async function go(fn: (x: number) => Promise<number>): Promise<void> {\n  call(fn);\n}\n",
+            "src/main.ts:5:8: unsupported Promise-callable binding read as a value (it may only be called, as the operand of await): fn",
+        ),
+        // ... a generic alias of a Promise-answering function type, on a binding or a member.
+        (
+            "type AF<T> = (x: T) => Promise<T>;\nexport async function go(fn: AF<number>): Promise<void> {\n  fn(1);\n}\n",
+            "src/main.ts:3:3: unsupported async call anywhere but as the operand of await: fn(1)",
+        ),
+        (
+            "type Fn<T> = () => Promise<T>;\ninterface Runner {\n  start: Fn<void>;\n}\nclass K {\n  start(): number {\n    return 1;\n  }\n}\nexport async function go(o: Runner): Promise<number> {\n  o.start();\n  return new K().start();\n}\n",
+            "src/main.ts:11:3: unsupported async call anywhere but as the operand of await: o.start()",
+        ),
+        // ... a member of an object type written inline, at any depth of a module-level
+        // declaration (`K` declares the same name sync, so the base compiler took the call).
+        (
+            "class K {\n  start(): number {\n    return 1;\n  }\n}\nexport async function go(o: { start(): Promise<void> }): Promise<number> {\n  o.start();\n  return new K().start();\n}\n",
+            "src/main.ts:7:3: unsupported async call anywhere but as the operand of await: o.start()",
+        ),
+        (
+            "class K {\n  start(): number {\n    return 1;\n  }\n}\nexport async function go(o: { inner: { start: () => Promise<void> }[] }): Promise<number> {\n  o.inner[0].start();\n  return new K().start();\n}\n",
+            "src/main.ts:7:3: unsupported async call anywhere but as the operand of await: o.inner[0].start()",
+        ),
+        // ... written only inside a body, which only `unknown`, `any` or a cast reaches: refused
+        // where it annotates a binding or a cast.
+        (
+            "class K {\n  begin(): number {\n    return 1;\n  }\n}\nexport async function go(x: unknown): Promise<number> {\n  const o: { begin(): Promise<void> } = x as never;\n  o.begin();\n  return new K().begin();\n}\n",
+            "src/main.ts:7:10: unsupported async member of an object type written inside a function (declare the type at module level): : { begin(): Promise<void> }",
+        ),
+        (
+            "class K {\n  begin(): number {\n    return 1;\n  }\n}\nexport async function go(x: unknown): Promise<number> {\n  const o = x as { begin(): Promise<void> };\n  o.begin();\n  return new K().begin();\n}\n",
+            "src/main.ts:7:13: unsupported async member of an object type written inside a function (declare the type at module level): x as { begin(): Promise<void> }",
         ),
     ];
     let mut missing = Vec::new();
