@@ -248,6 +248,7 @@ __all__ = [
     "read_file_sync",
     "read_sync",
     "readdir_sync",
+    "resolve_implicit_tag",
     "rename_sync",
     "rm_sync",
     "rmdir_sync",
@@ -3023,6 +3024,19 @@ def _factfile(name):
 def extra_of(meta, *_):
     """`extraOf` (memory/factfile.ts): `_generated/factfile.py`'s, compiled from it."""
     return _factfile("extra_of")(meta)
+
+
+_PYYAML = []
+
+
+def resolve_implicit_tag(value, *_):
+    """`resolveImplicitTag` (memory/pyyaml.ts): `_generated/pyyaml.py`'s, compiled from it (J103-D4:
+    the contract reader, compiled in the G1 call, asks it whether a plain value is a string)."""
+    if not _PYYAML:
+        from . import pyyaml as _yaml
+
+        _PYYAML.append(_yaml)
+    return _PYYAML[0].resolve_implicit_tag(value)
 
 
 def _factcodec():

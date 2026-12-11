@@ -721,6 +721,30 @@ def test_load_contract_missing_key(tmp_path, monkeypatch):
         load_contract()
 
 
+def test_load_contract_reads_the_generated_subset(tmp_path, monkeypatch):
+    # J103-D4 (#316 G11 C1-C5): the contract is read by the subset reader generated from
+    # runtime-ts/src/contractdoc.ts, as Node reads it; `ContractParseError` is a `BantamError`.
+    from bantamkit.contract import ContractParseError
+
+    repo = Path(__file__).resolve().parents[2]
+    shipped = (repo / "assets" / "contracts" / "default.yaml").read_text(encoding="utf-8")
+    (tmp_path / "contracts").mkdir(parents=True)
+    monkeypatch.setenv("BANTAMKIT_ASSETS", str(tmp_path))
+    target = tmp_path / "contracts" / "default.yaml"
+    target.write_text(shipped + "extra: |\n  block\n", encoding="utf-8")
+    with pytest.raises(ContractParseError) as caught:
+        load_contract()
+    assert str(caught.value) == (
+        "line 91 opens a block scalar or an empty value, which is outside this reader"
+    )
+    assert isinstance(caught.value, BantamError)
+    target.write_text(shipped + 'yes: "a\u0085b"\n', encoding="utf-8")
+    assert load_contract()["yes"] == "a\u0085b"
+    target.write_text("", encoding="utf-8")
+    with pytest.raises(BantamError, match="missing key"):
+        load_contract()
+
+
 def test_load_profile_missing_asset(tmp_path, monkeypatch):
     monkeypatch.setenv("BANTAMKIT_ASSETS", str(tmp_path))
     from bantamkit.assets import AssetNotFound

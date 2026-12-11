@@ -311,6 +311,30 @@ test('the contract reader refuses a document outside the language it reads', () 
   assert.throws(() => contract.parseContractDocument('a:\n  b: 1\n'), /outside this reader/);
 });
 
+// J103-D4 (#316 G11 C3): a line YAML refuses is refused here too, each in one sentence naming the line.
+test('the contract reader refuses what YAML refuses, naming the line (J103-D4)', () => {
+  const refuses = (text, sentence) =>
+    assert.throws(() => contract.parseContractDocument(text), (e) => {
+      assert.ok(e instanceof contract.ContractParseError);
+      assert.equal(e.message, sentence);
+      return true;
+    });
+  refuses('a: "v"\nb: x: y\n', "line 2 has ': ' or a final ':' inside a plain value, which is outside this reader");
+  refuses('a:\t"v"\n', 'line 1 has a tab outside a double-quoted value or a comment, which is outside this reader');
+  refuses('\t\n', 'line 1 has a tab outside a double-quoted value or a comment, which is outside this reader');
+  refuses('a: x\u2028y\n', 'line 1 holds U+2028, a YAML line break, outside a double-quoted value, which is outside this reader');
+  refuses('# a\u0085b: c\n', 'line 1 holds U+0085, a YAML line break, outside a double-quoted value, which is outside this reader');
+  refuses('a: "x\x07"\n', 'line 1 holds U+0007, a character YAML does not allow, which is outside this reader');
+  refuses('a: - b\n', "line 1 opens the value with the YAML indicator '-', which is outside this reader");
+  refuses(`${'k'.repeat(1025)}: v\n`, 'line 1 has a key over 1024 characters, which is outside this reader');
+  refuses('a: "\\U00110000"\n', 'line 1 has a malformed \\U escape, which is outside this reader');
+  refuses('a: #x\n', 'line 1 opens a block scalar or an empty value, which is outside this reader');
+  // C4: a key is its text; a line breaks only at \n (U+0085 inside double quotes is kept).
+  assert.deepEqual([...contract.parseContractDocument('yes: "a\u0085b" # c\td\n')], [['yes', 'a\u0085b']]);
+  // C5: an empty or comment-only document is the empty mapping.
+  assert.equal(contract.parseContractDocument('# only\n\n').size, 0);
+});
+
 test('the shipped default.yaml is inside the language, every line of it', () => {
   const text = readFileSync(join(assets.assetsRoot(), 'contracts', 'default.yaml'), 'utf8');
   const parsed = contract.parseContractDocument(text);

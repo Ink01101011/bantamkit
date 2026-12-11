@@ -17,73 +17,39 @@ from re import _constants as _sre
 from re import _parser as _sre_parse
 
 import jsonschema
-import yaml
 from jsonschema.exceptions import _WrappedReferencingError
 from referencing.exceptions import NoSuchAnchor, PointerToNowhere
 
-from bantamkit.assets import AssetNotFound, assets_root
-from bantamkit.client import BantamError, Message
+from bantamkit.client import Message
 from bantamkit.textutil import truncate
 
 from . import stdlib312 as _stdlib312
+from ._generated import contractdoc as _contractdoc
+from ._generated._ts2py_adapters import PyUnicodeDecodeError
 
-REQUIRED_KEYS = (
-    "schema_instruction",
-    "schema_retry",
-    "critique_feedback",
-    "parse_error",
-    "validation_error",
-    "json_answer_retry",
-    "loop_note",
-    "loop_warn",
-    "evidence_line",
-    "evidence_no_observation",
-    "evidence_empty",
-    "document_manifest_empty",
-    "document_manifest_part",
-    "document_manifest_header_row",
-    "document_manifest_first_row",
-    "document_manifest_last_row",
-    "document_manifest_package_media",
-    "document_manifest_omitted_media",
-    "document_manifest_omitted_blank",
-    "document_manifest_omitted_format",
-    "document_manifest_omitted_unread_page",
-    "document_manifest_unread_no_operator",
-    "document_manifest_unread_unmapped",
-    "document_manifest_unread_whitespace",
-    "document_manifest_unread_no_character",
-    "document_manifest_omitted_unmapped",
-    "document_manifest_omitted_other",
-    "document_page_header",
-    "document_page_next",
-    "document_page_end",
-    "document_page_truncated",
-    "document_unknown",
-    "document_offset_past_end",
-    "document_error",
-    "document_paste_preamble",
-    "document_paste_part",
-    "document_paste_complete",
-    "document_paste_truncated",
-    "document_paste_none",
-    "tool_failed",
-    "tool_arguments",
-    "tool_arguments_none",
-    "tool_argument_types",
-    "tool_argument_type",
-)
+# J103-D4 (#316 G11): the contract asset is read by the pack's YAML subset reader, compiled from
+# `runtime-ts/src/contractdoc.ts` (`_generated/contractdoc.py`), as Node reads it; `yaml.safe_load`
+# is no longer on this path. A contract outside the subset raises `ContractParseError` naming the
+# line (docs/porting.md, J103-D4, has the subset in one table).
+
+#: The keys every contract must hold, in the order `missing key(s): ...` lists them.
+REQUIRED_KEYS = tuple(_contractdoc.REQUIRED_KEYS)
+
+#: A `BantamError`: a pack YAML document outside the subset `load_contract` reads (npm's
+#: `ContractParseError`, the same class on both runtimes).
+ContractParseError = _contractdoc.ContractParseError
 
 
 def load_contract(name: str = "default") -> dict:
-    path = assets_root() / "contracts" / f"{name}.yaml"
-    if not _stdlib312.path_exists(path):
-        raise AssetNotFound(f"contract asset not found: {path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    missing = [k for k in REQUIRED_KEYS if k not in data]
-    if missing:
-        raise BantamError(f"contract '{name}' missing key(s): {', '.join(missing)}")
-    return data
+    """The contract asset `contracts/<name>.yaml`, every key to its string, read on every call.
+
+    Raises `AssetNotFound` for a missing file, `UnicodeDecodeError` for one that is not UTF-8,
+    `ContractParseError` for one outside the subset, and `BantamError` naming the missing keys.
+    """
+    try:
+        return dict(_contractdoc.load_contract(name))
+    except PyUnicodeDecodeError as error:
+        raise error.python_error from None
 
 
 def schema_instruction(schema: dict) -> str:

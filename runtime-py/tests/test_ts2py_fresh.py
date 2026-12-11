@@ -151,6 +151,9 @@ MODULES = {
     # #316 G11 (J103-D3), the same call: the asset loader (its shim is `bantamkit/assets.py`;
     # `assetsseams.ts` is adapter rows and is not compiled).
     "assets.py": TS / "assets.ts",
+    # #316 G11 (J103-D4), the same call: the contract loader and the pack's YAML subset reader
+    # (`bantamkit/contract.py`'s `load_contract` calls it).
+    "contractdoc.py": TS / "contractdoc.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -190,7 +193,7 @@ REGENERATE = (
     "runtime-ts/src/docerror.ts runtime-ts/src/docread.ts "
     "runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts "
     "runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts "
-    "runtime-ts/src/experiment.ts runtime-ts/src/assets.ts "
+    "runtime-ts/src/experiment.ts runtime-ts/src/assets.ts runtime-ts/src/contractdoc.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -342,7 +345,7 @@ _G1_G4 = [
         "replynative", "touch/summary", "touch/repo", "touch/bashturn", "touch/graph",
         "touch/recallfile", "hooknative", "hookadapter", "htmlentities", "charsets",
         "repomap", "docerror", "docread", "versioncmp", "updatecheck", "mcpreport",
-        "hostinstall", "selfupdatecore", "experiment", "assets",
+        "hostinstall", "selfupdatecore", "experiment", "assets", "contractdoc",
     )
 ]
 

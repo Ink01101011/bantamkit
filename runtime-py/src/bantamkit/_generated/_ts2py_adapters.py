@@ -232,6 +232,7 @@ __all__ = [
     "read_file_sync",
     "read_sync",
     "readdir_sync",
+    "resolve_implicit_tag",
     "rename_sync",
     "rm_sync",
     "rmdir_sync",
@@ -2550,6 +2551,17 @@ def _factfile(name):
 
 def extra_of(meta, *_):
     return _factfile("extra_of")(meta)
+
+
+_PYYAML = []
+
+
+def resolve_implicit_tag(value, *_):
+    if not _PYYAML:
+        from . import pyyaml as _yaml
+
+        _PYYAML.append(_yaml)
+    return _PYYAML[0].resolve_implicit_tag(value)
 
 
 def _factcodec():

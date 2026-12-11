@@ -3632,3 +3632,25 @@ and past 2**53; the root's type ruled, Q3b) and J103-D3's sweep (4,061 calls: J9
 the shipped pack, 300 JSON bodies, 500 `BANTAMKIT_ASSETS` spellings with symlinks), pure Python and
 Node, base against new: Python's value, class name, `str()`, `repr()` and `args` moved on none (the
 class hierarchy only, CHANGELOG *Changed (Python)* 221); Node moved on A1-A3 inputs only.
+
+## J103-D4 (#316 G11): `contractdoc.ts` generated; `resolveImplicitTag` as an adapter row
+
+The pack's YAML subset reader and `loadContract` moved out of `contract.ts` (not compiled yet: its
+`schemaError` needs `pyjsonschema`, J103-D6) into `runtime-ts/src/contractdoc.ts`, compiled in the
+G1-G9 call (`_generated/contractdoc.py`); `contract.ts` re-exports every name, and
+`bantamkit/contract.py`'s `load_contract` calls the compiled loader. It reads through `assets.ts`
+(same call), `pyJoin` / `pyExists` / `pyReadText` (rows of their own) and one NEW row:
+`resolveImplicitTag` (`memory/pyyaml.ts`) -> `resolve_implicit_tag`, the function the #315 codec call
+compiles into `_generated/pyyaml.py`, imported lazily (as `extraOf` is from `_generated/factfile.py`):
+the reader asks it whether a plain value resolves to a string. `[[adapter]]` rows 293 -> 294. No
+emitter or runtime rule is new or changed. Five constructs of the hand-written reader are outside
+the subset and are spelled inside it: `\s` inside a class (rule G3-25) is a separate `/^\s/` test;
+`RegExpExecArray.index` is replaced by a per-line search; `Array.from(s).length` by a for-of count;
+an integer-like object key (`{'0': ...}`) by a `Map`; `Number.parseInt` by `parseInt`.
+
+Measured: `--suite validate` (C1-C5 enforced: J99-1's 44 contract packs and 11 templates, 26 new
+packs and 2 new names; the shipped asset read by `yaml.safe_load` as a witness) and J103-D4's sweep
+(9,332 calls per runtime: `load_contract`, `parse_error_message` and `schema_retry_feedback` over
+3,106 packs, 13 names, `REQUIRED_KEYS`): pure Python and Node answer the same on every
+`load_contract` call; the 10 calls still apart are `parse_error_message` over C6's templates
+(J103-D5).

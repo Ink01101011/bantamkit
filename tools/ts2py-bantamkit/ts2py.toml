@@ -927,6 +927,13 @@ methods = []
 why = "The class ts2py compiled from this same TypeScript (`_generated/pyyaml.py`, the #315 codec call), so `instanceof PyScalar` is `isinstance` of the class the codec builds; imported lazily."
 
 [[adapter]]
+module = "runtime-ts/src/memory/pyyaml.ts"
+name = "resolveImplicitTag"
+py_name = "resolve_implicit_tag"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/pyyaml.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-D4: `contractdoc.ts` (the G1 call) asks it whether a plain contract value resolves to a string, the resolver the fact-file emitter uses."
+
+[[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
 name = "extraOf"
 py_name = "extra_of"
