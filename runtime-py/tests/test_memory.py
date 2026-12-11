@@ -3672,6 +3672,7 @@ def test_valid_types_is_the_sorted_tuple_under_any_hash_seed():
     for seed in ("0", "12345"):
         out = subprocess.run(
             [sys.executable, "-c", "from bantamkit.memory.store import VALID_TYPES as v; print(v)"],
-            capture_output=True, text=True, env={**os.environ, "PYTHONHASHSEED": seed}, check=True,
+            capture_output=True, text=True, encoding="utf-8",
+            env={**os.environ, "PYTHONHASHSEED": seed}, check=True,
         ).stdout
         assert out.strip() == "('feedback', 'project', 'reference', 'user')", (seed, out)
