@@ -933,15 +933,21 @@ add({
 
 // ---- item 5: writing the holder's line into a new lock fails (here ENOSPC, injected on a write
 // to an open `*.lock`). 2ea1bd8e raised out of clock_out (`OSError` / Node's `Error`) and left the
-// lock behind, blocking every writer for the stale window; now the lock is removed and the call
-// goes on as it does when the directory refuses the lock file itself (unlocked, so the write that
-// follows answers the cause), here landing.
+// lock behind, blocking every writer for the stale window; now the lock is removed. J101-X (item 5
+// of J101-R): and the call is refused with nothing written (76a5d8a4 went on unlocked and landed).
+const LOCK_UNWRITABLE = (v) => String(v.reason).startsWith('checkpoint lock unwritable, nothing written: /') && String(v.reason).endsWith('.lock');
 add({
   name: 'j101/lock-write-fails-the-lock-is-removed',
   files: ckpt(baseDoc()),
   calls: [FAULT('lock-write-enospc'), OUT(), FAULT('off'), ST()],
   agree: true,
-  literal: [[1, (v) => v.result, 'ok'], [1, leftIn('checkpoint.json.lock'), false]],
+  literal: [
+    [1, (v) => v.result, 'error'],
+    [1, LOCK_UNWRITABLE, true],
+    [1, leftIn('checkpoint.json.lock'), false],
+    [1, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true],
+    [1, leftIn('checkpoint.json.log.jsonl'), false],
+  ],
 });
 {
   const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
@@ -952,7 +958,7 @@ add({
     files: {},
     calls: [FAULT('lock-write-enospc'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }, FAULT('off')],
     agree: true,
-    literal: [[1, (v) => v.result, 'draft'], [1, leftIn('job.json.lock'), false], [1, leftIn('job.json'), true]],
+    literal: [[1, (v) => v.result, 'error'], [1, LOCK_UNWRITABLE, true], [1, leftIn('job.json.lock'), false], [1, leftIn('job.json'), false], [1, leftIn('b/a.md'), false]],
   });
 }
 

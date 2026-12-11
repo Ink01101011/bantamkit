@@ -161,15 +161,21 @@ test('#351 item 5: a lock whose pid line cannot be written is removed', () => {
       return writeSync(fd, ...rest);
     },
   });
+  const before = readFileSync(path);
+  const logBefore = readFileSync(`${path}.log.jsonl`);
   let first;
   try {
     first = out(path);
   } finally {
     restore();
   }
-  assert.equal(first.result, 'ok', JSON.stringify(first));
+  // J101-X (item 5 of J101-R): refused, nothing written (76a5d8a4 went on unlocked: `ok`)
+  assert.deepEqual(first, { result: 'error', reason: `checkpoint lock unwritable, nothing written: ${lock}` });
+  assert.deepEqual(readFileSync(path), before);
+  assert.deepEqual(readFileSync(`${path}.log.jsonl`), logBefore);
   assert.equal(readdirSync(root).includes('cp.json.lock'), false);
   assert.equal(out(path, 'B', { lockWaitMs: 50 }).result, 'ok');
+  assert.equal(out(path, 'A', { lockWaitMs: 50 }).result, 'ok');
   rmSync(root, { recursive: true, force: true });
 });
 

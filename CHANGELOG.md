@@ -888,6 +888,15 @@ the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure b
      (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR) while the rename landed on
      `cp.json`. It now answers `checkpoint cp.json/ already exists; shiftwork_draft never
      overwrites a job`, the answer `cp.json` gets, and writes nothing.
+131. **A lock that cannot be written refuses the call** (#351, J101-X). When the pid line could not
+     be written into a new lock (`ENOSPC`, `EIO`, `EDQUOT`), entry 121 removed the lock and went on
+     UNLOCKED, landing `ok` when the checkpoint write then succeeded, with no protection from a
+     writer that did hold the lock. `clock_out` and `draft` now answer `checkpoint lock
+     unwritable, nothing written: <lock>` (a new sentence) and write nothing. A disk that is
+     full refuses the lock's create itself, which still goes on to the write that names the cause:
+     `checkpoint unwritable, last log line uncommitted: [Errno 28] No space left on device:
+     '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not permitted:
+     '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with `chflags uchg`).
 
 ### Changed (npm)
 
@@ -1175,6 +1184,16 @@ Node v26.13.0, with the same input:
     `cp.json` overwrote that job (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR)
     while the rename landed on `cp.json`. It now answers `checkpoint cp.json/ already exists;
     shiftwork_draft never overwrites a job`, the answer `cp.json` gets, and writes nothing.
+300. **A lock that cannot be written refuses the call** (#351, J101-X; the Python package's entry
+     131; npm entries 60 to 299 are left unused). When the pid line could not be written into a new
+     lock (`ENOSPC`, `EIO`, `EDQUOT`), entry 51 removed the lock and went on UNLOCKED, landing `ok`
+     when the checkpoint write then succeeded, with no protection from a writer that did hold the
+     lock. `clockOut` and `draft` now answer `checkpoint lock unwritable, nothing written: <lock>`
+     (a new sentence) and write nothing. A disk that is full refuses the lock's create itself, which
+     still goes on to the write that names the cause: `checkpoint unwritable, last log line
+     uncommitted: [Errno 28] No space left on device: '<checkpoint>'` and, for an immutable
+     checkpoint, `... [Errno 1] Operation not permitted: '<checkpoint>'`, both unchanged (measured
+     on a full 2 MB HFS+ volume and with `chflags uchg`).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

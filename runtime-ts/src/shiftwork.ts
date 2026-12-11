@@ -1225,9 +1225,10 @@ function acquireLock(lock: string, waitMs: number, staleMs: number): { held: Hel
       continue;
     }
     // #351 item 5: a lock whose holder line could not be written (ENOSPC, EIO) was left behind
-    // and blocked every writer for the stale window. It is removed, and the clock-out goes on
-    // as it does when the directory refuses the lock file itself: unlocked, so the write that
-    // follows answers the cause in its own sentence (the ENOSPC sentences keep their bytes).
+    // and blocked every writer for the stale window. It is removed. J101-X (item 5 of J101-R):
+    // and the call is refused, nothing written, instead of going on unlocked, where a writer that
+    // does hold the lock would be unprotected. A full disk refuses the lock's create itself
+    // (measured on a full HFS+ volume), which still goes on to the write's own ENOSPC sentence.
     const content = lockContent();
     if (!writeLockFile(fd, content)) {
       try {
@@ -1235,7 +1236,7 @@ function acquireLock(lock: string, waitMs: number, staleMs: number): { held: Hel
       } catch {
         /* gone already: nothing to remove */
       }
-      return { held: null, refusal: null };
+      return { held: null, refusal: errorResult(`checkpoint lock unwritable, nothing written: ${lock}`) };
     }
     // #351 item 4: the heartbeat. A clock-out longer than the stale window lost its lock to the
     // first waiter that judged it by its mtime; the holder now sets that mtime to now every third

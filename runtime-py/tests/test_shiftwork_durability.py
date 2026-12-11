@@ -259,12 +259,21 @@ def test_351_item5_a_lock_whose_pid_line_cannot_be_written_is_removed(tmp_path, 
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
         return real_write(fd, data)
 
+    before = path.read_bytes()
+    log_before = Path(str(path) + ".log.jsonl").read_bytes()
     monkeypatch.setattr(os, "write", write)
-    assert _out(path)["result"] == "ok"
+    answer = _out(path)
     monkeypatch.setattr(os, "write", real_write)
+    # J101-X (item 5 of J101-R): refused, nothing written (76a5d8a4 went on unlocked: `ok`)
+    lock = os.path.join(os.path.realpath(tmp_path), "cp.json.lock")
+    reason = f"checkpoint lock unwritable, nothing written: {lock}"
+    assert answer == {"result": "error", "reason": reason}
+    assert path.read_bytes() == before
+    assert Path(str(path) + ".log.jsonl").read_bytes() == log_before
     assert not (tmp_path / "cp.json.lock").exists()
     monkeypatch.setattr(ops, "LOCK_WAIT_MS", 50)
     assert _out(path, "B")["result"] == "ok"
+    assert _out(path)["result"] == "ok"
 
 
 def _ino(path: Path) -> int | None:
