@@ -797,3 +797,38 @@ def test_contract_templates_are_generated(tmp_path, monkeypatch):
         contract.document_page("d", "p", 0, ["a"], 3, 1, next_key="nope")
     assert str(caught.value) == "contract missing key: nope"
 
+
+def test_schema_error_is_generated():
+    # J103-D6 (#316 G11, F18, C10): `extract_json` and `schema_error` are generated from
+    # runtime-ts/src/contract.ts and the schema check from runtime-ts/src/schemacheck.ts, as Node
+    # runs them; the engine (`jsonschema`) and `re` stay Python's own.
+    from bantamkit import contract
+    from bantamkit._generated import contract as generated
+
+    assert contract.schema_error.__module__ == "bantamkit.contract"
+    assert generated.schema_error.__module__ == "bantamkit._generated.contract"
+    with pytest.raises(ValueError) as caught:
+        contract.extract_json("")
+    assert type(caught.value) is ValueError
+    assert str(caught.value) == "no JSON object found in output"
+    with pytest.raises(Exception) as caught:
+        contract.schema_error('{"a": 1}', {"required": "a"})
+    assert type(caught.value).__name__ == "PyJsonSchemaUnsupported"
+    assert str(caught.value) == "jsonschema seam: the schema: required must be an array, got str"
+    # A shape the compiled check does not know stays `jsonschema`'s `SchemaError` (the engine).
+    with pytest.raises(Exception) as caught:
+        contract.schema_error('{"a": 1}', {"title": 3})
+    assert type(caught.value).__name__ == "SchemaError"
+    assert contract.schema_error('{"a": 1}', {"properties": {"a": {"type": "string"}}}) == (
+        "JSON does not match schema at 'a': 1 is not of type 'string'"
+    )
+    # A sentence quoting a schema value spells a non-ASCII character as itself (JSON.stringify).
+    assert contract.schema_error("true", {"$ref": "\u00e9"}) == (
+        'the reference "\u00e9" cannot be resolved: only references into this schema '
+        '("#", "#/..." and "#name") are supported'
+    )
+    # An int past 4,300 digits is CPython's `ValueError`, answered as unparseable (Python only).
+    assert contract.schema_error("[" + "1" * 5000 + "]", {}).startswith(
+        "output was not parseable JSON: Exceeds the limit (4300 digits)"
+    )
+

@@ -820,10 +820,12 @@ export async function run(ctx) {
   // asserted the general case from it; N8's correction is now a fix, and this is the
   // measurement at the width it was measured.
   //
-  // NOW both runtimes REFUSE all 50 of these and only the WORDS differ: Python quotes the
-  // metaschema (`'a' is not of type 'array'`, plus the failing metaschema path), this port
-  // names the keyword and the shape it wanted. Each is a ruled case, so a shape that ever
-  // stops differing — because someone made the port answer again — fails the run.
+  // Both runtimes REFUSE all 50 of these. Until J103-D6 (#316 G11, F18) only the WORDS differed:
+  // Python quoted the metaschema (`'a' is not of type 'array'`, plus the failing metaschema path),
+  // this port named the keyword and the shape it wanted, and each was a ruled case. Since J103-D6
+  // the schema check is written once (`runtime-ts/src/schemacheck.ts`, compiled to Python) and
+  // both raise `PyJsonSchemaUnsupported` with the port's sentence: each case below is enforced,
+  // the class and the sentence.
   const BAD_SCHEMAS = [
     ['required is a string', '{"required": "a"}'],
     ['required is an int', '{"required": 3}'],
@@ -886,7 +888,7 @@ export async function run(ctx) {
   for (let i = 0; i < BAD_SCHEMAS.length; i += 1) {
     const [nm, schema] = BAD_SCHEMAS[i];
     cases.push({
-      name: `ruling: check_schema/${nm}`,
+      name: `check_schema/${nm} (F18: one sentence since J103-D6)`,
       kind: 'string',
       expected: answer(pyBad[i]),
       actual: (() => {
@@ -896,23 +898,10 @@ export async function run(ctx) {
           return `${e.name}: ${e.message}`;
         }
       })(),
-      ruling:
-        'BOTH RUNTIMES REFUSE this schema and the exception escapes `validate_json` in both. ' +
-        "Python's `check_schema` quotes the 2020-12 metaschema and the path inside it; this " +
-        'port names the keyword and the shape the metaschema demands. Running the real ' +
-        'metaschema is not available here — it is eight documents wired with `$ref` and ' +
-        '`$dynamicRef`, the vocabulary this validator refuses to implement, so `check_schema` ' +
-        'would have to be more capable than `validate`. The RULING IS THAT BOTH REFUSE, ' +
-        'measured over 50 shapes and not generalised from one: the previous wording here ' +
-        'asserted the general case from `{"type": "nosuch"}` and N8 found five ' +
-        'counter-examples inside it.',
     });
   }
-  // THE RULED CASES ABOVE PIN THE WORDING, NOT THE REFUSAL, and that distinction is the
-  // trap N8 found in this file: a `ruling` case fails only when the two sides MATCH, so a
-  // port that went back to answering `{"valid": true}` would still "differ" from Python's
-  // SchemaError and every one of those 50 would stay green. This case is the other half and
-  // it is NOT ruled: one bit per schema, did you refuse, and the two arrays must be equal.
+  // The bit, kept beside the words: one bit per schema, did you refuse, and the two arrays must be
+  // equal (N8's trap: until J103-D6 the cases above were ruled and pinned only the wording).
   cases.push({
     name: `check_schema: all ${BAD_SCHEMAS.length} refuse on both sides — the bit, not the words`,
     kind: 'json',
@@ -930,8 +919,8 @@ export async function run(ctx) {
   // THE SAME CHECK, GATED BY DIALECT (job65, #126). A keyword the dialect does not know is DATA
   // to its metaschema, so the same value is a `SchemaError` under one `$schema` and a valid
   // schema under another. Each row below is the pair: the dialect that REFUSES it (both sides,
-  // the bit; the words are the already-ruled `refuse()` divergence above) and the dialect under
-  // which it is data (both sides ANSWER, compared as strings through `schemaError`).
+  // the bit, and since J103-D6 the words: one `PyJsonSchemaUnsupported` sentence) and the dialect
+  // under which it is data (both sides ANSWER, compared as strings through `schemaError`).
   const GATED = [
     ['if is an int', '{"if": 3}', 'draft-07', 'draft-04'],
     ['contains is an int', '{"contains": 3}', 'draft-06', 'draft-04'],
@@ -995,11 +984,29 @@ export async function run(ctx) {
   };
   let gi = 0;
   const gatedBits = { python: [], node: [] };
+  const gatedEngine = [];
+  // Named, not inferred from Python's answer: a row the check stopped refusing would otherwise leave
+  // the word cases unnoticed (the red proof at the base found exactly that).
+  const ENGINE_LAZY = new Set(['$ref is an int, under draft 4']);
   for (const [nm, text, refuses, answers] of GATED) {
     const py = pyGated[gi++];
     const node = nodeGated(gatedSchema(refuses, text));
     gatedBits.python.push(typeof py === 'object' && py !== null && py.error !== undefined);
     gatedBits.node.push(typeof node === 'object');
+    // F18 (J103-D6): the refusing side's words too, now that the schema check is written once, where
+    // the schema check is what refuses. A refusal the ENGINE raises lazily (`{"$ref": 3}` under
+    // draft 4, whose metaschema has no `$ref`: `referencing` on Python, `refValue` here) is the
+    // engine's, per runtime, and stays compared by the bit below.
+    if (!ENGINE_LAZY.has(nm)) {
+      cases.push({
+        name: `check_schema/gated: ${nm} refused${refuses === null ? '' : ` under ${refuses}`} (F18: one sentence)`,
+        kind: 'string',
+        expected: answer(py),
+        actual: typeof node === 'object' ? node.error : node,
+      });
+    } else {
+      gatedEngine.push(nm);
+    }
     if (answers === null) continue;
     const pyA = pyGated[gi++];
     const nodeA = nodeGated(gatedSchema(answers, text));
@@ -1016,6 +1023,7 @@ export async function run(ctx) {
     expected: GATED.map(() => true),
     actual: gatedBits.python,
   });
+  notes.push(`check_schema/gated: ${GATED.length - gatedEngine.length} refusals compared by their words, ${gatedEngine.length} refused lazily by the engine and compared by the bit (${gatedEngine.join('; ')})`);
   cases.push({
     name: `check_schema/gated: the port's ${GATED.length} refusal bits equal the reference's`,
     kind: 'json',

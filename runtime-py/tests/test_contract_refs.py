@@ -1,17 +1,30 @@
 """The one-resource rule and the dialects on the reference side (job65, #125 and #126).
 
 `jsonschema` resolves a `$ref` against a base URI and a registry; the Node port resolves it
-inside the one resource a caller schema is. So that the two never disagree, `contract.py`
-narrows the reference to the same rule BEFORE `jsonschema.validate` runs, and answers the
-narrowing as a sentence rather than letting `_WrappedReferencingError` escape. These tests pin
-the sentences; `tools/conformance/suites/validate.mjs` (`drafts/`) compares them with the port.
+inside the one resource a caller schema is. So that the two never disagree, the reference is
+narrowed to the same rule BEFORE `jsonschema` runs, and the narrowing is answered as a sentence
+rather than letting `_WrappedReferencingError` escape. Since J103-D6 (#316 G11) the narrowing is
+written once (`runtime-ts/src/schemacheck.ts`, `prepareSchema`, compiled to
+`_generated/schemacheck.py`). These tests pin the sentences; `tools/conformance/suites/validate.mjs`
+(`drafts/`) compares them with the port.
 """
 
 from __future__ import annotations
 
 import pytest
 
-from bantamkit.contract import _unsupported_schema, schema_error
+from bantamkit._generated import schemacheck as _schemacheck
+from bantamkit._generated._ts2py_adapters import PyJsonSchemaRefusal, _tagged
+from bantamkit.contract import schema_error
+
+
+def _unsupported_schema(schema: object) -> str | None:
+    """The eager pre-scan's sentence for `schema` (the generated `prepare_schema`), or None."""
+    try:
+        _schemacheck.prepare_schema(_tagged(schema))
+    except PyJsonSchemaRefusal as refusal:
+        return str(refusal)
+    return None
 
 D3 = "http://json-schema.org/draft-03/schema#"
 D4 = "http://json-schema.org/draft-04/schema#"

@@ -567,3 +567,38 @@ test('a local $ref and unevaluated* now ANSWER; a schema that is not one still r
 test('bestMatch on an empty error list is null, as best_match returns None', () => {
   assert.equal(pyjsonschema.bestMatch([]), null);
 });
+
+test('schema_error and the schema check are written once (J103-D6, F18, C10)', () => {
+  // C10: CPython's builtin name, still an instance of npm's `PyValueError`.
+  assert.throws(() => contract.extractJson(''), (e) => {
+    assert.equal(e.name, 'ValueError');
+    assert.equal(e.message, 'no JSON object found in output');
+    assert.ok(e instanceof pyjson.PyValueError);
+    return true;
+  });
+  // F18: the schema check's sentence, the one Python raises too.
+  const refused = (schema, message) =>
+    assert.throws(() => contract.schemaError('{"a": 1}', pyjson.parseJson(schema)), {
+      name: 'PyJsonSchemaUnsupported',
+      message: `jsonschema seam: ${message}`,
+    });
+  refused('{"required": "a"}', 'the schema: required must be an array, got str');
+  refused('{"type": ["string", "string"]}', "the schema: type must have unique items, got 'string' twice");
+  refused('{"pattern": "("}', 'pattern "(" is not a regular expression: missing ), unterminated subpattern');
+  refused('{"pattern": "(?au)x"}', "pattern \"(?au)x\" is not a regular expression: bad inline flags: flags 'a', 'u' and 'L' are incompatible");
+  refused('{"$schema": 3}', '$schema must be a string, got int');
+  // `validate` (the npm module API) runs the same compiled check first.
+  assert.throws(() => pyjsonschema.validate(pyjson.parseJson('1'), pyjson.parseJson('{"minimum": "a"}')), {
+    name: 'PyJsonSchemaUnsupported',
+  });
+  assert.equal(
+    contract.schemaError('{"a": 1}', { properties: { a: { type: 'string' } } }),
+    "JSON does not match schema at 'a': 1 is not of type 'string'",
+  );
+  assert.equal(
+    contract.schemaError('true', { $ref: '\u00e9' }),
+    'the reference "\u00e9" cannot be resolved: only references into this schema ("#", "#/..." and "#name") are supported',
+  );
+  // A fence followed by U+FEFF: the body is the text between the fences, stripped as `str.strip()` strips.
+  assert.equal(contract.schemaError('```json﻿"x"```', {}), 'output was not parseable JSON: no JSON object found in output');
+});

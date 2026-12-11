@@ -291,16 +291,19 @@ async def test_a_raising_handler_names_the_type_and_leaks_no_argument_value(tmp_
 
     The sentinel is first proven to be IN `str(exc)` — otherwise this asserts the
     absence of something that was never there, which is the vacuous version of this
-    node. Measured 2026-08-24: `SchemaError`'s text is
-    `'<sentinel>' is not valid under any of the given schemas`. The host has already
-    persisted exactly this class of leak from `validate_json` (`eventlog.py` docstring).
+    node. Measured 2026-08-24: `SchemaError`'s text was
+    `'<sentinel>' is not valid under any of the given schemas`; since J103-D6 (#316 G11, F18)
+    the schema check is the port's on both runtimes and the text is
+    `jsonschema seam: the schema: type must be a simple type name, got '<sentinel>'`. The host
+    has already persisted exactly this class of leak from `validate_json` (`eventlog.py`
+    docstring).
     """
     sentinel = "/Users/kktest/SENTINEL-9f3a/secret-checkpoint.json"
     from bantamkit.contract import schema_error
 
     with pytest.raises(Exception) as caught:  # noqa: B017 - the type is the assertion below
         schema_error("{}", {"type": sentinel})
-    assert type(caught.value).__name__ == "SchemaError"
+    assert type(caught.value).__name__ == "PyJsonSchemaUnsupported"
     assert sentinel in str(caught.value)  # the leak is real, not hypothetical
 
     _, path, server = make(tmp_path)
@@ -334,7 +337,7 @@ async def test_a_raising_handler_names_the_type_and_leaks_no_argument_value(tmp_
             "ts": FIXED_TS,
             "tool": "validate_json",
             "outcome": "raised",
-            "detail": {"type": "SchemaError"},
+            "detail": {"type": "PyJsonSchemaUnsupported"},
         }
     ]
 
