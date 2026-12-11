@@ -61,7 +61,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsMap,
     _JsSet,
 )
-from ._ts2py_adapters import CANDIDATE_DIMENSIONS, PATH_SEP, AssetNotFound, check_schema, close_sync, dump_json, experiment_spent, from_js, homedir, load_schema, load_tool_asset, open_sync, parse_json_host_depth, path_dirname, path_join, path_resolve, performance_now, process_pid, py_append_text, py_exists, py_join, py_lexists, py_mkdir_parents, py_os_error_at, py_os_error_text, py_parent, py_read_bytes_equal, py_read_text, py_replace, py_resolve_target, py_stat_is_file, py_unlink, py_write_bytes_exclusive, py_write_text_exclusive, PyJSONDecodeError, PyJsonSchemaUnsupported, PyOSError, pysem_truthy, PyUnicodeDecodeError, random_bytes, schema_error, spawn_sync, stat_sync, to_js, unlink_sync, write_sync
+from ._ts2py_adapters import PATH_SEP, AssetNotFound, check_schema, close_sync, dump_json, from_js, homedir, load_schema, load_tool_asset, open_sync, parse_json_host_depth, path_dirname, path_join, path_resolve, performance_now, process_pid, py_append_text, py_exists, py_join, py_lexists, py_mkdir_parents, py_os_error_at, py_os_error_text, py_parent, py_read_bytes_equal, py_read_text, py_replace, py_resolve_target, py_stat_is_file, py_unlink, py_write_bytes_exclusive, py_write_text_exclusive, PyJSONDecodeError, PyJsonSchemaUnsupported, PyOSError, pysem_truthy, PyUnicodeDecodeError, random_bytes, schema_error, spawn_sync, stat_sync, to_js, unlink_sync, write_sync
+from .experiment import CANDIDATE_DIMENSIONS, spent
 from .jobbudget import budget, refusal
 from .retention import search_archived
 from .shiftworkcore import ACCOUNTING_SHAPE_UNREADABLE, AGREEMENTS_MAX, DRAFT_BRIEFS_DIR, DRAFT_CHECKPOINT, RESERVED_LEDGER_KEYS, RESUME_CAP, TERMINAL_UNIT_STATUS, accounting_refusal, agreements_change, as_patch, as_py_value, attempts_of, batch_view, conclusion_refusal, dict_, draft_plan, dropped_review, error_result, field, find_unit, follow_up_unit, follow_ups_duplicate, follow_ups_graph_refusal, hints, int_, is_experiment, model_refusal, plan_answer, py_format, ready_ids, reserved_refusal, run_output_refusal, shown, str_, strings, sub_dict, sub_list, submit_refusal, text, timestamp, upstream_of
@@ -483,7 +484,7 @@ def _candidate_gate(log, doc, unit):
     if len(holders) >= _js_number(_js_get(cap, "v")):
         return "".join(("experiment allows ", _js_str(py_format(cap)), " candidates in flight; ", _js_list_join(holders, ", "), " hold them"))
     limit = _js_m_get(_js_get(declared, "v"), "candidate_budget")
-    used = experiment_spent([_exact_line(line) for line in _ledger__typed(log)], id_)
+    used = spent([_exact_line(line) for line in _ledger__typed(log)], id_)
     for dim in CANDIDATE_DIMENSIONS:
         cap_ = (_js_h14._entries.get(dim, _JS_UNDEFINED) if type(_js_h14 := _js_get(limit, "v")) is _JsMap and (type(dim) is str or type(dim) is int and -9007199254740992 <= dim <= 9007199254740992) else _js_m_get(_js_h14, dim)) if limit is not _JS_UNDEFINED and _js_get(limit, "t") == "dict" else _JS_UNDEFINED
         if cap_ is _JS_UNDEFINED:

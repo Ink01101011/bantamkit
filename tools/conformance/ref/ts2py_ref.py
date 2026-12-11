@@ -157,9 +157,6 @@ def _adapters(request) -> dict:
             adapters.parse_json_js(text)
             for text in ('{"version": 1, "skills": {}}', '{"h": "1234567890123456", "n": 2}', "[1]")
         ],
-        "experiment_rank": [
-            adapters.experiment_rank([{"id": "a", "score": "1", "sha": "0" * 40}], "minimize")
-        ],
         # J93-4: a probe that ran (`{status}`) and one whose shell could not start in its
         # directory (`{status, error}`).
         "spawn_sync": [

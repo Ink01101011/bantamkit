@@ -472,6 +472,22 @@ kind = "function"
 contract = "compare-codepoints"
 why = "Python is the reference: `cmpCodepoint` exists to order strings as CPython's `sorted()` does, by code point (its doc comment). The adapter is the same function over Python's code points (-1, 1, or the length difference)."
 
+# J103-D2 (#316 G11, X1): CPython's `KeyError` and `TypeError` as `experiment.ts`'s `rank` raises
+# them. (`experiment.ts` is compiled in the G1 call since J103-D2, so its five rows are gone.)
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "PyKeyError"
+py_name = "PyKeyError"
+kind = "error-class"
+why = "Python is the reference: pysem.ts's `PyKeyError` is CPython's `KeyError` for `mapping[key]` on a missing key (name `KeyError`, message the key's repr). The adapter is a `KeyError` with JS's Error face: `str()` the key's repr, `args` the key itself, `repr()` and the class's `__name__` CPython's (`KeyError('score')`), so `except KeyError` holds what `rank` raises, as it held the hand-written `entry[\"score\"]`'s. `--suite validate` (J99-1 X1, `rank/an entry without score`, `rank/an entry without id`) compares it."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "PyTypeError"
+py_name = "PyTypeError"
+kind = "error-class"
+why = "Python is the reference: pysem.ts's `PyTypeError` is CPython's `TypeError` with the sentence given (`'<' not supported between instances of 'str' and 'int'`, which `rank`'s `pyLt` builds as CPython's `sorted` words it). The adapter is a `TypeError` with JS's Error face and CPython's class name, so `except TypeError` holds it and `repr()` reads `TypeError(...)`."
+
 [[adapter]]
 module = "runtime-ts/src/assets.ts"
 name = "assetsRoot"
@@ -1556,27 +1572,6 @@ py_name = "workplan_plan"
 kind = "function"
 why = "Generated: workplan.ts is compiled to `_generated/workplan.py` (#314), in a ts2py call of its own (its method `index` clashes with a member name in the G1-G4 call), so the adapter is that generated `plan`, and both runtimes run one TypeScript planner. `shiftwork.py` called it (before J93-4) through `bantamkit.workplan.plan`, the same function."
 
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "fullSha"
-py_name = "full_sha"
-kind = "function"
-why = "Python is the reference: experiment.ts is written independently of `bantamkit.experiment` and held to it by `--suite shiftwork` (experimentation, #265); the adapter is `experiment.full_sha`, which `shiftwork.py` called before J93-4 generated its I/O half (`undefined` read as None, not a string)."
-
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "scoreValue"
-py_name = "score_value"
-kind = "function"
-why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (above); the adapter is `experiment.score_value` (a float, None for a ref that is not a JSON number), which `shiftwork.py` called before J93-4 generated its I/O half."
-
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "rank"
-py_name = "experiment_rank"
-kind = "function"
-why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (above); the adapter is `experiment.rank` over the `{id, score, sha}` entries (a new list in pick order), which `shiftwork.py` called before J93-4 generated its I/O half."
-
 
 # J93-4 (#316 G5: shiftwork, the I/O half of shiftwork). Every import of shiftwork.ts that is
 # not compiled. The reads and writes are `shiftwork.py`'s own calls (Python is the reference: the
@@ -1681,20 +1676,6 @@ name = "PyJsonSchemaUnsupported"
 py_name = "PyJsonSchemaUnsupported"
 kind = "error-class"
 why = "Python is the reference: what `checkSchema` throws for a schema it cannot use; the adapter raises it for `jsonschema.SchemaError`, the one class `shiftwork.py` caught there."
-
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "spent"
-py_name = "experiment_spent"
-kind = "function"
-why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (the J93-3 rows above); the adapter is `experiment.spent`, which `shiftwork.py`'s candidate gate called, over `exactLine`'s lines read back as `json.loads` gave them (a top-level BigInt its int), its ints answered as BigInts as the port's `bigint`s and an unknown spend null (J93-2F). `--suite shiftwork` (experimentation, the `settled/ledger-candidate-*` specs) compares the sentences."
-
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "CANDIDATE_DIMENSIONS"
-py_name = "CANDIDATE_DIMENSIONS"
-kind = "constant"
-why = "Python is the reference: `bantamkit.experiment.CANDIDATE_DIMENSIONS`, `('tokens', 'wallclock_ms')`, the two a candidate budget caps, in the port's order; imported lazily, as a list."
 
 # J94-4P (#316 G6): the tag round trip of the skill state, one adapter call each way.
 [[adapter]]

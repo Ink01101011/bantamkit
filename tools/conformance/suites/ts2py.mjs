@@ -221,6 +221,10 @@ const G1_SOURCES = [
   // #316 G9 (J97-5): the self-update decision (`selfupdateseams.ts` is not compiled; the async
   // shell `selfupdate.ts` is hand-written; `bantamkit/selfupdate.py` is the shim).
   'runtime-ts/src/selfupdatecore.ts',
+  // #316 G11 (J103-D2): the shift-work experiment (`bantamkit/experiment.py` is its shim;
+  // `shiftworkcore.ts` and `shiftwork.ts` import it, so it is compiled in this call and the
+  // import resolves here).
+  'runtime-ts/src/experiment.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

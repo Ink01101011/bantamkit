@@ -2863,10 +2863,6 @@ def __getattr__(name):
         # J93-4: a subclass of the reference's class and of `_JsError`, so a compiled `catch` holds
         # it and a Python caller it escapes to still sees `bantamkit.assets.AssetNotFound`.
         value = _lazy_asset_not_found()
-    elif name == "CANDIDATE_DIMENSIONS":
-        from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
-
-        value = list(_dimensions)
     else:
         value = None
     if value is not None:
@@ -3963,6 +3959,37 @@ _PyResolveValueError.__module__ = "builtins"
 _PyResolveValueError.__qualname__ = "ValueError"
 
 
+class PyKeyError(_JsError, KeyError):
+    """J103-D2 (#316 G11, X1): `PyKeyError` (runtime-ts/src/pysem.ts), CPython's `KeyError` for
+    `mapping[key]` on a missing key with JS's Error face: `message` and `str()` the key's repr,
+    `args` the key itself, and CPython's class name, so `repr()` reads `KeyError('score')` and
+    `except KeyError` holds it, as it held the hand-written `rank`'s `entry["score"]`."""
+
+    _js_name = "PyKeyError"
+    name = "KeyError"
+
+    def __init__(self, key=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, repr(key))
+        self.args = (key,)
+
+
+PyKeyError.__module__ = "builtins"
+PyKeyError.__name__ = PyKeyError.__qualname__ = "KeyError"
+
+
+class PyTypeError(_JsError, TypeError):
+    """J103-D2 (#316 G11, X1): `PyTypeError` (runtime-ts/src/pysem.ts), CPython's `TypeError` with
+    the sentence given (`'<' not supported between instances of 'str' and 'int'`), with JS's Error
+    face and CPython's class name, so `except TypeError` holds it and `repr()` reads `TypeError(...)`."""
+
+    _js_name = "PyTypeError"
+    name = "TypeError"
+
+
+PyTypeError.__module__ = "builtins"
+PyTypeError.__name__ = PyTypeError.__qualname__ = "TypeError"
+
+
 def _posix_joinrealpath_node(path, rest, seen):
     """CPython 3.12 `posixpath._joinrealpath` (strict=False), statement for statement as
     `joinRealpath` (pyfs.ts) ports it, with each `lstat`/`readlink` handed the name as Node's fs
@@ -5015,32 +5042,6 @@ def workplan_plan(nodes, *_):
     return _WORKPLAN[0].plan(nodes)
 
 
-def full_sha(ref=_JS_UNDEFINED, *_):
-    """`fullSha` (runtime-ts/src/experiment.ts): `bantamkit.experiment.full_sha`, to which the
-    TypeScript is held (`--suite shiftwork`, experimentation); `undefined` is not a string."""
-    from ..experiment import full_sha as _full_sha
-
-    return _full_sha(None if ref is _JS_UNDEFINED else ref)
-
-
-def score_value(ref=_JS_UNDEFINED, *_):
-    """`scoreValue` (runtime-ts/src/experiment.ts): `bantamkit.experiment.score_value` (a float, or
-    None for a ref that is not a JSON number), to which the TypeScript is held."""
-    from ..experiment import score_value as _score_value
-
-    return _score_value(None if ref is _JS_UNDEFINED else ref)
-
-
-def experiment_rank(entries, direction, *_):
-    """`rank` (runtime-ts/src/experiment.ts): `bantamkit.experiment.rank` over the `{id, score,
-    sha}` entries, to which the TypeScript is held: a new list in pick order."""
-    from ..experiment import rank as _rank
-
-    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
-        raise TypeError("ts2py: rank of anything but a list of entries is outside the subset")
-    return _rank(entries, direction)
-
-
 # ------------------------------------------------------- J93-4 (#316 G5): shiftwork, the I/O half
 
 
@@ -5409,23 +5410,6 @@ def check_schema(schema, *_):
     except _jsonschema.SchemaError as error:
         raise PyJsonSchemaUnsupported(str(error)) from None
     return _JS_UNDEFINED
-
-
-def experiment_spent(lines, unit_id, *_):
-    """`spent` (runtime-ts/src/experiment.ts): `bantamkit.experiment.spent`, to which the TypeScript
-    is held (`--suite shiftwork`, experimentation). Its lines are `exactLine`'s (a top-level int an
-    exact BigInt, the rest as `toJs` leaves it), read back as `json.loads` gave them to the
-    reference; the answer's ints are BigInts, as the port's `bigint`s, and None stays null."""
-    from ..experiment import spent as _spent
-
-    native = []
-    for line in lines:
-        if isinstance(line, dict):
-            native.append({k: (v.value if type(v) is _JsBigInt else v) for k, v in line.items()})
-        else:
-            native.append(line)
-    used = _spent(native, unit_id)
-    return {k: (None if v is None else _JsBigInt(v)) for k, v in used.items()}
 
 
 def py_resolve_target(path, *_):

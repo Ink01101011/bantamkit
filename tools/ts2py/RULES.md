@@ -3574,3 +3574,31 @@ it stands*, J97-P).
 walk built; `test_mcpreport_seams.py::test_escape_ascii_hands_back_a_plain_string`, red with the
 `+ ''` dropped); `pairCalls` and `render` read each record field once; `join` sorts a group only
 when it holds more than one value. Node's answers are unchanged (`npm test`, `--suite mcpreport`).
+
+## J103-D2 (#316 G11): `experiment.ts` generated; CPython's `KeyError` and `TypeError` as adapters
+
+`runtime-ts/src/experiment.ts` is compiled in the G1-G9 call (`_generated/experiment.py`), the call
+`shiftworkcore.ts` and `shiftwork.ts` are compiled in, so their imports of it resolve there and the
+five rows that held `bantamkit.experiment`'s hand-written functions are deleted, not retargeted:
+`fullSha` -> `full_sha`, `scoreValue` -> `score_value`, `rank` -> `experiment_rank`, `spent` ->
+`experiment_spent`, `CANDIDATE_DIMENSIONS` (the J93-3 and J93-4 rows above). No other compile set
+imports `experiment.ts` (the ts2py-bantamkit tests compile none of its importers). The member
+audit's `experiment_rank` dict row goes with them (`lib/adaptermembers.mjs`, `ref/ts2py_ref.py`).
+`bantamkit/experiment.py` is a shim over the generated module that keeps the public names and their
+Python types (a score a `float`, a spend an `int` with an int past 2**53 handed over as the exact
+BigInt the TypeScript sums, `CANDIDATE_DIMENSIONS` a tuple).
+
+Two rows are added (`pysem.ts`, `kind = "error-class"`), for X1 (`rank` answers as CPython's
+`sorted(entries, key=...)`): `PyKeyError` -> `PyKeyError`, a `KeyError` with JS's Error face
+(`str()` the key's repr, `args` the key, `__name__` `KeyError`), and `PyTypeError` ->
+`PyTypeError`, a `TypeError` with the sentence given (`__name__` `TypeError`), as `_PyResolveValueError`
+and `DocZipKeyError` give a builtin class a JS face. `[[adapter]]` rows 300 -> 297. No emitter or
+runtime rule is new or changed; `errors.ts` is NOT compiled (J103-D2 stopped on it: the generated
+class constructs as JS's `Error`, one message stringified, which moves `bantamkit.client.BantamError`'s
+`args`, `repr` and, for a non-string message, `str` from CPython's; its row stays as it was).
+
+Measured: `--suite validate` (J99-1's `rank` specs, X1 enforced: an entry without `score` or `id`,
+a numeric id, a list or null entry, a str id tied with an int id), `--suite shiftwork`
+(experimentation), and J103-D2's sweep (3,165 calls: J99-1's experiment specs, 2,000 random entry
+lists, 300 sha forms and score strings, 500 random ledgers), pure Python against Node, base against
+new: Node moved on the 679 X1 inputs only, Python's value, class name, `str()` and `repr()` on none.

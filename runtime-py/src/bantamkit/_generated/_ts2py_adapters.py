@@ -2435,10 +2435,6 @@ def __getattr__(name):
         from .factfile import FactParseError as value
     elif name == "AssetNotFound":
         value = _lazy_asset_not_found()
-    elif name == "CANDIDATE_DIMENSIONS":
-        from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
-
-        value = list(_dimensions)
     else:
         value = None
     if value is not None:
@@ -3283,6 +3279,30 @@ class _PyResolveValueError(_JsError, ValueError):
 
 _PyResolveValueError.__module__ = "builtins"
 _PyResolveValueError.__qualname__ = "ValueError"
+
+
+class PyKeyError(_JsError, KeyError):
+
+    _js_name = "PyKeyError"
+    name = "KeyError"
+
+    def __init__(self, key=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, repr(key))
+        self.args = (key,)
+
+
+PyKeyError.__module__ = "builtins"
+PyKeyError.__name__ = PyKeyError.__qualname__ = "KeyError"
+
+
+class PyTypeError(_JsError, TypeError):
+
+    _js_name = "PyTypeError"
+    name = "TypeError"
+
+
+PyTypeError.__module__ = "builtins"
+PyTypeError.__name__ = PyTypeError.__qualname__ = "TypeError"
 
 
 def _posix_joinrealpath_node(path, rest, seen):
@@ -4159,26 +4179,6 @@ def workplan_plan(nodes, *_):
     return _WORKPLAN[0].plan(nodes)
 
 
-def full_sha(ref=_JS_UNDEFINED, *_):
-    from ..experiment import full_sha as _full_sha
-
-    return _full_sha(None if ref is _JS_UNDEFINED else ref)
-
-
-def score_value(ref=_JS_UNDEFINED, *_):
-    from ..experiment import score_value as _score_value
-
-    return _score_value(None if ref is _JS_UNDEFINED else ref)
-
-
-def experiment_rank(entries, direction, *_):
-    from ..experiment import rank as _rank
-
-    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
-        raise TypeError("ts2py: rank of anything but a list of entries is outside the subset")
-    return _rank(entries, direction)
-
-
 
 
 def parse_json_host_depth(text, *_):
@@ -4475,19 +4475,6 @@ def check_schema(schema, *_):
     except _jsonschema.SchemaError as error:
         raise PyJsonSchemaUnsupported(str(error)) from None
     return _JS_UNDEFINED
-
-
-def experiment_spent(lines, unit_id, *_):
-    from ..experiment import spent as _spent
-
-    native = []
-    for line in lines:
-        if isinstance(line, dict):
-            native.append({k: (v.value if type(v) is _JsBigInt else v) for k, v in line.items()})
-        else:
-            native.append(line)
-    used = _spent(native, unit_id)
-    return {k: (None if v is None else _JsBigInt(v)) for k, v in used.items()}
 
 
 def py_resolve_target(path, *_):
