@@ -725,8 +725,8 @@ The repo map (`bantamkit.repomap`, the `repo_map` tool's engine) is compiled fro
 over it. No answer changes: over 17,700 seeded calls and 127 edge calls the module answers what 0.40
 answered. Where 0.40's Python and npm packages already answered differently (a root or a `files`
 entry holding `link/..` or an absolute path, a NUL in a path, `None` or a float for an option), the
-Python package keeps its 0.40 answer; those 13 calls are pinned and wait for a ruling
-(`docs/porting.md`, *G8 as it stands*).
+Python package kept its 0.40 answer at that point; the owner ruled those 13 calls on 2026-12-10 and
+entries 88-90 below move them (`docs/porting.md`, *G8 as it stands*).
 
 The document reader (`bantamkit.docread`: `sniff`, `extract`, `page` and the `document_read` tool's
 engine) is compiled from `runtime-ts/src/docread.ts` as well (#316 G8, J96-4); `bantamkit/docread.py`
