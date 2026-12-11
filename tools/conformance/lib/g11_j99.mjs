@@ -29,7 +29,7 @@
  * refuses to write if an agree spec differs or an unruled spec agrees).
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -37,6 +37,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REF = join(HERE, '..', 'ref', 'g11_j99_ref.py');
 const PINS = join(HERE, 'g11_j99.pins.json');
 export const UNRULED_J99 = 'UNRULED DIVERGENCE (J99-1): not ruled in docs/porting.md and not fixed; ';
+/** Q3b (RULINGS-2026-12-11, third table), J103-D3: the one ruled difference of `assets_root()`. */
+const J103_D3_PATH_TYPE =
+  'RULED Q3b (2026-12-11), a LANGUAGE difference: `assets_root()` returns a `pathlib.Path` on Python and a string on Node, because JS has no path type; the string values are equal (`assets_root/BANTAMKIT_ASSETS ...` and `assets_root/loaders spelled ...` compare `str(path)`). docs/porting.md, J103-D3.';
 const RECORD = process.env.BANTAMKIT_J99_RECORD === '1';
 
 /** JSON cannot carry these; both sides tag them the same way (`tag` in the reference). */
@@ -155,6 +158,14 @@ function packs(root, repoRoot) {
     'tools/surrogate.json': '{"name": "s\\ud800", "description": "d", "parameters": {}}',
     'tools/deep.json': `{"name": "n", "description": "d", "parameters": ${'['.repeat(100000)}${']'.repeat(100000)}}`,
     'tools/crlf.json': '{"name": "c",\r\n "description": "a\\r\\nb",\r\n "parameters": {}}',
+    // J103-D3 (A2, A3 enforced): a manifest without `parameters`, documents that are not objects,
+    // the infinities, and ints at and past 2**53.
+    'tools/noparams.json': tool({ name: 'n', description: 'd' }),
+    'tools/str.json': '"s"',
+    'tools/null.json': 'null',
+    'tools/float2.json': '2.0',
+    'tools/inf.json': '{"name": "n", "description": "d", "parameters": {"maximum": Infinity, "minimum": -Infinity}}',
+    'tools/edge.json': '{"name": "n", "description": "d", "parameters": {"a": 9007199254740992, "b": -9007199254740993, "c": 18446744073709551616}}',
     'schemas/plain.json': tool({ type: 'object', required: ['a'] }),
     'schemas/notutf8.json': Buffer.from('{"title": "caf\xe9"}', 'latin1'),
     'schemas/trailing.json': '{"a": 1} x',
@@ -172,6 +183,15 @@ function packs(root, repoRoot) {
   for (const [rel, text] of Object.entries(files)) writeFileSync(join(p, rel), text);
   mkdirSync(join(p, 'tools', 'isdir.json'), { recursive: true });
   dirs.loaders = p;
+  // J103-D3 (A1 enforced): the override spelled with a doubled separator, a `.` and a `..`, and a
+  // `..` after a symlink, which the OS resolves from the link's target (`pathlib` keeps the `..`;
+  // `path.join` dropped it, so Node read `packs/loaders` where Python found nothing).
+  mkdirSync(join(root, 'packs', 'far', 'inner'), { recursive: true });
+  if (process.platform !== 'win32') symlinkSync(join(root, 'packs', 'far', 'inner'), join(root, 'packs', 'hop'));
+  dirs['loaders spelled //'] = `${join(root, 'packs')}//loaders//`;
+  dirs['loaders spelled /./'] = `${join(root, 'packs')}/./loaders/.`;
+  dirs['loaders spelled ..'] = `${join(root, 'packs', 'far')}/../loaders`;
+  dirs['loaders past a symlink'] = `${join(root, 'packs', 'hop')}/../../loaders`;
   return dirs;
 }
 
@@ -256,11 +276,22 @@ function directSpecs(dirs) {
   for (const [n, v] of [['a relative path', 'rel/pack'], ['doubled and trailing slashes', '/x//y/'], ['a trailing /.', '/x/y/.'], ['a ..', '/x/y/../z'], ['a tilde', '~/pack'], ['a space', ' '], ['a trailing space', '/x/y ']]) {
     add(`assets_root/BANTAMKIT_ASSETS ${n}`, 'assets_root', [], `raw:${v}`, true);
   }
-  for (const name of ['plain', 'nameless', 'list', 'nan', 'bigint', 'float', 'bom', 'broken', 'dupe', 'proto', 'surrogate', 'deep', 'crlf', 'isdir', 'absent']) {
+  for (const name of ['plain', 'nameless', 'list', 'nan', 'bigint', 'float', 'bom', 'broken', 'dupe', 'proto', 'surrogate', 'deep', 'crlf', 'isdir', 'absent', 'noparams', 'str', 'null', 'float2', 'inf', 'edge']) {
     add(`load_tool_asset/${name}`, 'load_tool_asset', [name], 'loaders', name === 'isdir');
     add(`load_tool/${name}`, 'load_tool', [name], 'loaders', name === 'isdir');
   }
   for (const name of ['plain', 'notutf8', 'trailing', 'empty', 'absent']) add(`load_schema/${name}`, 'load_schema', [name], 'loaders');
+  // J103-D3 (A1, Q3b): the root's VALUE is enforced above (`str(path)` on Python); its TYPE is ruled
+  // a language difference: `pathlib.Path` on Python, a string on Node (JS has no path type).
+  specs.push({ name: 'assets_root/the return type', fn: 'assets_root_type', args: [], pack: 'loaders', posix: true, ruled: J103_D3_PATH_TYPE });
+  // J103-D3 (A1 enforced): every loader under an override `pathlib` and `path.join` spell apart.
+  for (const pack of ['loaders spelled //', 'loaders spelled /./', 'loaders spelled ..', 'loaders past a symlink']) {
+    const posix = pack === 'loaders past a symlink';
+    add(`assets_root/${pack}`, 'assets_root', [], pack, posix);
+    add(`load_tool/plain, ${pack}`, 'load_tool', ['plain'], pack, posix);
+    add(`load_tool_asset/absent, ${pack}`, 'load_tool_asset', ['absent'], pack, posix);
+    add(`load_skill/crlf, ${pack}`, 'load_skill', ['crlf'], pack, posix);
+  }
   for (const name of ['crlf', 'lonecr', 'bom', 'notutf8', 'absent']) add(`load_skill/${name}`, 'load_skill', [name], 'loaders');
   for (const name of ['trail', 'inner', 'ws', 'nel', 'u2028', 'absent']) add(`load_lang/${name}`, 'load_lang', [name], 'loaders');
   for (const name of ['', '.', ' ', 'a\u2028b', 'CON', 'trail.', '-', 'ไทย', 'a\tb', '..x', 'x..', '%2e%2e', 'a\u0000b', 'a:b', 'a/b', 'a\\b']) {
@@ -364,6 +395,7 @@ async function observeDirect(ctx, specs, dirs, home) {
     if (camel[f]) return c[camel[f]](...s.args);
     if (f === 'extract_json') return pj.reprValue(c.extractJson(...s.args));
     if (f === 'assets_root') return a.assetsRoot();
+    if (f === 'assets_root_type') return typeof a.assetsRoot();
     if (f === 'load_tool') return a.loadTool(...s.args);
     if (f === 'load_tool_asset') return a.loadToolAsset(...s.args);
     if (f === 'load_schema') return a.loadSchema(...s.args);
@@ -674,20 +706,21 @@ function casesFor(suite, specs, observed, pins, record, notes, how) {
     const key = `${suite}::${spec.name}`;
     const same = JSON.stringify(o.py) === JSON.stringify(o.node);
     if (record) {
-      if (spec.why && same) bad.push(`${key}: UNRULED but agrees`);
-      if (!spec.why && !same) bad.push(`${key}: agree but differs:\n  py   ${JSON.stringify(o.py).slice(0, 600)}\n  node ${JSON.stringify(o.node).slice(0, 600)}`);
+      if ((spec.why || spec.ruled) && same) bad.push(`${key}: ${spec.ruled ? 'ruled' : 'UNRULED'} but agrees`);
+      if (!spec.why && !spec.ruled && !same) bad.push(`${key}: agree but differs:\n  py   ${JSON.stringify(o.py).slice(0, 600)}\n  node ${JSON.stringify(o.node).slice(0, 600)}`);
       record[key] = { py: o.py, node: o.node };
       return;
     }
     const pin = pins[key];
-    if (spec.why) cases.push({ name: `J99-1 ${key}`, kind: 'json', expected: o.py, actual: o.node, ruling: UNRULED_J99 + spec.why });
+    if (spec.ruled) cases.push({ name: `J99-1 ${key}`, kind: 'json', expected: o.py, actual: o.node, ruling: spec.ruled });
+    else if (spec.why) cases.push({ name: `J99-1 ${key}`, kind: 'json', expected: o.py, actual: o.node, ruling: UNRULED_J99 + spec.why });
     else cases.push({ name: `J99-1 ${key}`, kind: 'json', expected: o.py, actual: o.node });
     for (const side of ['py', 'node']) {
       cases.push({ name: `LITERAL: J99-1 ${key} (${side})`, kind: 'json', expected: pin ? pin[side] : 'NO PIN RECORDED (BANTAMKIT_J99_RECORD=1)', actual: o[side] });
     }
   });
   if (bad.length) throw new Error(`g11_j99: refusing to record pins:\n${bad.join('\n')}`);
-  notes.push(`J99-1 (#316 G11 prep): ${specs.filter((s) => !s.why).length} agreeing and ${specs.filter((s) => s.why).length} UNRULED DIVERGENCE specs (${cases.length} cases); ${how}`);
+  notes.push(`J99-1 (#316 G11 prep): ${specs.filter((s) => !s.why && !s.ruled).length} agreeing, ${specs.filter((s) => s.ruled).length} ruled and ${specs.filter((s) => s.why).length} UNRULED DIVERGENCE specs (${cases.length} cases); ${how}`);
   return cases;
 }
 
@@ -717,12 +750,11 @@ const FAMILIES = {
     'extract_json/nested 100,000 levels', 'schema_error/nested 100,000 levels']],
   C10: ['validate', 'the same refusal under two class names: Python ValueError, Node PyValueError; a caller catching by name would notice; recommended: Python (the builtin name)', [
     'extract_json/an empty text']],
-  A1: ['validate', '`assets_root()` returns BANTAMKIT_ASSETS as pathlib normalises it on Python (`/x/y`) and verbatim on Node (`/x//y/`, `/x/y/.`); the loaders\' paths agree, only the returned root differs; recommended: Python (the normalised path)', [
-    'assets_root/BANTAMKIT_ASSETS doubled and trailing slashes', 'assets_root/BANTAMKIT_ASSETS a trailing /.']],
-  A2: ['validate', '`load_tool` over a tool asset without `name` (or not an object): Python raises KeyError/TypeError, Node returns a Tool whose fields are undefined; recommended: Python (raise)', [
-    'load_tool/nameless', 'load_tool/list']],
-  A3: ['validate', 'a pack JSON asset is read by CPython\'s json on Python and by JSON.parse on Node: NaN accepted vs refused, ints past 2**53 exact vs rounded, a BOM / broken / trailing / empty file refused as JSONDecodeError with CPython\'s sentence vs SyntaxError with V8\'s, 100,000 levels RecursionError vs RangeError; recommended: Python (the loaders read through pyjson, as the shiftwork adapter rows already answer)', [
-    'load_tool_asset/nan', 'load_tool/nan', 'load_tool_asset/bigint', 'load_tool/bigint', 'load_tool_asset/bom', 'load_tool/bom', 'load_tool_asset/broken', 'load_tool/broken', 'load_tool_asset/deep', 'load_tool/deep', 'load_schema/trailing', 'load_schema/empty']],
+  // A1 (`assets_root()` and the loaders' paths under an override `pathlib` and `path.join` spell
+  // apart) and A2 (`load_tool` over a manifest without a key, or not an object) are enforced since
+  // J103-D3: assets.ts is generated and answers as Python.
+  A3: ['validate', 'a malformed pack JSON asset (a BOM, broken, trailing data, empty) is refused with CPython\'s `json` sentence on both sides since J103-D3 (the loaders read through pyjson), under two class names: `JSONDecodeError` on Python, `SyntaxError` on Node, because `shiftwork.ts`\'s `accountingSchema` reads the refusal by that name to answer ACCOUNTING_SHAPE_UNREADABLE (J103-A3\'s file in wave 1); 100,000 levels RecursionError vs RangeError waits for J103-A3\'s fixed depth limit (J103-DM); recommended: Python (the class name `JSONDecodeError` once that catch holds `PyJSONDecodeError`)', [
+    'load_tool_asset/bom', 'load_tool/bom', 'load_tool_asset/broken', 'load_tool/broken', 'load_tool_asset/deep', 'load_tool/deep', 'load_schema/trailing', 'load_schema/empty']],
   // X1 (`rank` over an entry without `score` or `id`, or with a numeric id) is enforced since
   // J103-D2: experiment.ts is generated and answers as Python (KeyError, ids compared as Python).
   L1: ['llm-client', 'a 200 body that is not UTF-8: Python lets UnicodeDecodeError escape `chat` (the drafter says unreachable), Node decodes with U+FFFD and answers (the drafter drafts with U+FFFD); recommended: Python (refuse), the sentence to be the landing unit\'s', [

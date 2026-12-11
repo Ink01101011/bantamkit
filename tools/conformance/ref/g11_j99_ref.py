@@ -99,6 +99,9 @@ def direct(fn: str, args: list):
         return repr(contract.extract_json(*args))
     if fn == "assets_root":
         return str(assets.assets_root())
+    if fn == "assets_root_type":
+        # J103-D3 (Q3b, ruled): the TYPE, a language difference (JS has no path type).
+        return type(assets.assets_root()).__name__
     if fn in ("load_tool", "load_tool_asset", "load_schema", "load_skill", "load_lang"):
         return getattr(assets, fn)(*args)
     if fn in ("full_sha", "score_value", "rank", "spent"):

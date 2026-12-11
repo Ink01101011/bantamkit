@@ -2854,7 +2854,7 @@
    "ok": "/x/y"
   },
   "node": {
-   "ok": "/x/y/."
+   "ok": "/x/y"
   }
  },
  "validate::assets_root/BANTAMKIT_ASSETS a trailing space": {
@@ -2870,7 +2870,47 @@
    "ok": "/x/y"
   },
   "node": {
-   "ok": "/x//y/"
+   "ok": "/x/y"
+  }
+ },
+ "validate::assets_root/loaders past a symlink": {
+  "py": {
+   "ok": "<ROOT>/packs/hop/../../loaders"
+  },
+  "node": {
+   "ok": "<ROOT>/packs/hop/../../loaders"
+  }
+ },
+ "validate::assets_root/loaders spelled ..": {
+  "py": {
+   "ok": "<ROOT>/packs/far/../loaders"
+  },
+  "node": {
+   "ok": "<ROOT>/packs/far/../loaders"
+  }
+ },
+ "validate::assets_root/loaders spelled /./": {
+  "py": {
+   "ok": "<ROOT>/packs/loaders"
+  },
+  "node": {
+   "ok": "<ROOT>/packs/loaders"
+  }
+ },
+ "validate::assets_root/loaders spelled //": {
+  "py": {
+   "ok": "<ROOT>/packs/loaders"
+  },
+  "node": {
+   "ok": "<ROOT>/packs/loaders"
+  }
+ },
+ "validate::assets_root/the return type": {
+  "py": {
+   "ok": "PosixPath"
+  },
+  "node": {
+   "ok": "string"
   }
  },
  "validate::bantamkit_read_unknown_part/a non-string part name": {
@@ -4581,7 +4621,7 @@
   },
   "node": {
    "threw": "SyntaxError",
-   "message": "Unexpected end of JSON input"
+   "message": "Expecting value: line 1 column 1 (char 0)"
   }
  },
  "validate::load_schema/notutf8": {
@@ -4619,7 +4659,7 @@
   },
   "node": {
    "threw": "SyntaxError",
-   "message": "Unexpected non-whitespace character after JSON at position 9 (line 1 column 10)"
+   "message": "Extra data: line 1 column 10 (char 9)"
   }
  },
  "validate::load_skill/absent": {
@@ -4641,6 +4681,38 @@
   }
  },
  "validate::load_skill/crlf": {
+  "py": {
+   "ok": "# t\nline\n"
+  },
+  "node": {
+   "ok": "# t\nline\n"
+  }
+ },
+ "validate::load_skill/crlf, loaders past a symlink": {
+  "py": {
+   "ok": "# t\nline\n"
+  },
+  "node": {
+   "ok": "# t\nline\n"
+  }
+ },
+ "validate::load_skill/crlf, loaders spelled ..": {
+  "py": {
+   "ok": "# t\nline\n"
+  },
+  "node": {
+   "ok": "# t\nline\n"
+  }
+ },
+ "validate::load_skill/crlf, loaders spelled /./": {
+  "py": {
+   "ok": "# t\nline\n"
+  },
+  "node": {
+   "ok": "# t\nline\n"
+  }
+ },
+ "validate::load_skill/crlf, loaders spelled //": {
   "py": {
    "ok": "# t\nline\n"
   },
@@ -4851,7 +4923,7 @@
     "name": "n",
     "description": "d",
     "parameters": {
-     "maximum": "big-number:12345678901234567000"
+     "maximum": "bigint:12345678901234567890"
     }
    }
   }
@@ -4863,7 +4935,7 @@
   },
   "node": {
    "threw": "SyntaxError",
-   "message": "Unexpected token '﻿', \"﻿{\"name\":\"\"... is not valid JSON"
+   "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
   }
  },
  "validate::load_tool/broken": {
@@ -4873,7 +4945,7 @@
   },
   "node": {
    "threw": "SyntaxError",
-   "message": "Unexpected end of JSON input"
+   "message": "Expecting value: line 1 column 10 (char 9)"
   }
  },
  "validate::load_tool/crlf": {
@@ -4918,6 +4990,30 @@
    }
   }
  },
+ "validate::load_tool/edge": {
+  "py": {
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "a": 9007199254740992,
+     "b": "bigint:-9007199254740993",
+     "c": "bigint:18446744073709551616"
+    }
+   }
+  },
+  "node": {
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "a": 9007199254740992,
+     "b": "bigint:-9007199254740993",
+     "c": "bigint:18446744073709551616"
+    }
+   }
+  }
+ },
  "validate::load_tool/float": {
   "py": {
    "ok": {
@@ -4940,6 +5036,38 @@
    }
   }
  },
+ "validate::load_tool/float2": {
+  "py": {
+   "threw": "TypeError",
+   "message": "'float' object is not subscriptable"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "'float' object is not subscriptable"
+  }
+ },
+ "validate::load_tool/inf": {
+  "py": {
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "maximum": "nonfinite:inf",
+     "minimum": "nonfinite:-inf"
+    }
+   }
+  },
+  "node": {
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "maximum": "nonfinite:inf",
+     "minimum": "nonfinite:-inf"
+    }
+   }
+  }
+ },
  "validate::load_tool/isdir": {
   "py": {
    "threw": "IsADirectoryError",
@@ -4956,11 +5084,8 @@
    "message": "list indices must be integers or slices, not str"
   },
   "node": {
-   "ok": {
-    "name": "undefined",
-    "description": "undefined",
-    "parameters": "undefined"
-   }
+   "threw": "TypeError",
+   "message": "list indices must be integers or slices, not str"
   }
  },
  "validate::load_tool/nameless": {
@@ -4969,11 +5094,8 @@
    "message": "'name'"
   },
   "node": {
-   "ok": {
-    "name": "undefined",
-    "description": "d",
-    "parameters": {}
-   }
+   "threw": "KeyError",
+   "message": "'name'"
   }
  },
  "validate::load_tool/nan": {
@@ -4987,11 +5109,116 @@
    }
   },
   "node": {
-   "threw": "SyntaxError",
-   "message": "Unexpected token 'N', ...\"maximum\": NaN}}\" is not valid JSON"
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "maximum": "nonfinite:nan"
+    }
+   }
+  }
+ },
+ "validate::load_tool/noparams": {
+  "py": {
+   "threw": "KeyError",
+   "message": "'parameters'"
+  },
+  "node": {
+   "threw": "KeyError",
+   "message": "'parameters'"
+  }
+ },
+ "validate::load_tool/null": {
+  "py": {
+   "threw": "TypeError",
+   "message": "'NoneType' object is not subscriptable"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "'NoneType' object is not subscriptable"
   }
  },
  "validate::load_tool/plain": {
+  "py": {
+   "ok": {
+    "name": "plain",
+    "description": "d",
+    "parameters": {
+     "type": "object"
+    }
+   }
+  },
+  "node": {
+   "ok": {
+    "name": "plain",
+    "description": "d",
+    "parameters": {
+     "type": "object"
+    }
+   }
+  }
+ },
+ "validate::load_tool/plain, loaders past a symlink": {
+  "py": {
+   "ok": {
+    "name": "plain",
+    "description": "d",
+    "parameters": {
+     "type": "object"
+    }
+   }
+  },
+  "node": {
+   "ok": {
+    "name": "plain",
+    "description": "d",
+    "parameters": {
+     "type": "object"
+    }
+   }
+  }
+ },
+ "validate::load_tool/plain, loaders spelled ..": {
+  "py": {
+   "ok": {
+    "name": "plain",
+    "description": "d",
+    "parameters": {
+     "type": "object"
+    }
+   }
+  },
+  "node": {
+   "ok": {
+    "name": "plain",
+    "description": "d",
+    "parameters": {
+     "type": "object"
+    }
+   }
+  }
+ },
+ "validate::load_tool/plain, loaders spelled /./": {
+  "py": {
+   "ok": {
+    "name": "plain",
+    "description": "d",
+    "parameters": {
+     "type": "object"
+    }
+   }
+  },
+  "node": {
+   "ok": {
+    "name": "plain",
+    "description": "d",
+    "parameters": {
+     "type": "object"
+    }
+   }
+  }
+ },
+ "validate::load_tool/plain, loaders spelled //": {
   "py": {
    "ok": {
     "name": "plain",
@@ -5035,6 +5262,16 @@
    }
   }
  },
+ "validate::load_tool/str": {
+  "py": {
+   "threw": "TypeError",
+   "message": "string indices must be integers, not 'str'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "string indices must be integers, not 'str'"
+  }
+ },
  "validate::load_tool/surrogate": {
   "py": {
    "ok": {
@@ -5061,6 +5298,46 @@
    "message": "tool asset not found: <ROOT>/packs/loaders/tools/absent.json"
   }
  },
+ "validate::load_tool_asset/absent, loaders past a symlink": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: <ROOT>/packs/hop/../../loaders/tools/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: <ROOT>/packs/hop/../../loaders/tools/absent.json"
+  }
+ },
+ "validate::load_tool_asset/absent, loaders spelled ..": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: <ROOT>/packs/far/../loaders/tools/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: <ROOT>/packs/far/../loaders/tools/absent.json"
+  }
+ },
+ "validate::load_tool_asset/absent, loaders spelled /./": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: <ROOT>/packs/loaders/tools/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: <ROOT>/packs/loaders/tools/absent.json"
+  }
+ },
+ "validate::load_tool_asset/absent, loaders spelled //": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: <ROOT>/packs/loaders/tools/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: <ROOT>/packs/loaders/tools/absent.json"
+  }
+ },
  "validate::load_tool_asset/bigint": {
   "py": {
    "ok": {
@@ -5076,7 +5353,7 @@
     "name": "n",
     "description": "d",
     "parameters": {
-     "maximum": "big-number:12345678901234567000"
+     "maximum": "bigint:12345678901234567890"
     }
    }
   }
@@ -5088,7 +5365,7 @@
   },
   "node": {
    "threw": "SyntaxError",
-   "message": "Unexpected token '﻿', \"﻿{\"name\":\"\"... is not valid JSON"
+   "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
   }
  },
  "validate::load_tool_asset/broken": {
@@ -5098,7 +5375,7 @@
   },
   "node": {
    "threw": "SyntaxError",
-   "message": "Unexpected end of JSON input"
+   "message": "Expecting value: line 1 column 10 (char 9)"
   }
  },
  "validate::load_tool_asset/crlf": {
@@ -5143,6 +5420,30 @@
    }
   }
  },
+ "validate::load_tool_asset/edge": {
+  "py": {
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "a": 9007199254740992,
+     "b": "bigint:-9007199254740993",
+     "c": "bigint:18446744073709551616"
+    }
+   }
+  },
+  "node": {
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "a": 9007199254740992,
+     "b": "bigint:-9007199254740993",
+     "c": "bigint:18446744073709551616"
+    }
+   }
+  }
+ },
  "validate::load_tool_asset/float": {
   "py": {
    "ok": {
@@ -5161,6 +5462,36 @@
     "parameters": {
      "maximum": 1,
      "minimum": "nonfinite:inf"
+    }
+   }
+  }
+ },
+ "validate::load_tool_asset/float2": {
+  "py": {
+   "ok": 2
+  },
+  "node": {
+   "ok": 2
+  }
+ },
+ "validate::load_tool_asset/inf": {
+  "py": {
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "maximum": "nonfinite:inf",
+     "minimum": "nonfinite:-inf"
+    }
+   }
+  },
+  "node": {
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "maximum": "nonfinite:inf",
+     "minimum": "nonfinite:-inf"
     }
    }
   }
@@ -5214,8 +5545,35 @@
    }
   },
   "node": {
-   "threw": "SyntaxError",
-   "message": "Unexpected token 'N', ...\"maximum\": NaN}}\" is not valid JSON"
+   "ok": {
+    "name": "n",
+    "description": "d",
+    "parameters": {
+     "maximum": "nonfinite:nan"
+    }
+   }
+  }
+ },
+ "validate::load_tool_asset/noparams": {
+  "py": {
+   "ok": {
+    "name": "n",
+    "description": "d"
+   }
+  },
+  "node": {
+   "ok": {
+    "name": "n",
+    "description": "d"
+   }
+  }
+ },
+ "validate::load_tool_asset/null": {
+  "py": {
+   "ok": null
+  },
+  "node": {
+   "ok": null
   }
  },
  "validate::load_tool_asset/plain": {
@@ -5266,6 +5624,14 @@
      }
     }
    }
+  }
+ },
+ "validate::load_tool_asset/str": {
+  "py": {
+   "ok": "s"
+  },
+  "node": {
+   "ok": "s"
   }
  },
  "validate::load_tool_asset/surrogate": {
