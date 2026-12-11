@@ -2170,19 +2170,13 @@ def _node_posix_join(*parts):
 
 
 def doc_rels_member_of(member, *_):
-    import posixpath
-
-    if any(segment in (".", "..") for segment in member.split("/")):
-        return _node_posix_join(
-            _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
-        )
-    return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
+    return _node_posix_join(
+        _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
+    )
 
 
 def doc_posix_dirname(member, *_):
-    import posixpath
-
-    return posixpath.dirname(member)
+    return _node_posix_dirname(member)
 
 
 def doc_file_size(path, *_):

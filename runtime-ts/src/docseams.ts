@@ -3525,7 +3525,13 @@ export function htmlHead(stripped: string): boolean {
   return HTML_HEAD.test(sliceChars(stripped, 2048));
 }
 
-/** `posixpath.join(posixpath.dirname(member), '_rels', posixpath.basename(member) + '.rels')`. */
+/**
+ * Where a member's own relationships live: `posix.join(posix.dirname(m), '_rels', posix.basename(m) +
+ * '.rels')`, Node's path functions, on both runtimes. One member-path rule: the owner ruled the `.`
+ * / `..` segments "Node" on 2026-12-10 (G8, J98-2), and J103-A4 (J102-A U6 (d)) extends it to a
+ * doubled `/` (folded) and a trailing `/` (skipped), where the Python half read `posixpath`'s answer
+ * until then (`xl//worksheets/sheet1.xml`: `xl//worksheets/_rels/sheet1.xml.rels` there).
+ */
 export function relsMemberOf(member: string): string {
   return posix.join(posix.dirname(member), '_rels', posix.basename(member) + '.rels');
 }
@@ -3555,7 +3561,13 @@ export function normJoin(base: string, target: string): string {
   return out || '.';
 }
 
-/** `posixpath.dirname(member)`. */
+/**
+ * A member's directory, the base its relative relationship targets resolve against: Node's
+ * `posix.dirname`, on both runtimes (J103-A4, J102-A U6 (d): the one member-path rule
+ * `relsMemberOf` follows). The Python half read `posixpath.dirname` until then, which differs
+ * only for a member named with a trailing `/` (`xl/worksheets/sheet1.xml/`: the member itself
+ * there, `xl/worksheets` here) or a doubled `/`.
+ */
 export function posixDirname(member: string): string {
   return posix.dirname(member);
 }

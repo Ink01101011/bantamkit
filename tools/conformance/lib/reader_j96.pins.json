@@ -1,24 +1,4 @@
 {
- "j103-rels-of-double-slash-member.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}},{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
-  }
- },
- "j103-rels-of-trailing-slash-member.xlsx": {
-  "python": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
-  },
-  "node": {
-   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}},{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
-  }
- },
  "j103-xml-entity-chunk-latin1.xlsx": {
   "python": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
@@ -103,6 +83,18 @@
   "pin": {
    "sniff": "mhtml: a MIME message / MHTML web archive",
    "extract": "mhtml parts=1 text_bytes=5 rows=1:850f7dc43910ff89 omissions=[]"
+  }
+ },
+ "j103-rels-of-double-slash-member.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}},{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
+  }
+ },
+ "j103-rels-of-trailing-slash-member.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}},{\"subject\":\"media\",\"count\":1,\"size\":3,\"where\":[],\"what\":\"png\",\"facts\":{}}]"
   }
  },
  "j96-charset-backslash-escape.mht": {

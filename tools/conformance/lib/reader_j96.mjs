@@ -79,6 +79,8 @@ export const J103_RULINGS = {
   'j103-mime-boundary-rfc2231.mht': { id: 'U6 (b)', side: 'Python', by: 'J102-A' },
   'j103-mime-multipart-empty-rfc2231-value.mht': { id: 'U6 (c)', side: 'neither (one reader error)', by: 'J102-A' },
   'j103-mime-param-name-ends-star.mht': { id: 'U6 (c)', side: 'neither (one reader error)', by: 'J102-A' },
+  'j103-rels-of-double-slash-member.xlsx': { id: 'U6 (d)', side: 'Node', by: 'J102-A' },
+  'j103-rels-of-trailing-slash-member.xlsx': { id: 'U6 (d)', side: 'Node', by: 'J102-A' },
 };
 
 // ------------------------------------------------------------------ a raw zip writer

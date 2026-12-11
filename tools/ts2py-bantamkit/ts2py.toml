@@ -2095,14 +2095,14 @@ module = "runtime-ts/src/docseams.ts"
 name = "relsMemberOf"
 py_name = "doc_rels_member_of"
 kind = "function"
-why = "Python is the reference: `posixpath.join(posixpath.dirname(member), '_rels', posixpath.basename(member) + '.rels')`, the hand-written `_rel_targets` expression, which does not normalise (Node's `posix.join` does); for a member named with a `.` / `..` segment Node's answer, ported (G8, ruled Node 2026-12-10, J98-2)."
+why = "Node is the reference (one member-path rule): `posix.join(posix.dirname(member), '_rels', posix.basename(member) + '.rels')`, Node's path functions ported statement for statement. G8 ruled a `.` / `..` segment Node on 2026-12-10 (J98-2); J103-A4 (J102-A U6 (d)) extends it to a doubled `/` and a trailing `/`, where the hand-written `posixpath.join` answer stood until then."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
 name = "posixDirname"
 py_name = "doc_posix_dirname"
 kind = "function"
-why = "Python is the reference: `posixpath.dirname(member)`."
+why = "Node is the reference (one member-path rule, J103-A4, J102-A U6 (d)): `posix.dirname(member)`, Node's path function ported statement for statement, as `relsMemberOf`; `posixpath.dirname` answered until then, apart only for a member named with a trailing or a doubled `/`."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"

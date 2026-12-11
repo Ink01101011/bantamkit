@@ -2573,26 +2573,21 @@ def _node_posix_join(*parts):
 
 
 def doc_rels_member_of(member, *_):
-    # G8, `.rels` of a `.` / `..` member name: ruled "Node" by the owner on 2026-12-10 (J98-2).
-    # A member whose name carries a `.` or `..` segment has its relationships looked up where
-    # `docseams.ts` looks, `posix.join(posix.dirname(m), '_rels', posix.basename(m) + '.rels')`
-    # (Node's path functions, ported above), so `xl/./worksheets/sheet1.xml` reads
-    # `xl/worksheets/_rels/sheet1.xml.rels` as the npm package does. Every other member keeps
-    # `posixpath.join`'s answer: a doubled `/` or a trailing `/` without such a segment differs
-    # between the two too, and that was not ruled (reported, J98-2).
-    import posixpath
-
-    if any(segment in (".", "..") for segment in member.split("/")):
-        return _node_posix_join(
-            _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
-        )
-    return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
+    # One member-path rule on both runtimes: `docseams.ts`'s `posix.join(posix.dirname(m), '_rels',
+    # posix.basename(m) + '.rels')`, Node's path functions (ported above). G8 ruled the `.` / `..`
+    # segments "Node" on 2026-12-10 (J98-2); J103-A4 (J102-A U6 (d)) extends it to a doubled `/`
+    # and a trailing `/`, where `posixpath.join` answered until then (`xl//worksheets/sheet1.xml`:
+    # `xl//worksheets/_rels/sheet1.xml.rels`; `xl/worksheets/sheet1.xml/`:
+    # `xl/worksheets/sheet1.xml/_rels/.rels`).
+    return _node_posix_join(
+        _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
+    )
 
 
 def doc_posix_dirname(member, *_):
-    import posixpath
-
-    return posixpath.dirname(member)
+    # J103-A4 (J102-A U6 (d)): Node's `posix.dirname`, the one member-path rule `doc_rels_member_of`
+    # follows; `posixpath.dirname` until then (apart for a trailing or a doubled `/`).
+    return _node_posix_dirname(member)
 
 
 def doc_file_size(path, *_):
