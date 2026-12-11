@@ -6388,7 +6388,8 @@ only: the lock must name this host (`os.hostname()` / `socket.gethostname()`), s
 on another host (NFS) is judged by age; a pid reused by another process reads as alive and is
 judged by age, since a live holder keeps its own lock young; Windows never asks (CPython's
 `os.kill` would terminate the process), so there the lock is judged by age alone (unmeasured on
-Windows). A lock with no pid, pid 0 or garbage is judged by age.
+Windows). A lock with no pid, pid 0 or garbage is judged by age (J101-X: an empty lock still
+is; a non-empty one that is not a lock being written is refused and kept, below).
 
 `lib/shiftwork_j101.mjs` (`--suite shiftwork`, POSIX) runs 8, 16 and 40 Python and Node processes
 clocking out one unit each at one instant, a herd of 8 on a dead holder's lock with the race
@@ -6415,6 +6416,46 @@ after; `clock_in` unchanged (about 21 ms). Node `clockOut` 3.9-4.3 ms before, 11
 4.0-4.6 ms a call here and Python's `os.fsync` 0.022 ms, because libuv issues `F_FULLFSYNC` on
 macOS (the drive's cache flushed) and CPython plain `fsync(2)` (the kernel's buffers only). The
 same holds for the house pattern in `retentionfs.ts`. Linux and Windows unmeasured.
+
+**#351 (J101-X): the review's findings (J101-R) closed.** Was (J101-1, above): a live holder on
+this host past one window was taken by age, the fence was claimed to lose no update, Python's
+fsync was plain `fsync(2)`, a lock with garbage was judged by age, a lock write that failed went
+on unlocked, `..` locked outside the working directory and `draft` was not fenced. Now:
+- *A holder frozen after its fence* (BLOCKER 1: SIGSTOP between `stillHeld` and the rename lost
+  7 of 8 updates in J101-R's probe, every pairing). A lock naming this host whose pid is alive is
+  stale only past `LOCK_LIVE_CAP_WINDOWS` (10) windows. The cap is for a pid that died and was
+  reused before a waiter asked; ten because a holder taken past it stopped refreshing at least
+  `10 - 1/3` windows earlier, so its temp is older than one window when the taker sweeps (any cap
+  above 4/3 of a window gives that), and it is the window 0.40.x's live holders already get. A
+  holder that wakes after that finds its temp gone and answers the lock-lost sentence (no longer
+  `[Errno 2] No such file or directory: '<checkpoint>'`). Measured with J101-R's probe
+  (`stop_run.py`, window 600 ms, 3 rounds of the 4 pairings): 0 of 12 lost with a 3-window pause
+  (the waiter answers the locked sentence), 0 of 12 lost with a 12-window pause at a 400 ms
+  window (the waiter takes the lock after 10 windows, the holder answers lock lost); 1d62ab44
+  lost 7 of 8. Across hosts the fence stays check-then-act: a holder frozen there past one window
+  can still overwrite (`docs/shiftwork.md`, *Known limits*); so the claim is now "no update is
+  lost among writers on one host", not "no update is lost".
+- *fsync* (item 2): every Python fsync goes through `_uv_fsync` in the adapters, libuv's
+  `uv__fs_fsync` (darwin: `F_FULLFSYNC`, then `F_BARRIERFSYNC`, then `fsync(2)`; elsewhere
+  `fsync(2)`; Windows' `os.fsync` is `FlushFileBuffers`, libuv's call): `fsync_sync`, the
+  retention archive and its directory, the checkpoint temp and its directory. One call costs
+  3.91 ms on Python and 3.88 ms on Node here (0.03 ms before); `clock_out` 38.9 -> 47.6 ms pure.
+- *A user's `<name>.lock`* (item 3): a lock whose text is neither empty nor a prefix of the 0.40 /
+  1.0 format is refused at once and kept (`checkpoint lock is a file no clock-out wrote, nothing
+  written: <lock>`), where garbage was judged by age and deleted past 30 s.
+- *`draft` to `cp.json/`* (item 4): the resolved path is tested too (`already exists`).
+- *Lock write fails* (item 5): refused, `checkpoint lock unwritable, nothing written: <lock>`. A
+  full HFS+ volume refuses the lock's create itself, so the ENOSPC and immutable-checkpoint
+  sentences are unchanged (measured on both runtimes at 1d62ab44 and after).
+- *`..` and directories* (item 6): refused before the lock with the read's own sentence.
+- *`draft`* (item 7): fenced before its checkpoint's rename.
+The 0.40.x matrix re-run on this tree (J101-1's `compat.mjs`, v0.40.0 both runtimes, 3 rounds,
+window 600 ms): every contending, slow-holder and killed-holder pairing lost 0 and left nothing;
+the widened herd on a dead lock lost 3, 1, 1 of 8 with 0.40.x waiters in it (0 with 1.0 only; 6, 6,
+6 with 0.40.x only); a slow 0.40.x holder with 0.40.x waiters lost 8 of 8, as 0.40.0 always did.
+The mixed residual is the one J101-1 documented above, accepted as the owner question 4 of J101-R
+put it (0.40.x alone loses more); the 8 / 16 / 40 mixed stress in `--suite shiftwork` lost 0.
+Python CHANGELOG 127-133, npm 57-59 and 300-302; migration rows 127-133.
 
 ## The published export surface, and the one break in it
 

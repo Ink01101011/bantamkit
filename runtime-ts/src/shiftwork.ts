@@ -1310,7 +1310,11 @@ function releaseLock(held: HeldLock | null): void {
  * holder judged stale by age (frozen past the window) that wakes and releases between the re-read
  * and the unlink, and two waiters clearing one dead stealer's marker at the same instant. Either
  * can let two writers hold the lock; the fence before the commit (`stillHeld`) refuses the one
- * whose bytes are no longer in the lock, so no update is lost.
+ * whose bytes are no longer in the lock when it checks. The fence is a check, then a rename, not
+ * one atomic step: J101-R lost 7 of 8 updates with a holder frozen between the two. J101-X closes
+ * that on one host (`LOCK_LIVE_CAP_WINDOWS`: a live holder here is not taken below ten windows, and
+ * past them its temp is swept before the taker reads); a holder on another host frozen between
+ * its fence and its rename past one window can still overwrite (`docs/shiftwork.md`, known limits).
  */
 function stealIfStale(lock: string, staleMs: number): boolean {
   const seen = lockSeen(lock);
@@ -1458,7 +1462,9 @@ const TEMP_HEX = /^[0-9a-f]{8}$/;
  * while holding this lock, and this process holds it, so no temp here belongs to a writer that
  * may still rename it; the one exception is a writer that LOST the lock while frozen, whose temp
  * is younger than the window unless it was frozen past it, and whose rename, if its temp is gone,
- * fails and answers its own refusal rather than overwrite the checkpoint. This process's own
+ * fails and answers the lock-lost sentence rather than overwrite the checkpoint (J101-X). On one
+ * host a live holder is taken only past `LOCK_LIVE_CAP_WINDOWS` windows, so its temp is always
+ * older than one window here and is removed. This process's own
  * temps are never touched, nor anything that is not a regular file.
  */
 function sweepLeftovers(real: string, lock: string, staleMs: number): void {
