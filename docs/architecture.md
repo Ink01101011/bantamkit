@@ -46,7 +46,7 @@ for these modules, and `tools/ts2py` (a Rust compiler built on oxc; its subset i
 | `store.py`, `native.py`, `retrieval.py`, `usage.py`, `queries.py`, `layers.py`, `dream.py`, `component.py`, `skills.py` (#316 G6) | `memory/*.ts`, same names | 1 — Core | `bantamkit/memory/<name>.py` |
 | `pricing.py`, `tokenledger.py`, `jobbudget.py` | `pricing.ts`, `tokenledger.ts`, `jobbudget.ts` | 1 — Core (token accounting) | `bantamkit/<name>.py` |
 | `logsegment.py` | `storage/logsegment.ts` | 1 — Core | `bantamkit/storage/logsegment.py` |
-| `lock.py`, `hotindex.py`, `coldindex.py`, `retention.py`, `tiers.py` | `storage/*.ts`, same names | 1 — Core (the storage layer, #204) | `bantamkit/storage/<name>.py` |
+| `lock.py`, `hotindex.py`, `nativefact.py` (J103-B1), `coldindex.py`, `retention.py`, `tiers.py` | `storage/*.ts`, same names | 1 — Core (the storage layer, #204) | `bantamkit/storage/<name>.py` |
 | `index.py` | `storage/index.ts` (the re-export table) | 1 — Core | none: `bantamkit/storage/__init__.py` stays the hand-written package file over the shims |
 | `eventlog.py` | `eventlog.ts` | 5 — Composition | `bantamkit/eventlog.py` |
 | `shiftworkcore.py`, `shiftwork.py` | `shiftworkcore.ts` (the judgements over a checkpoint already read), `shiftwork.ts` (the read, the ledger, the lock, the relay probe, `clock_in`, `clock_out`, `status`, `plan_batches`, the draft's write; #316 G5) | 5 — Composition | `bantamkit/shiftwork.py`: signatures, constants, the tag boundary between native values and the generated code's tagged ones, and the `time` attribute that stamps every ledger line |

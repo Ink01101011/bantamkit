@@ -715,6 +715,66 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested
     too deeply (entry 106), where it died with a `RecursionError` traceback.
 
+Entries 180-193 land the owner's ruling R5 of 2026-12-11 (#316, J103-B1): the Python package reads
+and writes fact files with the fact-file codec alone, as the npm package does, and no longer falls
+back to PyYAML where the codec refuses. Each new answer is the npm package's (a Python-only value
+in entries 189-193 has no npm counterpart; the answer is the codec's). A store holding one of the
+files below still serves recall and save: the file is skipped and named, and a save lands (#120).
+To keep such a fact readable, rewrite its frontmatter in the plain form each entry shows.
+
+180. **A fact file holding a YAML anchor, alias or merge key is skipped, not read.**
+    `description: &a anchored subject` (and `x: &a [p]` / `y: *a`, `<<: *b`) was read in 0.40;
+    `recall` now skips the file with `malformed fact file <name>.md: "&" starts an anchor — YAML
+    this codec does not implement, so it is refused rather than read as plain text: "&a anchored
+    subject"`, a save lands and names it in `skipped`, and `list_facts` (`bantamkit list`) raises
+    that sentence. Rewrite: write the value out each time (`description: anchored subject`).
+181. **A fact file holding a YAML tag is skipped, not read.** `description: !!str tagged
+    subject` was read as `tagged subject`; it is now skipped with `"!" starts a tag — YAML this
+    codec does not implement, ...`. Rewrite: drop the tag (`description: tagged subject`; quote a
+    value that would read as another type, `'5'`). `!!set` is held as it was until J103-B5.
+182. **A fact file holding a flow mapping is skipped, not read.** `metadata: {type: user}` was
+    read as a mapping; it is now skipped with `"{" starts a flow mapping — YAML this codec does
+    not implement, ...`, and so is a flow sequence holding a nested collection (`[[a]]`).
+    Rewrite: a block mapping, `metadata:` / `  type: user`.
+183. **A frontmatter line that is not a plain `key:` entry is skipped, not read.** A quoted key,
+    `'True': x`, was read as the key `True`; the file is now skipped with `frontmatter line is not
+    a plain "key:" mapping entry: "'True': x"`. Rewrite: an unquoted key (`flag: x`).
+184. **A block sequence inside a nested mapping is skipped, not read.** `metadata:` / `  tags:` /
+    `  - a` was read; the file is now skipped with `frontmatter line is not a plain "key:" mapping
+    entry: "  - a"`. Rewrite: a flow sequence, `  tags: [a, b]`.
+185. **A malformed frontmatter is named in the codec's sentence.** `description: b: c` was skipped
+    as `mapping values are not allowed here` with PyYAML's line, column and caret lines; it is now
+    `a plain scalar containing ": " is not readable YAML — PyYAML rejects it too: "b: c"`, and an
+    unclosed `[1` is `a flow sequence that continues past its line is outside this codec's
+    language: "[1"`. Which files are skipped does not change.
+186. **The session-start hook no longer mirrors a native memory file of entries 180-184.** A
+    Claude Code memory file whose frontmatter only PyYAML read (a flow mapping, a block sequence
+    indented under its key) was mirrored into the project store; it is now skipped as
+    `frontmatter`, and nothing is printed or written for it.
+187. **The hot index skips such a native fact.** A native fact with `metadata: {type: user}` was
+    indexed; `skipped` now names it (`flow.md`) and its neighbours are indexed as before.
+188. **A key YAML reads as another type is kept as its text.** In 0.40's PyYAML read `on:` was the
+    key `True`; the store dropped it then and drops it now (recall, save and the written file are
+    unchanged); `load_frontmatter("on: yes")` was `{True: True}` and is now `{"on": True}`.
+189. **A fact holding the same list or mapping twice is refused, not written with an alias.** An
+    `extra` of `{"a": shared, "b": shared}` was written `a: &id001` / `b: *id001`; the save now
+    raises `YamlEmitError: cannot emit b: the same collection appears twice in one document, which
+    PyYAML writes as an anchor and an alias`. Rewrite: pass a copy (`list(shared)`).
+190. **An integer key, or a digit-string key after another key, is refused.** `{"m": {1: "x"}}`
+    and `{"m": {"b": "y", "1": "x"}}` were written; they now raise `cannot emit key 1 under m: an
+    array-index key is listed first by Object.entries, so the mapping no longer holds its own
+    order`. Rewrite: a key that is not a digit string, or the digit key first.
+191. **A set, tuple or bytes value is refused.** These were written `!!set`, as a list and
+    `!!binary`; they now raise `cannot emit object for key <key>`. Rewrite: a list (`sorted(s)`,
+    `list(t)`) or a string.
+192. **An `IntEnum` value is refused in the codec's sentence.** It raised PyYAML's
+    `RepresenterError: ('cannot represent an object', <E.A: 1>)`; it now raises `YamlEmitError:
+    cannot emit number for key e`. Rewrite: `int(e)`.
+193. **A subclass of `str` is written, and a date given twice is written twice.** A `str`
+    subclass raised `RepresenterError`; it is now written as its text (`s: x`). The same `date`
+    object under two keys was written `a: &id001 2026-01-02` / `b: *id001`; it is now written in
+    full under each key.
+
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
 (#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
