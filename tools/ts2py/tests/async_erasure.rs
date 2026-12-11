@@ -350,3 +350,60 @@ fn a_promise_row_needs_a_function() {
         "adapter C (a global): promise = true needs kind function"
     );
 }
+
+/// J103-CX (review F2): a function row's `promise` is held to its TypeScript export, read from the
+/// row's module path (relative to the working directory, as the inputs are). Left out for an
+/// `async` export, compiled code would call the adapter unawaited (Node: `[object Promise]`,
+/// Python: the value); set for a sync export, it would be wrong the other way.
+#[test]
+fn a_function_row_says_promise_exactly_when_its_export_answers_one() {
+    let dir = scratch("async-rows");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/io.ts"),
+        "export async function fetchNoRow(v: number): Promise<number> {\n  return v + 2;\n}\nexport function syncRow(v: number): number {\n  return v;\n}\nexport const later = (v: number): Promise<number> => Promise.resolve(v);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("adapters.py"),
+        "def fetch_no_row(v):\n    return v + 2\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.ts"),
+        "import { fetchNoRow } from './io.js';\nexport async function run(): Promise<string> {\n  const v = fetchNoRow(1);\n  return `${v}`;\n}\n",
+    )
+    .unwrap();
+    let row = |name: &str, py: &str, promise: &str| {
+        format!(
+            "[[adapter]]\nmodule = \"src/io.ts\"\nname = \"{name}\"\npy_name = \"{py}\"\nkind = \"function\"\n{promise}why = \"test\"\n"
+        )
+    };
+    std::fs::write(
+        dir.join("host.toml"),
+        format!(
+            "adapter_source = \"adapters.py\"\n{}{}{}",
+            row("fetchNoRow", "fetch_no_row", ""),
+            row("syncRow", "sync_row", "promise = true\n"),
+            row("later", "later", "promise = true\n"),
+        ),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ts2py"))
+        .args(["src/main.ts", "--out-dir", "pkg", "--config", "host.toml"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "src/io.ts:1:23: unsupported adapter row without promise = true, for a function answering a Promise: fetchNoRow",
+            "src/io.ts:4:17: unsupported promise = true on an adapter row, for a function answering no Promise: syncRow",
+        ],
+        "{stderr}"
+    );
+}

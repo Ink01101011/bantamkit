@@ -650,7 +650,13 @@ Lowered by erasure: an `async function` (module level) and an async method (inst
 are plain `def`s, and `await e` is `e`. The generated Python is synchronous; I/O stays behind the
 host's adapters, and an adapter function whose TypeScript answers a `Promise` says so in its row
 (`promise = true`, `host.rs`): its Python is the synchronous function answering what the Promise
-resolves to.
+resolves to. J103-CX: the compiler holds each function row to its TypeScript export when the row's
+module can be read (its path relative to the working directory, as the inputs are): `promise =
+true` exactly when the export is `async`, declares a `Promise` return, or is a `const` annotated
+with a function type answering one. Otherwise the compile stops at the export, with
+`adapter row without promise = true, for a function answering a Promise` or `promise = true on an
+adapter row, for a function answering no Promise`. A module it cannot read (a Node builtin) is not
+checked.
 
 **The rule: every async call is the operand of `await`** (`await f(x)`, `return await f(x)`,
 `(await f(x)) * 2`, inside `try` / `catch` / `finally`, a loop, a condition, a template literal, an

@@ -169,6 +169,8 @@ pub fn compile_modules(
         }
         programs.push(parsed.program);
     }
+    // J103-CX (review F2): an adapter row's `promise` is held to its TypeScript export.
+    check_promise_rows(&options.host, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -635,6 +637,60 @@ fn uses(code: &str, name: &str) -> bool {
         let after = code[at + name.len()..].chars().next();
         !before.is_some_and(ident) && !after.is_some_and(ident)
     })
+}
+
+/// J103-CX (review F2): each function row of the host whose module is a TypeScript file that can be
+/// read (its `module` path, relative to the working directory as the inputs are) says
+/// `promise = true` exactly when that module's export of the row's name is `async` or declares a
+/// `Promise` return (`lower::export_answers_promise`). A row that left it out would let compiled
+/// code call the adapter unawaited: Node would hold a Promise where Python holds the value. A
+/// module that cannot be read (a Node builtin, a path relative to elsewhere) is not checked.
+fn check_promise_rows(host: &Host, errors: &mut Vec<String>) {
+    let mut modules: Vec<&str> = Vec::new();
+    for row in &host.adapters.rows {
+        if let Some(m) = row.module.as_deref()
+            && row.kind == adapters::AdapterKind::Function
+            && m.ends_with(".ts")
+            && !modules.contains(&m)
+        {
+            modules.push(m);
+        }
+    }
+    for module in modules {
+        let Ok(source) = std::fs::read_to_string(module) else {
+            continue;
+        };
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, &source, SourceType::ts()).parse();
+        if parsed.fatal_error {
+            continue;
+        }
+        let aliases = types::TypeDecls::read(&parsed.program).promise_fns;
+        let rows = host.adapters.rows.iter().filter(|r| {
+            r.module.as_deref() == Some(module) && r.kind == adapters::AdapterKind::Function
+        });
+        for row in rows {
+            let answer =
+                lower::export_answers_promise(&parsed.program, &row.name, &|n| aliases.contains(n));
+            let Some((promise, span)) = answer else {
+                continue;
+            };
+            let construct = match (promise, row.promise) {
+                (true, false) => {
+                    "adapter row without promise = true, for a function answering a Promise"
+                }
+                (false, true) => {
+                    "promise = true on an adapter row, for a function answering no Promise"
+                }
+                _ => continue,
+            };
+            let (line, col) = line_col(&source, span.start);
+            let shown = snippet(&source, span);
+            errors.push(format!(
+                "{module}:{line}:{col}: unsupported {construct}: {shown}"
+            ));
+        }
+    }
 }
 
 /// 1-based line and column (in characters) of a byte offset.

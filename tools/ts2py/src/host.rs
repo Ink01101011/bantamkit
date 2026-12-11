@@ -19,7 +19,8 @@
 //! kind = "function"                    # function | class | error-class | constant | imported-class
 //! # methods = ["decode"]               # class and imported-class only
 //! # contract = "compare-codepoints"    # optional, see `adapters::Contract` ("str", "bool" too)
-//! # promise = true                     # function only: TS's answer is a Promise (`Adapter::promise`)
+//! # promise = true                     # function only: TS's answer is a Promise (`Adapter::promise`;
+//! #                                    held to the module's export when it can be read, J103-CX)
 //! why = "Node builtin: ... measured on ..."
 //! ```
 //!

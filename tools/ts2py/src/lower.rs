@@ -9426,6 +9426,63 @@ pub fn async_members(program: &Program<'_>, promise_fn: &dyn Fn(&str) -> bool) -
     out.into_iter().collect()
 }
 
+/// J103-CX (review F2): whether the module's export `name` answers a `Promise` (an `async`
+/// function or arrow; a declared `Promise` return; a `const` annotated with a function type
+/// answering one), and where it is named. `None` when the export is not found or its answer
+/// cannot be read from the module alone (an initializer that is not a function).
+pub fn export_answers_promise(
+    program: &Program<'_>,
+    name: &str,
+    promise_fn: &dyn Fn(&str) -> bool,
+) -> Option<(bool, Span)> {
+    let returns = |r: &Option<oxc_allocator::Box<'_, TSTypeAnnotation<'_>>>| {
+        r.as_ref()
+            .is_some_and(|r| types::is_promise(&r.type_annotation))
+    };
+    for stmt in &program.body {
+        let Statement::ExportDeclaration(e) = stmt else {
+            continue;
+        };
+        match &e.declaration {
+            Declaration::FunctionDeclaration(f) => {
+                if let Some(id) = &f.id
+                    && id.name == name
+                {
+                    return Some((f.r#async || returns(&f.return_type), id.span));
+                }
+            }
+            Declaration::VariableDeclaration(v) => {
+                for d in &v.declarations {
+                    let BindingPattern::BindingIdentifier(id) = &d.id else {
+                        continue;
+                    };
+                    if id.name != name {
+                        continue;
+                    }
+                    if let Some(a) = &d.type_annotation {
+                        return match &a.type_annotation {
+                            t if types::returns_promise(t, promise_fn) => Some((true, id.span)),
+                            TSType::TSFunctionType(_) => Some((false, id.span)),
+                            _ => None,
+                        };
+                    }
+                    return match &d.init {
+                        Some(Expression::ArrowFunctionExpression(f)) => {
+                            Some((f.r#async || returns(&f.return_type), id.span))
+                        }
+                        Some(Expression::FunctionExpression(f)) => {
+                            Some((f.r#async || returns(&f.return_type), id.span))
+                        }
+                        _ => None,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// J103-CX: per module-level function and class (its constructor), which parameters are annotated
 /// Promise-callable (`types::returns_promise`): `ModuleCtx::promise_params`.
 pub fn promise_params(
