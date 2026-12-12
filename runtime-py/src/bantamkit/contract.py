@@ -159,11 +159,12 @@ _VALIDATORS = {
 
 def _schema_failure(instance: object, schema: object, draft: int) -> tuple | None:
     """The engine (`schemaFailure`'s Python half): `jsonschema.validate` after the compiled schema
-    check, under the dialect `schemacheck.dialect_of` chose. `check_schema` still runs first: it
-    refuses only the shapes the compiled check does not know (`title`, `description`, `$comment`,
-    `examples`, ...), which stay `SchemaError` here. `(path, message, instance)` of the error
-    `best_match` chooses, or None; a pattern past the budget, a pointer to nowhere or an unknown
-    anchor is `PyJsonSchemaRefusal` with `schemacheck`'s sentence."""
+    check, under the dialect `schemacheck.dialect_of` chose. `check_schema` still runs first, as
+    a backstop: since J103-DX (F4 (ii)) the compiled check refuses every shape the metaschema
+    types (`title`, `description`, `$comment`, `examples`, ...), so only a `format` a checker
+    installed in the environment asserts could still raise `SchemaError` here. `(path, message,
+    instance)` of the error `best_match` chooses, or None; a pattern past the budget, a pointer to
+    nowhere or an unknown anchor is `PyJsonSchemaRefusal` with `schemacheck`'s sentence."""
     cls = _VALIDATORS[draft]
     token = _PATTERN_CLOCK.set([0.0])
     try:

@@ -5381,10 +5381,10 @@ def check_schema(schema, *_):
     generated `schemacheck.check_schema` (J103-D6, F18), the schema as tagged as the TypeScript
     hands it, so a shape the port refuses is refused in the port's words. A schema it accepts is
     then checked against `jsonschema`'s metaschema as before (`shiftwork.py`'s
-    `_accounting_schema`): the shapes only the metaschema refuses (`{"title": 3}`,
-    `{"prefixItems": []}`) are still `PyJsonSchemaUnsupported` with `jsonschema`'s text, so the
-    accounting check `shiftwork.ts` takes here skips them as it did, never handing `schema_error`
-    a schema its engine would refuse."""
+    `_accounting_schema`), as a backstop: since J103-DX (F4 (ii)) the generated check refuses every
+    shape the metaschema types (`{"title": 3}`, `{"prefixItems": []}` included), so only a `format`
+    a checker of this environment asserts (none installed here) could still reach it, never
+    handing `schema_error` a schema its engine would refuse."""
     import jsonschema as _jsonschema
 
     from . import schemacheck as _schemacheck

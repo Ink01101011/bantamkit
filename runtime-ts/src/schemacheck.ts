@@ -322,8 +322,14 @@ function refuseUnsupportedPatterns(schema: PyValue): void {
  * the keywords whose values hold subschemas, and GATED BY DIALECT — the metaschema of draft 4
  * knows no `if`, so `{"if": 3}` is data there and a refusal from draft 7 on; draft 4 allows no
  * boolean subschema, requires `maximum` beside `exclusiveMaximum: true`, refuses an empty
- * `required`/`enum` and reads `2.0` as a non-integer. It does not check `title`, `description`,
- * `$comment` or `examples`, nor `dependentRequired`'s uniqueness. The refusal BIT was measured
+ * `required`/`enum` and reads `2.0` as a non-integer. Since J103-DX (review finding F4 (ii)) it also
+ * covers every annotation and content keyword the metaschemas type (`title`, `description`,
+ * `$comment`, `examples`, `readOnly`, `writeOnly`, `deprecated`, `contentMediaType`,
+ * `contentEncoding`, `contentSchema`, `$vocabulary`, `$recursiveAnchor`), `prefixItems` being
+ * non-empty and `dependentRequired`'s uniqueness, so no schema is refused by `jsonschema`'s metaschema
+ * alone (a schema only Python refused, Node validated with). Not covered: a `format` the metaschema
+ * asserts through a checker the Python environment may or may not have installed (`uri` and
+ * `uri-reference` need `rfc3987`; this one installs none). The refusal BIT was measured
  * against `jsonschema`'s `check_schema` over 50 malformed shapes under 2020-12 and 121 shapes under
  * each of the five dialects (`tools/conformance/suites/validate.mjs`); since J103-D6 (F18) both
  * runtimes also say the same words: `PyJsonSchemaUnsupported` naming the keyword and the shape.
@@ -341,6 +347,7 @@ const SUBSCHEMA: ReadonlyMap<string, Draft> = new Map<string, Draft>([
   ['then', 7],
   ['unevaluatedItems', 2019],
   ['unevaluatedProperties', 2019],
+  ['contentSchema', 2019],
 ]);
 /** Keywords whose value is an object whose VALUES are schemas. */
 const SUBSCHEMA_MAP: ReadonlyMap<string, Draft> = new Map<string, Draft>([
@@ -362,6 +369,20 @@ const COUNT_KEYWORDS: ReadonlyMap<string, Draft> = new Map<string, Draft>([
   ['minItems', 4],
   ['minLength', 4],
   ['minProperties', 4],
+]);
+/** Annotation and content keywords whose value is a string, and the first dialect that types them. */
+const STRING_KEYWORDS: ReadonlyMap<string, Draft> = new Map<string, Draft>([
+  ['$comment', 7],
+  ['contentEncoding', 7],
+  ['contentMediaType', 7],
+  ['description', 4],
+  ['title', 4],
+]);
+/** Annotation keywords whose value is a boolean, and the first dialect that types them. */
+const BOOLEAN_KEYWORDS: ReadonlyMap<string, Draft> = new Map<string, Draft>([
+  ['deprecated', 2019],
+  ['readOnly', 7],
+  ['writeOnly', 2019],
 ]);
 /** `$anchor`'s pattern changed between the two dialects that have it. */
 const ANCHOR_2019 = /^[A-Za-z][-A-Za-z0-9.:_]*$/;
@@ -493,10 +514,8 @@ export function checkSchema(schema: PyValue | boolean, where = 'the schema', dra
       // `allOf`/`anyOf`/`oneOf` carry `"minItems": 1` in every dialect's metaschema.
       checkSchemaList(value, at, d);
     } else if (keyword === 'prefixItems') {
-      if (d === 2020) {
-        if (value.t !== 'list') refuse(at, 'an array', value);
-        for (let i = 0; i < value.v.length; i += 1) checkSubschema(value.v[i]!, `${at}/${i}`, d, false);
-      }
+      // `schemaArray`: `"minItems": 1` (J103-DX, F4 (ii): `[]` was refused by the metaschema alone).
+      if (d === 2020) checkSchemaList(value, at, d);
     } else if (keyword === 'items') {
       if (value.t === 'list') {
         // A tuple `items` is `schemaArray` (non-empty) through 2019-09 and not a schema at all in 2020-12.
@@ -536,12 +555,8 @@ export function checkSchema(schema: PyValue | boolean, where = 'the schema', dra
     } else if (keyword === 'dependentRequired') {
       if (d < 2019) continue;
       if (value.t !== 'dict') refuse(at, 'an object', value);
-      for (const [k, v] of value.v) {
-        if (v.t !== 'list') refuse(`${at}/${k}`, 'an array', v);
-        for (let i = 0; i < v.v.length; i += 1) {
-          if (v.v[i]!.t !== 'str') refuse(`${at}/${k}/${i}`, 'a string', v.v[i]!);
-        }
-      }
+      // Each value a `stringArray`: strings, `"uniqueItems": true` (J103-DX, F4 (ii)).
+      for (const [k, v] of value.v) stringList(v, `${at}/${k}`, false);
     } else if (keyword === 'enum') {
       if (value.t !== 'list') refuse(at, 'an array', value);
       if (d === 4) {
@@ -608,6 +623,24 @@ export function checkSchema(schema: PyValue | boolean, where = 'the schema', dra
       if (d >= 2019) checkAnchor(value, at, d);
     } else if (keyword === '$dynamicAnchor') {
       if (d === 2020) checkAnchor(value, at, d);
+    } else if (STRING_KEYWORDS.has(keyword)) {
+      // J103-DX (F4 (ii)): the annotation and content keywords the metaschemas type.
+      if (d >= STRING_KEYWORDS.get(keyword)!) stringValue(value, at);
+    } else if (BOOLEAN_KEYWORDS.has(keyword)) {
+      if (d >= BOOLEAN_KEYWORDS.get(keyword)!) {
+        if (value.t !== 'bool') refuse(at, 'a boolean', value);
+      }
+    } else if (keyword === 'examples') {
+      if (d >= 6 && value.t !== 'list') refuse(at, 'an array', value);
+    } else if (keyword === '$recursiveAnchor') {
+      // A boolean in 2019-09; deprecated in 2020-12, whose metaschema types it as an anchor string.
+      if (d === 2019) {
+        if (value.t !== 'bool') refuse(at, 'a boolean', value);
+      } else if (d === 2020) checkAnchor(value, at, d);
+    } else if (keyword === '$vocabulary') {
+      if (d < 2019) continue;
+      if (value.t !== 'dict') refuse(at, 'an object', value);
+      for (const [k, v] of value.v) if (v.t !== 'bool') refuse(`${at}/${k}`, 'a boolean', v);
     }
   }
 }

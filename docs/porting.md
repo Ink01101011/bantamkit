@@ -6748,7 +6748,7 @@ Node `jsonschema seam: $ref must be a string, got int`) stays compared by the bi
 **Still apart, measured, not moved here.** A schema the compiled check accepts and only
 `jsonschema`'s metaschema refuses (`{"title": 3}`, `{"prefixItems": []}`, a `dependentRequired`
 list with a repeat): Python raises `SchemaError`, Node validates (30 of J103-D6's 6,183 swept
-pairs; unchanged from the base). Recursion past the stack (`{"$ref": "#"}`): `RecursionError` /
+pairs; unchanged from the base; one answer since J103-DX, F4 (ii)). Recursion past the stack (`{"$ref": "#"}`): `RecursionError` /
 `RangeError` (8). A draft-4 `patternProperties` key `re` cannot compile, searched lazily: Python
 `re.error`, Node the port's sentence (1). `JSONDecodeError` / `PyJSONDecodeError` from
 `extract_json` (60; the class name of a malformed text, A3's family). An int past 4,300 digits:
@@ -6843,3 +6843,29 @@ CPython's default. Enforced by 18 `--suite validate` specs (`extract_json/int di
 and their 4,300-digit controls; a differential case and a literal per side) and
 `runtime-ts/test/contract.test.mjs`. Red proof over 49af07b2: 36 failures (18 differential, 18 Node
 literals); the npm test 1 failure. CHANGELOG *Changed (npm)* 105; no Python answer moved.
+
+**F4 (ii): a schema only the metaschema refused.** Was: the generated check (`schemacheck.ts`) did
+not type the annotation and content keywords, `prefixItems`' length or `dependentRequired`'s
+uniqueness, so a schema such as `{"title": 3}` was `SchemaError` on Python (`jsonschema`'s
+`check_schema`, run after the generated check) and valid on Node: 31 of J103-D6's 6,183 swept
+`schema_error` calls and 44 of its 5,048 `check_schema` calls. Now the generated check types
+`title`, `description` (draft 4 on), `examples` (6 on), `$comment`, `readOnly`, `contentMediaType`,
+`contentEncoding` (7 on), `writeOnly`, `deprecated`, `contentSchema` (a subschema, recursed),
+`$vocabulary` (an object of booleans) (2019-09 on) and `$recursiveAnchor` (a boolean in 2019-09, an
+anchor string in 2020-12), refuses an empty `prefixItems` (2020-12) and a repeat in a
+`dependentRequired` list (2019-09 on), each in the existing sentence forms (`... must be a
+string, got int`, `... must be a non-empty array`, `... must have unique items, got 'b' twice`).
+Node moved (refuses), and Python's words and class moved with it (`PyJsonSchemaUnsupported`, as
+F18). Every refusal is the FIRST keyword in the schema's order the check refuses, so a schema the
+check refused already for a later keyword now names the earlier one (86 such calls in D6's corpus:
+53 `check_schema`, 33 `schema_error`; the refusal bit unchanged, both runtimes alike). Python's
+`check_schema` adapter and `_schema_failure` keep `jsonschema`'s `check_schema` as a backstop that
+no swept call reaches. Still apart (not this row): `{"pattern": "\\N{NO SUCH NAME}"}` (1 call):
+Python's `re` refuses an unknown character name, Node's translator has no Unicode name table and
+reads any `\N{...}` (the pattern engine's row, `pyRePatternError`). A `format` the metaschema
+asserts through a checker the Python environment may install (`uri`, `uri-reference` need
+`rfc3987`, not installed here) is a per-environment difference of the Python package, not checked.
+Enforced by 21 `check_schema/<shape> (F18: one sentence since J103-D6)` rows and 13
+`check_schema/gated: ...` rows of `--suite validate`. Red proof over 49af07b2: 35 failures (20 word
+cases, 13 gated word cases, the two bit cases). CHANGELOG *Changed (Python)* 230, migration row
+230; *Changed (npm)* 106.

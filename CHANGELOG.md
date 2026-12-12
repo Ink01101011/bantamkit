@@ -819,11 +819,28 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     the class `PyJsonSchemaUnsupported` in the event log where it recorded `SchemaError`. A breaking
     change for `except jsonschema.SchemaError` around `schema_error`; `PyJsonSchemaUnsupported`
     (`bantamkit.contract.PyJsonSchemaUnsupported`) is an `Exception`, not a `ValueError`. A schema only `jsonschema`'s metaschema refuses
-    (`{"title": 3}`, `{"prefixItems": []}`) still raises `SchemaError`, as before.
+    (`{"title": 3}`, `{"prefixItems": []}`) still raised `SchemaError`; since J103-DX it is refused
+    the same way (entry 230).
 229. **A refusal quoting a schema value spells a non-ASCII character as itself** (#316 G11,
     J103-D6; the npm package's sentence). `schema_error("true", {"$ref": "é"})` answered `the
     reference "\u00e9" cannot be resolved: ...` and now `the reference "é" cannot be resolved:
     ...`; the same for the draft-3 `$schema`, a pointer to nowhere and an unknown anchor.
+230. **A caller schema only `jsonschema`'s metaschema refused raises `PyJsonSchemaUnsupported` with
+    the npm package's sentence** (#316 G11, J103-DX, review finding F4 (ii); the generated schema
+    check now types the annotation and content keywords, `prefixItems` and `dependentRequired` as
+    the metaschemas do). `schema_error('{"a": 1}', {"title": 3})` raised `SchemaError: 3 is not of
+    type 'string'` followed by the metaschema path, and now raises `PyJsonSchemaUnsupported:
+    jsonschema seam: the schema: title must be a string, got int`; `{"prefixItems": []}` now `...
+    the schema: prefixItems must be a non-empty array`; `{"dependentRequired": {"a": ["b",
+    "b"]}}` now `... the schema: dependentRequired/a must have unique items, got 'b' twice`; the
+    same for `description`, `$comment`, `examples`, `readOnly`, `writeOnly`, `deprecated`,
+    `contentMediaType`, `contentEncoding`, `contentSchema`, `$vocabulary` and `$recursiveAnchor`,
+    each from the first dialect that types it, at any depth (`{"if": {"title": 3}}` names `if:
+    title`). A schema that was already refused for another keyword is refused for the FIRST
+    keyword in its order the check refuses: `{"title": 3, "minLength": -1}` said `minLength must
+    be a non-negative integer, got -1` and now says `title must be a string, got int`. The refusal
+    bit is unchanged on Python; `shift work`'s accounting schema check is unchanged (it refused
+    these already). A breaking change for `except jsonschema.SchemaError` around `schema_error`.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1279,6 +1296,19 @@ Node v26.13.0, with the same input:
     throw that `ValueError`; `rawDecode` the same. 4,300 digits are read as before, a number with a
     fraction or an exponent is a float as before, and a malformed text before the int keeps its
     `Expecting ...` sentence. The other readers of `pyjson` keep reading such an int (not moved).
+106. **A caller schema only `jsonschema`'s metaschema refuses is refused here too** (#316 G11,
+    J103-DX, review finding F4 (ii); the schema check is written once, `schemacheck.ts`).
+    `schemaError('{"a": 1}', {title: 3})` answered `null` (valid) and now throws
+    `PyJsonSchemaUnsupported: jsonschema seam: the schema: title must be a string, got int`;
+    `{prefixItems: []}` `... prefixItems must be a non-empty array`; `{dependentRequired: {a: ['b',
+    'b']}}` `... dependentRequired/a must have unique items, got 'b' twice`; the same for
+    `description`, `$comment`, `examples`, `readOnly`, `writeOnly`, `deprecated`,
+    `contentMediaType`, `contentEncoding`, `contentSchema`, `$vocabulary` and `$recursiveAnchor`,
+    each from the first dialect that types it, at any depth. `checkSchema` throws the same, and a
+    shift-work plan whose accounting schema is such a schema is answered as a schema the check
+    refuses, as the Python package answered it. A schema refused already for another keyword is
+    refused for the first keyword in its order the check refuses (`{title: 3, minLength: -1}`
+    names `title`).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

@@ -870,6 +870,30 @@ export async function run(ctx) {
     ['dependentSchemas is a list', '{"dependentSchemas": []}'],
     ['dependentSchemas value is an int', '{"dependentSchemas": {"a": 3}}'],
     ['minContains is a string', '{"minContains": "a"}'],
+    // J103-DX (review finding F4 (ii)): the shapes only `jsonschema`'s metaschema refused (Python
+    // `SchemaError`, Node validated), refused by the schema check on both since: the annotation and
+    // content keywords, `prefixItems` empty, `dependentRequired` with a repeat, at any depth.
+    ['title is an int', '{"title": 3}'],
+    ['title is null', '{"title": null}'],
+    ['description is a list', '{"description": []}'],
+    ['$comment is an int', '{"$comment": 1}'],
+    ['examples is a string', '{"examples": "a"}'],
+    ['readOnly is a string', '{"readOnly": "yes"}'],
+    ['writeOnly is an int', '{"writeOnly": 1}'],
+    ['deprecated is null', '{"deprecated": null}'],
+    ['contentMediaType is an int', '{"contentMediaType": 1}'],
+    ['contentEncoding is a list', '{"contentEncoding": []}'],
+    ['contentSchema is an int', '{"contentSchema": 3}'],
+    ['bad shape under contentSchema', '{"contentSchema": {"title": 3}}'],
+    ['$vocabulary is a list', '{"$vocabulary": []}'],
+    ['$vocabulary value is a string', '{"$vocabulary": {"https://example.com/v": "yes"}}'],
+    ['$recursiveAnchor is not an anchor', '{"$recursiveAnchor": "#x"}'],
+    ['prefixItems is empty', '{"prefixItems": []}'],
+    ['dependentRequired has a duplicate', '{"dependentRequired": {"a": ["b", "b"]}}'],
+    ['title is an int under an if', '{"if": {"title": 3}}'],
+    ['title is an int under an unused $defs', '{"$defs": {"x": {"title": 3}}}'],
+    ['prefixItems is empty under a contains', '{"contains": {"prefixItems": []}}'],
+    ['the first keyword in order is the one named', '{"title": 3, "minLength": -1}'],
     ['the schema is a list', '[1]'],
     ['the schema is an int', '3'],
     ['the schema is a string', '"x"'],
@@ -960,6 +984,21 @@ export async function run(ctx) {
     ['$ref is an int, under draft 4', '{"$ref": 3}', 'draft-04', null],
     ['$recursiveRef is an int', '{"$recursiveRef": 3}', '2019-09', 'draft-07'],
     ['$schema is an int', '{"$schema": 3}', null, null],
+    // J103-DX (F4 (ii)): the metaschema-only shapes, each under the first dialect that types it and
+    // the last that does not.
+    ['title is an int, under draft 4', '{"title": 3}', 'draft-04', null],
+    ['examples is a string', '{"examples": "a"}', 'draft-06', 'draft-04'],
+    ['$comment is an int', '{"$comment": 1}', 'draft-07', 'draft-06'],
+    ['readOnly is a string', '{"readOnly": "yes"}', 'draft-07', 'draft-06'],
+    ['contentMediaType is an int', '{"contentMediaType": 1}', 'draft-07', 'draft-06'],
+    ['writeOnly is an int', '{"writeOnly": 1}', '2019-09', 'draft-07'],
+    ['deprecated is a string', '{"deprecated": "x"}', '2019-09', 'draft-07'],
+    ['contentSchema is an int', '{"contentSchema": 3}', '2019-09', 'draft-07'],
+    ['$vocabulary value is a string', '{"$vocabulary": {"https://example.com/v": "yes"}}', '2019-09', 'draft-07'],
+    ['$recursiveAnchor is a string', '{"$recursiveAnchor": "x"}', '2019-09', 'draft-07'],
+    ['$recursiveAnchor is a boolean, under 2020-12', '{"$recursiveAnchor": true}', '2020-12', 'draft-07'],
+    ['prefixItems is empty', '{"prefixItems": []}', '2020-12', '2019-09'],
+    ['dependentRequired has a duplicate', '{"dependentRequired": {"a": ["b", "b"]}}', '2019-09', 'draft-07'],
   ];
   // Spliced into the TEXT, not through `JSON.parse`: `{"maxLength": 2.0}` has to reach both
   // decoders as a float, which a round trip through a JS number would erase.
