@@ -1351,7 +1351,7 @@ def _index_budget_from_args(args):
             if _js_number_is_finite(n):
                 return n
         elif isinstance(a, str) and a.startswith("--index-budget="):
-            n = _js_number(_js_m_slice(a, _js_str_len("--index-budget=")))
+            n = _js_number(_js_str_slice(a, _js_str_len("--index-budget=")))
             if _js_number_is_finite(n):
                 return n
         i = i + 1
@@ -1427,7 +1427,7 @@ def _store_from_args(args):
             value = _js_list_at(args, i + 1) if i + 1 < len(args) else None
             last = value if isinstance(value, str) else ""
         elif isinstance(a, str) and a.startswith("--store="):
-            last = _js_m_slice(a, _js_str_len("--store="))
+            last = _js_str_slice(a, _js_str_len("--store="))
         i = i + 1
     return None if last == "" else last
 

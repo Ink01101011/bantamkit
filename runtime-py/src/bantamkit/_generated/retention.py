@@ -277,7 +277,7 @@ def _load_json(data):
 
 def _prune_ledgers(home, now_ns, report):
     hooks = path_join(home, ".bantamkit", "hooks")
-    cutoff = _js_num(_js_num(now_ns) - _js_mul(_js_bigint(LEDGER_DAYS), _DAY_NS))
+    cutoff = _js_num(_js_num(now_ns) - _js_mul(_JsBigInt(LEDGER_DAYS), _DAY_NS))
     for name in _listdir(hooks):
         if not _is_ledger(name):
             continue
@@ -732,7 +732,7 @@ def _archive_jobs(root, now_ns, report):
         return (b.endswith(".json.gz") if type(b) is str else _js_m_endsWith(b, ".json.gz"))
     for n in remove_stale_temps(arch_dir, _js_fn39):
         _js_m_push(_js_get(report, "deleted"), path_join(arch_dir, n))
-    cutoff = _js_num(_js_num(now_ns) - _js_mul(_js_bigint(JOB_DAYS), _DAY_NS))
+    cutoff = _js_num(_js_num(now_ns) - _js_mul(_JsBigInt(JOB_DAYS), _DAY_NS))
     for name in _listdir(sw):
         job = _checkpoint_job(name)
         if job is None or _regular(path_join(sw, name)) is None:

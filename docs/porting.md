@@ -7783,3 +7783,27 @@ shipped answer moved; the `catch` re-raise branch saw 167 Python exceptions, 166
 `mimetype` re-raised past a handler that re-raises it anyway; 60 faults pytest injects) and 1 a
 test's deliberate `RuntimeError('boom')` in `statusline.py`: none from a Python object crossing.
 No emitter change; `_generated/` changes only in `_ts2py_runtime.py`.
+
+### J103-U2: number facts from `typeof` guards and an exact BigInt accumulator (no answer moves)
+
+WAS (J103-D7, J103-D9): `narrowings()` skipped `typeof x === 'number'` on purpose (`_js_is_number`
+also admits an int past 2**53 and int and float subclasses, which the `num` fact excludes), so
+`experiment.ts`'s `spent` paid about eight JS-semantics helper calls per figure (`_js_is_number`,
+`_js_number_is_finite`, `_js_ge`, `_js_trunc`, `_js_bigint`, `_js_add` on the BigInt sum). D7's
+rows stayed above target: spent pure 0.805 / compiled 0.306 ms (targets 0.429 / 0.286), experiment
+0.954 / 0.368, rank 0.142 / 0.069. NOW: J103-D9's designs (a) and (b) (`tools/ts2py/RULES.md`,
+*J103-U*, U2-1..U2-4; SUBSET.md *Types*): the guarded code is lowered three times, under
+`type(x) is int` within +-2**53, under `type(x) is float`, and as before; under the first two the
+helpers' own first answers are inline (`Number.isFinite`, `Number.isInteger`, `Math.trunc`,
+`BigInt`, comparisons). A BigInt literal, `BigInt(<number>)` and `+` of two BigInts are an exact
+`_JsBigInt` (the `big` fact, through the fixpoint), so the accumulator adds
+`_JsBigInt(sum.value + value)`. An `else if` consequent is narrowed by its own test. No answer
+moved: J103-D2..D6's sweeps, 65,735 calls a runtime, 0 differ pure and Node (one Node call reads the
+asset directory of the tree it runs in: a git-ignored `runtime-ts/assets/` copy exists in the
+worktree and not in the base tree; `runtime-ts/dist` is byte-identical). Changed generated
+functions: `experiment.py` `_py_type_name`, `spent`, `_spent__typed` (the split); `queries.py`
+`_doc_of_bytes`, `write_entries`, `_write_entries__typed` and `retention.py` `_prune_ledgers`,
+`_archive_jobs` (`BigInt(<const int>)` inline); `factfile.py` `_well_formed_meta`,
+`hookadapter.py` `_index_budget_from_args`, `_store_from_args`, `pyyaml.py` `_emit_node`,
+`_emit_node__typed`, `schemacheck.py` `check_schema` (the `else if` narrowing). Generated code:
+2,369,743 -> 2,370,928 bytes (54,178 -> 54,204 lines). No CHANGELOG or migration number used.

@@ -907,7 +907,7 @@ def _well_formed_meta(meta):
         if isinstance(v, str):
             out.append([k, _well_formed__typed(v)])
         elif isinstance(v, list):
-            out.append([k, [_well_formed__typed(x) if isinstance(x, str) else x for x in _js_array("map", v)]])
+            out.append([k, [_well_formed__typed(x) if isinstance(x, str) else x for x in v]])
         else:
             out.append([k, v])
     return _js_object_from_entries(out)

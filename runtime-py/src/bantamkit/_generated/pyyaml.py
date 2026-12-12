@@ -609,7 +609,7 @@ def _emit_node__typed(e, value, mapping_context, path, seen):
     elif isinstance(value, list):
         _claim__typed(value, path, seen)
         items = value
-        if _js_strict_eq(_js_len(items), 0):
+        if len(items) == 0:
             _js_invoke(e, "writeIndicator", "[", True, True)
             _js_invoke(e, "writeIndicator", "]", False)
         else:
@@ -659,7 +659,7 @@ def _emit_node(e, value, mapping_context, path, seen):
     elif isinstance(value, list):
         _claim(value, path, seen)
         items = value
-        if _js_strict_eq(_js_len(items), 0):
+        if len(items) == 0:
             _js_invoke(e, "writeIndicator", "[", True, True)
             _js_invoke(e, "writeIndicator", "]", False)
         else:

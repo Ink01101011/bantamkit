@@ -22,6 +22,7 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_m_reverse,
     _js_m_slice,
     _js_m_splice,
+    _js_math,
     _js_min,
     _js_mul,
     _js_num,
@@ -142,7 +143,11 @@ def _py_type_name(v):
         return "str"
     if isinstance(v, bool):
         return "bool"
-    if _js_is_number(v):
+    if type(v) is int and -9007199254740992 <= v <= 9007199254740992:
+        return "int" if True else "float"
+    elif type(v) is float:
+        return "int" if (type(v) is int and -2**53 <= v <= 2**53 or _js_number_is_integer(v)) else "float"
+    elif _js_is_number(v):
         return "int" if (type(v) is int and -2**53 <= v <= 2**53 or _js_number_is_integer(v)) else "float"
     if isinstance(v, list):
         return "list"
@@ -222,11 +227,21 @@ def _spent__typed(lines, unit_id):
         sum = _JsBigInt(0)
         for line in counted:
             value = _js_get(line, key)
-            if _js_is_number(value):
+            if type(value) is int and -9007199254740992 <= value <= 9007199254740992:
+                if not True:
+                    return None
+                if value >= 0:
+                    sum = _JsBigInt(sum.value + value)
+            elif type(value) is float:
+                if not _js_math.isfinite(value):
+                    return None
+                if value >= 0:
+                    sum = _JsBigInt(sum.value + _js_bigint(_js_trunc(value)).value)
+            elif _js_is_number(value):
                 if not _js_number_is_finite(value):
                     return None
                 if _js_ge(value, 0):
-                    sum = _js_add(sum, _js_bigint(_js_trunc(value)))
+                    sum = _JsBigInt(sum.value + _js_bigint(_js_trunc(value)).value)
             elif _js_typeof(value) == "bigint" and _js_ge(value, _JsBigInt(0)):
                 sum = _js_add(sum, value)
         return sum
@@ -253,11 +268,21 @@ def spent(lines, unit_id):
         sum = _JsBigInt(0)
         for line in counted:
             value = _js_get(line, key)
-            if _js_is_number(value):
+            if type(value) is int and -9007199254740992 <= value <= 9007199254740992:
+                if not True:
+                    return None
+                if value >= 0:
+                    sum = _JsBigInt(sum.value + value)
+            elif type(value) is float:
+                if not _js_math.isfinite(value):
+                    return None
+                if value >= 0:
+                    sum = _JsBigInt(sum.value + _js_bigint(_js_trunc(value)).value)
+            elif _js_is_number(value):
                 if not _js_number_is_finite(value):
                     return None
                 if _js_ge(value, 0):
-                    sum = _js_add(sum, _js_bigint(_js_trunc(value)))
+                    sum = _JsBigInt(sum.value + _js_bigint(_js_trunc(value)).value)
             elif _js_typeof(value) == "bigint" and _js_ge(value, _JsBigInt(0)):
                 sum = _js_add(sum, value)
         return sum

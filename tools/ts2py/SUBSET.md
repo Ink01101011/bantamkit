@@ -326,6 +326,8 @@ returns), so nothing reads it.
 | tuple | a FRESH array of exactly n items with these facts | an array literal; a function every return of which is one; a `const` whose every read is a literal index or a nullish or truthiness test (so nothing else can hold, and mutate, it) |
 | elements | what every element (or property value) is | a non-exported module `const` bound to an array or object literal whose every use is a destructuring `for-of` (arrays) or a member read (objects): a **frozen** constant; any other use escapes it |
 | "X or undefined" | X whenever not nullish | an index into a proven string (`str` or `undefined`); a property of a frozen object |
+| `big` (J103-U2) | `type(v) is _JsBigInt` (so also `bigint`) | a BigInt literal; `BigInt(x)` of a proven number (`_js_bigint` answers a fresh `_JsBigInt` or raises); `+` of two `bigint` values (`_js_add` answers a fresh one) |
+| `bigint` (J103-U2) | `isinstance(v, _JsBigInt)` (a subclass too) | `typeof x === 'bigint'` (a narrowing); `big` |
 
 A binding (a `const`, `let`, parameter, loop or destructured name) holds the meet of every value
 any assignment gives it, met over the whole function (flow-insensitive), and keeps only the flags:
@@ -334,9 +336,33 @@ two `const` cases above). **Narrowing** is the one flow-sensitive rule, and only
 (local or module, never reassigned): after `if (<test>) <exits>` for the rest of the block, inside
 `if (<test>)` for the consequent and in a plain `else`, a test that rules out `null` and
 `undefined` (`x === undefined` when `x` is never `null`, `x == null`, `!x`, `x`), that compares
-`x === '<string literal>'`, or `typeof x === 'string'` / `'boolean'` (and `&&` / `||` of such
-tests) narrows `x` to what it is there. A number literal does not narrow: `===` compares numbers as
-doubles, so an int past 2^53 can equal one.
+`x === '<string literal>'`, or `typeof x === 'string'` / `'boolean'` / `'bigint'` (and `&&` / `||`
+of such tests) narrows `x` to what it is there; J103-U2: also inside the consequent of an `else if`,
+by that test. A number literal does not narrow: `===` compares numbers as doubles, so an int past
+2^53 can equal one.
+
+**`typeof x === 'number'` splits (J103-U2).** The test proves no fact (`_js_is_number` also admits
+an int past 2^53 and int and float subclasses), so the code it guards is lowered three times, `x` a
+local binding nothing assigns:
+
+```python
+if type(x) is int and -9007199254740992 <= x <= 9007199254740992:   # x: int (a safe int)
+    <N>
+elif type(x) is float:                                              # x: f64
+    <N>
+elif _js_is_number(x):                                              # as before
+    <N>
+else:
+    <the other branch>
+```
+
+`N` is the consequent of `if (typeof x === 'number')`, the `else` of `if (typeof x !== 'number')`,
+or the rest of the block after `if (typeof x !== 'number') <leaves>` (a `return`, `throw`,
+`continue` or `break`; not directly in a `switch` case). Each test implies the next, a `bool` fails
+`type(x) is int`, so exactly the values the guard admitted run `N`, each copy under the facts its
+test checked. Not split (the lowering above, once): a guard inside `&&` / `||` or an expression,
+one in an `else if`, a binding something assigns, a binding already proven an `int` or `f64`, and a
+region of more than 40 statements (nested ones counted; the code-size guard).
 
 **Typed bodies and the guarded entry.** A module function whose parameters carry an annotation
 the guard can check (`string` and string-literal unions, `number` and numeric literals,
@@ -393,6 +419,11 @@ it red).
 | `const [a, b] = e` | `e` a fresh tuple of exactly that length | `a, b = e` | `_js_destructure` |
 | `for (const [a, b] of T)` | `T` frozen, rows of exactly that length | `for a, b in T:` | `_js_get(row, i)` |
 | `a + b`, `a - b`, `a * b` (J89-3) | both `num`, one `f64` | the native operator (IEEE-754; an int within 2^53 converts exactly), a `float` | `_js_num(a + b)`, `_js_mul` ... |
+| `Number.isFinite(x)` (J103-U2) | `int` and pure / `f64` | `True` / `_js_math.isfinite(x)` | `_js_number_is_finite` |
+| `Number.isInteger(x)` (J103-U2) | `int` and pure | `True` | `_js_number_is_integer` (the J90-P3 inline test for a name) |
+| `Math.trunc(x)` (J103-U2) | `int` | `x` | `_js_trunc` |
+| `BigInt(x)` (J103-U2) | `int` / `num` | `_JsBigInt(x)` / `_js_bigint(x)`, either `big` | `_js_bigint` (proves nothing: a BigInt argument comes back as it is) |
+| `a + b` (J103-U2) | both `big` / both `bigint` | `_JsBigInt(a.value + b.value)` (`.value` of `_JsBigInt(<name or integer>)` is that operand) / `_js_add(a, b)`, `big` either way | `_js_add` |
 | `a / b` (J89-3) | both `num`, one `f64` | `a / b if b else _js_div(a, b)` (a name or literal `b`), else `_js_fdiv(a, b)`: Python's `/` but a zero divisor's JS answer | `_js_div` |
 | a `str` binding indexed or `.length`-ed | a parameter or declared local never assigned again | its UTF-16 view `_jsu_<name> = _js_code_units(<name>)` beside the binding; `len(_jsu_s)`, `_jsu_s[i] if type(i) is int and 0 <= i < len(_jsu_s) else _js_str_at(s, i)`, `_js_units_at` / `_js_units_index_of` / `_js_units_slice` | the `_js_str_*` helpers |
 

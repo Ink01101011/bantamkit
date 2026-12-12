@@ -74,6 +74,12 @@ pub struct Fact {
     /// The literal `null` / the value `undefined` (their `nn` is vacuous: anything).
     pub is_null: bool,
     pub is_undef: bool,
+    /// J103-U2: `type(v) is _JsBigInt` (so also `bigint`): a BigInt literal, `BigInt(x)` of a
+    /// proven number, or `+` of two `bigint` values (each answers a fresh `_JsBigInt`), so `+` of
+    /// two is `_JsBigInt(a.value + b.value)`, `_js_add`'s own branch for them.
+    pub big: bool,
+    /// J103-U2: `isinstance(v, _JsBigInt)`: what `typeof v === 'bigint'` proves (a subclass too).
+    pub bigint: bool,
 }
 
 impl Fact {
@@ -131,6 +137,21 @@ impl Fact {
             ..Fact::default()
         }
     }
+    /// J103-U2: an exact `_JsBigInt`, so also `bigint`.
+    pub fn big() -> Fact {
+        Fact {
+            big: true,
+            bigint: true,
+            ..Fact::default()
+        }
+    }
+    /// J103-U2: a `_JsBigInt` or a subclass of it (`typeof v === 'bigint'`).
+    pub fn bigint() -> Fact {
+        Fact {
+            bigint: true,
+            ..Fact::default()
+        }
+    }
     /// J91-1: an index (`idx`), so also a safe int.
     pub fn idx() -> Fact {
         Fact {
@@ -151,7 +172,14 @@ impl Fact {
     }
 
     fn typed_flag(&self) -> bool {
-        self.str_ || self.num || self.bool_ || self.list || self.regex || self.map || self.gregex
+        self.str_
+            || self.num
+            || self.bool_
+            || self.list
+            || self.regex
+            || self.map
+            || self.gregex
+            || self.bigint
     }
 
     /// Never `None`.
@@ -182,6 +210,8 @@ impl Fact {
             elem: self.elem.clone(),
             own: self.own,
             top: self.top,
+            big: self.big,
+            bigint: self.bigint,
             ..Fact::default()
         }
     }
@@ -225,6 +255,8 @@ impl Fact {
             gregex: self.gregex && other.gregex,
             match_: self.match_ && other.match_,
             own: self.own && other.own,
+            big: self.big && other.big,
+            bigint: self.bigint && other.bigint,
             tuple: match (&self.tuple, &other.tuple) {
                 (Some(a), Some(b)) if a.len() == b.len() => {
                     Some(a.iter().zip(b).map(|(x, y)| x.meet(y)).collect())
@@ -284,6 +316,8 @@ impl Fact {
             no_undef: self.never_undef() && other.never_undef(),
             is_null: self.is_null && other.is_null,
             is_undef: self.is_undef && other.is_undef,
+            big: self.big && other.big,
+            bigint: self.bigint && other.bigint,
         }
     }
 
@@ -300,6 +334,8 @@ impl Fact {
                 && (!need.idx || self.idx)
                 && (!need.regex || self.regex)
                 && (!need.gregex || self.gregex)
+                && (!need.big || self.big)
+                && (!need.bigint || self.bigint)
     }
 
     /// What a BINDING may keep of a value: no array contents, here or in what it is when defined

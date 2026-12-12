@@ -82,6 +82,10 @@ struct Py {
     no_undef: bool,
     is_null: bool,
     is_undef: bool,
+    /// J103-U2: always a `_JsBigInt` itself (`types::Fact::big`); set only with `is_bigint`.
+    is_big: bool,
+    /// J103-U2: always a `_JsBigInt` or a subclass of it (`types::Fact::bigint`).
+    is_bigint: bool,
 }
 
 impl Py {
@@ -127,6 +131,8 @@ impl Py {
             no_undef: self.no_undef,
             is_null: self.is_null,
             is_undef: self.is_undef,
+            big: self.is_big && self.is_bigint,
+            bigint: self.is_bigint,
         }
     }
 
@@ -147,6 +153,8 @@ impl Py {
                 self.is_regex = true;
                 self.is_gregex = true;
                 self.own = true;
+                self.is_big = true;
+                self.is_bigint = true;
             }
             Some(f) => {
                 self.is_str |= f.str_;
@@ -175,6 +183,8 @@ impl Py {
                 }
                 self.is_regex |= f.regex;
                 self.is_gregex |= f.gregex;
+                self.is_big |= f.big;
+                self.is_bigint |= f.bigint || f.big;
                 self.own |= f.own;
                 self.is_match |= f.match_;
                 self.no_null |= f.no_null;
@@ -1535,6 +1545,9 @@ impl<'s> Lowerer<'s> {
                         let fact = match s.value.as_str() {
                             Some("string") => Fact::str_(),
                             Some("boolean") => Fact::bool_(),
+                            // J103-U2: `_js_typeof` says `bigint` of an instance of `_JsBigInt`
+                            // (a subclass too), never of anything else.
+                            Some("bigint") => Fact::bigint(),
                             _ => continue,
                         };
                         return vec![(key, fact)];
@@ -2734,7 +2747,34 @@ impl<'s> Lowerer<'s> {
 
     fn block(&mut self, stmts: &[Statement<'_>], indent: usize, out: &mut Vec<String>) {
         let mark = self.narrow.len();
-        for s in stmts {
+        for (at, s) in stmts.iter().enumerate() {
+            // J103-U2: `if (typeof x !== 'number') <leaves>` and the rest of the block: the rest
+            // split on the exact type of `x` (`split_number`).
+            if let Statement::IfStatement(i) = s
+                && i.alternate.is_none()
+                && at + 1 < stmts.len()
+                && self.breaks.last() != Some(&BreakTarget::Switch)
+                && leaves(&i.consequent)
+                && let Some((key, x, false)) = self.number_guard(&i.test)
+                && stmts_size(&stmts[at + 1..]) <= SPLIT_MAX_STATEMENTS
+            {
+                let start = out.len();
+                let saved_pre = std::mem::take(&mut self.pre);
+                let saved_indent = std::mem::replace(&mut self.cur_indent, indent);
+                self.condition(&i.test);
+                self.split_number(key, &x, Region::Rest(&stmts[at + 1..]), None, indent, out);
+                out.push(format!("{}else:", pad(indent)));
+                let depth = self.narrow.len();
+                self.narrow_on(&i.test, true);
+                self.body(&i.consequent, indent + 1, out);
+                self.narrow.truncate(depth);
+                self.cur_indent = saved_indent;
+                let pre = std::mem::replace(&mut self.pre, saved_pre);
+                if !pre.is_empty() {
+                    out.splice(start..start, pre);
+                }
+                break;
+            }
             self.stmt(s, indent, out);
             // J87: after `if (<test>) <exits>`, the rest of the block runs only when the test
             // was false.
@@ -2836,6 +2876,46 @@ impl<'s> Lowerer<'s> {
                     out.push(format!("{p}return _JS_UNDEFINED"));
                 }
             },
+            // J103-U2: `if (typeof x === 'number') N else O` (or `!==` with `N` the alternate):
+            // `N` split on the exact type of `x` (`split_number`), then `O`.
+            Statement::IfStatement(i)
+                if let Some((key, x, positive)) = self.number_guard(&i.test)
+                    && let Some(number) = if positive {
+                        Some(&i.consequent)
+                    } else {
+                        i.alternate.as_ref()
+                    }
+                    && stmt_size(number) <= SPLIT_MAX_STATEMENTS =>
+            {
+                self.condition(&i.test);
+                let narrow = positive.then_some(&i.test);
+                self.split_number(key, &x, Region::Body(number), narrow, indent, out);
+                let mark = self.narrow.len();
+                if !positive {
+                    out.push(format!("{p}else:"));
+                    self.narrow_on(&i.test, true);
+                    self.body(&i.consequent, indent + 1, out);
+                    self.narrow.truncate(mark);
+                    return;
+                }
+                let mut alternate = i.alternate.as_ref();
+                while let Some(alt) = alternate {
+                    if let Statement::IfStatement(next) = alt {
+                        let test = self.condition(&next.test);
+                        out.push(format!("{p}elif {test}:"));
+                        self.narrow_on(&next.test, true);
+                        self.body(&next.consequent, indent + 1, out);
+                        self.narrow.truncate(mark);
+                        alternate = next.alternate.as_ref();
+                    } else {
+                        out.push(format!("{p}else:"));
+                        self.narrow_on(&i.test, false);
+                        self.body(alt, indent + 1, out);
+                        self.narrow.truncate(mark);
+                        alternate = None;
+                    }
+                }
+            }
             Statement::IfStatement(i) => {
                 let test = self.condition(&i.test);
                 out.push(format!("{p}if {test}:"));
@@ -2858,7 +2938,11 @@ impl<'s> Lowerer<'s> {
                     if let Statement::IfStatement(next) = alt {
                         let test = self.condition(&next.test);
                         out.push(format!("{p}elif {test}:"));
+                        // J103-U2: the consequent of an `else if` runs only when its test was true.
+                        let mark = self.narrow.len();
+                        self.narrow_on(&next.test, true);
                         self.body(&next.consequent, indent + 1, out);
+                        self.narrow.truncate(mark);
                         alternate = next.alternate.as_ref();
                     } else {
                         out.push(format!("{p}else:"));
@@ -2942,6 +3026,114 @@ impl<'s> Lowerer<'s> {
             }
             other => {
                 self.refuse(other.span(), statement_kind(other));
+            }
+        }
+    }
+
+    /// J103-U2: `typeof x === 'number'` / `!==` (either side), `x` a local binding nothing assigns
+    /// (`narrowable`) and not already proven a safe int or a float: its key, its Python name, and
+    /// whether the test is true for a number.
+    fn number_guard(&mut self, test: &Expression<'_>) -> Option<(Key, String, bool)> {
+        let Expression::BinaryExpression(b) = strip_parens(test) else {
+            return None;
+        };
+        let positive = match b.operator {
+            BinaryOperator::StrictEquality => true,
+            BinaryOperator::StrictInequality => false,
+            _ => return None,
+        };
+        for (side, other) in [(&b.left, &b.right), (&b.right, &b.left)] {
+            let (Expression::UnaryExpression(u), Expression::StringLiteral(s)) =
+                (strip_parens(side), strip_parens(other))
+            else {
+                continue;
+            };
+            if u.operator != UnaryOperator::Typeof || s.value.as_str() != Some("number") {
+                continue;
+            }
+            let Expression::Identifier(id) = strip_parens(&u.argument) else {
+                return None;
+            };
+            let name = id.name.as_str();
+            if !self.is_scoped(name) || self.catch_params.iter().any(|(n, _)| n == name) {
+                return None;
+            }
+            let key = self.narrowable(&u.argument)?;
+            if self
+                .current(&key)
+                .is_some_and(|f| !f.top && (f.int_ || f.f64))
+            {
+                return None;
+            }
+            return Some((key, py_name(name, false, false), positive));
+        }
+        None
+    }
+
+    /// J103-U2 (J103-D9 design (a)): what runs when `x` is a number, three times, each under what
+    /// its test proves of `x`:
+    ///
+    /// ```text
+    /// if type(x) is int and -2**53 <= x <= 2**53:   N   (x: int_, a safe int)
+    /// elif type(x) is float:                       N   (x: f64)
+    /// elif _js_is_number(x):                       N   (as before: an int past 2**53, a subclass)
+    /// ```
+    ///
+    /// Each test implies `_js_is_number(x)`, and a bool fails `type(x) is int`, so exactly the
+    /// values the guard admitted run `N`, and each copy only under facts its test checked. The
+    /// caller emits the rest (`else:` ...). A refusal in the first two copies is one the third
+    /// records too. `narrow`: the guard itself, narrowed true over each copy (as the general
+    /// lowering does for a consequent).
+    fn split_number(
+        &mut self,
+        key: Key,
+        x: &str,
+        region: Region<'_, '_>,
+        narrow: Option<&Expression<'_>>,
+        indent: usize,
+        out: &mut Vec<String>,
+    ) {
+        let p = pad(indent);
+        let refusals = self.refusals.len();
+        let tests = [
+            (
+                format!("if type({x}) is int and -9007199254740992 <= {x} <= 9007199254740992:"),
+                Some(Fact::int()),
+            ),
+            (format!("elif type({x}) is float:"), Some(Fact::f64())),
+        ];
+        for (test, fact) in tests {
+            out.push(format!("{p}{test}"));
+            let mark = self.narrow.len();
+            if let Some(t) = narrow {
+                self.narrow_on(t, true);
+            }
+            if let Some(fact) = fact {
+                self.narrow.push((key.clone(), fact));
+            }
+            self.lower_region(&region, indent + 1, out);
+            self.narrow.truncate(mark);
+        }
+        self.refusals.truncate(refusals);
+        out.push(format!("{p}elif _js_is_number({x}):"));
+        let mark = self.narrow.len();
+        if let Some(t) = narrow {
+            self.narrow_on(t, true);
+        }
+        self.lower_region(&region, indent + 1, out);
+        self.narrow.truncate(mark);
+    }
+
+    /// J103-U2: a region `split_number` copies: a statement (a branch), or the rest of a block.
+    fn lower_region(&mut self, region: &Region<'_, '_>, indent: usize, out: &mut Vec<String>) {
+        match region {
+            Region::Body(s) => self.body(s, indent, out),
+            Region::Rest(stmts) => {
+                let start = out.len();
+                self.block(stmts, indent, out);
+                if out.len() == start {
+                    out.push(format!("{}pass", pad(indent)));
+                }
             }
         }
     }
@@ -5395,8 +5587,11 @@ impl<'s> Lowerer<'s> {
             Expression::SequenceExpression(s) => self.refuse(s.span, "comma operator"),
             Expression::TaggedTemplateExpression(t) => self.refuse(t.span, "tagged template"),
             // J86: a BigInt is `_JsBigInt` (exact, never equal to a number).
+            // J103-U2: a fresh `_JsBigInt` itself (`types::Fact::big`).
             Expression::BigIntLiteral(b) => Py {
                 pure: true,
+                is_big: true,
+                is_bigint: true,
                 ..Py::atom(format!("_JsBigInt({})", b.value.as_str()))
             },
             other => self.refuse(other.span(), "expression"),
@@ -6768,9 +6963,31 @@ impl<'s> Lowerer<'s> {
                         let construct = format!("argument count for {name}()");
                         return self.refuse(c.span, construct);
                     }
-                    let Some(args) = self.args(&c.arguments, None, false) else {
+                    let Some(args) = self.args_py(&c.arguments, None, false) else {
                         return Py::atom("None");
                     };
+                    // J103-U2: `BigInt(x)`, `x` a proven number: `_js_bigint` answers a fresh
+                    // `_JsBigInt` itself (or raises RangeError), so the value is `big`; `x` a safe
+                    // int: `_JsBigInt(x)`, the helper's J103-D7 first branch, inline.
+                    if helper == "_js_bigint"
+                        && let [x] = args.as_slice()
+                        && x.is_num
+                        && x.is_double
+                        && !x.top
+                        && !x.code.starts_with('*')
+                    {
+                        let code = if x.is_int {
+                            format!("_JsBigInt({})", x.code)
+                        } else {
+                            format!("_js_bigint({})", x.code)
+                        };
+                        return Py {
+                            is_big: true,
+                            is_bigint: true,
+                            ..Py::atom(code)
+                        };
+                    }
+                    let args: Vec<String> = args.into_iter().map(|a| a.code).collect();
                     return returned(ret, format!("{helper}({})", args.join(", ")));
                 }
                 if self.classes.contains_key(name) && !self.scopes.iter().any(|s| s.contains(name))
@@ -7911,9 +8128,39 @@ impl<'s> Lowerer<'s> {
             }
             return returned(ret, format!("{helper}({})", codes.join(", ")));
         }
-        let Some(args) = self.args(&c.arguments, None, false) else {
+        let Some(args) = self.args_py(&c.arguments, None, false) else {
             return Py::atom("None");
         };
+        // J103-U2: under a fact the argument's type proves (a `typeof x === 'number'` split,
+        // RULES.md *J103-U2*), the helper's own first answer: a safe int (`int_`) is finite,
+        // integral and its own `Math.trunc`; a float (`f64`) is finite exactly when
+        // `math.isfinite` says so. Not for an optimistic argument, nor a spread.
+        if let [x] = args.as_slice()
+            && !x.top
+            && x.is_num
+            && x.is_double
+            && !x.code.starts_with('*')
+        {
+            match helper {
+                "_js_number_is_finite" | "_js_number_is_integer" if x.is_int && x.pure => {
+                    return Py::boolean("True", ATOM);
+                }
+                "_js_number_is_finite" if x.is_f64 => {
+                    return Py::boolean(format!("_js_math.isfinite({})", x.code), ATOM);
+                }
+                "_js_trunc" if x.is_int => {
+                    return Py {
+                        is_num: true,
+                        is_double: true,
+                        is_int: true,
+                        pure: x.pure,
+                        ..Py::new(x.code.clone(), x.prec)
+                    };
+                }
+                _ => {}
+            }
+        }
+        let args: Vec<String> = args.into_iter().map(|a| a.code).collect();
         // J90-P3: `Array.isArray(x)` is `_js_is_array`'s own test, inline (no call).
         if helper == "_js_is_array" && args.len() == 1 {
             return Py::boolean(format!("isinstance({}, list)", args[0]), ATOM);
@@ -9833,6 +10080,24 @@ fn arith_of(op: BinaryOperator, left: Py, right: Py) -> Py {
             let (left, right) = (js_num(left), js_num(right));
             rounded(format!("{} - {}", left.at(ADD), right.at(ADD + 1)))
         }
+        // J103-U2: two BigInts (each `isinstance` of `_JsBigInt`): `_js_add` answers a fresh
+        // `_JsBigInt` itself (its J103-D7 branch for two exact ones, `_js_bigint_operands` for a
+        // subclass), so the sum is `big`. Two exact ones (`big`): that branch inline,
+        // `_JsBigInt(a.value + b.value)`, the operand of `_JsBigInt(<name or integer>)` read as
+        // itself (what `.value` of it is).
+        Op::Addition if left.is_bigint && right.is_bigint && !left.top && !right.top => {
+            let code = if left.is_big && right.is_big {
+                format!("_JsBigInt({} + {})", big_value(&left), big_value(&right))
+            } else {
+                format!("_js_add({}, {})", left.code, right.code)
+            };
+            Py {
+                is_big: true,
+                is_bigint: true,
+                pure: false,
+                ..Py::atom(code)
+            }
+        }
         Op::Addition => {
             if left.is_num && right.is_num {
                 let (left, right) = (js_num(left), js_num(right));
@@ -9875,6 +10140,27 @@ fn arith_of(op: BinaryOperator, left: Py, right: Py) -> Py {
             }
         }
     }
+}
+
+/// J103-U2: the int a `big` value holds, as an operand of `+`: the `x` of `_JsBigInt(x)` when `x`
+/// is a name or an integer literal (the value `.value` would read), else `<value>.value`.
+fn big_value(p: &Py) -> String {
+    if let Some(inner) = p
+        .code
+        .strip_prefix("_JsBigInt(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let digits = inner.strip_prefix('-').unwrap_or(inner);
+        let name = !inner.is_empty()
+            && inner.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !inner.starts_with(|c: char| c.is_ascii_digit())
+            && !crate::pyfmt::is_py_keyword(inner);
+        let int = !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit());
+        if name || int && !inner.starts_with('-') {
+            return inner.to_string();
+        }
+    }
+    format!("{}.value", p.at(ATOM))
 }
 
 /// J89-3: `left <op> right` for `+ - * /` when both are proven numbers and at least one is a
@@ -9941,6 +10227,55 @@ fn is_trail(unit: u16) -> bool {
 
 /// The statement list cannot run off its end: its last statement returns or throws (through
 /// blocks, and an `if` whose both arms exit).
+/// J103-U2: the largest region (statements, nested ones counted) `split_number` copies; a larger
+/// one keeps the general lowering alone (the code-size guard).
+const SPLIT_MAX_STATEMENTS: usize = 40;
+
+/// J103-U2: a region `Lowerer::split_number` copies.
+enum Region<'s, 'a> {
+    Body(&'s Statement<'a>),
+    Rest(&'s [Statement<'a>]),
+}
+
+/// J103-U2: how many statements `s` is, nested ones counted (a function body inside an expression
+/// is not walked).
+fn stmt_size(s: &Statement<'_>) -> usize {
+    1 + match s {
+        Statement::BlockStatement(b) => stmts_size(&b.body),
+        Statement::IfStatement(i) => {
+            stmt_size(&i.consequent) + i.alternate.as_ref().map_or(0, stmt_size)
+        }
+        Statement::ForStatement(f) => stmt_size(&f.body),
+        Statement::ForOfStatement(f) => stmt_size(&f.body),
+        Statement::ForInStatement(f) => stmt_size(&f.body),
+        Statement::WhileStatement(w) => stmt_size(&w.body),
+        Statement::DoWhileStatement(w) => stmt_size(&w.body),
+        Statement::LabeledStatement(l) => stmt_size(&l.body),
+        Statement::TryStatement(t) => {
+            stmts_size(&t.block.body)
+                + t.handler.as_ref().map_or(0, |h| stmts_size(&h.body.body))
+                + t.finalizer.as_ref().map_or(0, |f| stmts_size(&f.body))
+        }
+        Statement::SwitchStatement(sw) => sw.cases.iter().map(|c| stmts_size(&c.consequent)).sum(),
+        _ => 0,
+    }
+}
+
+fn stmts_size(stmts: &[Statement<'_>]) -> usize {
+    stmts.iter().map(stmt_size).sum()
+}
+
+/// J103-U2: `s` never falls through: it exits (`exits`), or ends in an unlabelled `continue` or
+/// `break` (the caller is not directly in a `switch` case).
+fn leaves(s: &Statement<'_>) -> bool {
+    match s {
+        Statement::ContinueStatement(c) => c.label.is_none(),
+        Statement::BreakStatement(b) => b.label.is_none(),
+        Statement::BlockStatement(b) => b.body.last().is_some_and(leaves),
+        other => exits(other),
+    }
+}
+
 fn ends_in_exit(stmts: &[Statement<'_>]) -> bool {
     stmts.last().is_some_and(exits)
 }
