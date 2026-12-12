@@ -1607,6 +1607,14 @@ or is not a directory, and a `config.yaml` that is itself a directory. The two a
 distinct sentences (job65, #184): `granted store does not exist: <path> (from
 <config>)` and `granted store is not a directory: <path> (from <config>)`.
 
+**Where a refusal is seen (J103-B7, owner ruling 2026-12-12).** The MCP server refuses to start
+(`bantamkit-mcp: <sentence>`, exit 1). The hooks say it to the user once per session as a Claude
+Code `systemMessage` (`bantamkit refuses this project's memory grants config, so the MCP server
+cannot start with it and prompts get no recalled memory until it is fixed: <sentence>`), and a
+prompt gets no recalled memory until the config is fixed: a refused config is never read as no
+grants. A config broken while a server runs is reported by `bantamkit_status`. See `docs/hooks.md`,
+*A refused grants config is said to the user*.
+
 **A tab where YAML would start a token is refused (job65, #158).** YAML indents with
 spaces, and PyYAML refuses every tab outside a quoted scalar or a comment — leading
 indentation, after `:` or `-`, inside `[ ]`, before a comment, trailing. The Node reader

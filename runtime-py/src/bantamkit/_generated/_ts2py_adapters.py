@@ -17,6 +17,7 @@ import pathlib as _pathlib
 import re as _re
 import secrets as _secrets
 import stat as _stat
+import sys as _sys
 import time as _time
 import typing as _typing
 import unicodedata as _unicodedata
@@ -188,7 +189,6 @@ __all__ = [
     "os_error_class_name",
     "parse_frontmatter",
     "parse_json",
-    "parse_native",
     "path_basename",
     "path_dirname",
     "path_join",
@@ -223,6 +223,7 @@ __all__ = [
     "py_scandir_probe",
     "py_search_word",
     "py_split",
+    "split_fact_text",
     "py_strip",
     "py_suffix",
     "py_truthy",
@@ -251,8 +252,7 @@ __all__ = [
     "today_local",
     "write_file_sync",
     "write_sync",
-    "first_token_tab",
-    "parse_config_document",
+    "resolve_implicit_tag",
     "py_cwd",
     "py_expanduser",
     "py_is_absolute",
@@ -1031,10 +1031,30 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
+_F_BARRIERFSYNC = 85  # <sys/fcntl.h> on darwin; the `fcntl` module does not name it
+
+
+def _uv_fsync(fd):
+    if _sys.platform == "darwin":
+        import fcntl as _fcntl
+
+        try:
+            _fcntl.fcntl(fd, _fcntl.F_FULLFSYNC)
+            return
+        except OSError:
+            pass
+        try:
+            _fcntl.fcntl(fd, _F_BARRIERFSYNC)
+            return
+        except OSError:
+            pass
+    _os.fsync(fd)
+
+
 def fsync_sync(fd, *_):
     if isinstance(fd, bool) or not isinstance(fd, int):
         raise TypeError("ts2py: fs.fsyncSync of anything but a descriptor is outside the subset")
-    _os.fsync(fd)
+    _uv_fsync(fd)
     return _JS_UNDEFINED
 
 
@@ -2566,65 +2586,6 @@ class _JsReadMap(_JsMap):
         raise TypeError("ts2py: writing a Map an index adapter answered is outside the subset")
 
 
-def _native_bantam_error(error):
-    cls = globals().get("BantamError") or __getattr__("BantamError")
-    if isinstance(error, cls):
-        return error
-    return cls(str(error))
-
-
-def _native_meta(front):
-    import yaml
-
-    from ..memory.factcodec import _Opaque, load_frontmatter
-
-    def held(value):
-        if value is None or type(value) is str:
-            return value
-        if type(value) is list:
-            return [held(item) for item in value]
-        if type(value) is dict:
-            return {key: held(item) for key, item in value.items() if type(key) is str}
-        return _Opaque(value)
-
-    try:
-        meta = load_frontmatter(front)
-    except (ValueError, yaml.YAMLError):
-        return {}
-    return held(meta) if isinstance(meta, dict) else {}
-
-
-_NATIVE_EXTRA_LINE = _re.compile("(?:^|[\n\r\u2028\u2029])[ \t]*(?:tags|links):")
-
-
-def parse_native(path, *_):
-    from ..client import BantamError as _Native
-    from ..memory.divergence import parse_fact
-
-    if not isinstance(path, str):
-        raise TypeError("ts2py: parseNative of anything but a string path is outside the subset")
-    try:
-        stored = parse_fact(path)
-    except _Native as error:
-        raise _native_bantam_error(error) from None
-    meta = {}
-    try:
-        parts = _pathlib.Path(path).read_text(encoding="utf-8").split("---\n", 2)
-    except (OSError, ValueError):
-        parts = []
-    front = parts[1] if len(parts) == 3 else ""
-    if _NATIVE_EXTRA_LINE.search(front):
-        meta = _native_meta(front)
-    return {
-        "name": stored.name,
-        "description": stored.description,
-        "type": stored.type,
-        "body": stored.body,
-        "meta": meta,
-        "front": front,
-    }
-
-
 _FACTFILE = []
 
 
@@ -2670,6 +2631,10 @@ def parse_frontmatter_codec(front, *_):
     return _factfile("parse_frontmatter")(front)
 
 
+def parse_frontmatter_flat(front, *_):
+    return _factfile("parse_frontmatter_flat")(front)
+
+
 def is_text_key(key, *_):
     return _factfile("is_text_key")(key)
 
@@ -2691,6 +2656,10 @@ def py_list(value, *_):
 
 def py_split(text, sep, maxsplit, *_):
     return _factfile("py_split")(text, sep, maxsplit)
+
+
+def split_fact_text(text, *_):
+    return _factfile("split_fact_text")(text)
 
 
 def py_truthy(value=_JS_UNDEFINED, *_):
@@ -3229,80 +3198,11 @@ def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
 
 
 
-_TAB_PROBLEM = "found character '\\t' that cannot start any token"
 
-_GRANT_CONFIG = []
+def resolve_implicit_tag(value, *_):
+    from .pyyaml import resolve_implicit_tag as resolve
 
-_GRANT_TOO_DEEP = "the document is nested too deeply to read"
-
-
-class _GrantConfigUnreadable(Exception):
-    """A config `yaml.safe_load` raised on with something other than a `yaml.YAMLError` (J89-5d):
-    refused through the same `invalid memory config <path>: <reason>` sentence."""
-
-
-def _grant_config_load(text):
-    if _GRANT_CONFIG and _GRANT_CONFIG[0][0] == text:
-        return _GRANT_CONFIG[0][1], _GRANT_CONFIG[0][2]
-    import yaml
-
-    value, error = None, None
-    try:
-        value = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        error = e
-    except RecursionError:
-        error = _GrantConfigUnreadable(_GRANT_TOO_DEEP)
-    except ValueError as e:
-        error = _GrantConfigUnreadable(str(_stdlib312().pin_datetime_error(e)))
-    _GRANT_CONFIG[:] = [(text, value, error)]
-    return value, error
-
-
-def first_token_tab(text, *_):
-    if not isinstance(text, str):
-        raise TypeError("ts2py: firstTokenTab of anything but a string is outside the subset")
-    import yaml.scanner
-
-    try:
-        _, error = _grant_config_load(text)
-    except BaseException:
-        _GRANT_CONFIG.clear()
-        raise
-    if not isinstance(error, yaml.scanner.ScannerError) or error.problem != _TAB_PROBLEM:
-        return None
-    mark = error.problem_mark
-    if mark is None:
-        return None
-    return [mark.line + 1, mark.column + 1]
-
-
-def _config_item(item):
-    if isinstance(item, str) and "\0" not in item:
-        return {"kind": "str", "value": item}
-    return {"kind": "other", "value": None}
-
-
-def parse_config_document(text, *_):
-    if not isinstance(text, str):
-        raise TypeError("ts2py: parseConfigDocument of anything but a string is outside the subset")
-    value, error = _grant_config_load(text)
-    _GRANT_CONFIG.clear()
-    if error is not None:
-        raise _JsError(str(error))
-    if value is None:
-        return {"kind": "null"}
-    if not isinstance(value, dict):
-        return {"kind": "other"}
-    entries = _JsMap()
-    for key, entry in value.items():
-        if type(key) is not str:
-            continue
-        if isinstance(entry, list):
-            entries.set(key, {"kind": "seq", "items": [_config_item(i) for i in entry]})
-        else:
-            entries.set(key, {"kind": "other", "value": None})
-    return {"kind": "mapping", "entries": entries}
+    return resolve(value)
 
 
 def py_is_file(path, *_):
@@ -3410,8 +3310,24 @@ def py_cwd(*_):
     return str(_pathlib.Path.cwd())
 
 
+def _current_user_name():
+    if _os.name == "nt":
+        return _os.environ.get("USERNAME")
+    import pwd
+
+    try:
+        return pwd.getpwuid(_os.geteuid()).pw_name
+    except KeyError:
+        return None
+
+
 def py_expanduser(path, *_):
-    return str(_pathlib.Path(path).expanduser())
+    p = _pathlib.Path(path)
+    first = p.parts[0] if p.parts else ""
+    if not (p.drive or p.root) and first[:1] == "~" and first != "~":
+        if first[1:] != _current_user_name():
+            raise RuntimeError("Could not determine home directory.")
+    return str(p.expanduser())
 
 
 def py_is_absolute(path, *_):
@@ -3892,7 +3808,7 @@ def _fsync_dir(directory):
     except OSError:
         return
     try:
-        _os.fsync(fd)
+        _uv_fsync(fd)
         retentionFs.syncs += 1
     except OSError:
         pass
@@ -3919,7 +3835,7 @@ class _RetentionFs(_JsObject):
             with open(tmp, "wb") as handle:
                 handle.write(gz)
                 handle.flush()
-                _os.fsync(handle.fileno())
+                _uv_fsync(handle.fileno())
                 self.syncs += 1
             _os.replace(tmp, target)
             _fsync_dir(directory)
@@ -4258,6 +4174,40 @@ def py_write_bytes_exclusive(path, text, *_):
     with _pathlib.Path(path).open("xb") as handle:
         handle.write(text.encode("utf-8"))
     return _JS_UNDEFINED
+
+
+def py_write_exclusive_synced(path, text, newlines, *_):
+    target = _pathlib.Path(path)
+    if newlines:
+        with target.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            _uv_fsync(handle.fileno())
+    else:
+        with target.open("xb") as handle:
+            handle.write(text.encode("utf-8"))
+            handle.flush()
+            _uv_fsync(handle.fileno())
+    return _JS_UNDEFINED
+
+
+def py_fsync_dir(directory, *_):
+    if _os.name == "nt":
+        return False
+    try:
+        fd = _os.open(directory, _os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        _uv_fsync(fd)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            _os.close(fd)
+        except OSError:
+            pass
 
 
 def py_read_bytes_equal(path, text, *_):
@@ -5234,3 +5184,66 @@ def su_exited_non_zero(code, *_):
 
 def su_join_lines(lines, *_):
     return "\n".join(lines)
+
+
+
+
+def lock_host_name(*_):
+    import socket as _socket
+
+    try:
+        return _socket.gethostname()
+    except OSError:
+        return ""
+
+
+def pid_alive(pid, *_):
+    if _os.name == "nt":
+        return None
+    if isinstance(pid, bool) or not isinstance(pid, (int, float)) or pid != int(pid):
+        return None
+    pid = int(pid)
+    if pid <= 0 or pid > 2147483647:
+        return None
+    try:
+        _os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+_LOCK_BEATS = {}
+_LOCK_BEAT_COUNT = [0]
+
+
+def beat_start(lock, every_ms, *_):
+    import threading as _threading
+
+    if isinstance(every_ms, bool) or not isinstance(every_ms, (int, float)) or not every_ms >= 1:
+        return 0
+    stop = _threading.Event()
+    seconds = int(every_ms) / 1000
+
+    def beat():
+        while not stop.wait(seconds):
+            try:
+                _os.utime(lock)
+            except OSError:
+                pass
+
+    _threading.Thread(target=beat, name="bantamkit-lock-beat", daemon=True).start()
+    _LOCK_BEAT_COUNT[0] += 1
+    handle = _LOCK_BEAT_COUNT[0]
+    _LOCK_BEATS[handle] = stop
+    return handle
+
+
+def beat_stop(handle, *_):
+    stop = _LOCK_BEATS.pop(handle, None)
+    if stop is not None:
+        stop.set()
+    return _JS_UNDEFINED

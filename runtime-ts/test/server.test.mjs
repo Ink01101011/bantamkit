@@ -1729,6 +1729,38 @@ test('the index condition is integer cross-multiplication, on both sides of the 
 // the reference and not a divergence, and why the port has to land in the same job or the two
 // sides really would disagree about a user's data.
 
+// J103-B7 (owner ruling 2026-12-12): `bantamkit_status` reports a grants config refused NOW, in
+// the sentence the hooks show, and only on demand: the per-call footer never reads the config.
+// `runtime-py/tests/test_status_surface.py` holds the reference to the same literal.
+test('a grants config refused after startup is a report condition and never a footer one', async () => {
+  const { degradedConditions, reportConditions } = await import('../dist/mcp/status.js');
+  const { Memory } = await import('../dist/memory/component.js');
+  const { EventLog } = await import('../dist/eventlog.js');
+  const project = realpathSync(mkdtempSync(join(tmpdir(), 'bk-grants-')));
+  mkdirSync(join(project, '.bantamkit', 'memory', 'facts'), { recursive: true });
+  const config = join(project, '.bantamkit', 'config.yaml');
+  writeFileSync(config, 'extra_stores: []\n');
+  const memory = Memory.layered(project);
+  const log = new EventLog(null);
+  assert.deepEqual(reportConditions(memory, log), []);
+  writeFileSync(config, 'extra_stores: ../grant\n');
+  assert.deepEqual(reportConditions(memory, log), [
+    {
+      key: 'memory-grants-refused',
+      sentence:
+        "bantamkit refuses this project's memory grants config, so the MCP server cannot start with it and " +
+        `prompts get no recalled memory until it is fixed: invalid memory config ${config}: extra_stores must be a list of paths`,
+    },
+  ]);
+  assert.deepEqual(degradedConditions(memory, log), []);
+  // `--store`: no binding, no grants read, nothing reported.
+  const bare = join(project, 'bare', 'store');
+  mkdirSync(join(bare, 'facts'), { recursive: true });
+  writeFileSync(join(project, 'bare', 'config.yaml'), 'extra_stores: ../grant\n');
+  assert.deepEqual(reportConditions(new Memory(bare), log), []);
+  rmSync(project, { recursive: true, force: true });
+});
+
 test('the helper compaction aims at is the same line the report warns at', async () => {
   // Two spellings of one threshold, swept across the byte where they could disagree.
   // `indexPressureCondition` cross-multiplies (`size * 100 >= PERCENT * budget`);

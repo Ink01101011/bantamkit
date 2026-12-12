@@ -2766,7 +2766,9 @@ def test_j65_lock_held_by_another_writer_refuses_and_a_stale_lock_is_taken_over(
     assert path.read_bytes() == before
     assert not Path(str(path) + ".log.jsonl").exists()
     assert lock.read_text(encoding="utf-8") == "1\n"
-    old = time.time() - ops.LOCK_STALE_MS / 1000 - 1
+    # #351 item 2 (J101-1): `1\n` is a 0.40.x lock whose pid (1) is alive, so it is stale only
+    # past LOCK_LEGACY_LIVE_WINDOWS (10) windows, no longer past one
+    old = time.time() - 10 * ops.LOCK_STALE_MS / 1000 - 1
     os.utime(lock, (old, old))
     assert _j65_out(path, "A")["result"] == "ok"
     assert _j65_leftovers(tmp_path) == []

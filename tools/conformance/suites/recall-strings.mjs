@@ -1330,28 +1330,68 @@ export async function run(ctx) {
   // ------------------------------------------------------------------ ruled to differ
   // Both of these are required to DIFFER, and a ruling whose case starts matching fails.
 
-  const otherUser = ['~root/mem', '~nobody-here/mem'];
+  // J103-B2 (owner ruling 2026-12-11, "same unless forced"; J102-A F19). WAS `RULED: ~someone-else
+  // needs a passwd lookup Node does not have`: Python resolved any account through passwd
+  // (`~root/mem` -> `/var/root/mem`), Node raised CPython's unknown-user RuntimeError. Python now
+  // refuses as Node does, so both are compared, and a literal pins the shared answer (a symmetric
+  // change would keep the differential green). The pin itself is compared too: the expansion is
+  // reached through `BANTAMKIT_MEMORY_DIR`, and that is where a user meets it.
+  const otherUser = ['~root/mem', '~nobody-here/mem', '~root', '~daemon/x'];
+  const UNKNOWN_USER = 'RuntimeError: Could not determine home directory.';
+  const nodeOther = otherUser.map((raw) => {
+    try {
+      return pyfs.pyExpanduser(raw);
+    } catch (e) {
+      return `${e?.name}: ${e?.message}`;
+    }
+  });
   cases.push({
-    name: 'RULED: ~someone-else needs a passwd lookup Node does not have',
+    name: 'J103-B2 ~someone-else: both refuse with the unknown-user RuntimeError (F19)',
     kind: 'json',
     expected: ctx.runPython(REF, { op: 'expanduser', raws: otherUser.map(b64) }, probeEnv)
       .expanded.map((e) => (e.error ? `${e.error.type}: ${unb64(e.error.message)}` : unb64(e))),
-    actual: otherUser.map((raw) => {
-      try {
-        return pyfs.pyExpanduser(raw);
-      } catch (e) {
-        return `${e?.name}: ${e?.message}`;
-      }
-    }),
-    ruling:
-      'Python asks the passwd database and resolves any account on the machine (measured: ' +
-      '`~root` -> `/var/root`). Node has no getpwnam, so `pyExpanduser` resolves `~` and ' +
-      '`~<the current user>` and raises the same RuntimeError Python raises for an unknown ' +
-      'user for everything else. Reproducing it means a subprocess (dscl/getent) at runtime ' +
-      'inside a package whose whole point is that it is pure Node, for a spelling of ' +
-      'BANTAMKIT_MEMORY_DIR nothing has ever used. The `~` and `~/mem` arms — the ones an ' +
-      'operator actually writes — are pinned as EXACT in the case above.',
+    actual: nodeOther,
   });
+  cases.push({
+    name: 'LITERAL: J103-B2 ~someone-else, every answer (F19)',
+    kind: 'json',
+    expected: otherUser.map(() => UNKNOWN_USER),
+    actual: nodeOther,
+  });
+  {
+    const pinStart = join(scratch, 'f19-start');
+    mkdirSync(pinStart, { recursive: true });
+    const pinAnswers = (side) =>
+      otherUser.map((pin) => {
+        if (side === 'py') {
+          const out = ctx.runPython(REF, { op: 'discover', starts: [b64(pinStart)] }, { ...probeEnv, BANTAMKIT_MEMORY_DIR: pin }).paths[0];
+          return out.error ? `${out.error.type}: ${unb64(out.error.message)}` : unb64(out);
+        }
+        const before = process.env[layers.MEMORY_DIR_ENV];
+        process.env[layers.MEMORY_DIR_ENV] = pin;
+        try {
+          return layers.discoverProjectStore(pinStart);
+        } catch (e) {
+          return `${e?.name}: ${e?.message}`;
+        } finally {
+          if (before === undefined) delete process.env[layers.MEMORY_DIR_ENV];
+          else process.env[layers.MEMORY_DIR_ENV] = before;
+        }
+      });
+    const nodePins = pinAnswers('node');
+    cases.push({
+      name: 'J103-B2 BANTAMKIT_MEMORY_DIR=~someone-else: both refuse the pin (F19)',
+      kind: 'json',
+      expected: pinAnswers('py'),
+      actual: nodePins,
+    });
+    cases.push({
+      name: 'LITERAL: J103-B2 BANTAMKIT_MEMORY_DIR=~someone-else, every answer (F19)',
+      kind: 'json',
+      expected: otherUser.map(() => UNKNOWN_USER),
+      actual: nodePins,
+    });
+  }
 
   const badYaml = join(scratch, 'bad-yaml');
   const badRoots = {};
@@ -1371,37 +1411,37 @@ export async function run(ctx) {
   } catch (e) {
     nodeBad = `${e?.name}: ${e?.message}`;
   }
+  // J103-B2 (owner ruling R5; J102-A F4). WAS `RULED: a config outside the reader's language, and
+  // PyYAML's scanner diagnostics`: Python answered PyYAML's `while parsing a flow sequence ...`
+  // after the shared prefix. Both runtimes read the config with the compiled `grantconfig.ts` now,
+  // so the reader's reason is compared, and a literal pins it.
   cases.push({
-    name: 'RULED: a config outside the reader\'s language, and PyYAML\'s scanner diagnostics',
+    name: 'J103-B2 a config outside the reader\'s language: both give the reader\'s reason',
     kind: 'string',
     expected: scrub(pyBad.error ? `${pyBad.error.type}: ${unb64(pyBad.error.message)}` : String(pyBad), badRoots.py),
     actual: scrub(nodeBad, badRoots.node),
-    ruling:
-      'PyYAML answers a malformed document with a ScannerError carrying line/column marks ' +
-      'and a rendered snippet; `load_grants` interpolates that into `invalid memory config ' +
-      '{path}: {e}`. This port answers with its own reason after the IDENTICAL prefix. ' +
-      'Matching would mean porting PyYAML\'s scanner diagnostics — larger than the whole ' +
-      'memory package — for a string no runtime-py test pins. The prefix, and every ' +
-      'document whose OUTCOME differs (a mapping or not, a list of paths or not), are ' +
-      'pinned exactly by the config battery above; only the reason after the colon differs.',
+  });
+  cases.push({
+    name: 'LITERAL: J103-B2 a config outside the reader\'s language, the answer',
+    kind: 'string',
+    expected: `MemoryValidationError: invalid memory config ${join('<ROOT>', '.bantamkit', 'config.yaml')}: an unterminated flow sequence`,
+    actual: scrub(nodeBad, badRoots.node),
   });
 
-  // ---------------------------------- J89-5b (#316 G3 U3): the config read stays on PyYAML
+  // ---------------------- J89-5b (#316 G3 U3), J103-B2 (R5): the config family, one reader now
   //
-  // The orchestrator's ruling on J89-5's stop (option b): the generated Python reads
-  // `config.yaml` with `yaml.safe_load`, as `load_grants` always did, and Node keeps its own
-  // reader (`grantconfig.ts`). Where the two answer a document differently it is RULED, one
-  // family: a document outside the port reader's language. Each document below costs three
-  // pins: a `RULED:` case holding both answers (it goes STALE if they meet), a NON-ruled
-  // companion pinning each side's OUTCOME BIT to a literal (a ruling only proves the two
-  // still differ, never that each still grants or refuses), and the per-side answer literals
-  // after the loop. `G` is a granted directory beside the config (`.bantamkit/g`).
+  // J89-5b: the generated Python read `config.yaml` with `yaml.safe_load` and Node with its own
+  // reader (`grantconfig.ts`); a document outside that reader's language was RULED, one case per
+  // document with a per-side outcome-bit companion. J89-5d added seven documents CPython raised
+  // on (an impossible timestamp, a 5,000-digit int, a decoded NUL, a 1,000-deep flow sequence).
   //
-  // J89-5b pinned seven rows UNRULED: CPython's `yaml.safe_load` raised an exception that
-  // `load_grants` never caught (a `ValueError` from an implicit timestamp or int PyYAML cannot
-  // construct, from `resolve` of a decoded NUL, a `RecursionError` from a deep flow sequence).
-  // J89-5d ruled them (a crash is a bug) and python now refuses each by name: they joined the
-  // family, each with its three pins.
+  // J103-B2 (owner ruling R5, 2026-12-11; J102-A F4): Python drops PyYAML here too.
+  // `grantconfig.ts` is compiled with layers.ts (adapters `firstTokenTab` / `parseConfigDocument`
+  // retired), so every document below is an ENFORCED equality, and a literal per side pins the
+  // shared answer. The third column is kept as the record of what Python answered BEFORE
+  // (PyYAML, 8e8b7869); the fourth is what both answer now. Two Node answers moved with it: the
+  // raw NUL grant (was a raw `OSError` out of `pyResolve`; now refused by J89-5d's sentence, in
+  // layers.ts) and a flow sequence deep enough to overflow Node's stack (the reader loops now).
   {
     const G = '<ROOT>/.bantamkit/g';
     const CFG = '<ROOT>/.bantamkit/config.yaml';
@@ -1412,17 +1452,21 @@ export async function run(ctx) {
     const OUTSIDE = INVALID('a tag, an anchor, an alias or a second document is outside this reader');
     const MAPPING = INVALID('expected a mapping');
     const MISSING = (name) => `MemoryValidationError: granted store does not exist: <ROOT>/.bantamkit/${name} (from ${CFG})`;
-    // [label, document, python's answer (first line), node's answer (first line), family]
+    // J103-BX (J103-BR M3): the reader's one new sentence, for a double-quoted escape it does not decode.
+    const ESCAPE = INVALID('a double-quoted escape other than \\\\, \\", \\/ and a backslash before a blank is outside this reader');
+    // [label, document, python's answer before J103-B2 (PyYAML; first line), both runtimes' answer
+    // since J103-B2 (first line), family]
     const FAMILY = [
-      ['an anchored grant list (the J89-5 finding)', 'extra_stores: &a [g]\n', GRANT, NOT_A_LIST, 'ruled'],
-      ['an anchored block list', 'extra_stores: &a\n- g\n', GRANT, NOT_ROOT(2), 'ruled'],
-      ['an anchored item', 'extra_stores:\n- &x g\n', GRANT, MISSING('&x g'), 'ruled'],
-      ['an alias item', 'base: &x g\nextra_stores:\n- *x\n', GRANT, MISSING('*x'), 'ruled'],
-      ['an aliased list', 'base: &x [g]\nextra_stores: *x\n', GRANT, NOT_A_LIST, 'ruled'],
-      ['a merge key', 'base: &b\n  extra_stores: [g]\n<<: *b\n', GRANT, NOT_ROOT(2), 'ruled'],
+      ['an anchored grant list (the J89-5 finding)', 'extra_stores: &a [g]\n', GRANT, OUTSIDE, 'ruled'],
+      ['an anchored block list', 'extra_stores: &a\n- g\n', GRANT, OUTSIDE, 'ruled'],
+      ['an anchored item', 'extra_stores:\n- &x g\n', GRANT, OUTSIDE, 'ruled'],
+      ['an alias item', 'base: &x g\nextra_stores:\n- *x\n', GRANT, OUTSIDE, 'ruled'],
+      ['an alias item alone (J103-BX)', 'extra_stores:\n- *x\n', 'n/a', OUTSIDE, 'ruled'],
+      ['an aliased list', 'base: &x [g]\nextra_stores: *x\n', GRANT, OUTSIDE, 'ruled'],
+      ['a merge key', 'base: &b\n  extra_stores: [g]\n<<: *b\n', GRANT, OUTSIDE, 'ruled'],
       ['a flow merge key', '<<: {extra_stores: [g]}\n', GRANT, OUTSIDE, 'ruled'],
-      ['a !!str item', 'extra_stores:\n- !!str g\n', GRANT, MISSING('!!str g'), 'ruled'],
-      ['a !!seq list', 'extra_stores: !!seq [g]\n', GRANT, NOT_A_LIST, 'ruled'],
+      ['a !!str item', 'extra_stores:\n- !!str g\n', GRANT, OUTSIDE, 'ruled'],
+      ['a !!seq list', 'extra_stores: !!seq [g]\n', GRANT, OUTSIDE, 'ruled'],
       ['a !!map root', '!!map\nextra_stores: [g]\n', GRANT, OUTSIDE, 'ruled'],
       ['a %YAML directive', '%YAML 1.1\n---\nextra_stores: [g]\n', GRANT, MAPPING, 'ruled'],
       ['a %TAG directive', '%TAG !e! tag:yaml.org,2002:\n---\nextra_stores: !e!seq [g]\n', GRANT, MAPPING, 'ruled'],
@@ -1431,8 +1475,8 @@ export async function run(ctx) {
       ['a flow mapping document', '{extra_stores: [g]}\n', GRANT, MAPPING, 'ruled'],
       ['a flow mapping under another key', 'x: {a: 1}\nextra_stores: [g]\n', GRANT, INVALID('a flow mapping is outside this reader'), 'ruled'],
       ['a nested mapping under another key', 'x:\n  a: 1\nextra_stores: [g]\n', GRANT, NOT_ROOT(2), 'ruled'],
-      ['a double-quoted \\x escape', 'extra_stores: ["\\x67"]\n', GRANT, MISSING('x67'), 'ruled'],
-      ['a double-quoted \\u escape', 'extra_stores: ["\\u0067"]\n', GRANT, MISSING('u0067'), 'ruled'],
+      ['a double-quoted \\x escape', 'extra_stores: ["\\x67"]\n', GRANT, ESCAPE, 'ruled'],
+      ['a double-quoted \\u escape', 'extra_stores: ["\\u0067"]\n', GRANT, ESCAPE, 'ruled'],
       ['a flow sequence over three lines', 'extra_stores: [\n  g\n]\n', GRANT, INVALID('an unterminated flow sequence'), 'ruled'],
       ['a double-quoted key', '"extra_stores": [g]\n', GRANT, MAPPING, 'ruled'],
       ['a single-quoted key', "'extra_stores': [g]\n", GRANT, MAPPING, 'ruled'],
@@ -1443,21 +1487,21 @@ export async function run(ctx) {
       ['a block item on the next line', 'extra_stores:\n-\n  g\n', GRANT, INVALID('a null item in a block sequence is outside this reader'), 'ruled'],
       ['a folded scalar item', 'extra_stores:\n- >-\n  g\n', GRANT, NOT_ROOT(3), 'ruled'],
       // Both refuse, in different sentences (or, for `\t`, after reading a different path).
-      ['a !!str int item', 'extra_stores:\n- !!str 3\n', MISSING('3'), MISSING('!!str 3'), 'ruled'],
-      ['a local tag', 'extra_stores: !foo [g]\n', INVALID("could not determine a constructor for the tag '!foo'"), NOT_A_LIST, 'ruled'],
+      ['a !!str int item', 'extra_stores:\n- !!str 3\n', MISSING('3'), OUTSIDE, 'ruled'],
+      ['a local tag', 'extra_stores: !foo [g]\n', INVALID("could not determine a constructor for the tag '!foo'"), OUTSIDE, 'ruled'],
       ['a second document', 'extra_stores: [g]\n---\nother: 1\n', INVALID('expected a single document in the stream'), NOT_ROOT(2), 'ruled'],
       ['a literal block scalar item', 'extra_stores:\n- |\n  g\n', `MemoryValidationError: granted store does not exist: ${G}`, NOT_ROOT(3), 'ruled'],
       ['a literal block scalar value', 'extra_stores: |\n  g\n', NOT_A_LIST, NOT_ROOT(2), 'ruled'],
-      ['a double-quoted \\t escape', 'extra_stores:\n- "g\\t"\n', MISSING('g\t'), MISSING('gt'), 'ruled'],
+      ['a double-quoted \\t escape', 'extra_stores:\n- "g\\t"\n', MISSING('g\t'), ESCAPE, 'ruled'],
       ['a plain item over two lines', 'extra_stores:\n- g\n  h\n', MISSING('g h'), NOT_ROOT(3), 'ruled'],
-      ['a !!binary item', 'extra_stores:\n- !!binary Zw==\n', NOT_A_LIST, MISSING('!!binary Zw=='), 'ruled'],
+      ['a !!binary item', 'extra_stores:\n- !!binary Zw==\n', NOT_A_LIST, OUTSIDE, 'ruled'],
       ['a list as a key', '[a]: 1\nextra_stores: [g]\n', INVALID('while constructing a mapping'), MAPPING, 'ruled'],
       ['an empty flow item', 'extra_stores: [, g]\n', INVALID('while parsing a flow node'), NOT_A_LIST, 'ruled'],
       ['a nested flow sequence', 'extra_stores: [[g]]\n', NOT_A_LIST, INVALID('a nested sequence is outside this reader'), 'ruled'],
-      ['a nested block sequence', 'extra_stores:\n- - g\n', NOT_A_LIST, MISSING('- g'), 'ruled'],
-      // J103-AX (J103-AR M4): the NUL-character row (`extra_stores: [g\u0000]`) is job B's: J103-B2
-      // (npm 75) refuses it as `extra_stores must be a list of paths` on both runtimes, before
-      // `pyResolve`, and its row is taken at the merge. J103-A2's re-pin to Node's `ValueError` is dropped.
+      ['a nested block sequence', 'extra_stores:\n- - g\n', NOT_A_LIST, INVALID('a nested sequence is outside this reader'), 'ruled'],
+      // Node's answer before J103-B2: `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path'
+      // must be a string, Uint8Array, or URL without null bytes.` (out of `pyResolve`).
+      ['a NUL character', 'extra_stores: [g\u0000]\n', INVALID('unacceptable character #x0000: special characters are not allowed'), NOT_A_LIST, 'ruled'],
       // J89-5d (ruled: a crash is a bug): seven documents where CPython raised out of `load_grants`
       // what it never caught. Python now refuses each by name, `invalid memory config <path>:
       // <reason>`: a value PyYAML resolves but cannot construct with CPython's own reason, nesting
@@ -1470,12 +1514,24 @@ export async function run(ctx) {
       ['an impossible hour', 'k: 2001-02-03 25:00:00\nextra_stores: [g]\n', INVALID('hour must be in 0..23'), GRANT, 'ruled'],
       ['an int of 5000 digits', `k: ${'9'.repeat(5000)}\nextra_stores: [g]\n`, INVALID('Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit'), GRANT, 'ruled'],
       ['an impossible date as a grant', 'extra_stores:\n- 2001-02-30\n', INVALID('day is out of range for month'), NOT_A_LIST, 'ruled'],
-      ['a decoded NUL in a grant', 'extra_stores: ["a\\0b"]\n', NOT_A_LIST, MISSING('a0b'), 'ruled'],
+      ['a decoded NUL in a grant', 'extra_stores: ["a\\0b"]\n', NOT_A_LIST, ESCAPE, 'ruled'],
       ['a flow sequence 1000 deep', `extra_stores: ${'['.repeat(1000)}${']'.repeat(1000)}\n`, INVALID('the document is nested too deeply to read'), INVALID('a nested sequence is outside this reader'), 'ruled'],
+      // J103-BX (J103-BR M3). WAS, J103-B2 to J103-BX, the reader READ several of the documents
+      // above as a different path (the fourth column then: `&x g`, `*x`, `!!str g`, `gt`, `x67`,
+      // `u0067`, `a0b`, `- g`), failing closed only because that directory rarely exists. Each is
+      // refused now. These rows add the no-break space after `-` (WAS granted: `\s` matched it),
+      // an anchor under an unrelated key, and the escapes the reader still decodes as YAML does.
+      ['a no-break space after an item\'s dash', 'extra_stores:\n-\u00a0g\n', 'n/a', NOT_ROOT(2), 'ruled'],
+      ['a no-break space as an item\'s indent', 'extra_stores:\n\u00a0- g\n', 'n/a', NOT_ROOT(2), 'ruled'],
+      ['an anchor under another key', 'base: &x a\nextra_stores: [g]\n', 'n/a', OUTSIDE, 'ruled'],
+      ['a \\/ escape, read as /', 'extra_stores: ["g\\/h"]\n', 'n/a', MISSING('g/h'), 'ruled'],
+      ['a \\\\ escape, read as \\', 'extra_stores: ["g\\\\h"]\n', 'n/a', MISSING('g\\h'), 'ruled'],
+      ['a \\" escape, read as "', 'extra_stores: ["g\\"h"]\n', 'n/a', MISSING('g"h'), 'ruled'],
+      ['an escaped space, read as a space', 'extra_stores: ["g\\ h"]\n', 'n/a', MISSING('g h'), 'ruled'],
+      ['a \\n escape', 'extra_stores: ["g\\nh"]\n', 'n/a', ESCAPE, 'ruled'],
     ];
-    const bitOf = (text) => (text.startsWith('grants:') ? 'grants' : text.startsWith('MemoryValidationError: ') ? 'refuses' : `raises ${text.split(':')[0]}`);
-    // A literal compares the first line (PyYAML's diagnostics carry a rendered snippet below it),
-    // and Node's NUL message up to the path it quotes (cut by Node at 128 UTF-16 units).
+    // A literal compares the first line (the third column's PyYAML diagnostics carried a rendered
+    // snippet below it; Node's raw NUL message was cut before the path it quotes).
     const head = (text) => text.split('\n')[0].split(' Received ')[0];
     const beds = { py: [], node: [] };
     FAMILY.forEach(([, text], k) => {
@@ -1503,40 +1559,82 @@ export async function run(ctx) {
       rendered.py.push(head(py));
       rendered.node.push(head(nd));
       cases.push({
-        name: `RULED: config outside the reader's language — ${label}`,
+        name: `J103-B2 config family, one reader: ${label}`,
         kind: 'string',
         expected: py,
         actual: nd,
-        ruling:
-          'J89-5b, the orchestrator\'s ruling on J89-5\'s stop (option b): Python keeps PyYAML ' +
-          'for the grants config, as #315 kept it for fact files, and Node keeps its own reader ' +
-          '(grantconfig.ts), which implements no tag, anchor, alias, merge key, directive, ' +
-          'second document, flow mapping, escape, block scalar or multi-line flow and refuses ' +
-          'or reads literally what it does not implement. A document outside that language may ' +
-          'be granted on one side and refused on the other; matching would mean porting ' +
-          'PyYAML\'s scanner and composer into the package. J89-5d added the documents PyYAML ' +
-          'resolves but CPython cannot construct (an impossible timestamp, an int past the ' +
-          '4,300-digit limit), nesting past CPython\'s limit and a decoded NUL, which python ' +
-          'refuses by name where it used to raise. docs/porting.md, divergence table.',
       });
     });
-    FAMILY.forEach(([label, , pyWant, nodeWant], k) => {
+    for (const [side, who] of [['py', 'python'], ['node', 'node']]) {
       cases.push({
-        name: `J89-5b outcome bit per side: ${label}`,
+        name: `LITERAL: J103-B2 ${who}: load_grants over the config family, every answer`,
         kind: 'json',
-        expected: { python: bitOf(pyWant), node: bitOf(nodeWant) },
-        actual: { python: bitOf(rendered.py[k]), node: bitOf(rendered.node[k]) },
-      });
-    });
-    for (const [side, i, who] of [['py', 2, 'python'], ['node', 3, 'node']]) {
-      cases.push({
-        name: `LITERAL: J89-5b ${who}: load_grants over the config family, every answer`,
-        kind: 'json',
-        expected: FAMILY.map((row) => [row[0], row[i]]),
+        expected: FAMILY.map((row) => [row[0], row[3]]),
         actual: FAMILY.map((row, k) => [row[0], rendered[side][k]]),
       });
     }
-    notes.push(`J89-5b: ${FAMILY.length} config documents outside the reader's language, each ruled with an outcome-bit companion; per-side literals`);
+    notes.push(`J103-B2: ${FAMILY.length} config documents outside the reader's language, each compared (one reader since R5); per-side literals`);
+
+    // J103-BX (J103-BR m6): the `bantamkit_status` condition for a config broken after start,
+    // compared byte for byte. The decision and the key are `layers.ts`'s `grantsCondition`
+    // (compiled for Python); each side's status surface (`status.ts` `grantsCondition`,
+    // `mcpserver._grants_condition`) only reads its memory's binding. A layered memory is bound on
+    // a valid config, the config is replaced by the family's document, the condition is asked.
+    // WAS: the decision and the key literal written in each status module, compared by no case.
+    const status = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'mcp', 'status.js')).href);
+    const cbeds = { py: [], node: [] };
+    const docs = [['a valid config', 'extra_stores: []\n'], ...FAMILY.map((row) => [row[0], row[1]])];
+    docs.forEach(([, text], k) => {
+      for (const side of ['py', 'node']) {
+        const bed = join(scratch, 'j103-bx-condition', side, String(k));
+        materialise(bed, merge(storeSpec('.bantamkit/memory'), { dirs: ['.bantamkit/g'] }));
+        writeFileSync(join(bed, '.bantamkit', 'config.yaml'), 'extra_stores: []\n');
+        cbeds[side].push(bed);
+      }
+    });
+    const pyCond = ctx.runPython(REF, {
+      op: 'grants_condition',
+      starts: cbeds.py.map(b64),
+      configs: docs.map(([, text]) => b64(text)),
+    }, { HOME: join(scratch, 'probe-home'), BANTAMKIT_MEMORY_DIR: '' }).conditions;
+    const condText = (c, bed) =>
+      c === null ? 'no condition' : c.error ? scrub(answer(c), bed) : `${unb64(c.key)}: ${scrub(unb64(c.sentence), bed)}`;
+    const said = { py: [], node: [] };
+    docs.forEach(([label, text], k) => {
+      const py = condText(pyCond[k], cbeds.py[k]);
+      let nd;
+      try {
+        const memory = mod.Memory.layered(cbeds.node[k]);
+        writeFileSync(join(cbeds.node[k], '.bantamkit', 'config.yaml'), text);
+        const c = status.grantsCondition(memory);
+        nd = c === null ? 'no condition' : `${c.key}: ${scrub(c.sentence, cbeds.node[k])}`;
+      } catch (e) {
+        nd = scrub(`${e?.name}: ${e?.message}`, cbeds.node[k]);
+      }
+      said.py.push(py);
+      said.node.push(nd);
+      cases.push({ name: `J103-BX status condition, a config broken after start: ${label}`, kind: 'string', expected: py, actual: nd });
+    });
+    // The literal: the key and the sentence around the reader's own refusal (the family's fourth
+    // column, `MemoryValidationError: ` dropped), per side; a grant the config names that does
+    // not exist is the reader's refusal too.
+    const NOTICE = (refusal) =>
+      "memory-grants-refused: bantamkit refuses this project's memory grants config, so the MCP server cannot " +
+      `start with it and prompts get no recalled memory until it is fixed: ${refusal}`;
+    const wantCond = docs.map(([label], k) => {
+      if (k === 0) return [label, 'no condition'];
+      const row = FAMILY[k - 1][3];
+      return [label, row.startsWith('grants: ') ? 'no condition' : NOTICE(row.replace(/^MemoryValidationError: /, ''))];
+    });
+    for (const [side, who] of [['py', 'python'], ['node', 'node']]) {
+      cases.push({
+        name: `LITERAL: J103-BX ${who}: the status condition over the config family, every answer`,
+        kind: 'json',
+        expected: wantCond,
+        actual: docs.map(([label], k) => [label, said[side][k]]),
+      });
+    }
+    notes.push(`J103-BX: the status condition over ${docs.length} configs broken after start, compared; per-side literals`);
   }
 
   {

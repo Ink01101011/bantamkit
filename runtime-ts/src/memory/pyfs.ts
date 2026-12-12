@@ -57,6 +57,7 @@ import { randomBytes } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -972,6 +973,63 @@ export function pyWriteBytesExclusive(path: string, text: string): void {
 }
 
 /**
+ * #351 item 1: `pyWriteTextExclusive` (`durable` false: `pyWriteBytesExclusive`) made durable — the
+ * same O_EXCL create and the same bytes, then `os.fsync` of the file before it is closed, so the
+ * rename that follows never publishes a name whose blocks a power cut can still lose. Every byte
+ * is written or a `PyOSError` is thrown (CPython's buffered writer writes all or raises); a failed
+ * fsync is CPython's OSError with no filename, which the caller puts its own path into.
+ */
+export function pyWriteExclusiveSynced(path: string, text: string, newlines: boolean): void {
+  let fd: number;
+  try {
+    fd = openSync(path, 'wx', 0o666);
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+  try {
+    const data = Buffer.from(newlines ? pyNewlineOut(text) : text, 'utf8');
+    let done = 0;
+    while (done < data.length) {
+      const n = writeSync(fd, data, done, data.length - done);
+      if (n <= 0) throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO', errno: -5, syscall: 'write' });
+      done += n;
+    }
+    fsyncSync(fd);
+  } catch (e) {
+    throw asPyOSError(e, undefined, undefined, 'crt');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * #351 item 1: fsync a directory so a rename into it is durable — `retentionfs.ts`'s `fsyncDir`,
+ * the house pattern: POSIX only (Windows cannot open a directory for fsync), best effort, never
+ * throws. Answers whether a sync was made.
+ */
+export function pyFsyncDir(dir: string): boolean {
+  if (process.platform === 'win32') return false;
+  let fd: number;
+  try {
+    fd = openSync(dir, 'r');
+  } catch {
+    return false;
+  }
+  try {
+    fsyncSync(fd);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      /* best effort */
+    }
+  }
+}
+
+/**
  * `Path(path).read_bytes() == text.encode("utf-8")`: does the file hold exactly these bytes? A read
  * the OS refuses is the `PyOSError` CPython's raises (J93-4, `shiftwork.draft`'s existing-brief test).
  */
@@ -1519,13 +1577,12 @@ export function pyHome(): string {
  * `/~/x` and `a/~` are left alone. An MCP host passes `env` verbatim with no shell, so the
  * tilde arrives literal and this is the only thing that expands it — see `_pinned_store`.
  *
- * RULING — `~someone-else`. Python asks the passwd database and resolves any account on the
- * machine (measured: `~root` -> `/var/root`). Node has no `getpwnam`, so this resolves `~`
- * and `~<the current user>` and raises Python's own `RuntimeError` for anything else, where
- * Python would have answered a path. Reproducing it means shelling out to `dscl`/`getent` at
- * runtime — a subprocess, in a pure-Node package, for a spelling of the pin nothing has ever
- * used. Carried as a must-differ case in `tools/conformance/suites/recall-strings.mjs`, so
- * it is re-measured on every run rather than remembered.
+ * `~someone-else`. Node has no `getpwnam`, so this resolves `~` and `~<the current user>`
+ * and raises Python's own `RuntimeError` for anything else. Since J103-B2 (owner ruling
+ * 2026-12-11, "same unless forced"; J102-A F19) the Python adapter refuses it the same way;
+ * it USED to ask the passwd database and resolve any account (measured: `~root` ->
+ * `/var/root`), which was a ruled difference. `tools/conformance/suites/recall-strings.mjs`
+ * compares both runtimes on it.
  */
 export function pyExpanduser(path: string): string {
   const { anchor, parts } = parsePath(path);

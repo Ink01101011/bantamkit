@@ -2110,6 +2110,22 @@ export async function run(ctx) {
     }
   }
 
+  // ---------------------------------- J101-1 (#351): mixed-runtime concurrency on one checkpoint
+  //
+  // 8, 16 and 40 Python and Node processes clock out one unit each at one instant; a herd on a
+  // dead holder's lock with the race windows widened; a holder killed mid-write; a holder slower
+  // than the (shortened) stale window. No update may be lost and nothing may be left behind.
+  // POSIX only (a signal kills the holder; pids are asked about only there).
+  if (process.platform === 'win32') {
+    notes.push('J101-1: the mixed-runtime concurrency scenarios (a SIGKILLed holder, pids) are withheld on win32.');
+  } else {
+    const { j101Concurrency } = await import('../lib/shiftwork_j101.mjs');
+    const root101 = join(ctx.scratch, 'j101-concurrency');
+    const ran101 = await j101Concurrency(ctx, root101);
+    cases.push(...ran101.cases);
+    notes.push(...ran101.notes.map((n) => `J101-1 concurrency ${n}`));
+  }
+
   // ------------------------------------- AS-2: the refusal BIT and the sentence, per side
   //
   // WHY THE SESSIONS ABOVE ARE NOT ENOUGH, IN TWO SEPARATE WAYS.

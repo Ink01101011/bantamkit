@@ -29,7 +29,10 @@
  * POSIX only: the specs plant symlinks and read modes the way the `shiftwork` suite's own symlink
  * session does, and that session is withheld on win32 for the same reason.
  */
-import { mkdirSync, readFileSync, readdirSync, lstatSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, readFileSync, readdirSync, lstatSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { hostname } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
@@ -132,6 +135,8 @@ const OUT = (id = 'N1', status = 'done', over = {}) => ({
 });
 const WRITE = (path, content) => ({ fn: 'write', path, content: b64(content) });
 const AGED = (path, secondsOld) => ({ fn: 'utime', path, t: NOW - secondsOld });
+/** J101-1: `secondsOld` before the REAL clock (AGED is before the fixed NOW, years ago). */
+const AGO = (path, secondsOld) => ({ fn: 'utime', path, ago: secondsOld });
 const ST = () => ({ fn: 'status' });
 const PL = () => ({ fn: 'plan' });
 
@@ -205,13 +210,18 @@ add({
 add({
   name: 'lock/stale-symlink-to-a-stale-file',
   files: ckpt(baseDoc()),
-  calls: [WRITE('real.lock', '1\n'), AGED('real.lock', 100), { fn: 'symlink', to: 'real.lock', link: 'checkpoint.json.lock' }, OUT()],
+  // J101-1: the stale lock's holder is a reaped child (0.40.x-shaped), not pid 1, which is alive and
+  // so, since #351 item 2, keeps a 0.40.x lock for ten stale windows
+  calls: [{ fn: 'lock', path: 'real.lock', pid: 'dead', host: 'none' }, AGED('real.lock', 100), { fn: 'symlink', to: 'real.lock', link: 'checkpoint.json.lock' }, OUT()],
   agree: true,
 });
 add({
   name: 'lock/killed-writer-leftovers-are-ignored',
   files: ckpt(baseDoc()),
-  calls: [WRITE('checkpoint.json.4242.deadbeef.tmp', '{"half":'), WRITE('checkpoint.json.lock', '4242\n'), AGED('checkpoint.json.lock', 100), OUT(), ST()],
+  // J101-1: since #351 item 6 a killed writer's temp is removed under the lock when its pid is
+  // gone or it is older than the window; aged here so the answer does not hang on whether some
+  // process on the host happens to have pid 4242
+  calls: [WRITE('checkpoint.json.4242.deadbeef.tmp', '{"half":'), AGED('checkpoint.json.4242.deadbeef.tmp', 100), WRITE('checkpoint.json.lock', '4242\n'), AGED('checkpoint.json.lock', 100), OUT(), ST()],
   agree: true,
 });
 add({
@@ -752,7 +762,8 @@ const draftSpecs = [];
   dspec('write/checkpoint-with-dot-dot', at({ checkpoint: '@DIR@/x/../job.json' }), [], { agree: true });
   dspec('write/name-300-long', at({ checkpoint: `@DIR@/${'c'.repeat(300)}.json` }), [], { agree: true });
   dspec('write/ticket-id-astral', at({ tickets: [T('\ud83d\ude00')] }), [], { agree: true });
-  dspec('write/stale-lock-is-taken-over', at(), [WRITE('job.json.lock', '1\n'), AGED('job.json.lock', 100)], { agree: true });
+  // J101-1: a reaped child's 0.40.x lock, not pid 1's (alive: ten windows since #351 item 2)
+  dspec('write/stale-lock-is-taken-over', at(), [{ fn: 'lock', path: 'job.json.lock', pid: 'dead', host: 'none' }, AGED('job.json.lock', 100)], { agree: true });
   // groups 14 and 16, settled by J93-2: a NUL or a lone surrogate in a drafted path, or a lone
   // surrogate in a brief's text, is refused before anything is written (the name keeps J93-1's)
   const ds = (name, args, pre = []) => dspec(`settled/${name}`, args, pre, { agree: true });
@@ -794,6 +805,350 @@ const draftSpecs = [];
   });
 }
 
+// ============================================================== J101-1 (#351): lock and write durability
+//
+// Each block below is red on 2ea1bd8e (the tree before #351) and green after; the commit that
+// added it says which item it pins. `fault` and `lock` are the two verbs J101-1 added to both
+// runners: `lock` plants a lock whose holder is a reaped child (`dead`), this process (`live`) or
+// a pid as given, on this host, another one or none (0.40.x's `<pid>\n`); `fault` traces or fails
+// an OS call (`trace`, `lock-write-enospc`, `off` answering the trace).
+const LOCK = (path, pid, host = 'here') => ({ fn: 'lock', path, pid, host });
+const FAULT = (kind) => ({ fn: 'fault', kind });
+const isRefusedAsUnreadable = (v) => typeof v.reason === 'string' && String(v.reason).startsWith('checkpoint unreadable: ');
+const leftIn = (name) => (v, raw, files) => Object.prototype.hasOwnProperty.call(files, name);
+
+// ---- item 7: a checkpoint path of '' or '.' names the working directory. clock_out took the
+// lock `<cwd>.lock` in the PARENT directory before the read refused the path, so a lock held
+// there (here pid 1's, alive, 0.40.x-shaped) made it wait LOCK_WAIT_MS and answer `checkpoint
+// locked by another clock-out`. Now every tool refuses before any lock, with the sentence the
+// read has always answered (an errno sentence, so it is held by its head, not pinned), and the
+// lock in the parent is never touched; draft answers its existing `already exists`.
+for (const [label, cp] of [['empty', ''], ['dot', '.'], ['dot-slash', './']]) {
+  add({
+    name: `j101/working-directory-checkpoint-${label}`,
+    files: { ...ckpt(baseDoc()), 'work/keep': b64('x') },
+    cwd: '@DIR@/work',
+    target: cp,
+    calls: [LOCK('work.lock', 1, 'none'), OUT(), ST(), PL(), IN()],
+    agree: true,
+    literal: [[1, isRefusedAsUnreadable, true], [1, leftIn('work.lock'), true], [2, isRefusedAsUnreadable, true], [3, isRefusedAsUnreadable, true], [4, isRefusedAsUnreadable, true]],
+  });
+}
+// J101-X (item 6 of J101-R): any path whose target is a directory is refused the same way, before
+// any lock or sweep: `..` from `a/b` took `<dir>/a.lock` (here held, so it waited and answered
+// `locked`), and an existing directory `sub` took `sub.lock`. The read's sentence is unchanged.
+for (const [label, cp, cwd, lock] of [
+  ['dot-dot', '..', '@DIR@/a/b', 'a.lock'],
+  ['a-dot-dot', 'x/..', '@DIR@/a/b', 'a/b.lock'],
+  ['existing-directory', '@DIR@/sub', null, 'sub.lock'],
+  ['existing-directory-slash', '@DIR@/sub/', null, 'sub.lock'],
+]) {
+  add({
+    name: `j101/directory-checkpoint-${label}`,
+    files: { ...ckpt(baseDoc()), 'a/b/x/keep': b64('x'), 'sub/keep': b64('x') },
+    ...(cwd ? { cwd } : {}),
+    target: cp,
+    calls: [LOCK(lock, 1, 'none'), OUT(), ST(), PL(), IN()],
+    agree: true,
+    literal: [[1, isRefusedAsUnreadable, true], [1, leftIn(lock), true], [2, isRefusedAsUnreadable, true], [3, isRefusedAsUnreadable, true], [4, isRefusedAsUnreadable, true]],
+  });
+}
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  for (const [label, cp, cwd, lock] of [['dot-dot', '..', '@DIR@/a/b', 'a.lock'], ['existing-directory', '@DIR@/sub', null, 'sub.lock']]) {
+    draftSpecs.push({
+      name: `j101/draft-directory-checkpoint-${label}`,
+      files: { 'a/b/keep': b64('x'), 'sub/keep': b64('x') },
+      ...(cwd ? { cwd } : {}),
+      calls: [LOCK(lock, 1, 'none'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: cp, briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+      agree: true,
+      literal: [[1, (v) => String(v.reason).endsWith(' already exists; shiftwork_draft never overwrites a job'), true], [1, leftIn(lock), true], [1, leftIn('b/a.md'), false]],
+    });
+  }
+}
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  for (const [label, cp] of [['dot', '.'], ['dot-slash', './']]) {
+    draftSpecs.push({
+      name: `j101/draft-working-directory-checkpoint-${label}`,
+      files: { 'work/keep': b64('x') },
+      cwd: '@DIR@/work',
+      calls: [LOCK('work.lock', 1, 'none'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: cp, briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+      agree: true,
+      literal: [[1, leftIn('work.lock'), true], [1, leftIn('b/a.md'), false]],
+    });
+  }
+}
+
+// ---- item 1: the checkpoint's temp is fsynced before the rename and its directory after it
+// (the house pattern, `retentionfs.ts`); a draft does the same for each brief and the checkpoint.
+// The trace names each fsync by the inode it reached; 2ea1bd8e traced the renames alone.
+const TEMP_OF = (name) => `${name}.<pid>.<random>.tmp`;
+add({
+  name: 'j101/fsync-clock-out-temp-then-directory',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('trace'), OUT(), FAULT('off')],
+  agree: true,
+  literal: [[2, (v) => v, [`fsync ${TEMP_OF('checkpoint.json')}`, `rename ${TEMP_OF('checkpoint.json')} -> checkpoint.json`, 'fsync .']]],
+});
+// J101-X (item 2 of J101-R): each of those fsyncs is the call Node's is (libuv's `uv__fs_fsync`):
+// F_FULLFSYNC on darwin, which flushes the drive's cache; 1d62ab44's Python made plain fsync(2)
+// there, which does not, so a power cut could still lose a checkpoint Python had renamed.
+// Windows is not run (no fcntl; both sides call FlushFileBuffers by their sources).
+const SYNC = process.platform === 'darwin' ? 'F_FULLFSYNC' : 'fsync';
+add({
+  name: 'j101/fsync-is-libuvs-call-on-this-platform',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('trace-sync-kind'), OUT(), FAULT('off')],
+  agree: true,
+  literal: [[2, (v) => v, [`${SYNC} ${TEMP_OF('checkpoint.json')}`, `${SYNC} .`]]],
+});
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-fsync-each-temp-then-its-directory',
+    files: {},
+    calls: [FAULT('trace'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }, FAULT('off')],
+    agree: true,
+    literal: [[2, (v) => v, [`fsync ${TEMP_OF('b/a.md')}`, `rename ${TEMP_OF('b/a.md')} -> b/a.md`, 'fsync b', `fsync ${TEMP_OF('job.json')}`, `rename ${TEMP_OF('job.json')} -> job.json`, 'fsync .']]],
+  });
+}
+
+// ---- item 3 (the fence): the lock is taken over by another writer right after this one wrote it
+// (`rob-lock-after-acquire`). 2ea1bd8e wrote anyway, answered ok over the other writer's lock and
+// then unlinked that lock; now the writer finds its bytes gone before the rename, writes nothing,
+// marks its ledger line uncommitted, and leaves the other writer's lock where it is.
+add({
+  name: 'j101/fence-a-robbed-holder-writes-nothing',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('rob-lock-after-acquire'), OUT(), FAULT('off'), ST()],
+  agree: true,
+  literal: [
+    [1, leftIn('checkpoint.json.lock'), true],
+    [1, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true],
+    [1, (v) => String(v.reason).startsWith('checkpoint lock lost to another clock-out, last log line uncommitted: /') && String(v.reason).endsWith('/checkpoint.json.lock'), true],
+  ],
+});
+
+// ---- J101-X (BLOCKER 1 of J101-R): a holder frozen past the cap after its fence finds, when it
+// renames, its lock taken and its temp swept by the taker. 76a5d8a4 answered `checkpoint
+// unwritable, last log line uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`,
+// naming a file that is there; now it answers the lock-lost sentence, and the checkpoint is the
+// taker's (here untouched).
+add({
+  name: 'j101/a-holder-whose-temp-was-swept-answers-lock-lost',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('rob-and-sweep-before-rename'), OUT(), FAULT('off'), ST()],
+  agree: true,
+  literal: [
+    [1, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true],
+    [1, (v) => String(v.reason).startsWith('checkpoint lock lost to another clock-out, last log line uncommitted: /') && String(v.reason).endsWith('/checkpoint.json.lock'), true],
+  ],
+});
+
+// ---- item 3 (the steal): a stale lock is removed only by the waiter holding `<lock>.steal`. A
+// marker whose holder is alive (here this runner's own pid) keeps the lock where it is; one whose
+// holder is dead is cleared, and the lock with it.
+const STEAL_LOCKED = (v) => (v.result === 'ok' ? 'ok' : String(v.reason).startsWith('checkpoint locked by another clock-out') ? 'locked' : v.reason);
+add({
+  name: 'j101/steal-a-live-waiters-marker-keeps-the-lock',
+  files: ckpt(baseDoc()),
+  calls: [LOCK('checkpoint.json.lock', 'dead', 'here'), LOCK('checkpoint.json.lock.steal', 'live', 'here'), OUT('N1', 'done', { lock_wait_ms: 300 })],
+  agree: true,
+  literal: [[2, STEAL_LOCKED, 'locked'], [2, leftIn('checkpoint.json.lock'), true], [2, leftIn('checkpoint.json.lock.steal'), true]],
+});
+add({
+  name: 'j101/steal-a-dead-waiters-marker-is-cleared',
+  files: ckpt(baseDoc()),
+  calls: [LOCK('checkpoint.json.lock', 'dead', 'here'), LOCK('checkpoint.json.lock.steal', 'dead', 'here'), OUT('N1', 'done', { lock_wait_ms: 3000 })],
+  agree: true,
+  literal: [[2, STEAL_LOCKED, 'ok'], [2, leftIn('checkpoint.json.lock'), false], [2, leftIn('checkpoint.json.lock.steal'), false]],
+});
+
+// ---- item 5: writing the holder's line into a new lock fails (here ENOSPC, injected on a write
+// to an open `*.lock`). 2ea1bd8e raised out of clock_out (`OSError` / Node's `Error`) and left the
+// lock behind, blocking every writer for the stale window; now the lock is removed. J101-X (item 5
+// of J101-R): and the call is refused with nothing written (76a5d8a4 went on unlocked and landed).
+const LOCK_UNWRITABLE = (v) => String(v.reason).startsWith('checkpoint lock unwritable, nothing written: /') && String(v.reason).endsWith('.lock');
+add({
+  name: 'j101/lock-write-fails-the-lock-is-removed',
+  files: ckpt(baseDoc()),
+  calls: [FAULT('lock-write-enospc'), OUT(), FAULT('off'), ST()],
+  agree: true,
+  literal: [
+    [1, (v) => v.result, 'error'],
+    [1, LOCK_UNWRITABLE, true],
+    [1, leftIn('checkpoint.json.lock'), false],
+    [1, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true],
+    [1, leftIn('checkpoint.json.log.jsonl'), false],
+  ],
+});
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-lock-write-fails-the-lock-is-removed',
+    files: {},
+    calls: [FAULT('lock-write-enospc'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }, FAULT('off')],
+    agree: true,
+    literal: [[1, (v) => v.result, 'error'], [1, LOCK_UNWRITABLE, true], [1, leftIn('job.json.lock'), false], [1, leftIn('job.json'), false], [1, leftIn('b/a.md'), false]],
+  });
+}
+
+// ---- item 2: a lock is judged by its holder. One that names this host and a pid no process
+// holds (a reaped child) is a dead holder's and is taken at once; 2ea1bd8e judged by mtime alone
+// and waited LOCK_WAIT_MS. A live holder here, any holder on another host, a 0.40.x lock
+// (`<pid>\n`: no host, so its pid proves nothing) and an unreadable one are judged by age; a
+// 0.40.x lock whose pid is alive here is given ten windows, because 0.40.x never refreshes it.
+const LOCKED = 'error: checkpoint locked by another clock-out, nothing written: <dir>/checkpoint.json.lock';
+const lockSpec = (name, setup, step1) =>
+  add({
+    name: `j101/lock-${name}`,
+    files: ckpt(baseDoc()),
+    calls: [...setup, OUT('N1', 'done', { lock_wait_ms: 300 })],
+    agree: true,
+    literal: [[setup.length, LOCK_ANSWER, step1]],
+  });
+// J101-X: `foreign` is the refusal of a lock path holding a file no clock-out wrote (item 3 of J101-R)
+const LOCK_ANSWER = (v) =>
+  v.result === 'ok'
+    ? 'ok'
+    : String(v.reason).startsWith('checkpoint locked by another clock-out')
+      ? 'locked'
+      : String(v.reason).startsWith('checkpoint lock is a file no clock-out wrote, nothing written: ')
+        ? 'foreign'
+        : v.reason;
+// J101-X (BLOCKER 1 of J101-R): a live holder on this host is never taken by age alone below
+// LOCK_LIVE_CAP_WINDOWS (10) windows; 76a5d8a4 took it past one window, which let a holder frozen
+// after its fence overwrite the taker's update. Past the cap it is taken (a reused pid).
+lockSpec('live-holder-on-this-host-past-one-window-is-waited-on', [LOCK('checkpoint.json.lock', 'live', 'here'), AGO('checkpoint.json.lock', 100)], 'locked');
+lockSpec('live-holder-on-this-host-past-the-cap-is-taken', [LOCK('checkpoint.json.lock', 'live', 'here'), AGO('checkpoint.json.lock', 400)], 'ok');
+lockSpec('dead-holder-on-this-host-is-taken-at-once', [LOCK('checkpoint.json.lock', 'dead', 'here')], 'ok');
+lockSpec('live-holder-on-this-host-is-waited-on', [LOCK('checkpoint.json.lock', 'live', 'here')], 'locked');
+lockSpec('dead-pid-on-another-host-is-waited-on', [LOCK('checkpoint.json.lock', 'dead', 'other')], 'locked');
+lockSpec('dead-pid-on-another-host-past-the-window-is-taken', [LOCK('checkpoint.json.lock', 'dead', 'other'), AGO('checkpoint.json.lock', 100)], 'ok');
+lockSpec('0.40-lock-with-a-dead-pid-is-waited-on', [LOCK('checkpoint.json.lock', 'dead', 'none')], 'locked');
+lockSpec('0.40-lock-with-a-live-pid-past-one-window-is-waited-on', [LOCK('checkpoint.json.lock', 'live', 'none'), AGO('checkpoint.json.lock', 100)], 'locked');
+lockSpec('0.40-lock-with-a-live-pid-past-ten-windows-is-taken', [LOCK('checkpoint.json.lock', 'live', 'none'), AGO('checkpoint.json.lock', 400)], 'ok');
+// J101-X (item 3 of J101-R): a lock path holding a file no clock-out wrote (a user's `yarn.lock`
+// beside a checkpoint named `yarn`) is refused at once and kept, fresh or old: 76a5d8a4 waited on a
+// fresh one and REMOVED an old one, then wrote. An empty lock, and a lock half written (a prefix of
+// the format), are a clock-out's and keep their answers.
+lockSpec('garbage-lock-is-refused-and-kept', [WRITE('checkpoint.json.lock', 'not a pid\n')], 'foreign');
+lockSpec('pid-zero-lock-is-refused-and-kept', [WRITE('checkpoint.json.lock', '0\nh\n0123456789abcdef\n')], 'foreign');
+lockSpec('a-users-old-lock-file-is-refused-and-kept', [WRITE('checkpoint.json.lock', '# yarn lockfile v1\n'), AGO('checkpoint.json.lock', 3600)], 'foreign');
+lockSpec('an-old-empty-lock-is-taken', [WRITE('checkpoint.json.lock', ''), AGO('checkpoint.json.lock', 3600)], 'ok');
+lockSpec('an-old-half-written-lock-is-taken', [WRITE('checkpoint.json.lock', '4242\nho'), AGO('checkpoint.json.lock', 3600)], 'ok');
+add({
+  name: 'j101/a-users-lock-file-is-never-removed',
+  files: ckpt(baseDoc()),
+  calls: [WRITE('checkpoint.json.lock', '# yarn lockfile v1\n'), AGO('checkpoint.json.lock', 3600), OUT('N1', 'done', { lock_wait_ms: 300 })],
+  agree: true,
+  literal: [[2, leftIn('checkpoint.json.lock'), true], [2, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true]],
+});
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-a-users-lock-file-is-never-removed',
+    files: {},
+    calls: [WRITE('job.json.lock', '# yarn lockfile v1\n'), AGO('job.json.lock', 3600), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+    agree: true,
+    literal: [[2, (v) => v.result, 'error'], [2, leftIn('job.json.lock'), true], [2, leftIn('job.json'), false], [2, leftIn('b/a.md'), false]],
+  });
+}
+
+// ---- item 6: under the lock, a killed writer's `<checkpoint>.<pid>.<8 hex>.tmp` is removed when
+// its pid is provably gone (99999999: past every host's pid_max, so kill(pid, 0) is ESRCH on both
+// runtimes) or it is older than the stale window; a live writer's young temp (pid 1, always
+// alive), another checkpoint's temp, a name that is not the pattern and a directory are left.
+// 2ea1bd8e left every one of them.
+const SWEEP_SETUP = [
+  WRITE('checkpoint.json.99999999.0badc0de.tmp', '{"half":'),
+  WRITE('checkpoint.json.1.0badc0de.tmp', '{"half":'),
+  WRITE('checkpoint.json.1.0badc0df.tmp', '{"half":'),
+  AGO('checkpoint.json.1.0badc0df.tmp', 100),
+  WRITE('other.json.99999999.0badc0de.tmp', '{"half":'),
+  WRITE('checkpoint.json.99999999.notahex.tmp', '{"half":'),
+  { fn: 'mkdir', path: 'checkpoint.json.99999999.0badc0dd.tmp' },
+];
+add({
+  name: 'j101/sweep-a-dead-or-old-writers-temp-only',
+  files: ckpt(baseDoc()),
+  calls: [...SWEEP_SETUP, OUT()],
+  agree: true,
+  literal: [
+    [SWEEP_SETUP.length, (v) => v.result, 'ok'],
+    [SWEEP_SETUP.length, leftIn('checkpoint.json.99999999.0badc0de.tmp'), false],
+    [SWEEP_SETUP.length, leftIn('checkpoint.json.1.0badc0df.tmp'), false],
+    [SWEEP_SETUP.length, leftIn('checkpoint.json.1.0badc0de.tmp'), true],
+    [SWEEP_SETUP.length, leftIn('other.json.99999999.0badc0de.tmp'), true],
+    [SWEEP_SETUP.length, leftIn('checkpoint.json.99999999.notahex.tmp'), true],
+  ],
+});
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-sweep-a-dead-writers-temp',
+    files: {},
+    calls: [WRITE('job.json.99999999.0badc0de.tmp', '{"half":'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+    agree: true,
+    literal: [[1, (v) => v.result, 'draft'], [1, leftIn('job.json.99999999.0badc0de.tmp'), false]],
+  });
+}
+
+// ---- J101-X (item 4 of J101-R): a draft to `<existing>/` (a trailing separator) overwrote the
+// job there: `lexists` answered false (ENOTDIR) while the rename landed on the file itself. It is
+// now refused as the name without the separator is, and the job is left byte for byte.
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-to-an-existing-job-with-a-trailing-slash-is-refused',
+    files: ckpt(baseDoc()),
+    calls: [{ fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/checkpoint.json/', briefs_dir: '@DIR@/b', write: true }, now: NOW }],
+    agree: true,
+    literal: [
+      [0, (v) => String(v.reason).endsWith('/checkpoint.json/ already exists; shiftwork_draft never overwrites a job'), true],
+      [0, (v, _raw, files) => files['checkpoint.json'] === ckpt(baseDoc())['checkpoint.json'], true],
+      [0, leftIn('b/a.md'), false],
+    ],
+  });
+}
+
+// ---- J101-X (item 7 of J101-R): a draft is fenced as clock_out is. Its lock is taken over right
+// after it wrote it (`rob-lock-after-acquire`): 76a5d8a4 renamed the checkpoint anyway (`draft`),
+// over whatever the new holder made; now it writes the briefs it had, no checkpoint, and answers
+// the lock-lost sentence, leaving the other writer's lock.
+{
+  const JOB = { id: 'job-x', goal: 'ship', done_definition: 'shipped', constraints: ['c'] };
+  const REPO = { branch: 'b', head_sha: 'abc1234', dirty: false };
+  const T = { id: 'a', title: 'do a', role: 'implementer', verify: 'v-a', data_shape: 'a.json', brief: 'Build a.' };
+  draftSpecs.push({
+    name: 'j101/draft-fence-a-robbed-holder-writes-no-checkpoint',
+    files: {},
+    calls: [FAULT('rob-lock-after-acquire'), { fn: 'draft', args: { job: JOB, tickets: [T], repo: REPO, checkpoint: '@DIR@/job.json', briefs_dir: '@DIR@/b', write: true }, now: NOW }, FAULT('off')],
+    agree: true,
+    literal: [
+      [1, (v) => v.result, 'error'],
+      [1, (v) => String(v.reason).startsWith('checkpoint lock lost to another clock-out, checkpoint not written: /') && String(v.reason).endsWith('/job.json.lock'), true],
+      [1, leftIn('job.json'), false],
+      [1, leftIn('job.json.lock'), true],
+    ],
+  });
+}
+
 export const J93_SPECS = specs;
 export const J93_DRAFT_SPECS = draftSpecs;
 
@@ -826,6 +1181,166 @@ function normal(step) {
 
 const withDir = (v, dir) => JSON.parse(JSON.stringify(v).split('@DIR@').join(dir.replace(/\\/g, '\\\\').replace(/"/g, '\\"')));
 
+// ---- J101-1 (#351): the lock a spec plants, and the OS calls a spec traces or fails, per side.
+
+/**
+ * A pid no process holds: a child this harness started and reaped. Each side makes its own, so
+ * the snapshot masks it (`<dead>`), as it masks this process's own pid (`<live>`) and the host.
+ */
+function deadPid() {
+  const r = spawnSync(process.execPath, ['-e', '0']);
+  return r.pid;
+}
+
+/**
+ * `{fn: 'lock', path, pid, host, nonce}`: plant `path` as a lock file. `pid` is `dead`, `live` (this
+ * process) or a number; `host` is `here`, `other` or `none` (a 0.40.x lock: `<pid>\n` alone); the
+ * nonce, when asked for, is a fixed one. `raw` plants the bytes as given instead.
+ */
+function lockText(call, subs) {
+  if (call.raw !== undefined) return Buffer.from(call.raw, 'base64');
+  let pid = call.pid;
+  if (pid === 'dead') {
+    pid = deadPid();
+    subs.set(String(pid), '<dead>');
+  } else if (pid === 'live') {
+    pid = process.pid;
+    subs.set(String(pid), '<live>');
+  }
+  if (call.host === 'none') return `${pid}\n`;
+  const host = call.host === 'here' ? hostname() : 'host-that-is-not-this-one.invalid';
+  if (call.host === 'here') subs.set(host, '<host>');
+  return `${pid}\n${host}\n${'0123456789abcdef'}\n`;
+}
+
+/** The snapshot with every lock-like file's pids and host masked (`lockText`). */
+function masked(files, subs) {
+  if (subs.size === 0) return files;
+  const out = {};
+  for (const [name, content] of Object.entries(files)) {
+    if (!/\.(lock|steal)$/.test(name) || content.startsWith('->')) {
+      out[name] = content;
+      continue;
+    }
+    const text = Buffer.from(content, 'base64').toString('utf8');
+    const lines = text.split('\n').map((line) => subs.get(line) ?? line);
+    out[name] = Buffer.from(lines.join('\n'), 'utf8').toString('base64');
+  }
+  return out;
+}
+
+/** The name, relative to `root`, of the entry under it with this inode, or `null`. */
+function nameOfInode(root, ino) {
+  const walk = (d) => {
+    if (lstatSync(d, { bigint: true }).ino === ino) return relative(root, d) || '.';
+    let names = [];
+    try {
+      names = readdirSync(d).sort();
+    } catch {
+      return null;
+    }
+    for (const n of names) {
+      const p = join(d, n);
+      const st = lstatSync(p, { bigint: true });
+      if (st.ino === ino) return relative(root, p);
+      if (st.isDirectory()) {
+        const hit = walk(p);
+        if (hit !== null) return hit;
+      }
+    }
+    return null;
+  };
+  return walk(root);
+}
+
+const TEMP = /\.\d+\.[0-9a-f]{8}\.tmp$/;
+const templess = (name) => (name === null ? '(outside)' : name.replace(TEMP, '.<pid>.<random>.tmp'));
+/** The bytes `rob-lock-after-acquire` puts in a lock: another writer's, on another host. */
+const ROBBER = '1\nrobber.invalid\nfedcba9876543210\n';
+const SAVED = { fsyncSync: fs.fsyncSync, renameSync: fs.renameSync, writeSync: fs.writeSync };
+let tracing = null;
+
+/**
+ * `{fn: 'fault', kind}`: `trace` records each fsync (of what, by inode) and rename under the case
+ * directory; `lock-write-enospc` makes a write to an open `*.lock` file fail ENOSPC; `off` puts the
+ * calls back and answers the trace. Node's own `fs` exports are swapped (`syncBuiltinESMExports`),
+ * so the compiled modules' named imports see it; the reference swaps `os.fsync` / `os.replace` /
+ * `os.write` the same way.
+ */
+function fault(kind, root) {
+  if (kind === 'off') {
+    Object.assign(fs, SAVED);
+    syncBuiltinESMExports();
+    const trace = tracing;
+    tracing = null;
+    return trace;
+  }
+  if (kind === 'trace') {
+    tracing = [];
+    fs.fsyncSync = (fd) => {
+      tracing.push(`fsync ${templess(nameOfInode(root, fs.fstatSync(fd, { bigint: true }).ino))}`);
+      return SAVED.fsyncSync(fd);
+    };
+    const real = fs.realpathSync(root);
+    fs.renameSync = (a, b) => {
+      const inside = (p) => {
+        for (const r of [root, real]) if (String(p).startsWith(`${r}/`)) return templess(relative(r, String(p)));
+        return '(outside)';
+      };
+      tracing.push(`rename ${inside(a)} -> ${inside(b)}`);
+      return SAVED.renameSync(a, b);
+    };
+  } else if (kind === 'trace-sync-kind') {
+    // J101-X (#351, item 2 of J101-R): the call the OS receives for each `fs.fsyncSync`. Node does
+    // not expose it; this is libuv's `uv__fs_fsync` as written: F_FULLFSYNC on darwin (it falls
+    // back to F_BARRIERFSYNC, then fsync(2), only where the file system refuses it), fsync(2)
+    // elsewhere. The reference traces the calls CPython actually makes.
+    tracing = [];
+    const how = process.platform === 'darwin' ? 'F_FULLFSYNC' : 'fsync';
+    fs.fsyncSync = (fd) => {
+      tracing.push(`${how} ${templess(nameOfInode(root, fs.fstatSync(fd, { bigint: true }).ino))}`);
+      return SAVED.fsyncSync(fd);
+    };
+  } else if (kind === 'rob-lock-after-acquire') {
+    // the moment a lock is written, another writer's bytes replace it: a holder robbed at once
+    let robbing = false;
+    fs.writeSync = (fd, ...rest) => {
+      const n = SAVED.writeSync(fd, ...rest);
+      if (robbing) return n;
+      const name = nameOfInode(root, fs.fstatSync(fd, { bigint: true }).ino);
+      if (name !== null && name.endsWith('.lock')) {
+        robbing = true;
+        try {
+          writeFileSync(join(root, name), ROBBER);
+        } finally {
+          robbing = false;
+        }
+      }
+      return n;
+    };
+  } else if (kind === 'rob-and-sweep-before-rename') {
+    // J101-X: a holder frozen past the cap after its fence: by the time it renames, another writer
+    // has taken its lock and swept its temp (the rename's source is gone)
+    fs.renameSync = (a, b) => {
+      if (TEMP.test(String(a)) && !TEMP.test(String(b))) {
+        writeFileSync(`${b}.lock`, ROBBER);
+        fs.unlinkSync(a);
+      }
+      return SAVED.renameSync(a, b);
+    };
+  } else if (kind === 'lock-write-enospc') {
+    fs.writeSync = (fd, ...rest) => {
+      const name = nameOfInode(root, fs.fstatSync(fd, { bigint: true }).ino);
+      if (name !== null && name.endsWith('.lock')) {
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', errno: -28, syscall: 'write' });
+      }
+      return SAVED.writeSync(fd, ...rest);
+    };
+  } else throw new Error(`unknown fault ${kind}`);
+  syncBuiltinESMExports();
+  return null;
+}
+
 /** Run `list` on each side over the same directories; answers `{ py, nd, dirs }`. */
 export async function j93Run(ctx, list, refPath, label) {
   const dist = pathToFileURL(join(ctx.runtimeTs, 'dist', '/'));
@@ -836,7 +1351,8 @@ export async function j93Run(ctx, list, refPath, label) {
     name: s.name,
     dir: dirs[i],
     files: s.files,
-    target: s.target ? s.target.split('@DIR@').join(dirs[i]) : null,
+    target: typeof s.target === 'string' ? s.target.split('@DIR@').join(dirs[i]) : null,
+    cwd: s.cwd ? s.cwd.split('@DIR@').join(dirs[i]) : null,
     calls: list[i].calls.map((c) => {
       const x = withDir(c, dirs[i]);
       return x.fn === 'draft' ? { ...x, args: J(x.args) } : x;
@@ -883,8 +1399,14 @@ export async function j93Run(ctx, list, refPath, label) {
         /* the same setup failure as the reference's */
       }
     }
-    const target = c.target || join(c.dir, 'checkpoint.json');
+    const target = c.target ?? join(c.dir, 'checkpoint.json');
     const steps = [];
+    const home = process.cwd();
+    const subs = new Map();
+    if (c.cwd) {
+      mkdirSync(c.cwd, { recursive: true });
+      process.chdir(c.cwd);
+    }
     for (const call of c.calls) {
       let r;
       try {
@@ -900,6 +1422,7 @@ export async function j93Run(ctx, list, refPath, label) {
             ...(call.agreements ? { agreements: arg(call.agreements) } : {}),
             ...(call.conclusion ? { conclusion: arg(call.conclusion) } : {}),
             ...(call.agent_id ? { agentId: arg(call.agent_id) } : {}),
+            ...(call.lock_wait_ms !== undefined ? { lockWaitMs: call.lock_wait_ms } : {}),
           });
         } else if (call.fn === 'draft') {
           const a = arg(call.args);
@@ -911,14 +1434,24 @@ export async function j93Run(ctx, list, refPath, label) {
           writeFileSync(p, ub(call.content));
         } else if (call.fn === 'mkdir') mkdirSync(join(c.dir, call.path), { recursive: true });
         else if (call.fn === 'symlink') symlinkSync(call.to, join(c.dir, call.link));
-        else if (call.fn === 'utime') utimesSync(join(c.dir, call.path), call.t, call.t);
-        else throw new Error(`unknown j93 fn ${call.fn}`);
+        else if (call.fn === 'utime') {
+          // `ago` (J101-1): seconds before the real clock, for a lock judged by its real age
+          const t = call.ago !== undefined ? Date.now() / 1000 - call.ago : call.t;
+          utimesSync(join(c.dir, call.path), t, t);
+        }
+        else if (call.fn === 'lock') writeFileSync(join(c.dir, call.path), lockText(call, subs));
+        else if (call.fn === 'fault') {
+          const trace = fault(call.kind, c.dir);
+          if (trace !== null) v = parseJson(JSON.stringify(trace));
+        } else throw new Error(`unknown j93 fn ${call.fn}`);
         r = { value: v === null ? null : dumpJson(v) };
       } catch (e) {
         r = { raised: e?.constructor?.name ?? 'Error', msg: String(e?.message ?? e) };
       }
-      steps.push({ r, files: snapshot(c.dir) });
+      steps.push({ r, files: masked(snapshot(c.dir), subs) });
     }
+    fault('off', c.dir);
+    process.chdir(home);
     return { name: c.name, steps };
   });
   for (const d of dirs) rmSync(d, { recursive: true, force: true });

@@ -16,6 +16,7 @@ import pathlib as _pathlib
 import re as _re
 import secrets as _secrets
 import stat as _stat
+import sys as _sys
 import time as _time
 import typing as _typing
 import unicodedata as _unicodedata
@@ -204,7 +205,6 @@ __all__ = [
     "os_error_class_name",
     "parse_frontmatter",
     "parse_json",
-    "parse_native",
     "path_basename",
     "path_dirname",
     "path_join",
@@ -239,6 +239,7 @@ __all__ = [
     "py_scandir_probe",
     "py_search_word",
     "py_split",
+    "split_fact_text",
     "py_strip",
     "py_suffix",
     "py_truthy",
@@ -267,8 +268,7 @@ __all__ = [
     "today_local",
     "write_file_sync",
     "write_sync",
-    "first_token_tab",
-    "parse_config_document",
+    "resolve_implicit_tag",
     "py_cwd",
     "py_expanduser",
     "py_is_absolute",
@@ -1242,11 +1242,39 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
+_F_BARRIERFSYNC = 85  # <sys/fcntl.h> on darwin; the `fcntl` module does not name it
+
+
+def _uv_fsync(fd):
+    """What `fs.fsyncSync` does, libuv's `uv__fs_fsync` (#351, J101-X): on darwin
+    `fcntl(fd, F_FULLFSYNC)`, which asks the drive to flush its own cache (plain fsync(2) there
+    only hands the data to the drive), then, if that fails, `fcntl(fd, F_BARRIERFSYNC)`, then
+    fsync(2); elsewhere fsync(2) (Linux: libuv's `fsync`; Windows: `os.fsync` is `_commit`, which
+    is `FlushFileBuffers`, libuv's call). A failure is the last call's OSError, as libuv reports
+    the last call's error. `fcntl.fcntl` and `os.fsync` are looked up when called, so a test that
+    patches either sees them."""
+    if _sys.platform == "darwin":
+        import fcntl as _fcntl
+
+        try:
+            _fcntl.fcntl(fd, _fcntl.F_FULLFSYNC)
+            return
+        except OSError:
+            pass
+        try:
+            _fcntl.fcntl(fd, _F_BARRIERFSYNC)
+            return
+        except OSError:
+            pass
+    _os.fsync(fd)
+
+
 def fsync_sync(fd, *_):
-    """`fs.fsyncSync(fd)` (J94-4): fsync(2) (`os.fsync`); a failure is CPython's OSError."""
+    """`fs.fsyncSync(fd)` (J94-4): libuv's fsync (`_uv_fsync`: F_FULLFSYNC on darwin, fsync(2)
+    elsewhere, J101-X); a failure is CPython's OSError."""
     if isinstance(fd, bool) or not isinstance(fd, int):
         raise TypeError("ts2py: fs.fsyncSync of anything but a descriptor is outside the subset")
-    _os.fsync(fd)
+    _uv_fsync(fd)
     return _JS_UNDEFINED
 
 
@@ -3044,92 +3072,6 @@ class _JsReadMap(_JsMap):
         raise TypeError("ts2py: writing a Map an index adapter answered is outside the subset")
 
 
-def _native_bantam_error(error):
-    """A `bantamkit.client.BantamError` the hand-written index raised, as the adapter's
-    `BantamError` (a JS Error a compiled `catch` holds) with the same message."""
-    # J89-5: the class already built when there is one. `__getattr__` builds a NEW class on every
-    # direct call, so a module that imported `BantamError` before the first restatement held a
-    # different class, and its `instanceof BantamError` was false for the restated error.
-    cls = globals().get("BantamError") or __getattr__("BantamError")
-    if isinstance(error, cls):
-        return error
-    return cls(str(error))
-
-
-def _native_meta(front):
-    """J90-2: the reference's `hotindex._secondary` read of a native frontmatter
-    (`load_frontmatter`, `{}` where it refuses or reads no mapping), as values the compiled index
-    reads the way the reference read the Python ones: a mapping a dict (its text keys), a list a
-    list, a string or None itself, and any other scalar opaque (`factcodec._Opaque`: not a
-    string to `strList`, its `str()` to `pyText`, as `[str(x) for x in links]` and `_str_list`
-    read them)."""
-    import yaml
-
-    from ..memory.factcodec import _Opaque, load_frontmatter
-
-    def held(value):
-        if value is None or type(value) is str:
-            return value
-        if type(value) is list:
-            return [held(item) for item in value]
-        if type(value) is dict:
-            return {key: held(item) for key, item in value.items() if type(key) is str}
-        return _Opaque(value)
-
-    try:
-        meta = load_frontmatter(front)
-    except (ValueError, yaml.YAMLError):
-        return {}
-    return held(meta) if isinstance(meta, dict) else {}
-
-
-# J90-2: `hotindex.ts`'s NATIVE_EXTRA_LINE, the `m` flag spelled out (JS's four line terminators).
-_NATIVE_EXTRA_LINE = _re.compile("(?:^|[\n\r\u2028\u2029])[ \t]*(?:tags|links):")
-
-
-def parse_native(path, *_):
-    """`parseNative` (runtime-ts/src/storage/nativefact.ts): `divergence.parse_fact`, which it ports
-    for the native shape (J89-5; kept by the #228 ruling). The name, description, type and body it
-    read, as the object the TypeScript returns; its `MemoryValidationError` (a
-    `bantamkit.client.BantamError`) restated as the adapter's `BantamError` with the same message.
-
-    J90-2: and `meta`, which the generated hot index reads a native file's `links` / `tags` from
-    when the frontmatter names one of them (`NATIVE_EXTRA_LINE`): what the reference's index read
-    them with (`hotindex._secondary`: `load_frontmatter` of the same frontmatter, `_native_meta`),
-    `{}` where that refuses. A frontmatter naming neither key is not read twice: its `meta` is
-    `{}`, which nothing reads.
-
-    J90-PF: and `front`, the frontmatter's text (the second of `split("---\\n", 2)`'s three parts
-    of the file read as `pyReadText` reads it, `""` without them), which the hot index tests for
-    `NATIVE_EXTRA_LINE` instead of reading the file a third time; the TypeScript returns the text
-    it parsed."""
-    from ..client import BantamError as _Native
-    from ..memory.divergence import parse_fact
-
-    if not isinstance(path, str):
-        raise TypeError("ts2py: parseNative of anything but a string path is outside the subset")
-    try:
-        stored = parse_fact(path)
-    except _Native as error:
-        raise _native_bantam_error(error) from None
-    meta = {}
-    try:
-        parts = _pathlib.Path(path).read_text(encoding="utf-8").split("---\n", 2)
-    except (OSError, ValueError):
-        parts = []
-    front = parts[1] if len(parts) == 3 else ""
-    if _NATIVE_EXTRA_LINE.search(front):
-        meta = _native_meta(front)
-    return {
-        "name": stored.name,
-        "description": stored.description,
-        "type": stored.type,
-        "body": stored.body,
-        "meta": meta,
-        "front": front,
-    }
-
-
 _FACTFILE = []
 
 
@@ -3150,8 +3092,10 @@ def extra_of(meta, *_):
 
 def _factcodec():
     # J89-4b: inside the bantamkit package the store reads and writes through
-    # `bantamkit.memory.factcodec` (#315's owner ruling: generated + PyYAML fallback); outside it
-    # (ts2py's own tests) the compiled codec alone. Imported late: factcodec imports the store.
+    # `bantamkit.memory.factcodec` (the compiled codec over Python values, its cache, and since
+    # J103-B1 / owner ruling R5 no PyYAML fallback; the `!!set` hold went in J103-B5, ruling Q4);
+    # outside it (ts2py's own tests) the compiled codec alone. Imported late: factcodec imports
+    # the store.
     try:
         from ..memory import factcodec as codec
     except ImportError:
@@ -3161,8 +3105,9 @@ def _factcodec():
 
 def format_fact(fact, *_):
     """`formatFact` (factfile.ts): in bantamkit, `factcodec.held_fact_text` -- the compiled
-    `format_fact`, then `yaml.safe_dump` where it refuses, over the Python values the fact stands
-    for (an opaque value's own object), so the bytes are `fact_text`'s (J89-4b); elsewhere
+    `format_fact` over the Python values the fact stands for (an opaque value's own object), so
+    the bytes are `fact_text`'s (J89-4b), and a value the codec refuses raises its sentence, as
+    Node's does (J103-B1, owner ruling R5: no `yaml.safe_dump` fallback); elsewhere
     `_generated/factfile.py`'s, compiled from it."""
     codec = _factcodec()
     if codec is None:
@@ -3177,9 +3122,10 @@ def lifecycle_of(meta, *_):
 
 def parse_frontmatter(front, *_):
     """`parseFrontmatter` (factfile.ts): in bantamkit, `factcodec.held_frontmatter` -- what
-    `load_frontmatter` reads (the compiled codec, then PyYAML where it refuses), in the codec's
-    shape, a PyYAML refusal a JS Error with PyYAML's text (J89-4b); elsewhere
-    `_generated/factfile.py`'s, compiled from it."""
+    `load_frontmatter` reads (the compiled codec, cached, in the codec's shape; J89-4b). Since
+    J103-B1 (owner ruling R5) a frontmatter the codec refuses raises its `FactParseError`, as
+    Node's does (a `!!set` value too since J103-B5, owner ruling Q4: the named hold is gone).
+    Elsewhere `_generated/factfile.py`'s, compiled from it."""
     codec = _factcodec()
     if codec is None:
         return _factfile("parse_frontmatter")(front)
@@ -3188,9 +3134,16 @@ def parse_frontmatter(front, *_):
 
 def parse_frontmatter_codec(front, *_):
     """`parseFrontmatterCodec` (factfile.ts, J94-4): `_generated/factfile.py`'s `parse_frontmatter`
-    alone, with no PyYAML fallback (the skill file's reader: owner ruling 2026-11-30, Python as
-    Node), so a frontmatter the codec refuses raises its `FactParseError` as Node's does."""
+    alone, with no PyYAML fallback (the hook's native mirror reads with it, J103-B1), so a
+    frontmatter the codec refuses raises its `FactParseError` as Node's does."""
     return _factfile("parse_frontmatter")(front)
+
+
+def parse_frontmatter_flat(front, *_):
+    """`parseFrontmatterFlat` (factfile.ts, J103-B6): `_generated/factfile.py`'s
+    `parse_frontmatter_flat` alone, the #120 language `parseFrontmatter` had before J103-B6, with
+    no PyYAML fallback (the skill file's reader: owner ruling 2026-11-30, Python as Node)."""
+    return _factfile("parse_frontmatter_flat")(front)
 
 
 def is_text_key(key, *_):
@@ -3223,6 +3176,11 @@ def py_list(value, *_):
 def py_split(text, sep, maxsplit, *_):
     """`pySplit` (factfile.ts): `_generated/factfile.py`'s, compiled from it."""
     return _factfile("py_split")(text, sep, maxsplit)
+
+
+def split_fact_text(text, *_):
+    """`splitFactText` (factfile.ts, J103-B6): `_generated/factfile.py`'s, compiled from it."""
+    return _factfile("split_fact_text")(text)
 
 
 def py_truthy(value=_JS_UNDEFINED, *_):
@@ -3911,106 +3869,17 @@ def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
 
 # ------------------------------------------------------------ J89-5b (#316 G3 U3): layers
 #
-# The grants config is read by PyYAML, as `load_grants` always read it: the orchestrator's ruling
-# on J89-5's stop (option b), following the owner's #315 ruling for fact files. `firstTokenTab`
-# and `parseConfigDocument` (runtime-ts/src/memory/grantconfig.ts) are the port's reduction of
-# `yaml.safe_load`; here they are `yaml.safe_load` itself.
-
-#: PyYAML's own wording for a tab where a token would start (job65/#158), matched exactly as the
-#: reference's `_TAB_PROBLEM` is, so a PyYAML that rewords it falls back to the generic sentence.
-_TAB_PROBLEM = "found character '\\t' that cannot start any token"
-
-# One text's `yaml.safe_load` outcome, `(text, value, error)`: `loadGrants` asks `firstTokenTab`
-# and then `parseConfigDocument` of the same text, and the reference loads it once.
-_GRANT_CONFIG = []
-
-#: J89-5d: the reason `load_grants` gives for a config nested past CPython's recursion limit.
-_GRANT_TOO_DEEP = "the document is nested too deeply to read"
+# J103-B2 (owner ruling R5, 2026-12-11): the grants config is no longer read by PyYAML.
+# `runtime-ts/src/memory/grantconfig.ts` is compiled with layers.ts, so `firstTokenTab` and
+# `parseConfigDocument` are generated code and their adapters (`yaml.safe_load`) are retired. Its
+# one import outside the call is the codec's resolver, below.
 
 
-class _GrantConfigUnreadable(Exception):
-    """A config `yaml.safe_load` raised on with something other than a `yaml.YAMLError` (J89-5d):
-    refused through the same `invalid memory config <path>: <reason>` sentence."""
+def resolve_implicit_tag(value, *_):
+    """`resolveImplicitTag` (memory/pyyaml.ts): `_generated/pyyaml.py`'s, compiled from it."""
+    from .pyyaml import resolve_implicit_tag as resolve
 
-
-def _grant_config_load(text):
-    if _GRANT_CONFIG and _GRANT_CONFIG[0][0] == text:
-        return _GRANT_CONFIG[0][1], _GRANT_CONFIG[0][2]
-    import yaml
-
-    value, error = None, None
-    try:
-        value = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        error = e
-    except RecursionError:
-        # J89-5d (ruled: a crash is a bug): a document nested past CPython's limit is refused by
-        # name, as every other config refusal is, instead of leaving `load_grants` raw.
-        error = _GrantConfigUnreadable(_GRANT_TOO_DEEP)
-    except ValueError as e:
-        # J89-5d: a scalar PyYAML resolves but cannot construct (an implicit timestamp such as
-        # `2001-02-30` or `25:00:00`, an int past CPython's 4,300-digit limit) is refused with
-        # CPython's own reason, as a `yaml.YAMLError` is -- 3.12's, which the port spells (J90-P8F:
-        # 3.14 rewrote the timestamp sentences, gh-109798; `stdlib312.pin_datetime_error`).
-        error = _GrantConfigUnreadable(str(_stdlib312().pin_datetime_error(e)))
-    _GRANT_CONFIG[:] = [(text, value, error)]
-    return value, error
-
-
-def first_token_tab(text, *_):
-    """`firstTokenTab` (grantconfig.ts): the 1-based `[line, column]` of the tab PyYAML refused,
-    read off its `ScannerError`'s mark as the reference's `_token_tab` reads it, or null. An
-    exception that is not a `yaml.YAMLError` (the reference never caught one) is raised here, out
-    of `loadGrants`, as it left `load_grants`."""
-    if not isinstance(text, str):
-        raise TypeError("ts2py: firstTokenTab of anything but a string is outside the subset")
-    import yaml.scanner
-
-    try:
-        _, error = _grant_config_load(text)
-    except BaseException:
-        _GRANT_CONFIG.clear()
-        raise
-    if not isinstance(error, yaml.scanner.ScannerError) or error.problem != _TAB_PROBLEM:
-        return None
-    mark = error.problem_mark
-    if mark is None:
-        return None
-    return [mark.line + 1, mark.column + 1]
-
-
-def _config_item(item):
-    # J89-5d: a string holding NUL (PyYAML decodes `"\0"`) names no path, so it is not one: the
-    # validator refuses the list (`extra_stores must be a list of paths`) where `Path.resolve`
-    # raised a raw `ValueError` out of `load_grants`.
-    if isinstance(item, str) and "\0" not in item:
-        return {"kind": "str", "value": item}
-    return {"kind": "other", "value": None}
-
-
-def parse_config_document(text, *_):
-    """`parseConfigDocument` (grantconfig.ts): `yaml.safe_load(text)` as the `ConfigDocument` the
-    compiled validator reads (the adapter row says how each shape converts); a `yaml.YAMLError` is
-    a `_JsError` whose message is `str(e)`, the text `load_grants` interpolates."""
-    if not isinstance(text, str):
-        raise TypeError("ts2py: parseConfigDocument of anything but a string is outside the subset")
-    value, error = _grant_config_load(text)
-    _GRANT_CONFIG.clear()
-    if error is not None:
-        raise _JsError(str(error))
-    if value is None:
-        return {"kind": "null"}
-    if not isinstance(value, dict):
-        return {"kind": "other"}
-    entries = _JsMap()
-    for key, entry in value.items():
-        if type(key) is not str:
-            continue
-        if isinstance(entry, list):
-            entries.set(key, {"kind": "seq", "items": [_config_item(i) for i in entry]})
-        else:
-            entries.set(key, {"kind": "other", "value": None})
-    return {"kind": "mapping", "entries": entries}
+    return resolve(value)
 
 
 def py_is_file(path, *_):
@@ -4145,9 +4014,32 @@ def py_cwd(*_):
     return str(_pathlib.Path.cwd())
 
 
+def _current_user_name():
+    # The account name Node's `os.userInfo().username` gives (libuv: the passwd entry of the
+    # effective uid on POSIX; the process token's user on Windows, where `USERNAME` is what
+    # CPython's `ntpath.expanduser` compares), or None when there is no entry.
+    if _os.name == "nt":
+        return _os.environ.get("USERNAME")
+    import pwd
+
+    try:
+        return pwd.getpwuid(_os.geteuid()).pw_name
+    except KeyError:
+        return None
+
+
 def py_expanduser(path, *_):
-    """`pyExpanduser` (pyfs.ts): `str(Path(path).expanduser())`, its `RuntimeError` included."""
-    return str(_pathlib.Path(path).expanduser())
+    """`pyExpanduser` (pyfs.ts): `str(Path(path).expanduser())`, its `RuntimeError` included.
+
+    J103-B2 (owner ruling 2026-12-11, "same unless forced"; J102-A F19): `~<another user>` is
+    refused with the `RuntimeError` CPython raises for an unknown user, as Node refuses it (Node
+    has no `getpwnam`). `~` and `~<the current user>` expand as before."""
+    p = _pathlib.Path(path)
+    first = p.parts[0] if p.parts else ""
+    if not (p.drive or p.root) and first[:1] == "~" and first != "~":
+        if first[1:] != _current_user_name():
+            raise RuntimeError("Could not determine home directory.")
+    return str(p.expanduser())
 
 
 def py_is_absolute(path, *_):
@@ -4719,7 +4611,7 @@ def _fsync_dir(directory):
     except OSError:
         return
     try:
-        _os.fsync(fd)
+        _uv_fsync(fd)
         retentionFs.syncs += 1
     except OSError:
         pass
@@ -4754,7 +4646,7 @@ class _RetentionFs(_JsObject):
             with open(tmp, "wb") as handle:
                 handle.write(gz)
                 handle.flush()
-                _os.fsync(handle.fileno())
+                _uv_fsync(handle.fileno())
                 self.syncs += 1
             _os.replace(tmp, target)
             _fsync_dir(directory)
@@ -5169,6 +5061,47 @@ def py_write_bytes_exclusive(path, text, *_):
     with _pathlib.Path(path).open("xb") as handle:
         handle.write(text.encode("utf-8"))
     return _JS_UNDEFINED
+
+
+def py_write_exclusive_synced(path, text, newlines, *_):
+    """`pyWriteExclusiveSynced` (pyfs.ts, #351 item 1): `py_write_text_exclusive` (`newlines`) or
+    `py_write_bytes_exclusive`, then the buffer flushed and `os.fsync` of the descriptor before the
+    close, so the rename that follows publishes blocks that are on the disk. The OSError of the
+    open, the write or the fsync is CPython's own, as before."""
+    target = _pathlib.Path(path)
+    if newlines:
+        with target.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            _uv_fsync(handle.fileno())
+    else:
+        with target.open("xb") as handle:
+            handle.write(text.encode("utf-8"))
+            handle.flush()
+            _uv_fsync(handle.fileno())
+    return _JS_UNDEFINED
+
+
+def py_fsync_dir(directory, *_):
+    """`pyFsyncDir` (pyfs.ts, #351 item 1): the reference's `_fsync_dir` (retention), best effort:
+    POSIX only, the directory opened read-only and fsynced, any OSError swallowed; whether a sync
+    was made."""
+    if _os.name == "nt":
+        return False
+    try:
+        fd = _os.open(directory, _os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        _uv_fsync(fd)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            _os.close(fd)
+        except OSError:
+            pass
 
 
 def py_read_bytes_equal(path, text, *_):
@@ -6461,3 +6394,76 @@ def su_exited_non_zero(code, *_):
 def su_join_lines(lines, *_):
     """`joinLines(lines)`: `"\\n".join(lines)`."""
     return "\n".join(lines)
+
+
+# #351 (J101-1): runtime-ts/src/lockhost.ts, what the checkpoint lock asks of the host.
+
+
+def lock_host_name(*_):
+    """`lockHostName` (lockhost.ts): `os.hostname()`, which is gethostname(2), as
+    `socket.gethostname()` is; '' when it fails."""
+    import socket as _socket
+
+    try:
+        return _socket.gethostname()
+    except OSError:
+        return ""
+
+
+def pid_alive(pid, *_):
+    """`pidAlive` (lockhost.ts): `kill(pid, 0)` — False only for ESRCH, True for a process that
+    exists (EPERM included), None when nothing can be said: Windows (where `os.kill` would
+    TERMINATE the process, so it is never called there) or a pid outside 1..2**31-1."""
+    if _os.name == "nt":
+        return None
+    if isinstance(pid, bool) or not isinstance(pid, (int, float)) or pid != int(pid):
+        return None
+    pid = int(pid)
+    if pid <= 0 or pid > 2147483647:
+        return None
+    try:
+        _os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+_LOCK_BEATS = {}
+_LOCK_BEAT_COUNT = [0]
+
+
+def beat_start(lock, every_ms, *_):
+    """`beatStart` (lockhost.ts): a daemon thread that sets `lock`'s mtime to now every
+    `every_ms` until `beat_stop`, so a live holder is never older than the stale window however
+    long its clock-out takes; Node runs the same loop on a worker thread. A handle, 0 for none."""
+    import threading as _threading
+
+    if isinstance(every_ms, bool) or not isinstance(every_ms, (int, float)) or not every_ms >= 1:
+        return 0
+    stop = _threading.Event()
+    seconds = int(every_ms) / 1000
+
+    def beat():
+        while not stop.wait(seconds):
+            try:
+                _os.utime(lock)
+            except OSError:
+                pass
+
+    _threading.Thread(target=beat, name="bantamkit-lock-beat", daemon=True).start()
+    _LOCK_BEAT_COUNT[0] += 1
+    handle = _LOCK_BEAT_COUNT[0]
+    _LOCK_BEATS[handle] = stop
+    return handle
+
+
+def beat_stop(handle, *_):
+    """`beatStop` (lockhost.ts): stop the beat `handle` started; any other handle does nothing."""
+    stop = _LOCK_BEATS.pop(handle, None)
+    if stop is not None:
+        stop.set()
+    return _JS_UNDEFINED

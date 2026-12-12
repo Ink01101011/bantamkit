@@ -41,6 +41,7 @@ from bantamkit import (
     workplan,
 )
 from bantamkit._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than
+from bantamkit._generated.layers import grants_condition
 from bantamkit.assets import AssetNotFound, assets_root, load_skill, load_tool_asset
 from bantamkit.client import BantamError
 from bantamkit.contract import (
@@ -980,6 +981,31 @@ def degraded_conditions(memory: Memory, log: EventLog) -> list[Condition]:
         _install_source_condition(_current_install_or_none()),
     )
     return [condition for condition in found if condition is not None]
+
+
+def _grants_condition(memory: Memory) -> Condition | None:
+    """J103-B7 (owner ruling 2026-12-12): the grants config beside the bound project store,
+    read NOW, is refused. A running server read it at start and could not have started on a
+    refused one, so this is a config broken since: the next start refuses, and the prompt hook
+    recalls nothing meanwhile. The sentence is the generated `grants_refused_notice`, the one
+    the hooks show. J103-BX (m6): the decision and the key are the generated `grants_condition`
+    (`layers.ts`), the one `status.ts` asks; only the binding is read here.
+
+    ON DEMAND ONLY (`_report_conditions`), never on the per-call footer: reading the config
+    parses a file and resolves every grant, which `degraded_conditions`' cost excludes. A
+    memory bound with `--store` has no binding, reads no grants and has none.
+    """
+    binding = memory._binding
+    found = grants_condition(None if binding is None else str(binding.path))
+    return None if found is None else Condition(key=found["key"], sentence=found["sentence"])
+
+
+def _report_conditions(memory: Memory, log: EventLog) -> list[Condition]:
+    """What `bantamkit_status` (tool and prompt) reports: `degraded_conditions`, then
+    `_grants_condition`."""
+    grants = _grants_condition(memory)
+    found = degraded_conditions(memory, log)
+    return found if grants is None else [*found, grants]
 
 
 #: #206 Task 11: the `skill_propose` prompt's argument descriptions, by name.
@@ -1951,7 +1977,7 @@ def build_server(memory: Memory, log: EventLog | None = None) -> Any:
             return status_report(
                 memory,
                 log,
-                degraded_conditions(memory, log),
+                _report_conditions(memory, log),
                 len(tools),
                 SERVED_PROMPTS,
                 SERVED_RESOURCE_TEMPLATES,
@@ -2345,7 +2371,7 @@ def build_server(memory: Memory, log: EventLog | None = None) -> Any:
         ),
     )
     def bantamkit_status_prompt(ctx: Context) -> str:
-        conditions = degraded_conditions(memory, log)
+        conditions = _report_conditions(memory, log)
         report = status_report(
             memory,
             log,

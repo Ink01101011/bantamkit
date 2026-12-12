@@ -925,6 +925,212 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     703 calls: 80 answered differently (83 counted then; 3 were the sweep writing `-Infinity` as
     `null`); none does now.
 
+Entries 180-193 land the owner's ruling R5 of 2026-12-11 (#316, J103-B1): the Python package reads
+and writes fact files with the fact-file codec alone, as the npm package does, and no longer falls
+back to PyYAML where the codec refuses. Each new answer is the npm package's (a Python-only value
+in entries 189-193 has no npm counterpart; the answer is the codec's). A store holding one of the
+files below still serves recall and save: the file is skipped and named, and a save lands (#120).
+To keep such a fact readable, rewrite its frontmatter in the plain form each entry shows.
+
+180. **A fact file holding a YAML anchor, alias or merge key is skipped, not read.**
+    `description: &a anchored subject` (and `x: &a [p]` / `y: *a`, `<<: *b`) was read in 0.40;
+    `recall` now skips the file with `malformed fact file <name>.md: "&" starts an anchor — YAML
+    this codec does not implement, so it is refused rather than read as plain text: "&a anchored
+    subject"`, a save lands and names it in `skipped`, and `list_facts` (`bantamkit list`) raises
+    that sentence. Rewrite: write the value out each time (`description: anchored subject`).
+181. **A fact file holding a YAML tag is skipped, not read.** `description: !!str tagged
+    subject` was read as `tagged subject`; it is now skipped with `"!" starts a tag — YAML this
+    codec does not implement, ...`. Rewrite: drop the tag (`description: tagged subject`; quote a
+    value that would read as another type, `'5'`). `!!set` is refused the same way since entry 200.
+182. **A fact file holding a flow mapping is skipped, not read.** `metadata: {type: user}` was
+    read as a mapping; it is now skipped with `"{" starts a flow mapping — YAML this codec does
+    not implement, ...`, and so is a flow sequence holding a nested collection (`[[a]]`).
+    Rewrite: a block mapping, `metadata:` / `  type: user`.
+183. **A frontmatter line that is not a plain `key:` entry is skipped, not read.** A quoted key,
+    `'True': x`, was read as the key `True`; the file is now skipped with `frontmatter line is not
+    a plain "key:" mapping entry: "'True': x"`. Rewrite: an unquoted key (`flag: x`).
+184. **A block sequence inside a nested mapping is skipped, not read.** `metadata:` / `  tags:` /
+    `  - a` was read; the file is now skipped with `frontmatter line is not a plain "key:" mapping
+    entry: "  - a"`. Rewrite: a flow sequence, `  tags: [a, b]`.
+185. **A malformed frontmatter is named in the codec's sentence.** `description: b: c` was skipped
+    as `mapping values are not allowed here` with PyYAML's line, column and caret lines; it is now
+    `a plain scalar containing ": " is not readable YAML — PyYAML rejects it too: "b: c"`, and an
+    unclosed `[1` is `a flow sequence that continues past its line is outside this codec's
+    language: "[1"`. Which files are skipped does not change.
+186. **The session-start hook no longer mirrors a native memory file of entries 180-184.** A
+    Claude Code memory file whose frontmatter only PyYAML read (a flow mapping, a block sequence
+    indented under its key) was mirrored into the project store; it is now skipped as
+    `frontmatter`, and nothing is printed or written for it.
+187. **The hot index skips such a native fact.** A native fact with `metadata: {type: user}` was
+    indexed; `skipped` now names it (`flow.md`) and its neighbours are indexed as before.
+188. **A key YAML reads as another type is kept as its text.** In 0.40's PyYAML read `on:` was the
+    key `True`; the store dropped it then and drops it now (recall, save and the written file are
+    unchanged); `load_frontmatter("on: yes")` was `{True: True}` and is now `{"on": True}`.
+189. **A fact holding the same list or mapping twice is refused, not written with an alias.** An
+    `extra` of `{"a": shared, "b": shared}` was written `a: &id001` / `b: *id001`; the save now
+    raises `YamlEmitError: cannot emit b: the same collection appears twice in one document, which
+    PyYAML writes as an anchor and an alias`. Rewrite: pass a copy (`list(shared)`).
+190. **An integer key, or a digit-string key after another key, is refused.** `{"m": {1: "x"}}`
+    and `{"m": {"b": "y", "1": "x"}}` were written; they now raise `cannot emit key 1 under m: an
+    array-index key is listed first by Object.entries, so the mapping no longer holds its own
+    order`. Rewrite: a key that is not a digit string, or the digit key first.
+191. **A set, tuple or bytes value is refused.** These were written `!!set`, as a list and
+    `!!binary`; they now raise `cannot emit object for key <key>`. Rewrite: a list (`sorted(s)`,
+    `list(t)`) or a string.
+192. **An `IntEnum` value is refused in the codec's sentence.** It raised PyYAML's
+    `RepresenterError: ('cannot represent an object', <E.A: 1>)`; it now raises `YamlEmitError:
+    cannot emit number for key e`. Rewrite: `int(e)`.
+193. **A subclass of `str` is written, and a date given twice is written twice.** A `str`
+    subclass raised `RepresenterError`; it is now written as its text (`s: x`). The same `date`
+    object under two keys was written `a: &id001 2026-01-02` / `b: *id001`; it is now written in
+    full under each key.
+
+Entries 194-197 land the same ruling for the grants config, and J102-A F19 (#316, J103-B2): the
+Python package reads `config.yaml` with the reader compiled from the npm package's
+(`runtime-ts/src/memory/grantconfig.ts`), not with PyYAML, and refuses a store pin naming another
+account's home as the npm package does. Each new answer is the npm package's. A config that is
+refused stops the MCP server at start (`invalid memory config <path>: <reason>`), as the npm
+package's did; the prompt hook then injects no recall and says so only in the hook log. To keep a grant,
+write `config.yaml` as one root `extra_stores:` key holding a block list (`- ../shared`) or a
+one-line flow list (`[../shared, ../other]`) of plain or quoted paths.
+
+194. **A grants config written with YAML the reader does not implement is refused, not granted.**
+    `extra_stores: &a [g]` granted `<config dir>/g` in 0.40; it is now `invalid memory config
+    <path>: extra_stores must be a list of paths`, and so is an aliased or tagged list (`*x`,
+    `!!seq [g]`). A merge key, a `!!map` root and a document on the `---` line are `a tag, an
+    anchor, an alias or a second document is outside this reader`; a `%YAML` or `%TAG` directive,
+    a flow mapping document and a quoted or explicit key are `expected a mapping`; a flow mapping
+    under another key (`a flow mapping is outside this
+    reader`), a flow sequence over lines and a comment touching `]` (`an unterminated flow
+    sequence`), a document end `...`, a nested mapping and a folded item (`line <n> is not a root
+    "key: value" mapping entry`), a BOM, a trailing comma, and an item on the line after its `-`.
+    An anchored or tagged item is read as its text (`- &x g`: `granted store does not exist:
+    <dir>/&x g`), and so is an escape (`"\x67"` is `x67`). Rewrite: the plain form above.
+195. **A refused grants config names the reader's reason, not PyYAML's.** `extra_stores:
+    [unclosed` was `invalid memory config <path>: while parsing a flow sequence` with PyYAML's
+    marks; it is now `invalid memory config <path>: an unterminated flow sequence`. A second
+    document, a block scalar, a list as a key, an empty flow item and a nested sequence are refused
+    in the reader's words; `"g\t"`, `"a\0b"`, `- !!str 3`, `- - g` and `- !!binary Zw==` name
+    the path the reader read (`gt`, `a0b`, `!!str 3`, `- g`, `!!binary Zw==`); a raw NUL in a
+    path is `extra_stores must be a list of paths` (was `unacceptable character #x0000`).
+196. **A grants config holding a value PyYAML could not construct is read.** `k: 2001-02-30`,
+    `2001-02-30: x`, `k: 2001-02-03 25:00:00` and a 5,000-digit int beside `extra_stores: [g]`
+    raised `ValueError` in 0.40 (1.0.0's branch refused them with that reason); `g` is now
+    granted. `extra_stores: [2001-02-30]` is `extra_stores must be a list of paths`. A flow
+    sequence nested 1,000 deep raised `RecursionError` in 0.40; it is now `a nested sequence is
+    outside this reader`, at any depth, in linear time.
+197. **A store pin naming another account's home is refused.** `BANTAMKIT_MEMORY_DIR=~root/mem`
+    resolved through passwd to `/var/root/mem` in 0.40 (then `Permission denied`), and `~root`
+    bound `/var/root`; both now raise `RuntimeError: Could not determine home directory.`, the
+    error an unknown user (`~nobody-here/mem`) always raised. `~` and `~<you>` are unchanged.
+    Rewrite: the absolute path, `/var/root/mem`.
+
+Entries 198 and 199 move two store answers to the npm package's (#316, J103-B3; J102-C row 12,
+J102-A F5).
+
+198. **`VALID_TYPES` is a sorted tuple.** `bantamkit.memory.store.VALID_TYPES` was a `set`, so
+    iterating it gave an order that moved with `PYTHONHASHSEED` (`reference, feedback, user,
+    project` under seed 0); it is now `('feedback', 'project', 'reference', 'user')`, the npm
+    package's order. Membership, `len` and `sorted()` are unchanged; `.add()` and the set operators
+    now fail. Rewrite: `set(VALID_TYPES)` where you need a set.
+199. **A fact file whose `name` is a list or a mapping is malformed.** `name:\n- a\n- b` was read
+    and printed as `['a', 'b']` (the index line `- [[['a', 'b']]] (project) — d`, and `lint` asked
+    to rename the file to `['a', 'b'].md`); it is now `malformed fact file seq.md: name is not a
+    scalar`, raised where any malformed fact file is (`list_facts`, `lint`, `compact`, `recall`)
+    and reported as a skipped file where one is (`save`, the hot index, the recall tool). A mapping (`name:\n  a: 1`, printed `{'a': 1}`) and an empty list
+    are refused the same way; a scalar `name` (`7`, `true`, a date) is still read. Rewrite: a text
+    `name`.
+
+Entry 200 moves the last fact-file answer PyYAML gave to the npm package's (#316, J103-B5; J102-A
+U4, owner ruling Q4).
+
+200. **A fact file holding a `!!set` value is skipped, not read.** `description: !!set {a}` was
+    read and printed as `{'a'}`, an extra key holding one was read, `keywords: !!set {a}` was
+    refused by the store's own check, and `links: !!set {a}` raised `TypeError: 'set' object is
+    not iterable` out of `recall`, `save` and `index_text`, so a save did not land (a regression
+    since 0.40, now closed). The file is now refused as every tag is (entry 181): `malformed fact
+    file <name>.md: "!" starts a tag — YAML this codec does not implement, so it is refused rather
+    than read as plain text: "!!set {a}"`; `recall` raises it, a save lands and names the file in
+    `skipped`, the hot index and the session-start mirror skip it. No fact file is read with
+    PyYAML any more. Rewrite: a list (`links: [a]`) or a text value.
+
+Entries 201-202 close a round trip the fact codec left open: it wrote shapes it then refused on
+read, on both runtimes (#316, J103-B6; driver decision 2026-12-11: a saved fact that cannot be read
+is data loss). No file that read before reads differently.
+
+201. **A fact whose description, link or keyword ends in `---` reads back.** The value is written
+    on a line of its own (`description: a subject---`), and the reader took that line's end for the
+    closing fence, so a save of description `a subject---` left a file every later read refused
+    (`malformed fact file <name>.md: 'type'`), and a link or keyword `link---` read back as `link`.
+    The closing fence is now a line that is `---` alone; a file with no such line splits as before,
+    and so does a hand-written file whose frontmatter line ENDS in `---` before body text when
+    only the old split reads it (J103-BX).
+202. **A hand-written frontmatter key holding nested lists and mappings reads back after a
+    rewrite.** A save that updates a fact rewrites its hand-written keys (`metadata:`,
+    `history:`, ...) as PyYAML writes them, and the reader refused most of what came out: a block
+    list under a nested key (`metadata:\n  tags: [a, b]` is rewritten `  tags:\n  - a\n  - b`), a
+    mapping two levels down, a list or mapping inside a list, a nested multi-line or wrapped
+    scalar, a key outside `[A-Za-z_][A-Za-z0-9_-]*` (`'on':`, `a b:`, `ключ:`, `-x:`, `? <long key>`).
+    So the updated fact dropped out of the store (`malformed fact file ...: frontmatter line is not
+    a plain "key:" mapping entry`). Each now reads as PyYAML reads it; the session-start mirror and
+    the hot index read a native memory file holding one too (it was skipped as `frontmatter`). Still
+    refused, by name: `{}` (owner ruling #120), a key that is an array index (`'7':`), and a list or
+    mapping inside a key the store owns (`links`, `description`, ...).
+203. **A refused grants config is said to the user** (owner ruling 2026-12-12, J103-B7). When
+    `.bantamkit/config.yaml` beside the project store is refused (`extra_stores` not a list of
+    paths, a grant that is not a directory, YAML outside the reader, ...), the server still refuses
+    to start, but the hooks were silent: the session-start hook injected its index and said
+    nothing, and a prompt got no recall and no word why; only `~/.bantamkit/hooks/hook-log.jsonl`
+    held the reason. Now the session-start hook, and a prompt in a session that has not been told,
+    return one Claude Code `systemMessage` (shown to the user, never put into the model's context):
+    `bantamkit refuses this project's memory grants config, so the MCP server cannot start with it
+    and prompts get no recalled memory until it is fixed: invalid memory config <path>: <reason>`.
+    The prompt still gets no recalled memory (a refused config is never read as "no grants"), and
+    its log record is `{"action": "grants-refused", "refusal": ..., "shown": ...}` instead of an
+    `error` record. `bantamkit_status` (tool and prompt) reports a config refused since the server
+    started as a problem in the same sentence; the per-call footer does not read the config.
+204. **A fact file whose `description` or `type` is a list or a mapping is malformed, and so is one
+    whose `links` is a number or `true`** (J103-BX). `description:\n- a\n- b` was read and printed
+    as `['a', 'b']` (a mapping as `{'a': 'b'}`) in the index line, recall and lookup, where the npm
+    package printed `a,b` and `[object Object]`; `type: [project]` (or a metadata `type` holding a
+    list) was refused by `lint` here and passed by the npm package's. `links: 5` made `list_facts`,
+    `lint`, `recall`, `index_text` and `save` raise `TypeError: 'int' object is not iterable` (the
+    memory CLI died with a traceback), against #120's "one unreadable file costs that file, not the
+    save". Each is now `malformed fact file <file>: description is not a scalar` (`type is not a
+    scalar`, `links is not a list`), raised where any malformed fact file is and reported as a
+    skipped file where one is (`save`, the hot index, the recall tool), as entry 199 does for `name`.
+    A `status`, `outcome`, `created` or `last_recalled` holding a list reads as before.
+205. **A fact is not written when its frontmatter would not read back** (J103-BX). A save (or
+    `fact_text`) refuses, in the writer's sentence, an empty mapping anywhere in a hand-written key
+    (`cannot emit top: an empty mapping is written as {}, which does not read back`), a list or
+    mapping inside a key the store owns (`cannot emit links[0]: a list or mapping inside a key the
+    store owns does not read back`; `description`, `type`, `keywords` alike), and a root key that is
+    an array index (`cannot emit key 7: an array-index key is listed first by Object.entries, so the
+    mapping no longer holds its own order`). Each was written, and every later read refused the
+    file (entry 202's "still refused"), so the fact dropped out of the store. `[]` is still written.
+206. **Reply-native is sent beside a refused grants config's notice** (J103-BX). With
+    `BANTAMKIT_REPLY_NATIVE=on`, a prompt not in English under a refused grants config printed the
+    notice only (or nothing, once shown): the reply-native instruction was recorded in the session
+    ledger as sent and never printed, so no later prompt of the session sent it either, even after
+    the config was fixed. It is now in `hookSpecificOutput.additionalContext` beside the
+    `systemMessage`. Recalled memory is still withheld.
+207. **The grants config reader refuses what it misread** (J103-BX). A double-quoted escape other
+    than `\\`, `\"`, `\/` and a backslash before a blank (`"a\tb"`, `"\x41"`, `"\u0041"`, `"\0"`, `"\n"`)
+    is refused (`a double-quoted escape other than \\, \", \/ and a backslash before a blank is
+    outside this reader`); it was kept as written, so `"../a\tb"` granted a directory named with a
+    backslash and a `t`, where 0.40 (PyYAML) read a tab. An anchor, alias or tag opening a value or
+    item (`- &a ../g`, `- *a`, `- !!str ../g`, `base: &x a`) is refused (`a tag, an anchor, an alias or
+    a second document is outside this reader`), a nested item (`- - ../g`) is refused (`a nested
+    sequence is outside this reader`), and a `-` followed by a no-break space is no item (`line <n>
+    is not a root "key: value" mapping entry`); each was read as a path spelled with those
+    characters. A grant is never read that the document did not spell.
+208. **`bantamkit.memory.parse_fact`, `read_store` and `compare_stores` read a fact file as the
+    store does** (J103-BX): split at the closing `---` line (`split_fact_text`) and read by the
+    package's own codec, not `str.split` and PyYAML. A description ending in `---` that the store
+    saved now reads (it was refused, `no 'type' at the top level`), a link `x---` no longer turns the
+    body into `---\n\nb`, and a file the store refuses (an anchor, a tag) is refused as malformed
+    (it was read).
+
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
 (#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
@@ -1021,6 +1227,112 @@ exit codes, the order of stdout and stderr, the installer's argv and the record'
 (0600, now on both packages) are what 0.40 printed and wrote, but for the whitespace stripped from
 the index's version and the installer's words (entry 97, ruled 2026-12-10) and the nestings past
 the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure build.
+
+120. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). `clock_out`
+     on the working directory took `<cwd>.lock` in its PARENT before the read refused the path:
+     when another writer held a file of that name it waited `LOCK_WAIT_MS` (5 s) and answered
+     `checkpoint locked by another clock-out, nothing written: <parent>/<cwd>.lock`, and otherwise
+     created and removed that file. It now answers `checkpoint unreadable: [Errno 21] Is a
+     directory: '.'` at once, the answer it gave without such a file, and touches nothing outside
+     the directory. `draft` with `checkpoint` `.` or `./` answers `checkpoint . already exists;
+     shiftwork_draft never overwrites a job` at once, where it answered the lock sentence.
+121. **A lock whose holder line cannot be written is removed** (#351 item 5). When writing the pid
+     into a new `<checkpoint>.lock` failed (`ENOSPC`, `EIO`), `clock_out` and `draft` raised
+     `OSError: [Errno 28] No space left on device` and left the lock behind, so every writer was
+     refused for the next 30 s. The lock is now removed and the call is refused with nothing
+     written (entry 131).
+122. **A lock is judged by its holder first** (#351 item 2). A lock now holds
+     `<pid>\n<host>\n<16 hex>\n` (0.40 wrote `<pid>\n`; the first line is still the pid). A lock
+     that names this host and a pid no process holds (`kill(pid, 0)` answers ESRCH) is a dead
+     holder's and is taken over at once, where 0.40 waited 5 s and answered `checkpoint locked
+     by another clock-out, nothing written: <lock>` for the 30 s after the holder died. Any other
+     lock is judged by its age, as before. A 0.40 lock (`<pid>\n`) whose pid is alive on this host
+     is given ten stale windows (5 minutes), where 0.40 took it over after one (30 s): between the
+     two, `clock_out` now answers the lock sentence. Windows never asks about a pid (age alone).
+123. **A writer whose lock was taken writes nothing** (#351 item 3). A clock-out whose lock was
+     taken over while it ran (it was frozen past the window, or a 0.40 waiter took it) renamed
+     its checkpoint over the other writer's, answered `ok`, and then removed the OTHER writer's
+     lock. It now answers `checkpoint lock lost to another clock-out, last log line uncommitted:
+     <lock>` (a new sentence), writes no checkpoint, marks its accounting line `uncommitted` as a
+     failed write does (so the retry is accepted), and leaves the other writer's lock. A stale lock
+     is taken over by one waiter at a time (`<lock>.steal`, created exclusively), so two waiters
+     no longer both hold it: 8 processes on a dead holder's lock lost 6 of 8 updates on 0.40.0.
+     The check and the rename are two steps: on one host a holder frozen between them keeps its
+     lock (entry 127); a holder on another host sharing the directory (NFS) frozen there past
+     30 s can still overwrite the writer that took its lock (`docs/shiftwork.md`, *Known limits*).
+124. **A clock-out longer than 30 s keeps its lock** (#351 item 4). The holder refreshes the lock's
+     mtime every 10 s from a thread of its own; another writer now waits and answers the lock
+     sentence, where 0.40 took the lock over after 30 s and one of the two updates was lost. A
+     holder that is stopped (Ctrl-Z, a debugger, a paused VM) stops refreshing too; on its own host
+     it keeps the lock for ten windows (5 minutes, entry 127), on another host for one.
+125. **A killed writer's temp file is removed** (#351 item 6). Under the lock, `clock_out` and
+     `draft` remove `<checkpoint>.<pid>.<8 hex>.tmp` files of their own checkpoint whose writer's
+     pid is gone or that are older than 30 s; 0.40 left them forever. Another checkpoint's temps,
+     names off that pattern and directories are left alone.
+126. **The checkpoint is fsynced before it is renamed** (#351 item 1). `clock_out` and `draft`
+     fsync each temp before the rename and the directory after it (POSIX; Windows syncs the file
+     only), so a power cut after the rename no longer leaves an empty checkpoint where the drive
+     honours a flush (on macOS since entry 128: until then Python's fsync did not flush the
+     drive's cache, Node's did). An fsync that fails answers
+     `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
+     the sentence a failed write already gave, and the checkpoint is unchanged.
+127. **A live holder on this host is not taken by its age** (#351, J101-X). A lock naming this
+     host and a pid that is alive was taken over once it was older than 30 s, so a holder frozen
+     (Ctrl-Z, a debugger, a paused VM) after its last check and before its rename overwrote the
+     update of the writer that took it: both answered `ok` and one update was gone (7 of 8 trials,
+     J101-R). Such a lock is now waited on for ten stale windows (5 minutes) since its holder last
+     refreshed it; each writer answers `checkpoint locked by another clock-out, nothing written:
+     <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a pid reused by
+     another process, and the taker removes the old holder's temp before it reads, so the holder,
+     if it wakes, answers `checkpoint lock lost to another clock-out, last log line uncommitted:
+     <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable, last log line
+     uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the checkpoint
+     as missing when it was the holder's own temp that had been removed.
+128. **Every fsync is a full flush on macOS, as Node's is** (#351, J101-X). Python synced each
+     file with `os.fsync`, plain fsync(2), which on macOS hands the data to the drive and does not
+     make the drive write its cache; Node's `fs.fsyncSync` is libuv's, which asks for
+     `fcntl(F_FULLFSYNC)` there. Python now makes libuv's calls (F_FULLFSYNC, then
+     F_BARRIERFSYNC, then fsync(2) where a file system refuses the first) for the checkpoint temp
+     and its directory, the draft's files, the retention archive and the skill file writes; on
+     Linux both make fsync(2), on Windows both `FlushFileBuffers`. Answers do not change; a
+     `clock_out` costs more on macOS (see `docs/shiftwork.md`, *Durability*).
+129. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X). A
+     checkpoint named `yarn` takes `yarn.lock` as its lock, so `clock_out('yarn', ...)` or
+     `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or `Cargo.lock`, `Gemfile.lock`,
+     `flake.lock`) older than 30 s judged it a dead writer's lock and DELETED it, then went on (0.40
+     did the same); a fresh one made it wait 5 s and answer `checkpoint locked by another clock-out,
+     nothing written: <lock>`. A lock path holding text no clock-out writes (anything but empty,
+     `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one being written) is now refused at
+     once and left as it is: `checkpoint lock is a file no clock-out wrote, nothing written:
+     <lock>` (a new sentence), from `clock_out` and `draft` alike.
+130. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X).
+     `draft(checkpoint='cp.json/', write=True)` beside an existing `cp.json` overwrote that job
+     (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR) while the rename landed on
+     `cp.json`. It now answers `checkpoint cp.json/ already exists; shiftwork_draft never
+     overwrites a job`, the answer `cp.json` gets, and writes nothing.
+131. **A lock that cannot be written refuses the call** (#351, J101-X). When the pid line could not
+     be written into a new lock (`ENOSPC`, `EIO`, `EDQUOT`), entry 121 removed the lock and went on
+     UNLOCKED, landing `ok` when the checkpoint write then succeeded, with no protection from a
+     writer that did hold the lock. `clock_out` and `draft` now answer `checkpoint lock
+     unwritable, nothing written: <lock>` (a new sentence) and write nothing. A disk that is
+     full refuses the lock's create itself, which still goes on to the write that names the cause:
+     `checkpoint unwritable, last log line uncommitted: [Errno 28] No space left on device:
+     '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not permitted:
+     '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with `chflags uchg`).
+132. **A checkpoint path that names a directory takes no lock** (#351, J101-X). Entry 120 for `..`,
+     `a/..`, an existing directory and a link to one: `clock_out` took `<parent>.lock` beside the
+     directory and swept that directory for temps before the read refused the path, so a held file
+     of that name made it wait 5 s and answer `checkpoint locked by another clock-out, nothing
+     written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a directory: '..'` at
+     once, the answer it gave otherwise, and touches nothing; `draft` answers its `already exists`
+     at once. A draft to `a/..` where `a` did not exist wrote its briefs and then answered
+     `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers `checkpoint
+     a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
+133. **A draft whose lock was taken writes no checkpoint** (#351, J101-X). `draft` renamed its
+     checkpoint without checking that it still held the lock, so a draft frozen past the stale
+     window could land over a job another writer had made meanwhile. It now checks, as `clock_out`
+     does, and answers `checkpoint lock lost to another clock-out, checkpoint not written: <lock>`
+     (a new sentence) with the briefs it wrote in `written`.
 
 ### Changed (npm)
 
@@ -1415,6 +1727,159 @@ Node v26.13.0, with the same input:
     separator is dropped, as `PurePath` drops it, so `files: ['a.py/']` stats `a.py` and counts its
     size under `unknown-language`, the Python package's answer. On e02a96dd it was stat'ed as
     `a.py/` (`ENOTDIR`, size 0).
+
+50. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). Entries 50
+    to 56 are the Python package's entries 120 to 126, the same change on the same input. `clockOut`
+    on the working directory took `<cwd>.lock` in its PARENT before the read refused the path:
+    when another writer held a file of that name it waited `LOCK_WAIT_MS` (5 s) and answered
+    `checkpoint locked by another clock-out, nothing written: <parent>/<cwd>.lock`, and otherwise
+    created and removed that file. It now answers `checkpoint unreadable: [Errno 21] Is a
+    directory: '.'` at once, the answer it gave without such a file, and touches nothing outside
+    the directory. `draft` with `checkpoint` `.` or `./` answers `checkpoint . already exists;
+    shiftwork_draft never overwrites a job` at once, where it answered the lock sentence.
+51. **A lock whose holder line cannot be written is removed** (#351 item 5). When writing the pid
+    into a new `<checkpoint>.lock` failed (`ENOSPC`, `EIO`), `clockOut` and `draft` raised
+    `Error: ENOSPC: no space left on device, write` and left the lock behind, so every writer was
+    refused for the next 30 s. The lock is now removed and the call is refused with nothing
+    written (entry 300).
+52. **A lock is judged by its holder first** (#351 item 2). A lock now holds
+    `<pid>\n<host>\n<16 hex>\n` (0.40 wrote `<pid>\n`; the first line is still the pid). A lock
+    that names this host and a pid no process holds (`kill(pid, 0)` answers ESRCH) is a dead
+    holder's and is taken over at once, where 0.40 waited 5 s and answered `checkpoint locked
+    by another clock-out, nothing written: <lock>` for the 30 s after the holder died. Any other
+    lock is judged by its age, as before. A 0.40 lock (`<pid>\n`) whose pid is alive on this host
+    is given ten stale windows (5 minutes), where 0.40 took it over after one (30 s): between the
+    two, `clockOut` now answers the lock sentence. Windows never asks about a pid (age alone).
+53. **A writer whose lock was taken writes nothing** (#351 item 3). A clock-out whose lock was
+    taken over while it ran (it was frozen past the window, or a 0.40 waiter took it) renamed
+    its checkpoint over the other writer's, answered `ok`, and then removed the OTHER writer's
+    lock. It now answers `checkpoint lock lost to another clock-out, last log line uncommitted:
+    <lock>` (a new sentence), writes no checkpoint, marks its accounting line `uncommitted` as a
+    failed write does (so the retry is accepted), and leaves the other writer's lock. A stale lock
+    is taken over by one waiter at a time (`<lock>.steal`, created exclusively), so two waiters
+    no longer both hold it: 8 processes on a dead holder's lock lost 6 of 8 updates on 0.40.0.
+    The check and the rename are two steps: on one host a holder frozen between them keeps its
+    lock (entry 57); a holder on another host sharing the directory (NFS) frozen there past
+    30 s can still overwrite the writer that took its lock (`docs/shiftwork.md`, *Known limits*).
+54. **A clock-out longer than 30 s keeps its lock** (#351 item 4). The holder refreshes the lock's
+    mtime every 10 s from a thread of its own; another writer now waits and answers the lock
+    sentence, where 0.40 took the lock over after 30 s and one of the two updates was lost. A
+    holder that is stopped (Ctrl-Z, a debugger, a paused VM) stops refreshing too; on its own host
+    it keeps the lock for ten windows (5 minutes, entry 57), on another host for one.
+55. **A killed writer's temp file is removed** (#351 item 6). Under the lock, `clockOut` and
+    `draft` remove `<checkpoint>.<pid>.<8 hex>.tmp` files of their own checkpoint whose writer's
+    pid is gone or that are older than 30 s; 0.40 left them forever. Another checkpoint's temps,
+    names off that pattern and directories are left alone.
+56. **The checkpoint is fsynced before it is renamed** (#351 item 1). `clockOut` and `draft`
+    fsync each temp before the rename and the directory after it (POSIX; Windows syncs the file
+    only), so a power cut after the rename no longer leaves an empty checkpoint where the drive
+    honours a flush (libuv's `F_FULLFSYNC` on macOS). An fsync that fails answers
+    `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
+    the sentence a failed write already gave, and the checkpoint is unchanged.
+57. **A live holder on this host is not taken by its age** (#351, J101-X; the Python package's entry
+    127). A lock naming this host and a pid that is alive was taken over once it was older than 30
+    s, so a holder frozen (Ctrl-Z, a debugger, a paused VM) after its last check and before its
+    rename overwrote the update of the writer that took it: both answered `ok` and one update was
+    gone (7 of 8 trials, J101-R). Such a lock is now waited on for ten stale windows (5 minutes)
+    since its holder last refreshed it; each writer answers `checkpoint locked by another clock-out,
+    nothing written: <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a
+    pid reused by another process, and the taker removes the old holder's temp before it reads, so
+    the holder, if it wakes, answers `checkpoint lock lost to another clock-out, last log line
+    uncommitted: <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable,
+    last log line uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the
+    checkpoint as missing when it was the holder's own temp that had been removed.
+58. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X; the Python
+    package's entry 129). A checkpoint named `yarn` takes `yarn.lock` as its lock, so
+    `clockOut('yarn', ...)` or `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or
+    `Cargo.lock`, `Gemfile.lock`, `flake.lock`) older than 30 s judged it a dead writer's lock and
+    DELETED it, then went on (0.40 did the same); a fresh one made it wait 5 s and answer
+    `checkpoint locked by another clock-out, nothing written: <lock>`. A lock path holding text no
+    clock-out writes (anything but empty, `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one
+    being written) is now refused at once and left as it is: `checkpoint lock is a file no clock-out
+    wrote, nothing written: <lock>` (a new sentence), from `clockOut` and `draft` alike.
+59. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X; the
+    Python package's entry 130). `draft({ checkpoint: 'cp.json/', write: true })` beside an existing
+    `cp.json` overwrote that job (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR)
+    while the rename landed on `cp.json`. It now answers `checkpoint cp.json/ already exists;
+    shiftwork_draft never overwrites a job`, the answer `cp.json` gets, and writes nothing.
+300. **A lock that cannot be written refuses the call** (#351, J101-X; the Python package's entry
+     131). When the pid line could not be written into a new lock (`ENOSPC`, `EIO`, `EDQUOT`), entry
+     51 removed the lock and went on UNLOCKED, landing `ok` when the checkpoint write then
+     succeeded, with no protection from a writer that did hold the lock. `clockOut` and `draft` now
+     answer `checkpoint lock unwritable, nothing written: <lock>` (a new sentence) and write
+     nothing. A disk that is full refuses the lock's create itself, which still goes on to the write
+     that names the cause: `checkpoint unwritable, last log line uncommitted: [Errno 28] No space
+     left on device: '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not
+     permitted: '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with
+     `chflags uchg`).
+301. **A checkpoint path that names a directory takes no lock** (#351, J101-X; the Python package's
+     entry 132). Entry 50 for `..`, `a/..`, an existing directory and a link to one: `clockOut` took
+     `<parent>.lock` beside the directory and swept that directory for temps before the read refused
+     the path, so a held file of that name made it wait 5 s and answer `checkpoint locked by another
+     clock-out, nothing written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a
+     directory: '..'` at once, the answer it gave otherwise, and touches nothing; `draft` answers
+     its `already exists` at once. A draft to `a/..` where `a` did not exist wrote its briefs and
+     then answered `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers
+     `checkpoint a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
+302. **A draft whose lock was taken writes no checkpoint** (#351, J101-X; the Python package's entry
+     133). `draft` renamed its checkpoint without checking that it still held the lock, so a draft
+     frozen past the stale window could land over a job another writer had made meanwhile. It now
+     checks, as `clockOut` does, and answers `checkpoint lock lost to another clock-out, checkpoint
+     not written: <lock>` (a new sentence) with the briefs it wrote in `written`.
+
+Entries 75 and 76 come with the grants config read moving to one reader on both packages (owner
+ruling R5, #316, J103-B2):
+
+75. **A grants config path holding a NUL is refused as not a list of paths.** `extra_stores:
+    [g<NUL>]` raised `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a
+    string, Uint8Array, or URL without null bytes. ...` out of `loadGrants`; it is now
+    `MemoryValidationError: invalid memory config <path>: extra_stores must be a list of paths`, the
+    Python package's answer since J89-5d (a crash is a bug).
+76. **A grants config nested deep enough to overflow the stack is refused by name.** A flow
+    sequence nested 20,000 deep (from about 4,400 levels, measured once) was `invalid memory config
+    <path>: Maximum call stack size exceeded`; it is now `... a nested sequence is outside this
+    reader`, as every shallower nesting already was. The reader no longer recurses.
+
+Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-A F5):
+
+77. **A fact file whose `name` is a list or a mapping is malformed.** `name:\n- a\n- b` was read
+    and printed as `a,b` (the index line `- [[a,b]] (project) — d`), and a mapping as `[object
+    Object]`; it is now `malformed fact file seq.md: name is not a scalar`, thrown where any
+    malformed fact file is (`listFacts`, `lint`, `compact`, `recall`) and reported as a skipped file
+    where one is (`save`, the hot index, the recall tool), as the Python package does. A scalar `name` is still read.
+78. **The fact codec reads back what it writes** (J103-B6), as the Python package now does (its
+    entries 201-202): a description, link or keyword ending in `---` (the reader took that line's
+    end for the closing fence: the file was then refused as `malformed fact file <name>.md: 'type'`,
+    or `link---` read back as `link`), and a hand-written key holding a list or mapping below one
+    level, a collection inside a list, a nested multi-line or wrapped scalar, or a key outside
+    `[A-Za-z_][A-Za-z0-9_-]*`, each of which a save updating the fact wrote and every later read
+    refused. A lone surrogate escape (`"\ud800"`) at any depth of a hand-written key now reads as
+    U+FFFD, as the Python package always read it; it was normalised at the top level and in a
+    top-level list only. A `SKILL.md` frontmatter is read as before.
+79. **A refused grants config is said to the user** (owner ruling 2026-12-12, J103-B7), as the
+    Python package now says it (its entry 203): the session-start hook, and a prompt in a session
+    that has not been told, return one `systemMessage` naming the config file and the reader's
+    reason; the prompt still recalls nothing; `bantamkit_status` reports a config refused since
+    start. The hooks were silent before, on both packages.
+80. **`FactParseError` is named `FactParseError`** (J103-BX). Its `name` was the inherited `Error`,
+    so `String(e)` and a stack began `Error: expected 3 parts from split('---\\n', 2), got 1`; they
+    now begin `FactParseError: `, as the Python package names the class. `instanceof` and the
+    message are unchanged. (The generated Python class's `name` attribute moved alike.)
+81. **A fact file whose `description` or `type` is a list or a mapping is malformed, and so is one
+    whose `links` is a number or `true`** (J103-BX), as the Python package (its entry 204):
+    `description:\n- a\n- b` was printed as `a,b` and a mapping as `[object Object]`, `type:
+    [project]` passed `lint`, and `links: 5` threw a `TypeError` out of every read and `save`. Now
+    `malformed fact file <file>: description is not a scalar` (`type is not a scalar`, `links is not
+    a list`).
+82. **A fact is not written when its frontmatter would not read back** (J103-BX), as the Python
+    package (its entry 205): `formatFact` refuses `{}` at any depth, a list or mapping inside a key
+    the store owns, and a root key that is an array index, each in a `cannot emit ...` sentence. Each
+    was written, then refused by every read.
+83. **Reply-native is sent beside a refused grants config's notice** (J103-BX), as the Python
+    package (its entry 206): it was recorded as sent and never printed.
+84. **The grants config reader refuses what it misread** (J103-BX), as the Python package (its entry
+    207): an unsupported double-quoted escape, an anchor, alias or tag opening a value or item, a
+    nested sequence item and a `-` before a no-break space, each read as a path before.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

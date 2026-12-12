@@ -155,6 +155,9 @@ const G1_SOURCES = [
   'runtime-ts/src/memory/component.ts',
   'runtime-ts/src/storage/lock.ts',
   'runtime-ts/src/storage/hotindex.ts',
+  'runtime-ts/src/storage/nativefact.ts',
+  // J103-B2 (owner ruling R5): the grants config reader, compiled (adapters 106/107 retired).
+  'runtime-ts/src/memory/grantconfig.ts',
   'runtime-ts/src/storage/coldindex.ts',
   'runtime-ts/src/storage/retention.ts',
   'runtime-ts/src/storage/tiers.ts',

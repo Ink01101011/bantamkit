@@ -531,7 +531,7 @@ other spelling of the lines Node printed):
 |---|---|---|
 | `pyOSErrorText`, `pyOSErrorStrerror` (`memory/pyfs.ts`, new) | `str(e)` and `str(e.strerror)` of the CPython `OSError` | Python is the reference: a `PyOSError` ports CPython's `OSError` (its constructor builds `message` as `OSError.__str__`). A compiled `e.message` / `e.strerror` read of a Python exception stays refused (Node's own fs errors spell both differently), so store.ts asks these two functions where it holds a `PyOSError`: the `skipped` reason, `unwritable` and `unreadable` |
 | the J89-4a `pyfs.ts` rows that take a path (`pyLexists`, `pyMkdirParents`, `pyMtimeDate`, `pyReadText`, `pyReplace`, `pyScandirNames`, `pyScandirProbe`, `pyUnlink`, `pyWriteText`, `pyWriteTextAtomic`) and the `HotIndex` adapter's source path | the same CPython calls, of the path as Node's fs receives it (`_store_path`): the G2 path policy (`_node_path`: a lone surrogate CPython cannot encode is U+FFFD, a POSIX surrogateescape code point the real byte), and a NUL the `OSError` `asPyOSError` makes of Node's `ERR_INVALID_ARG_VALUE` (errno 0, strerror `ERR_INVALID_ARG_VALUE: <Node's message>`, the inspected path cut at 128 UTF-16 units); `pyLexists` of a NUL is false (the port's bare catch) | the store's root is the caller's string, and Node's answer for one no encoding takes is the G2 policy's (`docs/porting.md`, the `G3 as Node` store-root rows, now closed) |
-| `parseFrontmatter`, `formatFact` (`memory/factfile.ts`) | inside bantamkit: `factcodec.held_frontmatter` (`load_frontmatter`: the compiled codec, then PyYAML where it refuses; a PyYAML refusal a JS Error carrying `str(e)`; a non-mapping `frontmatter is not a mapping`) and `factcodec.held_fact_text` (`fact_text` over the Python values the fact stands for); outside it (ts2py's tests) the compiled codec alone | #315's owner ruling: generated + PyYAML fallback. A value the codec's shape cannot hold as Python holds it is carried opaque (`factcodec._Opaque`, a `PyScalar` whose `text` is `str()` of the value), so the #120 rulings and the malformed-message rulings hold unchanged |
+| `parseFrontmatter`, `formatFact` (`memory/factfile.ts`) | **Since J103-B1 (owner ruling R5, 2026-12-11) there is no PyYAML fallback: `held_frontmatter` re-raises the codec's `FactParseError`, `held_fact_text` the codec's `YamlEmitError`; the named `!!set` hold PyYAML still read went in J103-B5 (owner ruling Q4: refused by the `!` indicator, as on Node), so no fact file is read with PyYAML. WAS:** inside bantamkit: `factcodec.held_frontmatter` (`load_frontmatter`: the compiled codec, then PyYAML where it refuses; a PyYAML refusal a JS Error carrying `str(e)`; a non-mapping `frontmatter is not a mapping`) and `factcodec.held_fact_text` (`fact_text` over the Python values the fact stands for); outside it (ts2py's tests) the compiled codec alone | #315's owner ruling: generated + PyYAML fallback. A value the codec's shape cannot hold as Python holds it is carried opaque (`factcodec._Opaque`, a `PyScalar` whose `text` is `str()` of the value), so the #120 rulings and the malformed-message rulings hold unchanged |
 | `bantamkitDirFor`, `ensureBantamkitGitignore` | (the rows above, kept) | the committed event log now imports the compiled store's; the rows serve only a call that compiles the event log without store.ts |
 
 
@@ -551,7 +551,7 @@ DECLARED TYPE makes it a data field), and both constructs only widen where a dec
 | TypeScript | Python | Why it is the same function |
 |---|---|---|
 | `DUPLICATE` (`storage/hotindex.ts`) | **RETIRED by J90-2 (#316 G4):** compiled (`from .hotindex import DUPLICATE`); was `bantamkit.storage.hotindex.DUPLICATE`, imported lazily | the same TypeScript, compiled |
-| `parseNative` (`storage/hotindex.ts`; since J90-2 `storage/nativefact.ts`) | `divergence.parse_fact`, answering `{name, description, type, body}` and, since J90-2, `meta` (see *J90-2 rules*), its `MemoryValidationError` restated as the adapter's `BantamError` with the same message | Python is the reference, kept by the #228 ruling (`docs/porting.md`): `parseNative` is `divergence.parse_fact` for the native shape (its doc comment). The layer reads every file through exactly the function the hand-written layer called, so `--suite recall-strings` (the native pool), `skill-layer` and `hooks` compare the same reads |
+| `parseNative` (`storage/hotindex.ts`; since J90-2 `storage/nativefact.ts`) | **RETIRED (J103-B1): `storage/nativefact.ts` is compiled; no adapter. WAS:** `divergence.parse_fact`, answering `{name, description, type, body}` and, since J90-2, `meta` (see *J90-2 rules*), its `MemoryValidationError` restated as the adapter's `BantamError` with the same message | Python is the reference, kept by the #228 ruling (`docs/porting.md`): `parseNative` is `divergence.parse_fact` for the native shape (its doc comment). The layer reads every file through exactly the function the hand-written layer called, so `--suite recall-strings` (the native pool), `skill-layer` and `hooks` compare the same reads |
 
 TS refactors (Node's answers unchanged; types and a guard only): native.ts's two `skipped?.push(...)`
 are `if (skipped != null) skipped.push(...)` (optional chaining on a call is outside the subset; `!=
@@ -618,7 +618,17 @@ measure apart from the save it sits in):
 `bantamkit.memory.layers`). No construct and no runtime helper was added: nine adapter rows and
 three TS refactors.
 
-**The config reader is not compiled, by ruling.** J89-5 stopped on it: layers.ts read `config.yaml`
+**J103-B2 (owner ruling R5, 2026-12-11): the config reader IS compiled now.** `grantconfig.ts` is in
+the G1-G4 call beside layers.ts; the two rows below are RETIRED (adapters 106/107, `yaml.safe_load`),
+and its one import outside the call, `resolveImplicitTag`, is a row onto the compiled codec
+(`_generated/pyyaml.py`). No rule was added: three TS rewrites with Node's answers unchanged (a
+`trimEnd()` as `/^---\s*$/`, a `\s` inside a class spelled out with `\x0b` / `\x0c`, and the flow
+sequence read in one pass instead of by recursion; 763,330 old/new Node calls equal but 3, where
+the old reader overflowed Node's stack). `pyExpanduser`'s row refuses `~<another user>` with
+CPython's unknown-user `RuntimeError`, as Node (J102-A F19). The text that follows is the J89-5b
+state, kept as the record.
+
+**WAS (J89-5b to J103-B2): the config reader is not compiled, by ruling.** J89-5 stopped on it: layers.ts read `config.yaml`
 with its own reduction of `yaml.safe_load`, so compiling it would have moved Python off PyYAML. The
 orchestrator ruled option (b): Python keeps PyYAML for the config, as #315's owner ruling kept it
 for fact files. The reader (`firstTokenTab`, `parseConfigDocument` and their helpers) moved, byte
@@ -629,8 +639,8 @@ reader's language — ...` in `--suite recall-strings`).
 
 | TypeScript | Python | Why it is the same function |
 |---|---|---|
-| `firstTokenTab` (`memory/grantconfig.ts`) | `yaml.safe_load(text)` (one load per text, shared with the next row); the 1-based `[line, column]` of the mark of a `ScannerError` whose problem is exactly `found character '\t' that cannot start any token`, else null; since J89-5d a `ValueError` (a scalar PyYAML resolves but cannot construct) or `RecursionError` from the load is held for the next row, not raised | Python is the reference (the ruling): it is the reference's `_token_tab`. Until J89-5d a non-YAML error left `loadGrants` raw from here, as it left `load_grants`; J89-5d ruled that a crash is a bug, so it is refused by name instead |
-| `parseConfigDocument` (`memory/grantconfig.ts`) | `yaml.safe_load(text)` converted: `None` `{kind: 'null'}`; a dict `{kind: 'mapping', entries}`, a Map of its `str` keys only (`data.get('extra_stores')` matches no other); a list entry `{kind: 'seq', items}`, each `str` item `{kind: 'str', value}` and any other `{kind: 'other', value: null}`; any other entry or document `{kind: 'other'...}`; a `yaml.YAMLError` a `_JsError` with `str(e)`; since J89-5d a held `ValueError` a `_JsError` with `str(e)`, a held `RecursionError` one with `the document is nested too deeply to read`, and a `str` item holding NUL `{kind: 'other'}` (a NUL names no path, so the list is not of paths) | Python is the reference: the compiled validator asks exactly the reference's questions (`is None`, `isinstance(dict)`, `isinstance(list)`, `all(isinstance(p, str))`) of the converted value, and interpolates `str(e)` as `{e}` |
+| ~~`firstTokenTab` (`memory/grantconfig.ts`)~~ RETIRED (J103-B2: compiled) | WAS: `yaml.safe_load(text)` (one load per text, shared with the next row); the 1-based `[line, column]` of the mark of a `ScannerError` whose problem is exactly `found character '\t' that cannot start any token`, else null; since J89-5d a `ValueError` (a scalar PyYAML resolves but cannot construct) or `RecursionError` from the load is held for the next row, not raised | Python is the reference (the ruling): it is the reference's `_token_tab`. Until J89-5d a non-YAML error left `loadGrants` raw from here, as it left `load_grants`; J89-5d ruled that a crash is a bug, so it is refused by name instead |
+| ~~`parseConfigDocument` (`memory/grantconfig.ts`)~~ RETIRED (J103-B2: compiled) | WAS: `yaml.safe_load(text)` converted: `None` `{kind: 'null'}`; a dict `{kind: 'mapping', entries}`, a Map of its `str` keys only (`data.get('extra_stores')` matches no other); a list entry `{kind: 'seq', items}`, each `str` item `{kind: 'str', value}` and any other `{kind: 'other', value: null}`; any other entry or document `{kind: 'other'...}`; a `yaml.YAMLError` a `_JsError` with `str(e)`; since J89-5d a held `ValueError` a `_JsError` with `str(e)`, a held `RecursionError` one with `the document is nested too deeply to read`, and a `str` item holding NUL `{kind: 'other'}` (a NUL names no path, so the list is not of paths) | Python is the reference: the compiled validator asks exactly the reference's questions (`is None`, `isinstance(dict)`, `isinstance(list)`, `all(isinstance(p, str))`) of the converted value, and interpolates `str(e)` as `{e}` |
 | `pyIsFile`, `pyResolve`, `pyStatIsDir`, `pyCwd`, `pyExpanduser`, `pyIsAbsolute` (`memory/pyfs.ts`) | `Path.is_file()`, `str(Path.resolve())`, `S_ISDIR(os.stat().st_mode)`, `str(Path.cwd())`, `str(Path.expanduser())`, `PurePath.is_absolute()`, of the path as given (no `_store_path`: the reference called pathlib on it directly, so a NUL in a granted path is still CPython's `ValueError` from `resolve`) | Python is the reference: each is the pathlib call its doc comment names |
 | `pyRepr` (`memory/pyfs.ts`) | `py_repr` (the J87-3 row) | pyfs.ts re-exports pysem.ts's `pyRepr` |
 
@@ -826,7 +836,7 @@ still refused wherever a property of that name is read: the clashes are typed or
 | `nodeRealpath` (`storage/realpath.ts`, new: hotindex.ts's `realpath` moved out unchanged) | **since J90-3 (the orchestrator's ruling: Node's answer):** `nodeRealpath` statement for statement: `path.resolve` (`path_resolve`), then `realpath(3)` through ctypes (libuv's `uv_fs_realpath`; `os.path.realpath(strict=True)` where ctypes is missing, and on Windows, where both are `GetFinalPathNameByHandleW`), the answer decoded as Node decodes a name; where it throws, the parent resolved the same way joined with the name as spelled. J90-2 had `os.path.realpath`, which followed a DANGLING symlink to its missing target (J90-2 found it, `docs/porting.md`) and kept a case-folded macOS name as spelled where `realpath(3)` answers the filesystem's spelling | Node's function, ported; `g4b.rs` `j90_3_builtins_answer_like_node` (a dangling link, a path below one, a live link, `..` through a link, a missing tail: Node's answers; red with `os.path.realpath`); `--suite storage-index` (`J90-3 a source through a dangling symlink`, `below`, `spelled in another case`, each with a literal per side; the six red on 743b54b9's adapter) |
 | `dumpJsValue` (`pyjson.ts`, new: hotindex.ts's `toPy` + `dumpJson` moved there unchanged) | `dump_js_value`: `json.dumps` of the value as `fromJs` reads it (`_lifted`): a number that is `Number.isSafeInteger` and not -0 an int, any other a float; a Map or a plain object a dict keyed by `String(key)` in `Object.entries` order; an array a list; null and undefined None; a BigInt an int; anything else refused; `floatKey` of a top-level plain object holding a number written as a float | `dumpJson` is `json.dumps` (its row above); the adapter skips building the tagged tree. `g4.rs` holds it to Node over the probe's 37 values two ways and a 20,000-value seeded fuzz (nested lists, plain objects with integer-like keys, Maps with number keys, -0, 2**53, 1e21, NaN, astral and lone-surrogate strings): Node's digest `896189796`; `--suite storage-index` compares every index file byte for byte |
 | `extractRefs`, `factRefs` (`touch/refs.ts`) | `bantamkit.touch.refs.extract_refs` / `fact_refs` | Python is the reference: refs.ts is the port (#200; `--suite touch-refs`), the functions the reference's index called |
-| `parseNative`'s `meta` (the row above, widened) | `hotindex._secondary`'s read of the native frontmatter (`load_frontmatter`, `{}` where it refuses or reads no mapping), each mapping a dict of its text keys, each list a list, each string or null itself and any other scalar opaque (`factcodec._Opaque`: not a string to `strList`, its `str()` to `pyText`); `{}` when the frontmatter names no `tags` / `links` line (the TypeScript reads `meta` only then) | what the reference's index read a native file's `links` and `tags` with, so `[str(x) for x in links]` and `_str_list(tags)` are what the compiled `fl.map(pyText)` and `strList` read; `--suite storage-index` (`native: read-only, the native shape and its refusals`, links and tags nested under `metadata:`), and the #228 ruling stays green |
+| `parseNative`'s `meta` (the row above, widened) | **RETIRED with the row above (J103-B1). WAS:** `hotindex._secondary`'s read of the native frontmatter (`load_frontmatter`, `{}` where it refuses or reads no mapping), each mapping a dict of its text keys, each list a list, each string or null itself and any other scalar opaque (`factcodec._Opaque`: not a string to `strList`, its `str()` to `pyText`); `{}` when the frontmatter names no `tags` / `links` line (the TypeScript reads `meta` only then) | what the reference's index read a native file's `links` and `tags` with, so `[str(x) for x in links]` and `_str_list(tags)` are what the compiled `fl.map(pyText)` and `strList` read; `--suite storage-index` (`native: read-only, the native shape and its refusals`, links and tags nested under `metadata:`), and the #228 ruling stays green |
 
 TS refactors (Node's answers unchanged; `npm test` 2,460 of 2,460 and every Node side of the suites
 below unchanged):
@@ -1775,6 +1785,7 @@ the TypeScript (Node's answers unchanged: `npm test`) or by adapter rows:
 | Import | Python | Faithful because | Measured |
 |---|---|---|---|
 | `parseFrontmatterCodec`, `isTextKey`, `wellFormed`, `FactParseError` (`memory/factfile.ts`) | `_generated/factfile.py`'s `parse_frontmatter`, `is_text_key`, `well_formed` and its `FactParseError` class, imported lazily | compiled from the same TypeScript in the #315 codec call; no PyYAML fallback | `--suite skill-file` (J94-1's 63 frontmatter shapes, J94-2's rules, the five J94-2 divergences pinned equal) and J94-2's sweeps (124,896 frontmatters, 0 differ from Node) |
+| `splitFactText`, `parseFrontmatterFlat` (`memory/factfile.ts`, J103-B6) | `_generated/factfile.py`'s `split_fact_text` and `parse_frontmatter_flat`, imported lazily | compiled from the same TypeScript in the #315 codec call; no PyYAML fallback. `splitFactText` is the store's and the hot index's split of a fact file (the closing fence a `---` line); `parseFrontmatterFlat` is the skill file's reader, the #120 language `parseFrontmatter` had before J103-B6 widened it, so no skill-file answer moved | `--suite codec` (`J103-B6 …`: 8 shape classes, the 1,500-fact property, `{}` pinned refused), `--suite store` (`J103-B6 …`), `--suite skill-file` unchanged (583 cases green) |
 | `fs.fsyncSync` (new), `fs.mkdirSync(p)` with no options, `fs.rmSync(p, {recursive: true, force: true})`, `fs.writeSync(fd, buf, offset, length)` (widened) | `os.fsync`; `os.mkdir(p, 0o777)`; Node v26's `binding.rmSync` with `recursive` ported (`std::filesystem::remove_all` once: `lstat`, a directory's entries depth first in directory order then the directory, a symlink removed and never followed, the first failure stops it, ENOENT answering as done; CORRECTED by J94-8: Node's `remove_all` carries on past a failed entry, see *Adapters (J94-8)*); one `os.write` of `memoryview(buf)[offset:offset + length]` | Node builtin | `j94_4.rs` probe against Node (EEXIST, ENOENT, a written slice, a tree holding a symlink to a directory outside it, a symlink to a directory itself, a missing path); `--suite skill-file` `dir/undo-whose-backup-is-a-symlink` (the backup link removed, the owner's ruling) |
 | a NUL in any `node:fs` path (`_node_path`) | Node's TypeError, `code` `ERR_INVALID_ARG_VALUE`, now with Node's sentence: `The argument '<arg>' must be a string, Uint8Array, or URL without null bytes. Received <inspected path>` (`oldPath` / `newPath` for `renameSync`, `existingPath` / `newPath` for `linkSync`, else `path`) | Node's `getValidatedPath` | `j94_4.rs` probe (mkdir, open, both rename arguments, rmSync, a 202-unit path cut at 128); `--suite skill-file` `dir/write-with-a-nul-in-the-name` |
 
@@ -3036,6 +3047,10 @@ generated module (`find_repo`, `rel_path`, `changed`, `save_turn`, `load_turn`,
 `last_session_line`). Without them the pure build read the rebinds and the compiled build did not
 (mypyc binds imports early): the compiled gate failed the reply-native non-UTF-8 test, the
 `via_enabled` seam test and the `after-a-lone-low-surrogate-row` pin, and passes with them.
+**J103-B1 (owner ruling R5):** the `parse_frontmatter` row is gone (the mirror no longer reads with
+PyYAML; `hookadapter.ts` reads with `parseFrontmatterCodec`) and a `parse_frontmatter_codec` row
+takes its place, for the named `!!set` hold ONLY (BLOCKED-ON-OWNER Q4). **J103-B5 (owner ruling
+Q4):** that row is gone with the hold; the mirror calls the codec adapter directly.
 
 ## J96-2 (#316 G8: `htmlentities.ts` and `charsets.ts` generated)
 
@@ -3629,3 +3644,72 @@ default-handler chunk (U6 (e), `expatChunkCheck`), `pyInt` a BigInt past 2**53, 
 a reserved PI target and the quoted `KeyError` text (U5). The generated `docread.py` gains
 `_mime_leaves_of` and a `bigint` branch for `numFmtId`; `runtime-py/src/bantamkit/repomap.py` loses
 `_refuse_nul_root` (U3).
+
+## J103-C1 rules (owner ruling R1, 2026-12-11: `async` / `await` by erasure)
+
+No module of bantamkit's compile set uses `async` yet (jobs G and H move `client.ts` and the four
+async halves), so no generated byte changes: the five regenerate commands rewrite `_generated/`
+byte-identically, and the full regenerate's compile time is unchanged (best of 7, interleaved,
+one machine: 2.929 s before, 2.953 s after; the before runs alone spread 2.929-3.068 s). The
+contract is SUBSET.md, *Async functions*. **6 new rules (lowerings and the check) and 11 refusal
+sentences (6 new; 3 that split the old blanket `async function` / `await` refusals; `for await`
+kept; `generator or async method` now `generator method`); 1 host-file field; no runtime name, no
+adapter row of bantamkit's.** The cross-module half needs `lib.rs`: as J89-4a's `generators`, each
+module's async functions (`ModuleExports::asyncs`) and every module's async members and Promise
+function aliases (`ModuleCtx::async_members`, `promise_fns`) reach the importing modules.
+
+Pinned by `tests/async_erasure.rs`. `accepted_forms_answer_like_node` runs
+`tests/fixtures/async_erasure/main.ts` (with `lib.ts` compiled in the same call and the
+`fetchValue` Promise adapter, `io.ts` on Node and `adapters.py` in Python) on Node v26.13.0 and on
+the generated Python under `TS2PY_PYTHON` (3.12.13) and compares all they print: every result, the
+order of every effect (one shared log of 92 entries) and the message of the exception that
+escapes. `refused_forms_are_named` checks each sentence on 28 sources. Red: against 5dd8f340's
+compiler every test fails (the host file's `promise` field is unknown; before it, every `async`
+was refused); with only the check of C1-3 switched off in a scratch copy, 10 of the refused
+sources compile (the spike's cross-module probe `work(1); new Svc().chat(2);` among them: on Node
+it logs `work start 1,after floating work,chat 2,...,work end 1,chat end 2,...`, in Python
+`work start 1,work end 1,after floating work,...`).
+
+| # | Rule | Status | Pinned by (`tests/async_erasure.rs`) |
+|---|---|---|---|
+| C1-1 | `async function f(...)` (module level) -> `def f(...)`; an async method, instance or static -> a plain method / `@staticmethod` | new | accepted (`twice`, `viaTry`, `Svc.chat`, `Svc.make`, `Runner.step`) |
+| C1-2 | `await e` -> `e` (the operand's lowering and facts) | new | accepted (try / catch / finally, loop and `while` test, `if` test and `?:`, template literal, `Math.max` arguments, `return await` inside `try`, `this.step`, the adapter) |
+| C1-3 | an async call must be the operand of `await` (SUBSET.md, *Async functions*: own and imported async functions, `promise = true` adapters, Promise-callable bindings and aliases, async members by name) | new | refused (11 sources), accepted (every awaited form) |
+| C1-4 | `ModuleExports::asyncs` and `ModuleCtx::async_members` / `promise_fns` (`lib.rs`): an imported async function, an imported class's async method, another module's Promise alias | new | accepted (`crossModule`), refused (the spike's probe) |
+| C1-5 | `promise = true` on an `[[adapter]]` row of kind function (`host.rs`, `Adapter::promise`) | new | accepted (`fetchValue`), `a_promise_row_needs_a_function` |
+| C1-6 | a binding annotated with a function type answering a `Promise` (directly, in a union, or through an alias, `types::returns_promise`) may be passed on; a call through it is async (C1-3) | new | accepted (`askBoth`'s `sample`, `Relay.send`), refused (`s('q')`) |
+| C1-7 | refused: an unawaited async call | new refusal | 11 sources |
+| C1-8 | refused: an async function named as a value; an async member read as a value or destructured | new refusals | 5 sources |
+| C1-9 | refused: `Promise` (new, static call, the name); `.then` / `.catch` / `.finally` | new refusals | 6 sources |
+| C1-10 | refused: a `Promise` / `PromiseLike`-typed binding (`types::is_promise`) | new refusal (was `async function` + `await`) | `refusals.rs` `async_and_await`, 1 source |
+| C1-11 | refused: async arrow function; `async function*`; `await` at module level | reworded (was `async function`) | 4 sources |
+| C1-12 | refused: `for await`; a generator method (the sentence no longer says "or async") | kept | 1 source |
+
+Not covered here (jobs G and H): adding `client.ts` / `skilldraft.ts` to the compile set, and its
+refusals. J103-CX corrects the count (review F3): 26 refusals, of which 6 are async-related
+(`client.ts:188:18`, `:188:44`, `:195:12`; `skilldraft.ts:53:9`, `:89:11`, `:89:41`), plus the two
+`options.ask` below. A finding for job G: with those two files in the call,
+`hostinstall.ts:684,753` (`options.ask`) is refused. The sentence printed is the async-member one
+(`async member read as a value ...: options.ask`), because the drafters' `ask` joins the by-name
+async-member set. The global method-name set (`scan_module`) would refuse it next
+(`method .ask read as a value`). See CX-8.
+
+## J103-CX rules (the review of job C, J103-CR: the holes in "every async call is awaited")
+
+The review found source forms that compiled with an async call nobody awaited, so Node and the
+generated Python logged effects in a different order (F1, seven forms), and an adapter row that
+could leave out `promise = true` unchecked (F2). Each form below is now refused by name, and
+`refused_forms_are_named` holds it; each was compiled by 3b910681's compiler (red, checked one
+source at a time through the CLI). No generated byte changes: the five regenerate commands rewrite
+`_generated/` byte-identically (59 files compared, 0 differing).
+
+| # | Rule | Status | Pinned by (`tests/async_erasure.rs`) |
+|---|---|---|---|
+| CX-1 | a Promise-callable binding (`Lowerer::async_locals`) read as a value is refused unless the read is a `null` / `undefined` comparison or a truth test (`if`, `while`, `for`, `!`, `?:`), the initializer or assigned value of a binding or member itself Promise-callable, or the argument for a parameter annotated Promise-callable (`allow_async_read`) | new refusal | refused (`const g = fn`, `let g = fn`, `[fn]`, `call(fn)` with an unannotated callback); accepted (`askBoth`: `sample === null`, `!sample`, `sample ? :`, `const g: Sampler = sample`, `viaParam(sample, ...)`, `new Relay(sample)`) |
+| CX-2 | `ModuleCtx::promise_params` (`lib.rs`, `lower::promise_params`): per module-level function and class constructor of the call, by name, which parameters are annotated Promise-callable; two modules' same name keep only the parameters both annotate so | new | accepted (`viaParam`, `new Relay`) |
+| CX-3 | a generic alias of a Promise-answering function type is one too (`type AF<T> = (x: T) => Promise<T>`, used as `AF<number>`; `types::returns_promise` no longer requires no type arguments) | changed | refused (`fn(1)` with `fn: AF<number>`; `o.start()` with `start: Fn<void>`) |
+| CX-4 | async members are collected from every object type a module-level declaration writes, at any depth (`types::promise_members`): aliases, interfaces, class members' types, functions' and module-level arrows' parameters and returns, module-level variables' annotations | changed | refused (`o.start()` with `o: { start(): Promise<void> }`; `o.inner[0].start()`) |
+| CX-5 | an object type written inside a body, on a binding or in a cast, with a Promise member no module-level declaration names (`check_inline_async`) | new refusal | refused (a `const` annotation, an `as` cast) |
+| CX-6 | each function row of the host whose module can be read says `promise = true` exactly when that export is `async`, declares a `Promise` return or is a `const` of a Promise-answering function type (`lib.rs` `check_promise_rows`, `lower::export_answers_promise`); bantamkit's 223 such rows all agree (a scratch copy with one row flipped is refused at `pyfs.ts:1800:17`) | new refusals (2 sentences) | `a_function_row_says_promise_exactly_when_its_export_answers_one` (CLI, both directions) |
+| CX-7 | an async member may be read in a `null` / `undefined` comparison or a truth test, as a Promise-callable binding may (review F4: `skilldraft.ts:53`'s `if (this.send === null)`) | changed (a refusal narrowed) | accepted (`Maybe.relay`: `this.send === null \|\| !this.send`; red: 3b910681 and e78cf2fa refuse `main.ts:123:9` and `:123:32`) |
+| CX-8 | NOT LANDED (review F6, driver: "fix it here if a receiver-typed refinement of both name sets is under ~80 Rust lines ... otherwise leave it documented for job G"). The refinement was built and measured: a member that the receiver's declared type (an interface, object-type alias or literal on the binding) makes a property holding a function that answers a primitive (`boolean` / `number` / `string` / `bigint`, alone or with `null` / `undefined`; TypeScript lets no async callable stand there) is held to neither the async-member set nor, unless a builtin, compiled class or adapter class has a sync method so named, the method-name set. It cleared `hostinstall.ts:684:15` and `:753:15` (24 refusals left of 26), regenerated `_generated/` byte-identically (59 of 59) and kept `cargo test --release` green (103 passed). But it is 129 inserted Rust lines (104 without comments and blanks) over `lib.rs`, `lower.rs` and `types.rs`, over the bound, so it is left for job G | documented | - |

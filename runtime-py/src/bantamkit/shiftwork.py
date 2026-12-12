@@ -186,6 +186,9 @@ ATTEMPT_NOTES_MAX = 2000
 #: One policy differs from the ledger's: a writer that cannot take the lock within
 #: `LOCK_WAIT_MS` is REFUSED, nothing written — never let through unlocked, because through
 #: is exactly the race #116 measured. A lock older than `LOCK_STALE_MS` is a dead holder's.
+#: #351 (J101-1): a lock is judged by its holder first (this host, pid gone: stale at once), and
+#: a live holder refreshes its lock every third of `LOCK_STALE_MS`; a 0.40.x lock whose pid is
+#: alive here is given ten windows (`_generated.shiftwork.LOCK_LEGACY_LIVE_WINDOWS`).
 LOCK_WAIT_MS = 5000
 LOCK_STALE_MS = 30_000
 LOCK_POLL_MS = 5
@@ -485,9 +488,14 @@ def clock_out(
     agreements; the WHOLE mutated document is validated before anything is written; then
     log-then-commit under `<checkpoint>.lock` (the accounting line first, the checkpoint by a
     per-writer temp and a rename onto its resolved target second), every OSError a structured
-    refusal. `LOCK_WAIT_MS` is read here at each call, so a test may patch it.
+    refusal. `LOCK_WAIT_MS` and `LOCK_STALE_MS` are read here at each call, so a test may patch
+    them (#351: the stale window is the clock-out's `lockStaleMs`, its heartbeat a third of it).
     """
-    options: dict[str, Any] = {"now": time.time(), "lockWaitMs": LOCK_WAIT_MS}
+    options: dict[str, Any] = {
+        "now": time.time(),
+        "lockWaitMs": LOCK_WAIT_MS,
+        "lockStaleMs": LOCK_STALE_MS,
+    }
     for key, value in (
         ("followUps", follow_ups),
         ("agreements", agreements),

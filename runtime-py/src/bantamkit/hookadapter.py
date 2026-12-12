@@ -25,7 +25,11 @@ touch summary's lone-surrogate wrappers are gone: the owner ruled them "as Node"
 (`.shiftwork/briefs-job95/RULINGS.md`) and J95-F deleted them, so the generated dispatch answers.
 No name another generated module answers is rebound to a hand-written shim any more: the
 `touch.repo` (F1), `touch.bashturn` (F2-F4) and `hooknative` (S1-S4, `_real_dir`) holds went in
-J95-F, so the dispatch reads the generated modules directly.
+J95-F, so the dispatch reads the generated modules directly. The native mirror's PyYAML read
+(`_mirror_frontmatter`, the #228 row) went in J103-B1 (owner ruling R5): the mirror reads a native
+frontmatter with the generated codec alone (`parseFrontmatterCodec`), as Node does. The named
+`!!set` hold J103-B1 kept on it went in J103-B5 (owner ruling Q4): a `!!set` value is refused by
+the `!` indicator, as on Node.
 
 `hooks` and `storage-tiers` compare the two runtimes.
 """
@@ -252,40 +256,6 @@ def _mode(env: Any) -> Any:
 _GENERATED_MODE = _generated.mode
 
 
-def _mirror_value(value: Any) -> Any:
-    if value is None or isinstance(value, (str, dict)):
-        return value
-    if isinstance(value, list):
-        return [x if isinstance(x, str) else _opaque(x) for x in value]
-    return _opaque(value)
-
-
-def _opaque(value: Any) -> Any:
-    from .memory.factcodec import _Opaque
-
-    return _Opaque(value)
-
-
-def _mirror_frontmatter(front: Any, *rest: Any) -> Any:
-    # The mirror reads a native fact's frontmatter with PyYAML, as the hand-written arm did (the
-    # #228 row: the reference mirrors what only PyYAML reads; `yes` is `True`). A refusal is a JS
-    # Error (the arm's `catch` answers `frontmatter`); no mapping, or no keys, is `{}` (the same
-    # skip). A value is in the shape the arm reads: a string or `None` as itself, a list (`links`)
-    # and a mapping (`metadata`) as themselves (so a list or mapping description is no
-    # description), any other scalar a `PyScalar` carrying Python's `str` and truthiness.
-    import yaml
-
-    from ._generated._ts2py_runtime import _JsError
-
-    try:
-        meta = yaml.safe_load(front)
-    except (ValueError, yaml.YAMLError) as e:
-        raise _JsError(str(e)) from None
-    if not isinstance(meta, dict):
-        return {}
-    return {k: _mirror_value(v) for k, v in meta.items()}
-
-
 def _via_enabled() -> bool:
     # The seam: `via_enabled` assigned on this module (a test's `monkeypatch`) gates the build.
     return bool(globals()["via_enabled"]())
@@ -295,7 +265,6 @@ _generated.session_line = _session_line
 _generated.random_bytes = _random_bytes
 _generated.via_enabled = _via_enabled
 _generated.mode = _mode
-_generated.parse_frontmatter = _mirror_frontmatter
 
 
 # ---------------------------------------------------------------------- the shell

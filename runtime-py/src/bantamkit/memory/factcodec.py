@@ -1,46 +1,33 @@
-"""The fact-file codec runtime-py reads and writes through: the GENERATED one, then PyYAML (#315).
+"""The fact-file codec runtime-py reads and writes through: the GENERATED one, alone (R5, #316).
 
 `bantamkit._generated.factfile` and `bantamkit._generated.pyyaml` are compiled by `tools/ts2py`
 from `runtime-ts/src/memory/factfile.ts` and `pyyaml.ts`, the codec the Node server uses, so
 both runtimes read and write a fact file through ONE source. This module is the seam between
-that code and the store, and the only place in it that still calls PyYAML for a fact file.
+that code and the Python API (`Fact` of Python values, `load_frontmatter`).
 
-GENERATED FIRST, PYYAML WHEN IT REFUSES (user ruling 2026-11-15, #315 option A). The generated
-codec implements the language `safe_dump` writes for a fact plus the hand-written shapes #120 and
-#219 added, and refuses everything else by name. Where it refuses, the file is read or written
-by real PyYAML exactly as before #315, so every file runtime-py read and wrote before it still
-reads and writes byte for byte, and #120's ruling ("python reads every one") stays true. The
-only answers that moved are the two the ruling names, both towards Node's:
-
-- `yaml11-breaks`: U+0085, U+2028 and U+2029 in a scalar are KEPT, where PyYAML's YAML 1.1
-  scanner folded each as a line break (so runtime-py did not read back what it had written);
-- `pyyaml-refuses`: a frontmatter PyYAML refused and the codec reads (a raw non-printable
-  character, a multi-line single-quoted scalar continued at column 0) is now read.
+THE CODEC ALONE (owner ruling R5, 2026-12-11; J103-B1). From #315 (2026-11-15) to 0.40.x a
+frontmatter the codec refused was read by PyYAML instead, and a fact the codec could not write was
+written by `yaml.safe_dump`. Both fallbacks are gone: Python reads, refuses and writes exactly as
+the generated codec does, which is what Node does. A file only PyYAML read (an anchor, a tag, a
+flow mapping, a nested or multi-line flow sequence, a non-text key, `<<`) is refused by name with
+the codec's `FactParseError` sentence (`malformed fact file <name>: ...` in the store), and a
+value the codec cannot write (a collection that appears twice, an array-index key in a nested
+mapping, a set, a tuple, bytes) is refused with its `YamlEmitError` sentence. A hand-edited
+`!!set` value is no exception (owner ruling Q4, 2026-12-11; J103-B5 removed the hold J103-B1
+kept): the codec refuses the file by the `!` indicator, as Node does.
 
 THE ADAPTER IS NOT A SECOND CODEC. The generated code holds a `PyScalar` (`pyyaml.ts`) where
-PyYAML holds an `int`, `bool`, `float`, `date` or `datetime`; the store, the index and every
-reply were written against PyYAML's values, so `_native` turns each one into the Python value
-`safe_load` builds and `_scalar` turns a Python value back. Each conversion is CHECKED, not
-trusted: a value read must print (`str()`) as the generated scalar's `text`, and a value
-written must come back from `construct_plain` with PyYAML's own plain spelling as its `yaml`.
-Anything that fails a check -- or that the generated codec cannot hold at all (a set, bytes,
-a non-text key in a nested map, a collection appearing twice) -- goes the PyYAML way.
-
-A READ IS NEVER GUESSED (J86-R). Where the generated structure cannot be turned into exactly
-what `safe_load` builds, the read is PyYAML's: a text holding any `\r` (PyYAML breaks a line
-there, the codec keeps it as text), and a mapping, at any depth, in which two raw keys become
-one native key (`yes:` and `on:` are both `True`; PyYAML's last-in-file-order winner is not
-recoverable from the codec's text-keyed answer).
+Python holds an `int`, `bool`, `float`, `date` or `datetime`; the store, the index and every reply
+are written against Python's values, so `_native` turns each one into the Python value it stands
+for and `_scalar` turns a Python value back. The keys stay the codec's: a key YAML would resolve
+to a non-string (`yes:`, `null:`) is its text, as on Node.
 """
 
 from __future__ import annotations
 
 import math
-import sys
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
-
-import yaml
 
 from bantamkit import stdlib312 as _stdlib312
 from bantamkit._generated import factfile as _gen
@@ -49,53 +36,37 @@ from bantamkit._generated import pyyaml as _genyaml
 if TYPE_CHECKING:
     from .store import Fact
 
-# libyaml when it is there (#204): J69-2 measured 0.9 s of a 1.50 s hot-index build at 5,000
-# facts in the pure-Python `SafeLoader`. Both loaders resolve scalars with the same
-# `SafeConstructor`; only the scanner differs, and its ERROR TEXT differs -- so any refusal
-# from the C loader is re-parsed by the pure one, and the sentence a model reads is the one
-# it always was.
-_CSafeLoader = getattr(yaml, "CSafeLoader", None)
-
 # The frontmatter keys a fact owns; every other key rides in `Fact.extra` (`store.OWNED_KEYS`).
 _OWNED = frozenset(_gen.OWNED_KEYS)
 
 
 class _Unheld(Exception):
-    """A value the generated codec cannot hold, or a conversion that did not check out."""
+    """A value the generated codec's shape cannot hold the way Python holds it."""
 
 
 # ------------------------------------------------------------------------------------ read
 
 
 def load_frontmatter(text: str) -> Any:
-    """The frontmatter `text` as `yaml.safe_load` values: the generated codec's read, else PyYAML's.
+    """The frontmatter `text` as Python values: the generated codec's read, converted.
 
-    The generated read answers when it reads the text and its answer converts back to PyYAML's
-    values exactly; an EMPTY answer is not taken either (`''` and a comment-only text read as
-    `{}` there and as `None` in PyYAML, and `None` is what the store's sentence is about).
-    Anything else is the PyYAML read, which answers or raises exactly as it did before #315.
+    A refusal is the codec's `FactParseError` (a `_JsError`, Node's sentence). An EMPTY answer
+    (`''`, a comment-only text) is `None`, as `yaml.safe_load` answered it, because `None` is
+    what the store's `frontmatter is not a mapping` sentence is about.
     """
     from .store import well_formed_frontmatter
 
-    if "\r" in text:
-        # J86-R finding 2: the generated codec reads a CR as text (`name: on\r` is `'on\r'`)
-        # where PyYAML breaks the line there (`True`). The store reads with universal newlines,
-        # but the promise of `safe_load` values is to every caller, so any CR is PyYAML's.
-        return _pyyaml_load(text)
     held = _READ.get(text)
     if held is not None:
         return _fresh(held)
-    try:
-        meta = _gen.parse_frontmatter(text)
-        if meta:
-            # The store's own normalisation as well as the codec's (#212): idempotent, and it
-            # is the one every other reader of a frontmatter in this package applies.
-            value = well_formed_frontmatter(text, _native_mapping(meta))
-            _remember(text, value)
-            return _fresh(value)
-    except Exception:  # noqa: BLE001 -- a JS throw lowers to several types; any is a refusal
-        pass
-    return _pyyaml_load(text)
+    meta = _gen.parse_frontmatter(text)
+    if not meta:
+        return None
+    # The store's own normalisation as well as the codec's (#212): idempotent, and it is the one
+    # every other reader of a frontmatter in this package applies.
+    value = well_formed_frontmatter(text, _native_mapping(meta))
+    _remember(text, value)
+    return _fresh(value)
 
 
 # J86-5: THE READ CACHE. The generated read costs ~7x libyaml's (docs/roadmap-1.0.0.md, #315), and
@@ -104,11 +75,9 @@ def load_frontmatter(text: str) -> Any:
 # the frontmatter TEXT alone, so it is keyed by the text itself -- not by path and mtime, which a
 # same-size edit inside one mtime tick would fool -- and a hit is the answer a fresh parse gives.
 # Every hit is a fresh copy of the lists and dicts (scalars are immutable), so no caller can change
-# what the next one reads. Only the generated codec's answers are kept; a PyYAML fallback is read
-# again each time, exactly as before. Bounded: emptied when full, and a long text is never kept.
-# Full is EITHER bound (J86-R finding 5a): 4096 entries, or 4 MiB of key text as `sys.getsizeof`
-# counts it -- the count alone allowed 4096 x 32 KiB = 128 MiB of keys. The value a key holds is
-# built from that text, so the text's size is the measure of the entry.
+# what the next one reads. Only the generated codec's answers are kept. Bounded: emptied when
+# full, and a long text is never kept. Full is EITHER bound (J86-R finding 5a): 4096 entries, or
+# 4 MiB of key text as `sys.getsizeof` counts it.
 _READ: dict[str, Any] = {}
 _READ_ENTRIES = 4096
 _READ_LONGEST = 1 << 15
@@ -117,6 +86,8 @@ _READ_SIZE = 0  # `sys.getsizeof` of every key in `_READ`, summed
 
 
 def _remember(text: str, value: Any) -> None:
+    import sys
+
     global _READ_SIZE
     if len(text) > _READ_LONGEST:
         return
@@ -137,26 +108,16 @@ def _fresh(value: Any) -> Any:
     return value
 
 
-def _pyyaml_load(text: str) -> Any:
-    """THE READ FALLBACK: `yaml.safe_load` (libyaml if present); refusals are the pure loader's."""
-    from .store import well_formed_frontmatter
-
-    if _CSafeLoader is not None:
-        try:
-            return well_formed_frontmatter(text, yaml.load(text, Loader=_CSafeLoader))  # noqa: S506 -- SAFE
-        except Exception:  # noqa: BLE001 -- the pure loader decides what a refusal says
-            pass
-    return well_formed_frontmatter(text, safe_load(text))
-
-
 def safe_load(text: str) -> Any:
     """`yaml.safe_load(text)`, a timestamp's `datetime` range sentence in CPython 3.12's spelling.
 
-    PyYAML builds `date`/`datetime`/`timezone` from a plain timestamp, and the `ValueError` a bad
-    one raises is CPython's own text, which 3.14 rewrote (gh-109798: `month must be in 1..12` ->
-    `month must be in 1..12, not 13`). The port spells 3.12's, and the store quotes the sentence
-    into `malformed fact file <path>: ...`, so it is re-spelled here (`stdlib312`).
+    NOT a fact-file read (those are the codec's): the agent library's own YAML (`divergence`)
+    calls it. PyYAML builds `date`/`datetime`/`timezone` from a plain timestamp,
+    and the `ValueError` a bad one raises is CPython's own text, which 3.14 rewrote (gh-109798),
+    so it is re-spelled here as 3.12 spells it (`stdlib312`). PyYAML is imported here, on call.
     """
+    import yaml
+
     try:
         return yaml.safe_load(text)
     except ValueError as e:
@@ -167,19 +128,7 @@ def safe_load(text: str) -> Any:
 
 
 def _native_mapping(meta: dict) -> dict:
-    out: dict = {}
-    for key, value in meta.items():
-        # A key YAML resolves to a non-string (`on:` is True, `null:` is None) is keyed by that
-        # value, as PyYAML keys it; the codec keys it by its text.
-        native_key = key if _gen.is_text_key(key) else _native(_genyaml.construct_plain(key))
-        if native_key in out:
-            # J86-R finding 1: two raw keys of one mapping that become ONE native key (`yes:` and
-            # `on:` are both `True`). PyYAML assigns them in file order and the last wins; the
-            # codec already merged each text's repeats (first place, last value), so the order
-            # PyYAML needs is gone and folding here could only guess. Not a guess: PyYAML's read.
-            raise _Unheld(f"keys {key!r} and an earlier one are the same {native_key!r}")
-        out[native_key] = _native(value)
-    return out
+    return {key: _native(value) for key, value in meta.items()}
 
 
 def _native(value: Any) -> Any:
@@ -213,96 +162,60 @@ def _native(value: Any) -> Any:
 
 
 def fact_text(fact: Fact) -> str:
-    """The bytes `_write_fact` writes for `fact`: the generated `format_fact`, else PyYAML's."""
-    try:
-        seen: set[int] = set()
-        held = {
-            "name": _scalar(fact.name, seen),
-            "description": _scalar(fact.description, seen),
-            "type": _scalar(fact.type, seen),
-            "created": _scalar(fact.created, seen),
-            "last_recalled": _scalar(fact.last_recalled, seen),
-            "links": _scalar(fact.links, seen),
-            "keywords": _scalar(fact.keywords, seen),
-            "outcome": _scalar(fact.outcome, seen),
-            "status": _scalar(fact.status, seen),
-            "extra": [[_key(k), _scalar(v, seen)] for k, v in fact.extra.items()
-                      if k not in _OWNED],
-            "body": fact.body,
-        }
-        return _gen.format_fact(held)
-    except Exception:  # noqa: BLE001 -- a JS throw lowers to several types; any is a refusal
-        pass
-    return _pyyaml_fact_text(fact)
+    """The bytes `_write_fact` writes for `fact`: the generated `format_fact` of its values.
 
-
-def _pyyaml_fact_text(fact: Fact) -> str:
-    """THE WRITE FALLBACK: `_fact_text` as it was before #315, through `yaml.safe_dump`."""
-    meta = {
-        "name": fact.name,
-        "description": fact.description,
-        "type": fact.type,
-        "created": fact.created,
-        "last_recalled": fact.last_recalled,
-        "links": fact.links,
-    }
-    # Only when non-empty (#199): a fact that never had keywords keeps its bytes.
-    if fact.keywords:
-        meta["keywords"] = fact.keywords
-    # #219 / #221 (0.36.2): after `keywords`, before the hand-written keys.
-    if fact.outcome is not None:
-        meta["outcome"] = fact.outcome
-    if fact.status is not None and fact.status != "active":
-        meta["status"] = fact.status
-    # After the owned keys, in the order the file had them (#199 Task 6).
-    for key, value in fact.extra.items():
-        if key not in _OWNED:
-            meta[key] = value
-    return (
-        "---\n"
-        + yaml.safe_dump(meta, sort_keys=False, allow_unicode=True)
-        + "---\n\n"
-        + fact.body.strip()
-        + "\n"
-    )
-
-
-def _scalar(value: Any, seen: set[int]) -> Any:
-    """`value` as the generated codec holds it, or `_Unheld`. `seen` is every collection so far.
-
-    Types are matched EXACTLY, as `SafeRepresenter` matches them: a subclass of `str` or `int`
-    has no representer there and `safe_dump` raises, so it goes the PyYAML way and raises still.
+    A value the codec cannot write is refused with the codec's `YamlEmitError` sentence, as on
+    Node: a collection that appears twice (one held object for every appearance, so the codec's
+    own check sees it), an array-index key in a nested mapping, and any value that is not a
+    `str`, `None`, a `list`, a `dict` or one of the five scalars PyYAML's `SafeRepresenter`
+    writes plain (a `set`, a `tuple`, `bytes`, an object), which reaches the codec as it is.
     """
+    memo: dict[int, Any] = {}
+    held = {
+        "name": _scalar(fact.name, memo),
+        "description": _scalar(fact.description, memo),
+        "type": _scalar(fact.type, memo),
+        "created": _scalar(fact.created, memo),
+        "last_recalled": _scalar(fact.last_recalled, memo),
+        "links": _scalar(fact.links, memo),
+        "keywords": _scalar(fact.keywords, memo),
+        "outcome": _scalar(fact.outcome, memo),
+        "status": _scalar(fact.status, memo),
+        "extra": [[k, _scalar(v, memo)] for k, v in fact.extra.items() if k not in _OWNED],
+        "body": fact.body,
+    }
+    return _gen.format_fact(held)
+
+
+def _scalar(value: Any, memo: dict[int, Any]) -> Any:
+    """`value` as the generated codec holds it. `memo` maps each collection (and date object)
+    met so far to its held value, so one met twice is ONE held object, as it was one object."""
     if value is None or type(value) is str:
         return value
-    if isinstance(value, (list, dict)):
-        # PyYAML writes a collection met twice as an anchor and an alias; the generated codec
-        # refuses it. Refused here first, by identity, as PyYAML's representer tests it.
-        if id(value) in seen:
-            raise _Unheld("a collection appears twice")
-        seen.add(id(value))
-        if isinstance(value, list) and type(value) is list:
-            return [_scalar(v, seen) for v in value]
-        if type(value) is dict and all(type(k) is str for k in value):
-            return {k: _scalar(v, seen) for k, v in value.items()}
-        raise _Unheld(f"cannot hold a {type(value).__name__}")
-    if isinstance(value, date):
-        # Not on `SafeRepresenter.ignore_aliases`' list (None, (), str, bytes, bool, int, float),
-        # so PyYAML anchors a `date` or `datetime` OBJECT met twice (`&id001 2026-08-23`) too.
-        if id(value) in seen:
-            raise _Unheld("a date object appears twice")
-        seen.add(id(value))
-    spelling = _plain_spelling(value)
-    held = _genyaml.construct_plain(spelling)
-    if not isinstance(held, _genyaml.PyScalar) or held.yaml != spelling:
-        raise _Unheld(f"{spelling!r} does not re-emit as PyYAML writes it")
-    return held
-
-
-def _key(key: Any) -> str:
-    if type(key) is not str:
-        raise _Unheld(f"cannot hold a {type(key).__name__} key")
-    return key
+    key = id(value)
+    if key in memo:
+        return memo[key]
+    if type(value) is list:
+        out: Any = []
+        memo[key] = out
+        out.extend(_scalar(v, memo) for v in value)
+        return out
+    if type(value) is dict:
+        out = {}
+        memo[key] = out
+        for k, v in value.items():
+            out[k] = _scalar(v, memo)
+        return out
+    if type(value) in (bool, int, float, date, datetime):
+        spelling = _plain_spelling(value)
+        held = _genyaml.construct_plain(spelling)
+        if not isinstance(held, _genyaml.PyScalar) or held.yaml != spelling:
+            # Not reached for any value of these five types measured (J103-B1 sweep); were it
+            # reached, the value goes to the codec as it is, and the codec refuses it.
+            return value
+        memo[key] = held
+        return held
+    return value
 
 
 def _plain_spelling(value: Any) -> str:
@@ -331,20 +244,22 @@ def _plain_spelling(value: Any) -> str:
 # #316 G3 U2: `memory/store` is generated from `store.ts`, which reads a frontmatter with
 # `parseFrontmatter` and writes a fact with `formatFact`. In Python both reach the store through the
 # two functions below (the `parse_frontmatter` / `format_fact` adapters), so the generated store
-# reads and writes through THIS codec -- generated first, PyYAML where it refuses (#315, the owner's
-# ruling "generated + PyYAML fallback") -- and reads exactly what `load_frontmatter` reads and
-# writes exactly the bytes `fact_text` writes. The store holds the codec's shape (`PyScalar`, plain
-# lists and dicts); a value that shape cannot hold the way Python holds it is carried OPAQUELY
-# (`_Opaque`): a set, bytes, a tuple, a collection met twice (PyYAML writes it back as an anchor and
-# an alias), a dict with a non-text key, a scalar that does not re-emit as PyYAML writes it, and a
-# list or dict where the store interpolates the value as text (`name`, `description`, `type`, the
-# stamps, the lifecycle fields, a `links` item, a `metadata` value), so `str()` of it is still
-# Python's. An opaque value prints, compares (never equal, `<` a TypeError naming its type) and
-# tests truthy as Python's value does, and the write hands the original object back to `fact_text`.
+# reads exactly what `load_frontmatter` reads and writes exactly the bytes `fact_text` writes. The
+# store holds the codec's shape (`PyScalar`, plain lists and dicts); a value that shape cannot hold
+# the way Python holds it is carried OPAQUELY (`_Opaque`): a set, bytes, a tuple, a collection met
+# twice, a dict with a non-text key, and a list or dict where the store interpolates the value as
+# text (`name`, `description` and `type` on a write only, a read one is refused since J103-B3 /
+# J103-BX; the stamps, the lifecycle fields, a `links` item, a `metadata` value), so `str()` of it
+# is still Python's. An opaque value prints, compares (never
+# equal, `<` a TypeError naming its type) and tests truthy as Python's value does, and the write
+# hands the original object back to `fact_text`, which writes it as the codec does or refuses it.
+# A `Fact` a caller builds is the only source of such a value now.
 
 _TEXT_FIELDS = frozenset(
     {"name", "description", "type", "created", "last_recalled", "outcome", "status"}
 )
+# The text fields `readFact` refuses as a list or a mapping (J103-B3 `name`, J103-BX the others).
+_REFUSED_IF_COLLECTION = frozenset({"name", "description", "type"})
 
 
 class _Opaque(_genyaml.PyScalar):
@@ -420,10 +335,18 @@ def held_meta(meta: dict, read: bool = True) -> dict:
     """A frontmatter, or a fact's fields, in the codec's shape (see above). A key that is not text
     is left out: the store reads its keys by name and carries text keys only (`extraOf`).
 
-    `read`: the frontmatter `safe_load` built, so `links` is a NEW list of its items (the reference
-    reads it as `list(meta["links"])`, which never aliases another value). Otherwise these are a
-    `Fact`'s own fields on their way to a write, and a `links` list another value shares is carried
-    opaque, so PyYAML still writes the anchor and the alias (`fact_text`)."""
+    `read`: the frontmatter `load_frontmatter` built, so `links` is a NEW list of its items (the
+    reference reads it as `list(meta["links"])`, which never aliases another value). Otherwise these
+    are a `Fact`'s own fields on their way to a write, and a `links` list another value shares is
+    carried opaque, so the write still sees one list twice (`fact_text`).
+
+    J103-B3 (J102-A F5): a `name` READ as a list or a mapping is handed to the store as the list or
+    mapping, as Node's codec hands it, and `readFact` refuses the file (`name is not a scalar`).
+    It used to be carried opaque here, so Python read the fact and printed `['a', 'b']`.
+
+    J103-BX (J103-BR M1): the same for a `description` or `type` READ as a list or a mapping, and
+    for the memory-keeper `metadata.type` the store falls back to: handed over as read, and
+    `readFact` refuses the file (`description is not a scalar`, `type is not a scalar`), as Node."""
     shared = _shared_ids(meta)
     out: dict = {}
     for key, value in meta.items():
@@ -434,9 +357,13 @@ def held_meta(meta: dict, read: bool = True) -> dict:
         elif key == "metadata" and type(value) is dict and id(value) not in shared and all(
             type(k) is str for k in value
         ):
-            out[key] = {k: _held_or_opaque(v, shared, text=True) for k, v in value.items()}
+            out[key] = {
+                k: _held_or_opaque(v, shared, text=not (read and k == "type"))
+                for k, v in value.items()
+            }
         else:
-            out[key] = _held_or_opaque(value, shared, text=key in _TEXT_FIELDS)
+            text = key in _TEXT_FIELDS and not (read and key in _REFUSED_IF_COLLECTION)
+            out[key] = _held_or_opaque(value, shared, text=text)
     return out
 
 
@@ -461,14 +388,17 @@ def native_value(value: Any) -> Any:
 
 
 def held_frontmatter(text: str) -> Any:
-    """THE `parseFrontmatter` ADAPTER: `load_frontmatter(text)` in the codec's shape. A refusal is a
-    JS Error carrying the reference's `str(e)`, as `_read_fact`'s `except` printed it; an answer
-    that is not a mapping is `frontmatter is not a mapping`, the reference's own sentence."""
+    """THE `parseFrontmatter` ADAPTER: `load_frontmatter(text)` in the codec's shape. A refusal is
+    the codec's own `FactParseError`; any other exception the read raises is a JS Error carrying
+    its `str(e)`; an answer that is not a mapping is `frontmatter is not a mapping`, the store's
+    own sentence."""
     from bantamkit._generated._ts2py_runtime import _JsError
 
     try:
         meta = load_frontmatter(text)
-    except (ValueError, KeyError, yaml.YAMLError) as e:
+    except _JsError:
+        raise
+    except Exception as e:  # noqa: BLE001 -- a read that fails outside the codec (`_Unheld`)
         raise _JsError(str(e)) from None
     if not isinstance(meta, dict):
         raise _JsError("frontmatter is not a mapping")

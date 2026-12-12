@@ -61,15 +61,17 @@ fn generator_and_yield() {
     );
 }
 
+/// J103-C1: `async` / `await` are lowered by erasure (tests/async_erasure.rs); a Promise value is
+/// never held, so a binding typed `Promise` is refused, and the `async` and `await` around it are
+/// not.
 #[test]
 fn async_and_await() {
     let source =
         "export async function f(x: Promise<number>): Promise<number> {\n  return await x;\n}\n";
     let lines = refusals(source);
-    assert!(lines.contains(&"t.ts:1:8: unsupported async function: async function f(x: Promise<number>): Promise<number> { ...".to_string()), "{lines:?}");
-    assert!(
-        lines.contains(&"t.ts:2:10: unsupported await: await x".to_string()),
-        "{lines:?}"
+    assert_eq!(
+        lines,
+        vec!["t.ts:1:26: unsupported Promise-typed binding (an async call is awaited where it is made): : Promise<number>".to_string()],
     );
 }
 

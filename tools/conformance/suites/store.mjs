@@ -668,48 +668,165 @@ function scenarios(ctx, real) {
     );
   }
 
-  const ruled = [
+  // J103-B1 (owner ruling R5, 2026-12-11): Python drops the PyYAML fallback, so a document outside
+  // the codec's language is refused with the codec's own reason on BOTH sides. These six were
+  // `ruling:` cases (PyYAML's ScannerError / ConstructorError text with marks on Python, and for
+  // `!` Python's read of an empty value) and are ordinary compared scenarios now: the answer AND
+  // the tree, unruled.
+  list.push([
+    'malformed: outside the codec grammar',
+    malformed('---\nname: [unclosed\n---\n\nbody\n'),
+    { create: false },
+    [indexText()],
+  ]);
+  // J103-B6: the codec wrote files it then refused (J103-B1: 301 of 1,500 fuzz facts). Two of the
+  // shapes a real save path reaches. (1) a save (`memory_save`'s and the CLI's) with a description, a link or a keyword that
+  // ENDS in `---`: the writer puts it on a line of its own, and the reader took that line's end
+  // for the closing fence (`text.split("---\n", 2)`), so the next save, recall or index read
+  // refused the file (`malformed fact file …: 'type'`) or read the link back as `link`.
+  // (2) a hand-written fact whose `metadata` holds a flow list: it reads, and a save that updates
+  // it rewrites it as a block sequence under a nested key, which the reader refused, so the updated
+  // fact dropped out of the store. Both read back on both sides since J103-B6 (red on base).
+  list.push([
+    'J103-B6 a saved description, link and keyword ending in --- read back as saved',
+    { dirs: ['facts', 'archive'], files: {} },
+    { create: true },
     [
-      'malformed: outside the codec grammar',
-      malformed('---\nname: [unclosed\n---\n\nbody\n'),
-      { create: false },
-      [indexText()],
-      "PyYAML answers a document outside the emitter's grammar with a ScannerError carrying " +
-        'its marks and a rendered snippet; this port answers with parseFrontmatter\'s own ' +
-        'reason. Matching would mean porting PyYAML\'s scanner diagnostics — a surface larger ' +
-        'than the store — for strings no runtime-py test pins. The prefix "malformed fact ' +
-        'file <name>: ", which is what names the file, IS identical and is pinned by the ' +
-        'malformed cases above; only the reason after it differs, and the TREE still has to ' +
-        'match, so the ruling cannot hide a byte moving on disk.',
+      save('project', 'dash-one', 'a subject---', 'b'),
+      save('project', 'dash-two', 'another subject', 'b', ['link---'], ['kw---']),
+      lookup('dash-one', false),
+      lookup('dash-two', false),
+      recall('subject', 5, false),
+      indexText(),
     ],
-    [
-      'a sequence where a name should be',
+  ]);
+  list.push([
+    'J103-B6 an updated hand-written fact holding nested collections still reads',
+    {
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/nested.md':
+          '---\nname: nested\ndescription: nested probe token\ntype: project\ncreated: \'2026-08-01\'\n' +
+          'last_recalled: null\nlinks: []\nmetadata:\n  tags: [a, b]\n  owner: me\n---\n\nb\n',
+      },
+      mtimes: { 'facts/nested.md': 1755990000 },
+    },
+    { create: false },
+    [save('project', 'nested', 'nested probe token, updated', 'b2'), lookup('nested', false), recall('nested probe token', 5, false), indexText()],
+  ]);
+  // J103-BX (J103-BR M1): the same for `description` and `type` (and the memory-keeper
+  // `metadata.type` the store falls back to). WAS: read, and rendered by each runtime's own
+  // `str()` / `String()` into the index, recall and lookup (`['a', 'b']` against `a,b`,
+  // `{'a': 'b'}` against `[object Object]`), and `type: [project]` passed Node's lint where
+  // Python's refused it; no case compared it. NOW malformed on both sides, `<key> is not a
+  // scalar` (`store.ts` `readFact`), compared here beside a readable fact; literals below.
+  // J103-BX (an older defect, J103-BR): `links: 5` made every read AND `save` raise
+  // `TypeError: 'int' object is not iterable` on both sides; now `links is not a list`.
+  for (const [label, front] of [
+    ['a description that is a block list', 'description:\n- a\n- b\ntype: project'],
+    ['a description that is a flow list', 'description: [a, b]\ntype: project'],
+    ['a description that is a mapping', 'description:\n  a: b\ntype: project'],
+    ['a type that is a block list', 'description: shared probe token\ntype:\n- project'],
+    ['a type that is a flow list', 'description: shared probe token\ntype: [project]'],
+    ['a type that is a mapping', 'description: shared probe token\ntype:\n  a: b'],
+    ['a metadata type that is a list', 'description: shared probe token\nmetadata:\n  type:\n  - project'],
+    ['links that are a number', 'description: shared probe token\ntype: project\nlinks: 5'],
+    ['links that are true', 'description: shared probe token\ntype: project\nlinks: true'],
+  ]) {
+    list.push([
+      `J103-BX ${label}: the file is malformed on both sides`,
       {
         dirs: ['facts', 'archive'],
-        files: { 'facts/seq.md': '---\nname:\n- a\n- b\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n' },
-        mtimes: { 'facts/seq.md': 1755990000 },
+        files: {
+          'facts/odd.md': `---\nname: odd\n${front}\n---\n\nb\n`,
+          'facts/good.md': factFile('good', { description: 'shared probe token' }),
+        },
+        mtimes: { 'facts/odd.md': 1755990000, 'facts/good.md': 1755990000 },
       },
       { create: false },
-      [indexText()],
-      'A `name` that resolved to a LIST is interpolated by Python as `[\'a\', \'b\']` and by ' +
-        'JS as `a,b`. `pyText` reproduces `None` because a null name is a plausible ' +
-        'hand-edit; a list is not, and reproducing `list.__repr__` means reproducing ' +
-        '`str.__repr__`, which means the Unicode printability table. Both runtimes produce ' +
-        'garbage for this file — the ruling is about WHICH garbage, and it is written down ' +
-        'here rather than discovered later. THE RULING COVERS THE COLLECTION SHAPES ONLY: a ' +
-        'list, and (measured) a MAP, where Python says `{\'a\': 1}` and JS says `{a: 1}`. ' +
-        'The plain non-string SCALARS were once here too, as a defect awaiting a unit; they ' +
-        'are NOT a divergence any more. N10 ported `SafeConstructor`, and the 37 ' +
-        '`frontmatter scalar:` scenarios above compare `name: 7`, `description: 2026`, ' +
-        '`type: true`, `created: 2026-08-23` and 33 more at every place the store renders ' +
-        'one — index line, file path, token text, tie-break, both truthiness tests, and the ' +
-        'bytes `_stamp` writes back — with the whole tree diffed and nothing ruled.',
-    ],
-  ];
+      [
+        indexText(),
+        recall('shared probe token', 5, false),
+        lookup('good', false),
+        save('project', 'fresh-one', 'an unrelated subject entirely', 'b'),
+        indexText(),
+      ],
+    ]);
+  }
+  // A status or outcome holding a list still reads (they were read alike). NOT here: a `created`
+  // or `last_recalled` holding a list, which reads on both but renders by each runtime's own
+  // `str()` / `String()` (`['a']` against `a`), as before J103-BX: outside the rows J103-BX moves.
+  list.push([
+    'J103-BX a status and outcome holding lists still read, alike',
+    {
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/odd.md': '---\nname: odd\ndescription: shared probe token\ntype: project\nstatus:\n- done\noutcome: [error]\n---\n\nb\n',
+        'facts/good.md': factFile('good', { description: 'shared probe token' }),
+      },
+      mtimes: { 'facts/odd.md': 1755990000, 'facts/good.md': 1755990000 },
+    },
+    { create: false },
+    [indexText(), recall('shared probe token', 5, false), lookup('odd', false), save('project', 'fresh-one', 'an unrelated subject entirely', 'b'), indexText()],
+  ]);
+  // J103-BX (J103-BR m3): a hand-written file whose frontmatter line ENDS in `---` with body
+  // text before the next `---` line read before J103-B6 (closed at that line end) and stopped
+  // reading at J103-B6; it reads again, its body as before J103-B6. Literal below.
+  list.push([
+    'J103-BX a frontmatter line ending in --- with body text before a --- line reads as before J103-B6',
+    {
+      dirs: ['facts', 'archive'],
+      files: {
+        'facts/glued.md': '---\nname: glued\ndescription: shared probe token\ntype: project\nlinks: []\nnote: x---\nbody line\n\n---\n\nmore\n',
+        'facts/good.md': factFile('good', { description: 'shared probe token' }),
+      },
+      mtimes: { 'facts/glued.md': 1755990000, 'facts/good.md': 1755990000 },
+    },
+    { create: false },
+    [indexText(), lookup('glued', false), recall('shared probe token', 5, false)],
+  ]);
+  // J103-B3 (J102-A F5): a `name` that is a LIST or a MAPPING. Until J103-B3 this was the one
+  // `ruling:` left here ('a sequence where a name should be'): both runtimes read the file and
+  // interpolated the collection into the index line and the file path, Python as `['a', 'b']`
+  // (`{'a': 1}`) and JS as `a,b` (`[object Object]`). Both now refuse the file as malformed,
+  // `malformed fact file seq.md: name is not a scalar` (`store.ts` `readFact`, one source), and
+  // these are compared scenarios: the answer and the tree, unruled, beside a readable fact so the
+  // recall, the lookup and the save past the refused file are compared too. The sentence itself
+  // is pinned per side below (`J103-B3 … LITERAL`). The plain non-string SCALARS (`name: 7`,
+  // `true`, `null`, a date) are still read; the 37 `frontmatter scalar:` scenarios above compare
+  // them at every place the store renders one.
+  for (const [label, line] of [
+    ['a block list', 'name:\n- a\n- b'],
+    ['a flow list', 'name: [a, b]'],
+    ['an empty flow list', 'name: []'],
+    ['a block mapping', 'name:\n  a: 1'],
+  ]) {
+    list.push([
+      `J103-B3 a name that is ${label}: the file is malformed on both sides`,
+      {
+        dirs: ['facts', 'archive'],
+        files: {
+          'facts/seq.md': `---\n${line}\ndescription: shared probe token\ntype: project\nlinks: []\n---\n\nb\n`,
+          'facts/good.md': factFile('good', { description: 'shared probe token' }),
+        },
+        mtimes: { 'facts/seq.md': 1755990000, 'facts/good.md': 1755990000 },
+      },
+      { create: false },
+      [
+        indexText(),
+        recall('shared probe token', 5, false),
+        lookup('good', false),
+        save('project', 'fresh-one', 'an unrelated subject entirely', 'b'),
+        indexText(),
+      ],
+    ]);
+  }
+  const ruled = [];
 
-  // The three tags whose ANSWER differs, at the width it was measured and no wider. Each is
-  // one fact file holding one plain scalar; the tree still has to match, so none of these
-  // can hide a byte moving on disk.
+  // The five plain scalars PyYAML's scanner read as a tag, an anchor or an alias. Each is one fact
+  // file holding one plain scalar. Until J103-B1 each was a `ruling:` (the `why` below, kept as the
+  // record of what Python answered before R5); since R5 both runtimes refuse with the codec's
+  // reason, compared unruled with the tree.
   for (const [label, shape, why] of [
     [
       'the merge tag',
@@ -754,7 +871,8 @@ function scenarios(ctx, real) {
       '`*` starts an alias, and the same scanner failure. Measured, not inferred from `&`.',
     ],
   ]) {
-    ruled.push([
+    void why;
+    list.push([
       `frontmatter scalar: ${label} (${shape})`,
       {
         dirs: ['facts', 'archive'],
@@ -765,7 +883,6 @@ function scenarios(ctx, real) {
       },
       { create: false },
       [indexText()],
-      why,
     ]);
   }
 
@@ -859,6 +976,177 @@ async function runIn(ctx, home) {
     });
   }
   notes.push(`${list.length} scenarios compared, ${ruled.length} ruled to differ in their answer`);
+
+  // J103-B3 (J102-A F5): the sentence a list or mapping `name` is refused with, per side against
+  // a LITERAL, because a regression that lands in both (both read the file again, both print
+  // another reason) leaves the side-to-side scenarios above green. A save past the file names it
+  // in `skipped` and lands.
+  {
+    const want = { status: 'saved', skipped: [['seq.md', 'malformed fact file seq.md: name is not a scalar']] };
+    let bedN = 0;
+    for (const [label, line] of [
+      ['a block list', 'name:\n- a\n- b'],
+      ['a flow list', 'name: [a, b]'],
+      ['a block mapping', 'name:\n  a: 1'],
+    ]) {
+      bedN += 1;
+      const spec = {
+        dirs: ['facts', 'archive'],
+        files: { 'facts/seq.md': `---\n${line}\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n` },
+        mtimes: { 'facts/seq.md': 1755990000 },
+      };
+      const said = {};
+      for (const side of ['py', 'node']) {
+        const root = join(ctx.scratch, `j103-b3-${bedN}`, side);
+        materialise(root, spec);
+        const request = { op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls: [save('project', 'fresh-one', 'an unrelated subject entirely', 'b')] };
+        const r = (side === 'py' ? ctx.runPython(REF, request) : runNode(store, request)).results[0];
+        said[side] = r.error
+          ? { error: r.error.type, message: unb64(r.error.message) }
+          : { status: r.status, skipped: (r.skipped ?? []).map((x) => [unb64(x.file), unb64(x.reason)]) };
+      }
+      for (const side of ['py', 'node']) {
+        cases.push({
+          name: `LITERAL: J103-B3 ${side === 'py' ? 'python' : 'node'}: a name that is ${label} is refused as not a scalar`,
+          kind: 'json',
+          expected: want,
+          actual: said[side],
+        });
+      }
+    }
+  }
+
+  // J103-BX (J103-BR M1, the older `links: 5` defect, m3): per side against a LITERAL, because a
+  // regression that lands in both leaves the side-to-side scenarios above green.
+  {
+    const runOne = (side, k, files, calls) => {
+      const root = join(ctx.scratch, `j103-bx-${k}`, side);
+      const mt = Object.fromEntries(Object.keys(files).map((f) => [f, 1755990000]));
+      materialise(root, { dirs: ['facts', 'archive'], files, mtimes: mt });
+      const request = { op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls };
+      return (side === 'py' ? ctx.runPython(REF, request) : runNode(store, request)).results;
+    };
+    let k = 0;
+    for (const [label, front, reason] of [
+      ['a description list', 'description:\n- a\n- b\ntype: project', 'description is not a scalar'],
+      ['a description mapping', 'description:\n  a: b\ntype: project', 'description is not a scalar'],
+      ['a type list', 'description: d\ntype: [project]', 'type is not a scalar'],
+      ['a type mapping', 'description: d\ntype:\n  a: b', 'type is not a scalar'],
+      ['a metadata type list', 'description: d\nmetadata:\n  type:\n  - project', 'type is not a scalar'],
+      ['links: 5', 'description: d\ntype: project\nlinks: 5', 'links is not a list'],
+    ]) {
+      k += 1;
+      const want = { status: 'saved', skipped: [['odd.md', `malformed fact file odd.md: ${reason}`]] };
+      for (const side of ['py', 'node']) {
+        const r = runOne(side, k, { 'facts/odd.md': `---\nname: odd\n${front}\n---\n\nb\n` }, [save('project', 'fresh-one', 'an unrelated subject entirely', 'b')])[0];
+        const said = r.error
+          ? { error: r.error.type, message: unb64(r.error.message) }
+          : { status: r.status, skipped: (r.skipped ?? []).map((x) => [unb64(x.file), unb64(x.reason)]) };
+        cases.push({
+          name: `LITERAL: J103-BX ${side === 'py' ? 'python' : 'node'}: ${label} is refused, and a save past it lands`,
+          kind: 'json',
+          expected: want,
+          actual: said,
+        });
+      }
+    }
+    k += 1;
+    for (const side of ['py', 'node']) {
+      const r = runOne(
+        side,
+        k,
+        { 'facts/glued.md': '---\nname: glued\ndescription: d\ntype: project\nlinks: []\nnote: x---\nbody line\n\n---\n\nmore\n' },
+        [lookup('glued', false)],
+      )[0];
+      cases.push({
+        name: `LITERAL: J103-BX ${side === 'py' ? 'python' : 'node'}: a frontmatter line ending in --- before body text reads as before J103-B6`,
+        kind: 'json',
+        expected: { description: 'd', body: 'body line\n\n---\n\nmore' },
+        actual: r === null || r.error ? r : { description: unb64(r.description), body: unb64(r.body) },
+      });
+    }
+  }
+
+  // J103-B6: the two round-trip scenarios above, per side against a LITERAL, because on the tree
+  // before J103-B6 both sides refused alike and the side-to-side scenarios were green.
+  {
+    const pick = (r) =>
+      r === null || r === undefined
+        ? r
+        : r.error
+          ? { error: r.error.type, message: unb64(r.error.message) }
+          : { description: unb64(r.description), links: r.links.map(unb64), keywords: (r.keywords ?? []).map(unb64) };
+    const beds = [
+      [
+        'a saved description, link and keyword ending in --- read back as saved',
+        { dirs: ['facts', 'archive'], files: {} },
+        [
+          save('project', 'dash-one', 'a subject---', 'b'),
+          save('project', 'dash-two', 'another subject', 'b', ['link---'], ['kw---']),
+          lookup('dash-one', false),
+          lookup('dash-two', false),
+        ],
+        [2, 3],
+        [
+          { description: 'a subject---', links: [], keywords: [] },
+          { description: 'another subject', links: ['link---'], keywords: ['kw---'] },
+        ],
+      ],
+      [
+        'an updated hand-written fact holding nested collections still reads',
+        {
+          dirs: ['facts', 'archive'],
+          files: {
+            'facts/nested.md':
+              "---\nname: nested\ndescription: nested probe token\ntype: project\ncreated: '2026-08-01'\n" +
+              'last_recalled: null\nlinks: []\nmetadata:\n  tags: [a, b]\n  owner: me\n---\n\nb\n',
+          },
+          mtimes: { 'facts/nested.md': 1755990000 },
+        },
+        [save('project', 'nested', 'nested probe token, updated', 'b2'), lookup('nested', false)],
+        [1],
+        [{ description: 'nested probe token, updated', links: [], keywords: [] }],
+      ],
+    ];
+    beds.forEach(([label, spec, calls, at, want], bedN) => {
+      for (const side of ['py', 'node']) {
+        const root = join(ctx.scratch, `j103-b6-${bedN}`, side);
+        materialise(root, spec);
+        const request = { op: 'run', root, today: TODAY, index_budget: null, k: null, create: true, calls };
+        const results = (side === 'py' ? ctx.runPython(REF, request) : runNode(store, request)).results;
+        cases.push({
+          name: `LITERAL: J103-B6 ${side === 'py' ? 'python' : 'node'}: ${label}`,
+          kind: 'json',
+          expected: want,
+          actual: at.map((i) => pick(results[i])),
+        });
+      }
+    });
+  }
+
+  // J103-B3 (J102-C row 12): `VALID_TYPES` is a sorted tuple on Python, the generated value as it
+  // is, and Node's readonly array. It was a `set`, so its iteration order moved with
+  // PYTHONHASHSEED (seed 0 iterated `reference, feedback, user, project`, seed 12345 `user,
+  // feedback, reference, project`). Read under two seeds, in order, against Node's.
+  {
+    const node = [...store.VALID_TYPES];
+    for (const seed of ['0', '12345']) {
+      const r = spawnSync(
+        ctx.python,
+        ['-c', "import sys, json; sys.path.insert(0, sys.argv[1]); from bantamkit.memory.store import VALID_TYPES as v; print(json.dumps([type(v).__name__, list(v)]))", join(ctx.repoRoot, 'runtime-py', 'src')],
+        { encoding: 'utf8', env: { ...process.env, PYTHONHASHSEED: seed } },
+      );
+      let py;
+      try {
+        py = JSON.parse(r.stdout);
+      } catch {
+        py = ['unreadable', r.stdout + r.stderr];
+      }
+      cases.push({ name: `J103-B3 VALID_TYPES in iteration order, PYTHONHASHSEED=${seed}`, kind: 'json', expected: py[1], actual: node });
+      cases.push({ name: `LITERAL: J103-B3 python: VALID_TYPES is a sorted tuple, PYTHONHASHSEED=${seed}`, kind: 'json', expected: ['tuple', ['feedback', 'project', 'reference', 'user']], actual: py });
+    }
+    cases.push({ name: 'LITERAL: J103-B3 node: VALID_TYPES in sorted order', kind: 'json', expected: ['feedback', 'project', 'reference', 'user'], actual: node });
+  }
 
   // #199 (job68 J68-3): THE `keywords` FACT FIELD. Optional, a list of strings, written after
   // `links` and only when non-empty; any other shape refuses the file with
@@ -1032,19 +1320,27 @@ async function runIn(ctx, home) {
       cases.push({ name: `#199 keywords: wrong shape ${tag} — PINNED PER SIDE: node refuses in these words`, kind: 'json', expected: sentence, actual: message(b.nd) });
     }
 
-    // C.
+    // C. Two of #120's codec shapes (`{a: b}`, `[[a]]`). Until J103-B1 Python read the YAML and
+    // refused with the keywords sentence while Node's codec refused the file first (a `ruling:`
+    // case); since R5 (Python drops the PyYAML fallback) both refuse the file with the codec's
+    // reason: compared unruled, and each side pinned to that sentence.
+    const codecRefusal = {
+      '{a: b}': 'malformed fact file bad.md: "{" starts a flow mapping — YAML this codec does not implement, so it is refused rather than read as plain text: "{a: b}"',
+      '[[a]]': 'malformed fact file bad.md: a flow sequence holding a nested collection is outside this codec\'s language: "[[a]]"',
+    };
     for (const shape of ['{a: b}', '[[a]]']) {
       const c = runBoth({ 'facts/bad.md': badFile(shape) }, [lookup('bad', false)]);
       cases.push({
-        name: `ruling: #120 keywords ${shape} — python refuses with the keywords sentence, node's codec refuses the file first`,
+        name: `J103-B1 #120 keywords ${shape} — both runtimes refuse the file with the codec's reason, side to side`,
         kind: 'json',
         expected: c.py,
         actual: c.nd,
-        ruling: `#120 (docs/porting.md): ${shape} is one of the eight YAML shapes PyYAML reads and the port refuses by name; the keywords check never sees it on Node`,
       });
       const refused = (results) => ({ refused: Boolean(results[0]?.error), type: results[0]?.error?.type ?? null });
       cases.push({ name: `#199 keywords ${shape} — the refusal bit: both runtimes refuse the file`, kind: 'json', expected: refused(c.py), actual: refused(c.nd) });
-      cases.push({ name: `#199 keywords ${shape} — PINNED PER SIDE: python refuses with the keywords sentence`, kind: 'json', expected: sentence, actual: message(c.py) });
+      for (const [side, got] of [['python', c.py], ['node', c.nd]]) {
+        cases.push({ name: `J103-B1 #120 keywords ${shape} — PINNED PER SIDE: ${side} refuses with the codec's reason`, kind: 'json', expected: codecRefusal[shape], actual: message(got) });
+      }
     }
   }
 
@@ -1156,9 +1452,9 @@ async function runIn(ctx, home) {
   //   A. a file BOTH runtimes refuse (truncated): every answer and the whole tree compared
   //      side to side, plus a per-side literal, because a differential is blind to the old
   //      refusal coming back in both;
-  //   B. a file only PYTHON reads (an anchor, one of the eight ruled codec shapes): Python
-  //      reads it and Node skips it, so the answers differ — `ruling:` over them — while the
-  //      refusal bit (did the save land?) and the written fact's bytes are compared UNRULED.
+  //   B. a file the codec refuses (an anchor, one of #120's shapes): until J103-B1 Python read it
+  //      with PyYAML and Node skipped it (a `ruling:`); since R5 both skip and name it, and every
+  //      answer, the save's landing and the written fact's bytes are compared UNRULED.
   {
     const component = await import(pathToFileURL(join(ctx.runtimeTs, 'dist', 'memory', 'component.js')).href);
     // A file that is not there reads as null, so a side that refused the save fails ITS case
@@ -1239,52 +1535,48 @@ async function runIn(ctx, home) {
       actual: [a.roots.py, a.roots.node].map((r) => readOr(join(r, 'facts', 'zz-bad.md')) === 'just text, no frontmatter\n'),
     });
 
-    // B. an anchored description: PyYAML reads it, the port refuses it by ruling.
+    // B. an anchored description. Until J103-B1 PyYAML read it on Python and Node skipped it (a
+    // `ruling:` over the answers); since R5 (Python drops the PyYAML fallback) BOTH runtimes skip
+    // and name it, so the answers are compared unruled and each side is pinned to the skip.
     const anchored = factFile('zz-anchored', { description: '&a anchored subject' });
     const b = runBoth('b', { 'facts/healthy.md': factFile('healthy'), 'facts/zz-anchored.md': anchored }, [
       save('project', 'fresh-fact', 'a brand new subject', 'body'),
       memorySave('project', 'second-fact', 'another unrelated subject', 'body'),
     ]);
     cases.push({
-      name: 'ruling: #120 save past a file only python reads — the answers',
+      name: 'J103-B1 #120 save past a file the codec refuses (an anchor) — the answers, side to side',
       kind: 'json',
       expected: b.py,
       actual: b.nd,
-      ruling:
-        'An anchored description is one of the eight YAML shapes PyYAML reads and the port refuses ' +
-        'by name (codec.mjs, "ruling: #120 node refuses where python reads"); the user ruled on ' +
-        '2026-10-15 that the scanner is not ported. So Python reads the file and Node skips it: ' +
-        'the save LANDS on both sides (compared unruled below), and only Node names the file as ' +
-        'skipped. The index each side rebuilds differs by that one line for the same reason. ' +
-        'Registered in docs/porting.md ("the YAML scanner cases").',
     });
     const landed = (results) => results.map((r) => r.status ?? 'refused');
-    cases.push({ name: '#120 ruling: save past a file only python reads — the save lands on both sides', kind: 'json', expected: landed(b.py), actual: landed(b.nd) });
+    cases.push({ name: 'J103-B1 #120 save past a file the codec refuses — the save lands on both sides', kind: 'json', expected: landed(b.py), actual: landed(b.nd) });
     cases.push({
-      name: '#120 ruling: save past a file only python reads — the fact written is the same bytes',
+      name: 'J103-B1 #120 save past a file the codec refuses — the fact written is the same bytes',
       kind: 'bytes',
       expected: readOr(join(b.roots.py, 'facts', 'fresh-fact.md')) ?? '<python wrote no fresh-fact.md>',
       actual: readOr(join(b.roots.node, 'facts', 'fresh-fact.md')) ?? '<node wrote no fresh-fact.md>',
     });
     cases.push({
-      name: '#120 ruling: save past a file only python reads — the anchored file is untouched on both sides',
+      name: 'J103-B1 #120 save past a file the codec refuses — the anchored file is untouched on both sides',
       kind: 'json',
       expected: [true, true],
       actual: [b.roots.py, b.roots.node].map((r) => readOr(join(r, 'facts', 'zz-anchored.md')) === anchored),
     });
     const skippedFiles = (results) => decode(results).map((r) => (r.skipped ?? []).map((x) => x.file).concat(r.reply?.includes('[project] malformed fact file zz-anchored.md') ? ['reply names zz-anchored.md'] : []));
-    cases.push({ name: '#120 ruling: PINNED PER SIDE — python reads the anchored file, so it skips nothing', kind: 'json', expected: [[], []], actual: skippedFiles(b.py) });
-    cases.push({ name: '#120 ruling: PINNED PER SIDE — node skips the anchored file and names it', kind: 'json', expected: [['zz-anchored.md'], ['reply names zz-anchored.md']], actual: skippedFiles(b.nd) });
+    for (const [side, got] of [['python', b.py], ['node', b.nd]]) {
+      cases.push({ name: `J103-B1 #120 PINNED PER SIDE — ${side} skips the anchored file and names it`, kind: 'json', expected: [['zz-anchored.md'], ['reply names zz-anchored.md']], actual: skippedFiles(got) });
+    }
 
-    // J100-1 (#334): A HAND-EDITED `!!set` VALUE, an existing difference pinned as it stands.
-    // `!!set` is a core-schema tag like the ruled `!!str 5` (codec.mjs), and Node refuses it the
-    // same way, by the `!` indicator; but PyYAML CONSTRUCTS a Python `set`, which the store then
-    // carries where #120's eight shapes carry a string or a list, so Python's answer depends on
-    // the field: a description is read and printed as `{'a'}`, an extra key is read, `keywords`
-    // is refused by the store's own check, and `links` raises `TypeError` out of recall and save.
-    // No ruling covers the Python half (docs/porting.md, "a hand-edited `!!set` value"), so the
-    // answers are compared under an UNRULED ruling and each side is pinned as a literal; a
-    // one-member set, because `str()` of a larger one prints in hash order.
+    // J100-1 (#334), J103-B5: A HAND-EDITED `!!set` VALUE. `!!set` is a core-schema tag like the
+    // ruled `!!str 5` (codec.mjs), and BOTH runtimes refuse the file by the `!` indicator with the
+    // codec's sentence (owner ruling Q4, 2026-12-11: Node's answer). Until J103-B5 this was an
+    // UNRULED difference: PyYAML (0.40.x, then J103-B1's named hold) built a Python `set`, so a
+    // description was read and printed as `{'a'}`, an extra key was read, `keywords` was refused by
+    // the store's own check, and `links` raised `TypeError: 'set' object is not iterable` out of
+    // recall and save (a regression since G3 85c59588; CLOSED). The answers are compared side to
+    // side, and each side is pinned to the refusal (the #120 refusal: recall raises, save skips the
+    // file and names it, the index omits it, the file is left as it was).
     {
       const SET = '!!set {a}';
       const q = 'zz set fact healthy';
@@ -1304,64 +1596,14 @@ async function runIn(ctx, home) {
                 ? unb64(r.index_text)
                 : `${r.status}${(r.skipped ?? []).map((x) => ` [skipped ${unb64(x.reason)}]`).join('')}`,
         ).concat([readOr(join(root, 'facts', 'zz-set.md'))]);
-      const UNRULED_SET =
-        'UNRULED DIVERGENCE (J100-1): not ruled in docs/porting.md and not fixed. A hand-edited ' +
-        '`!!set` value: Node refuses the file by the `!` indicator (the #120 refusal, as for the ' +
-        'ruled `!!str`), and Python reads a `set` that the store then answers per field. Pinned as ' +
-        'it stands; the owner has not chosen a side.';
-      // Each side's answer as measured on 2026-12-11 (base 2ea1bd8e); the file is unchanged on both.
       const refused = 'malformed fact file zz-set.md: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"';
-      const nodeAnswers = (file) => [
+      const answers = (file) => [
         `MemoryValidationError: ${refused}`,
         `MemoryValidationError: ${refused}`,
         `saved [skipped ${refused}]`,
         `MemoryValidationError: ${refused}`,
         file,
       ];
-      const files = Object.fromEntries(variants.map(([label, text]) => [label, text]));
-      const keywordsRefused = "fact 'zz-set' in zz-set.md: keywords must be a list of strings";
-      const SET_PINS = {
-        description: {
-          python: [
-            ["zz-set: {'a'}", 'healthy: about healthy'],
-            ["zz-set: {'a'}", 'healthy: about healthy'],
-            'saved',
-            "- [[fresh-fact]] (project) — a brand new subject\n- [[healthy]] (project) — about healthy\n- [[zz-set]] (project) — {'a'}\n",
-            files.description,
-          ],
-          node: nodeAnswers(files.description),
-        },
-        links: {
-          python: [
-            "TypeError: 'set' object is not iterable",
-            "TypeError: 'set' object is not iterable",
-            "TypeError: 'set' object is not iterable",
-            "TypeError: 'set' object is not iterable",
-            files.links,
-          ],
-          node: nodeAnswers(files.links),
-        },
-        keywords: {
-          python: [
-            `MemoryValidationError: ${keywordsRefused}`,
-            `MemoryValidationError: ${keywordsRefused}`,
-            `saved [skipped ${keywordsRefused}]`,
-            `MemoryValidationError: ${keywordsRefused}`,
-            files.keywords,
-          ],
-          node: nodeAnswers(files.keywords),
-        },
-        'an extra key': {
-          python: [
-            ['zz-set: zz set fact', 'healthy: about healthy'],
-            ['zz-set: zz set fact', 'healthy: about healthy'],
-            'saved',
-            '- [[fresh-fact]] (project) — a brand new subject\n- [[healthy]] (project) — about healthy\n- [[zz-set]] (project) — zz set fact\n',
-            files['an extra key'],
-          ],
-          node: nodeAnswers(files['an extra key']),
-        },
-      };
       variants.forEach(([label, text], i) => {
         const r = runBoth(`set-${i}`, { 'facts/healthy.md': factFile('healthy'), 'facts/zz-set.md': text }, [
           recall(q, null, false),
@@ -1369,12 +1611,12 @@ async function runIn(ctx, home) {
           save('project', 'fresh-fact', 'a brand new subject', 'body'),
           indexText(),
         ]);
-        cases.push({ name: `ruling: J100-1 a hand-edited !!set ${label} — the answers`, kind: 'json', expected: r.py, actual: r.nd, ruling: UNRULED_SET });
+        cases.push({ name: `J103-B5 a hand-edited !!set ${label}: both runtimes refuse the file — the answers`, kind: 'json', expected: r.py, actual: r.nd });
         for (const [side, got, root] of [['python', r.py, r.roots.py], ['node', r.nd, r.roots.node]]) {
           cases.push({
-            name: `J100-1 a hand-edited !!set ${label}: PINNED PER SIDE — ${side}'s recall, stamped recall, save, index text and the file after`,
+            name: `J103-B5 a hand-edited !!set ${label}: ${side} refuses it by the ! indicator — recall, stamped recall, save, index text and the file after`,
             kind: 'json',
-            expected: SET_PINS[label][side],
+            expected: answers(text),
             actual: show(got, root),
           });
         }
@@ -1685,8 +1927,9 @@ async function runIn(ctx, home) {
   //
   // WAS: the port's reader took `[ \t]*` as indentation and LAYERED a tab-indented grant list;
   // PyYAML refused the same file at startup — one config, two verdicts. Now both refuse, in one
-  // sentence: Python rewrites PyYAML's `found character '\t' that cannot start any token` from
-  // its own mark, Node finds the same byte with `firstTokenTab`. A differential per document and
+  // sentence: Python rewrote PyYAML's `found character '\t' that cannot start any token` from
+  // its own mark, Node finds the same byte with `firstTokenTab` (since J103-B2 Python runs the
+  // same compiled `firstTokenTab`, owner ruling R5). A differential per document and
   // a literal per side (a symmetric regression keeps a differential green). The last two rows
   // are the boundary: a tab inside a quoted scalar and inside a comment is NOT refused by
   // PyYAML, so it must not be refused here either.

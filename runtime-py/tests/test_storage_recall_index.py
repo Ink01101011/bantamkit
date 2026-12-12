@@ -13,6 +13,7 @@ import sys
 import pytest
 import yaml
 
+from bantamkit._generated._ts2py_runtime import _JsError
 from bantamkit.memory.store import MemoryStore, MemoryValidationError, load_frontmatter
 from bantamkit.storage.hotindex import FAMILIES, INDEX_DIR_ENV, SHARDS
 
@@ -146,7 +147,7 @@ def test_a_bad_file_or_a_number_name_sends_reads_to_the_files(tmp_path):
     assert store._indexed() is None
 
 
-# ---- libyaml: faster, and never a different sentence ----------------------------------
+# ---- the refusal sentence is the codec's (owner ruling R5, J103-B1) -------------------
 
 MALFORMED = ["a: [1\n", "a: b: c\n", "\tname: x\n", "name: x\n  bad: indent\n",
              "key: 'unterminated\n", "- a\nb: c\n", "a: \x07\n"]
@@ -157,28 +158,19 @@ def _outcome(loader, text):
         return ("ok", loader(text))
     except yaml.YAMLError as e:
         return ("raise", str(e))
+    except _JsError as e:
+        return ("refused", f"{type(e).__name__}: {e}")
 
 
-@pytest.mark.skipif(not hasattr(yaml, "CSafeLoader"), reason="no libyaml in this interpreter")
-def test_a_refusal_is_the_pure_loaders_sentence_never_libyamls():
-    # Since #315 libyaml is inside the PyYAML FALLBACK (`factcodec._pyyaml_load`), which answers
-    # every frontmatter the generated codec refuses; the property is held there.
-    from bantamkit.memory.factcodec import _pyyaml_load
-
-    for text in MALFORMED:
-        assert _outcome(_pyyaml_load, text) == _outcome(yaml.safe_load, text), text
-    # The generated codec refuses all but the last, so the store gives PyYAML's sentence for
-    # each; the raw BEL is the `pyyaml-refuses` shape the #315 ruling (2026-11-15) lets
-    # runtime-py read as Node reads it (`docs/porting.md`, Generated modules).
+def test_a_refusal_is_the_codecs_sentence_never_pyyamls():
+    # Until R5 the store answered a frontmatter the codec refuses with PyYAML's pure-loader
+    # sentence (the fallback, libyaml first). Since J103-B1 it is the generated codec's own
+    # `FactParseError`, the sentence Node prints; the raw BEL is still read (#315).
     for text in MALFORMED[:-1]:
-        assert _outcome(load_frontmatter, text) == _outcome(yaml.safe_load, text), text
+        kind, said = _outcome(load_frontmatter, text)
+        assert kind == "refused" and said.startswith("FactParseError: "), (text, said)
+        assert ("raise", said.partition(": ")[2]) != _outcome(yaml.safe_load, text)
     assert _outcome(load_frontmatter, MALFORMED[-1]) == ("ok", {"a": "\x07"})
-    # and the fallback is load-bearing: libyaml words these differently
-    def c_only(s):
-        return yaml.load(s, Loader=yaml.CSafeLoader)  # noqa: S506 -- a SAFE loader
-
-    differ = [t for t in MALFORMED if _outcome(c_only, t) != _outcome(yaml.safe_load, t)]
-    assert len(differ) == len(MALFORMED)
 
 
 def test_every_corpus_frontmatter_loads_the_same_through_libyaml():

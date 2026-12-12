@@ -2142,5 +2142,17 @@
    2,
    "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
   ]
+ ],
+ "j101/draft-working-directory-checkpoint-dot": [
+  [
+   1,
+   "error: checkpoint . already exists; shiftwork_draft never overwrites a job"
+  ]
+ ],
+ "j101/draft-working-directory-checkpoint-dot-slash": [
+  [
+   1,
+   "error: checkpoint ./ already exists; shiftwork_draft never overwrites a job"
+  ]
  ]
 }

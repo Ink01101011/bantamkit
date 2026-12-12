@@ -427,7 +427,11 @@ def test_the_eviction_rank_never_raises_on_a_hand_edited_type(tmp_path):
     # beside them and room for one line, every weird one is archived and the `user` fact is kept.
     root = tmp_path / "mem"
     (root / "facts").mkdir(parents=True)
-    weird = ["[1, 2]", "{a: 1}", "2026", "null", "!!binary dXNlcg=="]
+    # J103-B1 (owner ruling R5): `{a: 1}` and `!!binary ...` are no longer read (the codec refuses
+    # a flow mapping and a tag, as Node does), so they left this list; a list, a number and null
+    # still reach the rank. J103-BX (J103-BR M1): a list `type` is a malformed fact file now
+    # (`type is not a scalar`), as on Node, so it left too; a number and null still reach it.
+    weird = ["2026", "null"]
     for i, spelled in enumerate(weird):
         (root / "facts" / f"w{i}.md").write_text(
             f"---\nname: w{i}\ndescription: weird {i}\ntype: {spelled}\n"
@@ -3418,7 +3422,7 @@ def test_a_recall_stamp_keeps_the_keywords(store):
 @pytest.mark.parametrize(
     "shape",
     [
-        "nope", "null", "", "7", "[1, a]", "{a: b}", "[[a]]",
+        "nope", "null", "", "7", "[1, a]",
         "\n- a\n- 2", "\n- a\n- true", "\n- '2026-10-15'\n- 2026-10-15",
     ],
 )
@@ -3434,6 +3438,27 @@ def test_keywords_wrong_shape_is_refused(store, shape):
     ):
         store.lookup("bad", stamp=False)
 
+
+@pytest.mark.parametrize(
+    ("shape", "reason"),
+    [
+        ("{a: b}", '"{" starts a flow mapping'),
+        ("[[a]]", "a flow sequence holding a nested collection"),
+    ],
+)
+def test_keywords_the_codec_cannot_read_refuse_the_file(store, shape, reason):
+    # J103-B1 (owner ruling R5): PyYAML read these and the keywords check refused them; the codec
+    # now refuses the FILE first, in its own sentence, as Node does (`--suite store`, J103-B1 #120
+    # keywords).
+    (store.root / "facts").mkdir(parents=True, exist_ok=True)
+    (store.root / "facts" / "bad.md").write_text(
+        "---\nname: bad\ndescription: d\ntype: project\ncreated: '2026-10-15'\n"
+        f"last_recalled: null\nlinks: []\nkeywords: {shape}\n---\n\nb\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MemoryValidationError) as got:
+        store.lookup("bad", stamp=False)
+    assert str(got.value).startswith(f"malformed fact file bad.md: {reason}"), str(got.value)
 
 def test_save_refuses_a_lone_surrogate_in_a_keyword(store):
     with pytest.raises(MemoryValidationError, match=r"^keywords\[1\] holds a lone surrogate"):
@@ -3607,3 +3632,48 @@ def test_a_key_safe_load_does_not_read_as_text_is_not_carried(tmp_path):
     s = MemoryStore(tmp_path / "store", create=True)
     _old(s, extra="on: 1\nnull: 2\nkeep: 3\n")
     assert s.lookup("old", stamp=False).extra == {"keep": 3}
+
+
+@pytest.mark.parametrize(
+    "line", ["name:\n- a\n- b", "name: [a, b]", "name: []", "name:\n  a: 1"]
+)
+def test_a_name_that_is_a_list_or_a_mapping_makes_the_file_malformed(tmp_path, line):
+    """J103-B3 (J102-A F5): read and printed as `['a', 'b']` before; Node printed `a,b`. Both
+    runtimes now refuse the file, in one sentence (`--suite store`, `J103-B3 ...`)."""
+    s = MemoryStore(tmp_path / "store", create=True)
+    (s.root / "facts" / "seq.md").write_text(
+        f"---\n{line}\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n", encoding="utf-8"
+    )
+    with pytest.raises(MemoryValidationError) as e:
+        s.list_facts()
+    assert str(e.value) == "malformed fact file seq.md: name is not a scalar"
+    with pytest.raises(MemoryValidationError, match="name is not a scalar"):
+        s.lint()
+    got = s.save("project", "fresh-one", "an unrelated subject entirely", "b")
+    assert got.status == "saved"
+    assert got.skipped == (
+        {"file": "seq.md", "reason": "malformed fact file seq.md: name is not a scalar"},
+    )
+
+
+def test_a_scalar_name_that_is_not_text_is_still_read(tmp_path):
+    s = MemoryStore(tmp_path / "store", create=True)
+    (s.root / "facts" / "7.md").write_text(
+        "---\nname: 7\ndescription: d\ntype: project\nlinks: []\n---\n\nb\n", encoding="utf-8"
+    )
+    assert [f.name for f in s.list_facts()] == [7]
+
+
+def test_valid_types_is_the_sorted_tuple_under_any_hash_seed():
+    """J103-B3 (J102-C row 12): a tuple, Node's order; it was a set whose order moved with
+    PYTHONHASHSEED."""
+    from bantamkit.memory.store import VALID_TYPES
+
+    assert VALID_TYPES == ("feedback", "project", "reference", "user")
+    for seed in ("0", "12345"):
+        out = subprocess.run(
+            [sys.executable, "-c", "from bantamkit.memory.store import VALID_TYPES as v; print(v)"],
+            capture_output=True, text=True, encoding="utf-8",
+            env={**os.environ, "PYTHONHASHSEED": seed}, check=True,
+        ).stdout
+        assert out.strip() == "('feedback', 'project', 'reference', 'user')", (seed, out)
