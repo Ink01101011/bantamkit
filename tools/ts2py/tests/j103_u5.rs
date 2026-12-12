@@ -237,3 +237,83 @@ fn j103_u5_row1_twins_not_proven_a_match_stay_refused() {
         ),
     ]);
 }
+
+// ------------------------------------------- row 4: method names scoped by the import graph
+
+/// `tree.ts` exports a class with a `first` method; `ledger.ts` does not import it and reads
+/// `row.first` of plain rows; `main.ts` imports both.
+const TREE: &str = "export class Tree {\n  first(): string {\n    return 'child';\n  }\n}\nexport function make(): Tree {\n  return new Tree();\n}\n";
+const LEDGER: &str =
+    "export function firstOf(row: any): unknown {\n  return row.first ?? 'none';\n}\n";
+const ENTRY: &str = "import { make } from './tree.js';\nimport { firstOf } from './ledger.js';\nexport function main(): string {\n  return [firstOf({ first: 7 }), firstOf({}), firstOf({ first: 'x' }), make().first()].map((v) => String(v)).join(',');\n}\nexport function instance(): unknown {\n  return firstOf(make());\n}\n";
+
+#[test]
+fn j103_u5_row4_a_module_that_cannot_import_the_class_reads_the_name_as_data() {
+    let (js, py) = run(
+        &[("tree", TREE), ("ledger", LEDGER), ("main", ENTRY)],
+        "main",
+        &["instance"],
+    );
+    assert_eq!(js.lines().next(), Some("7,none,x,child"), "{js}");
+    same_main(&js, &py);
+}
+
+#[test]
+fn j103_u5_row4_reaches_an_instance_returned_to_it_and_is_refused_at_run_time() {
+    let (js, py) = run(
+        &[("tree", TREE), ("ledger", LEDGER), ("main", ENTRY)],
+        "main",
+        &["instance"],
+    );
+    assert!(js.contains("instance answered function"), "{js}");
+    assert!(
+        py.contains(
+            "instance refused ts2py: reading the method 'first' as a value is outside the subset"
+        ),
+        "{py}"
+    );
+}
+
+#[test]
+fn j103_u5_row4_twins_modules_that_import_the_class_stay_refused() {
+    let reader = |import: &str| {
+        format!(
+            "{import}\nexport function firstOf(row: any): unknown {{\n  return row.first;\n}}\n"
+        )
+    };
+    let direct = reader(
+        "import { make } from './tree.js';\nexport function g(): unknown {\n  return make();\n}",
+    );
+    let typed = reader(
+        "import type { Tree } from './tree.js';\nexport function g(t: Tree): string {\n  return t.first();\n}",
+    );
+    let through = reader(
+        "import { mid } from './mid.js';\nexport function g(): unknown {\n  return mid();\n}",
+    );
+    let mid = "import { make } from './tree.js';\nexport function mid(): unknown {\n  return make();\n}\n";
+    refused(&[
+        (
+            &[("tree", TREE), ("probe", &direct)],
+            "src/probe.ts:6:10: unsupported method .first read as a value (a method may only be called directly): row.first",
+        ),
+        (
+            &[("tree", TREE), ("probe", &typed)],
+            "src/probe.ts:6:10: unsupported method .first read as a value (a method may only be called directly): row.first",
+        ),
+        (
+            &[("tree", TREE), ("mid", mid), ("probe", &through)],
+            "src/probe.ts:6:10: unsupported method .first read as a value (a method may only be called directly): row.first",
+        ),
+        // A builtin prototype's name stays a method name everywhere.
+        (
+            &[
+                ("tree", TREE),
+                (
+                    "probe",
+                    "export function f(row: any): unknown {\n  return row.map;\n}\n",
+                ),
+            ],
+            "src/probe.ts:2:10: unsupported method .map read as a value (a method may only be called directly): row.map",
+        ),
+    ]);
+}

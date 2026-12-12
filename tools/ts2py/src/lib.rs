@@ -196,6 +196,7 @@ pub fn compile_modules(
     let mut stems = Vec::new();
     // J89-5a: each module's own non-exported classes' method names (`scan_module`).
     let mut private_methods: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut exported_methods: HashMap<String, HashSet<String>> = HashMap::new();
     for ((display_path, _), program) in sources.iter().zip(&programs) {
         let stem = py_module_name(display_path);
         if !is_identifier(&stem) || stems.contains(&stem) {
@@ -205,6 +206,8 @@ pub fn compile_modules(
         }
         stems.push(stem.clone());
         let (names, methods, private) = lower::scan_module(program);
+        // J103-U5 (row 4): the exported classes' method names, by module, for the reads.
+        exported_methods.insert(display_path.to_string(), methods.clone());
         ctx.class_methods.extend(methods);
         private_methods.insert(display_path.to_string(), private);
         let decls = types::TypeDecls::read(program);
@@ -304,6 +307,50 @@ pub fn compile_modules(
         false
     };
 
+    // J103-U5 (row 4): the method names a property READ is held to, per module (J89-5a widened to
+    // exported classes): the adapter classes' (as before), this module's own classes', and those
+    // of the exported classes of every compiled module this one imports, directly or through
+    // the call's other modules (type-only imports and re-exports too). A read elsewhere is
+    // `_js_get`, which `_js_object_get` refuses at run time on an instance of such a class (an
+    // instance can reach such a module only as a value handed to it), so the read answers as
+    // Node does or is refused. Calls keep the whole call's `class_methods` (their dispatch).
+    let mut read_methods: HashMap<String, HashSet<String>> = HashMap::new();
+    {
+        let mut every: HashMap<String, HashSet<String>> = HashMap::new();
+        for ((display_path, _), program) in sources.iter().zip(&programs) {
+            every.insert(
+                display_path.to_string(),
+                lower::imported_modules(program, display_path, &ctx.modules),
+            );
+        }
+        let adapter_methods: HashSet<String> = options
+            .host
+            .adapters
+            .class_methods()
+            .map(str::to_string)
+            .collect();
+        for (display_path, _) in sources.iter() {
+            let mut names = adapter_methods.clone();
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut stack = vec![*display_path];
+            while let Some(at) = stack.pop() {
+                if !seen.insert(at) {
+                    continue;
+                }
+                if let Some(m) = exported_methods.get(at) {
+                    names.extend(m.iter().cloned());
+                }
+                if let Some(next) = every.get(at) {
+                    stack.extend(next.iter().map(String::as_str));
+                }
+            }
+            if let Some(private) = private_methods.get(*display_path) {
+                names.extend(private.iter().cloned());
+            }
+            read_methods.insert(display_path.to_string(), names);
+        }
+    }
+
     // J91-3 (#341): rounds of the whole compile. Each lowers every module with what the previous
     // round proved of the other modules' exported functions (`ModuleExports::rets`; none in the
     // first), until a round proves exactly what it was given. Every round's facts are sound: the
@@ -340,6 +387,7 @@ pub fn compile_modules(
             if let Some(private) = private_methods.get(*display_path) {
                 module_ctx.class_methods.extend(private.iter().cloned());
             }
+            module_ctx.read_methods = read_methods.get(*display_path).cloned();
             // G8-2 (J96-X): the names this module's `[[rebound]]` rows name.
             module_ctx.rebound = options
                 .host

@@ -817,6 +817,10 @@ pub struct ModuleCtx {
     /// J103-U4: this module's classes a `[[python_args]]` row names (source name -> the docstring
     /// the row gives): constructed as CPython constructs an exception (`_JsPyArgsError`).
     pub python_args: HashMap<String, Option<String>>,
+    /// J103-U5 (row 4): the class method names a property READ in this module is held to (`lib.rs`:
+    /// the adapter classes', this module's, and the exported classes' of the compiled modules it
+    /// imports, directly or not); `None`: every class's (`class_methods`).
+    pub read_methods: Option<HashSet<String>>,
 }
 
 /// A class being lowered: its members as JS spells them.
@@ -9655,7 +9659,11 @@ impl<'s> Lowerer<'s> {
         }
         JS_METHOD_NAMES.contains(&name)
             || METHODS.iter().any(|(m, ..)| *m == name)
-            || self.ctx.class_methods.contains(name)
+            || match &self.ctx.read_methods {
+                // J103-U5 (row 4): scoped to the classes that can reach this module by import.
+                Some(names) => names.contains(name),
+                None => self.ctx.class_methods.contains(name),
+            }
     }
 
     fn this_member(&mut self, name: &str, span: Span) -> Py {
@@ -10165,6 +10173,31 @@ fn property_key_name(key: &PropertyKey<'_>) -> Option<String> {
 /// `.ts` it is compiled from (`src/memory/pyyaml.ts`). None for a bare specifier.
 /// J90-2: the compiled modules of the call `program` imports a value from (a type-only import
 /// binds nothing at run time and is no edge of an import cycle).
+/// J103-U5 (row 4): every compiled module `program` imports or re-exports from, type-only
+/// imports included (`compiled_imports` keeps the value imports only).
+pub fn imported_modules(
+    program: &Program<'_>,
+    path: &str,
+    modules: &HashMap<String, ModuleExports>,
+) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for stmt in &program.body {
+        let source = match stmt {
+            Statement::ImportDeclaration(i) => &i.source,
+            Statement::ExportFromDeclaration(e) => &e.source,
+            Statement::ExportAllDeclaration(e) => &e.source,
+            _ => continue,
+        };
+        if let Some(spec) = source.value.as_str()
+            && let Some(target) = resolve_specifier(path, spec)
+            && modules.contains_key(&target)
+        {
+            out.insert(target);
+        }
+    }
+    out
+}
+
 pub fn compiled_imports(
     program: &Program<'_>,
     path: &str,
