@@ -321,7 +321,7 @@ test('a date in created is read as its ISO string and round-trips through _stamp
   }
 });
 
-test('links: a falsy scalar is [], and a truthy one is list()\'s TypeError, uncaught', () => {
+test('links: a falsy scalar is [], and a truthy number or bool makes the file malformed', () => {
   for (const [links, expected] of [['0', []], ['false', []], ['null', []], ['abc', ['a', 'b', 'c']]]) {
     const root = bed({ 'l.md': factFile({ name: 'l', links }) });
     try {
@@ -334,12 +334,12 @@ test('links: a falsy scalar is [], and a truthy one is list()\'s TypeError, unca
   const root = bed({ 'l.md': factFile({ name: 'l', links: '12' }) });
   try {
     const store = new MemoryStore(root, { today: () => '2026-08-23', create: false });
-    // `except (ValueError, KeyError, yaml.YAMLError)` in `_facts` does NOT catch `TypeError`,
-    // so this escapes as itself and never becomes `malformed fact file …`.
+    // J103-BX (J103-BR, an older defect): WAS `TypeError: 'int' object is not iterable`, uncaught,
+    // out of every read and `save` (#120: one unreadable file costs that file, not the save). NOW
+    // the file is malformed, in the store's sentence, as Python's.
     assert.throws(
       () => store.indexText(),
-      (e) => e.name === 'TypeError' && e.message === "'int' object is not iterable" &&
-        !(e instanceof MemoryValidationError),
+      (e) => e instanceof MemoryValidationError && e.message === 'malformed fact file l.md: links is not a list',
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -275,6 +275,8 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         // (its adapter row retired).
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
+        "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
         // J95-1C (#316 G7): the hot index imports the compiled touch refs (no adapter row since).
         "runtime-ts/src/touch/refs.ts",
@@ -686,17 +688,13 @@ for r in out[0]:
     assert_eq!(got.lines().collect::<Vec<_>>(), expected);
 }
 
-/// J89-5b (#316 G3 U3, `memory/layers.ts`): the adapters layers.ts imports. `firstTokenTab` and
-/// `parseConfigDocument` (grantconfig.ts) are `yaml.safe_load` by the orchestrator's ruling
-/// (Python keeps PyYAML for the config): the tab positions are held to what Node v26.13.0's
-/// `firstTokenTab` printed for job65's #158 battery (the two agree there; `--suite store` pins the
-/// sentences), the document shapes to what the compiled validator reads, a YAMLError to `str(e)`,
-/// and (J89-5d, ruled: a crash is a bug) an error `load_grants` never caught (`ValueError` from an
-/// impossible implicit timestamp, `RecursionError` from nesting) held by `firstTokenTab` and
-/// refused by `parseConfigDocument` as a JS Error, so the compiled `catch` names it, and a decoded
-/// NUL item `other` (it names no path). Until J89-5d the first was raised out of `firstTokenTab`,
-/// outside the compiled `try`. The pyfs rows are held to Node's
-/// `pyfs.ts` over the same bed (`HOME` the bed; `link` -> `real`).
+/// J89-5b (#316 G3 U3, `memory/layers.ts`): the adapters layers.ts imports. Since J103-B2 (owner
+/// ruling R5) `firstTokenTab` and `parseConfigDocument` are compiled from grantconfig.ts (their
+/// PyYAML adapters are retired; `--suite recall-strings` and `--suite store` compare the compiled
+/// reader with Node's), so what is left here is the pyfs rows, held to Node's `pyfs.ts` over the
+/// same bed (`HOME` the bed; `link` -> `real`), and `pyExpanduser`'s refusal of `~<another user>`
+/// (J103-B2, J102-A F19): CPython's unknown-user `RuntimeError`, as Node raises it, where the
+/// adapter used to resolve any account through passwd (`~root` -> `/var/root`).
 #[test]
 fn j89_5b_layers_adapters_answer_like_the_reference() {
     let dir = scratch("j89-5b-adapters");
@@ -712,61 +710,40 @@ sys.path.insert(0, sys.argv[1])
 from pkg import _ts2py_runtime as rt, _ts2py_adapters as A
 bed = os.path.realpath(sys.argv[2])
 os.environ["HOME"] = bed
-docs = ['extra_stores:\n\t- ../../other\n', 'extra_stores:\t[../../other]\n', 'extra_stores:\n  -\t../../other\n', 'extra_stores:\n  \t- ../../other\n', 'extra_stores: []\n\tother: 1\n', 'extra_stores: []\t# none\n', 'extra_stores: []\n\t\n', '# a\tcomment\nextra_stores:\n  - ../../other\n', "extra_stores:\n  - '../../other'\n  - \"../../other\"\n", 'a: 1\n']
-print(rt._js_json_stringify([A.first_token_tab(d) for d in docs]))
-def shape(text):
-    try:
-        A.first_token_tab(text)
-        doc = A.parse_config_document(text)
-    except rt._JsError as e:
-        return ["error", e.message.splitlines()[0]]
-    if doc["kind"] != "mapping":
-        return doc
-    return {"kind": "mapping", "entries": [[k, v] for k, v in doc["entries"]]}
-texts = ["", "# only\n", "- a\n", "just a scalar\n", "a: 1\n", "extra_stores: [a, 3, null, [b], 'c']\n", "extra_stores: x\n", "extra_stores:\n", "1: [a]\nnull: [b]\nextra_stores: &x [g]\nalias: *x\n", "extra_stores: [unclosed\n", "a: 1\na: 2\n"]
-print(rt._js_json_stringify([shape(t) for t in texts]))
-held = []
-for text in ("k: 2001-02-30\n", "extra_stores: " + "[" * 1000 + "]" * 1000 + "\n", 'extra_stores: ["a\\0b", g]\n'):
-    try:
-        held.append(A.first_token_tab(text))
-        held.append(shape(text))
-    except BaseException as e:
-        held.append(type(e).__name__)
-print(rt._js_json_stringify(held))
 print(rt._js_json_stringify([A.py_is_absolute("/a"), A.py_is_absolute("a"), A.py_is_absolute(""), A.py_expanduser("~/x") == bed + "/x", A.py_expanduser("a//b/"), A.py_resolve(bed + "/link/sub/..").replace(bed, "<B>"), A.py_resolve(bed + "/nope/x").replace(bed, "<B>"), A.py_stat_is_dir(bed + "/real"), A.py_stat_is_dir(bed + "/afile"), A.py_is_file(bed + "/afile"), A.py_is_file(bed + "/real"), A.py_is_file(bed + "/missing"), A.py_cwd() == os.getcwd()]))
-refused = []
-for call in (lambda: A.first_token_tab(b"a: 1"), lambda: A.parse_config_document(None)):
+other = []
+for raw in ("~root/mem", "~root", "~nobody-here/x", "~daemon"):
     try:
-        call()
-        refused.append("answered")
-    except TypeError as e:
-        refused.append(str(e).startswith("ts2py: ") and "outside the subset" in str(e))
-print(refused)
+        other.append(A.py_expanduser(raw))
+    except RuntimeError as e:
+        other.append(type(e).__name__ + ": " + str(e))
+print(rt._js_json_stringify(other))
+if os.name == "nt":
+    print("true")
+else:
+    import pwd
+    me = pwd.getpwuid(os.geteuid())
+    print(rt._js_json_stringify(A.py_expanduser("~" + me.pw_name + "/x") == me.pw_dir.rstrip("/") + "/x"))
+print(rt._js_json_stringify([hasattr(A, n) for n in ("first_token_tab", "parse_config_document")]))
 "###,
         &[&dir, &bed],
     );
     std::fs::remove_dir_all(&dir).unwrap();
     let mut lines = got.lines();
-    // Node: `[[2,1],[1,14],[2,4],[2,3],[2,1],[1,17],[2,1],null,null,null]`.
-    assert_eq!(
-        lines.next().unwrap(),
-        "[[2,1],[1,14],[2,4],[2,3],[2,1],[1,17],[2,1],null,null,null]"
-    );
-    assert_eq!(
-        lines.next().unwrap(),
-        r###"[{"kind":"null"},{"kind":"null"},{"kind":"other"},{"kind":"other"},{"kind":"mapping","entries":[["a",{"kind":"other","value":null}]]},{"kind":"mapping","entries":[["extra_stores",{"kind":"seq","items":[{"kind":"str","value":"a"},{"kind":"other","value":null},{"kind":"other","value":null},{"kind":"other","value":null},{"kind":"str","value":"c"}]}]]},{"kind":"mapping","entries":[["extra_stores",{"kind":"other","value":null}]]},{"kind":"mapping","entries":[["extra_stores",{"kind":"other","value":null}]]},{"kind":"mapping","entries":[["extra_stores",{"kind":"seq","items":[{"kind":"str","value":"g"}]}],["alias",{"kind":"seq","items":[{"kind":"str","value":"g"}]}]]},["error","while parsing a flow sequence"],{"kind":"mapping","entries":[["a",{"kind":"other","value":null}]]}]"###
-    );
-    assert_eq!(
-        lines.next().unwrap(),
-        r###"[null,["error","day is out of range for month"],null,["error","the document is nested too deeply to read"],null,{"kind":"mapping","entries":[["extra_stores",{"kind":"seq","items":[{"kind":"other","value":null},{"kind":"str","value":"g"}]}]]}]"###
-    );
     // Node's pyfs.ts over the same bed: `[true,false,false,"<HOME>/x","a/b","<B>/real",
     // "<B>/nope/x",true,false,true,false,false]` (the last, `pyCwd`, is `process.cwd()`).
     assert_eq!(
         lines.next().unwrap(),
         r###"[true,false,false,true,"a/b","<B>/real","<B>/nope/x",true,false,true,false,false,true]"###
     );
-    assert_eq!(lines.next().unwrap(), "[True, True]");
+    // Node v26.13.0's `pyExpanduser` over the same four raws (no `getpwnam`).
+    let unknown = "RuntimeError: Could not determine home directory.";
+    assert_eq!(
+        lines.next().unwrap(),
+        format!(r#"["{unknown}","{unknown}","{unknown}","{unknown}"]"#)
+    );
+    assert_eq!(lines.next().unwrap(), "true");
+    assert_eq!(lines.next().unwrap(), "[false,false]");
 }
 
 /// J89-5c (#316 G3 U3, `memory/dream.ts`): `s.split(re)`, ECMA-262's `RegExp.prototype[@@split]`
@@ -854,10 +831,14 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/memory/native.ts",
         "runtime-ts/src/memory/queries.ts",
         "runtime-ts/src/memory/layers.ts",
+        // J103-B2: layers.ts imports the compiled grants config reader (adapters 106/107 retired).
+        "runtime-ts/src/memory/grantconfig.ts",
         "runtime-ts/src/memory/dream.ts",
         "runtime-ts/src/memory/component.ts",
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
+        "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
         "runtime-ts/src/storage/retention.ts",
         // J97-4: `tiers` imports `hasBantamkitHooks` from the generated `hostinstall`.

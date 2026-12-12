@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { FactParseError, isTextKey, parseFrontmatterCodec, wellFormed } from './memory/factfile.js';
+import { FactParseError, isTextKey, parseFrontmatterFlat, wellFormed } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
 import { dumpJsonJs, parseJsonJs, type PyJsDocument } from './pyjson.js';
 import { cmpCodepoint, pyRepr, pyStrip } from './pysem.js';
@@ -488,13 +488,13 @@ function readFront(text: string): { meta: Record<string, unknown>; seen: string 
   const cut = cutComments(text);
   if (cut !== text) {
     try {
-      return { meta: parseFrontmatterCodec(cut) as Record<string, unknown>, seen: cut };
+      return { meta: parseFrontmatterFlat(cut) as Record<string, unknown>, seen: cut };
     } catch (e) {
       if (!(e instanceof FactParseError)) throw e;
     }
   }
   try {
-    return { meta: parseFrontmatterCodec(text) as Record<string, unknown>, seen: text };
+    return { meta: parseFrontmatterFlat(text) as Record<string, unknown>, seen: text };
   } catch (e) {
     if (e instanceof FactParseError) throw new SkillFileError(UNREADABLE);
     throw e;

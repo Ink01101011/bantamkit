@@ -45,9 +45,9 @@ const CLASSES = [
 
 /** Declaring file -> the adapter (or shim) that builds that object as a plain dict. */
 const DICTS = [
-  { file: 'src/storage/nativefact.ts', provider: 'parse_native' },
+  // J103-B1: `src/storage/nativefact.ts` (`parse_native`) left this table: the module is compiled.
+  // J103-B2: `src/memory/grantconfig.ts` (`parse_config_document`) left it too: compiled.
   { file: 'src/memory/dreamre.ts', provider: 'py_relative_scan' },
-  { file: 'src/memory/grantconfig.ts', provider: 'parse_config_document' },
   // J94-4P (#316 G6): `parseJsonJs`'s `{t, tags, value}` (`PyJsDocument`), before the file's other
   // shapes, which `parse_json` builds.
   { file: 'src/pyjson.ts', type: 'PyJsDocument', provider: 'parse_json_js' },

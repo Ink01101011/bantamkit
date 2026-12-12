@@ -13,10 +13,18 @@
  * Node server re-emits Python's files constantly. The differential that proves it runs in
  * `tools/conformance/suites/codec.mjs`; the shapes are pinned in `test/codec.test.mjs`.
  */
-import { constructPlain, PyScalar, safeDumpMapping } from './pyyaml.js';
+import { constructPlain, isArrayIndexKey, PyScalar, safeDumpMapping, YamlEmitError } from './pyyaml.js';
 import { pyStrip } from '../pysem.js';
 
-export class FactParseError extends Error {}
+/**
+ * A fact text this codec cannot read. J103-BX (an npm defect older than job B, J103-BR): `name`
+ * is the class's own, as Python's class is `FactParseError`; WAS the inherited `'Error'`, so a
+ * caught `parseFactText('x')` printed `Error: expected 3 parts ...`. A class field, as
+ * `SidecarWriteError`'s (J89-5a: a field is what ts2py compiles).
+ */
+export class FactParseError extends Error {
+  override name = 'FactParseError';
+}
 
 /**
  * What one frontmatter value can be.
@@ -181,7 +189,7 @@ export function decodeFactBytes(bytes: Uint8Array): string {
  */
 export function formatFact(fact: Fact | ParsedFact): string {
   if (isParsed(fact)) fact = factOfParsed(fact);
-  const front = safeDumpMapping([
+  const entries: Array<readonly [string, FactValue | FactValue[]]> = [
     ['name', fact.name],
     ['description', fact.description],
     ['type', fact.type],
@@ -198,8 +206,64 @@ export function formatFact(fact: Fact | ParsedFact): string {
       : []),
     // #199 Task 6: after the owned keys, in the order the file had them.
     ...(fact.extra ?? []).filter(([k]) => !OWNED_KEYS.includes(k)),
-  ]);
+  ];
+  for (const [key, value] of entries) refuseUnreadable(key, value);
+  const front = safeDumpMapping(entries);
   return '---\n' + front + '---\n\n' + pyStrip(fact.body) + '\n';
+}
+
+/** A list or a plain-object mapping, the two collections a frontmatter value can be. */
+function isCollection(value: unknown): boolean {
+  return (
+    Array.isArray(value) ||
+    (value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype)
+  );
+}
+
+/**
+ * Refuse, before a byte is written, a frontmatter entry the readers refuse (J103-BX, J103-BR m1,
+ * J103-B6's stopped shapes): this writer never writes what this codec and the store do not read
+ * back.
+ *
+ * WAS: written, then refused by the next read on both runtimes (programmatic reach, through a
+ * `Fact` or `formatFact`): `{}` at any depth (`top: {}`, read `"{" starts a flow mapping`), a list
+ * or mapping inside a key the store owns (`links: [['a']]`, written `- - a`), an array-index key at
+ * the top level (`'7': x`, read `frontmatter line is not a plain "key:" mapping entry`), and since
+ * J103-BX a list or mapping as `name`, `description` or `type` (`malformed ...: <key> is not a
+ * scalar`). NOW each is a `YamlEmitError`, in the emitter's `cannot emit` family; the top-level
+ * key in the nested key's sentence.
+ */
+function refuseUnreadable(key: string, value: unknown): void {
+  const owned = OWNED_KEYS.includes(key);
+  if (!owned && isArrayIndexKey(key)) {
+    throw new YamlEmitError(
+      `cannot emit key ${key}: an array-index key is listed first by Object.entries, so the mapping no longer holds its own order`,
+    );
+  }
+  if ((key === 'name' || key === 'description' || key === 'type') && isCollection(value)) {
+    throw new YamlEmitError(`cannot emit ${key}: a list or mapping inside a key the store owns does not read back`);
+  }
+  // An explicit stack, not recursion: a value nests as deep as a caller builds it. A collection
+  // seen before is left to the emitter, which refuses it by name (an alias, or a cycle).
+  const stack: Array<[unknown, string, number]> = [[value, key, 0]];
+  const seen: unknown[] = [];
+  while (stack.length > 0) {
+    const [v, path, depth] = stack.pop()!;
+    if (!isCollection(v) || seen.includes(v)) continue;
+    seen.push(v);
+    if (owned && depth > 0) {
+      throw new YamlEmitError(`cannot emit ${path}: a list or mapping inside a key the store owns does not read back`);
+    }
+    if (Array.isArray(v)) {
+      for (let i = (v as unknown[]).length - 1; i >= 0; i -= 1) stack.push([(v as unknown[])[i], `${path}[${i}]`, depth + 1]);
+      continue;
+    }
+    const items = Object.entries(v as Record<string, unknown>);
+    if (items.length === 0) {
+      throw new YamlEmitError(`cannot emit ${path}: an empty mapping is written as {}, which does not read back`);
+    }
+    for (let i = items.length - 1; i >= 0; i -= 1) stack.push([items[i]![1], `${path}.${items[i]![0]}`, depth + 1]);
+  }
 }
 
 /** What `parseFactText` returns: the frontmatter exactly as the file carries it, and the body. */
@@ -296,11 +360,57 @@ export function pyList(value: FactValue | FactValue[] | undefined): FactValue[] 
  * sentence the model finally sees is the store's to phrase, not this module's.
  */
 export function parseFactText(text: string): { meta: FactMeta; body: string } {
-  const parts = pySplit(text, '---\n', 2);
+  const parts = splitFactText(text);
   if (parts.length !== 3) {
     throw new FactParseError(`expected 3 parts from split('---\\n', 2), got ${parts.length}`);
   }
   return { meta: parseFrontmatter(parts[1]!), body: pyStrip(parts[2]!) };
+}
+
+/**
+ * A fact file's three parts, `pySplit(text, '---\n', 2)` with ONE difference (J103-B6): the
+ * CLOSING fence is a `---` line, not the first `---\n` anywhere after the opening one.
+ *
+ * WAS: `text.split("---\n", 2)`, so a frontmatter line that ENDED in `---` closed the
+ * frontmatter there. The writer puts one there for any value that ends in `---` at a line end
+ * (`description: abc---`, a `- z---` link, a wrap after a ` --- `), so `memory_save` with the
+ * description `a subject---` wrote a file the next read refused (`'type'`: the keys after it had
+ * become body), and a link `link---` came back `link` with the rest of the frontmatter in the
+ * body. NOW the first `---\n` that starts a line (or follows the opening fence directly) closes
+ * it; the writer never starts a frontmatter line with `---` (it quotes the scalar `---`, and a
+ * continuation line is indented). A file with no such line is split as before, so every file
+ * that read before still reads. The opening fence is unchanged.
+ */
+export function splitFactText(text: string): string[] {
+  const open = text.indexOf('---\n');
+  if (open === -1) return [text];
+  const start = open + 4;
+  const first = text.indexOf('---\n', start);
+  let at = first;
+  while (at !== -1 && at !== start && text[at - 1] !== '\n') at = text.indexOf('---\n', at + 1);
+  if (at === -1) return pySplit(text, '---\n', 2);
+  const parts = [text.slice(0, open), text.slice(start, at), text.slice(at + 4)];
+  // J103-BX (J103-BR m3): WAS, from J103-B6, a hand-written file whose frontmatter line ENDED in
+  // `---` with body text before the next `---` line (`note: x---` then `body line`, then `---`)
+  // stopped reading (`frontmatter line is not a plain "key:" mapping entry: "body line"`); it read
+  // before, closed at that line end. NOW, only when the two splits differ and the line-start one
+  // does not parse while the old one does, the old one is the answer: every file that read
+  // before J103-B6 reads again, and every file J103-B6 made readable keeps its new reading.
+  if (first !== at) {
+    const old = [parts[0]!, text.slice(start, first), text.slice(first + 4)];
+    if (!parses(parts[1]!) && parses(old[1]!)) return old;
+  }
+  return parts;
+}
+
+/** Whether `parseFrontmatter` reads `front` (for `splitFactText`'s fallback only). */
+function parses(front: string): boolean {
+  try {
+    parseFrontmatter(front);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -353,11 +463,57 @@ export function pySplit(text: string, sep: string, maxsplit: number): string[] {
  * `runtime-py/tests` pins those strings. Owner: whichever unit takes `_facts`.
  */
 export function parseFrontmatter(front: string): FactMeta {
+  // J103-B6: the whole block language the writer emits, for a hand-written key; the nine keys
+  // the store owns keep the #120 language (see `readMapping`).
+  const meta = readMapping(front, true, true);
+  // #212: only a `\u`/`\U` escape can put a surrogate into a strict-UTF-8 file's frontmatter,
+  // so without one there is nothing to normalise and the walk is skipped (the reference's
+  // `store.well_formed_frontmatter` makes the same test).
+  return front.includes('\\u') || front.includes('\\U') ? (wellFormedValue(meta) as FactMeta) : meta;
+}
+
+/**
+ * The frontmatter in the #120 language alone, one level of nesting and scalar sequence items
+ * (J103-B6): what `parseFrontmatter` read before J103-B6, for the skill file, which reads a
+ * `SKILL.md` frontmatter with it (owner rulings 2026-11-29 and 2026-11-30: Python as Node). A
+ * skill file is not a fact file and the fact writer never writes one, so the round trip that
+ * widened `parseFrontmatter` is not its question, and its answers do not move.
+ */
+export function parseFrontmatterFlat(front: string): FactMeta {
+  const meta = readMapping(front, false, true);
+  return front.includes('\\u') || front.includes('\\U') ? wellFormedMeta(meta) : meta;
+}
+
+type Read = FactValue | FactValue[];
+
+/**
+ * A block mapping whose keys sit at column 0 of `front`.
+ *
+ * `deep` false is the #120 language exactly as it stood before J103-B6: plain keys
+ * (`[A-Za-z_][A-Za-z0-9_-]*`), a value that is a scalar, a one-line flow sequence, a column-0
+ * block sequence of scalars, or a one-level mapping of `  key: scalar` lines.
+ *
+ * `deep` true (J103-B6, the round trip J103-B1 found broken: the codec WROTE shapes it then
+ * refused, 301 of 1,500 fuzz facts) adds every block shape `safeDumpMapping` writes, read as
+ * PyYAML reads it: a key PyYAML writes quoted or plain outside that pattern (`'True':`,
+ * `a b:`, `ключ:`), a `? key` / `: value` complex key, a mapping or sequence at any depth
+ * (an indented block is cut out, outdented and read as its own document), and a sequence item
+ * or complex value that is itself a collection (`- - a`, `- k: v`, `- []`, `: - a`). Each was
+ * refused by name before; the shapes #120's ruling (2026-10-15) made final stay refused (an
+ * anchor, a tag, a flow mapping, `{}` among them), as does anything else outside this.
+ *
+ * At the ROOT, a key the store owns (`OWNED_KEYS`) keeps the #120 language for its value even
+ * when `deep`: the store renders those values as text, and a collection inside `links` (or a
+ * deeper one inside `description`) is where JS's `String` and Python's `str` part, which no
+ * ruling covers (J103-B6 stopped on it). A hand-written key rides in `Fact.extra` and is only
+ * carried and written back, so it takes the whole language.
+ */
+function readMapping(front: string, deep: boolean, root: boolean): FactMeta {
   // The entries in file order, made an object ONCE by `Object.fromEntries` (#316 G3, J89-1F):
   // each key an own data property, so a `__proto__:` line is a key as it is to PyYAML, never
   // the object's prototype (`meta[key] =` dropped it, and a save over the fact lost the line).
   // A repeated key keeps its first place and its last value, as assignment did.
-  const entries: Array<[string, FactValue | FactValue[]]> = [];
+  const entries: Array<[string, Read]> = [];
   let pos = 0;
   while (pos < front.length) {
     // A blank line, or a line holding only a comment, is not an entry to PyYAML's scanner
@@ -368,58 +524,266 @@ export function parseFrontmatter(front: string): FactMeta {
       pos += blank[0].length;
       continue;
     }
+    let name: string;
     const key = /^([A-Za-z_][A-Za-z0-9_-]*):/.exec(front.slice(pos, front.indexOf('\n', pos) + 1 || undefined));
-    if (!key) {
-      throw new FactParseError(`frontmatter line is not a plain "key:" mapping entry: ${line(front, pos)}`);
-    }
-    pos += key[0].length;
-    let value: FactValue | FactValue[];
-    // `key: ` and `key: # c` hold nothing on their own line either, so a block sequence on
-    // the lines below is their value, as it is for a bare `key:` — PyYAML reads
-    // `links: \n- a` as `[a]`, and the port refused it (#120 ruling, block sequences).
-    const empty = /^ +(?:#[^\n]*)?(?=\n)/.exec(front.slice(pos));
-    if (front[pos] === ' ' && empty !== null) pos += empty[0].length;
-    if (front[pos] === '\n') {
-      pos += 1;
-      // Blank and comment lines between `key:` and its first `- ` are stepped over, as
-      // PyYAML's scanner steps over them (#120 ruling: blank lines in a block sequence).
-      const gap = /^(?: *(?:#[^\n]*)?\n)*/.exec(front.slice(pos))![0].length;
-      if (/^-(?: |\n|$)/.test(front.slice(pos + gap))) {
-        [value, pos] = scanBlockSequence(front, pos + gap);
-      } else {
-        const nested = scanNestedMapping(front, pos);
-        if (nested !== null) {
-          [value, pos] = [nested[0] as unknown as FactValue, nested[1]];
-        } else {
-          value = null; // `key:` with nothing after it is null in YAML
-        }
-      }
-    } else if (front[pos] === ' ') {
-      pos += 1;
-      [value, pos] = scanNode(front, pos);
-      pos = skipTrailingComment(front, pos);
-      if (pos < front.length && front[pos] !== '\n') {
-        throw new FactParseError(`trailing content after the value of "${key[1]}": ${line(front, pos)}`);
-      }
-      pos += 1;
+    if (key) {
+      name = key[1]!;
+      pos += key[0].length;
+    } else if (deep && front[pos] === '?' && blankOrEnd(front[pos + 1])) {
+      const [k, value, next] = readComplexEntry(front, pos);
+      entries.push([k, value]);
+      pos = next;
+      continue;
     } else {
-      throw new FactParseError(`expected " " or end of line after "${key[1]}:"`);
+      const wide = deep ? scanKey(front, pos) : null;
+      if (wide === null) {
+        throw new FactParseError(`frontmatter line is not a plain "key:" mapping entry: ${line(front, pos)}`);
+      }
+      [name, pos] = wide;
     }
-    entries.push([key[1]!, value]);
+    // J103-BX (m5): a value on the key's own line (`key: v`, the shape of nearly every key the
+    // writer emits) is read without `readValue`'s call, its blank-line test and its tuple; that
+    // arm of `readValue` is this same `readSameLine`.
+    const c = front[pos + 1];
+    let value: Read;
+    if (front[pos] === ' ' && c !== undefined && c !== ' ' && c !== '#' && c !== '\n') {
+      [value, pos] = readSameLine(front, pos + 1, name);
+    } else {
+      [value, pos] = readValue(front, pos, name, deep, deep, root);
+    }
+    entries.push([name, value]);
   }
-  const meta: FactMeta = Object.fromEntries(entries);
-  // #212: only a `\u`/`\U` escape can put a surrogate into a strict-UTF-8 file's frontmatter,
-  // so without one there is nothing to normalise and the walk is skipped (the reference's
-  // `store.well_formed_frontmatter` makes the same test).
-  return front.includes('\\u') || front.includes('\\U') ? wellFormedMeta(meta) : meta;
+  return Object.fromEntries(entries);
+}
+
+/** A value on its key's line, from `pos` (past the `: `), through the line's end. */
+function readSameLine(front: string, pos: number, label: string): [Read, number] {
+  const [value, end] = scanNode(front, pos);
+  const at = skipTrailingComment(front, end);
+  if (at < front.length && front[at] !== '\n') {
+    throw new FactParseError(`trailing content after the value of "${label}": ${line(front, at)}`);
+  }
+  return [value, at + 1];
+}
+
+/**
+ * The value after `key:` (`pos` just past the colon), and the index of the line after it. `deep`
+ * is the value's language; `keys` whether the mapping around it has the whole language's keys, so
+ * that a column-0 `-x:` after a block sequence is the next key and not a malformed item.
+ */
+function readValue(
+  front: string,
+  pos: number,
+  label: string,
+  deep: boolean,
+  keys: boolean,
+  root = false,
+): [Read, number] {
+  let value: Read;
+  // `key: ` and `key: # c` hold nothing on their own line either, so a block sequence on
+  // the lines below is their value, as it is for a bare `key:` — PyYAML reads
+  // `links: \n- a` as `[a]`, and the port refused it (#120 ruling, block sequences).
+  const empty = /^ +(?:#[^\n]*)?(?=\n)/.exec(front.slice(pos));
+  if (front[pos] === ' ' && empty !== null) pos += empty[0].length;
+  if (front[pos] === '\n') {
+    pos += 1;
+    // At the ROOT a key the store owns keeps the #120 language (see `readMapping`). Asked here,
+    // where a value on the lines below is read, not for every key (J103-BX, m5: the load cost).
+    if (root && deep && OWNED_KEYS.includes(label)) deep = false;
+    // Blank and comment lines between `key:` and its first `- ` are stepped over, as
+    // PyYAML's scanner steps over them (#120 ruling: blank lines in a block sequence).
+    const gap = /^(?: *(?:#[^\n]*)?\n)*/.exec(front.slice(pos))![0].length;
+    if (/^-(?: |\n|$)/.test(front.slice(pos + gap))) {
+      [value, pos] = scanBlockSequence(front, pos + gap, deep, keys);
+    } else if (deep) {
+      // J103-B6: an indented mapping or sequence of any depth, read as a document of its own.
+      const block = indentedBlock(front, pos);
+      const node = block === null ? null : readCollection(block.text);
+      if (block !== null && node !== null) {
+        [value, pos] = [node, block.end];
+      } else {
+        value = null; // `key:` with nothing after it is null in YAML
+      }
+    } else {
+      const nested = scanNestedMapping(front, pos);
+      if (nested !== null) {
+        [value, pos] = [nested[0] as unknown as FactValue, nested[1]];
+      } else {
+        value = null; // `key:` with nothing after it is null in YAML
+      }
+    }
+  } else if (front[pos] === ' ') {
+    [value, pos] = readSameLine(front, pos + 1, label);
+  } else {
+    throw new FactParseError(`expected " " or end of line after "${label}:"`);
+  }
+  return [value, pos];
+}
+
+/**
+ * A key PyYAML reads on one line that the plain pattern does not take (J103-B6): a single- or
+ * double-quoted scalar, or a plain scalar up to the first `:` followed by a blank, then that
+ * `:`. Returns the key's text and the index just past the colon, or null when `pos` holds no
+ * such key. A plain key is its text, as every key here is (`on:` is the key `on`, and the
+ * store drops a key that is not text to YAML, `isTextKey`); one PyYAML cannot construct
+ * (`<<:`, `=:`, an impossible date) is not a key, nor is one holding a tab or a YAML 1.1 line
+ * break, which PyYAML's scanner reads otherwise. Nor is an array-index key (`1:`, `'7':`), quoted
+ * or not: a JS object lists those first, so the mapping would no longer hold the file's order
+ * (the writer refuses one in a nested mapping for the same reason, `isArrayIndexKey`).
+ */
+function scanKey(front: string, pos: number): [string, number] | null {
+  const key = scanKeyText(front, pos);
+  return key !== null && /^(?:0|[1-9][0-9]{0,9})$/.test(key[0]) && Number(key[0]) < 4294967295 ? null : key;
+}
+
+function scanKeyText(front: string, pos: number): [string, number] | null {
+  const nl = front.indexOf('\n', pos);
+  const eol = nl === -1 ? front.length : nl;
+  const ch = front[pos];
+  if (ch === "'" || ch === '"') {
+    let quoted: [string, number];
+    try {
+      quoted = scanQuoted(front, pos, ch);
+    } catch (e) {
+      if (e instanceof FactParseError) return null;
+      throw e;
+    }
+    let j = quoted[1];
+    if (j > eol) return null;
+    while (front[j] === ' ') j += 1;
+    return front[j] === ':' && blankOrEnd(front[j + 1]) ? [quoted[0], j + 1] : null;
+  }
+  let j = pos;
+  while (j < eol && !(front[j] === ':' && blankOrEnd(front[j + 1]))) j += 1;
+  if (j >= eol) return null;
+  const text = front.slice(pos, j).replace(/ +$/, '');
+  if (text === '' || ch === ' ' || /[\t\r\x85\u2028\u2029]/.test(text) || text.includes(' #')) return null;
+  if (',[]{}#&*!|>\'"%@`'.includes(ch!) || ('-?:'.includes(ch!) && blankOrEnd(front[pos + 1]))) return null;
+  try {
+    constructPlain(text);
+  } catch {
+    return null;
+  }
+  return [text, j + 1];
+}
+
+/**
+ * `? key` / `: value` (J103-B6): the form PyYAML writes for a key it cannot write simple (123
+ * codepoints or more, empty, or over several lines). The key is one scalar; the value follows a
+ * `:` at the start of the next line that holds anything, and is a scalar, a collection on that
+ * line (`: - a`, `: k: v`) or a block below it. No `:` line is a null value, as in PyYAML.
+ */
+function readComplexEntry(front: string, pos: number): [string, Read, number] {
+  let at = pos + 1;
+  while (front[at] === ' ') at += 1;
+  if (at >= front.length || front[at] === '\n') {
+    throw new FactParseError(`frontmatter line is not a plain "key:" mapping entry: ${line(front, pos)}`);
+  }
+  const keyBlock = compactBlock(front, at);
+  const [key, used] = scanNode(keyBlock.text, 0);
+  if (typeof key !== 'string' || keyBlock.text.slice(skipTrailingComment(keyBlock.text, used)).trim() !== '') {
+    throw new FactParseError(`frontmatter line is not a plain "key:" mapping entry: ${line(front, pos)}`);
+  }
+  let i = keyBlock.end;
+  const gap = /^(?: *(?:#[^\n]*)?\n)*/.exec(front.slice(i))![0].length;
+  if (!(front[i + gap] === ':' && blankOrEnd(front[i + gap + 1]))) return [key, null, i];
+  i += gap + 1;
+  let v = i;
+  while (front[v] === ' ') v += 1;
+  if (v < front.length && front[v] !== '\n' && startsCollection(front, v)) {
+    const block = compactBlock(front, v);
+    return [key, readCollection(block.text)!, block.end];
+  }
+  const [value, next] = readValue(front, i, key, true, true);
+  return [key, value, next];
+}
+
+/** Whether a collection starts at `pos` on its line: `- `, `? ` or a key and its `:`. */
+function startsCollection(front: string, pos: number): boolean {
+  const ch = front[pos];
+  if ((ch === '-' || ch === '?') && blankOrEnd(front[pos + 1])) return true;
+  return /^[A-Za-z_][A-Za-z0-9_-]*:(?:[ \n]|$)/.test(front.slice(pos, front.indexOf('\n', pos) + 1 || undefined)) ||
+    scanKey(front, pos) !== null;
+}
+
+/**
+ * A mapping or a sequence whose first line holding anything starts at column 0 of `text`, read
+ * to the end of `text`; null when that line starts neither (a scalar is not read from a block).
+ */
+function readCollection(text: string): Read | null {
+  const gap = /^(?: *(?:#[^\n]*)?\n)*/.exec(text)![0].length;
+  if (/^-(?: |\n|$)/.test(text.slice(gap))) {
+    const [items, end] = scanBlockSequence(text, gap, true, true);
+    const rest = /^(?: *(?:#[^\n]*)?(?:\n|$))*/.exec(text.slice(end))![0].length;
+    if (end + rest < text.length) {
+      throw new FactParseError(`frontmatter line is not a plain "key:" mapping entry: ${line(text, end + rest)}`);
+    }
+    return items;
+  }
+  if (!startsCollection(text, gap)) return null;
+  return readMapping(text, true, false) as unknown as FactValue;
+}
+
+/**
+ * The lines from `start` that hold an indented block: the first line holding anything sets the
+ * indent (none at column 0), and the block runs while each line is blank or indented at least
+ * that far (a comment line at any indent above 0 too). Outdented by the indent and ended with
+ * `\n`; `end` is the index of the line after its last line holding anything.
+ */
+function indentedBlock(front: string, start: number): { text: string; end: number } | null {
+  let i = start;
+  let indent = -1;
+  while (i < front.length) {
+    const nl = front.indexOf('\n', i);
+    const text = front.slice(i, nl === -1 ? front.length : nl);
+    const lead = /^ */.exec(text)![0].length;
+    if (lead < text.length) {
+      indent = lead;
+      break;
+    }
+    i = nl === -1 ? front.length : nl + 1;
+  }
+  if (indent <= 0) return null;
+  return blockLines(front, i, i + indent, indent);
+}
+
+/** The block of a collection starting at `pos` mid-line (`- ` item, `? ` key, `: ` value). */
+function compactBlock(front: string, pos: number): { text: string; end: number } {
+  return blockLines(front, front.lastIndexOf('\n', pos - 1) + 1, pos, column(front, pos));
+}
+
+function blockLines(front: string, lineStart: number, first: number, indent: number): { text: string; end: number } {
+  const out: string[] = [];
+  let kept = 0;
+  let end = lineStart;
+  let i = lineStart;
+  while (i < front.length) {
+    const nl = front.indexOf('\n', i);
+    const stop = nl === -1 ? front.length : nl;
+    const text = front.slice(i === lineStart ? first : i, stop);
+    if (i !== lineStart) {
+      const lead = /^ */.exec(text)![0].length;
+      const blankLine = lead === text.length;
+      if (!blankLine && lead < indent && !(lead > 0 && text[lead] === '#')) break;
+      out.push(text.slice(Math.min(indent, lead)));
+      if (!blankLine) kept = out.length;
+    } else {
+      out.push(text);
+      kept = 1;
+    }
+    i = nl === -1 ? front.length : nl + 1;
+    if (kept === out.length) end = i;
+  }
+  return { text: `${out.slice(0, kept).join('\n')}\n`, end };
 }
 
 /**
  * `parseFrontmatter` itself, under a name of its own (#316 G6, J94-4). On Node the two are one
  * function. The name is for the Python side: ts2py's `parseFrontmatter` row is the memory
- * store's, which falls back to PyYAML where this codec refuses (#315's owner ruling). The skill
- * file reads a frontmatter with this codec alone and no fallback (owner ruling 2026-11-30 on
- * J94-2's frontmatter divergences: Python as Node), and this name's row is that codec.
+ * store's, which converts the codec's answer to the Python values a `Fact` carries. Since
+ * J103-B1 the hook's native mirror reads a frontmatter with this codec's answer as it is, and
+ * this name's row is that codec. (The skill file read with it until J103-B6; it reads with
+ * `parseFrontmatterFlat` now, the language this was before J103-B6 widened it.)
  */
 export function parseFrontmatterCodec(front: string): FactMeta {
   return parseFrontmatter(front);
@@ -445,6 +809,24 @@ export function wellFormed(text: string): string {
  * (the index, a recall stamp, an MCP reply) agrees with Python instead of with its encoder.
  * Keys are plain YAML words here (`[A-Za-z_]…`), so only values can hold one.
  */
+/**
+ * `store.well_formed_value` (#212) over a whole read: every string at any depth, keys too
+ * (J103-B6). `wellFormedMeta` normalised the top-level values and the items of a top-level
+ * list only, which was the whole of what the codec read until a mapping or a sequence could
+ * nest; the reference has always walked every depth, keys included.
+ */
+function wellFormedValue(value: unknown): unknown {
+  if (typeof value === 'string') return wellFormed(value);
+  if (Array.isArray(value)) return value.map(wellFormedValue);
+  if (value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    // Rebuilt by `Object.fromEntries`, so a `__proto__` key stays a key (J89-1F).
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]): [string, unknown] => [wellFormed(k), wellFormedValue(v)]),
+    );
+  }
+  return value;
+}
+
 function wellFormedMeta(meta: FactMeta): FactMeta {
   // Rebuilt by `Object.fromEntries`, not assigned key by key, so a `__proto__` key stays a key.
   const out: Array<[string, FactValue | FactValue[]]> = [];
@@ -988,14 +1370,20 @@ function unescape(front: string, at: number): [string, number] {
   return [String.fromCodePoint(parseInt(digits, 16)), 2 + width];
 }
 
+/** Whether a sequence entry's `-` is at `at` (`keys`: only a `-` a blank or the end follows). */
+function isEntry(front: string, at: number, keys: boolean): boolean {
+  return front[at] === '-' && (!keys || blankOrEnd(front[at + 1]));
+}
+
 /**
  * A block sequence whose dashes are at column 0 — the only shape PyYAML emits here.
+ * (`deep`, J103-B6: an item may also be a collection; see `readMapping`.)
  *
  * An item resolves exactly as a mapping value does, so `links:\n- 12` is a one-element list
  * holding an `int` in both runtimes. It used to raise `a sequence item must be a string`,
  * which took the whole store down for a file Python read.
  */
-function scanBlockSequence(front: string, pos: number): [FactValue[], number] {
+function scanBlockSequence(front: string, pos: number, deep: boolean, keys: boolean): [FactValue[], number] {
   const items: FactValue[] = [];
   let i = pos;
   for (;;) {
@@ -1003,8 +1391,10 @@ function scanBlockSequence(front: string, pos: number): [FactValue[], number] {
     // sequence — PyYAML reads `links:\n- a\n\n- b` as `[a, b]` (#120, user ruling
     // 2026-10-15; it was refused by name until then). Only a `-` at column 0 continues it.
     const gap = /^(?: *(?:#[^\n]*)?\n)*/.exec(front.slice(i))![0].length;
-    if (gap > 0 && front[i + gap] === '-') i += gap;
-    if (!(i < front.length && front[i] === '-')) break;
+    // (`keys`, J103-B6: a `-` that no blank follows starts a KEY such as `-x:`, which ends
+    // the sequence, as it does to PyYAML; the #120 language has no such key.)
+    if (gap > 0 && isEntry(front, i + gap, keys)) i += gap;
+    if (!(i < front.length && isEntry(front, i, keys))) break;
     if (front[i + 1] === '\n' || i + 1 === front.length) {
       // `- ` with nothing after it is a null item, which `list()` keeps and `represent_none`
       // writes back as `- null`. Python has no complaint about it, so neither does this.
@@ -1015,12 +1405,25 @@ function scanBlockSequence(front: string, pos: number): [FactValue[], number] {
     if (front[i + 1] !== ' ') {
       throw new FactParseError(`expected "- " at the start of a sequence item: ${line(front, i)}`);
     }
+    if (deep) {
+      // J103-B6: an item that is itself a collection, as the writer writes one (`- - a`,
+      // `- k: v`, `- ? k`), read from its block, outdented to the column it starts at.
+      let at = i + 2;
+      while (front[at] === ' ') at += 1;
+      if (at < front.length && front[at] !== '\n' && startsCollection(front, at)) {
+        const block = compactBlock(front, at);
+        items.push(readCollection(block.text) as FactValue);
+        i = block.end;
+        continue;
+      }
+    }
     const [value, next] = scanNode(front, i + 2);
-    if (Array.isArray(value)) {
+    if (Array.isArray(value) && !deep) {
       // A nested block sequence is outside the emitter's language and outside this codec's.
+      // (J103-B6: in the whole language a one-line flow sequence item, `- []`, is a list.)
       throw new FactParseError('a nested sequence item is not in this codec\'s language');
     }
-    items.push(value);
+    items.push(value as FactValue);
     const after = skipTrailingComment(front, next);
     if (after < front.length && front[after] !== '\n') {
       throw new FactParseError(`trailing content after a sequence item: ${line(front, after)}`);

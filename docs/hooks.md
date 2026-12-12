@@ -1044,6 +1044,52 @@ can see, so under CLAUDE.md it owes a `ruling:` case and a refusal-bit companion
 exists yet** — the row in `docs/porting.md` says so in those words, and the numbers above are
 a hand probe rather than a gate.
 
+## A refused grants config is said to the user (J103-B7, owner ruling 2026-12-12)
+
+`.bantamkit/config.yaml` beside the project store grants extra read-only stores (`docs/memory.md`).
+A config the reader refuses (`extra_stores` not a list of paths, a grant that does not exist or is
+not a directory, YAML outside the reader, unreadable bytes, ...) stops the MCP server at start
+(`bantamkit-mcp: invalid memory config <path>: <reason>` on stderr, exit 1, unchanged). Until
+J103-B7 the hooks said nothing: `SessionStart` injected its index and logged the refusal as a
+`queries:` warning, `UserPromptSubmit` injected nothing and logged an `error` record, and the user
+saw no word of it (measured at 35235543, both runtimes).
+
+Now one sentence, written once (`layers.ts` `grantsRefusedNotice`, generated for Python) over the
+reader's own refusal sentence, which names the file and the reason:
+
+    bantamkit refuses this project's memory grants config, so the MCP server cannot start with it
+    and prompts get no recalled memory until it is fixed: invalid memory config <path>: <reason>
+
+(or `...: granted store does not exist|is not a directory: <grant> (from <path>)`).
+
+- **The channel is `systemMessage`**, a top-level field of the hook's JSON output that Claude Code's
+  hook schema describes as "Warning message shown to the user" and renders as `<hook> says: <text>`
+  (read off the 2.1.337 binary). It is never put into `additionalContext`, which is model context
+  and would read as a memory. The hooks run under Claude Code only (`--install-hooks` writes
+  `~/.claude/settings.json`), so no other host's channel is involved.
+- **Once per session.** `SessionStart` (every source) carries it and records it in the session
+  ledger (`ledger-<session>.json`, key `grantsNotice`); a `UserPromptSubmit` carries it only when
+  the ledger does not already hold that sentence, so a session that did not open through the hook
+  is told at its first prompt and never again. A compaction or `/clear` resets the ledger, and the
+  `SessionStart` that follows says it again. A short prompt (under 12 characters, or a `/` command)
+  binds no memory and says nothing.
+- **Fail-closed, kept.** `loadGrants` raises at construction by design ("a grant you wrote that is
+  wrong is a mistake to surface at construction, not silently drop"; the server refuses to start),
+  so a refused config is never read as "no grants": the prompt arm still injects nothing, and the
+  sentence says so. `SessionStart`'s index injection never read the grants config and is unchanged.
+- **The log.** `UserPromptSubmit` logs `{"action": "grants-refused", "refusal": <the reader's
+  sentence>, "shown": true|false}` where it logged an `error` record; the `SessionStart` record
+  gains `"grantsRefused": true`, present only then. A refusal that is not the grants config's (a
+  refused `BANTAMKIT_MEMORY_DIR` pin) is handled as before.
+- `bantamkit_status` reports a config refused since the server started in the same sentence
+  (`docs/status.md`, *Amendment J103-B7*). The memory CLI binds the project store only and reads no
+  grants; `--statusline` reads no config; neither changed.
+
+Pinned by `--suite hooks` `grants-refused: <reason>` (17 reasons and a valid control: the four
+calls' stdout bytes side to side, and a literal per side), `test_hookadapter.py`
+`test_a_refused_grants_config_is_a_system_message_once_per_session_and_nothing_else`, and the
+status tests named in `docs/status.md`.
+
 ## The three properties (same as `docs/statusline.md`)
 
 1. **Cheap.** Imports `runtime-ts/dist/memory` in-process; never starts an MCP server.

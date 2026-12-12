@@ -733,3 +733,84 @@ def test_a_tab_inside_a_comment_or_a_quoted_grant_is_not_refused(tmp_path):
         "# a\tcomment\nextra_stores:\n  - 'a\tb'\n", encoding="utf-8"
     )
     assert load_grants(store) == [(store.parent / "a\tb").resolve()]
+
+
+# ---------------------------------------------------------------------------
+# J103-B2 (owner ruling R5, 2026-12-11; J102-A F4, F19): the grants config is read by the reader
+# compiled from `runtime-ts/src/memory/grantconfig.ts`, as Node reads it, not by PyYAML; and a pin
+# naming another account's home is refused as Node refuses it. Each answer below is Node's
+# (`--suite recall-strings` compares the two runtimes; these hold Python on its own).
+# ---------------------------------------------------------------------------
+
+
+_OUTSIDE = "a tag, an anchor, an alias or a second document is outside this reader"
+_NESTED = "a nested sequence is outside this reader"
+
+
+def _config(tmp_path, text):
+    store = _mkstore(tmp_path / "proj")
+    (store.parent / "g").mkdir()
+    config = store.parent / "config.yaml"
+    config.write_text(text, encoding="utf-8")
+    return store, config
+
+
+@pytest.mark.parametrize(
+    "text, reason",
+    [
+        # PyYAML granted every one of these; the reader does not implement the construct.
+        # J103-BX (J103-BR M3): an anchor or alias opening a value is refused by the reader;
+        # WAS read as the text `&a [g]` / `*x`, then "extra_stores must be a list of paths".
+        ("extra_stores: &a [g]\n", _OUTSIDE),
+        ("base: &x [g]\nextra_stores: *x\n", _OUTSIDE),
+        ("<<: {extra_stores: [g]}\n", _OUTSIDE),
+        ("x: {a: 1}\nextra_stores: [g]\n", "a flow mapping is outside this reader"),
+        ("extra_stores: [\n  g\n]\n", "an unterminated flow sequence"),
+        ("{extra_stores: [g]}\n", "expected a mapping"),
+        ("extra_stores: [unclosed\n", "an unterminated flow sequence"),
+        # PyYAML refused these in its own words, or CPython raised under it (J89-5d).
+        ("extra_stores: [g\0]\n", "extra_stores must be a list of paths"),
+        ("extra_stores: " + "[" * 1000 + "]" * 1000 + "\n", _NESTED),
+        ("extra_stores: " + "[" * 20000 + "]" * 20000 + "\n", _NESTED),
+    ],
+)
+def test_a_config_outside_the_readers_language_is_refused_as_node_does(tmp_path, text, reason):
+    store, config = _config(tmp_path, text)
+    with pytest.raises(MemoryValidationError) as raised:
+        load_grants(store)
+    assert str(raised.value) == f"invalid memory config {config}: {reason}"
+
+
+def test_a_config_only_pyyaml_read_no_longer_grants(tmp_path):
+    # J89-5's finding: an anchored grant list was a grant on Python and a refusal on Node.
+    # J103-BX (J103-BR M3): WAS read as a grant spelled `&x g` (refused only because no such
+    # directory existed); NOW the anchor is refused by the reader, whatever is on disk.
+    store, config = _config(tmp_path, "extra_stores:\n- &x g\n")
+    (store.parent / "&x g").mkdir()
+    with pytest.raises(MemoryValidationError) as raised:
+        load_grants(store)
+    assert str(raised.value) == f"invalid memory config {config}: {_OUTSIDE}"
+
+
+def test_the_plain_config_still_grants(tmp_path):
+    store, _ = _config(tmp_path, "# grants\nextra_stores:\n  - g\n")
+    assert load_grants(store) == [(store.parent / "g").resolve()]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="`~root` names a POSIX account")
+@pytest.mark.parametrize("pin", ["~root/mem", "~root", "~nobody-here/mem"])
+def test_a_pin_naming_another_account_is_refused_as_node_refuses_it(tmp_path, monkeypatch, pin):
+    monkeypatch.setenv(MEMORY_DIR_ENV, pin)
+    with pytest.raises(RuntimeError, match=r"^Could not determine home directory\.$"):
+        discover_project_store(tmp_path)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the account is read from passwd")
+def test_a_pin_naming_the_current_account_still_expands(tmp_path, monkeypatch):
+    import pwd
+
+    me = pwd.getpwuid(os.geteuid())
+    monkeypatch.setenv(MEMORY_DIR_ENV, f"~{me.pw_name}/no-such-store-j103-b2")
+    with pytest.raises(MemoryValidationError) as raised:
+        discover_project_store(tmp_path)
+    assert f"{me.pw_dir.rstrip('/')}/no-such-store-j103-b2: " in str(raised.value)

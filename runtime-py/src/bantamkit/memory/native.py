@@ -5,7 +5,9 @@ compiled from `runtime-ts/src/memory/native.ts` by `tools/ts2py` (`docs/porting.
 modules*). This module is the SHIM: `NativeStore` keeps the Python surface it had (a `Path` root,
 `Fact` / `Pool` dataclasses, `index()` answering the `HotIndex` shim, the Python-only
 `snapshot()`), converted at every crossing with the store shim's `_fact_out` / `_pool_out`. A file
-is read by `divergence.parse_fact` through the `parseNative` adapter, exactly as before.
+is read by `parseNative` (`runtime-ts/src/memory/nativefact.ts`), compiled into
+`_generated/nativefact.py` and imported by `_generated/native.py`: the reader Node runs (J103-B1
+retired the `parseNative` adapter onto `divergence.parse_fact`).
 
 User ruling 2026-10-15 ("A + B"): J68-0 measured that 35 of the 48 facts agents actually used
 live only in the host's auto-memory, `<dir>/*.md`, which recall never read. This layer reads
@@ -20,7 +22,7 @@ WHERE THE DIRECTORY COMES FROM is never computed here (RULING Q1.2): the caller 
 directory `hookadapter._resolve_native_memory` found -- the hook with all three branches, the
 MCP server with the first two only (`native_memory_dir`). No slug is ever derived.
 
-FORMAT. Every `*.md` but `MEMORY.md`, read by `divergence.parse_fact`: YAML frontmatter with
+FORMAT. Every `*.md` but `MEMORY.md`, read by `parseNative` (above): YAML frontmatter with
 `name`, `description`, and a type at `type` or `metadata.type`. A file that does not parse is
 SKIPPED and named in `skipped` exactly as a bad fact file is in every other layer, never
 fatal. Two files claiming one name keep the first in listing order, as the native hot index

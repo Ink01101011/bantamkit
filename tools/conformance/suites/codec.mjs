@@ -548,10 +548,10 @@ export async function run(ctx) {
       ['flow sequence, an empty entry', links('[a,, b]')],
       ['flow sequence, only a comma', links('[,]')],
     ];
-    // 3. NODE REFUSES, PYTHON READS — the deliberate difference, and BY USER RULING
-    // (2026-10-15, #120's remainder) THE FINAL ANSWER: the PyYAML scanner is not ported, so
-    // these eight stay refused by name. A store holding one still serves recall AND save on
-    // Node — the file is skipped and named (store.mjs, "#120 ruling: save skips").
+    // 3. THE CODEC REFUSES, PYYAML READS. By user ruling (2026-10-15, #120's remainder) the PyYAML
+    // scanner is not ported, so these eight stay refused by name; since J103-B1 (owner ruling R5)
+    // runtime-py refuses them too (it dropped the PyYAML fallback). A store holding one still
+    // serves recall AND save on both runtimes: the file is skipped and named (store.mjs).
     const ruled = [
       ['an anchor', desc('&a x')],
       ['a core-schema tag', desc('!!str 5')],
@@ -575,10 +575,16 @@ export async function run(ctx) {
       void named;
       cases.push({ name: `#120 read alike: ${label}: the parse`, kind: 'json', expected: pyOf(i), actual: nd });
       const re = pyReemit[i];
+      // J103-BX (J103-BR M1, m1): a `description` read as a list is a malformed fact to the
+      // store on both runtimes now, so no stamp rewrites it, and the writer refuses it (it would
+      // not read back). WAS: PyYAML's re-emitted bytes, which node matched.
+      const owned = nd.meta && ['name', 'description', 'type'].find((k) => nd.meta[k] !== null && typeof nd.meta[k] === 'object');
       cases.push({
         name: `#120 read alike: ${label}: the bytes a stamp writes back`,
         kind: 'bytes',
-        expected: re.b64 !== undefined ? unb64(re.b64) : re.error,
+        expected: owned
+          ? `Error: cannot emit ${owned}: a list or mapping inside a key the store owns does not read back`
+          : re.b64 !== undefined ? unb64(re.b64) : re.error,
         actual: nodeReemit(readAlike[i][1]),
       });
     });
@@ -590,21 +596,20 @@ export async function run(ctx) {
       actual: bothRefuse.map((_, k) => refuses(nodeOf[o1 + k])),
     });
     const o2 = o1 + bothRefuse.length;
+    // J103-B1 (owner ruling R5, 2026-12-11): runtime-py dropped the PyYAML fallback, so on these
+    // eight it no longer answers as the PyYAML copy above does. Each was a `ruling:` case (Node
+    // refuses, PyYAML reads); each is now Node against runtime-py AS IT SHIPS (`runtime_parse`),
+    // compared unruled: both refuse, in the codec's one sentence.
+    const pyRuntimeRaw = ctx.runPython(REF, { op: 'runtime_parse', texts_b64: ruled.map(([, t]) => b64(t)) }).parsed;
+    const pyRuntime = pyRuntimeRaw.map(({ named, ...rest }) => (void named, rest));
     ruled.forEach(([label], k) => {
       const { named, ...nd } = nodeOf[o2 + k];
       void named;
       cases.push({
-        name: `ruling: #120 node refuses where python reads: ${label}`,
+        name: `J103-B1 #120 both refuse, in the codec's sentence: ${label}`,
         kind: 'json',
-        expected: pyOf(o2 + k),
+        expected: pyRuntime[k],
         actual: nd,
-        ruling:
-          'YAML the codec does not implement — an anchor, a tag, a flow mapping, a nested or ' +
-          'multi-line flow sequence — is REFUSED by the port with a named FactParseError, ' +
-          'where PyYAML reads it. A refusal names the file and writes nothing; the guess it ' +
-          'replaced (#120) was read as plain text and stamped back to disk. Reading these ' +
-          'would mean porting the scanner, anchors and the composer, which this codec does ' +
-          'not do. Registered in docs/porting.md ("the YAML scanner cases").',
       });
     });
 
@@ -636,10 +641,16 @@ export async function run(ctx) {
       actual: bothRefuse.map((_, k) => nodeOf[o1 + k].named === true),
     });
     cases.push({
-      name: '#120 per side: the ruled inputs — python reads every one',
+      name: '#120 per side: the codec-refused inputs — PyYAML reads every one (the copy above)',
       kind: 'json',
       expected: expectBits(ruled.length, false),
       actual: ruled.map((_, k) => refuses(pyOf(o2 + k))),
+    });
+    cases.push({
+      name: 'J103-B1 #120 per side: the codec-refused inputs — runtime-py refuses every one, with a named FactParseError',
+      kind: 'json',
+      expected: expectBits(ruled.length, true),
+      actual: pyRuntimeRaw.map((r) => typeof r.error === 'string' && r.named === true),
     });
     cases.push({
       name: '#120 per side: the ruled inputs — node refuses every one, with a named FactParseError',
@@ -808,12 +819,28 @@ export async function run(ctx) {
       const pyRe = ctx.runPython(REF, { op: 'reemit', texts_b64: pool.map(b64) }).reemitted;
       const misses = [];
       let roundTripped = 0;
+      // J103-BX (J103-BR M1, m1): an x whose name, description or type is a list or a mapping is
+      // a malformed fact to the store, and the writer refuses it; outside this property, and
+      // pinned: every such x is refused by `formatFact` with the writer's sentence.
+      const collectionKey = (meta) => ['name', 'description', 'type'].find((k) => meta[k] !== null && typeof meta[k] === 'object');
+      const ownedRefusals = [];
       pool.forEach((text, k) => {
         let parsed;
         try {
           parsed = factfile.parseFactText(text);
         } catch {
           return; // not accepted: outside this property
+        }
+        const key = collectionKey(parsed.meta);
+        if (key !== undefined) {
+          let said;
+          try {
+            said = factfile.formatFact(parsed);
+          } catch (e) {
+            said = `${e.name}: ${e.message}`;
+          }
+          if (said !== `Error: cannot emit ${key}: a list or mapping inside a key the store owns does not read back`) ownedRefusals.push({ text, node: said });
+          return;
         }
         const re = pyRe[k];
         let out;
@@ -836,6 +863,12 @@ export async function run(ctx) {
         kind: 'json',
         expected: true,
         actual: roundTripped >= 2000,
+      });
+      cases.push({
+        name: 'J103-BX per side: formatFact refuses every parsed x whose name, description or type is a collection',
+        kind: 'json',
+        expected: [],
+        actual: ownedRefusals.slice(0, 5),
       });
       notes.push(`#176 round trip: ${roundTripped} inputs, ${misses.length} misses`);
     }
@@ -868,8 +901,10 @@ export async function run(ctx) {
       n('two-levels', [['metadata', { node_type: 'memory', type: 'user' }]]),
       n('three-levels', [['metadata', { origin: { tool: { name: 'claude', version: '2' } }, type: 'project' }]]),
       n('list-under-nested-key', [['metadata', { tags: ['alpha', 'beta gamma'], type: 'user' }]]),
-      n('list-of-lists-and-maps', [['history', [{ at: '2026-01-02', by: 'me' }, ['a', ['b']], [], {}]]]),
-      n('empty-containers', [['metadata', { none: {}, nothing: [], deep: { none: {} } }], ['top', {}]]),
+      // J103-BX (J103-BR m1): `{}` left these two inputs (WAS `[..., [], {}]` and `none: {}` at
+      // three places); the writer refuses `{}` now, pinned beside J103-B6's round trips below.
+      n('list-of-lists-and-maps', [['history', [{ at: '2026-01-02', by: 'me' }, ['a', ['b']], []]]]),
+      n('empty-containers', [['metadata', { nothing: [], deep: { nothing: [] } }], ['top', []]]),
       n('quoting-at-depth', [
         ['metadata', { date: '2026-08-23', bool: 'yes', int: '12', empty: '', colon: 'a: b', lead: ' x', trail: 'x ', nul: null }],
       ]),
@@ -909,21 +944,31 @@ export async function run(ctx) {
       ['a collection that appears twice', edges.shared, [['a', shared], ['b', shared]]],
       ['an array-index key in a nested mapping', edges.index_key, [['m', { b: 'y', 1: 'x' }]]],
     ];
-    for (const [label, pyBytes, extra] of edgeCases) {
+    // J103-B1 (owner ruling R5): runtime-py dropped the `safe_dump` write fallback, so it refuses
+    // the two shapes in the codec's sentence, as Node does. Each was a `ruling:` case (PyYAML
+    // writes, Node refuses); each is now Node against runtime-py AS IT SHIPS, compared unruled.
+    // The two `python writes` literals below stay: they pin what PyYAML writes (the copy).
+    const pyEdges = ctx.runPython(REF, { op: 'runtime_nested_edges' });
+    for (const [label, , extra] of edgeCases) {
       const node = refusal(extra);
+      const key = label.startsWith('a collection') ? 'shared' : 'index_key';
       cases.push({
-        name: `ruling: #315 node refuses where python writes: ${label}`,
+        name: `J103-B1 #315 both refuse, in the codec's sentence: ${label}`,
         kind: 'json',
-        expected: { wrote: `python: ${pyBytes}` },
+        expected: pyEdges[key],
         actual: node,
-        ruling:
-          'J86-4 (docs/porting.md, nested frontmatter values): node refuses by name a shape PyYAML writes but this emitter cannot reproduce from a JS value; its own reader never yields one',
       });
       cases.push({
         name: `#315 per side: node refuses ${label}, by name`,
         kind: 'json',
         expected: true,
         actual: 'refused' in node && /^Error: cannot emit /.test(node.refused),
+      });
+      cases.push({
+        name: `J103-B1 #315 per side: runtime-py refuses ${label}, by name`,
+        kind: 'json',
+        expected: true,
+        actual: 'refused' in pyEdges[key] && /^Error: cannot emit /.test(pyEdges[key].refused),
       });
     }
     cases.push({
@@ -938,6 +983,184 @@ export async function run(ctx) {
       expected: "m:\n  b: y\n  '1': x\n",
       actual: edges.index_key,
     });
+
+    // J103-B6: the codec reads back everything it writes. Until J103-B6 each of these was WRITTEN
+    // by both runtimes (the bytes above) and then REFUSED by both readers (J103-B1 measured 301 of
+    // 1,500 fuzz facts), so a save updating a hand-written fact lost it. One fact per
+    // shape class: both write the same bytes, both read them back, and each side reads back the
+    // values it was given (red on base: both refused). `{}` stays refused (owner ruling #120,
+    // FINAL, 2026-10-15) and is pinned so below.
+    const rt = (label, over) => ({ name: `rt-${label}`, description: 'd', links: [], keywords: [], extra: [], ...over, __label: label });
+    const roundTrips = [
+      rt('a block sequence under a nested key', { extra: [['metadata', { tags: ['alpha', 'beta gamma'], type: 'user' }]] }),
+      rt('a mapping two levels down', { extra: [['metadata', { origin: { tool: { name: 'claude', version: '2' } }, type: 'project' }]] }),
+      rt('a collection inside a list', { extra: [['history', [{ at: '2026-01-02', by: 'me' }, ['a', ['b']], [], 'x']]] }),
+      rt('a key the plain pattern does not take, at the root', { extra: [['True', 'x'], ['on', 'y'], ['a b', 'z'], ['ключ', 'v'], ['-x', 'w'], ['x.y', 'u']] }),
+      rt('a quoted or odd key at depth', { extra: [['metadata', { yes: 'v', 'a b': 'v', '-x': 'v', "it's": 'v', '#c': 'v' }]] }),
+      rt('a complex (? key) at the root and at depth', { extra: [['r'.repeat(123), { a: 'b' }], ['metadata', { ['k'.repeat(123)]: 'v', '': 'empty key', 'a\nb': 'multiline key' }]] }),
+      rt('a multi-line, control or wrapped scalar at depth', { extra: [['metadata', { nl: 'a\nb', two: 'a\n\nb', ctl: 'a\x01b', one: ruler, deeper: { two: ruler }, list: [ruler] }]] }),
+      rt('a value ending in --- or holding a --- line', { description: 'a subject---', links: ['link---', '---', 'a\n---\nb'], keywords: ['kw---'] }),
+    ];
+    const nodeFact = (f) => ({ name: f.name, description: f.description, type: 'project', body: 'b', links: f.links, keywords: f.keywords, last_recalled: null, created: '2026-10-13', extra: f.extra });
+    const pyRt = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: roundTrips.map(({ __label, ...f }) => f) }).results;
+    const wanted = (f) => ({ description: f.description, links: f.links, ...(f.keywords.length ? { keywords: f.keywords } : {}), ...Object.fromEntries(f.extra) });
+    const pickRead = (meta, f) => (meta === undefined ? undefined : Object.fromEntries(Object.keys(wanted(f)).map((k) => [k, meta[k] === undefined ? '<absent>' : meta[k]])));
+    roundTrips.forEach((f, i) => {
+      let text = null;
+      let node;
+      try {
+        text = factfile.formatFact(nodeFact(f));
+        node = { wrote: text, read: factfile.parseFactText(text).meta };
+      } catch (e) {
+        node = { wrote: text, refused: `${e.name}: ${e.message}` };
+      }
+      const py = pyRt[i];
+      cases.push({ name: `J103-B6 round trip, both write the same bytes: ${f.__label}`, kind: 'bytes', expected: py.wrote ?? '', actual: node.wrote ?? '' });
+      cases.push({ name: `J103-B6 round trip, both read back alike: ${f.__label}`, kind: 'json', expected: py.read ?? { refused: py.refused }, actual: node.read ?? { refused: node.refused } });
+      cases.push({ name: `J103-B6 per side: node reads back what it wrote: ${f.__label}`, kind: 'json', expected: wanted(f), actual: pickRead(node.read, f) ?? { refused: node.refused } });
+      cases.push({ name: `J103-B6 per side: runtime-py reads back what it wrote: ${f.__label}`, kind: 'json', expected: wanted(f), actual: pickRead(py.read, f) ?? { refused: py.refused } });
+    });
+    // The one class J103-B6 leaves refused on READ: `{}` (#120's ruling names "an empty flow
+    // mapping"). J103-BX (J103-BR m1): WAS written by both (PyYAML's bytes, `top: {}`) and then
+    // refused by both readers; NOW refused by both WRITERS, so it is never written: the codec
+    // does not write what it refuses to read. Side to side, and a literal per side below.
+    const writeRefusal = (fact) => {
+      try {
+        return { wrote: factfile.formatFact(fact) };
+      } catch (e) {
+        return { refused: `${e.name}: ${e.message}` };
+      }
+    };
+    // J103-BX (J103-BR m1, J103-B6's three stopped shapes): each refused by the writer, in the
+    // emitter's `cannot emit` family, on both runtimes. WAS written, then refused on read.
+    const stopped = [
+      ['an empty mapping {}', rt('empty', { extra: [['top', {}]] }), 'cannot emit top: an empty mapping is written as {}, which does not read back'],
+      ['an empty mapping {} two levels down', rt('empty-deep', { extra: [['m', { n: {} }]] }), 'cannot emit m.n: an empty mapping is written as {}, which does not read back'],
+      ['an empty mapping {} in a list', rt('empty-list', { extra: [['h', ['a', {}]]] }), 'cannot emit h[1]: an empty mapping is written as {}, which does not read back'],
+      ['a list inside links', rt('links-list', { links: [['a']] }), 'cannot emit links[0]: a list or mapping inside a key the store owns does not read back'],
+      ['a mapping inside links', rt('links-map', { links: [{ a: 'b' }] }), 'cannot emit links[0]: a list or mapping inside a key the store owns does not read back'],
+      ['a list inside keywords', rt('kw-list', { keywords: [['a']] }), 'cannot emit keywords[0]: a list or mapping inside a key the store owns does not read back'],
+      ['a description list', rt('desc-list', { description: ['a', 'b'] }), 'cannot emit description: a list or mapping inside a key the store owns does not read back'],
+      ['a description mapping', rt('desc-map', { description: { a: 'b' } }), 'cannot emit description: a list or mapping inside a key the store owns does not read back'],
+      ['an array-index key at the top level', rt('index-key', { extra: [['7', 'x']] }), 'cannot emit key 7: an array-index key is listed first by Object.entries, so the mapping no longer holds its own order'],
+    ];
+    const pyStopped = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: stopped.map(([, f]) => (({ __label, ...g }) => g)(f)) }).results;
+    stopped.forEach(([label, f, sentence], i) => {
+      const node = writeRefusal(nodeFact(f));
+      const py = pyStopped[i].refused !== undefined ? { refused: pyStopped[i].refused } : { wrote: pyStopped[i].wrote };
+      cases.push({ name: `J103-BX the writer refuses what the readers refuse, side to side: ${label}`, kind: 'json', expected: py, actual: node });
+      for (const [side, said] of [['python', py], ['node', node]]) {
+        cases.push({ name: `LITERAL: J103-BX ${side}: the writer refuses ${label}`, kind: 'json', expected: { refused: `Error: ${sentence}` }, actual: said });
+      }
+    });
+    // Still written and read back: `[]` (a list, empty) at any depth, and a list in an owned
+    // key that is not `name`/`description`/`type` and holds scalars (`links`, `status`).
+    const kept = rt('kept', { links: ['a'], extra: [['t', []], ['m', { n: [] }]] });
+    const keptNode = writeRefusal(nodeFact(kept));
+    const [keptPy] = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: [(({ __label, ...g }) => g)(kept)] }).results;
+    cases.push({ name: 'J103-BX an empty list at any depth is still written, side to side', kind: 'bytes', expected: keptPy.wrote ?? '', actual: keptNode.wrote ?? '' });
+    cases.push({ name: 'J103-BX per side: node reads back the empty lists it wrote', kind: 'json', expected: { t: [], m: { n: [] } }, actual: keptNode.wrote ? (({ t: x, m }) => ({ t: x, m }))(factfile.parseFactText(keptNode.wrote).meta) : keptNode });
+
+    // J103-BX (an npm defect older than job B, J103-BR): a `FactParseError` is named
+    // `FactParseError` on both runtimes; Node's was `Error` (the inherited name). Per side.
+    let parseErr;
+    try {
+      factfile.parseFactText('x');
+      parseErr = 'no error';
+    } catch (e) {
+      parseErr = { name: e.name, isFactParseError: e instanceof factfile.FactParseError, message: e.message };
+    }
+    const [pyParseErr] = ctx.runPython(REF, { op: 'runtime_parse', texts_b64: [b64('---\nname: x\nk: &a b\n---\n\nb\n')] }).parsed;
+    cases.push({ name: 'LITERAL: J103-BX node: parseFactText refuses with an error named FactParseError', kind: 'json', expected: { name: 'FactParseError', isFactParseError: true, message: "expected 3 parts from split('---\\n', 2), got 1" }, actual: parseErr });
+    cases.push({ name: 'LITERAL: J103-BX python: the codec refuses with an error named FactParseError', kind: 'json', expected: true, actual: typeof pyParseErr.error === 'string' && pyParseErr.error.startsWith('FactParseError: ') && pyParseErr.named === true });
+
+    // J103-BX (J103-BR m3): `splitFactText` keeps the pre-J103-B6 split for a hand-written file
+    // whose frontmatter line ENDS in `---` with body text before the next `---` line (the
+    // line-start split does not parse there, the old one does). Side to side and a literal.
+    const glued = '---\nname: g\ndescription: d\ntype: project\nnote: x---\nbody line\n\n---\n\nmore\n';
+    let gluedNode;
+    try {
+      gluedNode = factfile.parseFactText(glued);
+    } catch (e) {
+      gluedNode = { error: `${e.name}: ${e.message}` };
+    }
+    const [gluedPy] = ctx.runPython(REF, { op: 'runtime_parse_split', texts_b64: [b64(glued)] }).parsed;
+    cases.push({ name: 'J103-BX a line ending in --- before body text, side to side', kind: 'json', expected: gluedPy, actual: gluedNode });
+    cases.push({ name: 'LITERAL: J103-BX node: a line ending in --- before body text reads as before J103-B6', kind: 'json', expected: { meta: { name: 'g', description: 'd', type: 'project', note: 'x' }, body: 'body line\n\n---\n\nmore' }, actual: gluedNode });
+
+    // J103-B6: a lone-surrogate escape below the top level reads as U+FFFD on both (#212's rule,
+    // which runtime-py's `well_formed_frontmatter` always applied at every depth and Node applied
+    // to top-level values and top-level list items only).
+    const surrogate = '---\nname: n\ndescription: d\nmetadata:\n  k: "\\ud800x"\n  deeper:\n    l:\n    - "\\udc00"\n---\n\nb\n';
+    let surrogateNode;
+    try {
+      surrogateNode = { meta: factfile.parseFactText(surrogate).meta };
+    } catch (e) {
+      surrogateNode = { error: `${e.name}: ${e.message}` };
+    }
+    const [surrogatePy] = ctx.runPython(REF, { op: 'runtime_parse', texts_b64: [b64(surrogate)] }).parsed;
+    cases.push({ name: 'J103-B6 a lone surrogate escape two levels down reads as U+FFFD, side to side', kind: 'json', expected: surrogatePy.meta ?? surrogatePy, actual: surrogateNode.meta ?? surrogateNode });
+    cases.push({ name: 'J103-B6 per side: node reads a nested lone surrogate escape as U+FFFD', kind: 'json', expected: { k: '\ufffdx', deeper: { l: ['\ufffd'] } }, actual: surrogateNode.meta?.metadata ?? surrogateNode });
+
+    // J103-B6 property, both runtimes: every fact the writer accepts reads back equal. A seeded
+    // fuzz of RT_FACTS facts whose hand-written keys hold collections to depth 4 (lists, mappings,
+    // `[]`, odd and complex keys, multi-line, wrapped and `---`-holding scalars), written by each
+    // runtime's own writer and read by its own store reader. Not generated: `{}` (#120, refused
+    // by ruling), an array-index key (the writer refuses one in a nested mapping; at the root it
+    // is the class J103-B6 stopped on), a lone surrogate (#212 normalises it on read) and U+0085 /
+    // U+2028 / U+2029 (the #315 ruling keeps the spaces after them); those are ts2py-codec's.
+    const RT_FACTS = 1500;
+    let seed = 1036;
+    const rnd = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
+    const KEYS = ['k', 'a b', 'on', 'yes', 'null', 'True', "it's", '#c', '-x', 'a: b', 'ключ', '1x', 'x.y', '"q"', 'k'.repeat(125), '', 'a\nb', 'x\ty', 'tags', 'type', 'links', '<<', '~'];
+    const SC = ['v', 'a\nb', 'a\n\nb', '', ' lead', 'trail ', '12', 'yes', 'null', '2026-01-02', 'x---', '---', '--- x', 'a\n---\nb', '...', 'a: b', '#c', ruler, 'ภาษาไทย', '🐔', 'a\x01b', 'a\tb', "it's", '"dq"', '[x]', '{x}', '- x', '? x', null];
+    const coll = (d) => {
+      const r = rnd();
+      if (d >= 4 || r < 0.35) return pick(SC);
+      if (r < 0.65) return Array.from({ length: Math.floor(rnd() * 4) }, () => coll(d + 1));
+      const o = {};
+      for (let m = 1 + Math.floor(rnd() * 3); m > 0; m -= 1) o[pick(KEYS)] = coll(d + 1);
+      return o;
+    };
+    const ROOT = ['metadata', 'history', 'zz', 'ключ ключ', 'k'.repeat(124), "'q'", 'True', 'on', 'a.b', '-y'];
+    const fuzz = Array.from({ length: RT_FACTS }, (_, i) => {
+      const extra = [];
+      for (let j = Math.floor(rnd() * 4); j > 0; j -= 1) extra.push([`${pick(ROOT)}${j}`, coll(0)]);
+      return { name: `p-${i}`, description: pick(SC.filter((x) => x !== null)), links: rnd() < 0.3 ? [pick(SC.filter((x) => x !== null))] : [], keywords: [], extra };
+    });
+    const pyFuzz = ctx.runPython(REF, { op: 'runtime_roundtrip', facts: fuzz }).results;
+    const tally = { written: 0, bytesDiffer: [], nodeRefused: [], pyRefused: [], nodeUnequal: [], pyUnequal: [], readsDiffer: [] };
+    fuzz.forEach((f, i) => {
+      let text = null;
+      let read;
+      try {
+        text = factfile.formatFact(nodeFact(f));
+        tally.written += 1;
+        read = factfile.parseFactText(text).meta;
+      } catch (e) {
+        tally.nodeRefused.push(`${i}: ${e.message}`);
+      }
+      const py = pyFuzz[i];
+      if (py.wrote !== text) tally.bytesDiffer.push(i);
+      if (py.refused !== undefined) tally.pyRefused.push(`${i}: ${py.refused}`);
+      const want = JSON.stringify(wanted(f));
+      if (read !== undefined && JSON.stringify(pickRead(read, f)) !== want) tally.nodeUnequal.push(i);
+      if (py.read !== undefined && JSON.stringify(pickRead(py.read, f)) !== want) tally.pyUnequal.push(i);
+      if (read !== undefined && py.read !== undefined && JSON.stringify(read) !== JSON.stringify(py.read)) tally.readsDiffer.push(i);
+    });
+    for (const [what, list] of Object.entries(tally)) {
+      if (what === 'written') continue;
+      cases.push({ name: `J103-B6 property (${RT_FACTS} seeded facts): ${what}`, kind: 'json', expected: [], actual: list.slice(0, 20) });
+    }
+    cases.push({ name: `J103-B6 property: node's writer accepts all ${RT_FACTS}`, kind: 'json', expected: RT_FACTS, actual: tally.written });
+    notes.push(`J103-B6 property: ${RT_FACTS} seeded facts with nested hand-written keys; node refused ${tally.nodeRefused.length}, runtime-py refused ${tally.pyRefused.length}, unequal ${tally.nodeUnequal.length}/${tally.pyUnequal.length}`);
+    notes.push(`J103-B6 round trip: ${roundTrips.length} shape classes written and read back by both; {} refused by both (#120)`);
     notes.push(`#315 nested values: ${nested.length} facts emitted by both; 2 shapes node refuses by name`);
   }
 

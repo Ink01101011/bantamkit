@@ -36,6 +36,7 @@ import { join } from 'node:path';
 import { AssetNotFound, assetsRoot } from '../assets.js';
 import type { EventLog } from '../eventlog.js';
 import { Memory } from '../memory/component.js';
+import { grantsCondition as grantsConditionOf, type StoreBinding } from '../memory/layers.js';
 import { INDEX_PRESSURE_PERCENT } from '../memory/store.js';
 import { statusLine } from '../memory/usage.js';
 import { statusLine as queriesStatusLine } from '../memory/queries.js';
@@ -403,6 +404,29 @@ export function degradedConditions(memory: Memory, log: EventLog): Condition[] {
     eventLogCondition(log),
     installSourceCondition(currentInstallOrNull()),
   ].filter((condition): condition is Condition => condition !== null);
+}
+
+/**
+ * J103-B7 (owner ruling 2026-12-12): the grants config beside the bound project store, read
+ * NOW, is refused. A running server read it at start and could not have started on a refused
+ * one, so this is a config broken since: the next start refuses, and the prompt hook recalls
+ * nothing meanwhile. The sentence is `grantsRefusedNotice`, the one the hooks show.
+ *
+ * ON DEMAND ONLY (`reportConditions`), never on the per-call footer: reading the config parses
+ * a file and resolves every grant, which `degradedConditions`' cost (no file opened, nothing
+ * parsed) excludes. A memory bound with `--store` has no binding, reads no grants and has none.
+ * `binding` is read by element access, as `unreadableLayerCondition` reads `layers`.
+ */
+export function grantsCondition(memory: Memory): Condition | null {
+  // J103-BX (m6): the decision is `layers.ts`'s `grantsCondition`, compiled for Python too.
+  const binding = memory['binding'] as StoreBinding | null;
+  return grantsConditionOf(binding === null ? null : binding.path);
+}
+
+/** What `bantamkit_status` (tool and prompt) reports: `degradedConditions`, then `grantsCondition`. */
+export function reportConditions(memory: Memory, log: EventLog): Condition[] {
+  const grants = grantsCondition(memory);
+  return grants === null ? degradedConditions(memory, log) : [...degradedConditions(memory, log), grants];
 }
 
 /**

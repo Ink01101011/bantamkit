@@ -187,7 +187,6 @@ __all__ = [
     "os_error_class_name",
     "parse_frontmatter",
     "parse_json",
-    "parse_native",
     "path_basename",
     "path_dirname",
     "path_join",
@@ -223,6 +222,7 @@ __all__ = [
     "py_scandir_probe",
     "py_search_word",
     "py_split",
+    "split_fact_text",
     "py_strip",
     "py_suffix",
     "py_truthy",
@@ -251,8 +251,7 @@ __all__ = [
     "today_local",
     "write_file_sync",
     "write_sync",
-    "first_token_tab",
-    "parse_config_document",
+    "resolve_implicit_tag",
     "py_cwd",
     "py_expanduser",
     "py_is_absolute",
@@ -2532,65 +2531,6 @@ class _JsReadMap(_JsMap):
         raise TypeError("ts2py: writing a Map an index adapter answered is outside the subset")
 
 
-def _native_bantam_error(error):
-    cls = globals().get("BantamError") or __getattr__("BantamError")
-    if isinstance(error, cls):
-        return error
-    return cls(str(error))
-
-
-def _native_meta(front):
-    import yaml
-
-    from ..memory.factcodec import _Opaque, load_frontmatter
-
-    def held(value):
-        if value is None or type(value) is str:
-            return value
-        if type(value) is list:
-            return [held(item) for item in value]
-        if type(value) is dict:
-            return {key: held(item) for key, item in value.items() if type(key) is str}
-        return _Opaque(value)
-
-    try:
-        meta = load_frontmatter(front)
-    except (ValueError, yaml.YAMLError):
-        return {}
-    return held(meta) if isinstance(meta, dict) else {}
-
-
-_NATIVE_EXTRA_LINE = _re.compile("(?:^|[\n\r\u2028\u2029])[ \t]*(?:tags|links):")
-
-
-def parse_native(path, *_):
-    from ..client import BantamError as _Native
-    from ..memory.divergence import parse_fact
-
-    if not isinstance(path, str):
-        raise TypeError("ts2py: parseNative of anything but a string path is outside the subset")
-    try:
-        stored = parse_fact(path)
-    except _Native as error:
-        raise _native_bantam_error(error) from None
-    meta = {}
-    try:
-        parts = _pathlib.Path(path).read_text(encoding="utf-8").split("---\n", 2)
-    except (OSError, ValueError):
-        parts = []
-    front = parts[1] if len(parts) == 3 else ""
-    if _NATIVE_EXTRA_LINE.search(front):
-        meta = _native_meta(front)
-    return {
-        "name": stored.name,
-        "description": stored.description,
-        "type": stored.type,
-        "body": stored.body,
-        "meta": meta,
-        "front": front,
-    }
-
-
 _FACTFILE = []
 
 
@@ -2636,6 +2576,10 @@ def parse_frontmatter_codec(front, *_):
     return _factfile("parse_frontmatter")(front)
 
 
+def parse_frontmatter_flat(front, *_):
+    return _factfile("parse_frontmatter_flat")(front)
+
+
 def is_text_key(key, *_):
     return _factfile("is_text_key")(key)
 
@@ -2657,6 +2601,10 @@ def py_list(value, *_):
 
 def py_split(text, sep, maxsplit, *_):
     return _factfile("py_split")(text, sep, maxsplit)
+
+
+def split_fact_text(text, *_):
+    return _factfile("split_fact_text")(text)
 
 
 def py_truthy(value=_JS_UNDEFINED, *_):
@@ -3191,80 +3139,11 @@ def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
 
 
 
-_TAB_PROBLEM = "found character '\\t' that cannot start any token"
 
-_GRANT_CONFIG = []
+def resolve_implicit_tag(value, *_):
+    from .pyyaml import resolve_implicit_tag as resolve
 
-_GRANT_TOO_DEEP = "the document is nested too deeply to read"
-
-
-class _GrantConfigUnreadable(Exception):
-    """A config `yaml.safe_load` raised on with something other than a `yaml.YAMLError` (J89-5d):
-    refused through the same `invalid memory config <path>: <reason>` sentence."""
-
-
-def _grant_config_load(text):
-    if _GRANT_CONFIG and _GRANT_CONFIG[0][0] == text:
-        return _GRANT_CONFIG[0][1], _GRANT_CONFIG[0][2]
-    import yaml
-
-    value, error = None, None
-    try:
-        value = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        error = e
-    except RecursionError:
-        error = _GrantConfigUnreadable(_GRANT_TOO_DEEP)
-    except ValueError as e:
-        error = _GrantConfigUnreadable(str(_stdlib312().pin_datetime_error(e)))
-    _GRANT_CONFIG[:] = [(text, value, error)]
-    return value, error
-
-
-def first_token_tab(text, *_):
-    if not isinstance(text, str):
-        raise TypeError("ts2py: firstTokenTab of anything but a string is outside the subset")
-    import yaml.scanner
-
-    try:
-        _, error = _grant_config_load(text)
-    except BaseException:
-        _GRANT_CONFIG.clear()
-        raise
-    if not isinstance(error, yaml.scanner.ScannerError) or error.problem != _TAB_PROBLEM:
-        return None
-    mark = error.problem_mark
-    if mark is None:
-        return None
-    return [mark.line + 1, mark.column + 1]
-
-
-def _config_item(item):
-    if isinstance(item, str) and "\0" not in item:
-        return {"kind": "str", "value": item}
-    return {"kind": "other", "value": None}
-
-
-def parse_config_document(text, *_):
-    if not isinstance(text, str):
-        raise TypeError("ts2py: parseConfigDocument of anything but a string is outside the subset")
-    value, error = _grant_config_load(text)
-    _GRANT_CONFIG.clear()
-    if error is not None:
-        raise _JsError(str(error))
-    if value is None:
-        return {"kind": "null"}
-    if not isinstance(value, dict):
-        return {"kind": "other"}
-    entries = _JsMap()
-    for key, entry in value.items():
-        if type(key) is not str:
-            continue
-        if isinstance(entry, list):
-            entries.set(key, {"kind": "seq", "items": [_config_item(i) for i in entry]})
-        else:
-            entries.set(key, {"kind": "other", "value": None})
-    return {"kind": "mapping", "entries": entries}
+    return resolve(value)
 
 
 def py_is_file(path, *_):
@@ -3372,8 +3251,24 @@ def py_cwd(*_):
     return str(_pathlib.Path.cwd())
 
 
+def _current_user_name():
+    if _os.name == "nt":
+        return _os.environ.get("USERNAME")
+    import pwd
+
+    try:
+        return pwd.getpwuid(_os.geteuid()).pw_name
+    except KeyError:
+        return None
+
+
 def py_expanduser(path, *_):
-    return str(_pathlib.Path(path).expanduser())
+    p = _pathlib.Path(path)
+    first = p.parts[0] if p.parts else ""
+    if not (p.drive or p.root) and first[:1] == "~" and first != "~":
+        if first[1:] != _current_user_name():
+            raise RuntimeError("Could not determine home directory.")
+    return str(p.expanduser())
 
 
 def py_is_absolute(path, *_):

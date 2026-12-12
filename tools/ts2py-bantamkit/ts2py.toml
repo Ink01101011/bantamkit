@@ -63,11 +63,6 @@ name = "mode"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.mode`: reply-native: a non-UTF-8 env value reads as U+FFFD, the hand-written answer."
 
 [[rebound]]
-module = "hookadapter.ts"
-name = "parse_frontmatter"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: the mirror reads frontmatter with PyYAML, the hand-written answer (#228)."
-
-[[rebound]]
 module = "repomap.ts"
 name = "language_of"
 why = "J96-X: the hand-written repomap module's `_scan_tree` read `language_of` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.language_of` (converted to the JS shapes), and this row makes the compiled module read it."
@@ -882,13 +877,6 @@ why = "Python is the reference: `pySearchWord(alternatives, text)` is `re.compil
 
 # J89-5 (#316 G3 U3: memory/native).
 [[adapter]]
-module = "runtime-ts/src/storage/nativefact.ts"
-name = "parseNative"
-py_name = "parse_native"
-kind = "function"
-why = "Python is the reference, by ruling (#228, docs/porting.md: the hot index over a native fact only PyYAML reads): `parseNative` is `divergence.parse_fact` for the native shape (its doc comment), so the adapter is that function, answering the name, description, type and body it read as the object the TypeScript returns, and its `MemoryValidationError` restated as the adapter's `BantamError` with the same message, so a compiled `catch` sees it. J90-2 (#316 G4): moved with the function to `storage/nativefact.ts`, and `meta` is now carried, because the generated hot index reads a native file's `links` / `tags` from it: it is what the reference's index read them with (`_secondary`: `load_frontmatter` of the same frontmatter, `{}` where that refuses), each mapping a dict, each list a list, each string or null itself and any other scalar opaque (`factcodec._Opaque`: not a string to `strList`, its `str()` to `pyText`), so `links` / `tags` read as the reference's `[str(x) for x in links]` / `_str_list` read them. `--suite storage-index` (the #228 ruling and the agreeing block-mapping fact), `recall-strings`, `skill-layer` and `hooks` compare the reads. J90-PF (#316 G4): and `front`, the frontmatter's text, the middle part of `split('---\\n', 2)` of the file as `pyReadText` reads it (`pySplit` is `str.split`), which the hot index tests for `NATIVE_EXTRA_LINE` where it read the file a third time."
-
-[[adapter]]
 module = "runtime-ts/src/storage/statstamp.ts"
 name = "statStamp"
 py_name = "stat_stamp"
@@ -929,7 +917,7 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "formatFact"
 py_name = "format_fact"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J89-4b decides the Python-side boundary (factcodec's PyYAML fallback, #315's owner ruling) when the store is generated."
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. In bantamkit it is `factcodec.held_fact_text` (J89-4b): the codec over the Python values a fact stands for. Since J103-B1 (owner ruling R5) there is no `yaml.safe_dump` fallback, so a value the codec refuses raises its sentence as Node does; the row stays for the Python-value conversion."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -943,7 +931,7 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "parseFrontmatter"
 py_name = "parse_frontmatter"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J89-4b decides the Python-side boundary (factcodec's PyYAML fallback, #315's owner ruling) when the store is generated."
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. In bantamkit it is `factcodec.held_frontmatter` (J89-4b): the codec's read, cached. Since J103-B1 (owner ruling R5) there is no PyYAML fallback, so a frontmatter the codec refuses raises its `FactParseError` as Node does; the row stays for the cache and for the named `!!set` hold (BLOCKED-ON-OWNER Q4), which J103-B5 removes."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -958,6 +946,13 @@ name = "pySplit"
 py_name = "py_split"
 kind = "function"
 why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "splitFactText"
+py_name = "split_fact_text"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-B6: a fact file's three parts, the closing fence a `---` line."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -993,7 +988,15 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "parseFrontmatterCodec"
 py_name = "parse_frontmatter_codec"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the `parseFrontmatter` row is the memory store's (#315's owner ruling), and the skill file reads with the codec alone (owner ruling 2026-11-30 on J94-2's frontmatter divergences, Python as Node). `parseFrontmatterCodec` is `parseFrontmatter` on Node."
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the `parseFrontmatter` row is the memory store's (#315's owner ruling), and the hook's native mirror reads with the codec alone (J103-B1). `parseFrontmatterCodec` is `parseFrontmatter` on Node."
+
+# J103-B6: the skill file's reader, the #120 language `parseFrontmatter` was before J103-B6.
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "parseFrontmatterFlat"
+py_name = "parse_frontmatter_flat"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter_flat`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the skill file reads with the codec alone (owner ruling 2026-11-30 on J94-2's frontmatter divergences, Python as Node), in the language `parseFrontmatter` had before J103-B6 widened it for the fact-file round trip."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -1187,20 +1190,13 @@ py_name = "write_file_sync"
 kind = "function"
 why = "Node builtin, `(path, string, 'utf8')` only: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode 0o666 under the umask, binary on Windows) and every byte of the string's UTF-8 written (Node loops until it is; a lone surrogate is U+FFFD's three bytes, as Node's encoder writes it), the path under the G2 path policy. The flags and mode are what `Path.write_text` opens with, which the hand-written queries module used for the sidecar and the term cache (tests/g3_store.rs `j89_5a_*`). J94-8: `(path, buffer)` with no options too, the buffer's bytes written the same way (the miner's proposals file and cache, written with `open(tmp, 'wb')` by the hand-written skillmine: the same flags and mode)."
 
-# J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts that is not compiled.
+# J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts (and, since J103-B2, of grantconfig.ts) that is not compiled.
 [[adapter]]
-module = "runtime-ts/src/memory/grantconfig.ts"
-name = "firstTokenTab"
-py_name = "first_token_tab"
+module = "runtime-ts/src/memory/pyyaml.ts"
+name = "resolveImplicitTag"
+py_name = "resolve_implicit_tag"
 kind = "function"
-why = "Python is the reference, by the orchestrator's ruling on J89-5's stop (option b: Python keeps PyYAML for the config, as #315 kept it for fact files). `firstTokenTab` is the port's search for the byte PyYAML refuses with `found character '\\t' that cannot start any token` (its doc comment); the reference reads that byte off the error, `_token_tab`: a `ScannerError` with exactly that problem and a mark. The adapter runs `yaml.safe_load` (once per text, shared with `parseConfigDocument`) and answers that mark's 1-based `[line, column]`, or null. An exception `load_grants` never caught (anything but `yaml.YAMLError`, e.g. CPython's `ValueError` from an implicit timestamp that is no date) is raised here, outside the compiled `try`, so it leaves `loadGrants` as it left `load_grants`."
-
-[[adapter]]
-module = "runtime-ts/src/memory/grantconfig.ts"
-name = "parseConfigDocument"
-py_name = "parse_config_document"
-kind = "function"
-why = "Python is the reference (the ruling above): `parseConfigDocument` is `yaml.safe_load` reduced to the three answers `load_grants` asks (its doc comment). The adapter is `yaml.safe_load` of the same text, its value converted to the `ConfigDocument` the compiled validator reads: `None` is `{kind: 'null'}`, a dict `{kind: 'mapping', entries}` (a Map of its `str` keys; `data.get('extra_stores')` matches no other key), anything else `{kind: 'other'}`; an entry that is a list is `{kind: 'seq', items}` with each `str` item `{kind: 'str', value}` and any other `{kind: 'other', value: null}` (`isinstance(p, str)` is the one question asked of an item), any other entry `{kind: 'other', value: null}`. A `yaml.YAMLError` is a `_JsError` whose message is `str(e)`, the text the reference interpolates (`--suite recall-strings` config battery and `RULED: config outside the reader's language`)."
+why = "The function ts2py compiled from this same TypeScript (`_generated/pyyaml.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-B2 (owner ruling R5): `grantconfig.ts` is compiled with layers.ts, and its plain-scalar question is this resolver, the one the codec uses."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -1249,7 +1245,7 @@ module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyExpanduser"
 py_name = "py_expanduser"
 kind = "function"
-why = "Python is the reference: `pyExpanduser` is `Path(raw).expanduser()` (its doc comment), so `str(Path(raw).expanduser())`, its `RuntimeError` included; `~<another user>` is the ruled difference (`RULED: ~someone-else needs a passwd lookup`), and Python keeps its passwd lookup."
+why = "Python is the reference: `pyExpanduser` is `Path(raw).expanduser()` (its doc comment), so `str(Path(raw).expanduser())`, its `RuntimeError` included. J103-B2 (owner ruling 2026-12-11; J102-A F19): `~<another user>` is refused with that `RuntimeError` as Node refuses it (WAS the ruled difference `RULED: ~someone-else needs a passwd lookup`, Python resolving any account through passwd); `~` and `~<the current user>` expand as before."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"

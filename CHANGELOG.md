@@ -715,6 +715,212 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested
     too deeply (entry 106), where it died with a `RecursionError` traceback.
 
+Entries 180-193 land the owner's ruling R5 of 2026-12-11 (#316, J103-B1): the Python package reads
+and writes fact files with the fact-file codec alone, as the npm package does, and no longer falls
+back to PyYAML where the codec refuses. Each new answer is the npm package's (a Python-only value
+in entries 189-193 has no npm counterpart; the answer is the codec's). A store holding one of the
+files below still serves recall and save: the file is skipped and named, and a save lands (#120).
+To keep such a fact readable, rewrite its frontmatter in the plain form each entry shows.
+
+180. **A fact file holding a YAML anchor, alias or merge key is skipped, not read.**
+    `description: &a anchored subject` (and `x: &a [p]` / `y: *a`, `<<: *b`) was read in 0.40;
+    `recall` now skips the file with `malformed fact file <name>.md: "&" starts an anchor — YAML
+    this codec does not implement, so it is refused rather than read as plain text: "&a anchored
+    subject"`, a save lands and names it in `skipped`, and `list_facts` (`bantamkit list`) raises
+    that sentence. Rewrite: write the value out each time (`description: anchored subject`).
+181. **A fact file holding a YAML tag is skipped, not read.** `description: !!str tagged
+    subject` was read as `tagged subject`; it is now skipped with `"!" starts a tag — YAML this
+    codec does not implement, ...`. Rewrite: drop the tag (`description: tagged subject`; quote a
+    value that would read as another type, `'5'`). `!!set` is refused the same way since entry 200.
+182. **A fact file holding a flow mapping is skipped, not read.** `metadata: {type: user}` was
+    read as a mapping; it is now skipped with `"{" starts a flow mapping — YAML this codec does
+    not implement, ...`, and so is a flow sequence holding a nested collection (`[[a]]`).
+    Rewrite: a block mapping, `metadata:` / `  type: user`.
+183. **A frontmatter line that is not a plain `key:` entry is skipped, not read.** A quoted key,
+    `'True': x`, was read as the key `True`; the file is now skipped with `frontmatter line is not
+    a plain "key:" mapping entry: "'True': x"`. Rewrite: an unquoted key (`flag: x`).
+184. **A block sequence inside a nested mapping is skipped, not read.** `metadata:` / `  tags:` /
+    `  - a` was read; the file is now skipped with `frontmatter line is not a plain "key:" mapping
+    entry: "  - a"`. Rewrite: a flow sequence, `  tags: [a, b]`.
+185. **A malformed frontmatter is named in the codec's sentence.** `description: b: c` was skipped
+    as `mapping values are not allowed here` with PyYAML's line, column and caret lines; it is now
+    `a plain scalar containing ": " is not readable YAML — PyYAML rejects it too: "b: c"`, and an
+    unclosed `[1` is `a flow sequence that continues past its line is outside this codec's
+    language: "[1"`. Which files are skipped does not change.
+186. **The session-start hook no longer mirrors a native memory file of entries 180-184.** A
+    Claude Code memory file whose frontmatter only PyYAML read (a flow mapping, a block sequence
+    indented under its key) was mirrored into the project store; it is now skipped as
+    `frontmatter`, and nothing is printed or written for it.
+187. **The hot index skips such a native fact.** A native fact with `metadata: {type: user}` was
+    indexed; `skipped` now names it (`flow.md`) and its neighbours are indexed as before.
+188. **A key YAML reads as another type is kept as its text.** In 0.40's PyYAML read `on:` was the
+    key `True`; the store dropped it then and drops it now (recall, save and the written file are
+    unchanged); `load_frontmatter("on: yes")` was `{True: True}` and is now `{"on": True}`.
+189. **A fact holding the same list or mapping twice is refused, not written with an alias.** An
+    `extra` of `{"a": shared, "b": shared}` was written `a: &id001` / `b: *id001`; the save now
+    raises `YamlEmitError: cannot emit b: the same collection appears twice in one document, which
+    PyYAML writes as an anchor and an alias`. Rewrite: pass a copy (`list(shared)`).
+190. **An integer key, or a digit-string key after another key, is refused.** `{"m": {1: "x"}}`
+    and `{"m": {"b": "y", "1": "x"}}` were written; they now raise `cannot emit key 1 under m: an
+    array-index key is listed first by Object.entries, so the mapping no longer holds its own
+    order`. Rewrite: a key that is not a digit string, or the digit key first.
+191. **A set, tuple or bytes value is refused.** These were written `!!set`, as a list and
+    `!!binary`; they now raise `cannot emit object for key <key>`. Rewrite: a list (`sorted(s)`,
+    `list(t)`) or a string.
+192. **An `IntEnum` value is refused in the codec's sentence.** It raised PyYAML's
+    `RepresenterError: ('cannot represent an object', <E.A: 1>)`; it now raises `YamlEmitError:
+    cannot emit number for key e`. Rewrite: `int(e)`.
+193. **A subclass of `str` is written, and a date given twice is written twice.** A `str`
+    subclass raised `RepresenterError`; it is now written as its text (`s: x`). The same `date`
+    object under two keys was written `a: &id001 2026-01-02` / `b: *id001`; it is now written in
+    full under each key.
+
+Entries 194-197 land the same ruling for the grants config, and J102-A F19 (#316, J103-B2): the
+Python package reads `config.yaml` with the reader compiled from the npm package's
+(`runtime-ts/src/memory/grantconfig.ts`), not with PyYAML, and refuses a store pin naming another
+account's home as the npm package does. Each new answer is the npm package's. A config that is
+refused stops the MCP server at start (`invalid memory config <path>: <reason>`), as the npm
+package's did; the prompt hook then injects no recall and says so only in the hook log. To keep a grant,
+write `config.yaml` as one root `extra_stores:` key holding a block list (`- ../shared`) or a
+one-line flow list (`[../shared, ../other]`) of plain or quoted paths.
+
+194. **A grants config written with YAML the reader does not implement is refused, not granted.**
+    `extra_stores: &a [g]` granted `<config dir>/g` in 0.40; it is now `invalid memory config
+    <path>: extra_stores must be a list of paths`, and so is an aliased or tagged list (`*x`,
+    `!!seq [g]`). A merge key, a `!!map` root and a document on the `---` line are `a tag, an
+    anchor, an alias or a second document is outside this reader`; a `%YAML` or `%TAG` directive,
+    a flow mapping document and a quoted or explicit key are `expected a mapping`; a flow mapping
+    under another key (`a flow mapping is outside this
+    reader`), a flow sequence over lines and a comment touching `]` (`an unterminated flow
+    sequence`), a document end `...`, a nested mapping and a folded item (`line <n> is not a root
+    "key: value" mapping entry`), a BOM, a trailing comma, and an item on the line after its `-`.
+    An anchored or tagged item is read as its text (`- &x g`: `granted store does not exist:
+    <dir>/&x g`), and so is an escape (`"\x67"` is `x67`). Rewrite: the plain form above.
+195. **A refused grants config names the reader's reason, not PyYAML's.** `extra_stores:
+    [unclosed` was `invalid memory config <path>: while parsing a flow sequence` with PyYAML's
+    marks; it is now `invalid memory config <path>: an unterminated flow sequence`. A second
+    document, a block scalar, a list as a key, an empty flow item and a nested sequence are refused
+    in the reader's words; `"g\t"`, `"a\0b"`, `- !!str 3`, `- - g` and `- !!binary Zw==` name
+    the path the reader read (`gt`, `a0b`, `!!str 3`, `- g`, `!!binary Zw==`); a raw NUL in a
+    path is `extra_stores must be a list of paths` (was `unacceptable character #x0000`).
+196. **A grants config holding a value PyYAML could not construct is read.** `k: 2001-02-30`,
+    `2001-02-30: x`, `k: 2001-02-03 25:00:00` and a 5,000-digit int beside `extra_stores: [g]`
+    raised `ValueError` in 0.40 (1.0.0's branch refused them with that reason); `g` is now
+    granted. `extra_stores: [2001-02-30]` is `extra_stores must be a list of paths`. A flow
+    sequence nested 1,000 deep raised `RecursionError` in 0.40; it is now `a nested sequence is
+    outside this reader`, at any depth, in linear time.
+197. **A store pin naming another account's home is refused.** `BANTAMKIT_MEMORY_DIR=~root/mem`
+    resolved through passwd to `/var/root/mem` in 0.40 (then `Permission denied`), and `~root`
+    bound `/var/root`; both now raise `RuntimeError: Could not determine home directory.`, the
+    error an unknown user (`~nobody-here/mem`) always raised. `~` and `~<you>` are unchanged.
+    Rewrite: the absolute path, `/var/root/mem`.
+
+Entries 198 and 199 move two store answers to the npm package's (#316, J103-B3; J102-C row 12,
+J102-A F5).
+
+198. **`VALID_TYPES` is a sorted tuple.** `bantamkit.memory.store.VALID_TYPES` was a `set`, so
+    iterating it gave an order that moved with `PYTHONHASHSEED` (`reference, feedback, user,
+    project` under seed 0); it is now `('feedback', 'project', 'reference', 'user')`, the npm
+    package's order. Membership, `len` and `sorted()` are unchanged; `.add()` and the set operators
+    now fail. Rewrite: `set(VALID_TYPES)` where you need a set.
+199. **A fact file whose `name` is a list or a mapping is malformed.** `name:\n- a\n- b` was read
+    and printed as `['a', 'b']` (the index line `- [[['a', 'b']]] (project) — d`, and `lint` asked
+    to rename the file to `['a', 'b'].md`); it is now `malformed fact file seq.md: name is not a
+    scalar`, raised where any malformed fact file is (`list_facts`, `lint`, `compact`, `recall`)
+    and reported as a skipped file where one is (`save`, the hot index, the recall tool). A mapping (`name:\n  a: 1`, printed `{'a': 1}`) and an empty list
+    are refused the same way; a scalar `name` (`7`, `true`, a date) is still read. Rewrite: a text
+    `name`.
+
+Entry 200 moves the last fact-file answer PyYAML gave to the npm package's (#316, J103-B5; J102-A
+U4, owner ruling Q4).
+
+200. **A fact file holding a `!!set` value is skipped, not read.** `description: !!set {a}` was
+    read and printed as `{'a'}`, an extra key holding one was read, `keywords: !!set {a}` was
+    refused by the store's own check, and `links: !!set {a}` raised `TypeError: 'set' object is
+    not iterable` out of `recall`, `save` and `index_text`, so a save did not land (a regression
+    since 0.40, now closed). The file is now refused as every tag is (entry 181): `malformed fact
+    file <name>.md: "!" starts a tag — YAML this codec does not implement, so it is refused rather
+    than read as plain text: "!!set {a}"`; `recall` raises it, a save lands and names the file in
+    `skipped`, the hot index and the session-start mirror skip it. No fact file is read with
+    PyYAML any more. Rewrite: a list (`links: [a]`) or a text value.
+
+Entries 201-202 close a round trip the fact codec left open: it wrote shapes it then refused on
+read, on both runtimes (#316, J103-B6; driver decision 2026-12-11: a saved fact that cannot be read
+is data loss). No file that read before reads differently.
+
+201. **A fact whose description, link or keyword ends in `---` reads back.** The value is written
+    on a line of its own (`description: a subject---`), and the reader took that line's end for the
+    closing fence, so a save of description `a subject---` left a file every later read refused
+    (`malformed fact file <name>.md: 'type'`), and a link or keyword `link---` read back as `link`.
+    The closing fence is now a line that is `---` alone; a file with no such line splits as before,
+    and so does a hand-written file whose frontmatter line ENDS in `---` before body text when
+    only the old split reads it (J103-BX).
+202. **A hand-written frontmatter key holding nested lists and mappings reads back after a
+    rewrite.** A save that updates a fact rewrites its hand-written keys (`metadata:`,
+    `history:`, ...) as PyYAML writes them, and the reader refused most of what came out: a block
+    list under a nested key (`metadata:\n  tags: [a, b]` is rewritten `  tags:\n  - a\n  - b`), a
+    mapping two levels down, a list or mapping inside a list, a nested multi-line or wrapped
+    scalar, a key outside `[A-Za-z_][A-Za-z0-9_-]*` (`'on':`, `a b:`, `ключ:`, `-x:`, `? <long key>`).
+    So the updated fact dropped out of the store (`malformed fact file ...: frontmatter line is not
+    a plain "key:" mapping entry`). Each now reads as PyYAML reads it; the session-start mirror and
+    the hot index read a native memory file holding one too (it was skipped as `frontmatter`). Still
+    refused, by name: `{}` (owner ruling #120), a key that is an array index (`'7':`), and a list or
+    mapping inside a key the store owns (`links`, `description`, ...).
+203. **A refused grants config is said to the user** (owner ruling 2026-12-12, J103-B7). When
+    `.bantamkit/config.yaml` beside the project store is refused (`extra_stores` not a list of
+    paths, a grant that is not a directory, YAML outside the reader, ...), the server still refuses
+    to start, but the hooks were silent: the session-start hook injected its index and said
+    nothing, and a prompt got no recall and no word why; only `~/.bantamkit/hooks/hook-log.jsonl`
+    held the reason. Now the session-start hook, and a prompt in a session that has not been told,
+    return one Claude Code `systemMessage` (shown to the user, never put into the model's context):
+    `bantamkit refuses this project's memory grants config, so the MCP server cannot start with it
+    and prompts get no recalled memory until it is fixed: invalid memory config <path>: <reason>`.
+    The prompt still gets no recalled memory (a refused config is never read as "no grants"), and
+    its log record is `{"action": "grants-refused", "refusal": ..., "shown": ...}` instead of an
+    `error` record. `bantamkit_status` (tool and prompt) reports a config refused since the server
+    started as a problem in the same sentence; the per-call footer does not read the config.
+204. **A fact file whose `description` or `type` is a list or a mapping is malformed, and so is one
+    whose `links` is a number or `true`** (J103-BX). `description:\n- a\n- b` was read and printed
+    as `['a', 'b']` (a mapping as `{'a': 'b'}`) in the index line, recall and lookup, where the npm
+    package printed `a,b` and `[object Object]`; `type: [project]` (or a metadata `type` holding a
+    list) was refused by `lint` here and passed by the npm package's. `links: 5` made `list_facts`,
+    `lint`, `recall`, `index_text` and `save` raise `TypeError: 'int' object is not iterable` (the
+    memory CLI died with a traceback), against #120's "one unreadable file costs that file, not the
+    save". Each is now `malformed fact file <file>: description is not a scalar` (`type is not a
+    scalar`, `links is not a list`), raised where any malformed fact file is and reported as a
+    skipped file where one is (`save`, the hot index, the recall tool), as entry 199 does for `name`.
+    A `status`, `outcome`, `created` or `last_recalled` holding a list reads as before.
+205. **A fact is not written when its frontmatter would not read back** (J103-BX). A save (or
+    `fact_text`) refuses, in the writer's sentence, an empty mapping anywhere in a hand-written key
+    (`cannot emit top: an empty mapping is written as {}, which does not read back`), a list or
+    mapping inside a key the store owns (`cannot emit links[0]: a list or mapping inside a key the
+    store owns does not read back`; `description`, `type`, `keywords` alike), and a root key that is
+    an array index (`cannot emit key 7: an array-index key is listed first by Object.entries, so the
+    mapping no longer holds its own order`). Each was written, and every later read refused the
+    file (entry 202's "still refused"), so the fact dropped out of the store. `[]` is still written.
+206. **Reply-native is sent beside a refused grants config's notice** (J103-BX). With
+    `BANTAMKIT_REPLY_NATIVE=on`, a prompt not in English under a refused grants config printed the
+    notice only (or nothing, once shown): the reply-native instruction was recorded in the session
+    ledger as sent and never printed, so no later prompt of the session sent it either, even after
+    the config was fixed. It is now in `hookSpecificOutput.additionalContext` beside the
+    `systemMessage`. Recalled memory is still withheld.
+207. **The grants config reader refuses what it misread** (J103-BX). A double-quoted escape other
+    than `\\`, `\"`, `\/` and a backslash before a blank (`"a\tb"`, `"\x41"`, `"\u0041"`, `"\0"`, `"\n"`)
+    is refused (`a double-quoted escape other than \\, \", \/ and a backslash before a blank is
+    outside this reader`); it was kept as written, so `"../a\tb"` granted a directory named with a
+    backslash and a `t`, where 0.40 (PyYAML) read a tab. An anchor, alias or tag opening a value or
+    item (`- &a ../g`, `- *a`, `- !!str ../g`, `base: &x a`) is refused (`a tag, an anchor, an alias or
+    a second document is outside this reader`), a nested item (`- - ../g`) is refused (`a nested
+    sequence is outside this reader`), and a `-` followed by a no-break space is no item (`line <n>
+    is not a root "key: value" mapping entry`); each was read as a path spelled with those
+    characters. A grant is never read that the document did not spell.
+208. **`bantamkit.memory.parse_fact`, `read_store` and `compare_stores` read a fact file as the
+    store does** (J103-BX): split at the closing `---` line (`split_fact_text`) and read by the
+    package's own codec, not `str.split` and PyYAML. A description ending in `---` that the store
+    saved now reads (it was refused, `no 'type' at the top level`), a link `x---` no longer turns the
+    body into `---\n\nb`, and a file the store refuses (an anchor, a tag) is refused as malformed
+    (it was read).
+
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
 (#316 G8, J96-2) and held equal to the registry the Python reader resolves a MIME `charset` label
@@ -1233,6 +1439,60 @@ Node v26.13.0, with the same input:
      frozen past the stale window could land over a job another writer had made meanwhile. It now
      checks, as `clockOut` does, and answers `checkpoint lock lost to another clock-out, checkpoint
      not written: <lock>` (a new sentence) with the briefs it wrote in `written`.
+
+Entries 75 and 76 come with the grants config read moving to one reader on both packages (owner
+ruling R5, #316, J103-B2):
+
+75. **A grants config path holding a NUL is refused as not a list of paths.** `extra_stores:
+    [g<NUL>]` raised `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a
+    string, Uint8Array, or URL without null bytes. ...` out of `loadGrants`; it is now
+    `MemoryValidationError: invalid memory config <path>: extra_stores must be a list of paths`, the
+    Python package's answer since J89-5d (a crash is a bug).
+76. **A grants config nested deep enough to overflow the stack is refused by name.** A flow
+    sequence nested 20,000 deep (from about 4,400 levels, measured once) was `invalid memory config
+    <path>: Maximum call stack size exceeded`; it is now `... a nested sequence is outside this
+    reader`, as every shallower nesting already was. The reader no longer recurses.
+
+Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-A F5):
+
+77. **A fact file whose `name` is a list or a mapping is malformed.** `name:\n- a\n- b` was read
+    and printed as `a,b` (the index line `- [[a,b]] (project) — d`), and a mapping as `[object
+    Object]`; it is now `malformed fact file seq.md: name is not a scalar`, thrown where any
+    malformed fact file is (`listFacts`, `lint`, `compact`, `recall`) and reported as a skipped file
+    where one is (`save`, the hot index, the recall tool), as the Python package does. A scalar `name` is still read.
+78. **The fact codec reads back what it writes** (J103-B6), as the Python package now does (its
+    entries 201-202): a description, link or keyword ending in `---` (the reader took that line's
+    end for the closing fence: the file was then refused as `malformed fact file <name>.md: 'type'`,
+    or `link---` read back as `link`), and a hand-written key holding a list or mapping below one
+    level, a collection inside a list, a nested multi-line or wrapped scalar, or a key outside
+    `[A-Za-z_][A-Za-z0-9_-]*`, each of which a save updating the fact wrote and every later read
+    refused. A lone surrogate escape (`"\ud800"`) at any depth of a hand-written key now reads as
+    U+FFFD, as the Python package always read it; it was normalised at the top level and in a
+    top-level list only. A `SKILL.md` frontmatter is read as before.
+79. **A refused grants config is said to the user** (owner ruling 2026-12-12, J103-B7), as the
+    Python package now says it (its entry 203): the session-start hook, and a prompt in a session
+    that has not been told, return one `systemMessage` naming the config file and the reader's
+    reason; the prompt still recalls nothing; `bantamkit_status` reports a config refused since
+    start. The hooks were silent before, on both packages.
+80. **`FactParseError` is named `FactParseError`** (J103-BX). Its `name` was the inherited `Error`,
+    so `String(e)` and a stack began `Error: expected 3 parts from split('---\\n', 2), got 1`; they
+    now begin `FactParseError: `, as the Python package names the class. `instanceof` and the
+    message are unchanged. (The generated Python class's `name` attribute moved alike.)
+81. **A fact file whose `description` or `type` is a list or a mapping is malformed, and so is one
+    whose `links` is a number or `true`** (J103-BX), as the Python package (its entry 204):
+    `description:\n- a\n- b` was printed as `a,b` and a mapping as `[object Object]`, `type:
+    [project]` passed `lint`, and `links: 5` threw a `TypeError` out of every read and `save`. Now
+    `malformed fact file <file>: description is not a scalar` (`type is not a scalar`, `links is not
+    a list`).
+82. **A fact is not written when its frontmatter would not read back** (J103-BX), as the Python
+    package (its entry 205): `formatFact` refuses `{}` at any depth, a list or mapping inside a key
+    the store owns, and a root key that is an array index, each in a `cannot emit ...` sentence. Each
+    was written, then refused by every read.
+83. **Reply-native is sent beside a refused grants config's notice** (J103-BX), as the Python
+    package (its entry 206): it was recorded as sent and never printed.
+84. **The grants config reader refuses what it misread** (J103-BX), as the Python package (its entry
+    207): an unsupported double-quoted escape, an anchor, alias or tag opening a value or item, a
+    nested sequence item and a `-` before a no-break space, each read as a path before.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

@@ -619,6 +619,41 @@ def test_a_granted_layer_is_reported_by_its_kind_and_never_by_its_grant_name(tmp
     assert "teamdocs" not in conditions[0].sentence
 
 
+def test_a_grants_config_refused_after_startup_is_reported_in_the_hooks_sentence(tmp_path):
+    """J103-B7 (owner ruling 2026-12-12): `bantamkit_status` reports a grants config that is
+    refused NOW (a server cannot start on one, so it broke since). The sentence is the one the
+    hooks show (`grants_refused_notice` over the reader's own refusal, which names the file),
+    and it is ON DEMAND ONLY: the per-call footer never reads the config."""
+    project_root = (tmp_path / "proj").resolve()
+    (project_root / ".bantamkit" / "memory" / "facts").mkdir(parents=True)
+    (project_root / ".bantamkit" / "memory" / "archive").mkdir(parents=True)
+    config = project_root / ".bantamkit" / "config.yaml"
+    config.write_text("extra_stores: []\n", encoding="utf-8")
+    memory = Memory.layered(start=project_root)
+    server = build_server(memory)
+    assert status_of(server).startswith(HEALTHY_LINE)
+
+    config.write_text("extra_stores: ../grant\n", encoding="utf-8")
+    report = status_of(server)
+    assert report.startswith(DEGRADED_LINE)
+    assert report.split("\n")[-2:] == [
+        "1 problem:",
+        "- bantamkit refuses this project's memory grants config, so the MCP server cannot "
+        "start with it and prompts get no recalled memory until it is fixed: invalid memory "
+        f"config {config}: extra_stores must be a list of paths",
+    ]
+    assert degraded_conditions(memory, EventLog(None)) == []
+    assert "bantamkit_degraded" not in validate_reply(server)
+
+
+def test_a_memory_bound_with_store_reads_no_grants_config(tmp_path):
+    """`--store` binds one store and reads no grants, so a refused config beside it is not
+    reported: the server it serves would start on it."""
+    memory = make_memory(tmp_path)
+    (tmp_path / "config.yaml").write_text("extra_stores: ../grant\n", encoding="utf-8")
+    assert status_of(build_server(memory)).startswith(HEALTHY_LINE)
+
+
 def test_an_index_that_nearly_fills_its_budget_is_observed(tmp_path):
     memory = make_memory(tmp_path)
     server = build_server(memory)

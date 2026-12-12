@@ -37,7 +37,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { BantamError } from '../errors.js';
-import { parseFrontmatter, pySplit, pyStrip } from '../memory/factfile.js';
+import { parseFrontmatter, pyStrip, splitFactText } from '../memory/factfile.js';
 import { PyOSError, pyDecodeUtf8, pyJoin, pyOSErrorText, pyReadText } from '../memory/pyfs.js';
 import { FIELD_BOOST, pyRound9, stale, tokenizeV2 } from '../memory/retrieval.js';
 import { MemoryStore, pyText, tokens } from '../memory/store.js';
@@ -423,8 +423,9 @@ function strList(value: unknown): string[] {
   return Array.isArray(value) && value.every((v) => typeof v === 'string') ? [...(value as string[])] : [];
 }
 
+/** A store fact file's frontmatter, split as the store splits it (`splitFactText`, J103-B6). */
 function frontOf(text: string): string {
-  const parts = pySplit(text, '---\n', 2);
+  const parts = splitFactText(text);
   return parts.length === 3 ? parts[1]! : '';
 }
 

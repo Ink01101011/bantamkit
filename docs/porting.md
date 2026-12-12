@@ -315,7 +315,7 @@ sequence over two lines) the port refusing is the deliberate difference in the r
 which is what "PyYAML rejects it too" in the codec's sentence means; **libyaml does not refuse
 it** (`CSafeLoader` reads `a\tb` as `'a\tb'` and a trailing tab as nothing, PyYAML 6.0.3), and
 runtime-py's fact read falls back to libyaml when it is installed (`factcodec._pyyaml_load`), so
-there a fact holding one is READ by the reference and refused by the port. Measured J89-1F on
+there a fact holding one is READ by the reference and refused by the port. (**J103-B1:** `_pyyaml_load` is gone; runtime-py refuses it as Node does.) Measured J89-1F on
 this machine (libyaml present). **J89-2 (the orchestrator's ruling): the refusal is the owner-ruled
 `node-refuses` class and stays; only the false clause of its sentence changed**, to `… PyYAML's
 pure-Python scanner rejects it too: <line>` (`factfile.ts`, `_generated/factfile.py` regenerated;
@@ -367,12 +367,12 @@ Surprises worth keeping: `1e+17` is a **`str`**, not a float — PyYAML's float 
 | `build_id` | hashes the executing tree; two runtimes, two trees. `assets_digest` **is** identical (read it off `build_identity` on either server, or `_assets_fingerprint()`; this row no longer quotes a digest, because each of the three it carried — `sha256:b03141bf…` at #75, `d47dcf4b…` over 87 files, `9e66e89a…` over 93 — went stale by the same route: the pack changed and the row did not; job67 J67-9) and that is the one that matters — but only because both walks now EXCLUDE `__pycache__`. That is a precondition, not a given: the pack ships eleven `.py` fixtures, `pip install` byte-compiles them, and on the published 0.27.0 artifacts the wheel answered `sha256:fa8372f6…` over 98 files against npm's `sha256:d47dcf4b…` over 87 while this row already claimed they were identical. Gated per side by `build_identity: a __pycache__ does not move assets_digest` in `tools/conformance/suites/wire.mjs` — per side, because pointed at one polluted pack both runtimes moved together and the cross-runtime comparison stayed green. |
 | `build_identity`'s `compiled` (#316 G4, J90-P8) | **one field, each runtime's own answer, in one shape.** The Python release ships a mypyc platform wheel and a pure wheel built from the same `.py` files, so `code_digest` and `build_id` are one value for both and `compiled` is what tells them apart: `mypyc (36 compiled, 1 interpreted)` or `none (0 compiled, 37 interpreted)` (23 and 24 until #316 G5 added two modules, 25 and 26 until #316 G6 added eleven), counted from where each `bantamkit._generated` module was loaded. The Node runtime has no compiled build and answers `not applicable (the Node runtime runs JavaScript; it has no compiled build)` — a string, not `{unavailable}`, because nothing failed to be derived. The values sit inside the `identity` session `wire` already rules un-comparable as a whole; what both must agree on, the `<kind> (<detail>)` string shape and its absence from `unavailable`, is compared unruled (`build_identity: both answer compiled as one ...`), and each side is held to its own allowed values by a per-side case. |
 | the event log's build identity | **not a difference — an omission, for this reason.** A `build_id` hashes the executing tree and the two runtimes are two trees (row above), so no build identity is a field in an event-log record at all; the `build_identity` record carries the COUNT of underivable fields instead. Same for `sessionId` (the server cannot observe it), pids and absolute paths. See [eventlog.md](eventlog.md). |
-| the YAML scanner cases | the codec has no scanner; 5 shapes ruled, `!` filed alone. **#120 adds 8:** an anchor, `!!str`, a flow mapping, an empty flow mapping, a nested flow sequence, a flow-sequence pair, a flow sequence over two lines and an anchored sequence item are READ by PyYAML and REFUSED by the port with a named `FactParseError` — reading them means porting the scanner, anchors and the composer. A refusal names the file and writes nothing, which is the point: the plain-text guess it replaced was stamped back to disk. Ruled in `tools/conformance/suites/codec.mjs` as `ruling: #120 node refuses where python reads: …`, with the refusal-bit companions as per-side literals (`#120 per side: the ruled inputs — python reads every one` / `— node refuses every one, with a named FactParseError`), because the two bits DIFFER and a side-to-side bit could never be green. Teeth: forcing the ruled answers equal reddened all 8 as `STALE RULING`; dropping `&` from the refused set left every ruling green and reddened the node literal (1 failure). **job67 (J67-3), user ruling 2026-10-15 on #120's remainder: these eight are the FINAL answer** — the PyYAML scanner is not ported, and the refusal is by name. What the ruling changed is what a refusal COSTS: a `memory_save` on Node no longer refuses the whole store because one fact file is one of these shapes. Both runtimes' `save` now skip any fact file they cannot read, name it (`SaveResult.skipped`, and a closing paragraph on the reply: `N fact file(s) could not be read and was/were skipped; the duplicate check read every other fact:` + `[project] <the store's sentence>`), and land; the one file a save never skips is the one it would WRITE (`<sentence>; saving '<name>' would overwrite that file, so nothing was saved -- repair it or move it out of facts/ first`). So over a store holding an anchored fact the save lands on both sides, Python reads the fact and Node names it skipped, and the `index.md` each rebuilds differs by that one line — ruled in `tools/conformance/suites/store.mjs` as `ruling: #120 save past a file only python reads — the answers`, with the refusal bit (`— the save lands on both sides`) and the written fact's bytes compared unruled and each side's skip pinned as a literal. Blank lines, lines of spaces and comment lines inside a block sequence — and `links: ` / `links: # c` before one — were NOT a ruled shape to keep: they are READ now, as PyYAML reads them, compared in `codec.mjs` as read-alike cases and a second 1500-frontmatter seeded corpus where node must neither guess nor refuse. **Since #315 (J86-3) runtime-py's store reads through the code compiled from the port's own `factfile.ts` first** (*Generated modules*), and that code refuses these eight shapes by the same names; `memory/factcodec.py` then reads the file with `yaml.safe_load`, exactly as before, so python still reads every one and this row's answers are unchanged (`ts2py-codec`'s `node-refuses` class: runtime-py reads each, `py=before` holds it equal to the pre-#315 read). |
-| the grants config (`config.yaml`) over a document outside the port reader's language (J89-5b) | **Python reads it with PyYAML; Node with its own reduced reader, and the two may grant and refuse differently.** The orchestrator's ruling on J89-5's stop (option b), after the owner's #315 ruling for fact files: `memory/layers` is generated, and the config read stays on `yaml.safe_load` on the Python side (the `firstTokenTab` / `parseConfigDocument` adapters; Node's reader is `runtime-ts/src/memory/grantconfig.ts`). That reader implements no tag, anchor, alias, merge key, directive, second document, document end, flow mapping, escape, block scalar or flow sequence over lines, and refuses (or reads literally) what it does not implement; matching would mean porting PyYAML's scanner and composer. J89-5 found the first: `extra_stores: &a [g]` is a grant on Python and `extra_stores must be a list of paths` on Node. J89-5b's scan found 41 in the family (28 where Python grants and Node refuses, 13 where both refuse in different sentences). Each: a `RULED: config outside the reader's language — <document>` case in `tools/conformance/suites/recall-strings.mjs`, a non-ruled `J89-5b outcome bit per side: <document>` companion (the grant/refuse bit of each side against a literal, since a ruling only proves the two still differ) and the per-side literals `LITERAL: J89-5b python|node: load_grants over the config family, every answer`. The older `RULED: a config outside the reader's language, and PyYAML's scanner diagnostics` (the wording after the identical prefix) stands. **J89-5d added seven** (the orchestrator: a crash is a bug), documents where CPython raised out of `load_grants` what it never caught: an impossible implicit timestamp as a value, a key or a grant (`2001-02-30`, `25:00:00`), a 5,000-digit int, a decoded NUL in a grant and a flow sequence 1,000 deep. Python now refuses each with `invalid memory config <path>: <reason>`: CPython's own `str(e)` for a scalar PyYAML resolves but cannot construct, `the document is nested too deeply to read` past CPython's limit, and `extra_stores must be a list of paths` for a NUL (it names no path). Where Node grants (four) the outcome differs; where Node also refuses (the timestamp grant, the NUL, the deep sequence) the outcome bit agrees and the sentence differs. All seven carry the family's three pins (48 documents); see *The layers* and *J89-5d* under *Generated modules*. |
+| the YAML scanner cases | the codec has no scanner; 5 shapes ruled, `!` filed alone. **#120 adds 8:** an anchor, `!!str`, a flow mapping, an empty flow mapping, a nested flow sequence, a flow-sequence pair, a flow sequence over two lines and an anchored sequence item are READ by PyYAML and REFUSED by the port with a named `FactParseError` — reading them means porting the scanner, anchors and the composer. A refusal names the file and writes nothing, which is the point: the plain-text guess it replaced was stamped back to disk. Ruled in `tools/conformance/suites/codec.mjs` as `ruling: #120 node refuses where python reads: …`, with the refusal-bit companions as per-side literals (`#120 per side: the ruled inputs — python reads every one` / `— node refuses every one, with a named FactParseError`), because the two bits DIFFER and a side-to-side bit could never be green. Teeth: forcing the ruled answers equal reddened all 8 as `STALE RULING`; dropping `&` from the refused set left every ruling green and reddened the node literal (1 failure). **job67 (J67-3), user ruling 2026-10-15 on #120's remainder: these eight are the FINAL answer** — the PyYAML scanner is not ported, and the refusal is by name. What the ruling changed is what a refusal COSTS: a `memory_save` on Node no longer refuses the whole store because one fact file is one of these shapes. Both runtimes' `save` now skip any fact file they cannot read, name it (`SaveResult.skipped`, and a closing paragraph on the reply: `N fact file(s) could not be read and was/were skipped; the duplicate check read every other fact:` + `[project] <the store's sentence>`), and land; the one file a save never skips is the one it would WRITE (`<sentence>; saving '<name>' would overwrite that file, so nothing was saved -- repair it or move it out of facts/ first`). So over a store holding an anchored fact the save lands on both sides, Python reads the fact and Node names it skipped, and the `index.md` each rebuilds differs by that one line — ruled in `tools/conformance/suites/store.mjs` as `ruling: #120 save past a file only python reads — the answers`, with the refusal bit (`— the save lands on both sides`) and the written fact's bytes compared unruled and each side's skip pinned as a literal. Blank lines, lines of spaces and comment lines inside a block sequence — and `links: ` / `links: # c` before one — were NOT a ruled shape to keep: they are READ now, as PyYAML reads them, compared in `codec.mjs` as read-alike cases and a second 1500-frontmatter seeded corpus where node must neither guess nor refuse. **Since #315 (J86-3) runtime-py's store reads through the code compiled from the port's own `factfile.ts` first** (*Generated modules*), and that code refuses these eight shapes by the same names; `memory/factcodec.py` then reads the file with `yaml.safe_load`, exactly as before, so python still reads every one and this row's answers are unchanged (`ts2py-codec`'s `node-refuses` class: runtime-py reads each, `py=before` holds it equal to the pre-#315 read). **J103-B1 (owner ruling R5, 2026-12-11): the fallback is gone, so runtime-py REFUSES these eight with the codec's sentence, as Node does.** The `ruling: #120 node refuses where python reads` cases are now `J103-B1 #120 both refuse, in the codec's sentence: …` (Node against runtime-py as it ships, `codec_ref.py` `runtime_parse`), unruled; the store's `ruling: #120 save past a file only python reads` is now `J103-B1 #120 save past a file the codec refuses (an anchor) …`, both sides pinned to the skip (*J103-B1: the PyYAML fallback dropped*, below). |
+| the grants config (`config.yaml`) over a document outside the port reader's language (J89-5b) | **RETIRED (J103-B2, owner ruling R5, 2026-12-11): both runtimes read the config with the reader compiled from `grantconfig.ts`; each of the 48 documents is an enforced equality (`J103-B2 config family, one reader: <document>`) with a literal of every answer per side, and the scanner-diagnostics case is compared with a literal too.** Python moved on all 48 (28 granted before and are refused now, 4 refused before and are granted now, the rest refused in other words); Node moved on one, the raw NUL grant (*J103-B2*, below). WAS: **Python reads it with PyYAML; Node with its own reduced reader, and the two may grant and refuse differently.** The orchestrator's ruling on J89-5's stop (option b), after the owner's #315 ruling for fact files: `memory/layers` is generated, and the config read stays on `yaml.safe_load` on the Python side (the `firstTokenTab` / `parseConfigDocument` adapters; Node's reader is `runtime-ts/src/memory/grantconfig.ts`). That reader implements no tag, anchor, alias, merge key, directive, second document, document end, flow mapping, escape, block scalar or flow sequence over lines, and refuses (or reads literally) what it does not implement; matching would mean porting PyYAML's scanner and composer. J89-5 found the first: `extra_stores: &a [g]` is a grant on Python and `extra_stores must be a list of paths` on Node. J89-5b's scan found 41 in the family (28 where Python grants and Node refuses, 13 where both refuse in different sentences). Each: a `RULED: config outside the reader's language — <document>` case in `tools/conformance/suites/recall-strings.mjs`, a non-ruled `J89-5b outcome bit per side: <document>` companion (the grant/refuse bit of each side against a literal, since a ruling only proves the two still differ) and the per-side literals `LITERAL: J89-5b python|node: load_grants over the config family, every answer`. The older `RULED: a config outside the reader's language, and PyYAML's scanner diagnostics` (the wording after the identical prefix) stands. **J89-5d added seven** (the orchestrator: a crash is a bug), documents where CPython raised out of `load_grants` what it never caught: an impossible implicit timestamp as a value, a key or a grant (`2001-02-30`, `25:00:00`), a 5,000-digit int, a decoded NUL in a grant and a flow sequence 1,000 deep. Python now refuses each with `invalid memory config <path>: <reason>`: CPython's own `str(e)` for a scalar PyYAML resolves but cannot construct, `the document is nested too deeply to read` past CPython's limit, and `extra_stores must be a list of paths` for a NUL (it names no path). Where Node grants (four) the outcome differs; where Node also refuses (the timestamp grant, the NUL, the deep sequence) the outcome bit agrees and the sentence differs. All seven carry the family's three pins (48 documents); see *The layers* and *J89-5d* under *Generated modules*. |
 | the queries sidecar nested between Python's fixed limit of 512 and Node's stack (J89-5d, J89-5e) | **Node reads its well-formed entries; Python reads it as malformed.** `readSidecar` / `read_sidecar` (the `memory_queries` coverage, its missing list and write, `bantamkit_status`, recall's term rows) read through `parseJson`, the port of `json.loads`. Node's is a recursive descent whose limit is its stack: measured on macOS arm64, Node v26.13.0, past 1,562 nested lists cold and past 6,902 once V8 has optimised `parseJson` (binary searches over 40 warm-up rounds; it moves with tiering). CPython's `json.loads` has no one limit either (J89-5e, measured in Docker, `python:3.1x-slim`, default recursion limit 1,000): 3.11's C scanner is bounded by `sys.getrecursionlimit()` less the caller's frames (991 at the top level, 978-979 inside `parse_json` on the real MCP path, `memory_queries` / `memory_recall` / `bantamkit_status` in the AnyIO worker thread, 981 on the hook path), 3.12 reads to 9,997 (9,993 on the MCP path), 3.13 to 9,998 (9,994), and 3.14 has no fixed limit (20,000, the probe's ceiling). So J89-5d's answer, ruled at 8,500 on 3.12, was `[]` on 3.11 (the ruling went stale) and the band ran the other way between ~980 and 1,562. The orchestrator's rulings: Node's limit is an implementation limit, not a contract (J89-5d); a crash is a bug (J89-5d); Python's answer must not depend on the CPython version or its recursion limit (J89-5e). So the `parse_json` adapter reads at most **512** deep, a depth of its own below every supported CPython's on every user path, counted as `JSON.parse` nests (each array or object one level, the outermost included), and past it throws the RangeError `Maximum call stack size exceeded` Node throws past its stack, which the compiled `catch` sees (the depth is found by a non-recursive scan, `_json_too_deep`: the 513th opener counts only when the text before it is a well-formed prefix wanting a value there, so a text malformed earlier keeps `json.loads`'s own refusal; `RecursionError` stays mapped the same way as the backstop; the recursion limit is not raised). Between 512 and Node's cold limit the sides differ by ruling: Node reads and Python does not. From Node's stack on, both answer as no sidecar. Pinned in `--suite recall-queries`: `ruling: sidecar/nested — read of a sidecar nested 513 deep (between python's limit of 512 and node's stack)` (lists and objects) with a per-side literal each; the agreeing `sidecar/nested: J89-5e … nested 512 deep in lists|objects (python's limit)` cases, both reading, with per-side literals; and the agreeing `sidecar/nested: J89-5d …` cases at 8,500, 20,000 and 100,000 deep (read; coverage, the missing list and a write over a project sidecar 20,000 deep), each with per-side literals. The suite passes with a 3.11, a 3.12 and a 3.13 reference interpreter (`--python`). |
 | a relative date counted in a Unicode 15.0 digit, on CPython 3.11 (J89-7, #316 G3) | **the interpreter's table, not the code.** CPython 3.11 reads UCD 14.0, so the 20 digits Unicode 15.0 added (Kawi U+11F50..U+11F59, Nag Mundari U+1E4F0..U+1E4F9) are not `\d` to its `re` and not digits to its `int()`; node's `pyRelativeScan` / `pyIntDigits` reproduce CPython 3.12's 15.0 table. `It landed 𑽓 days ago.` is unresolved on 3.11 and dated 2026-09-03 on node and on CPython 3.12-3.14, as main's hand-written dream did. Not lifted: matching would mean carrying a 15.0 table for `\d`, `\b` and `\w` in the adapter. Ruled in `--suite dream` as `J89-7 absolutise: a count in a Unicode 15.0 digit, python against node (UCD 14.0.0)` (an agreeing case from UCD 15.0), with a literal per side; the digit-count literal is keyed on the reported UCD version. See *Lowercase and digits on every supported CPython (#316 G3, J89-7)*. |
-| the native memory mirror over a frontmatter only PyYAML reads (#228) | **the reference mirrors the file; the port skips it as `frontmatter`.** The mirror (job74) parses a native fact file with each runtime's own frontmatter reader: `yaml.safe_load` on the reference, `parseFrontmatter` on the port. The port reads the language the store emits plus the hand-written shapes #120 and #219 added, and refuses everything else by name — the eight #120 shapes (a flow mapping such as `metadata: {type: user}`, an anchor, …), a block sequence indented under its key (`links:\n  - a`), and any list or mapping two levels down (the memory-keeper shape `metadata:\n  links:\n    - a`, measured in 2 of 460 real native files on this machine, 2026-10-22). PyYAML reads all of them, so the reference saves a fact the port logs as `mirror-skipped` / `frontmatter`. Agreeing would mean porting the scanner, which the user's #120 ruling of 2026-10-15 declines, or making the reference drop a fact it can read. Nothing is written into the native directory on either side and both exit 0 with nothing printed. Ruled in `tools/conformance/suites/hooks.mjs` as `native-mirror-ruled: a frontmatter only PyYAML reads — the outcomes` over three files (flow mapping, indented list, keeper shape); each side's answer is pinned as a literal (`— the reference mirrors every ruled shape` / `— the port skips every ruled shape as frontmatter`), because the two bits DIFFER and a side-to-side bit could never be green; and the half the ruling does not license — exit 0, nothing printed, the native directory untouched — is compared side to side and pinned per side. Every other mirror outcome J74-4 found different by running both hooks (CRLF, a `{}` frontmatter, a falsy or non-scalar description, realpath of a missing tail or another-case spelling) was FIXED to agree, not ruled. **#315 (J86-3) leaves the mirror on `yaml.safe_load`:** the store now reads generated-first with a PyYAML fallback (*Generated modules*), and over these shapes the fallback answers, so the store and the mirror on the reference both read them as before; the mirror itself was not routed through the generated codec, because generated-first would also move the two classes #315's ruling licenses for the store (`yaml11-breaks`, `pyyaml-refuses`) into the mirror's outcomes, which this row pins. |
-| the hot index over a native fact only PyYAML reads (#228, J90-1F) | **the reference indexes the file; the port skips it** (`HotIndex.skipped`, keyed by the file). The hot index's `"native"` kind reads a Claude Code auto-memory file with each runtime's own reader: `divergence.parse_fact` (`yaml.safe_load`) on the reference, `parseNative` (the codec's `parseFrontmatter`) on the port. Over the shapes #120 and the native-mirror row above leave to PyYAML (J90-1 pinned a flow mapping, `metadata: {type: user}`), the reference indexes the fact and the port names it skipped. This row extends the mirror row's licence to the index, for the reason the mirror row gives and one of its own: each side's hot index then holds exactly what that side's native mirror and recall read for the same file, so a user finds the fact on the runtime whose mirror read it and on neither runtime meets a fact the index promises and the reader cannot open. Agreeing would mean porting PyYAML's scanner (declined by #120's ruling of 2026-10-15) or making the reference index less than its own mirror reads. Ruled in `tools/conformance/suites/storage-index.mjs` (`lib/storage_j90.mjs`) as `ruling: #228 the hot index over a native fact only PyYAML reads (flow mapping) — docs and skips`; each side's outcome is pinned as a literal (`LITERAL: J90-1F #228 per side: … — python indexes it` / `— node skips it by file`), because the two bits DIFFER and a side-to-side bit could never be green; the half the ruling does not license — the block-mapping native fact beside it, indexed on both sides — is compared. Teeth: forcing node's answer to python's reddened the ruling (STALE) and the node literal; the reverse reddened the ruling and the python literal. Recall over native files on the reference already reads this way: the G3-generated native layer (`_generated/native.py`) reads each file through the `parse_native` adapter onto `divergence.parse_fact` and indexes through the hand-written `HotIndex`. **For #316 G4:** a generated `hotindex` must keep `parseNative` that same adapter, not the generated codec, or this row's python answer flips to the port's and the reference's index stops holding what its own mirror and recall read. |
+| the native memory mirror over a frontmatter only PyYAML reads (#228) | **RETIRED (J103-B1, owner ruling R5, 2026-12-11): both runtimes skip the file now; compared unruled, each side pinned to the skip.** WAS: **the reference mirrors the file; the port skips it as `frontmatter`.** The mirror (job74) parses a native fact file with each runtime's own frontmatter reader: `yaml.safe_load` on the reference, `parseFrontmatter` on the port. The port reads the language the store emits plus the hand-written shapes #120 and #219 added, and refuses everything else by name — the eight #120 shapes (a flow mapping such as `metadata: {type: user}`, an anchor, …), a block sequence indented under its key (`links:\n  - a`), and any list or mapping two levels down (the memory-keeper shape `metadata:\n  links:\n    - a`, measured in 2 of 460 real native files on this machine, 2026-10-22). PyYAML reads all of them, so the reference saves a fact the port logs as `mirror-skipped` / `frontmatter`. Agreeing would mean porting the scanner, which the user's #120 ruling of 2026-10-15 declines, or making the reference drop a fact it can read. Nothing is written into the native directory on either side and both exit 0 with nothing printed. Ruled in `tools/conformance/suites/hooks.mjs` as `native-mirror-ruled: a frontmatter only PyYAML reads — the outcomes` over three files (flow mapping, indented list, keeper shape); each side's answer is pinned as a literal (`— the reference mirrors every ruled shape` / `— the port skips every ruled shape as frontmatter`), because the two bits DIFFER and a side-to-side bit could never be green; and the half the ruling does not license — exit 0, nothing printed, the native directory untouched — is compared side to side and pinned per side. Every other mirror outcome J74-4 found different by running both hooks (CRLF, a `{}` frontmatter, a falsy or non-scalar description, realpath of a missing tail or another-case spelling) was FIXED to agree, not ruled. **#315 (J86-3) leaves the mirror on `yaml.safe_load`:** the store now reads generated-first with a PyYAML fallback (*Generated modules*), and over these shapes the fallback answers, so the store and the mirror on the reference both read them as before; the mirror itself was not routed through the generated codec, because generated-first would also move the two classes #315's ruling licenses for the store (`yaml11-breaks`, `pyyaml-refuses`) into the mirror's outcomes, which this row pins. |
+| the hot index over a native fact only PyYAML reads (#228, J90-1F) | **RETIRED (J103-B1, owner ruling R5, 2026-12-11): both runtimes skip the file now; compared unruled, each side pinned to the skip.** WAS: **the reference indexes the file; the port skips it** (`HotIndex.skipped`, keyed by the file). The hot index's `"native"` kind reads a Claude Code auto-memory file with each runtime's own reader: `divergence.parse_fact` (`yaml.safe_load`) on the reference, `parseNative` (the codec's `parseFrontmatter`) on the port. Over the shapes #120 and the native-mirror row above leave to PyYAML (J90-1 pinned a flow mapping, `metadata: {type: user}`), the reference indexes the fact and the port names it skipped. This row extends the mirror row's licence to the index, for the reason the mirror row gives and one of its own: each side's hot index then holds exactly what that side's native mirror and recall read for the same file, so a user finds the fact on the runtime whose mirror read it and on neither runtime meets a fact the index promises and the reader cannot open. Agreeing would mean porting PyYAML's scanner (declined by #120's ruling of 2026-10-15) or making the reference index less than its own mirror reads. Ruled in `tools/conformance/suites/storage-index.mjs` (`lib/storage_j90.mjs`) as `ruling: #228 the hot index over a native fact only PyYAML reads (flow mapping) — docs and skips`; each side's outcome is pinned as a literal (`LITERAL: J90-1F #228 per side: … — python indexes it` / `— node skips it by file`), because the two bits DIFFER and a side-to-side bit could never be green; the half the ruling does not license — the block-mapping native fact beside it, indexed on both sides — is compared. Teeth: forcing node's answer to python's reddened the ruling (STALE) and the node literal; the reverse reddened the ruling and the python literal. Recall over native files on the reference already reads this way: the G3-generated native layer (`_generated/native.py`) reads each file through the `parse_native` adapter onto `divergence.parse_fact` and indexes through the hand-written `HotIndex`. **For #316 G4:** a generated `hotindex` must keep `parseNative` that same adapter, not the generated codec, or this row's python answer flips to the port's and the reference's index stops holding what its own mirror and recall read. |
 | `MemoryStore.snapshot()` (Python only; J89-4b, #316 G3 U2) | **a Python-only API, kept by the shim, not a difference in any answer.** The pinned read set exists for ONE caller, `component.Memory.batch`, which `agent.py`'s loop (the Python eval agent, an unported module: no Node counterpart) enters around each assistant turn (RB-P1: a speculative save between two reads of one turn). `store.ts` deliberately omits it: the Node MCP server has no turn to pin. Since store.ts is generated it is hand-written in the shim (`bantamkit.memory.store`), built on the generated store: the pin is the generated `facts()` at entry, and while it holds the generated `candidates` answers it and `indexed` answers `null` (so `recall`, `lookup` and `pool` read the pin and `save` stays live), the same three moments `test_memory.py`'s snapshot cases pin. No `ruling:` case: no MCP tool, CLI or hook reaches it, so there is no Node answer to compare. |
 | `storage.hotindex.no_gc()` (Python only; J90-2, #316 G4) | **a Python-only API, kept by the shim, not a difference in any answer.** A context manager that turns CPython's cyclic collector off for a block that only allocates (J68-5: a 5,000-fact head parsed, a scoring pass); `memory.store`, `memory.native` and the hot index's own reads used it. It tunes CPython's collector, which Node does not have, so `hotindex.ts` has no counterpart; since hotindex.ts is generated it is hand-written in the shim (`bantamkit.storage.hotindex`), and its callers (the store and native shims' `pool`) are unchanged. The generated index does not call it (the TypeScript cannot), so the parses it wrapped on main run with the collector on. No `ruling:` case: nothing it changes is an answer. |
 | `Memory.setup()` and `Memory.batch()` (Python only; J89-6, #316 G3 U4) | **a Python-only API, kept by the shim, not a difference in any answer.** They are the only two consumers of `agent.py` (Layer 1, a Python-only library by the owner's ruling "keep it as Python"): `setup` registers `memory_save` / `memory_recall` / `memory_compact` on an `Agent`, adds `batch` as its batch scope and the `memory` skill as a system block; `batch` pins every WRITABLE layer's store with `snapshot()` (row above) for one assistant turn. `component.ts` deliberately omits both (its header says so: no MCP tool, CLI or hook reaches them), so since component.ts is generated they are hand-written in the shim (`bantamkit.memory.component`), on the generated facade: `batch` walks `_layers`, which are the shims of the very cores the generated component reads, so a pinned store pins what `recall` reads. Their callers (`agent.py`, `test_memory_component.py`'s agent cases, `tools/eval`) are unchanged. No `ruling:` case: there is no Node answer to compare. |
@@ -413,8 +413,8 @@ Surprises worth keeping: `1e+17` is a **`str`**, not a float — PyYAML's float 
 | a rotated log segment's raw `.gz` bytes (job69 J69-1, #204) | **two zlib builds, one decompressed stream.** `LogSegment.rotate` gzips the live file on both runtimes with a zero header mtime, but CPython's `gzip.compress` writes XFL 2 / OS 255 at level 9 and Node's `zlib.gzipSync` XFL 0 / OS 3 at level 6, so the deflate streams and two header bytes differ. Either runtime reads the other's segment, because both read through a full gunzip. `storage-log` carries one `ruling:` case on the raw bytes and compares every segment's DECOMPRESSED bytes as non-ruled cases beside it; a per-side literal pins `1f 8b 08 00` and the zero mtime, so neither side can satisfy the ruling by writing something that is not gzip. Pinning the bytes would mean shipping a deflate implementation in one runtime. |
 | a caller's float or integer-like key on a `LogSegment` line (job69 J69-4, #204) | **CLOSED BY G2 (J88-2).** The reason below ("Python would have to emulate `JSON.stringify` in a third serialiser") is gone: `bantamkit.storage.logsegment` now runs the generated `dumpsLine`, which IS `JSON.stringify`, so both runtimes write `{"1":2,"b":1,"f":1,"e":1e-7,"ts":"n"}` for the caller object below and `storage-log`'s case agrees, its bytes pinned by one literal per side (`LITERAL: both spell the caller numbers as JSON.stringify`). The moved Python answers are in *Generated modules*, G2. Was: **the object a caller hands `LogSegment.append` is serialised as given, by each runtime's own serialiser.** `json.dumps` keeps `1.0` and writes `1e-07` and keeps insertion order; `JSON.stringify` writes `1` and `1e-7` and moves an integer-like key (`"1"`) ahead of every other key. A line both runtimes append to the same file can therefore differ in spelling while reading back to the same values. Normalising was considered and refused: the Node side cannot recover `1.0` once JavaScript has parsed it, so the only possible normal form is Python emulating `Number.prototype.toString` and V8's key order inside `dumps_line`, a third serialiser to keep true, for inputs none of the three logs on `LogSegment` produces from its own code. The usage ledger writes strings only and spells its folded weight itself with nine fixed decimals; the hook log writes ints, strings, bools and lists; the event log writes a closed set of tokens, ints and bools. The one route in is a host-echoed hook field (`session`, `source`), which diverged the same way before #204, because each runtime parses the host's JSON its own way. `storage-log` carries one `ruling:` case on the bytes of `{"b":1,"1":2,"f":1.0,"e":1e-7}` built in code on each side, a non-ruled `read` beside it (the values agree), and a per-side literal for each spelling, so a change to either side's serialiser reddens. |
 | `client` — Node's OpenAI-compatible client (job73 C2, #206) | **a subset, and one library's words.** `runtime-ts/src/client.ts` ports only what the #206 drafter calls: `OpenAICompatible(baseUrl, model, {apiKey, timeoutMs, maxRetries, seed})` and `chat(messages, {responseFormat})`. Not ported, because no #206 surface reaches them on either runtime: tool definitions and `tool_calls` parsing, the declared `context_window` and its `VOID` verdict (with no window Python answers `UNREPORTED`/`UNCHECKED`, and so does the port), and `close()`/the context manager. Everything else is shared and compared unruled by `tools/conformance/suites/llm-client.mjs`: the request bytes, the retry count and waits, the `response_format` drop, and every sentence, including the four Python lets escape `chat` (`JSONDecodeError`, `TypeError`, `AttributeError`, `UnicodeEncodeError`) and a read timeout's `timed out`. **The one ruling:** the text after `chat failed after N attempts: ` when the failure is the HTTP library's own — refused (`[Errno 61] Connection refused` vs `connect ECONNREFUSED <addr>`; httpx's errno is the platform's) and a peer hanging up (`Server disconnected without sending a response.` vs `socket hang up`). Two `ruling:` cases pin that they differ; two unruled companions compare that both refuse with `TransportError`, the same prefix and the same number of requests. |
-| `skillfile` — a `SKILL.md` metadata value nested below one level (job73 C1, #206) | **RETIRED (#316 G6, J94-4) — both runtimes now refuse the file with the same sentence, compared unruled.** The Python skill file is generated from `skillfile.ts` and reads its frontmatter with the codec alone (no PyYAML fallback; owner rulings 2026-11-29 and 2026-11-30, Python as Node), so a nested `metadata` value answers `SKILL.md frontmatter is not a readable mapping` on both sides, where the 0.40 Python's `validate` answered `metadata <key> must be a string` (`CHANGELOG.md`, *Changed (Python)*, entry 41). `--suite skill-file` keeps the two inputs as agreeing `nested metadata (was ruled): …` cases with a literal per side. The row used to read: **the same reader boundary as `hooks/native-mirror-ruled`, met by a new file.** `skillfile.parse_skill` reads a skill's frontmatter with the memory store's reader on each side (`yaml.safe_load` + `well_formed_frontmatter`; the port's `parseFrontmatter`). A `metadata:` value that is itself a block mapping or an indented block sequence is read by PyYAML, so `validate` answers `metadata <key> must be a string`; the port's reader refuses every shape it does not implement (#120's standing ruling, the same one that skips such a native file in the mirror), so `parseSkill` refuses the file with `SKILL.md frontmatter is not a readable mapping`. Both sides REFUSE the skill; only the sentence differs. Every shape bantamkit itself writes (`render`: one level of double-quoted strings) and every one-level non-string value (int, bool, null, date, flow list) is compared unruled. Extending the port's reader was tried in C1 and reverted: it changed `hooks/native-mirror-ruled`, which the user ruled. Gated by `tools/conformance/suites/skill-file.mjs`: two `ruling:` cases, a refusal-bit twin for each (`not a valid skill` on both sides) and a per-side literal for each answer. **Not part of this ruling (job73 C8): the shapes the port's reader refuses wherever they stand** — a flow mapping (`metadata: {}`, `{k: 1}`, one under a key or inside a flow sequence), an anchor, an alias, a tag, a directive. PyYAML read them, so a draft holding `metadata: {}` passed the gate in Python and failed it in Node. `parse_skill` now refuses each from the scanner's own tokens with the port's sentence, so both sides give the same verdict and the `skill-file` cases compare it unruled. **Inherited, not re-ruled (job73 C14):** the `[skill]` recall layer reads every `SKILL.md` through `parse_skill`, so a skill holding a nested `metadata` value is skipped on BOTH sides and named in `skipped` with each side's own sentence above; the `skill-layer` fixture leaves that shape out, and the drafter's gate refuses such a draft on both sides before anything installs it. |
-| fact-file frontmatter: a nested value in a hand-written key (#315, J86-4) | **WAS a difference — node threw where python wrote; now byte-identical, with two edges node refuses by name.** A hand-written key rides in `Fact.extra` and is written back on every rewrite (#199 Task 6). runtime-py's `_fact_text` (`yaml.safe_dump(sort_keys=False, allow_unicode=True)`) writes a nested `metadata:` mapping; node's `formatFact` threw `cannot emit object for key metadata`, so a recall stamp failed on 478 of the 495 Claude Code native memory files J86-2 measured (`nested-map-rewrite` in `tools/conformance/suites/ts2py-codec.mjs`, no row here). NOW `safeDumpMapping` (`runtime-ts/src/memory/pyyaml.ts`) walks PyYAML 6.0.3's own emitter states for lists and plain-object mappings at any depth: indentation, `- ` items at a nested key's column (`indentless`), `{}` and `[]`, scalar quoting and the 80-column wrap at depth, key order, and — at the root too — a key PyYAML cannot write simple (123 codepoints or more, empty, or multi-line) as `? key` / `: value`, where node used to write such a ROOT key as a simple key PyYAML never writes. **Still refused on node, by name (`cannot emit ...`), where PyYAML writes:** a list or mapping that appears twice in one document (PyYAML writes an `&id001` anchor and a `*id001` alias) and an array-index key in a nested mapping (JS's `Object.entries` lists it first, so the object no longer holds the order PyYAML writes). Reason: neither can be reproduced from a JS value, and node's own reader yields neither (no alias, no key starting with a digit), so no file the node store reads reaches them; python reaches them only through a PyYAML read, which is the fallback J86-3 owns. **A round-trip asymmetry, registered, not widened:** node now WRITES shapes its reader still refuses under #120's standing ruling — a mapping or a block sequence below one level of nesting, a mapping inside a list, a flow `{}`, a `? ` key (each refused by name, none misread) — so a file carrying one is written alike by both and read back only by python. Gated by `tools/conformance/suites/codec.mjs` (`emit nested/*`: 12 shapes byte for byte; for each refused edge a `ruling:` case, a per-side node-refuses case and a per-side python literal) and by `ts2py-codec`'s `nested-map/py=node` on the fuzz and the real stores. |
+| `skillfile` — a `SKILL.md` metadata value nested below one level (job73 C1, #206) | **RETIRED (#316 G6, J94-4) — both runtimes now refuse the file with the same sentence, compared unruled.** The Python skill file is generated from `skillfile.ts` and reads its frontmatter with the codec alone (no PyYAML fallback; owner rulings 2026-11-29 and 2026-11-30, Python as Node), so a nested `metadata` value answers `SKILL.md frontmatter is not a readable mapping` on both sides (since J103-B6 through `parseFrontmatterFlat`, the language the codec had before it widened for the fact-file round trip, so this answer did not move), where the 0.40 Python's `validate` answered `metadata <key> must be a string` (`CHANGELOG.md`, *Changed (Python)*, entry 41). `--suite skill-file` keeps the two inputs as agreeing `nested metadata (was ruled): …` cases with a literal per side. The row used to read: **the same reader boundary as `hooks/native-mirror-ruled`, met by a new file.** `skillfile.parse_skill` reads a skill's frontmatter with the memory store's reader on each side (`yaml.safe_load` + `well_formed_frontmatter`; the port's `parseFrontmatter`). A `metadata:` value that is itself a block mapping or an indented block sequence is read by PyYAML, so `validate` answers `metadata <key> must be a string`; the port's reader refuses every shape it does not implement (#120's standing ruling, the same one that skips such a native file in the mirror), so `parseSkill` refuses the file with `SKILL.md frontmatter is not a readable mapping`. Both sides REFUSE the skill; only the sentence differs. Every shape bantamkit itself writes (`render`: one level of double-quoted strings) and every one-level non-string value (int, bool, null, date, flow list) is compared unruled. Extending the port's reader was tried in C1 and reverted: it changed `hooks/native-mirror-ruled`, which the user ruled. Gated by `tools/conformance/suites/skill-file.mjs`: two `ruling:` cases, a refusal-bit twin for each (`not a valid skill` on both sides) and a per-side literal for each answer. **Not part of this ruling (job73 C8): the shapes the port's reader refuses wherever they stand** — a flow mapping (`metadata: {}`, `{k: 1}`, one under a key or inside a flow sequence), an anchor, an alias, a tag, a directive. PyYAML read them, so a draft holding `metadata: {}` passed the gate in Python and failed it in Node. `parse_skill` now refuses each from the scanner's own tokens with the port's sentence, so both sides give the same verdict and the `skill-file` cases compare it unruled. **Inherited, not re-ruled (job73 C14):** the `[skill]` recall layer reads every `SKILL.md` through `parse_skill`, so a skill holding a nested `metadata` value is skipped on BOTH sides and named in `skipped` with each side's own sentence above; the `skill-layer` fixture leaves that shape out, and the drafter's gate refuses such a draft on both sides before anything installs it. |
+| fact-file frontmatter: a nested value in a hand-written key (#315, J86-4) | **WAS a difference — node threw where python wrote; now byte-identical, with two edges node refuses by name.** A hand-written key rides in `Fact.extra` and is written back on every rewrite (#199 Task 6). runtime-py's `_fact_text` (`yaml.safe_dump(sort_keys=False, allow_unicode=True)`) writes a nested `metadata:` mapping; node's `formatFact` threw `cannot emit object for key metadata`, so a recall stamp failed on 478 of the 495 Claude Code native memory files J86-2 measured (`nested-map-rewrite` in `tools/conformance/suites/ts2py-codec.mjs`, no row here). NOW `safeDumpMapping` (`runtime-ts/src/memory/pyyaml.ts`) walks PyYAML 6.0.3's own emitter states for lists and plain-object mappings at any depth: indentation, `- ` items at a nested key's column (`indentless`), `{}` and `[]`, scalar quoting and the 80-column wrap at depth, key order, and — at the root too — a key PyYAML cannot write simple (123 codepoints or more, empty, or multi-line) as `? key` / `: value`, where node used to write such a ROOT key as a simple key PyYAML never writes. **Still refused on node, by name (`cannot emit ...`), where PyYAML writes:** a list or mapping that appears twice in one document (PyYAML writes an `&id001` anchor and a `*id001` alias) and an array-index key in a nested mapping (JS's `Object.entries` lists it first, so the object no longer holds the order PyYAML writes). Reason: neither can be reproduced from a JS value, and node's own reader yields neither (no alias, no key starting with a digit), so no file the node store reads reaches them; python reaches them only through a PyYAML read, which is the fallback J86-3 owns. **A round-trip asymmetry, registered, not widened:** node now WRITES shapes its reader still refuses under #120's standing ruling — a mapping or a block sequence below one level of nesting, a mapping inside a list, a flow `{}`, a `? ` key (each refused by name, none misread) — so a file carrying one is written alike by both and read back only by python. **CLOSED by J103-B6 except `{}`** (*J103-B6: the codec reads back what it writes*): since J103-B1 python read with the codec too, so both refused; the reader now takes every block shape the writer emits in a hand-written key. `{}` stays refused (#120's ruling names it), as do an array-index ROOT key and a collection inside a key the store owns, both stopped for the owner. Gated by `tools/conformance/suites/codec.mjs` (`emit nested/*`: 12 shapes byte for byte; for each refused edge a `ruling:` case, a per-side node-refuses case and a per-side python literal) and by `ts2py-codec`'s `nested-map/py=node` on the fuzz and the real stores. |
 | `jobbudget` — a token figure or limit beyond 2^53, or spelled `1e20` (J87-1F, #316) | **WAS RULED AS NODE (a figure is a double) — CLOSED by #316 G1 (J87-3); now agreeing, so no ruling.** Before: the hand-written Python kept the exact integer (`9007199254740993`; `int(1e20)` prints `100000000000000000000`), Node held the nearest double (`9007199254740992`, spelled `9007199254740992.0` by `fromJs`; `1e+20`), so `spent`/`remaining`/`affordable` and the refusal's count differed by the rounding. After: Python runs `_generated/jobbudget.py`, compiled from `jobbudget.ts`, and `bantamkit.jobbudget` lifts its answer as `fromJs` does (`_js_py_value`: a safe integer is an `int`, any other number a `float`), so both answer the double, byte for byte. Pinned by the four `double:` cases of `node tools/conformance/run.mjs --suite jobbudget` and their per-side `literal: double:` views; until J87-3 they were `ruled:` cases, which went stale (10 failures) the moment Python switched. |
 | `jobbudget` / `shiftwork_plan` — a `job.budget` limit spelled `5.0` (J87-1G, #316) | **WAS RULED AS NODE (a figure is a double) — CLOSED by #316 G1 (J87-3); now agreeing, so no ruling.** Before: the checkpoint schema types each dimension `integer`, which accepts an integral float on both sides, so `5.0` reached the view; the hand-written Python kept the float it decoded (`"limit": {"tokens": 5.0}`, `"remaining": {"tokens": 4.0}`, `"affordable": 4.0`), while Node's `toJs` held the number `5` and `fromJs` gave it back as the int `5`. After: the generated module's view, lifted as `fromJs` lifts Node's, answers `5` / `4` / `4` too. Pinned by `double: a token limit written 5.0` and `checkpoint limit 5.0: job.budget.<dim> = 5.0` (tokens, units, wallclock_ms) in `--suite jobbudget`, plus per-side `checkpoint limit 5.0 spelled:` literals holding each side to `5` and to accepting the limit. |
 | `pricing` — a model named `toString`, `constructor`, `__proto__`, `hasOwnProperty`, `valueOf` (any `Object.prototype` name), and a price table naming a model `__proto__` (J87-3F, #316) | **WAS a difference — fixed in both runtimes; now agreeing, so no ruling.** Before (J87-3 measured): Node's `table.rates?.[model]` read the inherited member, so such a model that the table does not hold was priced at $0.00 with `rate: {}` for an all-zero usage, and refused with `rate for model 'toString' does not price 'input_tokens' ...` otherwise, against property 3 (a missing rate is never a zero); the Python shim kept the hand-written `no rate recorded for model '<name>'` by special-casing the lookup (`_inherited_lookup`). A table whose `rates` names a model `__proto__`: Node's `built[model] =` set the prototype, so the model vanished from the loaded table (it was still priced, through the prototype); the generated Python raised a ts2py `TypeError` (assigning `__proto__` is outside the subset) out of `validate_price_table` and `load_price_table`. After: `pricing.ts` looks a model up by own key (`Object.hasOwn`) and builds `rates` with `Object.fromEntries` (an own data property per model, `__proto__` included); the regenerated `_generated/pricing.py` lowers both through `_js_object_has_own` / `_js_object_from_entries`, and the shim's workaround is deleted. Both runtimes: an `Object.prototype` name is an unknown model (`no rate recorded ...`), and a `__proto__` model is listed and priced like any other. Why fixed rather than ruled: Node's answer broke the module's own property 3, and no earlier ruling covered it (the orchestrator's J87-3 decision). Pinned by `--suite pricing` (`full rate: <name> is no model`, zero usage and tokens spent, for the five names; `table: a __proto__ model` and `... beside another`; four `__proto__ table:` priced cases; `load: proto.json`; per-side literals `an Object.prototype name answers "no rate recorded"` and `a __proto__ model is listed and priced`), 16 of them red against 25a7880f's Node. |
@@ -444,7 +444,7 @@ Surprises worth keeping: `1e+17` is a **`str`**, not a float — PyYAML's float 
 | `storeId`, `skills._same`, `component._same_directory` — a lone surrogate outside U+DC80..U+DCFF (J89-1; J89-1F, #316 G3) | **WAS a difference — fixed in Python; now agreeing, so no ruling.** Before: `os.path.realpath` (or the `.encode("utf-8")` after it) raised `UnicodeEncodeError` for `s\ud800x`, out of `store_id` and out of `skill_roots`; Node answered, hashing and comparing the U+FFFD its fs writes. After: Python hands the path over through `usage.os_realpath`, which applies the G2 path policy (`_ts2py_adapters._os_char`: a code point `os.fsencode` cannot take is U+FFFD) before `os.path.realpath`, and hashes `encode("utf-8", "surrogateescape")`; so both hash U+FFFD. Pinned by `--suite recall-usage` `J89-1F storeId — a lone surrogate` and `--suite skill-layer` `J89-1F skill_roots: a home holding a lone U+D800`. The surrogateescape range is the target-specific row below. |
 | ~~G3 as Node~~: a store root holding a lone surrogate outside U+DC80..U+DCFF (J89-1; J89-1F; **closed by J89-4b**, #316 G3 U2) | **WAS RULED AS NODE — now agreeing, so no ruling.** Before generation Python raised `UnicodeEncodeError` (`surrogates not allowed`) from the first `mkdir` and wrote nothing, where Node's fs wrote U+FFFD and saved at `<base>/s�x`. Since J89-4b the generated store reaches the OS through the `pyfs` adapters, which take the G2 path policy (`_store_path` in `tools/ts2py-bantamkit/adapters.py`: a lone surrogate CPython cannot encode is U+FFFD), and the hot index adapter hands the hand-written index the same path, so both save at `s�x` and recall it (`saved`, recall 1). The `ruling:` case went STALE as designed (`--suite store`, 2 stale, 0 other failures) and is now `J89-4b a store root holding a lone U+D800 — both answer as node (was ruled G3 as Node)` with `LITERAL: J89-4b python's / node's answer for a store root holding a lone U+D800`. |
 | ~~G3 as Node~~: a store root holding a NUL (J89-1; J89-1F; **closed by J89-4b**, #316 G3 U2) | **WAS RULED AS NODE — now agreeing, so no ruling.** Before generation Python raised `ValueError: mkdir: embedded null character in path`; Node answered `MemoryValidationError: memory store could not be created: <root>; the directory is not there and this filesystem would not make it, so nothing was written`; both wrote nothing. Since J89-4b a `pyfs` adapter handed a NUL raises the `OSError` `asPyOSError` makes of Node's `ERR_INVALID_ARG_VALUE` (errno 0; `g3_store.rs` `j89_4b_store_os_seam_answers_like_node` pins its text to Node's), so the generated `ensureDirs` answers the store's own sentence on both sides. Cases: `J89-4b a store root holding a NUL — both answer as node (was ruled G3 as Node)` (the whole answer and the directory listing, which replaces the old refusal-bit companion) and a `LITERAL: J89-4b <side>'s answer …` per side. |
-| a hand-edited `!!set` value in a fact file (J100-1, #334) | **UNRULED, pinned as it stands; nobody has chosen a side. An existing difference for `description`, `keywords` and an extra key; for `links`, a Python REGRESSION since #316 G3 (below), awaiting the owner.** `!!set` is a core-schema tag, like the ruled `!!str 5` (*the YAML scanner cases* above): Node's codec refuses the file by the `!` indicator, `malformed fact file <name>: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"`, so recall and `index_text` raise that sentence and a save lands with the file named in `skipped` (#120's owner ruling). Python reads it through PyYAML, which CONSTRUCTS a Python `set`, a value #120's eight shapes never produce, and the store then answers by field: a `description` is read and printed as `str()` of the set (`{'a'}`) in recall and in the index line; an extra key is read; `keywords` is refused by the store's own check (`fact '<name>' in <name>.md: keywords must be a list of strings`, recall and `index_text` raise it, a save skips the file and names it); and `links` raises `TypeError: 'set' object is not iterable` out of recall, `index_text` AND save, so a save does not land, which is the one answer here that goes against #120's "one unreadable file costs that file, not the save". **That `links` answer MOVED at #316 G3 (85c59588, the generated store) and is a regression against #120, not an existing difference** (J100-R bisected it; J100-X re-measured, CPython 3.12.13, each tree's `runtime-py/src` alone on `sys.path`): on v0.39.0, v0.40.0, v0.40.1 and 21702e93 (G3's parent) Python reads such a file, so recall answers the fact, `index_text` lists it and a save lands; on 85c59588, 2ea1bd8e and ae06d495 all three raise the `TypeError` and the save does not land. The other three fields answer the same on every one of those trees. Not fixed here: the owner rules first, and the pins below hold today's answer until then. Neither side rewrites the file. Measured 2026-12-11 on 2ea1bd8e (CPython 3.12.13, Node 26.13). Pinned in `tools/conformance/suites/store.mjs`: `ruling: J100-1 a hand-edited !!set <field> — the answers` (UNRULED DIVERGENCE) for description, links, keywords and an extra key, each with a per-side literal `J100-1 a hand-edited !!set <field>: PINNED PER SIDE — <side>'s recall, stamped recall, save, index text and the file after`; a one-member set, because `str()` of a larger one prints in hash order. Teeth, on a scratch copy: Node reading the tag reddened the four node literals and two of the rulings (STALE RULING); Python reading a set as a sorted list reddened three python literals. |
+| a hand-edited `!!set` value in a fact file (J100-1, #334) | **RULED 2026-12-11 (owner, PLAN.md Q4: Node's answer, refuse the file by the `!` indicator on both runtimes; it replaced R6, "as 0.40"). LANDED in J103-B5: Python moved, Node did not. Both runtimes now answer `malformed fact file <name>: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"` for every field: recall and `index_text` raise it, a save lands and names the file in `skipped`, the hot index skips the native fact by file, and the SessionStart mirror skips it as `frontmatter`; the file is left as it was. The `links` `TypeError` regression below is CLOSED. J103-B1's named hold (`factcodec.set_hold` / `_set_hold_load`, the mirror's `parse_frontmatter_codec` rebinding and its `[[rebound]]` row) is deleted, so no fact file is read with PyYAML any more (true since J103-BX: J103-BR m2 found `divergence.parse_fact` still splitting with `str.split` and reading with `safe_load`; it now reads through `split_fact_text` and `load_frontmatter`). Pinned in `tools/conformance/suites/store.mjs` as ordinary enforced cases: `J103-B5 a hand-edited !!set <field>: both runtimes refuse the file — the answers` (side to side) and `J103-B5 a hand-edited !!set <field>: <side> refuses it by the ! indicator — …` (each side against the refusal), for description, links, keywords and an extra key; `test_factcodec.py::test_a_set_value_is_refused_by_the_tag_indicator`. Red proof (the new suite in a scratch rsync mirror of b567317b): 8 failures, the four side-to-side cases and the four python literals; the `links` one shows python `TypeError: 'set' object is not iterable`. Migration row 200. WAS:** UNRULED, pinned as it stands; nobody has chosen a side. An existing difference for `description`, `keywords` and an extra key; for `links`, a Python REGRESSION since #316 G3 (below), awaiting the owner.** `!!set` is a core-schema tag, like the ruled `!!str 5` (*the YAML scanner cases* above): Node's codec refuses the file by the `!` indicator, `malformed fact file <name>: "!" starts a tag — YAML this codec does not implement, so it is refused rather than read as plain text: "!!set {a}"`, so recall and `index_text` raise that sentence and a save lands with the file named in `skipped` (#120's owner ruling). Python reads it through PyYAML, which CONSTRUCTS a Python `set`, a value #120's eight shapes never produce, and the store then answers by field: a `description` is read and printed as `str()` of the set (`{'a'}`) in recall and in the index line; an extra key is read; `keywords` is refused by the store's own check (`fact '<name>' in <name>.md: keywords must be a list of strings`, recall and `index_text` raise it, a save skips the file and names it); and `links` raises `TypeError: 'set' object is not iterable` out of recall, `index_text` AND save, so a save does not land, which is the one answer here that goes against #120's "one unreadable file costs that file, not the save". **That `links` answer MOVED at #316 G3 (85c59588, the generated store) and is a regression against #120, not an existing difference** (J100-R bisected it; J100-X re-measured, CPython 3.12.13, each tree's `runtime-py/src` alone on `sys.path`): on v0.39.0, v0.40.0, v0.40.1 and 21702e93 (G3's parent) Python reads such a file, so recall answers the fact, `index_text` lists it and a save lands; on 85c59588, 2ea1bd8e and ae06d495 all three raise the `TypeError` and the save does not land. The other three fields answer the same on every one of those trees. Not fixed here: the owner rules first, and the pins below hold today's answer until then. Neither side rewrites the file. Measured 2026-12-11 on 2ea1bd8e (CPython 3.12.13, Node 26.13). Pinned in `tools/conformance/suites/store.mjs`: `ruling: J100-1 a hand-edited !!set <field> — the answers` (UNRULED DIVERGENCE) for description, links, keywords and an extra key, each with a per-side literal `J100-1 a hand-edited !!set <field>: PINNED PER SIDE — <side>'s recall, stamped recall, save, index text and the file after`; a one-member set, because `str()` of a larger one prints in hash order. Teeth, on a scratch copy: Node reading the tag reddened the four node literals and two of the rulings (STALE RULING); Python reading a set as a sorted list reddened three python literals. |
 
 **#200 (job70, the touch graph) adds no row to the table above.** Every touch surface is
 compared by `touch-log`, `touch-refs`, `touch-turn`, `touch-graph`, `touch-context`, `touch-bound`,
@@ -1055,6 +1055,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/memory/retrieval.ts runtime-ts/src/memory/store.ts runtime-ts/src/memory/native.ts \
   runtime-ts/src/memory/queries.ts runtime-ts/src/memory/layers.ts runtime-ts/src/memory/dream.ts \
   runtime-ts/src/memory/component.ts runtime-ts/src/storage/lock.ts runtime-ts/src/storage/hotindex.ts \
+  runtime-ts/src/storage/nativefact.ts runtime-ts/src/memory/grantconfig.ts \
   runtime-ts/src/storage/coldindex.ts runtime-ts/src/storage/retention.ts \
   runtime-ts/src/storage/tiers.ts runtime-ts/src/storage/index.ts \
   runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts runtime-ts/src/skilllabel.ts \
@@ -1282,6 +1283,412 @@ paid once per process: the first `memory_save` in a process (+16 ms), and the ho
 builds from nothing (+17 ms and +10 ms). Accepted for #315. The remedy is type-directed lowering in
 ts2py, carried into #316, with the perf gate re-measured at #317. The full table is in
 `docs/roadmap-1.0.0.md`, #315.
+
+### J103-B1: the PyYAML fallback dropped (owner ruling R5, 2026-12-11)
+
+WAS (since #315): `memory/factcodec.py` read a frontmatter with the generated codec and, where the
+codec refused, with `yaml.safe_load` (libyaml first, the pure loader's sentence; `_pyyaml_load`);
+it wrote with the generated `format_fact` and, where that refused, with `yaml.safe_dump`
+(`_pyyaml_fact_text`). The native mirror (`hookadapter._mirror_frontmatter`, the `[[rebound]]`
+of `parse_frontmatter`, row 11) and the hot index's native read (`parseNative`, adapter 63, onto
+`divergence.parse_fact`) read with PyYAML alone.
+
+NOW: `load_frontmatter` is the codec (cached); a refusal raises its `FactParseError`.
+`fact_text` is the codec over the Python values a fact holds; a value it refuses raises its
+`YamlEmitError` (a collection held twice, an array-index key, a set, tuple, bytes, an `IntEnum`).
+The mirror reads with `parseFrontmatterCodec` on both runtimes (`hookadapter.ts`), and
+`storage/nativefact.ts` is compiled (adapter 63 retired; `nativefact.ts` joins the compile set).
+Adapters 69 (`formatFact`) and 71 (`parseFrontmatter`) stay: the Python-value conversion, the
+cache, and (until J103-B5) the hold below. Every refusal sentence is one the codec already wrote;
+none is new.
+
+**The one hold: `!!set` (BLOCKED-ON-OWNER Q4 when B1 was planned; ruled Node's answer since, and
+REMOVED by J103-B5, see the next section).** `factcodec.set_hold(text)` rewrites a `!!set` value (flow `!!set {...}` or a
+block of `? x` lines, after `key:` or `- `) to a plain `x` and answers True only when the codec then
+reads the text; only then is the original read with PyYAML (`_set_hold_load`), as before, and the
+mirror rebinds `parse_frontmatter_codec` for the same shape only (a `[[rebound]]` row that names
+J103-B5). So the four `J100-1` store cases stay byte-identical and unruled. `test_factcodec.py`
+holds that the hold catches nothing else: a `!!set` beside any other shape the codec refuses (an
+anchor, a flow mapping, another tag, a nested flow sequence, `a: b` in a plain value, an integer
+key) or a set holding a mapping is refused by the codec, with its `FactParseError`.
+
+**Moved, measured.** The sweep (82 parse inputs and the store, native and mirror cases, 702 calls
+a side) on 5dd8f340 and on this tree: runtime-py moved 429 answers, all in R5's rows (F1 257,
+F3 101, `!!set` with an F1 or F3 shape 70, and one `!!set` hash-order artefact of the sweep
+itself), Node moved 0; Python and Node then differ on 95 (`!!set` 86, and 9 controls that differed
+before). The migration rows are 180-193 (`docs/python-1.0.0-migration.md`).
+
+**Cost, measured** (CPython 3.12.13, Node v26.13.0, best of 7 interleaved, a 1,000-fact store, the
+tree before J103-B1 against this one): the store's load (`list_facts` in a fresh process) 112.35 ms
+before, 106.42 ms after on pure Python (Node 35.50 / 34.74); `recall` 4.66 / 4.58 ms (Node 4.62 /
+4.44); the SessionStart hook, end to end, 538.89 / 535.95 ms (Node 112.19 / 109.96).
+`python -X importtime -c "import bantamkit.memory"`: 103.3 ms before, 100.3 ms after (best of 7);
+`yaml` is still imported, by the config reader and the other PyYAML users this unit leaves alone.
+
+**A finding, not fixed here:** the codec WRITES shapes it cannot read back: an empty mapping `{}`,
+a list or mapping inside a list, and a block sequence inside a nested mapping. Over the 1,500-fact
+write fuzz of `test_factcodec.py`, 301 written facts are refused when read back, on both runtimes
+(PyYAML masked it on Python until now).
+
+### J103-B2: the grants config by the generated reader; `~other` refused (owner ruling R5, 2026-12-11)
+
+WAS (J89-5b): `_generated/layers.py` reached `firstTokenTab` and `parseConfigDocument` through two
+adapters (106, 107) that ran `yaml.safe_load`, so runtime-py read `config.yaml` with PyYAML and
+Node with `grantconfig.ts`'s reduced reader: 48 documents were RULED different (`RULED: config
+outside the reader's language — <document>`, an outcome-bit companion each, a literal per side), and
+the scanner diagnostics after the shared prefix were a ruling of their own. The pin's `~<another
+user>` was ruled too (`RULED: ~someone-else needs a passwd lookup Node does not have`): the
+`pyExpanduser` adapter was `Path.expanduser()`, which asks passwd (`~root/mem` ->
+`/var/root/mem`), where Node raises CPython's unknown-user `RuntimeError`.
+
+NOW: `runtime-ts/src/memory/grantconfig.ts` is compiled in the G1-G4 call beside layers.ts
+(`_generated/grantconfig.py`; the regenerate command above, `--suite ts2py`'s compile set and
+`test_ts2py_fresh.py` name it); adapters 106 and 107 and their Python halves are retired, and the
+module's one import outside the call, `resolveImplicitTag`, is a row onto the compiled codec. The
+`pyExpanduser` adapter refuses `~<another user>` with `RuntimeError: Could not determine home
+directory.` (CPython's own sentence, which Node already raised); `~` and `~<the current user>`
+expand as before. No ts2py rule was added. Three TypeScript rewrites, Node's answers unchanged
+except where noted: `trimEnd() === '---'` as `/^---\s*$/`; the key class `[^\s#:'"[\]{}&*!]` with
+JS's `\s` spelled out (`\x0b`, `\x0c` for `\v`, `\f`); and the flow sequence read in ONE pass
+(one quote scan over the outermost body, a forward comma pointer, index trimming) instead of by
+recursing into a nested one and re-splitting each level. The recursion ran out of CPython's limit
+in the generated Python at 1,000 levels and was quadratic in the depth (minutes for 20,000 in pure
+Python; now 3.6 ms at 1,000, 67.5 ms at 20,000, 664.7 ms at 200,000). Old against new `grantconfig.js`
+on Node: 763,330 calls (`parseConfigDocument` and `firstTokenTab` over the sweep corpus, 80,000
+random documents, deep and wide nestings, and 600,000 fuzzed flow values), equal but 3: documents
+20,000 deep, where the old reader overflowed Node's stack (from 4,442 levels in one probe) and the
+new one refuses by name.
+
+**Node moved on two answers (npm entries 75, 76).** A raw NUL in a grant (`extra_stores:
+[g\0]`) reached `pyResolve` on both runtimes once Python read it with the compiled reader, and each
+raised its OS layer's own error out of `load_grants` (Node `OSError: [Errno 0]
+ERR_INVALID_ARG_VALUE ...`, Python `ValueError: lstat: embedded null character in path`): J89-5d's
+ruling (a crash is a bug) was in Python's PyYAML adapter only. layers.ts now refuses a list holding
+such a string, `extra_stores must be a list of paths`, J89-5d's sentence, on both. And a flow
+sequence deep enough to overflow Node's stack is `a nested sequence is outside this reader`, where it
+was `invalid memory config <path>: Maximum call stack size exceeded`.
+
+**Pins.** `--suite recall-strings`: the 48 family documents are `J103-B2 config family, one reader:
+<document>`, compared, with `LITERAL: J103-B2 python|node: load_grants over the config family,
+every answer` (the family table keeps Python's PyYAML answer as a record column); the scanner case
+is `J103-B2 a config outside the reader's language: both give the reader's reason` with its literal;
+F19 is `J103-B2 ~someone-else: both refuse with the unknown-user RuntimeError (F19)` and `J103-B2
+BANTAMKIT_MEMORY_DIR=~someone-else: both refuse the pin (F19)` over `~root/mem`, `~root`,
+`~nobody-here/mem`, `~daemon/x`, each with a literal (`layers_ref.py`'s `expanduser` op now runs the
+pin's expansion, the adapter). The suite went from 268 cases, 50 ruled-different, to 224 cases, 0
+ruled-different. Red on the starting tree (8e8b7869; the new suite and tests in a scratch rsync
+mirror): 53 suite failures and 13 of the new `test_memory_layers.py` nodes.
+
+**Moved, measured (sweep).** 1,633 calls a side: the 28 config documents of the battery, the 48 of
+the family, the scanner case, the 9 of #158, 33 hostile extras (CRLF, Unicode spaces in keys and
+after `---`, a 200,000-character key, 10,000 comment lines, 5,000 items, 5,000 and 20,000 deep),
+1,500 seeded fuzz documents (each through `load_grants`, the first 300 and all named ones also
+through `Memory.layered(start).recall`), and 15 pins (`discover_project_store` and a layered
+recall). On 8e8b7869 against this tree: Python moved on 881 (family 48, scanner 1, extras 15, fuzz
+814, pins 3), Node on 2 (the NUL grant, the 20,000-deep sequence); Python and Node differed on 881
+before and on 0 after. The migration rows are 194-197 (`docs/python-1.0.0-migration.md`).
+
+**What a user sees** (measured on both trees and both runtimes, a project whose config is
+`extra_stores: &a [g]`): the MCP server refuses to start (exit 1, `bantamkit-mcp: invalid memory
+config <path>: extra_stores must be a list of paths` on stderr), as Node did; 0.40 Python started
+and served the grant. The hooks are QUIET: SessionStart injects the project index without the
+grant, UserPromptSubmit injects nothing at all (not even the project's own facts), the status
+line says nothing, and only the hook log (`~/.bantamkit/hooks/hook-log.jsonl`) records the
+sentence (a `warn` on SessionStart, an `error` on UserPromptSubmit). That was already Node's
+behaviour; Python now has it too. Not changed here (a new warning would be a new surface on both
+runtimes): reported as a question.
+
+**Cost, measured** (CPython 3.12.13, Node v26.13.0, best of 7 interleaved, one process per tree
+per round; a 100-fact project store granted ten 20-fact stores by a 10-entry `config.yaml`;
+8e8b7869 against this tree): `load_grants` 512.3 / 515.4 us pure (Node 209.5 / 208.6 us);
+`Memory.layered` 1.40 / 1.33 ms (Node 1.83 / 1.99 ms); a layered `recall` 7.54 / 7.63 ms (Node
+8.86 / 8.77 ms); `import bantamkit.memory` in that process 92.8 / 95.7 ms (Node 18.4 / 18.3 ms). The
+compiled build's figures are in J103-B2's report (after only; the compiled gate's `--keep` tree).
+
+### J103-B3: `VALID_TYPES` and a non-scalar `name` (J102-C row 12, J102-A F5)
+
+**C12, `VALID_TYPES`.** WAS: `memory/store.py` re-exported the generated constant as
+`set(_g.VALID_TYPES)`, a mutable set iterated in string-hash order (measured: `reference, feedback,
+user, project` under `PYTHONHASHSEED=0`, `user, feedback, reference, project` under 12345), where
+Node exports the sorted readonly array `['feedback', 'project', 'reference', 'user']`. Nothing in the
+tree mutated it or used a set operation (the memory CLI takes `sorted(VALID_TYPES)`); `g3_ref.py`
+compared it sorted, which hid the order. NOW: `tuple(_g.VALID_TYPES)`, the generated value as it is;
+Python moved, Node did not (migration row 198). Pinned in `--suite store`: `J103-B3 VALID_TYPES in
+iteration order, PYTHONHASHSEED=<0, 12345>` side to side, with a python literal (`['tuple', [...]]`)
+per seed and a node literal.
+
+**F5, a `name` that is a list or a mapping.** WAS RULED (`tools/conformance/suites/store.mjs`,
+`ruling: a sequence where a name should be`, the one ruled scenario left in that list): both
+runtimes READ the file and interpolated the collection into the index line, the token text, `lint`'s
+rename advice and the file path, Python as `['a', 'b']` / `{'a': 1}` (the `parse_frontmatter`
+adapter, `factcodec.held_meta`, carried a collection in a text field opaque so `str()` was Python's)
+and JS as `a,b` / `[object Object]`. NOW: `store.ts` `readFact` refuses a `name` that is not `null`,
+a string or a `PyScalar`, after the required-key and `type` checks, with `malformed fact file <file>:
+name is not a scalar` (one source; `_generated/store.py` regenerated); `held_meta` no longer makes a
+READ `name` opaque (a `name` on its way to a write still is), so the generated check sees the list or
+mapping as Node does. Both runtimes moved (migration row 199, npm entry 77). The file is then
+treated as every malformed fact file is, measured on both: `list_facts`, `lint`, `compact`,
+`recall` and `lookup` raise the sentence, the `list` / `lint` CLI exit 1 with it, and
+`readable_facts`, `save` (`skipped`), the recall tool's closing paragraph and the hot index
+(`skipped`, keyed by the file) skip it and name it. A flow mapping (`name: {a: 1}`) and a nested
+flow list were already refused by the codec, in its own sentence, and still are. Pinned: the ruled
+scenario became four compared ones, `J103-B3 a name that is <a block list | a flow list | an empty
+flow list | a block mapping>: the file is malformed on both sides` (answer and tree, beside a
+readable fact: index text, recall, lookup, a save past the file, index text), and `LITERAL: J103-B3
+<python | node>: a name that is … is refused as not a scalar` over three shapes. `--suite store` went
+from 443 cases, 6 ruled-different (57a43f5d) to 460 cases, 5 ruled-different, 0 failures.
+
+**Red proof** (the new `store.mjs` and `test_memory.py` in a scratch rsync mirror of 57a43f5d, built
+as that tree): `--suite store` 18 failures, every one a `J103-B3` case (the 8 scenario cases, the 6
+name literals, the 2 seed cases and the 2 python seed literals; the node literal passes, as Node did
+not move on C12); `test_memory.py` 5 of the 6 new nodes failed (the scalar-name control passed).
+
+**Moved, measured (sweep).** 1,324 calls a side (every synthetic `--suite store` scenario, `name:`
+in 17 shapes alone, beside a readable fact and without `type`, through the store's public calls, the
+hot index and the `list` / `lint` CLI, and `VALID_TYPES` under three seeds), 57a43f5d against this
+tree: Python moved on 84 (C12 3, F5 81), Node on 81 (F5) and on one hot-index `refresh` result
+(`patched` / `rebuilt` over a store with no `facts/` directory) that also changes between three runs
+of the base tree alone, a timing flake. Python and Node differed on 93 calls before and 18 after:
+the type name of `VALID_TYPES` (`tuple` / `array`) and 17 calls where the sweep's two drivers spell
+the same answer differently (an OSError subclass name, a traceback, a sort of non-ASCII names).
+
+**Cost, measured** (CPython 3.12.13, Node v26.13.0, best of 7 interleaved, one process per tree per
+round; a 1,000-fact store; 57a43f5d against this tree): load (`MemoryStore(...).list_facts()`)
+84.21 / 83.82 ms pure (Node 27.35 / 27.29 ms); a `save` into it 120.54 / 118.41 ms pure (Node
+70.19 / 67.94 ms). The compiled build's figures are in J103-B3's report.
+
+### J103-B5: a `!!set` value is refused on both runtimes (J102-A U4, owner ruling Q4)
+
+WAS (J103-B1's named hold, BLOCKED-ON-OWNER Q4 when B1 landed): a frontmatter the codec refused
+ONLY for its `!!set` values (`key: !!set {a}`, `- !!set {...}`, or `key: !!set` over `? x` lines)
+was read with PyYAML (`factcodec.set_hold` / `_set_hold_load`), and the SessionStart mirror rebound
+`_generated.parse_frontmatter_codec` (a `[[rebound]]` row) for the same shape, so Python kept
+0.40.x's answer: a `description` printed as `{'a'}`, an extra key read, `keywords` refused by the
+store's check, and `links` raising `TypeError: 'set' object is not iterable` out of recall, save and
+`index_text` (the #120 regression since G3 85c59588). Node refused the file by the `!` indicator.
+
+NOW (owner ruling Q4, 2026-12-11: Node's answer): the hold, its two patterns, the mirror's
+rebinding and the `[[rebound]] parse_frontmatter_codec` row are deleted (`_generated/hookadapter.py`
+regenerated: the mirror calls the codec adapter directly). A `!!set` value anywhere in a fact file
+is the codec's refusal on both runtimes, `"!" starts a tag — YAML this codec does not implement, so
+it is refused rather than read as plain text: "<value>"`, with every reader B1 moved: the store
+(recall raises, save skips and names the file, `index_text` raises), the hot index over native
+facts (skipped by file) and the native mirror (skipped as `frontmatter`). The `links` `TypeError`
+regression is CLOSED. No sentence is new. `factcodec.safe_load` stays for the agent library's own
+YAML (`divergence`); nothing reads a fact file with PyYAML. Migration row 200; no npm entry (Node
+did not move).
+
+**Red proof**: the new `store.mjs` and `test_factcodec.py` in a scratch rsync mirror of b567317b
+(the hold's tree): `--suite store` 8 failures, all `J103-B5` cases (the four side-to-side and the
+four python literals; the node literals pass); `test_factcodec.py -k set_value` 12 failed.
+
+**Moved, measured (sweep).** The J103-B1 sweep with every YAML tag (`!!set`, `!!omap`, `!!pairs`,
+`!!binary`, `!!timestamp`, `!!python/...`, `!x`, a verbatim tag, `!!str`) on every frontmatter key,
+as a `links` item and nested under `metadata`, and `!!set` beside each J103-B1 construct: 2,950
+calls a side (276 parse inputs, 237 stores, 16 native and 17 mirror cases). Against b567317b Python
+moved on 617, every one a `!!set` document (`!!set` alone 518, beside a control 66, beside a
+J103-B1 construct the codec reads 33), and Node on none; Python and Node differed on 626 calls
+before and 9 after (the 9 controls that differed before J103-B1: an empty or comment-only
+frontmatter, the pinned description-list ruling). No other tag moved.
+
+**Cost, measured** (CPython 3.12.13, Node v26.13.0, best of 7 interleaved, a 1,000-fact store,
+b567317b against this tree): load 103.69 / 103.33 ms pure (Node 33.04 / 33.14), `recall` 4.33 /
+4.44 ms (Node 4.12 / 4.21), the SessionStart hook 481.96 / 487.87 ms (Node 102.56 / 105.66); in a
+second run, load 82.04 / 82.43 ms and a `save` 116.53 / 116.34 ms (Node 65.78 / 66.58). Flat. The
+compiled build's figures are in J103-B5's report.
+
+### J103-B6: the codec reads back what it writes (driver decision 2026-12-11)
+
+WAS (J103-B1 measured it: 301 of 1,500 fuzz facts written and then refused): the fact codec wrote,
+on both runtimes, shapes its own reader refused. (1) A value written on a line of its own that ENDS
+in `---` (`description: a subject---`, a link or keyword `link---`): the reader split the file with
+`text.split("---\n", 2)`, so that line's end closed the frontmatter; a save of such a description
+left a file every later read refused (`malformed fact file <name>.md: 'type'`), and a link or
+keyword read back without its `---`. (2) In a hand-written key (`Fact.extra`), everything
+`safeDumpMapping` writes past the #120 language: a block list under a nested key, a mapping two
+levels down, a list or mapping inside a list, `- []`, a nested multi-line or wrapped scalar, and a
+key outside `[A-Za-z_][A-Za-z0-9_-]*` (quoted `'True':`, `a b:`, `ключ:`, `-x:`, `? key` / `: value`).
+A save updating a hand-written fact rewrites `metadata:\n  tags: [a, b]` as `  tags:\n  - a\n  - b`,
+so the updated fact dropped out of the store. Row 417's "round-trip asymmetry, registered, not
+widened" was that, and since J103-B1 runtime-py refused it too.
+
+NOW: `splitFactText` (`factfile.ts`) closes the frontmatter at a line that is `---` alone, and falls
+back to the old split when there is none, so no file that split before splits differently; the
+store's `readFact`, `parseFactText` and the hot index's `frontOf` use it (the native readers,
+`nativefact.ts` and the hook's mirror, keep `pySplit`: their files are not written by this codec).
+`parseFrontmatter` reads, in a key the store does not own, every block shape the writer emits, as
+PyYAML reads it: an indented block is cut out, outdented and read as a document of its own; a `- `
+item, a `? ` key and a `: ` value may open a compact collection; a key is the plain pattern, a quoted
+scalar, a plain scalar PyYAML constructs (not `<<`, `=`) or a `? ` complex key. A key the store owns
+(`OWNED_KEYS`) keeps the #120 language, and so does the skill file (`parseFrontmatterFlat`, the
+reader as it stood, adapter row `parse_frontmatter_flat`). #212's normalisation walks every depth
+(`wellFormedValue`), as `store.well_formed_frontmatter` always did on Python; Node normalised top-level
+values and top-level list items only. No sentence is new.
+
+**Stopped, for the owner** (all three closed by driver decision in J103-BX, below: the writer now refuses each, and a list or mapping in `description` / `type` is malformed on read). (a) `{}`: #120's ruling (2026-10-15, FINAL) names "an empty flow
+mapping" among the shapes refused by name, and no other form the writer could emit reads back as an
+empty mapping; both still write it and refuse it (`--suite codec`: `J103-B6 {} (ruled #120): …`).
+(b) A list or mapping inside a key the store owns (`links: [[a]]`, `description:\n  a: b`): reading
+it is easy, but the store renders those values as text, where JS's `String` (`a,b`) and Python's
+`str` (`['a', 'b']`) part; no ruling covers that (the description-list control is the one pinned
+case). Reachable only programmatically (`MemoryStore.save` / `Fact` with a non-string link; MCP
+validates `listStr`). (c) An array-index key at the ROOT (`'7': x`, written by both): a JS object
+lists it first, so Node's `extra` order would leave Python's; the writer already refuses one in a
+nested mapping (row 417), and the same refusal at the root is a writer change for the owner.
+
+**Red proof**: the new cases in a scratch rsync mirror of bca24f9e (the refs' `split_fact_text`
+replaced by that tree's `text.split("---\n", 2)`): `--suite codec` 22 failures (16 per-side
+read-back cases, the nested-surrogate pair, 4 property tallies), `--suite store` 4 (the J103-B6
+per-side literals; the side-to-side scenarios agree there, both refusing), `--suite hooks` 2 (the
+keeper literal, reference and port).
+
+**Moved, measured (sweep).** J103-B1's sweep plus rows for every class above (nested, list, key,
+dash, `{}`), a write-then-read arm and five real saves: 3,526 calls a side. Against bca24f9e Python
+moved on 343 and Node on the same 343: 340 in the J103-B6 rows (key 139, nested 144, list 23, dash
+34) and 3 of J103-B1's F1 row (the native "keeper" shape, a list two levels down: read by the native
+reader and mirrored by the hook, where both skipped it). The write half moved on none. Python and
+Node differ on 9 calls before and after (the 9 controls). A differential of the reader alone over
+21,500 frontmatters (1,500 written by the fuzz, 20,000 random line soups): of the 3,110 bca24f9e
+reads, none reads differently except 12 nested lone surrogates now U+FFFD; 1,686 it refused now
+read; `parseFrontmatterFlat` answers as bca24f9e's `parseFrontmatter` on all 21,500.
+
+**Cost, measured** (CPython 3.12.13, Node v26.13.0, best of 7 interleaved, a 1,000-fact store,
+bca24f9e against this tree, pure Python): load 104.76 / 112.75 ms (Node 33.53 / 34.49), `recall`
+4.34 / 4.44 ms (Node 4.34 / 4.25), the SessionStart hook 613.32 / 502.27 ms (Node 104.67 / 105.40);
+in a second run, load 79.75 / 86.64 ms and a `save` 113.19 / 110.86 ms (Node 25.35 / 25.04 and
+65.36 / 64.64). Python's load is about 8% slower: each key now asks whether the store owns it and
+reads its value through one more call. The compiled build's figures are in J103-B6's report.
+
+### J103-B7: a refused grants config is said out loud (owner ruling 2026-12-12)
+
+The question J103-B2 raised ("when a grants config is refused, the server exits 1 and the hooks
+stay silent: add a user-visible warning?"), ruled **yes**. WAS, measured at 35235543 on both
+runtimes (scratch HOME, `extra_stores: ../grant`): the server exited 1 with `bantamkit-mcp: invalid
+memory config <path>: extra_stores must be a list of paths` on stderr (it names the file);
+`SessionStart` injected the project index and logged `warn: "queries: <sentence>"`;
+`UserPromptSubmit` printed nothing and logged an `error` record; `PreToolUse`, `PostToolUse`,
+`PreCompact` and `PostCompact` were unaffected; `Stop` logged `dream-failed`; `--statusline`
+(`bantamkit Unknown ⚪ · event log off`) and the memory CLI (project store only) never read the
+config; `bantamkit_status` was unreachable (no server). The two runtimes agreed throughout.
+
+NOW, one sentence, `grantsRefusedNotice` (`layers.ts`, generated: `_generated/layers.py`), over the
+reader's own refusal (`grantsRefusal`, which asks `loadGrants` and returns its
+`MemoryValidationError` sentence). The hook (`hookadapter.ts`, generated) says it through
+`systemMessage`, Claude Code's user channel, on `SessionStart` always and on `UserPromptSubmit` once
+per session (the session ledger's `grantsNotice`); a refusal is the grants config's exactly when the
+reader, asked again for the store the cwd binds, gives the sentence `Memory.layered` raised, so a
+refused pin keeps its old path. `bantamkit_status` (`status.ts` and `mcpserver.py`, hand-written on
+both sides as before) appends a sixth, on-demand condition `memory-grants-refused` in the same
+sentence (`docs/status.md`, *Amendment J103-B7*). Fail-closed is kept: the prompt arm still recalls
+nothing (`loadGrants`' docstring: a wrong grant is "a mistake to surface at construction, not
+silently drop"; the server refuses to start; `docs/hooks.md` already refused to downgrade a refused
+pin to the walk). Both runtimes moved together; no ruling.
+
+**Pins.** `--suite hooks` `grants-refused: <reason>` over 17 refusal reasons (every sentence the
+reader has: not a file, EACCES, not UTF-8, a tab, a tag, a second document, a null item, a nested
+sequence, an unterminated flow sequence or quoted scalar, a flow mapping, trailing content, not a
+mapping, not a list, a NUL grant, a missing grant, a grant that is a file) and a valid control: four
+hook calls (a prompt, the same prompt, a session start, a prompt in it) whose stdout bytes are
+compared side to side, and a literal per side of every channel, notice and log record.
+`test_hookadapter.py` and `test_status_surface.py` (`grants`), `server.test.mjs` (`a grants config
+refused after startup …`). **Red proof**, a scratch rsync mirror with the seven source files of
+35235543 and the new tests: `--suite hooks` 34 failures (the 17 per-side literal pairs; the
+side-to-side cases agree there, both silent), pytest 2 failed (the 2 controls pass), node 1 failed.
+
+**Moved, measured (sweep, scratch `j103-b7/sweep/sweep.mjs`).** Every surface a grants config
+reaches (the ten hook calls of a session: SessionStart, a prompt twice, a short prompt, PreToolUse,
+PostToolUse twice, PreCompact, PostCompact, Stop; `--statusline`; the server start; the memory CLI
+`list`; `bantamkit_status` after the config is put in place under a running server) over 22 configs
+(no config, two valid ones, the 18 refusals, and a refused `BANTAMKIT_MEMORY_DIR` pin as the
+control): 614 calls. Against 35235543 both runtimes moved on the same calls, all in the refused
+rows: SessionStart and the two prompts (stdout, or the log record) and the status report; nothing
+else, the pin control included. Python and Node answer the same on all 307 pairs before and after
+(the hook-log byte count masked in the status text). The final counts are in J103-B7's report.
+
+**Cost, measured** (CPython 3.12.13, Node v26.13.0, a 20-fact project store and a valid config of
+two grants, one hook process per call end to end, best of 7 interleaved, 35235543 against this
+tree): pure Python SessionStart 415.13 / 400.96 ms, UserPromptSubmit 384.04 / 382.83 ms; Node
+89.29 / 97.04 and 60.87 / 62.27 ms, then in three reruns 96.02 / 101.98, 100.32 / 100.70 and (order
+reversed) 93.58 / 92.92 ms for SessionStart: noise. A valid config costs nothing new: the notice is
+computed only in the `catch` of a binding that already failed. The compiled build's figures are in
+J103-B7's report.
+
+### J103-BX: J103-BR's findings closed (driver decisions 2026-12-12)
+
+J103-BR reviewed job B (J103-B1..B7) and found two defects in job B's own work (M1, M2), one class
+the grants reader misread (M3), and minors (m1-m7), plus two older defects (`links: 5`, Node's
+`FactParseError` name). Each landed with its own commit, a red proof in a scratch rsync mirror of
+a325bb80 (the tree before J103-BX) and, where an answer moves, a CHANGELOG entry and a migration row.
+
+**M1: a `description` or `type` that is a list or a mapping** (migration row 204, npm 81). WAS: read
+by both and rendered by each runtime's own `str()` / `String()` (`['a', 'b']` against `a,b`;
+`{'a': 'b'}` against `[object Object]`), and `type: [project]` failed Python's `lint` and passed
+Node's. NOW `readFact` (`store.ts`) refuses them as J103-B3 refused a non-scalar `name`:
+`malformed fact file <file>: description is not a scalar` / `type is not a scalar` (the memory-keeper
+`metadata.type` the store falls back to as well). The Python adapter `factcodec.held_meta` wrapped
+those collections as `_Opaque` text, so the check passed there; on read it no longer wraps
+`name`/`description`/`type` (`_REFUSED_IF_COLLECTION`) nor `metadata.type`. `status`, `outcome`,
+`created`, `last_recalled` holding a list are untouched (outside the rows: a `created` list still
+renders `['a']` on Python and `a` on Node, as before). **`links: 5`** (older than job B, both
+runtimes): `TypeError: 'int' object is not iterable` out of every read and `save`; NOW a truthy
+`PyScalar` (a number, `true`) is `malformed fact file <file>: links is not a list`, a falsy one is
+still `[]`, a string still reads as its characters (`list()`), as 0.40.
+
+**m1: the writer refuses what the reader refuses** (row 205, npm 82). `formatFact` checks every
+entry before emitting (`refuseUnreadable`, an explicit stack): `{}` at any depth (`cannot emit
+<path>: an empty mapping is written as {}, which does not read back`), a list or mapping inside a
+key the store owns, or a collection as `name` / `description` / `type` (`cannot emit <path>: a list
+or mapping inside a key the store owns does not read back`), and a root key that is an array index
+(`cannot emit key <k>: an array-index key is listed first by Object.entries, so the mapping no longer
+holds its own order`). `YamlEmitError`, as the emitter's other refusals. `[]` is still written.
+
+**m3: a frontmatter line ending in `---` before body text reads again** (row 201 amended). WAS
+read before J103-B6 (the old `split("---\n", 2)` closed at that line's end) and refused since.
+`splitFactText` keeps the first `---\n` after the opening; when it differs from the line-start split,
+the line-start front does not parse and the old one does, the old split is returned. Every file that
+read at bca24f9e reads again.
+
+**m5: the store-load cost J103-B6 added is closed.** `readMapping` reads a same-line value through
+`readSameLine` (no `readValue` call frame for the common `key: value` line), and the owned-key test
+runs only for a value on the following lines (`deep` is computed lazily), `extraOf` once per fact.
+Measured, pure Python, 1,000 facts, best of 7 interleaved, one process per tree: load bca24f9e
+104.44 ms, a325bb80 112.09 ms, this tree 104.38 ms (Node 34.12 / 35.17 / 34.05); `parse_frontmatter`
+per typical fact 46.46-46.72 us (bca24f9e) against 46.86-46.97 us (was 54.46). The compiled rows
+are in J103-BX's report.
+
+**M3: the grants reader refuses what it misread** (row 207, npm 84). `grantconfig.ts`: `unquote`
+accepts only `\\`, `\"`, `\/` and a backslash before a blank, and refuses any other escape in one new
+sentence, `a double-quoted escape other than \\, \", \/ and a backslash before a blank is outside
+this reader` (it was kept as written: `"a\tb"` granted a directory named `a\tb`); `scanScalar`
+refuses a value or item opening with `!`, `&` or `*` (`a tag, an anchor, an alias or a second
+document is outside this reader`, the existing sentence; this also refuses `base: &x a` under a key
+the reader otherwise ignores) and an item that is `-` or opens with `- ` (`a nested sequence is
+outside this reader`); a block item is `-` followed by spaces or the line end only, so `-` + U+00A0
+is not an item (`line <n> is not a root "key: value" mapping entry`). The two comments that said the
+reader refused these were false; they now say what it does.
+
+**M2: reply-native beside the notice** (row 206, npm 83). `userPromptSubmit`'s refused-config branch
+emits the reply-native `additionalContext` (when this prompt produced one) beside the
+`systemMessage`, so the ledger never records as sent what was not printed. **Residual, not named:**
+an error that is NOT a grants refusal is rethrown after the ledger recorded reply-native as sent, as
+before J103-BX.
+
+**m6: the status condition from one source.** `grantsCondition(projectStore)` (`layers.ts`,
+generated into `_generated/layers.py`) maps the bound project store to `{key, sentence}` or null;
+`status.ts` and `mcpserver.py` keep only the binding access. `--suite recall-strings` compares it
+side by side for every config of the family, bound on a valid config that is then replaced
+(`J103-BX the status condition …`), with a literal per side.
+
+**m2, m4.** `divergence.parse_fact` reads through `split_fact_text` and `load_frontmatter` (row 208);
+`native.py`'s docstring names `parseNative` compiled into `_generated/nativefact.py`.
+
+**m7: no change, recorded.** The widened fact reader accepts a plain simple key of 1,100 characters,
+which PyYAML refuses (its simple-key limit is 1,024); no other reading of such a key exists, so the
+codec's answer is kept (`fuzz/hostile.py`, J103-BR: every other hostile document PyYAML refuses is
+refused).
+
+**`FactParseError`'s name** (npm 80). `override name = 'FactParseError'` (`factfile.ts`): Node's
+`String(e)` began `Error: `; the generated Python class's `name` attribute moved alike.
 
 ### Pricing and the job budget (#316 G1, J87-3)
 
@@ -1869,7 +2276,7 @@ fact kept). `test_archive_cli_…` / `test_restore_cli_prints_one_sentence_for_a
 now refuse the move at `os.replace` (the `pyReplace` adapter; `Path.replace` is `os.replace`), not at
 `Path.replace`. No other test changed.
 
-**2. The PyYAML fallback stays** (#315's owner ruling). The `parseFrontmatter` / `formatFact` adapters
+**2. The PyYAML fallback stays** (#315's owner ruling). **J103-B1 (owner ruling R5) removed it:** see *J103-B1: the PyYAML fallback dropped*; what follows is the state before. The `parseFrontmatter` / `formatFact` adapters
 are `factcodec.held_frontmatter` (`load_frontmatter` — the compiled codec, then PyYAML where it
 refuses — converted to the codec's shape; a PyYAML refusal is a JS Error carrying PyYAML's `str(e)`,
 which `readFact`'s catch turns into `malformed fact file <name>: <that>`, the reference's sentence;
@@ -1880,7 +2287,7 @@ shape cannot hold as Python holds it is carried OPAQUE (`factcodec._Opaque`, a `
 collection met twice (written back as PyYAML's anchor and alias), a dict with a non-text key, and a
 list or dict where the store prints the value (`name`, `description`, `type`, the stamps, the
 lifecycle fields, a `links` item, a `metadata` value), so the index line still prints Python's
-`['a', 'b']` and not JS's `a,b`. The #120 rulings and the malformed-message rulings are unchanged
+`['a', 'b']` and not JS's `a,b` (**J103-B3:** not for a READ `name` any more: a list or mapping `name` makes the file malformed on both runtimes). The #120 rulings and the malformed-message rulings are unchanged
 (`--suite store`: none STALE).
 
 **3. `snapshot()` stays Python-only**, hand-written in the shim on the generated `candidates` /
@@ -2064,6 +2471,8 @@ byte comparison (`ts2py/committed/queries.py`) and the sha256 header
 (`test_generated_module_names_the_typescript_on_disk[queries.py]`) each red once on a scratch edit.
 
 ### The layers (#316 G3 U3, J89-5b): generated, the config read kept on PyYAML
+
+**Superseded in part by J103-B2 (below): the config read is generated too, PyYAML is gone from it.**
 
 Since J89-5b `bantamkit.memory.layers` runs `_generated/layers.py`, compiled from
 `runtime-ts/src/memory/layers.ts` in the G1/G2/G3 call (it imports the compiled store). The
@@ -2636,7 +3045,7 @@ reached a private: `test_touch_graph.py` reads `idx._loaded()["shards"]`, which 
 generated head's `shards` (no test was rewritten).
 
 **What the generated index reads through an adapter.** `parseNative` stays the adapter onto
-`divergence.parse_fact` (the #228 row above: the reference's index keeps reading a native file with
+`divergence.parse_fact` (**J103-B1: retired; `storage/nativefact.ts` is compiled and reads with the codec, as Node does**) (the #228 row above: the reference's index keeps reading a native file with
 PyYAML); since the generated index reads a native file's `links` and `tags` from `parseNative`'s
 `meta`, the adapter now carries it, as the reference's `_secondary` read it. The realpath an index
 is named by stays `os.path.realpath` (`nodeRealpath`, below); `extractRefs` / `factRefs` are

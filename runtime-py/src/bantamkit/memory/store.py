@@ -64,7 +64,9 @@ if TYPE_CHECKING:
 
 # ---------------------------------------------------------------- constants, Python-shaped
 
-VALID_TYPES = set(_g.VALID_TYPES)
+# A sorted TUPLE, the generated value as it is (J103-B3, J102-C row 12), as Node's readonly
+# array. It was a set, iterated in an order that moved with PYTHONHASHSEED.
+VALID_TYPES = tuple(_g.VALID_TYPES)
 VALID_OUTCOMES = tuple(_g.VALID_OUTCOMES)
 VALID_STATUSES = tuple(_g.VALID_STATUSES)
 #: The two types a lesson's outcome applies to (#219). `user` and `reference` have none.

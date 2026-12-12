@@ -457,7 +457,7 @@ fn stat_adapters_equal_the_bigint_stats() {
 const FRONT: &str = r#"
 import os, sys
 sys.path.insert(0, sys.argv[1])
-from bantamkit._generated import _ts2py_adapters as A
+from bantamkit._generated import nativefact as N
 
 base = sys.argv[2]
 cases = {
@@ -472,7 +472,14 @@ for name, text in cases.items():
     p = os.path.join(base, name)
     with open(p, "w", newline="") as fh:
         fh.write(text)
-    got = A.parse_native(p)
+    try:
+        got = N.parse_native(p)
+    except Exception as e:  # J103-B1: the codec refuses a flow mapping, as Node's parseNative does
+        if name == "flow.md" and "starts a flow mapping" in str(e):
+            continue
+        bad += 1
+        print("ERR", name, e)
+        continue
     with open(p, encoding="utf-8") as fh:
         parts = fh.read().split("---\n", 2)
     want = parts[1] if len(parts) == 3 else ""
@@ -484,7 +491,8 @@ print("bad", bad)
 
 #[test]
 fn parse_native_front_is_the_text_it_split() {
-    // The bantamkit package itself: the adapter reads through `divergence.parse_fact`.
+    // The bantamkit package itself: since J103-B1 the compiled `nativefact.parse_native` (adapter
+    // 63, onto `divergence.parse_fact`, retired); a flow mapping is refused, as on Node.
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-py/src");
     let dir = scratch("j90pf-front");
     let out = run_python(FRONT, &[src.to_str().unwrap(), dir.to_str().unwrap()]);
