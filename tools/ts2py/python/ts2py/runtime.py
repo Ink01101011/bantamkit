@@ -2344,7 +2344,8 @@ def _js_m_toString(receiver, radix=_JS_UNDEFINED):
         # two as zeros (its digits are those of the double's nearest neighbours, not exact).
         if abs(value) > 2**53 and base not in (2, 4, 8, 16, 32):
             raise TypeError(
-                "ts2py: .toString(radix) of an integer past 2^53 in this radix is outside the subset"
+                "ts2py: .toString(radix) of an integer past 2^53 in this radix"
+                " is outside the subset"
             )
         return _js_int_to_radix(int(value), int(base))
     if isinstance(receiver, (str, bool, list)) or receiver is None or isinstance(receiver, dict):
@@ -3728,7 +3729,9 @@ def _js_m_matchAll(receiver, pattern):
     if isinstance(pattern, _js_re.Pattern):
         raise _JsTypeError("String.prototype.matchAll called with a non-global RegExp argument")
     if not isinstance(pattern, _JsGlobalRegExp):
-        raise TypeError("ts2py: .matchAll() of anything but a g regex literal is outside the subset")
+        raise TypeError(
+            "ts2py: .matchAll() of anything but a g regex literal is outside the subset"
+        )
     units = _js_code_units(text)
     compiled = pattern.pattern
     found = []
