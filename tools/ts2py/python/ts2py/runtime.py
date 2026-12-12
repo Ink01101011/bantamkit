@@ -2655,14 +2655,17 @@ class _JsPyArgsError(_JsError):
         Exception.__init__(self, *args)
         if args:
             first = args[0]
-            try:
-                message = _js_str(first)
-            except TypeError:
-                message = str(first)
-            self.message = message
+            if type(first) is str:
+                message = first
+            else:
+                try:
+                    message = _js_str(first)
+                except TypeError:
+                    message = str(first)
+            # A new instance is never frozen: `_JsObject.__setattr__`'s check is not needed.
+            object.__setattr__(self, "message", message)
 
-    def __str__(self):
-        return Exception.__str__(self)
+    __str__ = Exception.__str__
 
 
 def _js_class_doc(cls, doc):
