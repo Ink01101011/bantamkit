@@ -6886,3 +6886,16 @@ validate today). Node's answers did not move. `ENGINE_LAZY` is empty. Enforced b
 `check_schema/lazy under draft 4: ...` rows of `--suite validate` and the gated row's words. Red
 proof over 49af07b2: 11 failures (the 10 reached rows and the gated word case). CHANGELOG *Changed
 (Python)* 231, migration row 231.
+
+**F4 (iv): a `$ref` cycle.** Was: `{"$ref": "#"}` (9 of J103-D6's swept `schema_error` calls)
+recursed until the host stopped it: Python `RecursionError`, Node `RangeError`, both escaping a
+public call. Now both answer one sentence, `schemacheck.refCycleSentence` (written once), as
+`PyJsonSchemaRefusal`: Python's `_schema_failure` catches `RecursionError`, Node's `schemaFailure`
+catches only V8's stack overflow (`RangeError` with `Maximum call stack size exceeded`; any other
+`RangeError` escapes). The catch is at the engine's boundary, not a static cycle check, so a cycle
+no instance reaches (`{"anyOf": [true, {"$ref": "#"}]}`) still answers as before on both, and no
+answer outside the cycle moved. Measured limit: the sentence also covers a finite schema nested
+past either host's stack; where the two hosts' depths differ that was, and stays, a difference of
+the bit (not swept here). Enforced by 13 `schema_error/$ref cycle: ...` rows of `--suite validate`.
+Red proof over 49af07b2: 11 failures (the two never-reached rows agree there). CHANGELOG *Changed
+(Python)* 232, migration row 232; *Changed (npm)* 107.

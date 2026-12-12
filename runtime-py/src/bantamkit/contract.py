@@ -188,6 +188,10 @@ def _schema_failure(instance: object, schema: object, draft: int) -> tuple | Non
         error = jsonschema.exceptions.best_match(cls(schema).iter_errors(instance))
     except _PatternRefusal as e:
         raise PyJsonSchemaRefusal(str(e)) from None
+    except RecursionError:
+        # J103-DX (F4 (iv)): a `$ref` cycle (`{"$ref": "#"}`) or a schema past the interpreter's
+        # recursion limit is answered with Node's sentence (`RangeError` there), not raised.
+        raise PyJsonSchemaRefusal(_schemacheck.ref_cycle_sentence()) from None
     except _WrappedReferencingError as e:
         wrapped = e._wrapped
         if isinstance(wrapped, PointerToNowhere):

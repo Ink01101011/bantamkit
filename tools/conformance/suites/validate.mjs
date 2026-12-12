@@ -1108,6 +1108,39 @@ export async function run(ctx) {
     cases.push({ name: `check_schema/lazy under draft 4: ${nm} (J103-DX, F4 (iii))`, kind: 'string', expected: answer(pyLazy[i]), actual: node });
   }
 
+  // J103-DX (review finding F4 (iv)): a `$ref` that leads back to a schema applied to the SAME
+  // instance never ends. Python raised `RecursionError`, Node `RangeError`; both now answer
+  // `schemacheck.refCycleSentence`, as a reference to nowhere is answered.
+  const CYCLES = [
+    ["$ref \"#\" at the root", "{\"$ref\": \"#\"}", "null"],
+    ["$ref \"\" at the root", "{\"$ref\": \"\"}", "{}"],
+    ["under draft 4", "{\"$schema\": \"http://json-schema.org/draft-04/schema#\", \"$ref\": \"#\"}", "[]"],
+    ["under draft 7, $ref \"\"", "{\"$schema\": \"http://json-schema.org/draft-07/schema#\", \"$ref\": \"\"}", "1"],
+    ["under 2019-09", "{\"$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$ref\": \"#\"}", "1"],
+    ["under 2020-12", "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"$ref\": \"#\"}", "1"],
+    ["two $defs that refer to each other", "{\"$defs\": {\"a\": {\"$ref\": \"#/$defs/b\"}, \"b\": {\"$ref\": \"#/$defs/a\"}}, \"$ref\": \"#/$defs/a\"}", "{}"],
+    ["unevaluatedProperties beside the cycle", "{\"unevaluatedProperties\": false, \"$ref\": \"#\"}", "{\"a\": 1}"],
+    ["unevaluatedItems beside the cycle (2019-09)", "{\"$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"unevaluatedItems\": false, \"$ref\": \"#\"}", "[1]"],
+    ["anyOf meets true first: never reached, answers", "{\"anyOf\": [true, {\"$ref\": \"#\"}]}", "1"],
+    ["anyOf meets false first: reached", "{\"anyOf\": [false, {\"$ref\": \"#\"}]}", "1"],
+    ["a recursive schema that moves into the output: answers", "{\"type\": \"object\", \"properties\": {\"c\": {\"$ref\": \"#\"}}}", "{\"c\": {\"c\": {\"c\": 1}}}"],
+    ["with an $id beside it", "{\"$schema\": \"http://json-schema.org/draft-07/schema#\", \"$id\": \"https://x/y\", \"$ref\": \"#\"}", "{}"],
+  ];
+  const pyCycles = ctx.runPython(REF, {
+    op: 'schema_error',
+    cases: CYCLES.map(([, schema, output]) => ({ schema: b64(schema), output: b64(output) })),
+  }).results;
+  for (let i = 0; i < CYCLES.length; i += 1) {
+    const [nm, schema, output] = CYCLES[i];
+    let node;
+    try {
+      node = nodeAnswer(contract.schemaError(output, pyjson.parseJson(schema)));
+    } catch (e) {
+      node = `${e.name}: ${e.message}`;
+    }
+    cases.push({ name: `schema_error/$ref cycle: ${nm} (J103-DX, F4 (iv))`, kind: 'string', expected: answer(pyCycles[i]), actual: node });
+  }
+
   // AMENDED (job65 J65-7, #131). Until this job this was `ruling: a Python-only regex in a
   // branch that never fires`: `checkSchema` compiled `pattern` as a JS RegExp, so `(?P<x>a)` —
   // valid `re` — raised here while Python answered `(valid)`. The issue, filed against the

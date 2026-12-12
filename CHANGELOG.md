@@ -852,6 +852,11 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     raises `PyJsonSchemaUnsupported: jsonschema seam: pattern "[a-" is not a regular expression:
     unterminated character set`. A `$ref` no instance reaches and a key no property meets still
     answer as before.
+232. **A `$ref` cycle is answered, not raised** (#316 G11, J103-DX, review finding F4 (iv)).
+    `schema_error("null", {"$ref": "#"})` (any `$ref` that leads back to a schema applied to the
+    same value, under every dialect) raised `RecursionError: maximum recursion depth exceeded` and
+    now returns `the schema refers back to itself without moving into the output (a $ref cycle such as {"$ref": "#"}), or nests deeper than this validator follows, so no output can be checked against it`; a schema nested past the interpreter's recursion limit returns the same.
+    `validate_json` answers it as it answers a reference to nowhere.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1320,6 +1325,10 @@ Node v26.13.0, with the same input:
     refuses, as the Python package answered it. A schema refused already for another keyword is
     refused for the first keyword in its order the check refuses (`{title: 3, minLength: -1}`
     names `title`).
+107. **A `$ref` cycle is answered, not thrown** (#316 G11, J103-DX, review finding F4 (iv)).
+    `schemaError('null', {$ref: '#'})` threw `RangeError: Maximum call stack size exceeded` and
+    now returns `the schema refers back to itself without moving into the output (a $ref cycle such as {"$ref": "#"}), or nests deeper than this validator follows, so no output can be checked against it`, as the Python package does; a schema nested past the stack returns the
+    same. Any other `RangeError` still escapes.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

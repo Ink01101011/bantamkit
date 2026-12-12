@@ -84,6 +84,7 @@ import {
   patternNotRegexSentence,
   pointerToNowhereSentence,
   prepareSchema,
+  refCycleSentence,
   refNotStringSentence,
   pyEqual,
   requirePyValue,
@@ -2013,6 +2014,10 @@ export interface SchemaFailure {
   instance: PyValue;
 }
 
+/** V8's stack overflow (`RangeError: Maximum call stack size exceeded`), and nothing else. */
+const isStackOverflow = (e: unknown): boolean =>
+  e instanceof RangeError && e.message === 'Maximum call stack size exceeded';
+
 /**
  * `[[adapter]]` `schemaFailure` (J103-D6): the ENGINE, run on a schema `schemacheck.prepareSchema`
  * has already checked, under `draft`: `best_match(cls(schema).iter_errors(instance))` with the
@@ -2027,6 +2032,11 @@ export function schemaFailure(instance: PyValue, schema: PyValue, draft: Draft):
     const error = bestMatch(iterErrors(instance, schema, { root: schema, draft, rootDraft: draft }));
     if (error === null) return null;
     return { path: absolutePath(error), message: error.message, instance: error.instance };
+  } catch (e) {
+    // J103-DX (F4 (iv)): a `$ref` cycle (or a schema past the stack) is answered, as `jsonschema`'s
+    // `RecursionError` is on Python (`contract.py`, `_schema_failure`); any other `RangeError` escapes.
+    if (isStackOverflow(e)) throw new PyJsonSchemaRefusal(refCycleSentence());
+    throw e;
   } finally {
     patternClock = outer;
   }

@@ -202,6 +202,19 @@ export function refNotStringSentence(keyword: string, kind: string): string {
   return `${keyword} must be a string, got ${kind}`;
 }
 
+/**
+ * The sentence both runtimes answer when the engine recurses past the host's stack: a `$ref` that
+ * leads back to a schema applied to the same instance (`{"$ref": "#"}`), or a schema nested deeper
+ * than the host follows (J103-DX, review finding F4 (iv): Python raised `RecursionError`, Node
+ * `RangeError`).
+ */
+export function refCycleSentence(): string {
+  return (
+    'the schema refers back to itself without moving into the output (a $ref cycle such as ' +
+    '{"$ref": "#"}), or nests deeper than this validator follows, so no output can be checked against it'
+  );
+}
+
 /** The sentence both runtimes answer for a JSON pointer `#<pointer>` that reaches nothing. */
 export function pointerToNowhereSentence(pointer: string): string {
   return `the reference ${JSON.stringify(`#${pointer}`)} points at nothing in this schema`;
