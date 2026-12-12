@@ -410,17 +410,33 @@ test('the default shape is currentInstall()’s, and this tree is a checkout', a
   });
 });
 
-test('an install shape that cannot be derived is a refusal, not a guessed command', async () => {
+test('an install shape that cannot be derived inside an npx cache is a refusal, not a guessed command', async () => {
   const { Undetermined } = await import('../dist/mcp/identity.js');
   await withHome(async (h) => {
     const shape = () => {
-      throw new Undetermined('this install records its origin as git+https://example/x');
+      throw new Undetermined('this install records its origin as git+https://example/x', true);
     };
     assert.throws(
       () => h.installSelf('cursor', false, { shape, installer: mustNotInstall }),
       (e) => e instanceof h.InstallError && e.message.includes('git+https://example/x'),
     );
     assert.ok(!existsSync(h.hostConfigPath('cursor')));
+  });
+});
+
+// #316 J103-AY (J103-AR (3e)): outside an npx cache the command is this build's own `cli.js`,
+// which needs no origin, so the entry is written as the reference writes it from a git install.
+test('an install shape that cannot be derived outside an npx cache still writes this build', async () => {
+  const { Undetermined } = await import('../dist/mcp/identity.js');
+  await withHome(async (h) => {
+    const shape = () => {
+      throw new Undetermined('this install records its origin as git+https://example/x');
+    };
+    h.installSelf('cursor', false, { shape, installer: mustNotInstall });
+    assert.deepEqual(readJson(h.hostConfigPath('cursor')).mcpServers.bantamkit, {
+      command: process.execPath,
+      args: [OWN_CLI],
+    });
   });
 });
 

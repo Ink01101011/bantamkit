@@ -56,8 +56,20 @@ export const SERVER_NAME = 'bantamkit';
  * Exported since job46: `bantamkit_status` has to distinguish "this install could not be
  * classified" — which is a REPORTED gap and not a degraded server — from a real fault, and
  * `instanceof` is the only way to do that without matching on a message.
+ *
+ * `inNpxCache` (#316 J103-AY, J103-AR (3e)): whether the install whose origin could not be read
+ * sits in an `npx` cache, which npm records (`_npx`) without the origin. `--install` needs only
+ * that: outside one it writes this build's own command, as the reference does; inside one it
+ * refuses, since the kept install it would make is not this build (J103-AR (3c)).
  */
-export class Undetermined extends Error {}
+export class Undetermined extends Error {
+  constructor(
+    message: string,
+    readonly inNpxCache: boolean = false,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * The shape an underivable fact takes on the wire — `RB-P51`, unchanged from Python.
@@ -497,29 +509,60 @@ function isNpxProject(projectRoot: string): boolean {
   return manifest !== null && typeof manifest['_npx'] === 'object' && manifest['_npx'] !== null;
 }
 
+/**
+ * The reference's refusal for an origin that is neither a package index nor a path here, which
+ * both runtimes give in the same words (a git origin, and an explicit tarball URL: D2 below).
+ */
+function neitherIndexNorPath(recorded: string): Undetermined {
+  return new Undetermined(
+    `this install records its origin as ${recorded}, which is neither a package index nor a ` +
+      `path on this machine, so its shape is not one of ${INSTALL_SHAPES.join(', ')}. A git ` +
+      'or http origin is updated by reinstalling from that same URL.',
+  );
+}
+
+/**
+ * What the project that installed this package asked for, from its own `package.json`: the spec
+ * npm was handed (`^1.0.0`, `file:../x.tgz`, `https://…/x.tgz`), or `null` when the project has no
+ * manifest or does not name the package.
+ */
+function dependencySpec(projectRoot: string, name: string): string | null {
+  const manifest = readJsonObject(join(projectRoot, 'package.json'));
+  if (manifest === null) return null;
+  for (const field of ['dependencies', 'optionalDependencies', 'devDependencies', 'peerDependencies']) {
+    const table = manifest[field];
+    if (typeof table !== 'object' || table === null || Array.isArray(table)) continue;
+    const spec = (table as Record<string, unknown>)[name];
+    if (typeof spec === 'string') return spec;
+  }
+  return null;
+}
+
 /** The origin npm wrote down, as one of the five words. */
-function originFromEntry(entry: Record<string, unknown>, projectRoot: string): Install {
+function originFromEntry(entry: Record<string, unknown>, place: Installed): Install {
+  const projectRoot = place.projectRoot;
   const raw = entry['resolved'];
   const recorded = typeof raw === 'string' ? raw : '';
   if (entry['link'] === true && recorded !== '') {
     // A link entry carries a bare relative path with no `file:` prefix at all (measured).
     return { shape: 'linked', source: resolve(projectRoot, recorded), sourceReason: '' };
   }
-  // AN http(s) ORIGIN IS `registry` AND NOT A REFUSAL, which is where this parts company with
-  // the reference. There, an http `direct_url.json` is underivable; here the registry IS an
-  // https URL, and telling a published tarball URL from the configured index would mean
-  // knowing which index was configured — a guess. Either way the origin is REMOTE, so it can
-  // never be the dangling-local-path defect this surface exists for, and the route out is a
-  // reinstall by name.
-  if (/^https?:\/\//i.test(recorded)) return REGISTRY();
+  // AN http(s) ORIGIN (F21 D2, #316 J103-AY on J103-AR's probes). npm writes the same https
+  // `resolved` URL for a registry install and for an explicit tarball URL, but the project that
+  // asked for it says which in its own `package.json`: `"bantamkit-mcp": "^1.0.0"` against
+  // `"bantamkit-mcp": "http://…/bantamkit-mcp-1.0.0.tgz"` (measured, npm 11.6.2, a loopback
+  // registry). An explicit URL is refused in the reference's sentence, as an http `direct_url.json`
+  // is there; a range, or a project that names no spec, is `registry`.
+  if (/^https?:\/\//i.test(recorded)) {
+    const name = place.key.slice(place.key.lastIndexOf(`${NODE_MODULES}/`) + NODE_MODULES.length + 1);
+    const spec = dependencySpec(projectRoot, name);
+    if (spec !== null && /^https?:\/\//i.test(spec)) throw neitherIndexNorPath(recorded);
+    return REGISTRY();
+  }
   const path = localOriginPath(recorded, projectRoot);
   if (path !== null) return { shape: 'local-file', source: path, sourceReason: '' };
   if (recorded === '') return REGISTRY();
-  throw new Undetermined(
-    `this install records its origin as ${recorded}, which is neither a package index nor a ` +
-      `path on this machine, so its shape is not one of ${INSTALL_SHAPES.join(', ')}. A git ` +
-      'or http origin is updated by reinstalling from that same URL.',
-  );
+  throw neitherIndexNorPath(recorded);
 }
 
 /** Every path a symlink chain passes through, starting with the one it was handed. */
@@ -587,17 +630,22 @@ function servedThroughNodeModules(entryPath: string, packageRoot: string, name: 
  */
 export function deriveInstall(runningFile: string, entryPath: string | null): Install {
   const owner = packageRootFor(dirname(resolve(runningFile)));
-  if (owner === null) {
-    throw new Undetermined(
-      `no package.json owns ${runningFile}, so there is no installer record to read and this ` +
-        'build cannot say where it came from.',
-    );
-  }
+  // NO package.json ABOVE THE RUNNING FILE (F21 D3, #316 J103-AY on J103-AR's probes): Node 26
+  // loads and runs such a build, and no installer put it there, so it is what the reference calls
+  // a tree on its import path that no installer RECORD lists: a `checkout`. It was refused.
+  if (owner === null) return { shape: 'checkout', source: null, sourceReason: CHECKOUT_REASON };
   const places = nodeModulesAncestors(owner.root);
   for (const place of places) {
     const entry = lockfileEntry(place);
     if (entry === null) continue;
-    return withEnvironment(originFromEntry(entry, place.projectRoot), places);
+    let origin: Install;
+    try {
+      origin = originFromEntry(entry, place);
+    } catch (e) {
+      if (!(e instanceof Undetermined)) throw e;
+      throw new Undetermined(e.message, places.some((p) => isNpxProject(p.projectRoot)));
+    }
+    return withEnvironment(origin, places);
   }
   // Under `node_modules` with no record anywhere: the global-install shape measured above. The
   // ABSENCE is positive evidence, because the two alternatives both leave a trace — a `file:`

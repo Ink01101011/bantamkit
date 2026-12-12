@@ -486,7 +486,11 @@ const UNDETERMINED_INSTALL_RULING =
   '`npm install --prefix` of THIS version from the registry, not the git build that is running), ' +
   'so it REFUSES `--install` rather than guess. `pipx run` and `uvx` leave no such record, so the ' +
   'reference can never know it is in a throwaway environment and records the interpreter it runs ' +
-  'as, which is all it has. The evidence the port refuses on cannot exist on the reference. This ' +
+  'as, which is all it has (measured by #316 J103-AY: a venv laid out as `pipx run`\'s cache ' +
+  'with a git `direct_url.json` answers `_Undetermined` with the same sentence, and `--install ' +
+  'cursor` exits 0 recording `<venv>/bin/python -m bantamkit.mcpserver`; `pipx run` itself cannot ' +
+  'run offline). The evidence the port refuses on cannot exist on the reference. Outside an `npx` ' +
+  'cache the port writes the entry as the reference does (J103-AY, a separate arm). This ' +
   'is a refusal on ONE side, so the refusal bit and the written file are pinned PER SIDE, unruled, ' +
   'beside this: a ruling only proves the two still differ, never that the port still refuses.';
 
@@ -1158,7 +1162,7 @@ function npmStub(scratch, version) {
   };
 }
 
-function npxCacheSandbox(scratch, name, resolved, keptVersion = PORT_VERSION) {
+function npxCacheSandbox(scratch, name, resolved, keptVersion = PORT_VERSION, npx = true) {
   const root = join(scratch, `install-${name}`);
   rmSync(root, { recursive: true, force: true });
   const project = join(root, 'npx-project');
@@ -1169,7 +1173,13 @@ function npxCacheSandbox(scratch, name, resolved, keptVersion = PORT_VERSION) {
   symlinkSync(join(repoRoot, 'runtime-ts', 'node_modules'), join(pkg, 'node_modules'), 'junction');
   writeFileSync(
     join(project, 'package.json'),
-    `${JSON.stringify({ dependencies: { 'bantamkit-mcp': PORT_VERSION }, _npx: { packages: [`bantamkit-mcp@${PORT_VERSION}`] } })}\n`,
+    // `npx: false` (#316 J103-AY, J103-AR (3e)): an ordinary project that asked npm for this
+    // origin, with no `_npx` record.
+    `${JSON.stringify(
+      npx
+        ? { dependencies: { 'bantamkit-mcp': PORT_VERSION }, _npx: { packages: [`bantamkit-mcp@${PORT_VERSION}`] } }
+        : { name: 'proj', version: '1.0.0', dependencies: { 'bantamkit-mcp': resolved } },
+    )}\n`,
   );
   writeFileSync(
     join(project, 'node_modules', '.package-lock.json'),
@@ -1853,6 +1863,15 @@ function matrix(scratch) {
       origin: UNDETERMINED_ORIGIN,
       ...npxCacheSandbox(scratch, 'npx-git', UNDETERMINED_ORIGIN),
     },
+    // (3e), #316 J103-AY on J103-AR: the same git origin in an ordinary project, outside any
+    // `npx` cache. The port's command is its own `cli.js` for every shape but `ephemeral`, so it
+    // needs no origin and writes the entry, as the reference does from a git install.
+    {
+      label: 'install-cursor-from-a-git-install-outside-an-npx-cache',
+      argv: ['--install', 'cursor'],
+      shape: 'install',
+      ...npxCacheSandbox(scratch, 'git-project', UNDETERMINED_ORIGIN, null, false),
+    },
     // A config that does not parse. Both runtimes refuse and neither writes, and since J65-18
     // (#118) the REASON after the colon is the same sentence on both — the port parses with its
     // CPython-decoder port — so stderr is compared as bytes; see `PARSE_ERROR_RULING` (retired).
@@ -2170,6 +2189,24 @@ export async function run(ctx) {
     } else if (spec.shape === 'assets') cases.push(...assetsRootCases(spec.label, py, node, ASSETS_ROOT_RULING));
     else if (spec.shape === 'install') {
       cases.push(...installCases(spec.label, py, node, spec.homes, INSTALL_RULING, spec.stderrRuling ?? null));
+      if (spec.label === 'install-cursor-from-a-git-install-outside-an-npx-cache') {
+        // The behaviour, per side against this file: both write, and the port records the
+        // `cli.js` it runs from (J103-AY). It refused here with `could not tell how this install
+        // was made` until J103-AY.
+        const wrote = (home) => existsSync(join(home, '.cursor', 'mcp.json'));
+        cases.push({
+          name: `${spec.label}/PINNED PER SIDE: both write the entry, each naming its own process`,
+          kind: 'json',
+          expected: {
+            python: { exit: 0, wroteConfig: true, command: '  command: <PYTHON> -m bantamkit.mcpserver' },
+            node: { exit: 0, wroteConfig: true, command: `  command: <NODE> ${spec.cli}` },
+          },
+          actual: {
+            python: { exit: py.exit, wroteConfig: wrote(spec.homes.py), command: maskedCommandLine(py.stdout, spec.homes.py, pythonResolved) },
+            node: { exit: node.exit, wroteConfig: wrote(spec.homes.node), command: maskedCommandLine(node.stdout, spec.homes.node, pythonResolved) },
+          },
+        });
+      }
       if (spec.label === 'install-cursor') {
         // THE RULING ABOVE ONLY PROVES THE TWO LINES DIFFER. This is what each line IS, against
         // text in this file: a port that went back to `npx -y bantamkit-mcp` would still differ

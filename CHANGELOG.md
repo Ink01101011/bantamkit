@@ -1259,6 +1259,18 @@ Node v26.13.0, with the same input:
     `iso-8859-8-i`, ...), `iso-2022-jp`, `utf-16` under a name that is not expat's own (`utf16`)
     and the multi-byte names no WHATWG label shares. An optional relationships or styles part in
     such an encoding is skipped, as a broken one is.
+44. **The install shape and `--install` answer as the Python package does where npm records
+    the same evidence** (#316, J103-AY on J103-AR's F21 probes (3a), (3b), (3e); no Python
+    answer moves). An https `resolved` origin whose project asked for it by URL
+    (`"bantamkit-mcp": "https://…/x.tgz"` in its `package.json`) is refused in the reference's
+    sentence (`this install records its origin as <url>, which is neither a package index nor a
+    path on this machine, …`), where it was `registry`; a version range, or no spec, stays
+    `registry`, and so does an `npm install -g` from a URL, which records no spec anywhere (the
+    one ruling left). A build with no `package.json` above it is `checkout`, where it was refused.
+    `--install <host>` from an install whose origin cannot be read (a git URL) writes this build's
+    own `<node> <dist/cli.js>` outside an `npx` cache, as the reference writes its own command
+    from a git install, where it refused with `--install could not tell how this install was
+    made`; inside an `npx` cache it still refuses.
 
 60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
     J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that

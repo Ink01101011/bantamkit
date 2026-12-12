@@ -98,7 +98,7 @@ function pythonCheckout(root) {
  * ABSENCE is the evidence. `npx: true` adds the `_npx` marker npm writes into the cache
  * project's own `package.json`, which is a record and not a directory name.
  */
-function nodeInstalled(project, { entry = null, npx = false } = {}) {
+function nodeInstalled(project, { entry = null, npx = false, spec = null, manifest = true } = {}) {
   const packageRoot = join(project, 'node_modules', 'bantamkit-mcp');
   writeJson(join(packageRoot, 'package.json'), { name: 'bantamkit-mcp', version: '0.25.0' });
   const running = join(packageRoot, 'dist', 'mcp', 'identity.js');
@@ -111,12 +111,18 @@ function nodeInstalled(project, { entry = null, npx = false } = {}) {
       packages: { 'node_modules/bantamkit-mcp': entry },
     });
   }
-  writeJson(
-    join(project, 'package.json'),
-    npx
-      ? { dependencies: { 'bantamkit-mcp': 'file:../x.tgz' }, _npx: { packages: ['./x.tgz'] } }
-      : { name: 'proj', version: '1.0.0' },
-  );
+  // `spec`: what the project asked npm for (J103-AY, F21 D2). `manifest: false`: no project
+  // `package.json` at all, the `npm install -g` shape (npm -g writes none; J103-AR (3a)).
+  if (manifest) {
+    writeJson(
+      join(project, 'package.json'),
+      npx
+        ? { dependencies: { 'bantamkit-mcp': 'file:../x.tgz' }, _npx: { packages: ['./x.tgz'] } }
+        : spec !== null
+          ? { name: 'proj', version: '1.0.0', dependencies: { 'bantamkit-mcp': spec } }
+          : { name: 'proj', version: '1.0.0' },
+    );
+  }
   return { running, entry: null };
 }
 
@@ -231,15 +237,30 @@ function buildScenarios(root) {
     nd('git-origin', { entry: { version: '0.25.0', resolved: gitOrigin } }),
   );
 
-  // ------------------------------------------------------- the three deliberate divergences
-
-  // D2: an `http(s)` origin. The reference refuses it; on the port the registry IS an https
-  // URL, so the same record is `registry`.
+  // D2 (#316 J103-AY, on J103-AR (3a)): an explicit http(s) archive URL. pip records it in
+  // `direct_url.json`; npm writes the same https `resolved` for a registry install, but the
+  // project's own `package.json` keeps the spec it was handed, the URL. Both refuse alike.
   const httpOrigin = 'https://registry.npmjs.org/bantamkit-mcp/-/bantamkit-mcp-0.25.0.tgz';
   add(
     'http-origin',
     py('http-origin', { directUrl: { url: httpOrigin, archive_info: {} } }),
-    nd('http-origin', { entry: { version: '0.25.0', resolved: httpOrigin } }),
+    nd('http-origin', { entry: { version: '0.25.0', resolved: httpOrigin }, spec: httpOrigin }),
+  );
+  // ... and the same https `resolved` under a version range is a registry install on both.
+  add(
+    'registry-range',
+    py('registry-range'),
+    nd('registry-range', { entry: { version: '0.25.0', resolved: httpOrigin }, spec: '^0.25.0' }),
+  );
+
+  // ------------------------------------------------------- the deliberate divergences
+
+  // D2 under `npm install -g`: no project manifest records the spec (npm -g writes none), so
+  // the port cannot tell a URL install from a registry one and answers `registry`.
+  add(
+    'http-origin-global',
+    py('http-origin-global', { directUrl: { url: httpOrigin, archive_info: {} } }),
+    nd('http-origin-global', { entry: { version: '0.25.0', resolved: httpOrigin }, manifest: false }),
   );
 
   // D1: an `npx` cache filled from a tarball that is gone. Shape is the ENVIRONMENT and the
@@ -255,8 +276,9 @@ function buildScenarios(root) {
     }),
   );
 
-  // D3: no `package.json` anywhere above the running file. The reference does not need one
-  // and falls through to `checkout`; the port cannot identify the package at all and refuses.
+  // D3 (#316 J103-AY, on J103-AR (3b)): no `package.json` anywhere above the running file.
+  // Node runs such a build and no installer put it there: `checkout` on both, as a tree on
+  // `sys.path` no installer RECORD lists is on the reference.
   add('unowned-file', pythonCheckout(join(root, 'py', 'unowned-file')), nodeUnowned(join(root, 'node', 'unowned-file')));
 
   return { scenarios, origins: { liveArchive, liveTree, goneArchive, underAFile, denied, behindADeniedDirectory } };
@@ -344,6 +366,9 @@ export async function run(ctx) {
     'linked',
     'checkout',
     'git-origin',
+    'http-origin',
+    'registry-range',
+    'unowned-file',
   ];
   for (const id of AGREE) {
     const [py, nd] = pair(id);
@@ -353,7 +378,7 @@ export async function run(ctx) {
     // themselves are compared — ruled, and then unruled on the halves the ruling does not
     // license — in the divergence block below. Every other field of every other scenario
     // reaches this comparison as the runtime produced it.
-    const compared = (answer) => (id === 'registry' ? { ...answer, source_reason: '<compared in the D4 block>' } : answer);
+    const compared = (answer) => (id === 'registry' || id === 'registry-range' ? { ...answer, source_reason: '<compared in the D4 block>' } : answer);
     cases.push({
       name: `install: ${id} — the same shape, origin, reason and condition on both sides`,
       kind: 'json',
@@ -461,10 +486,11 @@ export async function run(ctx) {
   //
   // Two cases, and the split is deliberate. The differential covers every scenario the two
   // runtimes are supposed to answer the same way about — including `git-origin`, where both
-  // refuse — and it is NOT narrowed around the ruled pair: `http-origin` and `unowned-file`
-  // are held out because they are the divergence itself, and they are pinned per side just
-  // below, against a literal, where a differential could never see them at all.
-  const RULED_REFUSALS = new Set(['http-origin', 'unowned-file']);
+  // refuse — and it is NOT narrowed around the ruled pair: `http-origin-global` is held out
+  // because it is the divergence itself, and it is pinned per side just below, against a
+  // literal, where a differential could never see it at all. (`http-origin` and `unowned-file`
+  // were held out until #316 J103-AY made them answer alike.)
+  const RULED_REFUSALS = new Set(['http-origin-global']);
   const refusalBits = (answers) =>
     Object.fromEntries(scenarios.filter((s) => !RULED_REFUSALS.has(s.id)).map((s) => [s.id, answers[s.id].refused === true]));
   cases.push({
@@ -477,17 +503,18 @@ export async function run(ctx) {
     'git-origin': answers['git-origin'].refused,
     'http-origin': answers['http-origin'].refused,
     'unowned-file': answers['unowned-file'].refused,
+    'http-origin-global': answers['http-origin-global'].refused,
   });
   cases.push({
     name: 'install: the three refusal bits against a literal — the reference',
     kind: 'json',
-    expected: { 'git-origin': true, 'http-origin': true, 'unowned-file': false },
+    expected: { 'git-origin': true, 'http-origin': true, 'unowned-file': false, 'http-origin-global': true },
     actual: bitsOf(pyAnswers),
   });
   cases.push({
     name: 'install: the three refusal bits against a literal — the port',
     kind: 'json',
-    expected: { 'git-origin': true, 'http-origin': false, 'unowned-file': true },
+    expected: { 'git-origin': true, 'http-origin': true, 'unowned-file': false, 'http-origin-global': false },
     actual: bitsOf(nodeAnswers),
   });
 
@@ -527,42 +554,22 @@ export async function run(ctx) {
     },
   });
 
-  // D2 — an http(s) origin: a refusal on one side, a shape on the other.
+  // D2 under `npm install -g` — a refusal on one side, a shape on the other.
   cases.push({
-    name: 'install: an http(s) origin is refused by the reference and is `registry` on the port',
+    name: 'install: an http(s) origin under npm install -g is refused by the reference and is `registry` on the port',
     kind: 'string',
-    expected: pyAnswers['http-origin'].refusal,
-    actual: nodeAnswers['http-origin'].shape,
+    expected: pyAnswers['http-origin-global'].refusal,
+    actual: nodeAnswers['http-origin-global'].shape,
     ruling:
-      'FORCED (platform: what each installer writes down), decided by #316 J103-A5 and carried in ' +
-      '`docs/porting.md`. pip writes a PEP 610 `direct_url.json` ONLY for an install that did not ' +
-      'come from an index, so an https URL there is positive evidence of an explicit archive URL, ' +
-      'which the reference will not round to a word. npm writes the same https `resolved` URL into ' +
-      'its lockfile for EVERY registry install and for an explicit tarball URL alike, so the port ' +
-      'cannot tell the two apart without knowing which index was configured (a guess): refusing ' +
-      'there would refuse every registry install. The evidence the reference refuses on cannot ' +
-      'exist in an npm tree. Either way the origin is REMOTE, never the dangling-local-path defect ' +
-      'this surface exists for. The refusal BIT is compared unruled above, because this case would ' +
-      'stay green if the reference stopped refusing and started answering some other word.',
-  });
-
-  // D3 — no `package.json` above the running file.
-  cases.push({
-    name: 'install: a running file no package.json owns is `checkout` on the reference and refused by the port',
-    kind: 'string',
-    expected: pyAnswers['unowned-file'].shape,
-    actual: nodeAnswers['unowned-file'].refusal,
-    ruling:
-      'FORCED (platform: what each module system calls a package), decided by #316 J103-A5 and ' +
-      'carried in `docs/porting.md`. CPython names a package by its import path: the reference ' +
-      'finds itself through the DISTRIBUTIONS on `sys.path`, needs no file beside the running code, ' +
-      'and a module no installer RECORD lists is a source tree on the path, a `checkout`. Node names ' +
-      'a package by the nearest `package.json` above a module (its package scope); npm never ' +
-      'installs without one and a checkout of this repository always has `runtime-ts/package.json`, ' +
-      'so a running file with none above it is neither, and the port refuses rather than guess. The ' +
-      'reference cannot refuse the same way: CPython has no manifest a module must sit under, so ' +
-      'the same test would refuse every source tree on `sys.path`. The refusal BIT is compared ' +
-      'unruled above.',
+      'FORCED (platform: what each installer writes down), narrowed by #316 J103-AY on J103-AR (3a) ' +
+      'and carried in `docs/porting.md`. pip writes a PEP 610 `direct_url.json` ONLY for an install ' +
+      'that did not come from an index, so an https URL there is an explicit archive URL, which the ' +
+      'reference refuses. npm writes the same https `resolved` URL for a registry install and for an ' +
+      'explicit tarball URL; in a project the project\'s own `package.json` keeps the spec it was ' +
+      'handed, and the port reads it and refuses alike (`http-origin`, compared unruled above). ' +
+      '`npm install -g` writes no root manifest (measured, npm 11.6.2), so there the spec is ' +
+      'recorded nowhere and the port answers `registry` rather than guess which index was ' +
+      'configured. Either way the origin is REMOTE, never the dangling-local-path defect.',
   });
 
   // D4 — the `registry` reason, one clause apart.

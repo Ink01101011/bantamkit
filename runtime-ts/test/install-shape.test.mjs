@@ -379,6 +379,60 @@ test('an origin that is neither a path nor a remote tarball is REFUSED, not roun
   );
 });
 
+// #316 J103-AY (J103-AR (3a), (3b), (3e)): F21 D2 and D3 answer as the reference answers.
+const TARBALL_URL = 'https://registry.npmjs.org/bantamkit-mcp/-/bantamkit-mcp-0.30.0.tgz';
+const withSpec = (project, spec) =>
+  writeJson(join(project, 'package.json'), { name: 'proj', version: '1.0.0', dependencies: { 'bantamkit-mcp': spec } });
+
+test('an https origin the project asked for BY URL is refused in the reference sentence', () => {
+  const project = room();
+  const running = installed(project, { entry: { resolved: TARBALL_URL } });
+  withSpec(project, TARBALL_URL);
+  assert.throws(
+    () => deriveInstall(running, null),
+    (error) =>
+      error instanceof Undetermined &&
+      error.inNpxCache === false &&
+      error.message ===
+        `this install records its origin as ${TARBALL_URL}, which is neither a package index nor a path on this ` +
+          'machine, so its shape is not one of registry, local-file, linked, checkout, ephemeral. A git or http ' +
+          'origin is updated by reinstalling from that same URL.',
+  );
+});
+
+test('the same https origin under a version range, or with no spec at all, is `registry`', () => {
+  const project = room();
+  const running = installed(project, { entry: { resolved: TARBALL_URL } });
+  withSpec(project, '^0.30.0');
+  assert.equal(deriveInstall(running, null).shape, 'registry');
+  assert.equal(deriveInstall(installed(room(), { entry: { resolved: TARBALL_URL } }), null).shape, 'registry');
+});
+
+test('a running file no package.json owns is a `checkout`, as a tree on sys.path is on the reference', () => {
+  const root = room();
+  const running = join(root, 'nowhere', 'identity.js');
+  mkdirSync(dirname(running), { recursive: true });
+  writeFileSync(running, '// the file that is running\n', 'utf8');
+  const install = deriveInstall(running, null);
+  assert.equal(install.shape, 'checkout');
+  assert.equal(install.source, null);
+});
+
+test('an underivable origin says whether it sits in an npx cache, which --install needs', () => {
+  const inCache = installed(room(), { entry: { resolved: 'git+https://example.invalid/x.git' }, npx: true });
+  const outside = installed(room(), { entry: { resolved: 'git+https://example.invalid/x.git' } });
+  const bit = (running) => {
+    try {
+      deriveInstall(running, null);
+    } catch (error) {
+      if (error instanceof Undetermined) return error.inNpxCache;
+      throw error;
+    }
+    return 'derived';
+  };
+  assert.deepEqual([bit(inCache), bit(outside)], [true, false]);
+});
+
 test('a refused shape is REPORTED by build_identity, never a sixth word and never a crash', () => {
   const running = installed(room(), { entry: { resolved: 'github:Ink01101011/bantamkit' } });
   let raised;

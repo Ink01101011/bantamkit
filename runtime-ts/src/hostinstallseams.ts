@@ -604,9 +604,17 @@ export function ownCommand(options: CommandOptions = {}): { command: string; arg
     shape = (options.shape ?? ((): string => currentInstall().shape))();
   } catch (e) {
     if (!(e instanceof Undetermined)) throw e;
-    throw new InstallError(
-      `--install could not tell how this install was made, so it will not guess which copy a host should launch: ${e.message}`,
-    );
+    // AN ORIGIN THIS BUILD CANNOT READ (a git or tarball URL) IS NOT A REFUSAL OUTSIDE AN `npx`
+    // CACHE (#316 J103-AY, J103-AR (3e)): every shape but `ephemeral` launches this process's own
+    // `cli.js`, which needs no origin, so the entry is written as the reference writes one from a
+    // git install (`this_command()` asks no shape). Inside an `npx` cache the kept install it
+    // would make is a registry build, not this one, so it still refuses (J103-AR (3c)).
+    if (!e.inNpxCache) shape = 'checkout';
+    else {
+      throw new InstallError(
+        `--install could not tell how this install was made, so it will not guess which copy a host should launch: ${e.message}`,
+      );
+    }
   }
   const node = process.execPath;
   if (shape !== 'ephemeral') {
