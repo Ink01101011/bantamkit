@@ -2230,6 +2230,68 @@ async function runIn(ctx, home) {
     },
   });
 
+  // J103-D8: a path that starts with EXACTLY two separators keeps them (`posixpath.splitroot`:
+  // `//` is a root of its own; one, or three or more, collapse to `/`). `parsePath` read `//`
+  // ALONE as three separators (`'//'.split('/')` is three empty pieces) and answered `/`, and
+  // every `pyfs` answer built on it followed: `pyJoin('//')`, `pyJoin('//', 'facts')`,
+  // `pyJoin('/x', '//')`, `pyParent('//')`, `pyExpanduser('//')`. Python is the reference (its
+  // halves are `pathlib` itself), so Node moved. Three cases: the two runtimes against each
+  // other, and each against the literal below, so a change landing on both sides is still red.
+  // POSIX flavour only: on win32 `pyfs` is `PureWindowsPath`'s, and `//a/b` is a UNC drive
+  // there (the `ntpath.splitroot` case below covers that flavour on every platform).
+  if (process.platform === 'win32') {
+    notes.push('3 cases withheld on win32: `PurePosixPath with exactly two leading separators (J103-D8)`: the port answers in the Windows flavour there');
+  } else {
+    const dRaws = ['//', '//.', '//./', '//a', '//a/b', '///', '///a', '/', '//..'];
+    const dJoins = [['//', 'facts'], ['/x', '//'], ['/x', '//', 'a'], ['//', '..', 'a'], ['a', '//b'], ['//', '/'], ['//.', 'facts']];
+    const dSuffixes = [['//a.md', '.md.tmp'], ['//a', '.t']];
+    const dResolves = ['//', '//nonexistent-j103-d8/x', '//..'];
+    const literal = {
+      str: ['//', '//', '//', '//a', '//a/b', '/', '/a', '/', '//..'],
+      parents: [[], [], [], ['//'], ['//a', '//'], [], ['/'], [], ['//']],
+      parent: ['//', '//', '//', '//', '//a', '/', '/', '/', '//'],
+      name: ['', '', '', 'a', 'b', '', 'a', '', '..'],
+      absolute: [true, true, true, true, true, true, true, true, true],
+      expanduser: ['//', '//', '//', '//a', '//a/b', '/', '/a', '/', '//..'],
+      joined: ['//facts', '//', '//a', '//../a', '//b', '/', '//facts'],
+      suffixed: ['//a.md.tmp', '//a.t'],
+      resolved: ['/', '/nonexistent-j103-d8/x', '/'],
+    };
+    const posix = ctx.runPython(REF, {
+      op: 'posixpaths',
+      raws: dRaws.map(b64),
+      joins: dJoins.map((parts) => parts.map(b64)),
+      suffixes: dSuffixes.map(([p, s]) => [b64(p), b64(s)]),
+      resolves: dResolves.map(b64),
+    });
+    const python = {
+      str: posix.str.map(unb64),
+      parents: posix.parents.map((row) => row.map(unb64)),
+      parent: posix.parent.map(unb64),
+      name: posix.name.map(unb64),
+      absolute: posix.absolute,
+      expanduser: posix.expanduser.map(unb64),
+      joined: posix.joined.map(unb64),
+      suffixed: posix.suffixed.map(unb64),
+      resolved: posix.resolved.map(unb64),
+    };
+    const node = {
+      str: dRaws.map((r) => pyfs.pyJoin(r)),
+      parents: dRaws.map((r) => pyfs.pyParents(r)),
+      parent: dRaws.map((r) => pyfs.pyParent(r)),
+      name: dRaws.map((r) => pyfs.pyName(r)),
+      absolute: dRaws.map((r) => pyfs.pyIsAbsolute(r)),
+      expanduser: dRaws.map((r) => pyfs.pyExpanduser(r)),
+      joined: dJoins.map((parts) => pyfs.pyJoin(...parts)),
+      suffixed: dSuffixes.map(([p, s]) => pyfs.pyWithSuffix(p, s)),
+      resolved: dResolves.map((r) => pyfs.pyResolve(r)),
+    };
+    const dName = 'PurePosixPath with exactly two leading separators (J103-D8)';
+    cases.push({ name: dName, kind: 'json', expected: python, actual: node });
+    cases.push({ name: `LITERAL: ${dName} (py)`, kind: 'json', expected: literal, actual: python });
+    cases.push({ name: `LITERAL: ${dName} (node)`, kind: 'json', expected: literal, actual: node });
+  }
+
   // ------------------------------------------ the pressure line, as integer arithmetic
   //
   // `undegraded_index_ceiling(b)` is `(INDEX_PRESSURE_PERCENT * b - 1) // 100` on the

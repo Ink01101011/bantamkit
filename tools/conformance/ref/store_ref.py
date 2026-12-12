@@ -33,6 +33,10 @@ survive byte-exactly travels as base64.
       -> {"splitroot": [...], "parsed": [...], "str": [...], "parents": [...],
           "absolute": [...], "name": [...], "suffix": [...], "joined": [...],
           "suffixed": [...]}
+    {"op": "posixpaths", "raws": [...], "joins": [[part, ...]], "suffixes": [[path, suffix]],
+     "resolves": [...]}
+      -> {"str": [...], "parents": [...], "parent": [...], "name": [...], "absolute": [...],
+          "expanduser": [...], "joined": [...], "suffixed": [...], "resolved": [...]}
     {"op": "winerror", "numbers": [int, ...]}     -> {"messages": {n: text}}  (Windows only)
     {"op": "index_ceiling", "budgets": [int, ...], "sizes": [[int, ...], ...]}
       -> {"percent": int, "ceiling": [int], "degraded": [[bool]]}
@@ -46,7 +50,7 @@ import json
 import ntpath
 import os
 import sys
-from pathlib import Path, PurePath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import yaml
 
@@ -324,6 +328,24 @@ def main() -> None:
             "suffixed": [
                 b64(str(_with_suffix(PurePath(unb64(p)), unb64(s)))) for p, s in request["suffixes"]
             ],
+        }
+    elif op == "posixpaths":
+        # J103-D8: `PurePosixPath` (and `PosixPath` for `expanduser` / `resolve`), whose root is
+        # `//` when a path starts with exactly two separators (`posixpath.splitroot`). POSIX only:
+        # `suites/store.mjs` asks it off Windows, where the port's own `pyfs` is the POSIX flavour.
+        raws = [unb64(r) for r in request["raws"]]
+        out = {
+            "str": [b64(str(PurePosixPath(r))) for r in raws],
+            "parents": [[b64(str(p)) for p in PurePosixPath(r).parents] for r in raws],
+            "parent": [b64(str(PurePosixPath(r).parent)) for r in raws],
+            "name": [b64(PurePosixPath(r).name) for r in raws],
+            "absolute": [PurePosixPath(r).is_absolute() for r in raws],
+            "expanduser": [b64(str(Path(r).expanduser())) for r in raws],
+            "joined": [b64(str(PurePosixPath(*[unb64(p) for p in parts]))) for parts in request["joins"]],
+            "suffixed": [
+                b64(str(PurePosixPath(unb64(p)).with_suffix(unb64(s)))) for p, s in request["suffixes"]
+            ],
+            "resolved": [b64(str(Path(unb64(r)).resolve())) for r in request["resolves"]],
         }
     elif op == "winpaths":
         # PURE path algebra under the WINDOWS flavour, which `ntpath` and `PureWindowsPath`

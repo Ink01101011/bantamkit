@@ -379,6 +379,16 @@ function directSpecs(dirs) {
   for (const [n, v] of [['a relative path', 'rel/pack'], ['doubled and trailing slashes', '/x//y/'], ['a trailing /.', '/x/y/.'], ['a ..', '/x/y/../z'], ['a tilde', '~/pack'], ['a space', ' '], ['a trailing space', '/x/y ']]) {
     add(`assets_root/BANTAMKIT_ASSETS ${n}`, 'assets_root', [], `raw:${v}`, true);
   }
+  // J103-D8: an override of EXACTLY two separators is a root `pathlib` keeps (`//`), and every
+  // loader path built under it starts with `//`; Node's `pyJoin` answered `/` (J103-D3's sweep:
+  // 6 of 4,061 calls). `//.` and `//./` spell the same root; `///` is the control (one root).
+  for (const [n, v] of [['exactly //', '//'], ['//.', '//.'], ['//./', '//./'], ['///', '///']]) {
+    add(`assets_root/BANTAMKIT_ASSETS ${n}`, 'assets_root', [], `raw:${v}`, true);
+    add(`load_tool_asset/absent, BANTAMKIT_ASSETS ${n}`, 'load_tool_asset', ['absent'], `raw:${v}`, true);
+    add(`load_skill/absent, BANTAMKIT_ASSETS ${n}`, 'load_skill', ['absent'], `raw:${v}`, true);
+    add(`load_schema/absent, BANTAMKIT_ASSETS ${n}`, 'load_schema', ['absent'], `raw:${v}`, true);
+    add(`load_contract/default, BANTAMKIT_ASSETS ${n}`, 'load_contract', [], `raw:${v}`, true);
+  }
   for (const name of ['plain', 'nameless', 'list', 'nan', 'bigint', 'float', 'bom', 'broken', 'dupe', 'proto', 'surrogate', 'deep', 'crlf', 'isdir', 'absent', 'noparams', 'str', 'null', 'float2', 'inf', 'edge']) {
     add(`load_tool_asset/${name}`, 'load_tool_asset', [name], 'loaders', name === 'isdir');
     add(`load_tool/${name}`, 'load_tool', [name], 'loaders', name === 'isdir');

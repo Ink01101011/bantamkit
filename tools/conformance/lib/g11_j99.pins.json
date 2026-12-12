@@ -2817,6 +2817,30 @@
    ]
   }
  },
+ "validate::assets_root/BANTAMKIT_ASSETS //.": {
+  "py": {
+   "ok": "//"
+  },
+  "node": {
+   "ok": "//"
+  }
+ },
+ "validate::assets_root/BANTAMKIT_ASSETS //./": {
+  "py": {
+   "ok": "//"
+  },
+  "node": {
+   "ok": "//"
+  }
+ },
+ "validate::assets_root/BANTAMKIT_ASSETS ///": {
+  "py": {
+   "ok": "/"
+  },
+  "node": {
+   "ok": "/"
+  }
+ },
  "validate::assets_root/BANTAMKIT_ASSETS a ..": {
   "py": {
    "ok": "/x/y/../z"
@@ -2871,6 +2895,14 @@
   },
   "node": {
    "ok": "/x/y"
+  }
+ },
+ "validate::assets_root/BANTAMKIT_ASSETS exactly //": {
+  "py": {
+   "ok": "//"
+  },
+  "node": {
+   "ok": "//"
   }
  },
  "validate::assets_root/loaders past a symlink": {
@@ -5055,6 +5087,46 @@
    "message": "line 91 has content after the closing quote, which is outside this reader"
   }
  },
+ "validate::load_contract/default, BANTAMKIT_ASSETS //.": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: //contracts/default.yaml"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: //contracts/default.yaml"
+  }
+ },
+ "validate::load_contract/default, BANTAMKIT_ASSETS //./": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: //contracts/default.yaml"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: //contracts/default.yaml"
+  }
+ },
+ "validate::load_contract/default, BANTAMKIT_ASSETS ///": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: /contracts/default.yaml"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: /contracts/default.yaml"
+  }
+ },
+ "validate::load_contract/default, BANTAMKIT_ASSETS exactly //": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: //contracts/default.yaml"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "contract asset not found: //contracts/default.yaml"
+  }
+ },
  "validate::load_contract/lone CR line ends": {
   "py": {
    "ok": {
@@ -5187,6 +5259,46 @@
    "message": "schema asset not found: <ROOT>/packs/loaders/schemas/absent.json"
   }
  },
+ "validate::load_schema/absent, BANTAMKIT_ASSETS //.": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "schema asset not found: //schemas/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "schema asset not found: //schemas/absent.json"
+  }
+ },
+ "validate::load_schema/absent, BANTAMKIT_ASSETS //./": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "schema asset not found: //schemas/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "schema asset not found: //schemas/absent.json"
+  }
+ },
+ "validate::load_schema/absent, BANTAMKIT_ASSETS ///": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "schema asset not found: /schemas/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "schema asset not found: /schemas/absent.json"
+  }
+ },
+ "validate::load_schema/absent, BANTAMKIT_ASSETS exactly //": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "schema asset not found: //schemas/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "schema asset not found: //schemas/absent.json"
+  }
+ },
  "validate::load_schema/empty": {
   "py": {
    "threw": "JSONDecodeError",
@@ -5243,6 +5355,46 @@
   "node": {
    "threw": "AssetNotFound",
    "message": "skill asset not found: <ROOT>/packs/loaders/skills/absent.md"
+  }
+ },
+ "validate::load_skill/absent, BANTAMKIT_ASSETS //.": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "skill asset not found: //skills/absent.md"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "skill asset not found: //skills/absent.md"
+  }
+ },
+ "validate::load_skill/absent, BANTAMKIT_ASSETS //./": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "skill asset not found: //skills/absent.md"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "skill asset not found: //skills/absent.md"
+  }
+ },
+ "validate::load_skill/absent, BANTAMKIT_ASSETS ///": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "skill asset not found: /skills/absent.md"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "skill asset not found: /skills/absent.md"
+  }
+ },
+ "validate::load_skill/absent, BANTAMKIT_ASSETS exactly //": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "skill asset not found: //skills/absent.md"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "skill asset not found: //skills/absent.md"
   }
  },
  "validate::load_skill/bom": {
@@ -5869,6 +6021,46 @@
   "node": {
    "threw": "AssetNotFound",
    "message": "tool asset not found: <ROOT>/packs/loaders/tools/absent.json"
+  }
+ },
+ "validate::load_tool_asset/absent, BANTAMKIT_ASSETS //.": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: //tools/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: //tools/absent.json"
+  }
+ },
+ "validate::load_tool_asset/absent, BANTAMKIT_ASSETS //./": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: //tools/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: //tools/absent.json"
+  }
+ },
+ "validate::load_tool_asset/absent, BANTAMKIT_ASSETS ///": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: /tools/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: /tools/absent.json"
+  }
+ },
+ "validate::load_tool_asset/absent, BANTAMKIT_ASSETS exactly //": {
+  "py": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: //tools/absent.json"
+  },
+  "node": {
+   "threw": "AssetNotFound",
+   "message": "tool asset not found: //tools/absent.json"
   }
  },
  "validate::load_tool_asset/absent, loaders past a symlink": {
