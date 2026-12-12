@@ -23,7 +23,7 @@ import { PyBuiltinValueError } from './contractseams.js';
 import { BantamError } from './errors.js';
 import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { pyExists, pyJoin, pyReadText } from './memory/pyfs.js';
-import { parseJsonHostDepth, parseJsonPlainHostDepth, PyJSONDecodeError } from './pyjson.js';
+import { parseJsonHostDepth, parseJsonPlainHostDepth } from './pyjson.js';
 import { PyKeyError, PyTypeError } from './pysem.js';
 
 export class AssetNotFound extends BantamError {}
@@ -113,10 +113,9 @@ function readAssetAt(kind: string, path: string): string {
  * one call, which never builds the tagged tree on Python (the generated `plain` over it cost 0.8 ms
  * on the large schema).
  *
- * A text that is not JSON is `pyjson`'s `PyJSONDecodeError`, CPython's sentence, with the `name`
- * `SyntaxError`: the name `JSON.parse`'s refusal had, which `shiftwork.ts`'s `accountingSchema`
- * reads to answer `ACCOUNTING_SHAPE_UNREADABLE`. CPython's class name, `JSONDecodeError`, waits
- * until that catch also holds `PyJSONDecodeError` (J103-D3: `shiftwork.ts` is J103-A3's in wave 1).
+ * A text that is not JSON is `pyjson`'s `PyJSONDecodeError`: CPython's sentence and CPython's class
+ * name, `JSONDecodeError` (#316 G11 A3, J103-DM; it was renamed `SyntaxError` here, the name
+ * `JSON.parse`'s refusal had, until `shiftwork.ts`'s `accountingSchema` held `PyJSONDecodeError`).
  *
  * A document nested deeper than `PARSE_JSON_DEPTH` is refused before it is parsed, as the
  * `ValueError` (`PyBuiltinValueError`) `nestedTooDeeply` words with `what` (`<kind> asset <path>`),
@@ -126,12 +125,7 @@ function readAssetAt(kind: string, path: string): string {
  */
 function decodeAsset(text: string, what: string): unknown {
   if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) throw new PyBuiltinValueError(nestedTooDeeply(what));
-  try {
-    return parseJsonPlainHostDepth(text);
-  } catch (e) {
-    if (e instanceof PyJSONDecodeError) e.name = 'SyntaxError';
-    throw e;
-  }
+  return parseJsonPlainHostDepth(text);
 }
 
 /**

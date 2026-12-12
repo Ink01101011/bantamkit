@@ -735,7 +735,7 @@ export async function run(ctx) {
       const [value, end] = pyjson.rawDecode(damaged[i]);
       actual = `${pyjson.reprValue(value)} @${end}`;
     } catch (e) {
-      actual = `${e.name === 'PyJSONDecodeError' ? 'JSONDecodeError' : e.name}: ${e.message}`;
+      actual = `${e.name}: ${e.message}`;
     }
     const py = pyDecoded[i];
     const expected = py.error
@@ -753,7 +753,7 @@ export async function run(ctx) {
     try {
       actual = pyjson.reprValue(contract.extractJson(EXTRACT_TEXTS[i]));
     } catch (e) {
-      const type = e.name === 'PyJSONDecodeError' ? 'JSONDecodeError' : 'ValueError';
+      const type = e.name === 'JSONDecodeError' ? 'JSONDecodeError' : 'ValueError';
       actual = `${type}: ${e.message}`;
     }
     const py = pyExtracted[i];

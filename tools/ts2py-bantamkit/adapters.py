@@ -3423,7 +3423,8 @@ class PyJSONDecodeError(_JsError):
     Error, its message `str()` of the one CPython raised."""
 
     _js_name = "PyJSONDecodeError"
-    name = "PyJSONDecodeError"
+    # J103-DM (F4 (i)): CPython's class name, as Node's `name` is since then.
+    name = "JSONDecodeError"
 
 
 class _TaggedDict:

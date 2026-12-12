@@ -328,7 +328,12 @@ export function dumpJson(value: PyValue, options: DumpOptions = {}): string {
 
 // ------------------------------------------------------------------------- the decoder
 
-/** `json.JSONDecodeError`. `message` is what `str(e)` gives, which is what the model reads. */
+/**
+ * `json.JSONDecodeError`. `message` is what `str(e)` gives, which is what the model reads; `name`
+ * is CPython's class name, `JSONDecodeError` (#316 G11, J103-DM; it was `PyJSONDecodeError`, and
+ * the asset loaders renamed it `SyntaxError`), so an error printed as `<name>: <message>` reads as
+ * the Python package's.
+ */
 export class PyJSONDecodeError extends Error {
   readonly msg: string;
   readonly pos: number;
@@ -347,7 +352,7 @@ export class PyJSONDecodeError extends Error {
       }
     }
     super(`${msg}: line ${lines} column ${pos - lastNewline} (char ${pos})`);
-    this.name = 'PyJSONDecodeError';
+    this.name = 'JSONDecodeError';
     this.msg = msg;
     this.pos = pos;
     this.lineno = lines;

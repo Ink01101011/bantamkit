@@ -1005,7 +1005,7 @@ function relayRefusal(handoffPatch: Map<string, PyValue>): string | null {
  * differently, or split one property into per-shape cases that can each be missed. The
  * shapes folded in, each MEASURED to throw out of `clockOut` before this existed: no
  * `tools/` dir or no file (`AssetNotFound`); bytes that are not UTF-8
- * (`PyUnicodeDecodeError`) or not JSON (`SyntaxError`); a manifest without
+ * (`PyUnicodeDecodeError`) or not JSON (`PyJSONDecodeError`); a manifest without
  * `parameters.properties.accounting.anyOf` at each step of that path (`TypeError`, five
  * ways); an `anyOf` with no object arm (a hand-thrown `Error`); and an object arm the
  * validator refuses as a schema (`PyJsonSchemaUnsupported`, checked here so
@@ -1019,16 +1019,16 @@ function accountingSchema(): Record<string, unknown> | null {
     // `except (AssetNotFound, OSError, ValueError)`: no `tools/` dir or no file; a file the
     // OS will not hand over; bytes that are not UTF-8 (`UnicodeDecodeError`, a `ValueError`
     // there and `PyUnicodeDecodeError` here); text that is not JSON (`JSONDecodeError` there,
-    // `SyntaxError` out of `JSON.parse` here). Anything else is a defect and still escapes.
-    // `SyntaxError` by its name: the class is a built-in the generated module reads off the error.
-    // A manifest nested past `PARSE_JSON_DEPTH` is the reference's builtin `ValueError`
+    // `PyJSONDecodeError` here, held by its class since J103-DM where its renamed `name` was
+    // read). A manifest nested past `PARSE_JSON_DEPTH` is the reference's builtin `ValueError`
     // (`PyBuiltinValueError`, #316 J103-AY / J103-DM), and so is an int token past 4,300 digits.
+    // Anything else is a defect and still escapes.
     if (
       e instanceof AssetNotFound ||
       e instanceof PyOSError ||
       e instanceof PyUnicodeDecodeError ||
-      e instanceof PyBuiltinValueError ||
-      (e instanceof Error && e.name === 'SyntaxError')
+      e instanceof PyJSONDecodeError ||
+      e instanceof PyBuiltinValueError
     ) {
       return null;
     }

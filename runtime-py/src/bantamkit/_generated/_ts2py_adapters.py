@@ -2842,7 +2842,7 @@ def sorted_path_names(names, *_):
 class PyJSONDecodeError(_JsError):
 
     _js_name = "PyJSONDecodeError"
-    name = "PyJSONDecodeError"
+    name = "JSONDecodeError"
 
 
 class _TaggedDict:

@@ -7713,3 +7713,14 @@ parsing, as `ValueError: <kind> asset <path> is nested too deeply (more than 512
 refuses to read it`, on pure, compiled and Node. CHANGELOG *Changed (Python)* 235, *Changed (npm)*
 320; migration row 235.
 
+**F4 (i): one name for a JSON text that is not JSON.** Was (J103-DX's report, not landed there: the
+npm numbers had run out): the same CPython sentence under three class names, `JSONDecodeError` on
+Python, `PyJSONDecodeError` from Node's `pyjson` / `extractJson`, and `SyntaxError` from Node's asset
+loaders (the name `shiftwork.ts`'s `accountingSchema` read to answer `ACCOUNTING_SHAPE_UNREADABLE`);
+J103-DX's sweeps counted 60 `extract_json` calls and J103-D3's 144 asset calls apart by that name
+alone. Now `PyJSONDecodeError`'s `name` is `JSONDecodeError` (and the adapter class's, which the
+compiled code reads), the loaders keep it, and `accountingSchema` holds the class
+(`instanceof PyJSONDecodeError`), not a name. Node moved; Python's answers do not (its public
+surfaces raise `json.JSONDecodeError` itself). The A3 pins (bom, broken, trailing, empty) are
+enforced equalities since. CHANGELOG *Changed (npm)* 321.
+

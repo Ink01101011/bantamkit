@@ -2231,6 +2231,15 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
     (measured on 14097e6c, Node v26.13.0); `loadTool` throws `tool asset <path> is nested too
     deeply ...` as `ValueError` (it threw `loadToolAsset`'s `SyntaxError`). 512 levels are still
     read.
+321. **A JSON text that is not JSON throws an error named `JSONDecodeError`, CPython's class name**
+    (#316 G11, J103-DM, review finding F4 (i)). `pyjson.PyJSONDecodeError` (exported) is named
+    `JSONDecodeError`, where it was `PyJSONDecodeError`: `extractJson('{"a": }')` and
+    `parseJson('[1,')` throw `JSONDecodeError: Expecting value: line 1 column 7 (char 6)` (`... column
+    4 (char 3)`), measured on 14097e6c and on this tree, Node v26.13.0. A malformed pack JSON asset
+    (`loadToolAsset`, `loadTool`, `loadSchema`: a BOM, broken, trailing data, empty) throws it too,
+    where the loaders renamed it `SyntaxError` (entry 93), so the class name is the Python package's
+    (`json.JSONDecodeError`) on every path; the sentence is unchanged and the error is still an
+    `instanceof PyJSONDecodeError`. `schemaError`'s answer does not change.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

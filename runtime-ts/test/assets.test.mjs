@@ -305,9 +305,9 @@ test('J103-D3 (A2, A3): a JSON asset reads as CPython json reads it; loadTool ra
     assert.throws(() => mod.loadTool('nameless'), { name: 'KeyError', message: "'name'" });
     assert.throws(() => mod.loadTool('list'), { name: 'TypeError', message: 'list indices must be integers or slices, not str' });
     assert.throws(() => mod.loadTool('null'), { name: 'TypeError', message: "'NoneType' object is not subscriptable" });
-    // CPython's sentence; the class keeps the name shiftwork.ts reads (docs/porting.md, J103-D3)
-    assert.throws(() => mod.loadSchema('bom'), { name: 'SyntaxError', message: 'Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)' });
-    assert.throws(() => mod.loadSchema('trailing'), { name: 'SyntaxError', message: 'Extra data: line 1 column 10 (char 9)' });
+    // CPython's sentence and class name (J103-DM, F4 (i); it was `SyntaxError` since J103-D3)
+    assert.throws(() => mod.loadSchema('bom'), { name: 'JSONDecodeError', message: 'Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)' });
+    assert.throws(() => mod.loadSchema('trailing'), { name: 'JSONDecodeError', message: 'Extra data: line 1 column 10 (char 9)' });
   } finally {
     if (saved === undefined) delete process.env.BANTAMKIT_ASSETS;
     else process.env.BANTAMKIT_ASSETS = saved;
