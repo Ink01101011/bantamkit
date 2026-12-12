@@ -191,8 +191,10 @@ One line per construct: TypeScript, its Python lowering, and the JS semantic tha
 | `C.m(...)` (J88-2) | `C.m(...)`, a `@staticmethod` the class declares | a static method's body has no `this` |
 | `x.constructor` (J88-2, read for its `name`) | `_js_constructor_of(x)`, an object whose `name` is the JS constructor's name (`Object`, `Array`, a compiled class's, `TypeError`), or a Python exception's class name | the function itself is never handed out |
 | `process.pid`, `process.env` as a value (J88-2) | `process_pid()`, `process_env_all()` (a snapshot of the environment, only ever read) | each runtime its own process |
-| `a << b` (J88-2) | folded for two small non-negative integer literals (`1 << 20` is `1048576`), else `_js_shl(a, b)` | ToInt32 of the left, the count mod 32, the result wrapped to Int32; `>>>` stays refused |
+| `a << b` (J88-2) | folded for two small non-negative integer literals (`1 << 20` is `1048576`), else `_js_shl(a, b)` | ToInt32 of the left, the count mod 32, the result wrapped to Int32 |
 | `a >> b` (J89-4a) | `_js_sar(a, b)` | ToInt32 of the left, the count's low five bits, the sign-propagating shift (Python's `>>` of an Int32 int); a BigInt operand is outside the subset at run time |
+| `a & b`, `a \| b`, `a ^ b`, `~a`, `a >>> b` (J103-U6, B4) | folded for two whole literals in Int32 range (`&`, `\|`, `^`), else `_js_band` / `_js_bor` / `_js_bxor` / `_js_bnot` / `_js_ushr` | ToInt32 of each operand (ToNumber first: a string, `null`, `undefined`, a bool, an array), the answer an int in Int32 range; `>>>` ToUint32 of the left and the count's low five bits, an int in [0, 2**32). A BigInt operand at run time is outside the subset |
+| the same five, and `<<` / `>>`, with an operand PROVEN a BigInt (J103-U6, B4: a BigInt literal, `BigInt(x)`, a BigInt operator's answer) | `_js_big_and` / `_js_big_or` / `_js_big_xor` / `_js_big_not` / `_js_big_shl` / `_js_big_sar` / `_js_big_ushr` | two BigInts exactly (Python's unbounded two's complement ints, `>>` flooring); a BigInt and anything else throw JS's TypeError (`Cannot mix BigInt and other types, use explicit conversions`), `>>>` always throws (`BigInts have no unsigned right shift, use >> instead`); a left shift building more than 2**20 bits is outside the subset (V8 throws RangeError past its own larger limit). `-1n` is a negation, not a proven BigInt: `x ^ -1n` takes the number helper |
 | `new Date().toISOString()` (J89-4a) | `_js_date_to_iso(_js_now())` | `new Date(Date.now())`'s spelling, as `new Date(ms).toISOString()` (J88-2) |
 | `new C(...)` (J86) | `C(...)` for a compiled class; `_JsError(...)` / `_JsTypeError(...)` / `_JsRangeError(...)` (J88-2) for `Error` / `TypeError` / `RangeError`; an adapter class (`new TextDecoder(...)`, `new Date()`) from the adapter module | extra arguments ignored, as JS ignores them |
 | `new RegExp(`...${n}...`)` (J86) | `_js_regexp_dynamic("<pattern>", n, ...)` | the template is checked against the whitelist grammar at compile time with each substitution as a whole `{n}` repeat count, and `n` must be an integer in 0..65535 at run time; a substitution anywhere else is refused |
@@ -240,6 +242,16 @@ One line per construct: TypeScript, its Python lowering, and the JS semantic tha
 | `s.indexOf(x, from?)`, `s.lastIndexOf(x, from?)` (J86) | `_js_m_indexOf`, `_js_m_lastIndexOf` | UTF-16 positions, `from` clamped as JS clamps it (a NaN `from` of lastIndexOf is +Infinity); strings only |
 | `s.padStart(n, f?)`, `s.padEnd(n, f?)`, `s.repeat(n)` (J86) | `_js_m_padStart`, `_js_m_padEnd`, `_js_m_repeat` | length in UTF-16 units; the filler cut to fit; a negative or infinite count is RangeError |
 | `s.toLowerCase()`, `s.toUpperCase()` (J86) | `_js_m_toLowerCase`, `_js_m_toUpperCase` | ASCII exactly; a non-ASCII string raises (CPython and V8 follow different Unicode versions); J88-2: `toLowerCase` of a non-ASCII string is `str.lower()` unless it holds one of the 55 code points whose mapping the two tables differ on, or U+03A3 (final sigma is contextual), which raise; J89-7: the 55 are mapped to Node 26.13's answer before `str.lower()`, and a U+03A3 raises only when its Final_Sigma walk (over CPython's Case_Ignorable) reaches a code point CPython has as `Cn`, or U+0295 / U+1171E, the only places the two tables classify a sigma context apart; J89-7b: nothing raises: a U+03A3 is lowered by the Final_Sigma walk itself, over Node's Case_Ignorable / Cased for the 307 code points CPython 3.11's table classifies apart (fewer on later versions) and CPython's own elsewhere, and the 55 are translated only when a precompiled class finds one |
+| `s.startsWith(p, i)`, `s.endsWith(p, e)` (J103-U6, B1a) | `_js_m_startsWith`, `_js_m_endsWith` | the position (end) ToIntegerOrInfinity (a BigInt throws JS's TypeError), clamped to [0, length] in UTF-16 units, the needle compared by unit from there (to there) |
+| `String.fromCharCode(...codes)` (J103-U6, B2a) | `_js_from_char_code` | ToUint16 of each (ToNumber; NaN and the infinities 0, a fraction truncated, modulo 2**16), one UTF-16 unit each: a lone surrogate stays one, a lead then a trail form one astral character; a BigInt throws JS's TypeError |
+| `Number.isSafeInteger(x)`, `Object.is(a, b)` (J103-U6, B2b) | `_js_number_is_safe_integer`, `_js_object_is` | a number (never a bool or BigInt) that is an integer of magnitude at most 2**53 - 1; SameValue: `===` except that NaN is itself and -0 is not 0 |
+| `Number.parseInt(s, radix?)` (J103-U6, B2c) | `_js_parse_int` | the global `parseInt` (the same function in JS); the radix ToInt32 (NaN 0, `16.9` 16, `2**32 + 16` 16) |
+| `Math.fround(x)` (J103-U6, B2d) | `_js_fround` | the nearest float32 (ties to even, subnormals kept), as a double; past the float32 range an infinity; NaN and -0 kept |
+| `a.unshift(...xs)` (J103-U6, B3) | `_js_m_unshift` | an array: the items in front, in order; the new length |
+| `m.clear()` (J103-U6, B3) | `_js_m_clear` | a `Map` or `Set` emptied in place (a loop over it ends); `undefined` |
+| `s.matchAll(re)` (J103-U6, B3: a `g` regex literal, only as a for-of's iterable or an array spread) | `_js_m_matchAll` | every match array (`exec`'s, `index` and `input` included) over UTF-16 units, the next search from the end of the last, one unit further after an empty match (`AdvanceStringIndex`: not `finditer`, which takes a longer match at an empty one's position); a regex without `g` throws JS's TypeError |
+| `s.replaceAll(a, b)` (J103-U6, B3: two strings) | `_js_m_replaceAll` | every occurrence of `a`'s UTF-16 units, left to right, never overlapping (an empty `a` is every position, both ends); a regex `a`, a `b` that is not a string or holds `$`, are outside the subset at run time |
+| `x.toExponential()` (J103-U6, B3: no digits argument) | `_js_m_toExponential` | the shortest digits that read back as `x` (those `repr` and `String(x)` write) as `d.ddde+N`; `-0` is `0e+0` |
 | `s.trim()`, `s.endsWith(x)` (J88-2) | `_js_m_trim`, `_js_m_endsWith` | JS's WhiteSpace and LineTerminator (U+FEFF trimmed, U+001C-U+001F and U+0085 not: not `str.strip()`); by UTF-16 unit |
 | `m.values()` (J88-2) | `_js_m_values` | a Map's values, a Set's items or an array's elements, as a fresh list (only spread or iterated at once) |
 | `m.keys()` (J89-4a) | `_js_m_keys` | a Map's keys, a Set's items or an array's indexes, as a fresh list (the same snapshot as `values`) |
@@ -258,7 +270,7 @@ One line per construct: TypeScript, its Python lowering, and the JS semantic tha
 | `k in m` (J89-2, `m` a Map or Set) | `_js_in` | false for every key but what `Map.prototype` / `Set.prototype` / `Object.prototype` hold (`'get' in m`, `'size' in m`), as JS's prototype chain answers |
 | `s.replace(p, r)` (J86) | `_js_m_replace` | a string `p` replaces its first occurrence, a regex its first match, a `g` regex every match (empty matches as JS steps over them); `r` must be a string without `$` (JS's substitution patterns are outside the subset) |
 | `re.exec(s)` (J86) | `_js_m_exec` | `null` on no match; else an array of the match and groups (`undefined` for a group that did not take part) with `index` and `input` |
-| `x.toString(radix?)` (J86) | `_js_m_toString` | an instance's own `toString`; `Error.prototype.toString` (`name: message`); a number or BigInt in radix 2..36 (a fraction only in radix 10) |
+| `x.toString(radix?)` (J86; J103-U6, B1c: V8's RangeError sentence `toString() radix argument must be between 2 and 36`; an integer past 2**53 in a radix that is not a power of two is outside the subset, V8 writing zeros for its low digits) | `_js_m_toString` | an instance's own `toString`; `Error.prototype.toString` (`name: message`); a number or BigInt in radix 2..36 (a fraction only in radix 10) |
 | `a.reverse()`, `a.pop()`, `a.filter(cb)` (J86) | `_js_m_reverse`, `_js_m_pop`, `_js_m_filter` | in place / `undefined` when empty / callback through ToBoolean |
 | `a.splice(start, count?, ...items)`, `a.reduce(cb, init?)` (J87-3) | `_js_m_splice`, `_js_m_reduce` | in place, the removed elements returned, `start` / `count` clamped as JS clamps them; left to right over the length read at the start, JS's TypeError for an empty array with no initial value |
 | `x.m(...)` for a method a compiled class declares (J86) | `_js_invoke(x, "m", ...)`; when a builtin above has the same name, `_js_dispatch(x, "m", _js_m_m, ...)` | the receiver decides, as JS's prototype lookup does: an instance runs its own method, anything else the builtin |
@@ -783,16 +795,15 @@ Generator methods and arrows, `yield*`, a `yield` used as a value or inside a `t
 call anywhere but a for-of's iterable or an array spread (J89-4a lowers the rest), the async
 forms *Async functions* refuses (J103-C1 lowers the rest), `this` outside a class body,
 labelled statements / `break label` / `continue label`, any builtin or method not in the tables
-above (`Object.create`, `Math.round`, `Math.log`, `Math.pow`, `s.trimEnd()`, `s.normalize()`,
-`String.fromCharCode()`, ...; J89-2: `Math.log`, `Math.log1p` and `Math.pow` stay refused because
+above (`Object.create`, `Math.round`, `Math.log`, `Math.pow`, `s.trimEnd()`, `Array.from`,
+`Uint8Array.from`, `s.shift()`, ...; J89-2: `Math.log`, `Math.log1p` and `Math.pow` stay refused because
 V8's last bit is not a function of the input across platforms, so a port of CPython's arithmetic
 calls `pysem`'s adapters instead), `var`, nested `function` declarations, function expressions, an arrow inside a loop, an
 arrow inside a callback lambda (J88-2 accepts one anywhere else), a callback that is neither an
 inline arrow nor a module function or adapter named directly,
 destructuring with defaults, rest elements, nesting or computed keys, rest parameters, optional
 chaining other than one member read (J87-3), loose equality `==` other than against
-`null`/`undefined`, `**` other than of two integer literals with an exact result (J87-3), the
-bitwise operators but `<<` (J88-2) and `>>` (J89-4a), `void`, `delete`, unary `+`, `++`/`--` anywhere but a C-style
+`null`/`undefined`, `**` other than of two integer literals with an exact result (J87-3), `void`, `delete`, unary `+`, `++`/`--` anywhere but a C-style
 `for` update on a local name (J89-2), typed arrays (`Float64Array`, `DataView`), compound assignment
 other than `+=` `-=` `*=` on a local, `this.x` or a property of a local (J88-2), assignment inside an expression (other than a chain of `=`
 between locals), assignment to a module-level name other than a module `let` from a module
@@ -802,7 +813,10 @@ function (J89-2), a module-level `let` without an initializer, the comma operato
 lowers a `continue`), `for-in`, `for await`, a write to a regex's `lastIndex` (J89-4a: the subset
 models none),
 computed or integer-like object keys, getters/setters and methods in object literals, tagged
-templates, non-finite number literals, regex flags other than `g`, regex syntax whose meaning
+templates, non-finite number literals, regex flags other than `g` and `i` (J103-U6: `i` only on a
+pattern whose every literal is ASCII, `re.ASCII` with `(?i)`; a character past U+007F, or an
+`\x` / `\u` escape naming one, under `i` is refused: `regex flag i on a pattern that is not all
+ASCII`), regex syntax whose meaning
 differs between the engines (`\s` inside a class (J89-4a spells it out elsewhere), `\B`, named groups, backreferences, a lookbehind holding
 anything but single-unit atoms, Annex B leniencies such as a bare `{`, `}` or `]` or an `\x`
 / `\u` without its digits, a quantified lookaround, a class escape as a range endpoint), regexes
@@ -811,7 +825,9 @@ quantifier with nothing to repeat, unbalanced parentheses), regexes `re` cannot 
 repeat count above 65535, groups nested deeper than 64), `new RegExp` of anything but a
 template literal whose substitutions are whole `{n}` repeat counts, the class members listed
 under Classes, `enum`, `namespace`, imports that resolve to no compiled module and no adapter,
-renamed imports and exports, a block binding that shadows an enclosing one, a local that
+renamed re-exports (J103-U6 lowers a renamed import, `import { a as b }`, to
+`from .m import a as b`, `b` in Python spelling, a class keeping its own), `s.matchAll(re)` anywhere
+but a for-of's iterable or an array spread (J103-U6), a block binding that shadows an enclosing one, a local that
 shadows a module-level name, and any global identifier other than `undefined`, `Infinity`,
 `NaN` and the builtins in the tables above.
 
