@@ -567,3 +567,197 @@ fn j103_u5_row4_twins_modules_that_import_the_class_stay_refused() {
         ),
     ]);
 }
+
+// ------------------------------------------------- row 5: a sync receiver of an async name
+
+/// `transport.ts` declares an async `close`; `zip.ts` a NOMINAL class (a private field) with a
+/// sync `close`; `docs.ts` calls `close()` un-awaited on receivers declared that class: by an
+/// annotation (with `| null`), by `?? openZip()`, by a declared tuple, by `new`. The shared log
+/// shows every effect in order on both runtimes.
+const TRANSPORT: &str = "import { log } from './zip.js';\nexport class Transport {\n  async close(): Promise<void> {\n    log.push('transport closed');\n  }\n}\n";
+const ZIP: &str = "export const log: string[] = [];\nexport class Zip {\n  private readonly name: string;\n  constructor(name: string) {\n    this.name = name;\n  }\n  close(): void {\n    log.push(`closed ${this.name}`);\n  }\n}\nexport function openZip(name: string): Zip {\n  return new Zip(name);\n}\n";
+const DOCS: &str = r#"import { Transport } from './transport.js';
+import { Zip, log, openZip } from './zip.js';
+function sniff(name: string): [string, Zip | null] {
+  return [name, name === '' ? null : new Zip(name)];
+}
+function read(path: string, opened: Zip | null = null): string {
+  const zf = opened ?? openZip(path);
+  log.push(`read ${path}`);
+  if (opened === null) zf.close();
+  log.push(`after ${path}`);
+  return path;
+}
+export function main(): string {
+  let zf: Zip | null = openZip('a');
+  zf.close();
+  log.push('after a');
+  read('b');
+  read('c', new Zip('c2'));
+  const [kind, opened] = sniff('d');
+  if (opened !== null) opened.close();
+  log.push(`after ${kind}`);
+  new Zip('e').close();
+  log.push('end');
+  return log.join(',');
+}
+"#;
+
+#[test]
+fn j103_u5_row5_a_nominal_sync_receiver_beside_an_async_close_answers_as_node() {
+    let (js, py) = run(
+        &[("zip", ZIP), ("transport", TRANSPORT), ("docs", DOCS)],
+        "docs",
+        &[],
+    );
+    assert_eq!(
+        js.lines().next(),
+        Some(
+            "closed a,after a,read b,closed b,after b,read c,after c,closed d,after d,closed e,end"
+        ),
+        "{js}"
+    );
+    same_main(&js, &py);
+}
+
+#[test]
+fn j103_u5_row5_twins_stay_held_to_the_async_member_set() {
+    let plain = "export class Plain {\n  close(): void {}\n}\n";
+    let sub = "import { Zip } from './zip.js';\nexport class Slow extends Zip {\n  async close(): Promise<void> {}\n}\n";
+    refused(&[
+        // Not nominal: an object with an async close may stand for it.
+        (
+            &[
+                ("transport", TRANSPORT_PLAIN),
+                ("plain", plain),
+                (
+                    "probe",
+                    "import { Plain } from './plain.js';\nexport function f(p: Plain): void {\n  p.close();\n}\n",
+                ),
+            ],
+            "src/probe.ts:3:3: unsupported async call anywhere but as the operand of await: p.close()",
+        ),
+        // A subclass of the call declares close async.
+        (
+            &[
+                ("transport", TRANSPORT),
+                ("zip", ZIP),
+                ("slow", sub),
+                (
+                    "probe",
+                    "import { Zip } from './zip.js';\nexport function f(z: Zip): void {\n  z.close();\n}\n",
+                ),
+            ],
+            "src/probe.ts:3:3: unsupported async call anywhere but as the operand of await: z.close()",
+        ),
+        // No declared type.
+        (
+            &[
+                ("transport", TRANSPORT),
+                ("zip", ZIP),
+                (
+                    "probe",
+                    "export function f(z: any): void {\n  z.close();\n}\n",
+                ),
+            ],
+            "src/probe.ts:2:3: unsupported async call anywhere but as the operand of await: z.close()",
+        ),
+        // A cast declares nothing.
+        (
+            &[
+                ("transport", TRANSPORT),
+                ("zip", ZIP),
+                (
+                    "probe",
+                    "import { Zip } from './zip.js';\nexport function f(z: unknown): void {\n  (z as Zip).close();\n}\n",
+                ),
+            ],
+            "src/probe.ts:3:3: unsupported async call anywhere but as the operand of await: (z as Zip).close()",
+        ),
+        // A union with the class whose close is async.
+        (
+            &[
+                ("transport", TRANSPORT),
+                ("zip", ZIP),
+                (
+                    "probe",
+                    "import { Zip } from './zip.js';\nimport { Transport } from './transport.js';\nexport function f(z: Zip | Transport): void {\n  z.close();\n}\n",
+                ),
+            ],
+            "src/probe.ts:4:3: unsupported async call anywhere but as the operand of await: z.close()",
+        ),
+        // The class whose close is async.
+        (
+            &[
+                ("transport", TRANSPORT),
+                ("zip", ZIP),
+                (
+                    "probe",
+                    "import { Transport } from './transport.js';\nexport function f(t: Transport): void {\n  t.close();\n}\n",
+                ),
+            ],
+            "src/probe.ts:3:3: unsupported async call anywhere but as the operand of await: t.close()",
+        ),
+    ]);
+}
+
+const TRANSPORT_PLAIN: &str = "export class Transport {\n  async close(): Promise<void> {}\n}\n";
+
+/// The adapter half: a class adapter row's class, read from its TypeScript module.
+fn adapter_case(seam: &str, user: &str) -> Result<Vec<ts2py::Compiled>, Vec<String>> {
+    let dir = scratch(&format!("seam-{}", seam.len()));
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("seam.ts"), seam).unwrap();
+    let seam_path = src.join("seam.ts").to_string_lossy().to_string();
+    std::fs::write(dir.join("adapters.py"), "class DocZipReader:\n    pass\n").unwrap();
+    let host = format!(
+        "adapter_source = \"adapters.py\"\n[[adapter]]\nmodule = \"{seam_path}\"\nname = \"ZipReader\"\npy_name = \"DocZipReader\"\nkind = \"imported-class\"\nmethods = [\"close\", \"read\"]\nwhy = \"test: an imported class adapter\"\n"
+    );
+    let host = ts2py::host::Host::parse(&host, &dir).expect("the test host parses");
+    let options = ts2py::Options {
+        runtime_module: Some("._ts2py_runtime".to_string()),
+        host: std::sync::Arc::new(host),
+        ..ts2py::Options::default()
+    };
+    let transport = src.join("transport.ts").to_string_lossy().to_string();
+    let main = src.join("main.ts").to_string_lossy().to_string();
+    let out = ts2py::compile_modules(
+        &[(transport.as_str(), TRANSPORT_PLAIN), (main.as_str(), user)],
+        &options,
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    out
+}
+
+#[test]
+fn j103_u5_row5_an_adapter_class_read_from_its_module() {
+    let user = "import { ZipReader } from './seam.js';\nexport function f(z: ZipReader | null): void {\n  if (z !== null) z.close();\n}\n";
+    let nominal = "export class ZipReader {\n  private readonly data: number[] = [];\n  close(): void {}\n  read(): number {\n    return 0;\n  }\n}\n";
+    assert!(
+        adapter_case(nominal, user).is_ok(),
+        "{:?}",
+        adapter_case(nominal, user).err()
+    );
+    let structural =
+        "export class ZipReader {\n  close(): void {}\n  read(): number {\n    return 0;\n  }\n}\n";
+    let lines = adapter_case(structural, user)
+        .err()
+        .expect("a structural class proves nothing");
+    assert!(
+        lines.iter().any(|l| l
+            .ends_with("unsupported async call anywhere but as the operand of await: z.close()")),
+        "{lines:?}"
+    );
+    let subclassed = format!(
+        "{nominal}export class Lazy extends ZipReader {{\n  async close(): Promise<void> {{}}\n}}\n"
+    );
+    let lines = adapter_case(&subclassed, user)
+        .err()
+        .expect("an async override proves nothing");
+    assert!(
+        lines.iter().any(|l| l
+            .ends_with("unsupported async call anywhere but as the operand of await: z.close()")),
+        "{lines:?}"
+    );
+}

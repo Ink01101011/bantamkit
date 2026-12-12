@@ -829,6 +829,10 @@ pub struct ModuleCtx {
     /// J103-U5 (rows 3 and 5): every class of the call's compiled modules and of the modules its
     /// class adapter rows name, by key (`<module>#<Class>`).
     pub class_infos: BTreeMap<String, ClassInfo>,
+    /// J103-U5 (row 5): (class name, method) where some class of those, extending that name
+    /// directly or not (by name), declares the method async: an instance typed by that class may
+    /// be one whose method answers a Promise.
+    pub async_overrides: HashSet<(String, String)>,
 }
 
 /// A class being lowered: its members as JS spells them.
@@ -1973,6 +1977,34 @@ impl<'s> Lowerer<'s> {
             return false;
         };
         self.current(&key).is_some_and(|f| f.dict_ && !f.top)
+    }
+
+    /// J103-U5 (row 5): the receiver's declared type is one or more classes (compiled, or a class
+    /// adapter row's, read from its module), each NOMINAL (a `private` / `protected` / `#` member,
+    /// so TypeScript lets only its instances and its subclasses' stand there), each declaring
+    /// `name` as its own sync method, and no class of the call or of those modules that extends
+    /// one of them (by name, directly or not) declares `name` async: a call `r.name()` is then a
+    /// sync call, outside the async-member set. CX-8 (`declared_sync`) is the property half.
+    fn sync_receiver(&self, object: &Expression<'_>, name: &str) -> bool {
+        let Some(classes) = self.decl_of(object).classes else {
+            return false;
+        };
+        !classes.is_empty()
+            && classes.iter().all(|key| {
+                let class = key.rsplit('#').next().unwrap_or_default();
+                self.ctx.class_infos.get(key).is_some_and(|info| {
+                    info.nominal
+                        && info.sync_methods.contains(name)
+                        && !self
+                            .ctx
+                            .async_overrides
+                            .contains(&(class.to_string(), name.to_string()))
+                        && !self
+                            .ctx
+                            .async_overrides
+                            .contains(&("*".to_string(), name.to_string()))
+                })
+            })
     }
 
     /// The (scope owner, name) a receiver that is a binding was declared under.
@@ -7509,7 +7541,10 @@ impl<'s> Lowerer<'s> {
                 {
                     return true;
                 }
-                self.ctx.async_members.contains(name) && !self.declared_sync(&m.object, name, false)
+                self.ctx.async_members.contains(name)
+                    && !self.declared_sync(&m.object, name, false)
+                    // J103-U5 (row 5): a receiver declared a nominal class whose `name` is sync.
+                    && !self.sync_receiver(&m.object, name)
             }
             _ => false,
         }

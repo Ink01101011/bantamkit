@@ -783,7 +783,8 @@ fn snippet(source: &str, span: Span) -> String {
 
 /// J103-U5: every class of the call's compiled modules and of the modules its class adapter rows
 /// name (read from disk, as `check_promise_rows` reads them), by key (`<module>#<Class>`); each
-/// compiled module's class keys and its functions' declared return types.
+/// compiled module's class keys and its functions' declared return types; and the (class name,
+/// method) pairs some class extending that name, directly or not, declares async.
 fn class_registry(
     ctx: &mut lower::ModuleCtx,
     sources: &[(&str, &str)],
@@ -841,6 +842,32 @@ fn class_registry(
             infos.insert(format!("{module}#{name}"), info);
         }
     }
+    // A class whose base is not a plain name may extend any class: `*` stands for all.
+    let mut overrides: HashSet<(String, String)> = HashSet::new();
+    for info in infos.values() {
+        for method in &info.async_methods {
+            let mut stack: Vec<String> = info.base.iter().cloned().collect();
+            let mut seen: HashSet<String> = HashSet::new();
+            while let Some(base) = stack.pop() {
+                let base = if base.is_empty() {
+                    "*".to_string()
+                } else {
+                    base
+                };
+                if !seen.insert(base.clone()) {
+                    continue;
+                }
+                overrides.insert((base.clone(), method.clone()));
+                for (key, other) in &infos {
+                    if key.rsplit('#').next() == Some(base.as_str())
+                        && let Some(b) = &other.base
+                    {
+                        stack.push(b.clone());
+                    }
+                }
+            }
+        }
+    }
     for (((display_path, keys), (_, _)), program) in keyed.into_iter().zip(sources).zip(programs) {
         let decls = types::TypeDecls::read(program);
         let decls_of = lower::fn_decls(program, &decls, &keys, &infos);
@@ -850,4 +877,5 @@ fn class_registry(
         }
     }
     ctx.class_infos = infos;
+    ctx.async_overrides = overrides;
 }
