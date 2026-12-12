@@ -856,6 +856,7 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     import bantamkit itself (J103-AX): a `pip install --user bantamkit` run outside the venv writes
     exactly those bytes and they work, so one bounded probe of that interpreter (`-E`, the user's
     and its own site-packages, 5 s; no answer counts as "can") decides whether the entry is stale.
+    `--force` over the stale entry replaces it as before and prints the same `upgrade:` line.
     Hook entries needed nothing: their command always names
     `bantamkit` and ends in ` --hook`, so `--install-hooks` already replaced them (measured: seven
     entries, not eight).

@@ -502,17 +502,19 @@ npx -y bantamkit-mcp@latest --install cursor --force
 **An entry recorded from a virtual environment before 1.0.0 is replaced on its own.** `python -m
 bantamkit.mcpserver --install <host>` run from a venv now records that venv's interpreter
 (`<venv>/bin/python`), where 0.40 recorded the base interpreter the venv links to (which cannot
-import bantamkit). When the host file holds exactly the entry the older install wrote from this
-venv (that base interpreter, `-m bantamkit.mcpserver`) AND that base interpreter cannot import
-bantamkit, a plain re-run replaces it and says so in one line, `  upgrade: replaced the entry an
-older bantamkit wrote here, which ran <base interpreter>`; the old file is kept as a
-`.backup-<date>` beside it. Whether the base interpreter can import bantamkit is one bounded run of it (`-E`, so
-`PYTHONPATH` is not read, which a host does not pass either; 5 s; no answer counts as "can"), made
-only when the host file holds a different entry. When it can (a `pip install --user bantamkit` run
-outside the venv writes exactly that entry, and it works), the entry is not stale and refuses like
-any other existing entry: `already has a bantamkit entry with different settings … re-run with
---force` (#316 J103-A5, J103-AX). The `bantamkit-mcp` console script, an interpreter outside a venv, and the npm package
-record what they recorded, so their entries need nothing; hook entries were always replaced.
+import bantamkit). When the host file holds exactly the entry the older install wrote from this venv
+(that base interpreter, `-m bantamkit.mcpserver`) AND that base interpreter cannot import bantamkit,
+a plain re-run replaces it and says so in one line, `  upgrade: replaced the entry an older
+bantamkit wrote here, which ran <base interpreter>`; the old file is kept as a `.backup-<date>`
+beside it. `--force` over that entry replaces it the same way and prints the same `upgrade:` line:
+the flag only lifts a refusal, and the line reports what was replaced. Whether the base interpreter
+can import bantamkit is one bounded run of it (`-E`, so `PYTHONPATH` is not read, which a host does
+not pass either; 5 s; no answer counts as "can"), made only when the host file holds a different
+entry. When it can (a `pip install --user bantamkit` run outside the venv writes exactly that entry,
+and it works), the entry is not stale and refuses like any other existing entry: `already has a
+bantamkit entry with different settings … re-run with --force` (#316 J103-A5, J103-AX). The
+`bantamkit-mcp` console script, an interpreter outside a venv, and the npm package record what they
+recorded, so their entries need nothing; hook entries were always replaced.
 
 **What the writer promises about YOUR file (job65: #118, #129, #136, #138).** Each is gated in
 `tools/conformance/suites/install.mjs` (the `install-foreign-bytes`, `install-non-finite`,

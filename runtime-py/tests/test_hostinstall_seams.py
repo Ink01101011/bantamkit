@@ -573,6 +573,14 @@ def test_an_entry_an_older_release_wrote_from_this_venv_is_replaced(
     assert json.loads(path.read_text(encoding="utf-8"))[key]["bantamkit"] == M.entry_for(
         host, os.path.abspath(link), args
     )
+    # J103-AX (J103-AR m5): `--force` only lifts the refusal; over the stale entry the report still
+    # says what was replaced, in the same line (docs/install.md).
+    path.write_text(json.dumps({key: {"bantamkit": older}}), encoding="utf-8")
+    forced = M.install(host, os.path.abspath(link), args, True)
+    assert (
+        "  upgrade: replaced the entry an older bantamkit wrote here, which ran "
+        + str(base.resolve())
+    ) in forced.splitlines()
     stale = str(base.resolve())
     others = (M.entry_for(host, "/usr/bin/python3", args), M.entry_for(host, stale, []))
     for other in others:
