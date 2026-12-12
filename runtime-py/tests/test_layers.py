@@ -815,10 +815,12 @@ def test_schema_error_is_generated():
         contract.schema_error('{"a": 1}', {"required": "a"})
     assert type(caught.value).__name__ == "PyJsonSchemaUnsupported"
     assert str(caught.value) == "jsonschema seam: the schema: required must be an array, got str"
-    # A shape the compiled check does not know stays `jsonschema`'s `SchemaError` (the engine).
+    # J103-DX (F4 (ii)): a shape only the metaschema typed (`title`) is the compiled check's too,
+    # where it stayed `jsonschema`'s `SchemaError`.
     with pytest.raises(Exception) as caught:
         contract.schema_error('{"a": 1}', {"title": 3})
-    assert type(caught.value).__name__ == "SchemaError"
+    assert type(caught.value).__name__ == "PyJsonSchemaUnsupported"
+    assert str(caught.value) == "jsonschema seam: the schema: title must be a string, got int"
     assert contract.schema_error('{"a": 1}', {"properties": {"a": {"type": "string"}}}) == (
         "JSON does not match schema at 'a': 1 is not of type 'string'"
     )
@@ -827,7 +829,8 @@ def test_schema_error_is_generated():
         'the reference "\u00e9" cannot be resolved: only references into this schema '
         '("#", "#/..." and "#name") are supported'
     )
-    # An int past 4,300 digits is CPython's `ValueError`, answered as unparseable (Python only).
+    # An int past 4,300 digits is CPython's `ValueError`, answered as unparseable (on Node too
+    # since J103-DX, F3).
     assert contract.schema_error("[" + "1" * 5000 + "]", {}).startswith(
         "output was not parseable JSON: Exceeds the limit (4300 digits)"
     )
