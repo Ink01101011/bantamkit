@@ -1210,10 +1210,7 @@ Node v26.13.0, with the same input:
     ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null
     bytes. Received '…'` (on `UserPromptSubmit` as an `OSError`). The exported `pyResolve` raises
     that `ValueError` for a path holding a NUL (`stat: …` when a symlink loop comes first), where
-    it answered the path. The same `ValueError` now leaves `loadGrants` for a grants config naming a
-    store with a NUL (`extra_stores: [g\0]`): `ValueError: lstat: embedded null character in
-    path`, where it threw `OSError: [Errno 0] ERR_INVALID_ARG_VALUE: …` (the Python package
-    still refuses that config at PyYAML, a ruled difference, J89-5b).
+    it answered the path.
 64. **`--install`, `--install-hooks` and `--remove-hooks` give CPython's OS text in a refusal**
     (#316, J103-A2; the owner's D14 ruling of 2026-12-10 superseded). After `cannot read <path>: `,
     `cannot write <path>: ` and `cannot back up <path>: ` the text is the Python package's:
