@@ -864,6 +864,14 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     first. So `status --store /`, which said `memory store is not writable: /: Read-only file system;
     ...` and exited 1, now answers. The write commands (`compact`, `merge`, `archive`, `restore`,
     `candidates --apply`) still create the store, and at `/` still refuse with that sentence.
+234. **`schema_error` no longer runs `jsonschema`'s `check_schema` after the compiled schema check**
+    (#316 G11, J103-DX, the driver's row 3). Since entry 230 the compiled check refuses every shape
+    the metaschemas type, and the metaschema refused none of the 3,937 schemas of J103-D6's corpus
+    the compiled check passed, so the second check was cost only: validate-small (pure Python,
+    best of 7) 0.117 ms at J103-D8, 0.012 ms now. What it could still refuse is a `format` a checker
+    installed beside `jsonschema` asserts (`$id` or `$ref` not a URI with `rfc3987` installed): such
+    a schema now validates, as the npm package (which checks no format there) does, where it
+    raised `jsonschema.SchemaError`.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

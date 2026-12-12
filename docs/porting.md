@@ -6953,3 +6953,18 @@ root only (withheld with a note otherwise), and the mode is restored in a `final
 moved. Red proof: a mutation of the 49af07b2 mirror's built `assets.js` (`pyExists` swallowing the
 error, as Node's `existsSync` did before J103-D3) reddens 6 cases (the 3 specs' differential and
 Node literal).
+
+**Row 3 (the driver's): validate-small.** Was: J103-D6 measured validate-small +18% pure, +6%
+compiled, from its compiled schema pre-checks. Measured here (pure, `schema_error('{"a": 1}',
+{"type": "object", "required": ["a"]})`, best of 7 over 3,000 calls): the whole call 0.115 ms, of
+which the pre-checks (`prepare_schema`: dialect, pre-scans, compiled check) 0.005 ms and
+`jsonschema`'s `check_schema`, which `_schema_failure` still ran as a backstop, 0.084 ms; the
+validation itself 0.003 ms. Since F4 (ii) the backstop refuses nothing the compiled check passes
+(0 of the 3,937 corpus schemas that pass it), so it is removed from `_schema_failure` (the
+`check_schema` adapter `shiftwork` uses keeps it). validate-small, best of 7, interleaved, against
+the 49af07b2 mirror: pure 0.117 -> 0.012 ms, validate-small-fail 1.748 -> 1.633 ms, validate-large
+34.848 -> 33.886 ms; Node unchanged (0.005 ms). The compiled numbers are in the final gate's perf
+table. The one answer that can move is per-environment: a `format` an installed checker asserts
+(`rfc3987`), which Node never checks. Enforced by
+`test_contract_refs.py::test_schema_error_runs_no_metaschema_backstop` (a `check_schema` that
+raises is never reached; red over 49af07b2). CHANGELOG *Changed (Python)* 234, migration row 234.

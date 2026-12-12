@@ -166,3 +166,27 @@ def test_126_the_dialect_is_the_references_own_dispatch():
     }
     assert schema_error('{"a": [1, "x"]}', tup) == at("a/1", "'x' is not of type 'integer'")
     assert schema_error('{"a": [1, 2, "x"]}', tup) is None
+
+
+def test_schema_error_runs_no_metaschema_backstop(monkeypatch):
+    """J103-DX (the driver's row 3): `_schema_failure` no longer runs `jsonschema`'s
+    `check_schema` after the compiled check (0.084 of validate-small's 0.115 ms, and since F4 (ii)
+    it refused nothing the compiled check passed). A `check_schema` that raises is never reached."""
+    import jsonschema
+
+    from bantamkit import contract
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("check_schema ran")
+
+    for cls in (jsonschema.Draft202012Validator, jsonschema.Draft7Validator):
+        monkeypatch.setattr(cls, "check_schema", classmethod(refuse))
+    assert contract.schema_error('{"a": 1}', {"type": "object", "required": ["a"]}) is None
+    assert contract.schema_error('{"a": "x"}', {"properties": {"a": {"type": "integer"}}}) == (
+        "JSON does not match schema at 'a': 'x' is not of type 'integer'"
+    )
+    draft7 = {"$schema": "http://json-schema.org/draft-07/schema#", "required": ["b"]}
+    assert contract.schema_error("{}", draft7) == (
+        "JSON does not match schema at 'root': 'b' is a required property"
+    )
+

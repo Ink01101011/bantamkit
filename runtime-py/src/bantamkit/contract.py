@@ -175,16 +175,17 @@ _VALIDATORS = {
 
 def _schema_failure(instance: object, schema: object, draft: int) -> tuple | None:
     """The engine (`schemaFailure`'s Python half): `jsonschema.validate` after the compiled schema
-    check, under the dialect `schemacheck.dialect_of` chose. `check_schema` still runs first, as
-    a backstop: since J103-DX (F4 (ii)) the compiled check refuses every shape the metaschema
-    types (`title`, `description`, `$comment`, `examples`, ...), so only a `format` a checker
-    installed in the environment asserts could still raise `SchemaError` here. `(path, message,
-    instance)` of the error `best_match` chooses, or None; a pattern past the budget, a pointer to
-    nowhere or an unknown anchor is `PyJsonSchemaRefusal` with `schemacheck`'s sentence."""
+    check, under the dialect `schemacheck.dialect_of` chose. J103-DX (the driver's row 3):
+    `jsonschema`'s `check_schema` no longer runs here. Since F4 (ii) the compiled check refuses
+    every shape the metaschema types, and over J103-D6's 11,657-schema corpus the metaschema
+    refused none of the 3,937 the compiled check passed; it was 0.084 of validate-small's 0.115 ms.
+    What it could still have refused is a `format` a checker installed in the environment asserts
+    (`uri` with `rfc3987`), which Node never checks. `(path, message, instance)` of the error
+    `best_match` chooses, or None; a pattern past the budget, a pointer to nowhere or an unknown
+    anchor is `PyJsonSchemaRefusal` with `schemacheck`'s sentence."""
     cls = _VALIDATORS[draft]
     token = _PATTERN_CLOCK.set([0.0])
     try:
-        cls.check_schema(schema)
         error = jsonschema.exceptions.best_match(cls(schema).iter_errors(instance))
     except _PatternRefusal as e:
         raise PyJsonSchemaRefusal(str(e)) from None
@@ -269,8 +270,9 @@ def _tree_unsupported(items: object) -> bool:
 def _pattern_unsupported(pattern: str) -> bool:
     """True when `re` parses `pattern` and it uses a construct outside the shared dialect.
 
-    A pattern `re` refuses is NOT this function's: it is left to `check_schema`, which raises
-    where it always raised. `runtime-ts/src/pyjsonschema.ts` (`translatePyPattern`) parses
+    A pattern `re` refuses is NOT this function's: it is left to the compiled schema check
+    (`schemacheck`'s `checkPattern`, `_re_pattern_error` here). `runtime-ts/src/pyjsonschema.ts`
+    (`translatePyPattern`) parses
     with `re._parser`'s own grammar and marks the same constructs, which is what makes the
     refusal one sentence on both runtimes rather than two verdicts.
     """
