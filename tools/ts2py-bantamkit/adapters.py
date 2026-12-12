@@ -2381,9 +2381,9 @@ def doc_decode_uu(encoded, *_):
 # 0x80, 0xA0, 0xFD-0xFF and maps 0x1A, 0x1C, 0x7F to U+001C, U+007F, U+001A (ICU's table);
 # windows-874 is cp874 that reads the bytes it leaves undefined (0x81-0x84, 0x86-0x90, 0x98-0x9F) as the code
 # points of the same value (0x85 and 0x91-0x97 keep their cp874 characters). A UTF-7
-# declaration answers the port's `LookupError` (it has no UTF-7 decoder). EUC-JP, GBK and Big5
-# would need tables the tree does not have (ICU's extensions, GB18030-2022's remapping, ICU's
-# Big5): they stay as expat answers them, pinned UNRULED (docs/porting.md, J98-2).
+# declaration is refused, as every name neither package reads (J103-AY). EUC-JP, GBK and Big5
+# (J103-A4) and GB18030 and EUC-KR (J103-AY) are routed the same way below; the sequences their
+# tables still read apart are job E's (docs/porting.md, J98-2).
 _DOC_XML_DECL = _re.compile(
     rb"<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*([\"'])[A-Za-z0-9._-]*\1"
     rb"(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*([\"'])([A-Za-z][A-Za-z0-9._-]*)\2)?"
@@ -2393,7 +2393,6 @@ _DOC_SHIFT_JIS_LABELS = frozenset(
     {"shift-jis", "sjis", "x-sjis", "csshiftjis", "ms932", "windows-31j"}
 )
 _DOC_WINDOWS_874_LABELS = frozenset({"windows-874", "dos-874", "iso885911"})
-_DOC_UTF7_LABELS = frozenset({"utf-7", "utf7", "u7", "unicode-1-1-utf-7", "csunicode11utf7"})
 _DOC_SJIS_SWAP = {0x1A: 0x1C, 0x1C: 0x7F, 0x7F: 0x1A}
 # J103-A4 (#316, J102-A U1; G8 DX5, ruled "Node" on 2026-12-10): the labels Node's `TextDecoder`
 # reads as EUC-JP, GBK or Big5 (after `_` -> `-`), decoded here before expat as the port decodes
@@ -2409,6 +2408,17 @@ _DOC_CJK_CODECS = {
         "gb18030",
     ),
     **dict.fromkeys(("big5", "big5-hkscs", "cn-big5", "csbig5", "x-x-big5"), "cp950"),
+    # J103-AY (J103-AR M3): the GB18030 and EUC-KR labels, routed the same way (`euc_kr` is the
+    # nearer of `euc_kr` and `cp949` to Node's table, 8,831 of 66,048 one- and two-byte sequences
+    # apart against 15,343); what is still apart is job E2's tables.
+    "gb18030": "gb18030",
+    **dict.fromkeys(
+        (
+            "cseuckr", "csksc56011987", "euc-kr", "iso-ir-149", "korean", "ks-c-5601-1987",
+            "ks-c-5601-1989", "ksc5601", "ksc-5601", "windows-949",
+        ),
+        "euc_kr",
+    ),
 }
 
 
@@ -2429,8 +2439,22 @@ def _doc_windows_874_table():
     )
 
 
+#: The names expat reads a document in itself (compared without case, as written).
+_DOC_EXPAT_NAMES = frozenset({"utf-8", "us-ascii", "iso-8859-1", "utf-16", "utf-16le", "utf-16be"})
+
+
 def _doc_xml_as_port_reads(data):
-    """The characters of `data` when its declaration names a DX5 / DX6 label, else None."""
+    """The characters of `data` when its declaration names an encoding expat does not read itself,
+    decoded as the port decodes them; `None` when expat reads it (no declaration, a UTF-16 byte
+    order, or one of expat's own names).
+
+    J103-AY (#316, J103-AR M3): pyexpat's unknown-encoding handler answered any other name, from
+    the running CPython's registry (3.13 and 3.14 know names 3.12 does not), and it raised
+    `ValueError("multi-byte encodings are not supported")` or `LookupError` out of `extract`.
+    Now, after the DX5 / DX6 labels, the frozen 3.12 registry (`stdlib312.codec_module`, what the
+    port's `pyCodecModule` reads) names the codec: UTF-8 under any of its names is strict UTF-8, a
+    byte map expat accepts (`XML_EXPAT_CODECS`, generated) is read through its map, and every other
+    name is `DocXmlEncodingError`, which the reader words as one refusal."""
     body = data[3:] if data[:3] == b"\xef\xbb\xbf" else data
     if body[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<"):
         return None
@@ -2440,9 +2464,9 @@ def _doc_xml_as_port_reads(data):
     if match is None or match.group(3) is None:
         return None
     declared = match.group(3).decode("ascii").lower()
+    if declared in _DOC_EXPAT_NAMES:
+        return None
     name = declared.replace("_", "-")
-    if name in _DOC_UTF7_LABELS:
-        raise DocXmlEncodingError(f"unknown encoding: {declared}")
     try:
         if name in _DOC_SHIFT_JIS_LABELS:
             return _doc_decode_shift_jis(body)
@@ -2452,9 +2476,31 @@ def _doc_xml_as_port_reads(data):
             import codecs
 
             return codecs.charmap_decode(body, "strict", _doc_windows_874_table())[0]
+        module = _stdlib312().codec_module(declared)
+        if module in ("utf_8", "utf_8_sig"):
+            return body.decode("utf-8")
+        table = _doc_expat_table(module)
+        if table is None:
+            raise DocXmlEncodingError(f"unknown encoding: {declared}")
+        text = body.decode("latin-1").translate(table)
+        if "\ufffd" in text:
+            raise UnicodeDecodeError(module, body, 0, 1, "no character for this byte")
+        return text
     except UnicodeDecodeError:
         raise DocXmlParseError("not well-formed (invalid token)") from None
-    return None
+
+
+@_functools.cache
+def _doc_expat_table(module):
+    """The 256-character map of a module pyexpat reads a document in, as a `str.translate` table
+    over the bytes read as Latin-1; `None` for any other module (or none)."""
+    from .charsets import SINGLE_BYTE_TABLES, XML_EXPAT_CODECS
+
+    if module is None or module not in XML_EXPAT_CODECS:
+        return None
+    row = SINGLE_BYTE_TABLES[module]
+    chars = (row.get("low") or "".join(map(chr, range(128)))) + row["high"]
+    return {i: ch for i, ch in enumerate(chars) if ord(ch) != i}
 
 
 def doc_parse_xml(data, *_):
@@ -2631,8 +2677,18 @@ def doc_is_mime_header_unparsable(error, *_):
 
 
 def doc_is_unreadable_optional(error, *_):
+    # J103-AY (J103-AR M3): `DocXmlEncodingError` (a `LookupError`) too, as the port's list has it.
     return isinstance(
-        error, (_ET.ParseError, KeyError, OSError, RuntimeError, _zipfile.BadZipFile, _zlib.error)
+        error,
+        (
+            _ET.ParseError,
+            DocXmlEncodingError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            _zipfile.BadZipFile,
+            _zlib.error,
+        ),
     )
 
 

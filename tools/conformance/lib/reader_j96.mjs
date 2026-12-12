@@ -37,6 +37,7 @@ const PINS = join(HERE, 'reader_j96.pins.json');
 export const UNRULED_J96 = 'UNRULED DIVERGENCE (J96-1): not ruled in docs/porting.md and not fixed; ';
 export const UNRULED_J96P = 'UNRULED DIVERGENCE (J96-P): not ruled in docs/porting.md and not fixed; ';
 export const UNRULED_J103 = 'UNRULED DIVERGENCE (J103-A4): reported by J98-2, pinned nowhere until J103-A4; ';
+export const UNRULED_J103AY = 'UNRULED DIVERGENCE (J103-AY): job E2, the table residue of the labels J103-AY routed; ';
 
 /**
  * The owner's rulings of 2026-12-10 on the shapes below (G8; landed in J98-2): the row id and
@@ -69,6 +70,69 @@ export const G8_RULINGS = {
   'j96p-rels-of-dot-segment-member-normalised.xlsx': { id: '.rels', side: 'Node' },
   'j96p-rels-of-dot-segment-member-as-written.xlsx': { id: '.rels', side: 'Node' },
 };
+
+/**
+ * J103-AY (#316, J103-AR M3): one answer for every declared encoding, on driver decisions the owner
+ * may overturn (`side`): the GB18030 and EUC-KR labels are read as the port reads them (G8 DX5's
+ * routing, extended); UTF-8 under any of CPython's names is UTF-8; a byte map pyexpat accepts is
+ * read through CPython's map; every other name, an optional part's included, is one refusal.
+ */
+export const J103AY_RULINGS = {
+  'j103ay-xml-decl-gb18030.xlsx': { id: 'M3', side: 'Node (DX5 routing)', by: 'J103-AY' },
+  'j103ay-xml-decl-euc-kr.xlsx': { id: 'M3', side: 'Node (DX5 routing)', by: 'J103-AY' },
+  'j103ay-xml-decl-ks_c_5601-1987.xlsx': { id: 'M3', side: 'Node (DX5 routing)', by: 'J103-AY' },
+  'j103ay-xml-decl-utf8-label.xlsx': { id: 'M3', side: 'Node (UTF-8)', by: 'J103-AY' },
+  'j103ay-xml-decl-u8-label.xlsx': { id: 'M3', side: 'neither (UTF-8)', by: 'J103-AY' },
+  'j103ay-xml-decl-mac-roman.xlsx': { id: 'M3', side: 'Python', by: 'J103-AY' },
+  'j103ay-xml-decl-koi8-r.xlsx': { id: 'M3', side: 'Python', by: 'J103-AY' },
+  'j103ay-xml-decl-cp932.xlsx': { id: 'M3', side: 'neither (one reader refusal)', by: 'J103-AY' },
+  'j103ay-xml-decl-utf-32.xlsx': { id: 'M3', side: 'neither (one reader refusal)', by: 'J103-AY' },
+  'j103ay-xml-decl-utf-7.xlsx': { id: 'M3', side: 'neither (one reader refusal)', by: 'J103-AY' },
+  'j103ay-xml-decl-iso-2022-jp.xlsx': { id: 'M3', side: 'neither (one reader refusal)', by: 'J103-AY' },
+  'j103ay-xml-decl-hz.xlsx': { id: 'M3', side: 'neither (one reader refusal)', by: 'J103-AY' },
+  'j103ay-xml-decl-cp037.xlsx': { id: 'M3', side: 'neither (one reader refusal)', by: 'J103-AY' },
+  'j103ay-xml-decl-x-made-up.xlsx': { id: 'M3', side: 'neither (one reader refusal)', by: 'J103-AY' },
+  'j103ay-xml-decl-x-cp1252.xlsx': { id: 'M3', side: 'Python', by: 'J103-AY' },
+  'j103ay-xml-styles-unknown-encoding.xlsx': { id: 'M3', side: 'neither (an optional part)', by: 'J103-AY' },
+};
+
+/** The J103-AY shapes: `J103AY_RULINGS`' files and the residue its routing leaves (job E2). */
+function shapesJ103AY() {
+  const enc = (label, bytes = []) => {
+    const [pre, post] = `<?xml version="1.0" encoding="${label}"?>${sheet(cellRow('@'))}`.split('@');
+    return rawZip(book({}, Buffer.concat([Buffer.from(pre, 'latin1'), Buffer.from(bytes), Buffer.from(post, 'latin1')])));
+  };
+  const ascii = [0x61, 0x62, 0x63];
+  return {
+    'xml-decl-gb18030.xlsx': { bytes: enc('GB18030', [0xd6, 0xd0, 0xce, 0xc4]), why: 'GB18030 `中文`: pyexpat raised `ValueError: multi-byte encodings are not supported` out of `extract`; the port read it. Both read it now (`gb18030` before expat on the Python half).' },
+    'xml-decl-euc-kr.xlsx': { bytes: enc('EUC-KR', [0xc7, 0xcf, 0xb3, 0xaa]), why: 'EUC-KR `하나`: pyexpat raised the multi-byte `ValueError`; the port read it. Both read it now (`euc_kr` on the Python half).' },
+    'xml-decl-ks_c_5601-1987.xlsx': { bytes: enc('ks_c_5601-1987', [0xc7, 0xcf, 0xb3, 0xaa]), why: 'the WHATWG EUC-KR label spelled with underscores: pyexpat raised the multi-byte `ValueError`; the port raised `LookupError` (its `TextDecoder` was handed `ks-c-5601-1987`). Both read `하나` now.' },
+    'xml-decl-utf8-label.xlsx': { bytes: enc('utf8', [0xc3, 0xa9]), why: '`utf8` over `é`: pyexpat\'s handler read `utf8` one byte at a time (ASCII only) and refused the sheet as not well-formed; the port read `é`. Both read `é` now.' },
+    'xml-decl-u8-label.xlsx': { bytes: enc('u8', [0xc3, 0xa9]), why: 'CPython\'s `u8` alias of UTF-8 over `é`: pyexpat refused it as not well-formed (ASCII only); the port raised `LookupError`. Both read `é` now.' },
+    'xml-decl-mac-roman.xlsx': { bytes: enc('mac-roman', [0x8e]), why: '`mac-roman` (CPython\'s `mac_roman`): pyexpat read `é`; the port raised `LookupError` (no such WHATWG label). Both read `é` through CPython\'s map now.' },
+    'xml-decl-koi8-r.xlsx': { bytes: enc('koi8-r', [0xf0, 0xd2, 0xc9, 0xd7, 0xc5, 0xd4]), why: '`koi8-r` `Привет`: both read it before and now, the port through CPython\'s map rather than its `TextDecoder`.' },
+    'xml-decl-cp932.xlsx': { bytes: enc('cp932', [0x93, 0xfa, 0x96, 0x7b]), why: '`cp932`, a CPython name for a multi-byte codec no WHATWG label names: pyexpat raised the multi-byte `ValueError`, the port `LookupError`. One refusal on both now.' },
+    'xml-decl-utf-32.xlsx': { bytes: enc('UTF-32', ascii), why: 'UTF-32: pyexpat raised the multi-byte `ValueError`, the port `LookupError`. One refusal on both now.' },
+    'xml-decl-utf-7.xlsx': { bytes: enc('UTF-7', ascii), why: 'UTF-7 (G8 DX5 made it one `LookupError` on both, J98-2): one refusal on both now, in the reader\'s words.' },
+    'xml-decl-iso-2022-jp.xlsx': { bytes: enc('ISO-2022-JP', ascii), why: 'ISO-2022-JP, a stateful codec: pyexpat read its one-call map of the 256 bytes (ASCII here, garbage past an escape); the port read it through `TextDecoder`. One refusal on both now (no byte map describes a stateful codec).' },
+    'xml-decl-hz.xlsx': { bytes: enc('hz', ascii), why: '`hz`, a stateful codec: pyexpat read its one-call map; the port raised `LookupError`. One refusal on both now.' },
+    'xml-decl-cp037.xlsx': { bytes: enc('cp037', ascii), why: 'EBCDIC `cp037`: expat refuses the map (`unknown encoding`, a not-well-formed refusal); the port raised `LookupError`. One encoding refusal on both now.' },
+    'xml-decl-x-made-up.xlsx': { bytes: enc('x-made-up', ascii), why: 'a name no codec answers to: `LookupError` escaped `extract` on both. One refusal on both now.' },
+    'xml-decl-x-cp1252.xlsx': { bytes: enc('x-cp1252', ascii), why: 'a WHATWG-only label CPython 3.12 does not know: pyexpat raised `LookupError`; the port read it as windows-1252. One refusal on both now.' },
+    'xml-styles-unknown-encoding.xlsx': {
+      bytes: rawZip([...book(), member('xl/styles.xml', '<?xml version="1.0" encoding="x-made-up"?><styleSheet/>')]),
+      why: 'an optional `xl/styles.xml` declaring a name no codec answers to: `LookupError` escaped `extract` on both. Both read the sheet now and lose only the date formats, as for a broken styles part.',
+    },
+    'xml-decl-gb18030-residue.xlsx': {
+      bytes: enc('GB18030', [0xd6, 0xd0, 0xce, 0xc4, 0xa6, 0xd9]),
+      why: 'M3 residue, job E2: a GB18030 sheet holding 0xA6 0xD9 after `中文`: CPython\'s `gb18030` (2005) reads U+E78D, Node\'s TextDecoder (GB18030-2022) U+FE10 (the 229 sequences of the GBK residue).',
+    },
+    'xml-decl-euc-kr-residue.xlsx': {
+      bytes: enc('EUC-KR', [0xc7, 0xcf, 0xb3, 0xaa, 0xa2, 0xe6]),
+      why: 'M3 residue, job E2: an EUC-KR sheet holding 0xA2 0xE6 after `하나`: CPython\'s `euc_kr` reads it, Node\'s TextDecoder refuses it. Over every one- and two-byte sequence the two read 8,831 of 66,048 apart (8,829 Node reading where `euc_kr` refuses, 0x80 among them; 2 the other way).',
+    },
+  };
+}
 
 /**
  * J103-A4: J98-2's five unpinned differences (J102-A U6), pinned UNRULED by `unruledShapesJ103`
@@ -850,13 +914,14 @@ export function j96Files() {
   const unruled = {};
   const ruled = {};
   const place = (name, v) => {
-    const r = G8_RULINGS[name] ?? J103_RULINGS[name];
+    const r = G8_RULINGS[name] ?? J103_RULINGS[name] ?? J103AY_RULINGS[name];
     if (r === undefined) unruled[name] = v;
     else ruled[name] = { ...v, ...r };
   };
   for (const [k, v] of Object.entries(unruledShapes())) place(`j96-${k}`, { ...v, unit: 'J96-1' });
   for (const [k, v] of Object.entries(unruledShapesJ96P())) place(`j96p-${k}`, { ...v, unit: 'J96-P' });
   for (const [k, v] of Object.entries(unruledShapesJ103())) place(`j103-${k}`, { ...v, unit: 'J103-A4' });
+  for (const [k, v] of Object.entries(shapesJ103AY())) place(`j103ay-${k}`, { ...v, unit: 'J103-AY' });
   return { agree, unruled, ruled };
 }
 

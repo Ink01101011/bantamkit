@@ -31,7 +31,7 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { posix } from 'node:path';
 import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
 
-import { CODEC_ALIASES, CODEC_MODULES, MULTI_BYTE_SINGLES, SINGLE_BYTE_TABLES } from './charsets.js';
+import { CODEC_ALIASES, CODEC_MODULES, MULTI_BYTE_SINGLES, SINGLE_BYTE_TABLES, XML_EXPAT_CODECS } from './charsets.js';
 import { DocumentReadError } from './docerror.js';
 import { columnIndex, type Document } from './docread.js';
 import { HTML5_ENTITIES } from './htmlentities.js';
@@ -1037,6 +1037,9 @@ export function isDamagedMember(err: unknown): err is Error {
 export function isUnreadableOptional(err: unknown): boolean {
   return (
     err instanceof XmlParseError ||
+    // J103-AY (J103-AR M3): an optional part in an encoding this reader does not read costs what
+    // a broken one costs (an omission or a date format), on both packages.
+    err instanceof XmlEncodingError ||
     err instanceof RangeError ||
     isOsError(err) ||
     err instanceof ZipMemberUnreadable ||
@@ -1123,9 +1126,10 @@ function isXmlChar(cp: number): boolean {
 }
 
 /**
- * A declared encoding expat has no decoder for. `LookupError("unknown encoding: x")` on the
- * reference — NOT an `ET.ParseError`, so `_parse` does not word it and it escapes to the
- * wire as a raised exception; the same class of thing here, deliberately not `XmlParseError`.
+ * A declared encoding this reader does not read (`unknown encoding: <label>`, the label lower
+ * case). Not an `XmlParseError`: `parsePart` words it as its own refusal, naming the label, and an
+ * optional part costs what a broken one costs (J103-AY, J103-AR M3; until then it escaped from
+ * `extract` as a bare `LookupError` here and a `LookupError` or `ValueError` on the reference).
  */
 export class XmlEncodingError extends Error {
   constructor(encoding: string) {
@@ -1133,12 +1137,6 @@ export class XmlEncodingError extends Error {
     this.name = 'LookupError';
   }
 }
-
-// `cp1252` bytes 0x80–0x9F, 0 where the codec has no character (0x81, 0x8D, 0x8F, 0x90, 0x9D).
-const CP1252_HIGH = [
-  0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
-  0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178,
-];
 
 /**
  * How the bytes of an XML part map onto the characters `decodeXmlSource` answers, for expat's
@@ -1208,34 +1206,43 @@ const AMPLIFICATION_FACTOR = 100;
  * windows-874, and since J103-A4 (J102-A U1) EUC-JP, GBK and Big5. Until J98-2 the reference refused the first ("multi-byte encodings are not
  * supported") and had no codec for the second before CPython 3.14.
  */
-const PORT_DECODED_XML_LABELS = new Set([
-  'shift-jis',
-  'sjis',
-  'x-sjis',
-  'csshiftjis',
-  'ms932',
-  'windows-31j',
-  'windows-874',
-  'dos-874',
-  'iso885911',
+const PORT_DECODED_XML_LABELS: ReadonlyMap<string, string> = new Map([
+  ['shift-jis', 'shift-jis'],
+  ['sjis', 'sjis'],
+  ['x-sjis', 'x-sjis'],
+  ['csshiftjis', 'csshiftjis'],
+  ['ms932', 'ms932'],
+  ['windows-31j', 'windows-31j'],
+  ['windows-874', 'windows-874'],
+  ['dos-874', 'dos-874'],
+  ['iso885911', 'iso885911'],
   // J103-A4 (J102-A U1, the rest of G8 DX5): the labels this port's `TextDecoder` reads as EUC-JP,
   // GBK or Big5, which the Python half decodes through `euc_jp` / `gb18030` / `cp950`
   // (`_DOC_CJK_CODECS`); the sequences those tables still read apart are job E's.
-  'cseucpkdfmtjapanese',
-  'euc-jp',
-  'x-euc-jp',
-  'chinese',
-  'csgb2312',
-  'csiso58gb231280',
-  'gb2312',
-  'gbk',
-  'iso-ir-58',
-  'x-gbk',
-  'big5',
-  'big5-hkscs',
-  'cn-big5',
-  'csbig5',
-  'x-x-big5',
+  ['cseucpkdfmtjapanese', 'cseucpkdfmtjapanese'],
+  ['euc-jp', 'euc-jp'],
+  ['x-euc-jp', 'x-euc-jp'],
+  ['chinese', 'chinese'],
+  ['csgb2312', 'csgb2312'],
+  ['csiso58gb231280', 'csiso58gb231280'],
+  ['gb2312', 'gb2312'],
+  ['gbk', 'gbk'],
+  ['iso-ir-58', 'iso-ir-58'],
+  ['x-gbk', 'x-gbk'],
+  ['big5', 'big5'],
+  ['big5-hkscs', 'big5-hkscs'],
+  ['cn-big5', 'cn-big5'],
+  ['csbig5', 'csbig5'],
+  ['x-x-big5', 'x-x-big5'],
+  // J103-AY (J103-AR M3, the same routing extended): the labels this port's `TextDecoder` reads as
+  // GB18030 or EUC-KR, after `_` -> `-` (so `ks_c_5601-1987`, which `TextDecoder` knows only with
+  // its underscores, is named here), decoded on the Python half through `gb18030` / `euc_kr`
+  // (`_DOC_CJK_CODECS`; `euc_kr` is the nearer of `euc_kr` and `cp949`, 8,831 of 66,048 one- and
+  // two-byte sequences apart against 15,343). The sequences still apart are job E2's tables.
+  ['gb18030', 'gb18030'],
+  ...['cseuckr', 'csksc56011987', 'euc-kr', 'iso-ir-149', 'korean', 'ks-c-5601-1987', 'ks-c-5601-1989', 'ksc5601', 'ksc-5601', 'windows-949'].map(
+    (label): [string, string] => [label, 'euc-kr'],
+  ),
 ]);
 
 // `<?xml version="1.0" encoding="..." standalone="..."?>` — the three in that order, or
@@ -1290,58 +1297,65 @@ function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0, 
     if (!m) throw new XmlParseError('XML declaration not well-formed');
     encoding = m[3] === undefined ? null : m[3].toLowerCase();
   }
-  const name = (encoding ?? 'utf-8').replace(/_/g, '-');
-  width.converted = !(encoding === null || encoding === 'utf-8' || encoding === 'us-ascii' || PORT_DECODED_XML_LABELS.has(name));
-  if (['utf-8', 'utf8'].includes(name)) {
-    width.unit = 0;
-    const scan = utf8Scan(bytes, true);
-    if (scan.invalidAt >= 0) throw new XmlParseError('not well-formed (invalid token)');
-    return decodeUtf8(bytes);
-  }
-  if (['iso-8859-1', 'iso8859-1', 'latin-1', 'latin1', 'l1', '8859', 'cp819'].includes(name)) {
-    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
-  }
-  if (['us-ascii', 'ascii', 'us', '646', 'ansi-x3.4-1968'].includes(name)) {
+  // EXPAT'S OWN NAMES (case-insensitive, as written): read by expat itself on the reference.
+  if (encoding === null || encoding === 'utf-8') return strictUtf8(bytes, width, false);
+  if (encoding === 'us-ascii') {
+    width.converted = false;
     for (const b of bytes) if (b >= 0x80) throw new XmlParseError('not well-formed (invalid token)');
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
   }
-  if (['utf-16', 'utf16'].includes(name)) {
+  if (encoding === 'iso-8859-1') return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
+  if (encoding === 'utf-16' || encoding === 'utf-16le' || encoding === 'utf-16be') {
     width.unit = 2;
-    // No BOM: expat assumes the little-endian order (measured on the reference).
-    return new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true }).decode(bytes);
-  }
-  if (['windows-1252', 'cp1252', '1252'].includes(name)) {
-    // Node's `TextDecoder('windows-1252')` takes a latin1 fast path and answers U+0093 for
-    // 0x93 (measured, job43 G2); CPython's `cp1252` answers U+201C, and expat sees the codec's
-    // answer. The 0x80–0x9F row is spelled out; a byte the codec has no character for is
-    // what expat refuses (measured: 0x81, 0x8D, 0x8F, 0x90, 0x9D are "not well-formed").
-    let out = '';
-    for (const b of bytes) {
-      if (b < 0x80 || b >= 0xa0) out += String.fromCharCode(b);
-      else {
-        const ch = CP1252_HIGH[b - 0x80] as number;
-        if (ch === 0) throw new XmlParseError('not well-formed (invalid token)');
-        out += String.fromCharCode(ch);
-      }
+    // No BOM: expat assumes the little-endian order for `UTF-16` (measured on the reference).
+    try {
+      return new TextDecoder(encoding === 'utf-16be' ? 'utf-16be' : 'utf-16le', { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      throw new XmlParseError('not well-formed (invalid token)');
     }
-    return out;
   }
-  let decoder: { decode(input: Uint8Array): string; encoding: string };
-  try {
-    decoder = new TextDecoder(name, { fatal: true, ignoreBOM: true });
-  } catch {
-    throw new XmlEncodingError(encoding as string);
+  // Every other name is decoded before expat on the reference (`_doc_xml_as_port_reads`), which
+  // then reads UTF-8 characters: one rule on both packages (#316 J103-AY, J103-AR M3).
+  width.converted = false;
+  width.unit = 0;
+  const name = encoding.replace(/_/g, '-');
+  // G8 DX5 / DX6 (ruled "Node"): the labels read as this port's `TextDecoder` reads them.
+  const port = PORT_DECODED_XML_LABELS.get(name);
+  if (port !== undefined) {
+    try {
+      return new TextDecoder(port, { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      throw new XmlParseError('not well-formed (invalid token)');
+    }
   }
-  // Expat's direct bytes: a UTF-16 code unit is 2; a Shift_JIS / windows-874 label the Python
-  // half decodes as this port does (G8 DX5 / DX6, `PORT_DECODED_XML_LABELS`) reaches expat as
-  // UTF-8; any other label is a single-byte codec there (a multi-byte one is refused before).
-  if (decoder.encoding === 'utf-16le' || decoder.encoding === 'utf-16be') width.unit = 2;
-  else if (decoder.encoding === 'utf-8' || PORT_DECODED_XML_LABELS.has(name)) width.unit = 0;
-  try {
-    return decoder.decode(bytes);
-  } catch {
-    throw new XmlParseError('not well-formed (invalid token)');
+  // Otherwise CPython 3.12's registry names the codec (`pyCodecModule`, the frozen one the
+  // reference resolves through too), and pyexpat's rule decides: a byte map expat accepts is read
+  // through that map (a byte it has no character for is not well-formed), UTF-8 under any of its
+  // names is UTF-8, and everything else (a name no codec answers to, a multi-byte, stateful or
+  // transform codec, a map expat refuses) is one refusal, `XmlEncodingError`.
+  const module = pyCodecModule(encoding);
+  if (module === 'utf_8' || module === 'utf_8_sig') return strictUtf8(bytes, width, false);
+  const table = module === null || !XML_EXPAT_CODECS.has(module) ? undefined : lookup(SINGLE_BYTE_TABLES, module);
+  if (table === undefined) throw new XmlEncodingError(encoding);
+  const map = (table.low ?? ASCII_LOW) + table.high;
+  let out = '';
+  for (const b of bytes) {
+    const ch = map[b] as string;
+    if (ch === '\ufffd') throw new XmlParseError('not well-formed (invalid token)');
+    out += ch;
   }
+  return out;
+}
+
+const ASCII_LOW = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i)).join('');
+
+/** UTF-8, strictly: a byte sequence that is not UTF-8 is not well-formed. */
+function strictUtf8(bytes: Uint8Array, width: XmlWidth, converted: boolean): string {
+  width.unit = 0;
+  width.converted = converted;
+  const scan = utf8Scan(bytes, true);
+  if (scan.invalidAt >= 0) throw new XmlParseError('not well-formed (invalid token)');
+  return decodeUtf8(bytes);
 }
 
 // Every character of the decoded document must be an XML 1.0 `Char`: `\x01`, `\x0c` and

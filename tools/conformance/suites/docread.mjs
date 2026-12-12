@@ -47,7 +47,7 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { j96Brief, j96Files, j96Pages, j96Pins, j96Record, UNRULED_J96, UNRULED_J96P, UNRULED_J103 } from '../lib/reader_j96.mjs';
+import { j96Brief, j96Files, j96Pages, j96Pins, j96Record, UNRULED_J96, UNRULED_J96P, UNRULED_J103, UNRULED_J103AY } from '../lib/reader_j96.mjs';
 
 export const name = 'docread';
 export const summary = 'the reader: sniff, rows, omissions and refusals over the same files, and the pdf/doc/rtf rulings';
@@ -1687,7 +1687,7 @@ export async function run(ctx) {
   });
   j96Names.forEach((n, i) => {
     const unit = j96.unruled[n].unit;
-    const prefix = unit === 'J96-P' ? UNRULED_J96P : unit === 'J103-A4' ? UNRULED_J103 : UNRULED_J96;
+    const prefix = unit === 'J96-P' ? UNRULED_J96P : unit === 'J103-A4' ? UNRULED_J103 : unit === 'J103-AY' ? UNRULED_J103AY : UNRULED_J96;
     cases.push({ name: `ruling: ${n}`, kind: 'json', expected: j96Py[i], actual: j96Node[i], ruling: prefix + j96.unruled[n].why });
     for (const side of ['python', 'node']) {
       cases.push({

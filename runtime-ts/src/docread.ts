@@ -39,6 +39,7 @@ import {
   BadZipFile,
   binaryControl,
   XmlElement,
+  XmlEncodingError,
   XmlParseError,
   ZipReader,
   bytesRepr,
@@ -713,6 +714,17 @@ function parsePart(data: Uint8Array, member: string, path: string): XmlElement {
   try {
     return parseXml(data);
   } catch (err) {
+    // J103-AY (J103-AR M3): a declared encoding this reader does not read is one refusal on both
+    // packages, naming the label; it escaped as a bare `LookupError` / `ValueError` until J103-AY.
+    if (err instanceof XmlEncodingError) {
+      const label = errorMessage(err).slice('unknown encoding: '.length);
+      throw refusalFrom(
+        err,
+        new DocumentReadError(
+          `${pyPathName(path)} is a zip but its ${member} declares the encoding ${label}, which this reader does not read`,
+        ),
+      );
+    }
     if (!(err instanceof XmlParseError)) throw err;
     throw refusalFrom(
       err,

@@ -440,6 +440,16 @@ _DOCS = [
 _TEXT_FILES = ["", "a", "a\n", "a\r\n", "a\r\nb\rc\n\n", "\n", "\r", "x\n\r\n", "😀\n\x85\u2028y"]
 
 
+_M3_LABELS = [
+    "UTF-8", "ISO-8859-1", "US-ASCII", "GB18030", "EUC-KR", "ks_c_5601-1987",
+    "windows-949", "korean", "utf8", "u8", "utf_8", "utf-8-sig", "cp65001", "latin1", "koi8-r",
+    "mac-roman", "cp1252", "iso-8859-15", "tis-620", "cp037", "cp864", "mac_arabic", "cp932",
+    "cp936", "utf-32", "UTF-7", "utf16", "iso-2022-jp", "hz", "unicode_escape", "charmap",
+    "base64", "idna", "punycode", "undefined", "mbcs", "x-cp1252", "unicode11utf8", "x-made-up",
+]  # fmt: skip
+_M3_EUC_KR = frozenset({"EUC-KR", "ks_c_5601-1987", "windows-949", "korean"})
+
+
 def _cases() -> list:
     cases: list = []
     cases += [["bytesRepr", [_b(b)]] for b in _BYTES]
@@ -475,6 +485,15 @@ def _cases() -> list:
     cases += [["a2bUu", [_b(b)]] for b in _UU]
     cases += [["decodeUu", [_b(b)]] for b in _UU_BODIES]
     cases += [["parseXml", [_b(b)]] for b in _XML]
+    # J103-AY (J103-AR M3): a declared encoding answers alike under every kind of name: expat's own,
+    # the DX5 routing (GB18030, EUC-KR), UTF-8's other names, a byte map expat accepts or refuses,
+    # a multi-byte, stateful or transform codec, a WHATWG-only label and a name no codec knows.
+    # A lone 0x81 under an EUC-KR label is the table residue (job E2, pinned in `--suite docread`).
+    for label in _M3_LABELS:
+        bodies = (b"abc", b"\xe9", b"\xc3\xa9", b"\xc7\xcf", b"\x81")
+        for body in bodies[:4] if label in _M3_EUC_KR else bodies:
+            data = b'<?xml version="1.0" encoding="' + label.encode() + b'"?><a>' + body + b"</a>"
+            cases += [["parseXml", [_b(data)]]]
     # J98-X: G8 DX2 (ruled "Python": an iterative walk; Node must not overflow): each walk the
     # reader runs over a part, on a tree 30,000 elements deep.
     deep = "<x>" * 30000 + "</x>" * 30000

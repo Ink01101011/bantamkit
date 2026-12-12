@@ -29,6 +29,26 @@
    "extract": "xlsx parts=1 text_bytes=9 rows=1:312984005b270da5 omissions=[]"
   }
  },
+ "j103ay-xml-decl-euc-kr-residue.xlsx": {
+  "python": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:ce4fce00b5d9dae1 omissions=[]"
+  },
+  "node": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103ay-xml-decl-euc-kr-residue.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
+  }
+ },
+ "j103ay-xml-decl-gb18030-residue.xlsx": {
+  "python": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:834a42ce667a3c16 omissions=[]"
+  },
+  "node": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=9 rows=1:312984005b270da5 omissions=[]"
+  }
+ },
  "j103-mime-boundary-comment.mht": {
   "pin": {
    "sniff": "mhtml: a MIME message / MHTML web archive",
@@ -56,7 +76,7 @@
  "j103-mime-type-8bit-bytes.mht": {
   "pin": {
    "sniff": "mhtml: a MIME message / MHTML web archive",
-   "extract": "ERR DocumentReadError: cannot read j103-mime-type-8bit-bytes.mht: it is a mhtml container but no text/html or text/plain part carried any text, so this reader has no text for it \u2014 it is not an empty document, and it holds 1 embedded part(s) (text/plain\u00e9) this reader renders no text for"
+   "extract": "ERR DocumentReadError: cannot read j103-mime-type-8bit-bytes.mht: it is a mhtml container but no text/html or text/plain part carried any text, so this reader has no text for it — it is not an empty document, and it holds 1 embedded part(s) (text/plainé) this reader renders no text for"
   }
  },
  "j103-mime-type-encoded-word.mht": {
@@ -87,6 +107,102 @@
   "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
    "extract": "ERR DocumentReadError: j103-xml-entity-chunk-utf16.xlsx is a zip but its xl/worksheets/sheet1.xml is not well-formed XML, so this reader cannot parse it"
+  }
+ },
+ "j103ay-xml-decl-cp037.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103ay-xml-decl-cp037.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding cp037, which this reader does not read"
+  }
+ },
+ "j103ay-xml-decl-cp932.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103ay-xml-decl-cp932.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding cp932, which this reader does not read"
+  }
+ },
+ "j103ay-xml-decl-euc-kr.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=6 rows=1:556dcbf069a950eb omissions=[]"
+  }
+ },
+ "j103ay-xml-decl-gb18030.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=6 rows=1:72726d8818f69306 omissions=[]"
+  }
+ },
+ "j103ay-xml-decl-hz.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103ay-xml-decl-hz.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding hz, which this reader does not read"
+  }
+ },
+ "j103ay-xml-decl-iso-2022-jp.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103ay-xml-decl-iso-2022-jp.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding iso-2022-jp, which this reader does not read"
+  }
+ },
+ "j103ay-xml-decl-koi8-r.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=12 rows=1:dd679c0b9fd408a0 omissions=[]"
+  }
+ },
+ "j103ay-xml-decl-ks_c_5601-1987.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=6 rows=1:556dcbf069a950eb omissions=[]"
+  }
+ },
+ "j103ay-xml-decl-mac-roman.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=2 rows=1:4a99557e4033c353 omissions=[]"
+  }
+ },
+ "j103ay-xml-decl-u8-label.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=2 rows=1:4a99557e4033c353 omissions=[]"
+  }
+ },
+ "j103ay-xml-decl-utf-32.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103ay-xml-decl-utf-32.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding utf-32, which this reader does not read"
+  }
+ },
+ "j103ay-xml-decl-utf-7.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103ay-xml-decl-utf-7.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding utf-7, which this reader does not read"
+  }
+ },
+ "j103ay-xml-decl-utf8-label.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=2 rows=1:4a99557e4033c353 omissions=[]"
+  }
+ },
+ "j103ay-xml-decl-x-cp1252.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103ay-xml-decl-x-cp1252.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding x-cp1252, which this reader does not read"
+  }
+ },
+ "j103ay-xml-decl-x-made-up.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "ERR DocumentReadError: j103ay-xml-decl-x-made-up.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding x-made-up, which this reader does not read"
+  }
+ },
+ "j103ay-xml-styles-unknown-encoding.xlsx": {
+  "pin": {
+   "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
+   "extract": "xlsx parts=1 text_bytes=5 rows=1:2cf24dba5fb0a30e omissions=[]"
   }
  },
  "j96-charset-backslash-escape.mht": {
@@ -200,7 +316,7 @@
  "j96-xml-decl-utf-7.xlsx": {
   "pin": {
    "sniff": "xlsx: an OOXML package holding xl/workbook.xml",
-   "extract": "ERR LookupError: unknown encoding: utf-7"
+   "extract": "ERR DocumentReadError: j96-xml-decl-utf-7.xlsx is a zip but its xl/worksheets/sheet1.xml declares the encoding utf-7, which this reader does not read"
   }
  },
  "j96-xml-decl-version-2.0.xlsx": {

@@ -890,6 +890,27 @@ both runtimes give now (the user root alone), and the owner accepted that answer
       raised `RecursionError` out of `clock_out` (driver decision, J103-AY).
     Measured on c9255c8a over 12,144 calls (depths 1-20,000, cold and warm): 1,401 answers
     differed between the two packages; none does now.
+168. **Every encoding an XML part declares has one answer, and none escapes `extract`** (#316,
+    J103-AY, J103-AR M3; driver decisions the owner may overturn). An `.xlsx` / `.docx` part whose
+    declaration names an encoding the reader does not read is refused as `<file> is a zip but its
+    <member> declares the encoding <label>, which this reader does not read` (an optional
+    relationships or styles part is skipped, as a broken one is); `ValueError: multi-byte
+    encodings are not supported`, `LookupError: unknown encoding: <label>`, `UnicodeError` and the
+    rest no longer escape. Which names are read no longer depends on the CPython version (3.13 and
+    3.14 know names 3.12 does not): the frozen 3.12 registry names the codec, and
+    - GB18030 and every EUC-KR label (`euc-kr`, `korean`, `ks_c_5601-1987`, `windows-949`, ...)
+      are read as the npm package reads them (`gb18030` / `euc_kr`; G8 DX5's routing);
+    - UTF-8 under any of CPython's names (`utf8`, `u8`, `utf_8`, `cp65001`, `utf-8-sig`, ...) is
+      UTF-8 (it was read one byte at a time, so `é` was not well-formed);
+    - a single-byte codec expat accepts (`koi8_r`, `mac_roman`, `cp437`, ...) is read through
+      its map as before;
+    - every other name is refused: a multi-byte codec (`cp932`, `utf-32`, `utf16`, ...), a
+      stateful or transform codec (`iso-2022-jp`, `hz`, `unicode_escape`, `charmap`, ...; these
+      were read through a one-call map of the 256 bytes), a map expat rejects (the EBCDIC pages,
+      `cp864`, `mac_arabic`, `mac_farsi`; "not well-formed XML" before), `utf-7`, `mbcs`/`oem`
+      and a name no codec answers to.
+    Measured on c9255c8a over 2,004 workbooks (668 labels, three bodies): the two packages
+    answered 1,301 differently and 645 answers escaped `extract` here; none does now.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1225,6 +1246,19 @@ Node v26.13.0, with the same input:
     `shiftwork_clock_out` manifest gives clock-out's unreadable-shape refusal. And a frame the
     Python SDK's reader cannot read (a value inside more than 200 containers, pydantic-core's
     limit) is answered `-32600 Invalid Request` as it is there; the port read such a frame.
+43. **Every encoding an XML part declares has one answer, and none escapes `extract`** (#316,
+    J103-AY, J103-AR M3; Python entry 168). A declared name is resolved through CPython 3.12's
+    registry, as the Python package resolves it, not through `TextDecoder`'s WHATWG labels: a
+    single-byte codec is read through CPython's map (`koi8-r`, `iso-8859-9`, `tis-620` and the
+    other labels the two registries share now read as the Python package reads them; `cp437`,
+    `mac-roman` and every CPython-only name are read, where they threw `LookupError`); UTF-8
+    under any of CPython's names is UTF-8; the GB18030 and EUC-KR labels are read as before
+    (`ks_c_5601-1987` is read now; it threw); every other name is refused as `<file> is a zip but
+    its <member> declares the encoding <label>, which this reader does not read`, where it threw
+    `LookupError`: a WHATWG-only label CPython does not know (`x-cp1252`, `unicode11utf8`,
+    `iso-8859-8-i`, ...), `iso-2022-jp`, `utf-16` under a name that is not expat's own (`utf16`)
+    and the multi-byte names no WHATWG label shares. An optional relationships or styles part in
+    such an encoding is skipped, as a broken one is.
 
 60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
     J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that

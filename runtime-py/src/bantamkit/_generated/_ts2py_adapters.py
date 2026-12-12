@@ -1999,7 +1999,6 @@ _DOC_SHIFT_JIS_LABELS = frozenset(
     {"shift-jis", "sjis", "x-sjis", "csshiftjis", "ms932", "windows-31j"}
 )
 _DOC_WINDOWS_874_LABELS = frozenset({"windows-874", "dos-874", "iso885911"})
-_DOC_UTF7_LABELS = frozenset({"utf-7", "utf7", "u7", "unicode-1-1-utf-7", "csunicode11utf7"})
 _DOC_SJIS_SWAP = {0x1A: 0x1C, 0x1C: 0x7F, 0x7F: 0x1A}
 _DOC_CJK_CODECS = {
     **dict.fromkeys(("cseucpkdfmtjapanese", "euc-jp", "x-euc-jp"), "euc_jp"),
@@ -2008,6 +2007,14 @@ _DOC_CJK_CODECS = {
         "gb18030",
     ),
     **dict.fromkeys(("big5", "big5-hkscs", "cn-big5", "csbig5", "x-x-big5"), "cp950"),
+    "gb18030": "gb18030",
+    **dict.fromkeys(
+        (
+            "cseuckr", "csksc56011987", "euc-kr", "iso-ir-149", "korean", "ks-c-5601-1987",
+            "ks-c-5601-1989", "ksc5601", "ksc-5601", "windows-949",
+        ),
+        "euc_kr",
+    ),
 }
 
 
@@ -2028,6 +2035,9 @@ def _doc_windows_874_table():
     )
 
 
+_DOC_EXPAT_NAMES = frozenset({"utf-8", "us-ascii", "iso-8859-1", "utf-16", "utf-16le", "utf-16be"})
+
+
 def _doc_xml_as_port_reads(data):
     body = data[3:] if data[:3] == b"\xef\xbb\xbf" else data
     if body[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<"):
@@ -2038,9 +2048,9 @@ def _doc_xml_as_port_reads(data):
     if match is None or match.group(3) is None:
         return None
     declared = match.group(3).decode("ascii").lower()
+    if declared in _DOC_EXPAT_NAMES:
+        return None
     name = declared.replace("_", "-")
-    if name in _DOC_UTF7_LABELS:
-        raise DocXmlEncodingError(f"unknown encoding: {declared}")
     try:
         if name in _DOC_SHIFT_JIS_LABELS:
             return _doc_decode_shift_jis(body)
@@ -2050,9 +2060,29 @@ def _doc_xml_as_port_reads(data):
             import codecs
 
             return codecs.charmap_decode(body, "strict", _doc_windows_874_table())[0]
+        module = _stdlib312().codec_module(declared)
+        if module in ("utf_8", "utf_8_sig"):
+            return body.decode("utf-8")
+        table = _doc_expat_table(module)
+        if table is None:
+            raise DocXmlEncodingError(f"unknown encoding: {declared}")
+        text = body.decode("latin-1").translate(table)
+        if "\ufffd" in text:
+            raise UnicodeDecodeError(module, body, 0, 1, "no character for this byte")
+        return text
     except UnicodeDecodeError:
         raise DocXmlParseError("not well-formed (invalid token)") from None
-    return None
+
+
+@_functools.cache
+def _doc_expat_table(module):
+    from .charsets import SINGLE_BYTE_TABLES, XML_EXPAT_CODECS
+
+    if module is None or module not in XML_EXPAT_CODECS:
+        return None
+    row = SINGLE_BYTE_TABLES[module]
+    chars = (row.get("low") or "".join(map(chr, range(128)))) + row["high"]
+    return {i: ch for i, ch in enumerate(chars) if ord(ch) != i}
 
 
 def doc_parse_xml(data, *_):
@@ -2214,7 +2244,16 @@ def doc_is_mime_header_unparsable(error, *_):
 
 def doc_is_unreadable_optional(error, *_):
     return isinstance(
-        error, (_ET.ParseError, KeyError, OSError, RuntimeError, _zipfile.BadZipFile, _zlib.error)
+        error,
+        (
+            _ET.ParseError,
+            DocXmlEncodingError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            _zipfile.BadZipFile,
+            _zlib.error,
+        ),
     )
 
 
