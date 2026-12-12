@@ -328,6 +328,8 @@ returns), so nothing reads it.
 | "X or undefined" | X whenever not nullish | an index into a proven string (`str` or `undefined`); a property of a frozen object |
 | `big` (J103-U2) | `type(v) is _JsBigInt` (so also `bigint`) | a BigInt literal; `BigInt(x)` of a proven number (`_js_bigint` answers a fresh `_JsBigInt` or raises); `+` of two `bigint` values (`_js_add` answers a fresh one) |
 | `bigint` (J103-U2) | `isinstance(v, _JsBigInt)` (a subclass too) | `typeof x === 'bigint'` (a narrowing); `big` |
+| `dict` (J103-U3) | `type(v) is dict` (a plain object; not a subclass, a mapping or a `_JsMap`) | an object literal; a function or hoisted callback every return of which is one; `.map` with such a callback; `type(x) is dict` in the split below; a `const y = x` of a proven `x` |
+| `finite` (J103-U3) | a number `Number.isFinite` is true of (with the number facts it is met with) | `Number.isFinite(x)` true (a narrowing) |
 
 A binding (a `const`, `let`, parameter, loop or destructured name) holds the meet of every value
 any assignment gives it, met over the whole function (flow-insensitive), and keeps only the flags:
@@ -363,6 +365,14 @@ or the rest of the block after `if (typeof x !== 'number') <leaves>` (a `return`
 test checked. Not split (the lowering above, once): a guard inside `&&` / `||` or an expression,
 one in an `else if`, a binding something assigns, a binding already proven an `int` or `f64`, and a
 region of more than 40 statements (nested ones counted; the code-size guard).
+
+**`typeof x === 'object'` splits on `type(x) is dict` (J103-U3).** A test holding the term
+`typeof x === 'object'` that decides every `dict` the same way (`x !== null`, `!Array.isArray(x)`
+and `!`, `&&`, `||` of such terms) lowers the branch a `dict` takes first under
+`if type(x) is dict:` (`x`: `dict`), then the statement as before (`if` becomes `elif`), in U2's
+three positions; a `dict` subclass, another mapping and a `_JsMap` run the general copy. A copy
+that would read nothing by name is not emitted. A proven `dict` reads `o.k` as
+`(o["k"] if "k" in o else _JS_UNDEFINED)`, except a name `Object.prototype` holds.
 
 **Typed bodies and the guarded entry.** A module function whose parameters carry an annotation
 the guard can check (`string` and string-literal unions, `number` and numeric literals,
@@ -424,6 +434,8 @@ it red).
 | `Math.trunc(x)` (J103-U2) | `int` | `x` | `_js_trunc` |
 | `BigInt(x)` (J103-U2) | `int` / `num` | `_JsBigInt(x)` / `_js_bigint(x)`, either `big` | `_js_bigint` (proves nothing: a BigInt argument comes back as it is) |
 | `a + b` (J103-U2) | both `big` / both `bigint` | `_JsBigInt(a.value + b.value)` (`.value` of `_JsBigInt(<name or integer>)` is that operand) / `_js_add(a, b)`, `big` either way | `_js_add` |
+| `o.k`, `o["k"]` (J103-U3) | `o`: `dict`, `k` not one of `_JS_OBJECT_PROTO_NAMES` | `(o["k"] if "k" in o else _JS_UNDEFINED)` (a name), `<o>.get("k", _JS_UNDEFINED)` | `_js_get` |
+| `BigInt(Math.trunc(x))` (J103-U3) | `x` a name, `f64` and `finite` | `_JsBigInt(int(x))`, `big` | `_js_bigint(_js_trunc(x))` |
 | `a / b` (J89-3) | both `num`, one `f64` | `a / b if b else _js_div(a, b)` (a name or literal `b`), else `_js_fdiv(a, b)`: Python's `/` but a zero divisor's JS answer | `_js_div` |
 | a `str` binding indexed or `.length`-ed | a parameter or declared local never assigned again | its UTF-16 view `_jsu_<name> = _js_code_units(<name>)` beside the binding; `len(_jsu_s)`, `_jsu_s[i] if type(i) is int and 0 <= i < len(_jsu_s) else _js_str_at(s, i)`, `_js_units_at` / `_js_units_index_of` / `_js_units_slice` | the `_js_str_*` helpers |
 

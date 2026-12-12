@@ -7807,3 +7807,26 @@ functions: `experiment.py` `_py_type_name`, `spent`, `_spent__typed` (the split)
 `hookadapter.py` `_index_budget_from_args`, `_store_from_args`, `pyyaml.py` `_emit_node`,
 `_emit_node__typed`, `schemacheck.py` `check_schema` (the `else if` narrowing). Generated code:
 2,369,743 -> 2,370,928 bytes (54,178 -> 54,204 lines). No CHANGELOG or migration number used.
+
+### J103-U3: dict-proven property reads and the finiteness fact (no answer moves)
+
+WAS (J103-U2): every property read of a JSON row went through `_js_get` (its first branch is the
+`dict` / `str` case, but the call itself cost more than the read), and `spent`'s float path paid
+`_js_bigint(_js_trunc(value))` for each figure. Measured at e12ca7d1 (J103-D7's harness, best of
+7, ms): experiment pure 0.686 / compiled 0.343 (targets 0.537 / 0.358), rank 0.141 / 0.069
+(0.099 / 0.066), spent 0.541 / 0.272 (0.429 / 0.286). NOW: J103-D9's designs (c) and (d)
+(`tools/ts2py/RULES.md`, *J103-U*, U3-1..U3-4; SUBSET.md *Types*): a guard
+`typeof x === 'object' && x !== null && !Array.isArray(x)` lowers the branch a `dict` takes first
+under `type(x) is dict`, where `x.k` reads `(x["k"] if "k" in x else _JS_UNDEFINED)` (never for a
+name `Object.prototype` holds); an object literal is a proven `dict`, through a hoisted callback's
+returns, the list `.map` answers and a callback's element parameter (`rank`'s `keyed`); after
+`if (!Number.isFinite(x)) return`, `BigInt(Math.trunc(x))` of an exact float is
+`_JsBigInt(int(x))`. No answer moved: J103-D2..D6's sweeps, 65,735 calls a runtime, 0 differ pure
+(e12ca7d1 against this tree), 0 differ compiled (a dev mypyc build of each), and on Node the one
+known call that reads the asset directory of the tree it runs in (a git-ignored
+`runtime-ts/assets/` copy in the worktree; `runtime-ts` is unchanged). After (ms): experiment
+0.428 / 0.253, spent 0.299 / 0.181, both under target; rank 0.124 / 0.069 misses both: 80% of its
+time is `.map`'s per-entry checks (`_subscriptable`, `Object.hasOwn` twice, `scoreValue`'s
+`_js_number`, `_js_mul`, `_js_or_value`), and three reads an entry stay `_js_get` (`e.score`,
+`x.e.id` twice), because an entry is not proven a `dict`. Generated code: 2,370,928 -> 2,388,249
+bytes (54,204 -> 54,329 lines), 36 modules, 13 splits. No CHANGELOG or migration number used.
