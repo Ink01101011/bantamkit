@@ -117,8 +117,15 @@ function readAssetAt(kind: string, path: string): string {
  * `SyntaxError`: the name `JSON.parse`'s refusal had, which `shiftwork.ts`'s `accountingSchema`
  * reads to answer `ACCOUNTING_SHAPE_UNREADABLE`. CPython's class name, `JSONDecodeError`, waits
  * until that catch also holds `PyJSONDecodeError` (J103-D3: `shiftwork.ts` is J103-A3's in wave 1).
+ *
+ * A document nested deeper than `PARSE_JSON_DEPTH` is refused before it is parsed, as the
+ * `ValueError` (`PyBuiltinValueError`) `nestedTooDeeply` words with `what` (`<kind> asset <path>`),
+ * on every loader (#316 G11 A3, J103-DM; J103-AY's refusal for `loadToolAsset`, one limit and one
+ * sentence): past it CPython's `json.loads` raised `RecursionError` and Node's parser `RangeError`,
+ * each at its own depth (about 9,994 on CPython 3.12, 1,562 on a cold Node stack).
  */
-function decodeAsset(text: string): unknown {
+function decodeAsset(text: string, what: string): unknown {
+  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) throw new PyBuiltinValueError(nestedTooDeeply(what));
   try {
     return parseJsonPlainHostDepth(text);
   } catch (e) {
@@ -153,15 +160,23 @@ function pyItem(data: unknown, key: string, text: string): void {
  * and neither belongs on the agent-facing `Tool`.
  */
 export function loadToolAsset(name: string): Record<string, unknown> {
-  const path = assetPath('tool', name, '.json');
-  const text = readAssetAt('tool', path);
   // #316 J103-AY (J103-AX's deep-pack finding, the M6 family): a manifest nested past
-  // `PARSE_JSON_DEPTH` is refused before it is parsed, with `nestedTooDeeply`'s sentence on both
-  // runtimes, as the `ValueError` the reference raised for it (`PyBuiltinValueError`; J103-DM:
-  // the compiled module cannot throw `SyntaxError`, the class this read threw before it was
-  // compiled). Before J103-AY this read it and the reference's `json.loads` raised RecursionError.
-  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) throw new PyBuiltinValueError(nestedTooDeeply(`tool asset ${path}`));
-  return decodeAsset(text) as Record<string, unknown>;
+  // `PARSE_JSON_DEPTH` is refused before it is parsed (`decodeAsset`).
+  return readJsonAsset('tool', name) as Record<string, unknown>;
+}
+
+/**
+ * The decoded JSON asset `<kind>s/<name>.json` (`decodeAsset`, whose depth refusal names it), and
+ * its text, which `loadTool` reads again for a `TypeError`'s type name.
+ */
+function readJsonAssetText(kind: string, name: string): [unknown, string] {
+  const path = assetPath(kind, name, '.json');
+  const text = readAssetAt(kind, path);
+  return [decodeAsset(text, `${kind} asset ${path}`), text];
+}
+
+function readJsonAsset(kind: string, name: string): unknown {
+  return readJsonAssetText(kind, name)[0];
 }
 
 /**
@@ -174,8 +189,8 @@ export function loadToolAsset(name: string): Record<string, unknown> {
  * `data["name"]` reads it (A2), in this order.
  */
 export function loadTool(name: string): Tool {
-  const text = readAsset('tool', name, '.json');
-  const data = decodeAsset(text) as Record<string, unknown>;
+  const [decoded, text] = readJsonAssetText('tool', name);
+  const data = decoded as Record<string, unknown>;
   for (const key of ['name', 'description', 'parameters']) pyItem(data, key, text);
   return {
     name: data['name'] as string,
@@ -186,7 +201,7 @@ export function loadTool(name: string): Tool {
 
 /** Return a JSON Schema asset (parsed) — e.g. the shift-work checkpoint contract. */
 export function loadSchema(name: string): Record<string, unknown> {
-  return decodeAsset(readAsset('schema', name, '.json')) as Record<string, unknown>;
+  return readJsonAsset('schema', name) as Record<string, unknown>;
 }
 
 export function loadSkill(name: string): string {

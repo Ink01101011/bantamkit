@@ -289,7 +289,7 @@ now refused on write). J103-B7's sweep, extended with the row-207 configs and re
 Node answer alike on all 563 pairs before and after. Row 208 is Python only (`test_memory_divergence.py`).
 The counts on the final commit are in J103-BX's report.
 
-**Rows 220-234 (job D: #316 G11, J103-D2 to J103-DX).**
+**Rows 220-235 (job D: #316 G11, J103-D2 to J103-DM).**
 
 | # | change | pinned by | recorded in `docs/porting.md` |
 |---|---|---|---|
@@ -308,6 +308,7 @@ The counts on the final commit are in J103-BX's report.
 | 232 | a `$ref` cycle (`{"$ref": "#"}`, two `$defs` that refer to each other) or a schema past the recursion limit: `schema_error` returns the refusal sentence (`the schema refers back to itself without moving into the output ...`) where `RecursionError` escaped (J103-DX, F4 (iv)) | `--suite validate`: `schema_error/$ref cycle: ...` (13 rows) | *J103-DX* |
 | 233 | `python -m bantamkit.memory status|list|lint|archived` and `candidates` without `--apply` no longer create the store's directories (or `.bantamkit/.gitignore`); a store that is not there reads as empty and exits 0, so `status --store /` answers where it refused with `memory store is not writable: /: ...` (J103-DX, row 2) | `--suite memorycli`: `reads of a store that is not there make no directory (J103-DX)`, `a store at the filesystem root: a read answers, a write is one sentence (J103-DX)` and their literals | *J103-DX* |
 | 234 | `schema_error` no longer runs `jsonschema`'s `check_schema` after the compiled check; a schema only an installed format checker refused (`rfc3987`'s `uri` / `uri-reference` on `$id`, `$ref`) validates where `jsonschema.SchemaError` escaped; validate-small 0.117 -> 0.012 ms (pure) (J103-DX, row 3) | `runtime-py/tests/test_contract_refs.py::test_schema_error_runs_no_metaschema_backstop` | *J103-DX* |
+| 235 | `load_schema` over a schema asset nested more than 512 levels raises `ValueError: schema asset <path> is nested too deeply (more than 512 levels), so this refuses to read it` before parsing (it read up to CPython's own depth, about 9,994 levels on 3.12, and raised `RecursionError` past it); `load_tool` / `load_tool_asset` keep row 167's refusal (`tool asset <path> ...`) | `test_assets.py::test_a_json_asset_nested_past_the_one_depth_is_refused_by_every_loader`; `--suite validate`: `J99-1 validate::load_tool/deep`, `load_tool_asset/deep` and their literals | *J103-DM* |
 
 **The npm side of the same ruling (J93-4R).** The owner's ruling of 2026-11-28 that moved rows 23
 and 24 to Node's answer moved one npm answer to Python's: a follow-up `brief_path` through a

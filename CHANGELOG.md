@@ -1287,6 +1287,15 @@ is data loss). No file that read before reads differently.
     installed beside `jsonschema` asserts (`$id` or `$ref` not a URI with `rfc3987` installed): such
     a schema now validates, as the npm package (which checks no format there) does, where it
     raised `jsonschema.SchemaError`.
+235. **A pack JSON asset nested more than 512 levels is refused by every loader** (#316 G11 A3,
+    J103-DM; the limit and the sentence family of entry 167, which refused a tool manifest).
+    `load_schema("<name>")` over a schema nested past `PARSE_JSON_DEPTH` raises `ValueError: schema
+    asset <path> is nested too deeply (more than 512 levels), so this refuses to read it` before
+    the file is parsed: it read 513 and 2,000 levels and raised `RecursionError: maximum recursion
+    depth exceeded while decoding a JSON array from a unicode string` at 100,000 (measured on
+    14097e6c, CPython 3.12.13). `load_tool` and `load_tool_asset` keep entry 167's `ValueError:
+    tool asset <path> is nested too deeply ...`, now raised by the generated loader (J103-D3) for
+    both; 512 levels are still read.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -2212,6 +2221,16 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
      frozen past the stale window could land over a job another writer had made meanwhile. It now
      checks, as `clockOut` does, and answers `checkpoint lock lost to another clock-out, checkpoint
      not written: <lock>` (a new sentence) with the briefs it wrote in `written`.
+320. **A pack JSON asset or a model output nested past 512 levels throws `ValueError`, as the
+    Python package raises it** (#316 G11 A3 / C9, J103-DM; entry 42's refusals, one class).
+    `loadToolAsset` threw entry 42's refusal as `SyntaxError` and `extractJson` as an error named
+    `PyValueError` (still an `instanceof PyValueError`); both are named `ValueError` now, the
+    sentence unchanged. `loadSchema` refuses too, before parsing: `ValueError: schema asset <path>
+    is nested too deeply (more than 512 levels), so this refuses to read it`, where it read 513
+    and 2,000 levels and threw `RangeError: Maximum call stack size exceeded` at 100,000
+    (measured on 14097e6c, Node v26.13.0); `loadTool` throws `tool asset <path> is nested too
+    deeply ...` as `ValueError` (it threw `loadToolAsset`'s `SyntaxError`). 512 levels are still
+    read.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

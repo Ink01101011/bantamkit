@@ -7689,3 +7689,27 @@ table. The one answer that can move is per-environment: a `format` an installed 
 (`rfc3987`), which Node never checks. Enforced by
 `test_contract_refs.py::test_schema_error_runs_no_metaschema_backstop` (a `check_schema` that
 raises is never reached; red over 49af07b2). CHANGELOG *Changed (Python)* 234, migration row 234.
+
+### J103-DM: job D after release/1.0.0 (#351, jobs C, A and B) is merged in
+
+**The merge** (14097e6c into b9e67cfe). Every conflict kept both sides' behaviour; `_generated/` was
+regenerated with the five commands above (`jsondepth.ts` joins the G1 call, which also compiles
+`assets.ts`, `contract.ts` and `shiftwork.ts`, its importers). Two of job A's answers had to be
+carried into modules job D compiles, and ts2py constructs no `SyntaxError`: J103-AY's refusals of a
+tool manifest (`loadToolAsset`) and a model output (`extractJson` / `schemaError`) nested past
+`PARSE_JSON_DEPTH` are thrown as `PyBuiltinValueError` (the class C10 gave `extract_json`'s other
+refusal: CPython's builtin `ValueError` on Python, a `PyValueError` named `ValueError` on Node), and
+`shiftwork.ts`'s `accountingSchema` holds it as the reference's `except ValueError` does. Python's
+answers are job A's; Node's class names moved (CHANGELOG *Changed (npm)* 320). One
+`resolveImplicitTag` adapter row serves both compiled callers (`contractdoc.ts`, J103-D4;
+`grantconfig.ts`, J103-B2), where the union held two and ts2py refused the host file.
+
+**A3, deep nesting: one refusal on every JSON loader.** Was, on 14097e6c: `load_tool_asset` /
+`load_tool` refused a tool asset nested past 512 levels (J103-AY), `load_schema` read it to the
+interpreter's depth (Python `RecursionError`, Node `RangeError` at 100,000 levels); on the merge
+commit `load_tool` read it again (J103-D3's generated `loadTool` does not go through
+`loadToolAsset`). Now `decodeAsset` refuses past `PARSE_JSON_DEPTH` for every JSON loader, before
+parsing, as `ValueError: <kind> asset <path> is nested too deeply (more than 512 levels), so this
+refuses to read it`, on pure, compiled and Node. CHANGELOG *Changed (Python)* 235, *Changed (npm)*
+320; migration row 235.
+

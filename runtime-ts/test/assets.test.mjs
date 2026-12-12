@@ -313,3 +313,27 @@ test('J103-D3 (A2, A3): a JSON asset reads as CPython json reads it; loadTool ra
     else process.env.BANTAMKIT_ASSETS = saved;
   }
 });
+
+test('J103-DM (A3 deep): every JSON loader refuses an asset nested past 512 in one sentence', async () => {
+  const base = scratch('a3deep');
+  const mod = await import(pathToFileURL(join(dist, 'assets.js')).href);
+  for (const d of ['tools', 'schemas']) mkdirSync(join(base, d), { recursive: true });
+  const saved = process.env.BANTAMKIT_ASSETS;
+  process.env.BANTAMKIT_ASSETS = base;
+  try {
+    for (const depth of [513, 100000]) {
+      const deep = '['.repeat(depth - 1) + ']'.repeat(depth - 1);
+      writeFileSync(join(base, 'tools', 'deep.json'), `{"name": "n", "description": "d", "parameters": ${deep}}`);
+      writeFileSync(join(base, 'schemas', 'deep.json'), `{"a": ${deep}}`);
+      for (const [kind, load] of [['tool', mod.loadToolAsset], ['tool', mod.loadTool], ['schema', mod.loadSchema]]) {
+        const message = `${kind} asset ${join(base, `${kind}s`, 'deep.json')} is nested too deeply (more than 512 levels), so this refuses to read it`;
+        assert.throws(() => load('deep'), { name: 'ValueError', message }, `${kind} ${depth}`);
+      }
+    }
+    writeFileSync(join(base, 'schemas', 'ok.json'), `{"a": ${'['.repeat(511)}${']'.repeat(511)}}`);
+    assert.deepEqual(Object.keys(mod.loadSchema('ok')), ['a']);
+  } finally {
+    if (saved === undefined) delete process.env.BANTAMKIT_ASSETS;
+    else process.env.BANTAMKIT_ASSETS = saved;
+  }
+});

@@ -131,3 +131,29 @@ def test_load_tool_raises_as_data_name_does(tmp_path, monkeypatch, text, error, 
         message,
         repr(caught.value),
     )
+
+
+def test_a_json_asset_nested_past_the_one_depth_is_refused_by_every_loader(tmp_path, monkeypatch):
+    """#316 G11 A3 (J103-DM): one limit (`PARSE_JSON_DEPTH`, 512) and one sentence for every JSON
+    loader, as J103-AY refused a tool manifest; past CPython's own depth `json.loads` raised
+    RecursionError (the npm package's parser RangeError). 512 levels are still read."""
+    for d in ("tools", "schemas"):
+        (tmp_path / d).mkdir()
+    for depth in (513, 100_000):
+        deep = "[" * (depth - 1) + "]" * (depth - 1)
+        (tmp_path / "tools" / "deep.json").write_text(
+            f'{{"name": "n", "description": "d", "parameters": {deep}}}', encoding="utf-8"
+        )
+        (tmp_path / "schemas" / "deep.json").write_text(f'{{"a": {deep}}}', encoding="utf-8")
+        monkeypatch.setenv("BANTAMKIT_ASSETS", str(tmp_path))
+        for kind, load in (("tool", load_tool_asset), ("tool", load_tool), ("schema", load_schema)):
+            with pytest.raises(ValueError) as caught:
+                load("deep")
+            assert type(caught.value).__name__ == "ValueError"
+            path = tmp_path / f"{kind}s" / "deep.json"
+            assert str(caught.value) == (
+                f"{kind} asset {path} is nested too deeply (more than 512 levels), so this refuses to read it"
+            )
+    ok = "[" * 511 + "]" * 511
+    (tmp_path / "schemas" / "ok.json").write_text(f'{{"a": {ok}}}', encoding="utf-8")
+    assert list(load_schema("ok")) == ["a"]
