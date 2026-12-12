@@ -789,6 +789,65 @@ written only inside a function body is reached only through `unknown`, `any` or 
 binding or a cast it is checked (the table), elsewhere (a callback's return annotation, a type
 argument) it is not read.
 
+### Kept async functions and boundaries (J103-UM1, owner rulings 2026-12-12)
+
+R1 as amended by the owner (2026-12-12, mixed mode 4): **async erasure by default; a function the
+host file marks kept, because its TS runs work at once, is `async def` in Python, reached from sync
+code only through a named boundary.** The mode is chosen per function by explicit host rows,
+checked by the compiler, never inferred (mixed mode 1):
+
+```toml
+[[async_kept]]      # Python `async def`; its `await` of a kept function stays `await`
+module = "src/app.ts"
+name = "sample"
+why = "its TS runs work at once: ..."
+
+[[async_boundary]]  # erased (`def`); its `await` of a kept function is `_js_run_sync(...)`
+module = "src/app.ts"
+name = "render"
+why = "the sync entry into the kept path"
+```
+
+- A **kept** function is a top-level `async function` of a compiled module, not exported (mixed
+  mode 2: no Python public name becomes async), or a `promise = true` adapter function whose
+  Python (the adapter module) is a top-level `async def`. A kept module function is an `async def`
+  with one body (no typed twin); in it `await k(...)` of a kept function is `(await k(...))`, and
+  `await e(...)` of anything else is erased as R1 says (an erased callee is called plainly, and so
+  is a boundary: it then crosses on a worker thread, below).
+- A **boundary** is a top-level `async function` of a compiled module, erased as R1 says, in which
+  each `await k(...)` of a kept function is `_js_run_sync(k(...))` (mixed mode 3: nowhere else).
+- **`_js_run_sync(coro)`** (the runtime): with no event loop running in the thread,
+  `asyncio.Runner` with the eager task factory runs the coroutine to its end; with one running (a
+  kept function reached the boundary through erased code: a nested or re-entrant crossing), a
+  private loop on a worker thread runs it while the caller's thread blocks (`asyncio.run` inside
+  a running loop raises `RuntimeError`). Its value is the answer; its exception leaves as itself.
+  The coroutine sees a copy of the caller's context variables. Interrupted while it waits
+  (`KeyboardInterrupt`), it cancels the coroutine and waits for the worker, so no thread is left.
+  A crossing costs a fraction of a millisecond (the J103-UM1 report measures it): keep
+  boundaries at entry points, never in a loop.
+
+Refused, one sentence each (`unsupported <construct>: <snippet>`; the host-file ones are the file's
+own errors):
+
+| Refused | Sentence |
+|---|---|
+| a kept function called but not awaited in a kept or boundary function (from sync code, held, returned) | `call of a kept async function anywhere but as the operand of await in a kept or boundary function` |
+| `await` of a kept function in a function with neither row (a function that needs a row and has none) | `await of a kept async function in an erased function (give the caller an async_kept or an async_boundary row)` |
+| `await` of a kept function in a kept function where the lowering writes a lambda (the right side of `&&`, `\|\|`, `??`) | `await of a kept async function inside &&, \|\| or ?? (await it in its own statement)` |
+| a kept function named but not called | R1's `async function used as a value (it may only be called, as the operand of await)` |
+| a row on a function that is not `async` in TypeScript | `async_kept row for a function that is not async in TypeScript` (`async_boundary ...`) |
+| a kept row on an exported function (`export async function`, or an `export { ... }` list) | `async_kept row for an exported function (no Python public name becomes async)` |
+| a kept row on a function that awaits no kept function | `async_kept row for a function that needs no event loop` |
+| a boundary row on a function that awaits no kept function | `async_boundary row for a function that awaits no kept function` |
+| a row naming no top-level function of its module (a module compiled in the call) | `async_kept row naming no top-level function of the module: <name>` (`async_boundary ...`) |
+| host file: a row with no why; a function named twice (kept or boundary, not both); a boundary row on an adapter; a kept row on an adapter that is not a `promise = true` function, or whose Python is not a top-level `async def` | `async_kept <name> of <module>: no why`, `...: declared twice (a function is kept or a boundary, not both)`, `...: an adapter cannot be a boundary`, `...: its adapter row needs kind function and promise = true`, `...: the adapter module defines no top-level async def <py_name>(...)` |
+
+A row whose module is not compiled in the call is not checked by that call (a host compiles its
+modules in several calls, as for `[[rebound]]`). The concurrent forms (`Promise.all` and the rest of
+the table above) stay refused in kept functions too until J103-UM2; the sequential lowering of
+`Promise.all` under erasure is not built (mixed mode 6). The first real use is job O's MCP handlers
+(mixed mode 5); `tests/async_mixed.rs` proves the mode on a fixture.
+
 ## Refused (not exhaustive: anything unlisted above is refused)
 
 Generator methods and arrows, `yield*`, a `yield` used as a value or inside a `try`, a generator

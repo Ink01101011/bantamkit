@@ -4855,6 +4855,13 @@ Support for `async` in ts2py is after 1.0.0. What stays hand-written:
 > (`_ts2py_runtime.py`) changed in `_generated/`: it gained the helpers. `Array.from` and the typed
 > arrays' `.from` stay refused.
 
+> **J103-UM1 (2026-12-13), the mixed sync/async mode, part 1.** R1 is amended (owner, 2026-12-12):
+> async erasure stays the default, and a function an `[[async_kept]]` host row names is `async def`,
+> reached from sync code only through an `[[async_boundary]]` function and the runtime's
+> `_js_run_sync` (`tools/ts2py/SUBSET.md`, *Kept async functions and boundaries*; RULES.md,
+> *UM1-1* to *UM1-4*). No bantamkit function has a row yet: only the vendored runtime changed in
+> `_generated/` (it gained `_js_run_sync`).
+
 | Module | Node, not compiled (`runtime-ts/src`) | Python, hand-written in the shim |
 |---|---|---|
 | `skilldraft` | `Drafter`, `Unreachable`, `SamplingDrafter`, `EndpointDrafter`, `HostAgentDrafter`, `defaultChain`, `draft`, `improve` | `Unreachable`, the three drafters, `default_chain`, `draft`, `improve`: synchronous, each walk Node's walk over the generated pieces |
@@ -7882,4 +7889,30 @@ subclasses construct as v0.40 did (`AssetNotFound(None)`: `'None'`, `(None,)`; `
 `args`, `str()`, `repr()`, pickling, `issubclass`, `except BantamError` (`J103-U4` surface sweep:
 0 of those fields moved). Generated modules: 66 -> 67 (`errors.py`); 13 generated modules import
 `BantamError` from `.errors` instead of the adapter module.
+
+### J103-UM1: the mixed sync/async mode, part 1 (no answer moves)
+
+WAS (R1, owner 2026-12-11): every TypeScript `async function` is erased (`def`, `await e` is `e`),
+and every form that runs work at once is refused. The only real concurrency in the tree is the MCP
+prompt-sampling path (`mcp/server.ts:1311`, `:1327`), which Python bridges by hand with a thread
+(`mcpserver.py`, `anyio.to_thread` / `from_thread`).
+
+RULED (owner, 2026-12-12 ~13:00, the job U planner's six recommendations): the mode is chosen by
+explicit host rows the compiler checks, never inferred; no Python public name becomes async;
+`_js_run_sync` only at crossings the host names (`asyncio.run` with no loop running, a loop on a
+worker thread when one runs); R1's text is amended to "async erasure by default; a function the
+host file marks kept, because its TS runs work at once, is `async def` in Python, reached from
+sync code only through a named boundary"; the first real use lands with job O's MCP handlers, job U
+proves the mode on a fixture; the sequential lowering of `Promise.all` is not built.
+
+NOW (J103-UM1; `tools/ts2py/RULES.md`, *UM1-1* to *UM1-4*; SUBSET.md, *Kept async functions and
+boundaries*): the two host tables, the colouring checks (9 compile-time sentences, 5 host-file
+errors), `async def` / `await` for kept functions, and `_js_run_sync` in the runtime. Proven on
+`tools/ts2py/tests/fixtures/async_mixed/` (Node, pure Python and a mypyc build answer the same;
+the Python-only checks cover the worker-thread path, context variables, re-entrancy and
+`KeyboardInterrupt`). `tools/ts2py-bantamkit/ts2py.toml` has no row, so no bantamkit answer moved
+and no migration or CHANGELOG number was used: the five regenerate commands change only
+`_ts2py_runtime.py` (`_js_run_sync`, `_js_run_sync_cancel`). Left for J103-UM2: the concurrent
+forms inside kept functions (eager tasks, `Promise.all` / `allSettled` / `race`, `.then`, async
+arrows, `for await`); J103-UM3 / job O: the MCP path.
 
