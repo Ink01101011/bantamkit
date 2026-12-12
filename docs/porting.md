@@ -1076,7 +1076,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
-  runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
+  runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts runtime-ts/src/jsondepth.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -2407,9 +2407,18 @@ package index's answer kept whatever their parser reached (J102-A F11, P6; J102 
 writes the one limit once, in TypeScript, and every reader below answers past it the same way on
 the pure build, the compiled build, every CPython and Node.
 
-- `runtime-ts/src/jsondepth.ts` (not compiled; two adapter rows): `PARSE_JSON_DEPTH = 512`, the
-  `parse_json` adapter's own `_PARSE_JSON_DEPTH`, and `nestedDeeperThan(text, limit)`, the D12
-  bracket scan outside strings that hostinstall's prescan uses (a backslash skips the next unit).
+- `runtime-ts/src/jsondepth.ts`: `PARSE_JSON_DEPTH = 512` and `nestedDeeperThan(text, limit)`, the
+  D12 bracket scan outside strings that hostinstall's prescan uses (a backslash skips the next
+  unit). **Compiled since J103-AX (J103-AR M5)** to `_generated/jsondepth.py`, in the G1-G9 call:
+  J103-A3 left it two adapter rows, the constant spelled again as the `parse_json` adapter's
+  `_PARSE_JSON_DEPTH` and the scan written twice (`nested_deeper_than`, "a bracket count in C
+  first" for speed). Both rows and the twin are gone; the `parse_json` adapter reads
+  `PARSE_JSON_DEPTH` from the generated module (`_parse_json_depth()`). The speed is in the
+  TypeScript: `split('[').length` compiles to `str.count`, so a text with no more openers than the
+  limit (every checkpoint measured: 27-91) is answered in C, and past that one regex replace drops
+  the strings and every other unit and only the brackets are walked. Fuzzed against J103-A3's
+  character walk on Node (300,008 texts and limits, 0 differ, `j103-ax/scripts/jdfuzz.mjs`) and the
+  generated Python against Node over the same set.
   512 is below every budget measured: 3.11 about 978 on the MCP path, 3.12 and 3.13 about 9,994,
   3.14 none, the compiled build two or three below the pure one, Node 1,562 cold.
 - **F11, the sidecar.** Node's `parseJson` throws its stack RangeError at the 513th opener, as the

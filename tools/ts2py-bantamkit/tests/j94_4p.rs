@@ -46,7 +46,8 @@ fn package(dir: &Path) {
     // The committed codec (`wellFormed`'s compiled form, which the adapter imports lazily).
     let generated =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-py/src/bantamkit/_generated");
-    for module in ["factfile.py", "pyyaml.py"] {
+    // #316 J103-AX: `parse_json`'s depth is the compiled `jsondepth` module's `PARSE_JSON_DEPTH`.
+    for module in ["factfile.py", "pyyaml.py", "jsondepth.py"] {
         std::fs::copy(generated.join(module), package.join(module)).unwrap();
     }
 }

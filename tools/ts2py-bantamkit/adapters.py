@@ -2882,6 +2882,10 @@ def __getattr__(name):
         # J93-4: a subclass of the reference's class and of `_JsError`, so a compiled `catch` holds
         # it and a Python caller it escapes to still sees `bantamkit.assets.AssetNotFound`.
         value = _lazy_asset_not_found()
+    elif name == "_PARSE_JSON_DEPTH":
+        # #316 J103-AX: the name the adapter module's readers held the depth under, now the
+        # generated `jsondepth` module's `PARSE_JSON_DEPTH` (read by tests of the adapter module).
+        value = _parse_json_depth()
     elif name == "CANDIDATE_DIMENSIONS":
         from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
 
@@ -3489,18 +3493,20 @@ def _tagged_general(value):
     return out[0]
 
 
-#: J89-5e: the deepest nesting `parse_json` reads, counted as `JSON.parse` nests (each array or
-#: object one level, the outermost included: `[]` is 1, `[[]]` is 2). CPython's own limit is not
-#: one number: 3.11's C scanner is bounded by `sys.getrecursionlimit()` less the caller's frames
-#: (991 at the top level, 978 on the MCP and hook paths, measured), 3.12 and 3.13 read to ~9,994
-#: and 3.14 has no fixed limit. A fixed depth below all of them keeps Python's answer off the
-#: CPython version and its recursion limit (ruled: docs/porting.md, the J89-5d/J89-5e row).
-_PARSE_JSON_DEPTH = 512
+def _parse_json_depth():
+    """J89-5e: the deepest nesting `parse_json` reads, counted as `JSON.parse` nests (each array or
+    object one level, the outermost included: `[]` is 1, `[[]]` is 2). CPython's own limit is not
+    one number: 3.11's C scanner is bounded by `sys.getrecursionlimit()` less the caller's frames
+    (991 at the top level, 978 on the MCP and hook paths, measured), 3.12 and 3.13 read to ~9,994
+    and 3.14 has no fixed limit. A fixed depth below all of them keeps Python's answer off the
+    CPython version and its recursion limit (ruled: docs/porting.md, the J89-5d/J89-5e row).
 
-#: `PARSE_JSON_DEPTH` (pyjson.ts, #316 J103-A3): the same number, read by the generated readers that
-#: refuse past it before any parser recurses (`nestedDeeperThan`: the checkpoint, the update record,
-#: the package index's answer) and by `parseJson` on Node, which now stops where this does.
-PARSE_JSON_DEPTH = _PARSE_JSON_DEPTH
+    It is `PARSE_JSON_DEPTH` of the generated `jsondepth` module (#316 J103-AX, J103-AR M5: spelled
+    once, in `runtime-ts/src/jsondepth.ts`; Node's `parseJson` stops at the same opener), read
+    here when a text is parsed so the adapter module imports no generated module when it loads."""
+    from .jsondepth import PARSE_JSON_DEPTH
+
+    return PARSE_JSON_DEPTH
 
 # A JSON string (an unterminated one runs to the end, as `json.loads` would refuse it there) or
 # one bracket: what `_json_too_deep` steps over to count nesting.
@@ -3509,10 +3515,11 @@ _JSON_NESTING = _re.compile(r'"(?:[^"\\]+|\\.)*"?|[\[\]{}]', _re.DOTALL)
 
 def _json_too_deep(text):
     """True when `json.loads(text)`, reading without a depth limit, would open an array or object
-    `_PARSE_JSON_DEPTH + 1` deep: the text is well-formed up to that opener, which is where a
-    recursive descent with `_PARSE_JSON_DEPTH` levels of stack stops. A text that is malformed
+    `_parse_json_depth() + 1` deep: the text is well-formed up to that opener, which is where a
+    recursive descent with `_parse_json_depth()` levels of stack stops. A text that is malformed
     before it is not too deep; `json.loads` refuses it with its own message. Never recurses."""
-    if text.count("[") + text.count("{") <= _PARSE_JSON_DEPTH:
+    limit = _parse_json_depth()
+    if text.count("[") + text.count("{") <= limit:
         return False
     depth = 0
     for match in _JSON_NESTING.finditer(text):
@@ -3521,7 +3528,7 @@ def _json_too_deep(text):
             continue
         if token in "[{":
             depth += 1
-            if depth > _PARSE_JSON_DEPTH:
+            if depth > limit:
                 cut = match.start()
                 break
         else:
@@ -3548,7 +3555,7 @@ def parse_json(text, *_):
     tagged `PyValue` the TypeScript returns; a malformed text is `PyJSONDecodeError` with CPython's
     message, so a compiled `catch` sees it.
 
-    A text nested past `_PARSE_JSON_DEPTH` (512) is the RangeError `Maximum call stack size
+    A text nested past `PARSE_JSON_DEPTH` (512, `jsondepth.ts`) is the RangeError `Maximum call stack size
     exceeded`, which is what `parseJson`, a recursive descent, throws past its stack: a compiled
     `catch` sees it as it sees Node's (J89-5d, ruled: a crash is a bug; J89-5e, ruled: the depth is
     Python's own, so the answer does not move with the CPython version or its recursion limit).
@@ -5845,35 +5852,6 @@ def uc_read_record_text(path, *_):
     except (OSError, ValueError):
         return [True, None]
     return [True, text]
-
-
-def nested_deeper_than(text, limit, *_):
-    """`nestedDeeperThan(text, limit)` (pyjson.ts, #316 J103-A3): whether `text` nests arrays and
-    objects deeper than `limit`, counting the brackets outside its strings, well-formed or not
-    (hostinstall's D12 prescan). The bracket count answers most texts in C; only a text with more
-    brackets than `limit` is walked. Never recurses."""
-    if text.count("[") + text.count("{") <= limit:
-        return False
-    depth = 0
-    in_string = False
-    escaped = False
-    for c in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif c == "\\":
-                escaped = True
-            elif c == '"':
-                in_string = False
-        elif c == '"':
-            in_string = True
-        elif c == "[" or c == "{":
-            depth += 1
-            if depth > limit:
-                return True
-        elif c == "]" or c == "}":
-            depth -= 1
-    return False
 
 
 def _uc_no_constant(name):

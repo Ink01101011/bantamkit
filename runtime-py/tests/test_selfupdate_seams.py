@@ -155,7 +155,7 @@ def test_an_index_answer_nested_past_the_one_limit_is_not_json(home):
     the NOT_JSON refusal before the parser sees it, on every interpreter and both builds; Node
     answers the same. Until J103-A3 the depth an answer was refused at was the interpreter's own
     (3.11 about 992, 3.12/3.13 about 9,995-9,997, 3.14 none) and Node's (about 1,562 cold)."""
-    from bantamkit._generated._ts2py_adapters import PARSE_JSON_DEPTH
+    from bantamkit._generated.jsondepth import PARSE_JSON_DEPTH
 
     assert PARSE_JSON_DEPTH == 512
     for depth in (513, 9000, 100_000):

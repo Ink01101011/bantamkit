@@ -66,6 +66,13 @@ fn package(dir: &Path, modules: &[ts2py::Compiled]) {
         )
         .unwrap();
     }
+    // #316 J103-AX: `parse_json`'s depth is the compiled `jsondepth` module's `PARSE_JSON_DEPTH`,
+    // which the adapter module reads when it parses; the committed module, as `j94_4p` copies it.
+    let generated =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-py/src/bantamkit/_generated");
+    if !package.join("jsondepth.py").exists() {
+        std::fs::copy(generated.join("jsondepth.py"), package.join("jsondepth.py")).unwrap();
+    }
 }
 
 fn options() -> ts2py::Options {

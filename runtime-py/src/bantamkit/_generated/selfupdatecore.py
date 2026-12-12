@@ -15,7 +15,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_truthy,
     _JsAny,
 )
-from ._ts2py_adapters import PARSE_JSON_DEPTH, nested_deeper_than, su_article, su_exited_non_zero, su_fill, su_index_version, su_join_lines, su_origin_shape, su_parse_index_text, su_printed_or_null, su_record_update, su_refusal, su_render_command, su_route_template, su_route_text
+from ._ts2py_adapters import su_article, su_exited_non_zero, su_fill, su_index_version, su_join_lines, su_origin_shape, su_parse_index_text, su_printed_or_null, su_record_update, su_refusal, su_render_command, su_route_template, su_route_text
+from .jsondepth import PARSE_JSON_DEPTH, nested_deeper_than
 from .versioncmp import compare_versions
 
 __all__ = ["AHEAD", "COMMAND_FAILED", "COMPARISON", "NOT_A_VERSION", "NOT_INSTALLED", "NOT_JSON", "NO_INSTALLED_VERSION", "NO_OUTPUT", "NO_RECORDED_ROUTE", "NO_ROUTE", "NO_VERSION_FIELD", "PRINTED", "PROGRAM", "RESTART", "SHAPE_UNKNOWN", "TIMED_OUT", "UNREACHABLE", "UPDATED", "UPDATING", "UP_TO_DATE", "latest_from_index_payload", "update_decide"]
@@ -105,7 +106,7 @@ def latest_from_index_payload(text):
 
 
 def _parse_index_text_at(text):
-    if _js_truthy(nested_deeper_than(text, PARSE_JSON_DEPTH)):
+    if nested_deeper_than(text, PARSE_JSON_DEPTH):
         return [False, None]
     return su_parse_index_text(text)
 

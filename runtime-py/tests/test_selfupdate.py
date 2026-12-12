@@ -696,8 +696,6 @@ SU_SEAMS = {
     "su_article", "su_exited_non_zero", "su_fill", "su_index_version", "su_join_lines",
     "su_origin_shape", "su_parse_index_text", "su_printed_or_null", "su_record_update",
     "su_refusal", "su_render_command", "su_route_template", "su_route_text",
-    # #316 J103-A3 (U7): the shared depth prescan and its limit, a seam and a constant.
-    "nested_deeper_than", "PARSE_JSON_DEPTH",
 }
 
 
@@ -725,7 +723,9 @@ def _decision_network(core: str, adapters: str) -> set[str]:
     and the generated comparator) and the Python half of every seam it imports (`su_*`)."""
     tree = ast.parse(core)
     modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    escaped = {m for m in modules if m not in {"_ts2py_runtime", "_ts2py_adapters", "versioncmp"}}
+    # #316 J103-AX: the depth prescan and its limit are the generated `jsondepth` (no I/O).
+    escaped = {m for m in modules
+               if m not in {"_ts2py_runtime", "_ts2py_adapters", "versioncmp", "jsondepth"}}
     reached = _network_reached(tree) | escaped
     seams = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
              and n.module == "_ts2py_adapters" for a in n.names}

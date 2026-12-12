@@ -1,8 +1,8 @@
 /**
- * One fixed JSON depth for both runtimes (#316 J103-A3: F11, P6, U7 / D16). Not compiled: each
- * name is an adapter row (`tools/ts2py-bantamkit/ts2py.toml`), so the generated Python reads the
- * same number and the same scan. No imports, so a module that must reach no writer and no network
- * (`updatecheck`) may import it.
+ * One fixed JSON depth for both runtimes (#316 J103-A3: F11, P6, U7 / D16). Compiled to
+ * `_generated/jsondepth.py` (#316 J103-AX, J103-AR M5): the number and the scan are written once,
+ * here; the `parseJson` adapter reads `PARSE_JSON_DEPTH` from the generated module. No imports, so
+ * a module that must reach no writer and no network (`updatecheck`) may import it.
  */
 
 /**
@@ -18,27 +18,36 @@
 export const PARSE_JSON_DEPTH = 512;
 
 /**
+ * A JSON string, from its quote to its closing quote or the end of the text (a backslash takes the
+ * code unit after it), or a run of code units that are neither a quote nor a bracket: what
+ * `nestedDeeperThan` drops to leave the brackets outside the strings.
+ */
+const STRING_OR_NOT_A_BRACKET = /"[^"\\]*(?:\\[\u0000-\uffff][^"\\]*)*"?|[^"[\]{}]+/g;
+
+/**
  * Whether `text` nests arrays and objects deeper than `limit`, counting the brackets outside its
  * strings, whether or not the text is well-formed (#316 J103-A3: hostinstall's D12 prescan,
  * shared). The readers that refuse a document past a fixed depth BEFORE any parser recurses
  * call it with `PARSE_JSON_DEPTH`: the checkpoint (`shiftwork`), the update record
  * (`updatecheck`) and the package index's answer (`selfupdatecore`), so no answer of theirs
- * moves with the CPython version, its build (D16) or this stack. Its adapter is the same scan,
- * a bracket count in C first.
+ * moves with the CPython version, its build (D16) or this stack.
+ *
+ * Two passes that each run in the engine (#316 J103-AX: this was an adapter row with a
+ * hand-written Python twin for speed; compiled, `split(...).length` is `str.count` and the
+ * replace one `re.sub`): a text with no more openers than `limit` cannot nest deeper, which
+ * answers every document of ordinary size; otherwise the strings and every other code unit are
+ * dropped and only the brackets are walked.
  */
 export function nestedDeeperThan(text: string, limit: number): boolean {
+  if (text.split('[').length + text.split('{').length - 2 <= limit) return false;
+  const brackets = text.replace(STRING_OR_NOT_A_BRACKET, '');
   let level = 0;
-  let inString = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
-    if (inString) {
-      if (c === 0x5c) i += 1;
-      else if (c === 0x22) inString = false;
-    } else if (c === 0x22) inString = true;
-    else if (c === 0x5b || c === 0x7b) {
+  for (let i = 0; i < brackets.length; i += 1) {
+    const c = brackets.charCodeAt(i);
+    if (c === 0x5b || c === 0x7b) {
       level += 1;
       if (level > limit) return true;
-    } else if (c === 0x5d || c === 0x7d) level -= 1;
+    } else level -= 1;
   }
   return false;
 }

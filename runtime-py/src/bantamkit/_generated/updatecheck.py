@@ -22,7 +22,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_units_slice,
     _JsAny,
 )
-from ._ts2py_adapters import PARSE_JSON_DEPTH, UC_RECORD_KEY, homedir, nested_deeper_than, path_join, uc_fill, uc_parse_record_text, uc_read_record_text, uc_trim_text, uc_update_command
+from ._ts2py_adapters import UC_RECORD_KEY, homedir, path_join, uc_fill, uc_parse_record_text, uc_read_record_text, uc_trim_text, uc_update_command
+from .jsondepth import PARSE_JSON_DEPTH, nested_deeper_than
 from .versioncmp import compare_versions as _js_bound_compare_versions
 compare_versions: _JsAny = _js_bound_compare_versions
 
@@ -107,7 +108,7 @@ def load_record(path=_JS_UNDEFINED):
         return {"source": SOURCE_ABSENT, "record": None}
     if text is None:
         return {"source": SOURCE_UNREADABLE, "record": None}
-    if _js_truthy(nested_deeper_than(text, PARSE_JSON_DEPTH)):
+    if nested_deeper_than(text, PARSE_JSON_DEPTH):
         return {"source": SOURCE_UNREADABLE, "record": None}
     parsed, payload = _js_destructure(uc_parse_record_text(text), 2)
     if not _js_truthy(parsed):

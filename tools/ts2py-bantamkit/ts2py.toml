@@ -1150,7 +1150,7 @@ module = "runtime-ts/src/pyjson.ts"
 name = "parseJson"
 py_name = "parse_json"
 kind = "function"
-why = "Python is the reference: `parseJson` is `json.loads` (its doc comment; pyjson.ts is the port of CPython's json module). The adapter is `json.loads`, its value answered as the tagged `PyValue` the TypeScript returns (`{t, v}`: an int as a BigInt, a dict as a Map in the dict's order, a repeated key at its first position with its last value, as both keep it), and a refusal is `PyJSONDecodeError` with CPython's message so a compiled `catch` sees it. The hand-written queries module read every sidecar with exactly this `json.loads` (`--suite recall-queries` reads malformed, BOM-led and non-int-`v` sidecars on both sides). Past `_PARSE_JSON_DEPTH` (512, J89-5e) the adapter throws the RangeError Node throws past its stack; since #316 J103-A3 (F11) Node's `parseJson` throws it at the same 513th opener (`PARSE_JSON_DEPTH`, `jsondepth.ts`), so the two agree at every depth."
+why = "Python is the reference: `parseJson` is `json.loads` (its doc comment; pyjson.ts is the port of CPython's json module). The adapter is `json.loads`, its value answered as the tagged `PyValue` the TypeScript returns (`{t, v}`: an int as a BigInt, a dict as a Map in the dict's order, a repeated key at its first position with its last value, as both keep it), and a refusal is `PyJSONDecodeError` with CPython's message so a compiled `catch` sees it. The hand-written queries module read every sidecar with exactly this `json.loads` (`--suite recall-queries` reads malformed, BOM-led and non-int-`v` sidecars on both sides). Past `PARSE_JSON_DEPTH` (512, J89-5e; read from the generated `jsondepth` module since #316 J103-AX) the adapter throws the RangeError Node throws past its stack; since #316 J103-A3 (F11) Node's `parseJson` throws it at the same 513th opener (`PARSE_JSON_DEPTH`, `jsondepth.ts`), so the two agree at every depth."
 
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"
@@ -1633,19 +1633,7 @@ py_name = "py_os_error_at"
 kind = "function"
 why = "Python is the reference: `pyOSErrorAt` ports `shiftwork.py`'s `_at`, `str(OSError(e.errno, e.strerror, path))` (its doc comment; `PyOSError`'s message is `OSError.__str__`); the adapter is `_at`'s body."
 
-[[adapter]]
-module = "runtime-ts/src/jsondepth.ts"
-name = "PARSE_JSON_DEPTH"
-py_name = "PARSE_JSON_DEPTH"
-kind = "constant"
-why = "Python is the reference: `PARSE_JSON_DEPTH` is the `parseJson` adapter's own `_PARSE_JSON_DEPTH` (512, J89-5e), the depth below every supported CPython's JSON budget on every path. #316 J103-A3: the generated readers that refuse a document past a fixed depth (the checkpoint, the update record, the index's answer) read it from here, and Node's `parseJson` stops at it, so the number is the adapter's and is spelled once on each side of the adapter."
 
-[[adapter]]
-module = "runtime-ts/src/jsondepth.ts"
-name = "nestedDeeperThan"
-py_name = "nested_deeper_than"
-kind = "function"
-why = "The depth prescan (#316 J103-A3; hostinstall's D12 scan): whether a text nests arrays and objects deeper than `limit`, counting brackets outside strings, well-formed or not, without recursing. The adapter is the same scan with a bracket count in C first (`str.count`), which the generated per-character loop would not have; it answers the same on every text (only `[`, `{`, `]`, `}`, `\\` and `\"` are read, all ASCII). `--suite shiftwork`, `--suite updatecheck`, `--suite cli`."
 
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"

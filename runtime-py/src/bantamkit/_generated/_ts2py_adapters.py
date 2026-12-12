@@ -2444,6 +2444,8 @@ def __getattr__(name):
         from .factfile import FactParseError as value
     elif name == "AssetNotFound":
         value = _lazy_asset_not_found()
+    elif name == "_PARSE_JSON_DEPTH":
+        value = _parse_json_depth()
     elif name == "CANDIDATE_DIMENSIONS":
         from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
 
@@ -2912,15 +2914,17 @@ def _tagged_general(value):
     return out[0]
 
 
-_PARSE_JSON_DEPTH = 512
+def _parse_json_depth():
+    from .jsondepth import PARSE_JSON_DEPTH
 
-PARSE_JSON_DEPTH = _PARSE_JSON_DEPTH
+    return PARSE_JSON_DEPTH
 
 _JSON_NESTING = _re.compile(r'"(?:[^"\\]+|\\.)*"?|[\[\]{}]', _re.DOTALL)
 
 
 def _json_too_deep(text):
-    if text.count("[") + text.count("{") <= _PARSE_JSON_DEPTH:
+    limit = _parse_json_depth()
+    if text.count("[") + text.count("{") <= limit:
         return False
     depth = 0
     for match in _JSON_NESTING.finditer(text):
@@ -2929,7 +2933,7 @@ def _json_too_deep(text):
             continue
         if token in "[{":
             depth += 1
-            if depth > _PARSE_JSON_DEPTH:
+            if depth > limit:
                 cut = match.start()
                 break
         else:
@@ -4784,31 +4788,6 @@ def uc_read_record_text(path, *_):
     except (OSError, ValueError):
         return [True, None]
     return [True, text]
-
-
-def nested_deeper_than(text, limit, *_):
-    if text.count("[") + text.count("{") <= limit:
-        return False
-    depth = 0
-    in_string = False
-    escaped = False
-    for c in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif c == "\\":
-                escaped = True
-            elif c == '"':
-                in_string = False
-        elif c == '"':
-            in_string = True
-        elif c == "[" or c == "{":
-            depth += 1
-            if depth > limit:
-                return True
-        elif c == "]" or c == "}":
-            depth -= 1
-    return False
 
 
 def _uc_no_constant(name):
