@@ -908,15 +908,20 @@ const FAMILIES = {
   // C6-C8 (a template outside `{name}` fields, a non-string field, a record missing a key or holding
   // a value the builtin refuses, a contract without a key a renderer reads) are enforced since
   // J103-D5: `contractrender.ts` is generated and both runtimes render with it.
-  C9: ['validate', 'a model output nested 100,000 levels: both crash, Python RecursionError, Node RangeError; recommended: neither: one "nested too deeply" refusal, as G9 D12 was ruled', [
-    'extract_json/nested 100,000 levels', 'schema_error/nested 100,000 levels']],
+  // C9 (`extract_json` / `schema_error` over a model output nested 100,000 levels: Python
+  // RecursionError, Node RangeError) is enforced since J103-DM: J103-AY's one refusal past
+  // `PARSE_JSON_DEPTH`, carried into the generated `contract.ts`, `ValueError: output is nested too
+  // deeply (more than 512 levels), so this refuses to read it` on both runtimes.
   // C10 (`extract_json('')`: Python `ValueError`, Node `PyValueError`) is enforced since J103-D6:
   // `contract.ts` is generated and both runtimes raise the builtin name, `ValueError`.
   // A1 (`assets_root()` and the loaders' paths under an override `pathlib` and `path.join` spell
   // apart) and A2 (`load_tool` over a manifest without a key, or not an object) are enforced since
   // J103-D3: assets.ts is generated and answers as Python.
-  A3: ['validate', 'a malformed pack JSON asset (a BOM, broken, trailing data, empty) is refused with CPython\'s `json` sentence on both sides since J103-D3 (the loaders read through pyjson), under two class names: `JSONDecodeError` on Python, `SyntaxError` on Node, because `shiftwork.ts`\'s `accountingSchema` reads the refusal by that name to answer ACCOUNTING_SHAPE_UNREADABLE (J103-A3\'s file in wave 1); 100,000 levels RecursionError vs RangeError waits for J103-A3\'s fixed depth limit (J103-DM); recommended: Python (the class name `JSONDecodeError` once that catch holds `PyJSONDecodeError`)', [
-    'load_tool_asset/bom', 'load_tool/bom', 'load_tool_asset/broken', 'load_tool/broken', 'load_tool_asset/deep', 'load_tool/deep', 'load_schema/trailing', 'load_schema/empty']],
+  // A3 (a malformed pack JSON asset: CPython's sentence under `JSONDecodeError` on Python and
+  // `SyntaxError` on Node; 100,000 levels RecursionError against RangeError) is enforced since
+  // J103-DM: the class is named `JSONDecodeError` on both (F4 (i)), and every JSON loader refuses
+  // an asset nested past `PARSE_JSON_DEPTH` as `ValueError: <kind> asset <path> is nested too
+  // deeply ...`.
   // X1 (`rank` over an entry without `score` or `id`, or with a numeric id) is enforced since
   // J103-D2: experiment.ts is generated and answers as Python (KeyError, ids compared as Python).
   L1: ['llm-client', 'a 200 body that is not UTF-8: Python lets UnicodeDecodeError escape `chat` (the drafter says unreachable), Node decodes with U+FFFD and answers (the drafter drafts with U+FFFD); recommended: Python (refuse), the sentence to be the landing unit\'s', [

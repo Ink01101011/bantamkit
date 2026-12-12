@@ -4249,12 +4249,12 @@
  },
  "validate::extract_json/nested 100,000 levels": {
   "py": {
-   "threw": "RecursionError",
-   "message": "maximum recursion depth exceeded while decoding a JSON array from a unicode string"
+   "threw": "ValueError",
+   "message": "output is nested too deeply (more than 512 levels), so this refuses to read it"
   },
   "node": {
-   "threw": "RangeError",
-   "message": "Maximum call stack size exceeded"
+   "threw": "ValueError",
+   "message": "output is nested too deeply (more than 512 levels), so this refuses to read it"
   }
  },
  "validate::extract_json/prose led by U+FEFF": {
@@ -5411,7 +5411,7 @@
    "message": "Expecting value: line 1 column 1 (char 0)"
   },
   "node": {
-   "threw": "SyntaxError",
+   "threw": "JSONDecodeError",
    "message": "Expecting value: line 1 column 1 (char 0)"
   }
  },
@@ -5449,7 +5449,7 @@
    "message": "Extra data: line 1 column 10 (char 9)"
   },
   "node": {
-   "threw": "SyntaxError",
+   "threw": "JSONDecodeError",
    "message": "Extra data: line 1 column 10 (char 9)"
   }
  },
@@ -5765,7 +5765,7 @@
    "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
   },
   "node": {
-   "threw": "SyntaxError",
+   "threw": "JSONDecodeError",
    "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
   }
  },
@@ -5775,7 +5775,7 @@
    "message": "Expecting value: line 1 column 10 (char 9)"
   },
   "node": {
-   "threw": "SyntaxError",
+   "threw": "JSONDecodeError",
    "message": "Expecting value: line 1 column 10 (char 9)"
   }
  },
@@ -5797,12 +5797,12 @@
  },
  "validate::load_tool/deep": {
   "py": {
-   "threw": "RecursionError",
-   "message": "maximum recursion depth exceeded while decoding a JSON array from a unicode string"
+   "threw": "ValueError",
+   "message": "tool asset <ROOT>/packs/loaders/tools/deep.json is nested too deeply (more than 512 levels), so this refuses to read it"
   },
   "node": {
-   "threw": "RangeError",
-   "message": "Maximum call stack size exceeded"
+   "threw": "ValueError",
+   "message": "tool asset <ROOT>/packs/loaders/tools/deep.json is nested too deeply (more than 512 levels), so this refuses to read it"
   }
  },
  "validate::load_tool/digits": {
@@ -6285,7 +6285,7 @@
    "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
   },
   "node": {
-   "threw": "SyntaxError",
+   "threw": "JSONDecodeError",
    "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
   }
  },
@@ -6295,7 +6295,7 @@
    "message": "Expecting value: line 1 column 10 (char 9)"
   },
   "node": {
-   "threw": "SyntaxError",
+   "threw": "JSONDecodeError",
    "message": "Expecting value: line 1 column 10 (char 9)"
   }
  },
@@ -6317,12 +6317,12 @@
  },
  "validate::load_tool_asset/deep": {
   "py": {
-   "threw": "RecursionError",
-   "message": "maximum recursion depth exceeded while decoding a JSON array from a unicode string"
+   "threw": "ValueError",
+   "message": "tool asset <ROOT>/packs/loaders/tools/deep.json is nested too deeply (more than 512 levels), so this refuses to read it"
   },
   "node": {
-   "threw": "RangeError",
-   "message": "Maximum call stack size exceeded"
+   "threw": "ValueError",
+   "message": "tool asset <ROOT>/packs/loaders/tools/deep.json is nested too deeply (more than 512 levels), so this refuses to read it"
   }
  },
  "validate::load_tool_asset/digits": {
@@ -8683,12 +8683,10 @@
  },
  "validate::schema_error/nested 100,000 levels": {
   "py": {
-   "threw": "RecursionError",
-   "message": "maximum recursion depth exceeded while decoding a JSON array from a unicode string"
+   "ok": "output was not parseable JSON: output is nested too deeply (more than 512 levels), so this refuses to read it"
   },
   "node": {
-   "threw": "RangeError",
-   "message": "Maximum call stack size exceeded"
+   "ok": "output was not parseable JSON: output is nested too deeply (more than 512 levels), so this refuses to read it"
   }
  },
  "validate::schema_error/prose led by U+FEFF": {
