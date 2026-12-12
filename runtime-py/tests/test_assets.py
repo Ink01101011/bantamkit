@@ -152,7 +152,8 @@ def test_a_json_asset_nested_past_the_one_depth_is_refused_by_every_loader(tmp_p
             assert type(caught.value).__name__ == "ValueError"
             path = tmp_path / f"{kind}s" / "deep.json"
             assert str(caught.value) == (
-                f"{kind} asset {path} is nested too deeply (more than 512 levels), so this refuses to read it"
+                f"{kind} asset {path} is nested too deeply (more than 512 levels), "
+                "so this refuses to read it"
             )
     ok = "[" * 511 + "]" * 511
     (tmp_path / "schemas" / "ok.json").write_text(f'{{"a": {ok}}}', encoding="utf-8")
