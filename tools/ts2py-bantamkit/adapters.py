@@ -3903,6 +3903,12 @@ class _PyResolveRuntimeError(_JsError, RuntimeError):
     _js_name = "RuntimeError"
     name = "RuntimeError"
 
+    def __reduce__(self):
+        # J103-U1 (J103-DX found it beside F2): `pickle` finds a class by `__module__` and
+        # `__qualname__`, which name the builtin here, so the default reduction is refused; pickle
+        # as the builtin it stands for, with the same `args`, as `PyKeyError` does.
+        return (RuntimeError, self.args)
+
 
 # A traceback names these as CPython's own classes (`RuntimeError: ...`, `ValueError: ...`), the
 # line v0.40.0's hook log carried for an uncaught one.
@@ -3916,6 +3922,12 @@ class _PyResolveValueError(_JsError, ValueError):
 
     _js_name = "ValueError"
     name = "ValueError"
+
+    def __reduce__(self):
+        # J103-U1 (J103-DX found it beside F2): `pickle` finds a class by `__module__` and
+        # `__qualname__`, which name the builtin here, so the default reduction is refused; pickle
+        # as the builtin it stands for, with the same `args`, as `PyKeyError` does.
+        return (ValueError, self.args)
 
 
 _PyResolveValueError.__module__ = "builtins"

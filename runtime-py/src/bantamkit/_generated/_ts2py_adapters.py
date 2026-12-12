@@ -3215,6 +3215,9 @@ class _PyResolveRuntimeError(_JsError, RuntimeError):
     _js_name = "RuntimeError"
     name = "RuntimeError"
 
+    def __reduce__(self):
+        return (RuntimeError, self.args)
+
 
 _PyResolveRuntimeError.__module__ = "builtins"
 _PyResolveRuntimeError.__qualname__ = "RuntimeError"
@@ -3224,6 +3227,9 @@ class _PyResolveValueError(_JsError, ValueError):
 
     _js_name = "ValueError"
     name = "ValueError"
+
+    def __reduce__(self):
+        return (ValueError, self.args)
 
 
 _PyResolveValueError.__module__ = "builtins"

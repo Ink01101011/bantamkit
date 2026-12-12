@@ -7743,3 +7743,23 @@ only those 6 of the 685 pins changed, and no pin holds a key's character any mor
 quoted ` sk ` / `sk-abc\n` through `Illegal header value`). The client itself stays job G's.
 `--suite llm-client`: 313 cases, 0 failures.
 
+
+## job103 U: ts2py emitter facts and the known compiler gaps
+
+### J103-U1 row 1: the two `Path.resolve()` errors pickle (migration row 630)
+
+WAS: `_PyResolveRuntimeError` and `_PyResolveValueError` (`tools/ts2py-bantamkit/adapters.py`, the
+`pyResolve` adapter's symlink-loop and embedded-NUL errors, J95-X) set `__module__ = "builtins"` and
+a builtin `__qualname__` so a traceback reads `RuntimeError: ...`, and `pickle` (which finds a class
+by those two names) refused them: `PicklingError: Can't pickle <class '_PyResolveRuntimeError'>:
+it's not the same object as builtins.RuntimeError`. J103-DX gave `PyKeyError`, `PyTypeError` and
+`PyBuiltinValueError` a `__reduce__` to the builtin and left these two. NOW: each reduces to the
+builtin with the same `args`, so a pickled error comes back as `RuntimeError('m')` /
+`ValueError('m')` with the same `str()`. Python moved (a pickle that raised now round-trips); Node
+has no pickle. `runtime-py/tests/test_builtin_faced_pickle.py` ENUMERATES the classes instead of
+listing them: every class a bantamkit module holds, and every subclass of the runtime's `_JsError`,
+whose `__module__` says `builtins` but which is not that builtin (5 at 6d3e2252), round-trips
+through `pickle` pure and under the compiled gate. Red on 6d3e2252: 2 failed (the two above), 4
+passed. Not moved, recorded: these two set only `__qualname__`, so their own `repr()` still reads
+`_PyResolveRuntimeError('m')` where the DX twins read `KeyError('m')`; the test compares `repr()`
+only for classes whose `__name__` names the builtin.

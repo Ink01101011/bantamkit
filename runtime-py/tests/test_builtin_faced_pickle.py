@@ -1,0 +1,83 @@
+"""J103-U1 (#316): every class that names a builtin as its home pickles as that builtin.
+
+An adapter class that gives a CPython builtin exception JS's Error face (`PyKeyError`,
+`_PyResolveValueError`, ...) sets `__module__ = "builtins"` and a builtin `__qualname__` so a
+traceback and `repr()` read as CPython's own class. `pickle` finds a class by those two names, so
+the default reduction is refused (`it's not the same object as builtins.ValueError`) unless the
+class reduces to the builtin it stands for. This test enumerates them instead of listing them, so
+the next such class cannot ship unpicklable; it runs pure and under the compiled gate.
+"""
+
+from __future__ import annotations
+
+import builtins
+import importlib
+import pickle
+import pkgutil
+
+import pytest
+
+import bantamkit
+
+
+def _subclasses(root: type) -> set[type]:
+    seen: set[type] = set()
+    stack = [root]
+    while stack:
+        for sub in stack.pop().__subclasses__():
+            if sub not in seen:
+                seen.add(sub)
+                stack.append(sub)
+    return seen
+
+
+def _builtin_faced() -> list[type]:
+    # Load every bantamkit module (the adapters and the runtime are imported by the generated
+    # modules), then take each class a bantamkit module holds, and each subclass of the runtime's
+    # JS Error, whose `__module__` says `builtins` but which is not the builtin of that name.
+    # (pytest's own outcome classes also say `builtins`; they are not bantamkit's, so the
+    # candidates are drawn from bantamkit's namespaces, not from every loaded class.)
+    from bantamkit._generated._ts2py_runtime import _JsError
+
+    candidates = _subclasses(_JsError)
+    for info in pkgutil.walk_packages(bantamkit.__path__, "bantamkit."):
+        try:
+            module = importlib.import_module(info.name)
+        except ImportError:
+            # An optional extra (`mcp`) that is not installed: its classes cannot ship either.
+            continue
+        candidates |= {value for value in vars(module).values() if isinstance(value, type)}
+    found = {
+        cls
+        for cls in candidates
+        if cls.__module__ == "builtins" and getattr(builtins, cls.__qualname__, None) is not cls
+    }
+    return sorted(found, key=lambda cls: (cls.__qualname__, cls.__name__))
+
+
+FACED = _builtin_faced()
+
+
+def test_the_adapters_builtin_faced_classes_are_found() -> None:
+    # The five measured at job U's base (J103-U-AUDIT.md section 7, gap 3); more may join.
+    names = {cls.__name__ for cls in FACED}
+    assert {
+        "_PyResolveRuntimeError",
+        "_PyResolveValueError",
+        "KeyError",
+        "TypeError",
+        "ValueError",
+    } <= names
+
+
+@pytest.mark.parametrize("cls", FACED, ids=lambda cls: f"{cls.__name__}:{cls.__qualname__}")
+def test_a_builtin_faced_class_pickles_as_the_builtin(cls: type) -> None:
+    error = cls("m")
+    back = pickle.loads(pickle.dumps(error))
+    assert type(back) is getattr(builtins, cls.__qualname__)
+    assert back.args == error.args
+    assert str(back) == str(error)
+    if cls.__name__ == cls.__qualname__:
+        # `repr()` reads `__name__`; `_PyResolveRuntimeError` / `_PyResolveValueError` set only
+        # `__qualname__` (J95-X), so their own `repr()` still reads the private name.
+        assert repr(back) == repr(error)

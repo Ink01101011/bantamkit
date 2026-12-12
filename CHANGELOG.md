@@ -1296,6 +1296,14 @@ is data loss). No file that read before reads differently.
     14097e6c, CPython 3.12.13). `load_tool` and `load_tool_asset` keep entry 167's `ValueError:
     tool asset <path> is nested too deeply ...`, now raised by the generated loader (J103-D3) for
     both; 512 levels are still read.
+630. **The two `Path.resolve()` errors pickle as the builtin they stand for** (#316, J103-U1;
+    J103-DX found it beside its F2). `pickle.dumps` of the `RuntimeError` a symlink loop raises
+    out of a path resolve, and of the `ValueError` an embedded NUL raises, failed with
+    `PicklingError: Can't pickle <class '_PyResolveRuntimeError'>: it's not the same object as
+    builtins.RuntimeError` (and `... '_PyResolveValueError'> ... builtins.ValueError`); each now
+    round-trips as `RuntimeError('m')` / `ValueError('m')` with the same `args` and `str()`, as
+    0.40's builtin did and as entries 220 and 221's `KeyError` / `TypeError` twins already
+    do (measured on 6d3e2252, CPython 3.12.13, `pickle.loads(pickle.dumps(cls('m')))`).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
