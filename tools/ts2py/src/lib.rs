@@ -580,7 +580,7 @@ fn emit(
                 .imports
                 .values()
                 .flatten()
-                .any(|n| rebound.contains(&n.as_str()));
+                .any(|n| rebound.contains(&imported_name(n)));
             let used: Vec<&str> = runtime_names()
                 .into_iter()
                 .filter(|n| uses(body, n) || (*n == "_JsAny" && imported_rebound))
@@ -601,9 +601,12 @@ fn emit(
         let names: Vec<String> = names
             .into_iter()
             .map(|n| {
-                if rebound.contains(&n) {
-                    bound_imports.push(n);
-                    format!("{n} as _js_bound_{n}")
+                // J103-U6 (B5): a renamed import's entry is `a as b`: `a` is what a row rebinds,
+                // `b` the name the module reads.
+                let (name, bound) = n.split_once(" as ").unwrap_or((n, n));
+                if rebound.contains(&name) {
+                    bound_imports.push(bound);
+                    format!("{name} as _js_bound_{bound}")
                 } else {
                     n.to_string()
                 }
@@ -646,6 +649,11 @@ fn emit(
         }
     }
     out
+}
+
+/// J103-U6 (B5): the imported name of an import entry (`a` of a renamed import's `a as b`).
+fn imported_name(entry: &str) -> &str {
+    entry.split_once(" as ").map_or(entry, |(name, _)| name)
 }
 
 /// The Python module a TypeScript path compiles to: its file stem.

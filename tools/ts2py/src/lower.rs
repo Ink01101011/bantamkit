@@ -432,7 +432,8 @@ const METHODS: &[(&str, usize, usize, Option<usize>, Ret)] = &[
     ("set", 2, 2, None, Ret::Any),
     ("add", 1, 1, None, Ret::Any),
     ("includes", 1, 1, None, Ret::Bool),
-    ("startsWith", 1, 1, None, Ret::Bool),
+    // J103-U6 (B1a): an optional position (`endsWith`: an optional end).
+    ("startsWith", 1, 2, None, Ret::Bool),
     ("split", 1, 1, None, Ret::List),
     ("test", 1, 1, None, Ret::Bool),
     ("every", 1, 1, Some(0), Ret::Bool),
@@ -463,7 +464,7 @@ const METHODS: &[(&str, usize, usize, Option<usize>, Ret)] = &[
     ("splice", 1, usize::MAX, None, Ret::List),
     ("reduce", 1, 2, Some(0), Ret::Any),
     // J88-2 (#316 G2: eventlog, tokenledger, storage/logsegment).
-    ("endsWith", 1, 1, None, Ret::Bool),
+    ("endsWith", 1, 2, None, Ret::Bool),
     ("trim", 0, 0, None, Ret::Str),
     ("values", 0, 0, None, Ret::List),
     ("subarray", 0, 2, None, Ret::Any),
@@ -484,6 +485,14 @@ const METHODS: &[(&str, usize, usize, Option<usize>, Ret)] = &[
     // J95-4 (#316 G7: touch/repo, G7-4): `String.prototype.normalize`, NFC only (the runtime
     // refuses any other form); Node's answer where CPython's Unicode tables are older.
     ("normalize", 0, 1, None, Ret::Str),
+    // J103-U6 (B3): `unshift` (the new length), `Map` / `Set` `clear`, `matchAll` of a `g` regex
+    // (only as a for-of's iterable or an array spread: `call`), `replaceAll` of a string by a
+    // string, `toExponential()` with no digits argument.
+    ("unshift", 0, usize::MAX, None, Ret::Num),
+    ("clear", 0, 0, None, Ret::Any),
+    ("matchAll", 1, 1, None, Ret::List),
+    ("replaceAll", 2, 2, None, Ret::Str),
+    ("toExponential", 0, 0, None, Ret::Str),
 ];
 
 /// J86-R finding 3: every method a builtin prototype the subset can reach carries (String, Array,
@@ -675,6 +684,27 @@ const STATIC_CALLS: &[(&str, &str, &str, usize, usize, Ret)] = &[
         usize::MAX,
         Ret::Any,
     ),
+    // J103-U6 (B2): deterministic builtin functions, each its runtime helper.
+    (
+        "String",
+        "fromCharCode",
+        "_js_from_char_code",
+        0,
+        usize::MAX,
+        Ret::Str,
+    ),
+    (
+        "Number",
+        "isSafeInteger",
+        "_js_number_is_safe_integer",
+        1,
+        1,
+        Ret::Bool,
+    ),
+    ("Object", "is", "_js_object_is", 2, 2, Ret::Bool),
+    // `Number.parseInt` is the global `parseInt` itself (the same function object in JS).
+    ("Number", "parseInt", "_js_parse_int", 1, 2, Ret::Num),
+    ("Math", "fround", "_js_fround", 1, 1, Ret::Num),
 ];
 
 /// Global functions (J86): name, helper, min args, max args, returns.
@@ -6616,6 +6646,14 @@ impl<'s> Lowerer<'s> {
                 }
                 let left = self.expr(&b.left);
                 let right = self.expr(&b.right);
+                // J103-U6 (B4): an operand proven a BigInt (never an optimistic one here: `<<`
+                // of anything else keeps its J88-2 lowering and fact).
+                if !left.top
+                    && !right.top
+                    && let Some(big) = big_bitwise("_js_big_shl", &left, &right)
+                {
+                    return big;
+                }
                 returned(Ret::Num, format!("_js_shl({}, {})", left.code, right.code))
             }
             // J89-4a: `a >> b`, the sign-propagating shift (`_js_sar`: ToInt32 of the left, the
@@ -6623,7 +6661,56 @@ impl<'s> Lowerer<'s> {
             Op::ShiftRight => {
                 let left = self.expr(&b.left);
                 let right = self.expr(&b.right);
+                if !left.top
+                    && !right.top
+                    && let Some(big) = big_bitwise("_js_big_sar", &left, &right)
+                {
+                    return big;
+                }
                 returned(Ret::Num, format!("_js_sar({}, {})", left.code, right.code))
+            }
+            // J103-U6 (B4): `&`, `|`, `^` (ToInt32 of each operand, an int in Int32 range) and
+            // `>>>` (ToUint32 of the left, an int in [0, 2**32)); two whole literals in Int32 range
+            // folded. An operand proven a BigInt takes the BigInt helper (`big_bitwise`).
+            Op::BitwiseAnd | Op::BitwiseOR | Op::BitwiseXOR | Op::ShiftRightZeroFill => {
+                let (helper, big) = match b.operator {
+                    Op::BitwiseAnd => ("_js_band", "_js_big_and"),
+                    Op::BitwiseOR => ("_js_bor", "_js_big_or"),
+                    Op::BitwiseXOR => ("_js_bxor", "_js_big_xor"),
+                    _ => ("_js_ushr", "_js_big_ushr"),
+                };
+                if b.operator != Op::ShiftRightZeroFill
+                    && let (Expression::NumericLiteral(l), Expression::NumericLiteral(r)) =
+                        (strip(&b.left), strip(&b.right))
+                    && let (Some(l), Some(r)) = (int32_literal(l.value), int32_literal(r.value))
+                {
+                    let folded = match b.operator {
+                        Op::BitwiseAnd => l & r,
+                        Op::BitwiseOR => l | r,
+                        _ => l ^ r,
+                    };
+                    return Py {
+                        is_num: true,
+                        is_double: true,
+                        is_int: true,
+                        pure: true,
+                        ..Py::atom(folded.to_string())
+                    };
+                }
+                let left = self.expr(&b.left);
+                let right = self.expr(&b.right);
+                if let Some(big) = big_bitwise(big, &left, &right) {
+                    return big;
+                }
+                let value = Py {
+                    is_int: true,
+                    ..returned(Ret::Num, format!("{helper}({}, {})", left.code, right.code))
+                };
+                if b.operator == Op::ShiftRightZeroFill {
+                    len_idx(value)
+                } else {
+                    value
+                }
             }
             // J86: `key in obj`, own keys plus what Object.prototype supplies.
             Op::In => {
@@ -6655,10 +6742,6 @@ impl<'s> Lowerer<'s> {
                         self.refuse(b.span, "instanceof anything but a compiled or Error class")
                     }
                 }
-            }
-            other => {
-                let construct = format!("operator {}", other.as_str());
-                self.refuse(b.span, construct)
             }
         }
     }
@@ -6875,6 +6958,25 @@ impl<'s> Lowerer<'s> {
                 Py {
                     is_str: true,
                     ..Py::atom(format!("_js_typeof({})", value.code))
+                }
+            }
+            // J103-U6 (B4): `~x`, ToInt32 and its complement (`_js_bnot`); a proven BigInt's
+            // complement exactly (`_js_big_not`).
+            UnaryOperator::BitwiseNot => {
+                let value = self.expr(&u.argument);
+                if value.top {
+                    return Py::atom(format!("_js_bnot({})", value.code)).with_fact(None);
+                }
+                if value.is_bigint {
+                    return Py {
+                        is_big: true,
+                        is_bigint: true,
+                        ..Py::atom(format!("_js_big_not({})", value.code))
+                    };
+                }
+                Py {
+                    is_int: true,
+                    ..returned(Ret::Num, format!("_js_bnot({})", value.code))
                 }
             }
             // J94-8: `delete o[k]` / `delete o.k` (no optional chain): `_js_delete`, the own key of
@@ -7929,6 +8031,16 @@ impl<'s> Lowerer<'s> {
                     let construct = format!("argument count for .{method}");
                     return self.refuse(c.span, construct);
                 }
+                // J103-U6 (B3): `s.matchAll(re)` is an iterator in JS and a list of the match
+                // arrays here; the two iterate alike, and differ anywhere else (`.next()`,
+                // `.length`, the iterator helpers), so the call stands only where it is iterated at
+                // once.
+                if method == "matchAll" && !class_method && !generator_ok {
+                    return self.refuse(
+                        c.span,
+                        "matchAll anywhere but as a for-of's iterable or an array spread",
+                    );
+                }
                 // J87-3: an adapter function may be `.sort`'s comparator (`xs.sort(cmpCodepoint)`):
                 // `_js_m_sort` calls it with exactly the two values JS passes.
                 let callback = match c.arguments.first().and_then(Argument::as_expression) {
@@ -8277,6 +8389,21 @@ impl<'s> Lowerer<'s> {
                 let result = returned(ret, format!("_js_m_{method}({})", all.join(", ")));
                 if optimistic {
                     return result.with_fact(None);
+                }
+                // J103-U6 (B3): `_js_m_matchAll` answers a fresh list of match arrays (each what
+                // `exec` answers: `Fact::match_`) or raises.
+                if method == "matchAll" {
+                    let each = Fact {
+                        match_: true,
+                        ..Fact::default()
+                    };
+                    let fact = Fact {
+                        list: true,
+                        own: true,
+                        elem: Some(Box::new(each)),
+                        ..Fact::default()
+                    };
+                    return result.with_fact(Some(&fact));
                 }
                 match contents {
                     Some(fact) => result.with_fact(Some(&fact)),
@@ -9129,11 +9256,22 @@ impl<'s> Lowerer<'s> {
 
     fn regex(&mut self, r: &RegExpLiteral<'_>) -> Py {
         // J86: `g` is the one flag accepted (only `.replace` takes a `g` regex at run time).
-        let global = r.regex.flags == RegExpFlags::G;
-        if !r.regex.flags.is_empty() && !global {
+        // J103-U6 (B6): and `i` on a pattern whose every literal is ASCII (`ascii_pattern`).
+        let flags = r.regex.flags;
+        let global = flags.contains(RegExpFlags::G);
+        let ignore_case = flags.contains(RegExpFlags::I);
+        if !flags.difference(RegExpFlags::G | RegExpFlags::I).is_empty() {
             return self.refuse(r.span, "regex flags other than g");
         }
+        if ignore_case && !ascii_pattern(r.regex.pattern.text.as_str()) {
+            return self.refuse(r.span, "regex flag i on a pattern that is not all ASCII");
+        }
         let pattern = match translate_regex(r.regex.pattern.text.as_str()) {
+            // J103-U6 (B6): `(?i)` under the `re.ASCII` every pattern is compiled with: Python
+            // folds `a-z` and `A-Z` and nothing else, which is JS's non-`u` `/i` on a subject
+            // matched against ASCII atoms (its Canonicalize keeps a non-ASCII unit off ASCII:
+            // U+017F, U+0130, U+0131 and U+212A never match `s`, `i` or `k`).
+            Ok(pattern) if ignore_case => format!("(?i){pattern}"),
             Ok(pattern) => pattern,
             Err(why) => return self.refuse(r.span, why),
         };
@@ -9191,23 +9329,25 @@ impl<'s> Lowerer<'s> {
             if s.import_kind.is_type() {
                 continue;
             }
+            // J103-U6 (B5): `import { a as b }` binds `b` to what `a` names there: the Python
+            // import `from .m import a as b` (`b` in Python spelling), every fact of `a` kept
+            // under `b`. Not renamed: `imported` is `local`, and the import is `from .m import a`.
             let imported = s.imported.name();
-            if imported != s.local.name {
-                self.refuse(s.span, "renamed import");
-                continue;
-            }
+            let imported = imported.as_str();
             let local = s.local.name.as_str();
             let compiled = resolved
                 .as_ref()
                 .and_then(|path| self.ctx.modules.get(path))
                 .cloned();
             if let Some(module) = compiled {
-                let Some((py, is_class)) = module.names.get(local).cloned() else {
-                    let construct =
-                        format!("import of {local} from {spec}, which that module does not export");
+                let Some((py, is_class)) = module.names.get(imported).cloned() else {
+                    let construct = format!(
+                        "import of {imported} from {spec}, which that module does not export"
+                    );
                     self.refuse(s.span, construct);
                     continue;
                 };
+                let (py, entry) = renamed_py(imported, local, py, is_class);
                 self.claim(local, &py, s.span);
                 if let Some(path) = &resolved {
                     self.imported_from
@@ -9224,18 +9364,18 @@ impl<'s> Lowerer<'s> {
                 };
                 into.entry(format!(".{}", module.py_module))
                     .or_default()
-                    .insert(py.clone());
+                    .insert(entry);
                 self.globals.insert(local.to_string(), py.clone());
-                if let Some(fact) = module.rets.get(local) {
+                if let Some(fact) = module.rets.get(imported) {
                     self.imported_rets.insert(local.to_string(), fact.clone());
                 }
-                if module.generators.contains(local) {
+                if module.generators.contains(imported) {
                     self.generator_fns.insert(local.to_string());
                 }
-                if module.asyncs.contains(local) {
+                if module.asyncs.contains(imported) {
                     self.async_fns.insert(local.to_string());
                 }
-                if is_class && module.error_classes.contains(local) {
+                if is_class && module.error_classes.contains(imported) {
                     self.error_classes.insert(local.to_string());
                 }
                 if is_class {
@@ -9245,15 +9385,20 @@ impl<'s> Lowerer<'s> {
             }
             match resolved
                 .as_deref()
-                .and_then(|path| self.ctx.adapters.import(path, local))
+                .and_then(|path| self.ctx.adapters.import(path, imported))
             {
                 Some(adapter) => {
-                    let py = adapter.py_name.to_string();
+                    let class = !matches!(
+                        adapter.kind,
+                        AdapterKind::Function | AdapterKind::Constant
+                    );
+                    let (py, entry) =
+                        renamed_py(imported, local, adapter.py_name.to_string(), class);
                     self.claim(local, &py, s.span);
                     self.imports
                         .entry(self.ctx.adapter_module.clone())
                         .or_default()
-                        .insert(py.clone());
+                        .insert(entry);
                     self.globals.insert(local.to_string(), py.clone());
                     match adapter.kind {
                         AdapterKind::Class(_) => {
@@ -9293,7 +9438,7 @@ impl<'s> Lowerer<'s> {
                 }
                 None => {
                     let construct = format!(
-                        "import of {local} from {spec}: no compiled module and no declared adapter"
+                        "import of {imported} from {spec}: no compiled module and no declared adapter"
                     );
                     self.refuse(s.span, construct);
                     // Bound anyway, so each use is not refused again as an unknown global.
@@ -11487,6 +11632,47 @@ fn len_idx(value: Py) -> Py {
     }
 }
 
+/// J103-U6 (B5): the Python name a value import binds, and its `from ... import` entry: `py` itself
+/// when not renamed (`import { a }`), else `local` in Python spelling (a class keeps its own, as a
+/// class declaration does), imported `py as <that>`.
+fn renamed_py(imported: &str, local: &str, py: String, class: bool) -> (String, String) {
+    if imported == local {
+        return (py.clone(), py);
+    }
+    let alias = if class && !is_py_keyword(local) {
+        class_py_name(local, true)
+    } else {
+        py_name(local, true, false)
+    };
+    if alias == py {
+        return (py.clone(), py);
+    }
+    let entry = format!("{py} as {alias}");
+    (alias, entry)
+}
+
+/// J103-U6 (B4): a whole numeric literal in Int32 range, which ToInt32 leaves as it is.
+fn int32_literal(value: f64) -> Option<i64> {
+    (value.fract() == 0.0 && (-2_147_483_648.0..2_147_483_648.0).contains(&value))
+        .then_some(value as i64)
+}
+
+/// J103-U6 (B4): a bitwise operator with an operand proven a BigInt (`types::Fact::bigint`): the
+/// BigInt helper, which answers a fresh `_JsBigInt` (two BigInts) or throws JS's TypeError (a BigInt
+/// and anything else; `>>>` always). An operand from a round that has not proven it yet
+/// (`top`) leaves the answer optimistic. None when neither operand is a proven BigInt.
+fn big_bitwise(helper: &str, left: &Py, right: &Py) -> Option<Py> {
+    let code = format!("{helper}({}, {})", left.code, right.code);
+    if left.top || right.top {
+        return Some(Py::atom(code).with_fact(None));
+    }
+    (left.is_bigint || right.is_bigint).then(|| Py {
+        is_big: true,
+        is_bigint: true,
+        ..Py::atom(code)
+    })
+}
+
 fn rounded(code: String) -> Py {
     Py {
         is_num: true,
@@ -11633,6 +11819,28 @@ fn regex_hole_misplaced() -> String {
 /// The code unit of a `\xHH` (2 digits) or `\uHHHH` (4 digits) escape starting at `chars[at]`
 /// (the `x` or `u`), or None when the digits are not there (Annex B would read it as a literal
 /// letter, which is refused rather than relied on).
+/// J103-U6 (B6): every literal of a regex's source is ASCII: no character past U+007F, and no
+/// `\xHH` / `\uHHHH` escape naming one.
+fn ascii_pattern(pattern: &str) -> bool {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii() {
+            return false;
+        }
+        if chars[i] == '\\' {
+            if matches!(chars.get(i + 1), Some('x' | 'u'))
+                && hex_escape(&chars, i + 1).is_none_or(|unit| unit >= 0x80)
+            {
+                return false;
+            }
+            i += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
 fn hex_escape(chars: &[char], at: usize) -> Option<u16> {
     let width = if chars.get(at) == Some(&'x') { 2 } else { 4 };
     let digits: String = chars.get(at + 1..at + 1 + width)?.iter().collect();

@@ -13,6 +13,7 @@ import json as _js_jsonlib
 import math as _js_math
 import operator as _js_operator
 import re as _js_re
+import struct as _js_struct
 import sys as _js_sys
 import time as _js_time
 import unicodedata as _js_unicodedata
@@ -848,13 +849,25 @@ def _js_m_includes(receiver, item):
     raise _js_outside("includes", receiver)
 
 
-def _js_m_startsWith(receiver, prefix):
+def _js_m_startsWith(receiver, prefix, position=_JS_UNDEFINED):
     if isinstance(receiver, str):
         prefix = _js_str(prefix)
-        if receiver.isascii() and prefix.isascii():
-            return receiver.startswith(prefix)
-        return _js_code_units(receiver).startswith(_js_code_units(prefix))
+        if position is _JS_UNDEFINED:
+            if receiver.isascii() and prefix.isascii():
+                return receiver.startswith(prefix)
+            return _js_code_units(receiver).startswith(_js_code_units(prefix))
+        units = _js_code_units(receiver)
+        return units.startswith(_js_code_units(prefix), _js_clamp_position(position, len(units)))
     raise _js_outside("startsWith", receiver)
+
+
+def _js_clamp_position(position, length):
+    if type(position) is int:
+        return 0 if position < 0 else (length if position > length else position)
+    if isinstance(position, _JsBigInt):
+        raise _JsTypeError("Cannot convert a BigInt value to a number")
+    n = _js_to_integer(position)
+    return 0 if n < 0 else (length if n > length else int(n))
 
 
 def _js_split_len(receiver, separator):
@@ -1858,9 +1871,7 @@ def _js_parse_int(text, radix=_JS_UNDEFINED):
     if text[:1] in ("+", "-"):
         sign = -1 if text[0] == "-" else 1
         text = text[1:]
-    base = (
-        0 if radix is _JS_UNDEFINED else int(_js_num(_js_to_number(_js_to_primitive(radix))) or 0)
-    )
+    base = 0 if radix is _JS_UNDEFINED else _js_to_int32(radix)
     strip_prefix = base in (0, 16)
     if base == 0:
         base = 10
@@ -1910,7 +1921,7 @@ def _js_m_toString(receiver, radix=_JS_UNDEFINED):
         return _js_buffer_to_string(receiver, radix)
     base = 10 if radix is _JS_UNDEFINED else _js_to_integer(radix)
     if not 2 <= base <= 36:
-        raise _JsRangeError("toString() radix must be between 2 and 36")
+        raise _JsRangeError("toString() radix argument must be between 2 and 36")
     if isinstance(receiver, _JsBigInt):
         return _js_int_to_radix(receiver.value, int(base))
     if _js_is_number(receiver):
@@ -1921,6 +1932,10 @@ def _js_m_toString(receiver, radix=_JS_UNDEFINED):
             return _js_num_str(value)
         if value != int(value):
             raise TypeError("ts2py: .toString(radix) of a fraction is outside the subset")
+        if abs(value) > 2**53 and base not in (2, 4, 8, 16, 32):
+            raise TypeError(
+                "ts2py: .toString(radix) of an integer past 2^53 in this radix is outside the subset"
+            )
         return _js_int_to_radix(int(value), int(base))
     if isinstance(receiver, (str, bool, list)) or receiver is None or isinstance(receiver, dict):
         if receiver is None:
@@ -2699,11 +2714,20 @@ def _js_m_subarray(receiver, start=_JS_UNDEFINED, end=_JS_UNDEFINED):
     return memoryview(receiver)[lo : max(lo, hi)]
 
 
-def _js_m_endsWith(receiver, suffix):
-    if type(receiver) is str and type(suffix) is str and receiver.isascii() and suffix.isascii():
-        return receiver.endswith(suffix)
+def _js_m_endsWith(receiver, suffix, end=_JS_UNDEFINED):
+    if (
+        type(receiver) is str
+        and type(suffix) is str
+        and end is _JS_UNDEFINED
+        and receiver.isascii()
+        and suffix.isascii()
+    ):
+        return True if receiver.endswith(suffix) else False
     if isinstance(receiver, str):
         suffix = _js_str(suffix)
+        if end is not _JS_UNDEFINED:
+            units = _js_code_units(receiver)
+            return units.endswith(_js_code_units(suffix), 0, _js_clamp_position(end, len(units)))
         if receiver.isascii() and suffix.isascii():
             return receiver.endswith(suffix)
         return _js_code_units(receiver).endswith(_js_code_units(suffix))
@@ -2883,6 +2907,231 @@ def _js_sar(left, right):
     if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
         raise TypeError("ts2py: >> on a BigInt is outside the subset")
     return _js_to_int32(left) >> (_js_to_int32(right) & 31)
+
+
+
+
+def _js_bitwise_int32(op, left, right):
+    if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
+        raise TypeError(f"ts2py: {op} on a BigInt is outside the subset")
+    return _js_to_int32(left), _js_to_int32(right)
+
+
+def _js_band(left, right):
+    a, b = _js_bitwise_int32("&", left, right)
+    return a & b
+
+
+def _js_bor(left, right):
+    a, b = _js_bitwise_int32("|", left, right)
+    return a | b
+
+
+def _js_bxor(left, right):
+    a, b = _js_bitwise_int32("^", left, right)
+    return a ^ b
+
+
+def _js_ushr(left, right):
+    a, b = _js_bitwise_int32(">>>", left, right)
+    return (a & 0xFFFFFFFF) >> (b & 31)
+
+
+def _js_bnot(value):
+    if isinstance(value, _JsBigInt):
+        raise TypeError("ts2py: ~ on a BigInt is outside the subset")
+    return ~_js_to_int32(value)
+
+
+_JS_BIG_SHIFT_MAX: _Final = 1 << 20
+
+
+def _js_big_and(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _JsBigInt(a & b)
+
+
+def _js_big_or(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _JsBigInt(a | b)
+
+
+def _js_big_xor(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _JsBigInt(a ^ b)
+
+
+def _js_big_shift(value, count):
+    if count >= 0:
+        if value and count > _JS_BIG_SHIFT_MAX:
+            raise TypeError("ts2py: a BigInt shift past 2**20 bits is outside the subset")
+        return _JsBigInt(value << count)
+    if -count > value.bit_length() + 1:
+        return _JsBigInt(-1 if value < 0 else 0)
+    return _JsBigInt(value >> -count)
+
+
+def _js_big_shl(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _js_big_shift(a, b)
+
+
+def _js_big_sar(left, right):
+    a, b = _js_bigint_operands(left, right)
+    return _js_big_shift(a, -b)
+
+
+def _js_big_ushr(left, right):
+    _js_bigint_operands(left, right)
+    raise _JsTypeError("BigInts have no unsigned right shift, use >> instead")
+
+
+def _js_big_not(value):
+    value = _js_to_numeric(value)
+    if not isinstance(value, _JsBigInt):
+        raise TypeError("ts2py: ~ of a value proven a BigInt that is not one is outside the subset")
+    return _JsBigInt(~value.value)
+
+
+
+
+def _js_number_arg(value):
+    value = _js_to_primitive(value)
+    if isinstance(value, _JsBigInt):
+        raise _JsTypeError("Cannot convert a BigInt value to a number")
+    return _js_to_number(value)
+
+
+def _js_from_char_code(*codes):
+    units = []
+    for code in codes:
+        if type(code) is int and 0 <= code <= 0xFFFF:
+            units.append(chr(code))
+            continue
+        number = _js_number_arg(code)
+        if number != number or number in (_js_math.inf, -_js_math.inf):
+            units.append("\x00")
+        else:
+            units.append(chr(int(number) & 0xFFFF))
+    return _js_from_units("".join(units))
+
+
+def _js_number_is_safe_integer(value):
+    if type(value) is int:
+        return -9007199254740991 <= value <= 9007199254740991
+    if not _js_is_number(value):
+        return False
+    value = _js_num(value)
+    if isinstance(value, int):
+        return -9007199254740991 <= value <= 9007199254740991
+    return (
+        _js_math.isfinite(value) and value.is_integer() and abs(value) <= 9007199254740991.0
+    )
+
+
+def _js_object_is(left, right):
+    if _js_is_number(left) and _js_is_number(right):
+        a = _js_num(left)
+        b = _js_num(right)
+        if a != a:
+            return b != b
+        if a == 0 and b == 0:
+            return _js_math.copysign(1.0, a) == _js_math.copysign(1.0, b)
+        return a == b
+    return _js_strict_eq(left, right)
+
+
+def _js_fround(value):
+    number = float(_js_num(_js_number_arg(value)))
+    try:
+        rounded = _js_struct.unpack("<f", _js_struct.pack("<f", number))[0]
+    except OverflowError:
+        rounded = _js_math.copysign(_js_math.inf, number)
+    return _js_double_out(rounded)
+
+
+
+
+def _js_m_unshift(receiver, *items):
+    items_list = _js_array("unshift", receiver)
+    items_list[0:0] = items
+    return len(items_list)
+
+
+def _js_m_clear(receiver):
+    if isinstance(receiver, _JsMap):
+        receiver._entries.clear()
+        receiver._keys = None
+        return _JS_UNDEFINED
+    if isinstance(receiver, _JsSet):
+        receiver._items.clear()
+        return _JS_UNDEFINED
+    raise _js_outside("clear", receiver)
+
+
+def _js_m_matchAll(receiver, pattern):
+    text = _js_string_receiver("matchAll", receiver)
+    if isinstance(pattern, _js_re.Pattern):
+        raise _JsTypeError("String.prototype.matchAll called with a non-global RegExp argument")
+    if not isinstance(pattern, _JsGlobalRegExp):
+        raise TypeError("ts2py: .matchAll() of anything but a g regex literal is outside the subset")
+    units = _js_code_units(text)
+    compiled = pattern.pattern
+    found = []
+    at = 0
+    while at <= len(units):
+        match = compiled.search(units, at)
+        if match is None:
+            break
+        out = _JsMatchArray(
+            _JS_UNDEFINED if group is None else _js_from_units(group)
+            for group in [match.group(0), *match.groups()]
+        )
+        out.index = match.start()
+        out.input = text
+        found.append(out)
+        at = match.end() + 1 if match.end() == match.start() else match.end()
+    return found
+
+
+def _js_m_replaceAll(receiver, pattern, replacement):
+    text = _js_string_receiver("replaceAll", receiver)
+    if isinstance(pattern, (_js_re.Pattern, _JsGlobalRegExp)):
+        raise TypeError("ts2py: .replaceAll() of a regex is outside the subset")
+    if not isinstance(replacement, str):
+        raise TypeError("ts2py: .replaceAll() with a non-string replacement is outside the subset")
+    if "$" in replacement:
+        raise TypeError(
+            "ts2py: .replaceAll() with a $ pattern in the replacement is outside the subset"
+        )
+    needle = _js_str(pattern)
+    if text.isascii() and needle.isascii() and replacement.isascii():
+        return text.replace(needle, replacement)
+    units = _js_code_units(text)
+    return _js_from_units(units.replace(_js_code_units(needle), _js_code_units(replacement)))
+
+
+def _js_m_toExponential(receiver):
+    if not _js_is_number(receiver):
+        raise _js_outside("toExponential", receiver)
+    value = float(_js_num(receiver))
+    if value != value:
+        return "NaN"
+    if value in (_js_math.inf, -_js_math.inf):
+        return "Infinity" if value > 0 else "-Infinity"
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    if value == 0:
+        return "0e+0"
+    mantissa, _, exponent = repr(value).partition("e")
+    whole, _, fraction = mantissa.partition(".")
+    raw = whole + fraction
+    stripped = raw.lstrip("0")
+    point = len(whole) + (int(exponent) if exponent else 0) - (len(raw) - len(stripped))
+    digits = stripped.rstrip("0")
+    power = point - 1
+    head = digits if len(digits) == 1 else digits[0] + "." + digits[1:]
+    return sign + head + "e" + ("+" if power >= 0 else "-") + str(abs(power))
 
 
 def _js_now():

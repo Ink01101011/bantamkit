@@ -186,8 +186,8 @@ fn j89_4a_refusals() {
         "t.ts:2:10: unsupported argument count for .keys: m.keys(1)",
     );
     assert_refused(
-        "export function f(a: number): number {\n  return a >>> 1;\n}\n",
-        "t.ts:2:10: unsupported operator >>>: a >>> 1",
+        "export function f(a: number): number {\n  return a ** a;\n}\n",
+        "t.ts:2:10: unsupported operator ** other than of two integer literals with an exact result: a ** a",
     );
     // `copyWithin` needs a target and a start; a hole may not sit beside a rest element.
     assert_refused(
