@@ -857,6 +857,13 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     same value, under every dialect) raised `RecursionError: maximum recursion depth exceeded` and
     now returns `the schema refers back to itself without moving into the output (a $ref cycle such as {"$ref": "#"}), or nests deeper than this validator follows, so no output can be checked against it`; a schema nested past the interpreter's recursion limit returns the same.
     `validate_json` answers it as it answers a reference to nowhere.
+233. **`python -m bantamkit.memory`'s read commands no longer create the store's directories**
+    (#316 G11, J103-DX, the driver's row 2). `status`, `list`, `lint`, `archived` and `candidates`
+    without `--apply` open the store with `create=False`: a store that is not there reads as empty
+    (`facts: 0`, exit 0) and nothing is made, where they ran `mkdir` (and wrote `.bantamkit/.gitignore`)
+    first. So `status --store /`, which said `memory store is not writable: /: Read-only file system;
+    ...` and exited 1, now answers. The write commands (`compact`, `merge`, `archive`, `restore`,
+    `candidates --apply`) still create the store, and at `/` still refuse with that sentence.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1335,6 +1342,15 @@ Node v26.13.0, with the same input:
     `PyBuiltinValueError`), as `PurePath.with_suffix` raises; `winWithSuffix` the same in the
     Windows flavour (`PureWindowsPath('C:/') has an empty name`). No caller in the package passes
     such a path.
+109. **`bantamkit-memory`'s read commands no longer create the store's directories, and a store at
+    the filesystem root is refused in the Python package's sentence** (#316 G11, J103-DX, the
+    driver's row 2). `status`, `list`, `lint`, `archived` and `candidates` without `--apply` read a
+    store that is not there as empty and make nothing (they made its directories first). A write at
+    `/` (`compact --store /`) said `memory store could not be created: /; the directory is not there
+    ...` and now says `memory store is not writable: /: Read-only file system; the directory exists
+    but cannot be written to, so nothing was written` (the strerror is the filesystem's), as the
+    Python package does: `pyMkdirParents` is CPython's `Path.mkdir(parents=True, exist_ok=True)`,
+    one `mkdir` at a time, where Node's recursive `mkdirSync` reported ENOENT in place of EROFS.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

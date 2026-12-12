@@ -194,7 +194,9 @@
  */
 import { spawnSync } from 'node:child_process';
 import {
+  accessSync,
   chmodSync,
+  constants as fsConstants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -1735,6 +1737,81 @@ export async function run(ctx) {
       'and redden only on a Windows cell. it is a Windows-only regression guard, and the ' +
       'suite says so rather than going quiet about it.',
   );
+  // J103-DX (the driver's row 2): a store at the filesystem root, and reads that made directories.
+  // Was: `status --store /` (and `list`, `candidates`, `archived`) ran the store's mkdir; Python
+  // said `memory store is not writable: /: Read-only file system; ...` and Node `memory store could
+  // not be created: /; ...`, because Node's recursive `mkdirSync` reports ENOENT where `os.mkdir`
+  // reports EROFS. Now a READ opens the store without creating it (an absent store reads as
+  // empty, and nothing is made), and a WRITE at `/` is the one sentence on both (`pyMkdirParents`
+  // is CPython's algorithm, one `mkdir` at a time). The write runs only where `/` is NOT writable
+  // by this user, so it can never create anything; elsewhere it is withheld and says so.
+  {
+    const rootWritable = (() => {
+      try {
+        accessSync('/', fsConstants.W_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    const bed = join(root, 'j103-dx-row2');
+    const lines = (r) => ({ exit: r.exit, stdout: scrubBed(dec(r.stdout), bed), stderr: scrubBed(dec(r.stderr), bed) });
+    const side = (label) => join(bed, label, 'absent', '.bantamkit', 'memory');
+    mkdirSync(join(bed, 'py'), { recursive: true });
+    mkdirSync(join(bed, 'node'), { recursive: true });
+    const reads = (store) => [
+      { argv: ['status', '--store', store], cwd, env: envFor(null) },
+      { argv: ['list', '--store', store], cwd, env: envFor(null) },
+      { argv: ['candidates', '--store', store], cwd, env: envFor(null) },
+      { argv: ['archived', '--store', store], cwd, env: envFor(null) },
+      { argv: ['lint', '--store', store], cwd, env: envFor(null) },
+    ];
+    const pyR = runPy(ctx, reads(side('py'))).map(lines);
+    const nodeR = runNode(reads(side('node'))).map(lines);
+    const normSide = (rows, label) => rows.map((r) => ({ ...r, stdout: r.stdout.split(`<BED>/${label}/`).join('<SIDE>/'), stderr: substitute(r.stderr).split(`<BED>/${label}/`).join('<SIDE>/') }));
+    const after = (label) => existsSync(join(bed, label, 'absent'));
+    const rName = 'reads of a store that is not there make no directory (J103-DX)';
+    cases.push({
+      name: rName,
+      kind: 'json',
+      expected: { steps: normSide(pyR, 'py'), made: after('py') },
+      actual: { steps: normSide(nodeR, 'node'), made: after('node') },
+    });
+    cases.push({
+      name: `LITERAL: ${rName} (both)`,
+      kind: 'json',
+      expected: { exits: [0, 0, 0, 0, 0], made: [false, false], status: 'facts: 0' },
+      actual: {
+        exits: nodeR.map((r) => r.exit),
+        made: [after('py'), after('node')],
+        status: [pyR[0].stdout, nodeR[0].stdout].every((t) => t.includes('\nfacts: 0\n')) ? 'facts: 0' : [pyR[0].stdout, nodeR[0].stdout],
+      },
+    });
+    const rootSteps = [
+      { argv: ['status', '--store', '/'], cwd, env: envFor(null) },
+      ...(rootWritable ? [] : [{ argv: ['compact', '--store', '/'], cwd, env: envFor(null) }]),
+    ];
+    const pyRoot = runPy(ctx, rootSteps).map((r) => ({ exit: r.exit, stdout: dec(r.stdout), stderr: substitute(dec(r.stderr)) }));
+    const nodeRoot = runNode(rootSteps).map((r) => ({ exit: r.exit, stdout: dec(r.stdout), stderr: dec(r.stderr) }));
+    const oName = 'a store at the filesystem root: a read answers, a write is one sentence (J103-DX)';
+    cases.push({ name: oName, kind: 'json', expected: pyRoot, actual: nodeRoot });
+    if (rootWritable) {
+      notes.push(`${oName}: the compact step is withheld, / is writable by this user and the step would create /facts`);
+    } else {
+      const prefix = `${NODE_PROG}: memory store is not writable: /: `;
+      cases.push({
+        name: `LITERAL: ${oName} (both)`,
+        kind: 'json',
+        expected: { status: [0, 0], compact: [1, 1], prefix: [true, true] },
+        actual: {
+          status: [pyRoot[0].exit, nodeRoot[0].exit],
+          compact: [pyRoot[1].exit, nodeRoot[1].exit],
+          prefix: [pyRoot[1].stderr.startsWith(prefix), nodeRoot[1].stderr.startsWith(prefix)],
+        },
+      });
+    }
+  }
+
   notes.push(
     `${list.length} store scenarios, each materialised twice and compared on three things: the ` +
       'transcript of every step, the exit codes, and the TREE afterwards — index.md included, ' +

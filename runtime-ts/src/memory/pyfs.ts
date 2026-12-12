@@ -898,14 +898,33 @@ export function pyExists(path: string): boolean {
  * `exist_ok` suppresses `FileExistsError` only when the path is a DIRECTORY: CPython
  * re-raises when a regular file sits there, which is exactly how `save` fails on a store
  * whose `facts/` is a file — before the listing, with a bare `FileExistsError`
- * (`test_a_facts_path_that_is_not_a_directory_is_unreadable_not_empty` says so). Node's
- * recursive `mkdirSync` raises EEXIST there too; this only restates the error.
+ * (`test_a_facts_path_that_is_not_a_directory_is_unreadable_not_empty` says so).
+ *
+ * J103-DX (the driver's row 2): CPython 3.12's algorithm, one `os.mkdir` at a time, not Node's
+ * recursive `mkdirSync`. The recursive call does not pass the filesystem's errno through: at `/`
+ * on macOS it stats the missing `/facts` and reports ENOENT where `os.mkdir('/facts')` is EROFS,
+ * so a store at the filesystem root was "could not be created" here and "not writable: ...:
+ * Read-only file system" on Python.
  */
 export function pyMkdirParents(path: string): void {
   try {
-    mkdirSync(path, { recursive: true });
+    mkdirSync(path);
   } catch (e) {
-    throw asPyOSError(e, path);
+    if ((e as NodeFsError)?.code === 'ENOENT') {
+      // `except FileNotFoundError: if self.parent == self: raise`, then the parent, then this
+      // one again with `parents=False` (a second ENOENT is raised, anything else is `exist_ok`'s).
+      const parent = pyParent(path);
+      if (parent === pyJoin(path)) throw asPyOSError(e, path);
+      pyMkdirParents(parent);
+      try {
+        mkdirSync(path);
+      } catch (again) {
+        if ((again as NodeFsError)?.code === 'ENOENT' || !pyIsDir(path)) throw asPyOSError(again, path);
+      }
+      return;
+    }
+    // `except OSError: if not exist_ok or not self.is_dir(): raise` (EEXIST, EACCES, EROFS alike).
+    if (!pyIsDir(path)) throw asPyOSError(e, path);
   }
 }
 

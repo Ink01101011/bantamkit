@@ -6910,3 +6910,24 @@ store` `with_suffix on a path with an empty name raises ValueError (J103-DX)` (t
 and a literal per side, both flavours) and an npm test in `store.test.mjs`. Red proof over
 49af07b2: 2 store failures, 1 npm failure. The exhaustive path-algebra sweep now differs in 0 of
 291,041 calls. CHANGELOG *Changed (npm)* 108.
+
+**Row 2 (the driver's): a store at the filesystem root, and reads that made directories.** Was: the
+memory CLI's read commands opened the store with `create=True`, so `status --store /` ran the
+store's `mkdir`: Python `memory store is not writable: /: Read-only file system; ...` and Node
+`memory store could not be created: /; ...` (32 of J103-D8's product-sweep calls: `status`, `list`,
+`candidates`, `archived` at `/`, `//` and their spellings). Two causes, both fixed. (a) Reads made
+directories: both CLIs (`memory/__main__.py` `_READS`, `memory/cli.ts` `READS`) now open the store
+with `create=False` for `status`, `list`, `lint`, `archived` and `candidates` without `--apply`, so
+a read makes nothing and an absent store reads as empty (both moved; 48 sweep answers a side now
+`exit 0`). (b) The two mkdirs reported different errnos: Node's `pyMkdirParents` was one recursive
+`mkdirSync`, which at `/` on macOS stats the missing `/facts` and reports ENOENT where
+`os.mkdir('/facts')` is EROFS; it is now CPython 3.12's `Path.mkdir(parents=True, exist_ok=True)`,
+one `mkdir` at a time (Node moved), so a write at `/` is `memory store is not writable: /:
+Read-only file system; ...` on both. One more swept answer moved on both sides, identically: the
+sweep's `shiftwork status '~//'` read a `~` directory in its cwd that the old reads had created
+(`[Errno 21] Is a directory` before, `[Errno 2] No such file or directory` now). Enforced by
+`--suite memorycli` `reads of a store that is not there make no directory (J103-DX)`, `a store at
+the filesystem root: a read answers, a write is one sentence (J103-DX)` and a literal for each; the
+write at `/` runs only where `/` is not writable by the user (withheld with a note otherwise). Red
+proof over 49af07b2: 3 failures. CHANGELOG *Changed (Python)* 233, migration row 233; *Changed
+(npm)* 109.
