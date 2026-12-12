@@ -1075,7 +1075,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/touch/repo.ts runtime-ts/src/touch/bashturn.ts \
   runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts runtime-ts/src/hooknative.ts \
   runtime-ts/src/hookadapter.ts runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts \
-  runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
+  runtime-ts/src/repomap.ts runtime-ts/src/errors.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
   runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts runtime-ts/src/jsondepth.ts \
   runtime-ts/src/experiment.ts runtime-ts/src/assets.ts runtime-ts/src/contractdoc.ts \
@@ -7262,6 +7262,9 @@ shapes move 92 of 492 fields, because the generated class constructs as JS's `Er
 (was `"('a', 'b')"`), the same for every subclass. The brief says none may move, and C7's accepted
 direction (Python's `str()` spelling) points the other way for `None`, so the row waits for the
 owner. The `BantamError` adapter row and its lazy `_JsError` hybrid stay as they were.
+**NOW (J103-U4, owner ruling 2026-12-12, design B): `errors` is generated.** `BantamError` keeps
+CPython's construction through a `[[python_args]]` host row; the hybrid and its adapter row are
+retired. See *J103-U4* below.
 
 ### J103-D3: `assets` generated, A1-A3 enforced (A3 but two parts)
 
@@ -7830,3 +7833,35 @@ time is `.map`'s per-entry checks (`_subscriptable`, `Object.hasOwn` twice, `sco
 `_js_number`, `_js_mul`, `_js_or_value`), and three reads an entry stay `_js_get` (`e.score`,
 `x.e.id` twice), because an entry is not proven a `dict`. Generated code: 2,370,928 -> 2,388,249
 bytes (54,204 -> 54,329 lines), 36 modules, 13 splits. No CHANGELOG or migration number used.
+
+### J103-U4: constructors in Error subclasses, and `errors` generated (migration row 631)
+
+WAS: a constructor in a class that extends Error was refused (`constructor in a class that extends
+Error`; audit cause E1, 11 sites in the lanes ahead), so `errors.ts` (`constructor(message) {
+super(message); this.name = new.target.name; }`) stayed out of the compile set and generated code
+imported `BantamError` from the adapter module, where `_lazy_bantam_error` built a hybrid on
+`_JsError` and the hand-written `bantamkit.client.BantamError(Exception)`. That hybrid constructed
+as JS (one message, `String()`ed), so the eight generated subclasses did too, while the base and its
+ten hand-written subclasses constructed as CPython. Measured on 3412429d (CPython 3.12.13, 19
+classes x 7 argument shapes, pure and compiled): `AssetNotFound(None)` `str` `'null'`, `args`
+`('null',)`; `BantamError(None)` `'None'`, `(None,)`; compiled code reading `name` / `message` of
+a hand-written `BantamError` raised `ts2py: reading 'message' of a Python exception is outside the
+subset`.
+
+NOW: row 1 (`tools/ts2py/RULES.md`, *J103-U*, U4-1, U4-2): a constructor that opens with `super(...)`
+lowers to the base's `__init__`, then the fields, then the rest (ES2022 order); `new.target.name`
+is `_js_new_target_name(self)`; a `super` elsewhere, `this` before `super`, a returned value and
+any other `new.target` are refused. Row 2 (U4-3; owner ruling 2026-12-12, design B): `errors.ts`
+joins the G1-G8 call, unchanged; its `[[python_args]]` row (`tools/ts2py-bantamkit/ts2py.toml`)
+makes `BantamError` a `_JsPyArgsError` whose `__init__` is `Exception.__init__(self, *args)` (and
+`message`, `name` for compiled code), with v0.40's docstring; `bantamkit.client` imports it
+(`client.py`: the class definition became the import). Python moved, Node did not (`errors.ts` is
+unchanged). What moved for Python callers (migration row 631, CHANGELOG 631): the eight generated
+subclasses construct as v0.40 did (`AssetNotFound(None)`: `'None'`, `(None,)`; `(5,)`; `('a', 'b')`
+`str` `"('a', 'b')"`; `()`); every instance of the family carries `message` and `name`;
+`BantamError.__module__` is `bantamkit._generated.errors`; its MRO holds `_JsPyArgsError`,
+`_JsError`, `_JsObject`. Kept for the base and its ten hand-written subclasses, every shape:
+`args`, `str()`, `repr()`, pickling, `issubclass`, `except BantamError` (`J103-U4` surface sweep:
+0 of those fields moved). Generated modules: 66 -> 67 (`errors.py`); 13 generated modules import
+`BantamError` from `.errors` instead of the adapter module.
+

@@ -1304,6 +1304,27 @@ is data loss). No file that read before reads differently.
     round-trips as `RuntimeError('m')` / `ValueError('m')` with the same `args` and `str()`, as
     0.40's builtin did and as entries 220 and 221's `KeyError` / `TypeError` twins already
     do (measured on 6d3e2252, CPython 3.12.13, `pickle.loads(pickle.dumps(cls('m')))`).
+631. **`BantamError` is generated, and every error of its family constructs as CPython does**
+    (#316, J103-U4; owner ruling 2026-12-12, design B). `bantamkit.client.BantamError` is now
+    `bantamkit._generated.errors.BantamError`, compiled from `runtime-ts/src/errors.ts` (its
+    `__module__` reads `bantamkit._generated.errors`; `bantamkit.client.BantamError` still names
+    it, so old pickles load). The eight generated subclasses (`AssetNotFound`,
+    `ContractParseError`, `DocumentReadError`, `PriceTableError`, `SkillAuditError`,
+    `TokenLedgerError`, `MemoryBudgetExceeded`, `MemoryValidationError`) were built as JS builds an
+    Error and now construct as v0.40's hand-written classes did: `AssetNotFound(None)` was
+    `str` `'null'`, `args` `('null',)` and is `'None'`, `(None,)`; `AssetNotFound(5)` `args`
+    `('5',)` -> `(5,)`; `AssetNotFound('a', 'b')` `str` `'a'` -> `"('a', 'b')"`;
+    `AssetNotFound()` `args` `('',)` -> `()` (`repr` and the pickled copy follow). One string
+    message answers as before. The base and its ten hand-written subclasses (`TransportError`,
+    `APIError`, `MaxTurnsExceeded`, `StructuredOutputError`, `CritiqueExhausted`,
+    `EvalConfigError`, `PerturbationError`, `DocumentSetupError`, `UnaskedAnswerError`,
+    `UncheckedAnswerError`) keep `args`, `str()`, `repr()`, pickling, `issubclass`
+    and `except BantamError` for every shape; each instance now also carries JS's Error face:
+    `e.message` (the first argument as JS's `String()`: `'null'` for `None`) and `e.name` (the
+    class's name), which compiled code reads (it raised `ts2py: reading 'message' of a Python
+    exception is outside the subset`), and the base's MRO holds the runtime's `_JsPyArgsError`.
+    `BantamError.__doc__` is unchanged (measured on 3412429d and this tree, CPython 3.12.13, the 19
+    classes x 7 argument shapes).
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

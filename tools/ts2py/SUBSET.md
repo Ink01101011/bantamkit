@@ -594,6 +594,7 @@ seeded inputs, malformed ones included.
 | `class C { ... }` | `class C(_JsObject):` (exported: as written; else `_C`), with `_js_name`, `_js_own` (fields, methods, getters) and `_js_own_methods` | a reflective read (`_js_get(x, "k")`, `k in x`, `Object.keys(x)`) sees exactly the members JS would, nothing Python adds |
 | field `x = e;` / `x: T;` | `self.x = e` / `self.x = _JS_UNDEFINED` at the start of `__init__`, in declaration order | ES2022 class fields (`target: ES2022`): own properties, initialised before the constructor body runs |
 | `constructor(p) { ... }` | `def __init__(self, p, *_):` (fields first, then the body) | extra `new` arguments ignored |
+| `constructor(p) { super(m); ... }` in a class that extends an Error class (J103-U4) | `def __init__(self, p, *_):`, `<Base>.__init__(self, m)`, the fields, then the rest of the body | ES2022 order: the base constructor, then the fields, then the body; `super(...)` first and only once; `new.target.name` is the constructing class's name (`_js_new_target_name`) |
 | method `m(p) { ... }` | `def m(self, p):` | a body that can run off its end returns `undefined` |
 | getter `get g() { ... }` | `@property def g(self):` | |
 | `class E extends Error {}` (J87-3: or `extends` an adapter Error class such as `BantamError`, or a class declared above that extends one) | `class E(_JsError):` (`class E(BantamError):`) | `e.message` is the argument (as `String()`), `e.name` is `"Error"` (inherited, as JS gives every subclass that does not set its own), `String(e)` is `name: message`; `e.name = "X"` makes an own `name`, and so does a class field `override name = 'X'` (J89-5a: set after the base constructor, as JS defines a field once `super` returns); a `_JsError` is a Python exception, `_JsTypeError` also a Python `TypeError` |
@@ -601,10 +602,19 @@ seeded inputs, malformed ones included.
 
 Refused in a class: `static` members, computed or `#private` keys, setters, accessor properties,
 decorators, `abstract`, `extends` anything but an Error class (`Error`, an adapter `ErrorClass`, or a
-class declared above extending one), a constructor in a class that extends
-`Error` (it would need `super`), a member whose name is a Python keyword or starts with `_` (the
+class declared above extending one), in a class that extends `Error` a constructor whose first
+statement is not `super(...)`, a second or nested `super(...)`, `this` in `super`'s arguments and a
+`return` of a value (J103-U4: a constructor that opens with `super(...)` is accepted; any `super`
+elsewhere and any `new.target` but `new.target.name` in a constructor stay refused), a member whose name is a Python keyword or starts with `_` (the
 runtime's own attributes do), and on an Error subclass a member named `args`, `with_traceback` or
 `add_note` (Python's exceptions carry those).
+
+**A `[[python_args]]` class (J103-U4).** A class a host's `[[python_args]]` row names (it must
+`extends Error` itself) is built on `_JsPyArgsError`: Python callers construct it as CPython
+constructs an exception (any arguments; `args`, `str()`, `repr()` and pickling are `Exception`'s),
+while compiled code reads JS's face (`message` is the first argument as `String()`, `name` as for
+every Error). Its constructor, if it has one, must pass its parameters to `super` unchanged; its
+compiled subclasses inherit the construction. bantamkit's `BantamError` is the one such class.
 
 ## Modules and the adapter seam (J86)
 
