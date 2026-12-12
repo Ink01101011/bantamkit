@@ -3888,3 +3888,10 @@ the counted loop over a value read out of a Map was the general lowering). `cont
 that text with CPython's `raw_decode` (the `rawDecode` row's Python half) and hands back the value
 it builds. Measured by J103-D2's, D3's, D5's and D6's sweeps: 0 calls moved, pure, compiled and
 Node.
+
+## J103-U (job U)
+
+| id | rule | kind | pinned by |
+|---|---|---|---|
+| U1-1 | `_PyResolveRuntimeError` / `_PyResolveValueError` (adapters, `__module__ = "builtins"`) reduce to the builtin they stand for, with the same `args` (J103-DX's `PyKeyError` pattern); every bantamkit class whose `__module__` says `builtins` and is not that builtin round-trips through `pickle` (5 at 6d3e2252) | changed (adapter) | `runtime-py/tests/test_builtin_faced_pickle.py` (enumerating; red on 6d3e2252: 2 failed) |
+| U1-2 | the crossing rule (SUBSET.md *Values*, "a hand-written Python object"): a hand-written Python object reaches compiled code only as a value of the subset, converted by its shim; the runtime guard: `_js_get`'s last branch raises `ts2py: reading 'k' of a <type> (a Python object that is not a value of the subset) is outside the subset` unless the receiver is a `bool` / `int` / `float`, `_JsBigInt`, `re.Pattern`, `_JsGlobalRegExp`, `_JsMap` / `_JsSet`, `_JsPrototype` or callable (`_js_is_subset_leaf`); `_js_in`'s last branch raises `ts2py: 'k' in a <type> (...) is outside the subset` for a receiver that is neither such a leaf nor a `str` (which keep JS's `Cannot use 'in' operator` TypeError). Neither is taken by `_js_catch`. No emitter change. Measured first (scratch mirror, the branch instrumented, `--suite ts2py`, `skill-draft`, `skill-install`, `validate`, `llm-client`, `shiftwork`, `store` and pytest over `runtime-py tools`): the `_js_get` branch was reached by `int` and `bool` only (1 call each), the `_js_in` branch by nothing | new refusals (2 sentences) | `tests/j103_u1.rs` (a dataclass and a plain instance: 5 keys refused, not caught; 13 leaves answer `undefined` as Node does; red against 6d3e2252's runtime: `ANSWERED undefined` for `Message.role`), `runtime-py/tests/test_ts2py_python_object_guard.py` (pure and compiled; red on 6d3e2252: 10 failed) |

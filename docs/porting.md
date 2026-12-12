@@ -7763,3 +7763,23 @@ through `pickle` pure and under the compiled gate. Red on 6d3e2252: 2 failed (th
 passed. Not moved, recorded: these two set only `__qualname__`, so their own `repr()` still reads
 `_PyResolveRuntimeError('m')` where the DX twins read `KeyError('m')`; the test compares `repr()`
 only for classes whose `__name__` names the builtin.
+
+### J103-U1 row 2: a Python object that reaches compiled code (the crossing rule and the guard)
+
+WAS: `_js_get` (the vendored runtime) answered `undefined` for every property of a Python object
+that is not a `dict`, `list`, `str`, `bytes`, exception, `_JsMap` / `_JsSet` or `_JsObject`: a
+dataclass field (`Message.role`), a class attribute, an instance attribute, a `@property`. JS
+reads the property, so the read mis-answered silently (J103-DR F8, `render_evidence` over
+`client.Message`; J103-H1 met it with the drafters and crossed them as `_DrafterLink`). NOW: the
+rule in SUBSET.md *Values* ("a hand-written Python object"): the shim converts at the crossing,
+including a Python callable that may raise, which crosses as a link turning its `Exception` into a
+`_JsError` (a generated `catch` re-raises anything JS could not have thrown, J103-H1). The runtime
+refuses what slips through (`ts2py: reading 'k' of a <type> (a Python object that is not a value
+of the subset) is outside the subset`; `k in o`: `ts2py: 'k' in a <type> (...) is outside the
+subset`). Measured before the guard (instrumented scratch mirror over the seven suites that cross
+objects and pytest): the branch saw `int` and `bool` only, `in`'s last branch nothing, so no
+shipped answer moved; the `catch` re-raise branch saw 167 Python exceptions, 166 in
+`_generated/docread.py` (106 from real archive inputs, UnicodeDecodeError of a non-UTF-8
+`mimetype` re-raised past a handler that re-raises it anyway; 60 faults pytest injects) and 1 a
+test's deliberate `RuntimeError('boom')` in `statusline.py`: none from a Python object crossing.
+No emitter change; `_generated/` changes only in `_ts2py_runtime.py`.

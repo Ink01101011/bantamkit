@@ -548,6 +548,11 @@ def _js_get(obj, key):
         return _js_object_get(obj, key if isinstance(key, str) else _js_str(key))
     if isinstance(key, str) and key in _js_methods_of(obj):
         raise _js_method_value(key)
+    if not _js_is_subset_leaf(obj):
+        # J103-U1: a hand-written Python object (a dataclass, a plain instance) that crossed into
+        # compiled code unconverted. JS would read its property; answering `undefined` here would
+        # mis-answer silently, so the read is refused (SUBSET.md *Values*: the crossing rule).
+        raise _js_python_object(obj, f"reading {_js_str(key)!r} of")
     return _JS_UNDEFINED
 
 
@@ -2687,6 +2692,26 @@ class _JsPrototype:
 
 _JS_OBJECT_PROTOTYPE: _Final = _JsPrototype("Object.prototype")
 
+# J103-U1: what `_js_get`'s last branch may answer `undefined` for (measured: every type that reached
+# it over the suites and pytest was one of these): a boolean or number, a BigInt, a regex (plain or
+# `g`), a Map or Set, a prototype stand-in, or a callable (a function, a bound method, a class).
+_JS_SUBSET_LEAVES: _Final = (
+    bool, int, float, _JsBigInt, _js_re.Pattern, _JsGlobalRegExp, _JsMap, _JsSet, _JsPrototype
+)
+
+
+def _js_is_subset_leaf(obj) -> bool:
+    return isinstance(obj, _JS_SUBSET_LEAVES) or callable(obj)
+
+
+def _js_python_object(obj, what):
+    """J103-U1: the refusal for a hand-written Python object that reached compiled code: the shim
+    converts at the crossing (a dict, a list, a declared adapter class or an adapter link)."""
+    return TypeError(
+        f"ts2py: {what} a {type(obj).__name__} (a Python object that is not a value of the subset)"
+        " is outside the subset"
+    )
+
 
 def _js_get_prototype_of(value):
     """`Object.getPrototypeOf(value)`: `Object.prototype` for a plain object, the class for a class
@@ -2853,6 +2878,10 @@ def _js_in(key, obj):
         # J89-2: a Map or Set has no own string keys; `in` sees what its prototype chain holds.
         names = _JS_MAP_PROTO_NAMES if isinstance(obj, _JsMap) else _JS_SET_PROTO_NAMES
         return key in names or key in _JS_OBJECT_PROTO_NAMES
+    if not _js_is_subset_leaf(obj) and not isinstance(obj, str):
+        # J103-U1: JS answers `in` over any object; a Python object outside the subset is refused
+        # rather than given JS's primitive-receiver TypeError, which a `catch` could take.
+        raise _js_python_object(obj, f"{key!r} in")
     raise _JsTypeError(f"Cannot use 'in' operator to search for '{key}' in {_js_str(obj)}")
 
 

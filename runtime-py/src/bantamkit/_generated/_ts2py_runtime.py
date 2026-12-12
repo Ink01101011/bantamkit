@@ -465,6 +465,8 @@ def _js_get(obj, key):
         return _js_object_get(obj, key if isinstance(key, str) else _js_str(key))
     if isinstance(key, str) and key in _js_methods_of(obj):
         raise _js_method_value(key)
+    if not _js_is_subset_leaf(obj):
+        raise _js_python_object(obj, f"reading {_js_str(key)!r} of")
     return _JS_UNDEFINED
 
 
@@ -2254,6 +2256,21 @@ class _JsPrototype:
 
 _JS_OBJECT_PROTOTYPE: _Final = _JsPrototype("Object.prototype")
 
+_JS_SUBSET_LEAVES: _Final = (
+    bool, int, float, _JsBigInt, _js_re.Pattern, _JsGlobalRegExp, _JsMap, _JsSet, _JsPrototype
+)
+
+
+def _js_is_subset_leaf(obj) -> bool:
+    return isinstance(obj, _JS_SUBSET_LEAVES) or callable(obj)
+
+
+def _js_python_object(obj, what):
+    return TypeError(
+        f"ts2py: {what} a {type(obj).__name__} (a Python object that is not a value of the subset)"
+        " is outside the subset"
+    )
+
 
 def _js_get_prototype_of(value):
     if value is None or value is _JS_UNDEFINED:
@@ -2389,6 +2406,8 @@ def _js_in(key, obj):
     if isinstance(obj, (_JsMap, _JsSet)):
         names = _JS_MAP_PROTO_NAMES if isinstance(obj, _JsMap) else _JS_SET_PROTO_NAMES
         return key in names or key in _JS_OBJECT_PROTO_NAMES
+    if not _js_is_subset_leaf(obj) and not isinstance(obj, str):
+        raise _js_python_object(obj, f"{key!r} in")
     raise _JsTypeError(f"Cannot use 'in' operator to search for '{key}' in {_js_str(obj)}")
 
 
