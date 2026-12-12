@@ -23,6 +23,7 @@ survive byte-exactly travels as base64.
     {"op": "grants",   "store": <project store>}  -> {"grants": [b64 path]} | {"error": {...}}
     {"op": "version"}                             -> {"version": "3.12.13", "version_info": [3, 12, 13]}
     {"op": "strerror", "names": ["EACCES", ...]}  -> {"strerror": {name: text}}
+    {"op": "oserrors", "path": str}               -> {"errors": {name: [errno, class, str(OSError)]}}
     {"op": "decode",   "seqs": [[byte, ...]]}     -> {"decoded": [{...}]}
     {"op": "tokens",   "texts_b64": [...]}        -> {"tokens": [[...]]}
     {"op": "jaccard",  "pairs": [[[tok], [tok]]]}  -> {"jaccard": [float]}
@@ -266,6 +267,18 @@ def main() -> None:
                 if hasattr(errno_mod, name)
             },
             "missing": [n for n in request["names"] if not hasattr(errno_mod, n)],
+        }
+    elif op == "oserrors":
+        # J103-AY (J103-AR m1): every errno this CPython names, as `open()` would raise it.
+        out = {
+            "errors": {
+                name: [
+                    number,
+                    type(OSError(number, os.strerror(number), request["path"])).__name__,
+                    str(OSError(number, os.strerror(number), request["path"])),
+                ]
+                for number, name in sorted(errno_mod.errorcode.items())
+            },
         }
     elif op == "decode":
         decoded = []

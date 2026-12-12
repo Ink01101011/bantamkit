@@ -1278,6 +1278,14 @@ Node v26.13.0, with the same input:
     `bantamkit-mcp cannot tell its own version: there is no package.json at <path>, which every
     install and checkout of this package has`. It printed Node's stack. The Python package reads
     its version from its own source and cannot reach this state.
+46. **An OS error the errno table did not carry reads as CPython's on macOS, and the code is
+    no longer printed twice** (#316, J103-AY, J103-AR m1). Every errno CPython 3.12 names on macOS
+    is in the table now (86 added, generated from `errno.errorcode` and `os.strerror` on macOS 27:
+    `EDQUOT`, `EXDEV`, `ETXTBSY`, `EBUSY`, `EAGAIN` and the rest), so an `--install` write on a
+    full quota prints `[Errno 69] Disc quota exceeded: '<p>'` as the Python package does, where it
+    printed `[Errno 69] EDQUOT: EDQUOT: disk quota exceeded, open '<p>': '<p>'`; `ECONNRESET`,
+    `ETIMEDOUT` and five more name CPython's `OSError` subclass. Elsewhere (Linux, unmeasured here)
+    an errno outside the table prints libuv's description once, without the code and call.
 
 60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
     J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that

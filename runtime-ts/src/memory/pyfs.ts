@@ -118,6 +118,106 @@ const STRERROR: Record<string, string> = {
 };
 
 /**
+ * `os.strerror` on macOS for every OTHER errno CPython's `errno.errorcode` names there (#316
+ * J103-AY, J103-AR m1): 86 names, GENERATED on CPython 3.12.13, macOS-27.2.1-arm64-arm-64bit, by
+ * `{n: os.strerror(getattr(errno, n)) for n in errno.errorcode.values()}`, less the names
+ * `STRERROR` already carries (whose wordings that run matched, all 20). Until then an
+ * errno outside `STRERROR` printed libuv's message after its own code: `[Errno 69] EDQUOT:
+ * EDQUOT: ...` where CPython prints `[Errno 69] Disc quota exceeded`. Keyed on darwin because
+ * these wordings are BSD's and glibc's differ for many (Linux is unmeasured here: no Linux
+ * CPython on the machine that generated this); elsewhere such an errno falls back to libuv's
+ * description, with its code and syscall taken off (`asPyOSError`).
+ */
+const STRERROR_DARWIN: Record<string, string> = {
+  EADDRINUSE: 'Address already in use',
+  EADDRNOTAVAIL: "Can't assign requested address",
+  EAFNOSUPPORT: 'Address family not supported by protocol family',
+  EAGAIN: 'Resource temporarily unavailable',
+  EALREADY: 'Operation already in progress',
+  EAUTH: 'Authentication error',
+  EBADARCH: 'Bad CPU type in executable',
+  EBADEXEC: 'Bad executable (or shared library)',
+  EBADMACHO: 'Malformed Mach-o file',
+  EBADMSG: 'Bad message',
+  EBADRPC: 'RPC struct is bad',
+  EBUSY: 'Resource busy',
+  ECANCELED: 'Operation canceled',
+  ECHILD: 'No child processes',
+  ECONNABORTED: 'Software caused connection abort',
+  ECONNREFUSED: 'Connection refused',
+  ECONNRESET: 'Connection reset by peer',
+  EDEADLK: 'Resource deadlock avoided',
+  EDESTADDRREQ: 'Destination address required',
+  EDEVERR: 'Device error',
+  EDOM: 'Numerical argument out of domain',
+  EDQUOT: 'Disc quota exceeded',
+  EFTYPE: 'Inappropriate file type or format',
+  EHOSTDOWN: 'Host is down',
+  EHOSTUNREACH: 'No route to host',
+  EIDRM: 'Identifier removed',
+  EILSEQ: 'Illegal byte sequence',
+  EINPROGRESS: 'Operation now in progress',
+  EINTR: 'Interrupted system call',
+  EISCONN: 'Socket is already connected',
+  EMLINK: 'Too many links',
+  EMSGSIZE: 'Message too long',
+  EMULTIHOP: 'EMULTIHOP (Reserved)',
+  ENEEDAUTH: 'Need authenticator',
+  ENETDOWN: 'Network is down',
+  ENETRESET: 'Network dropped connection on reset',
+  ENETUNREACH: 'Network is unreachable',
+  ENOATTR: 'Attribute not found',
+  ENOBUFS: 'No buffer space available',
+  ENODATA: 'No message available on STREAM',
+  ENODEV: 'Operation not supported by device',
+  ENOEXEC: 'Exec format error',
+  ENOLCK: 'No locks available',
+  ENOLINK: 'ENOLINK (Reserved)',
+  ENOMSG: 'No message of desired type',
+  ENOPOLICY: 'Policy not found',
+  ENOPROTOOPT: 'Protocol not available',
+  ENOSR: 'No STREAM resources',
+  ENOSTR: 'Not a STREAM',
+  ENOSYS: 'Function not implemented',
+  ENOTBLK: 'Block device required',
+  ENOTCONN: 'Socket is not connected',
+  ENOTRECOVERABLE: 'State not recoverable',
+  ENOTSOCK: 'Socket operation on non-socket',
+  ENOTSUP: 'Operation not supported',
+  ENOTTY: 'Inappropriate ioctl for device',
+  ENXIO: 'Device not configured',
+  EOPNOTSUPP: 'Operation not supported on socket',
+  EOVERFLOW: 'Value too large to be stored in data type',
+  EOWNERDEAD: 'Previous owner died',
+  EPFNOSUPPORT: 'Protocol family not supported',
+  EPIPE: 'Broken pipe',
+  EPROCLIM: 'Too many processes',
+  EPROCUNAVAIL: 'Bad procedure for program',
+  EPROGMISMATCH: 'Program version wrong',
+  EPROGUNAVAIL: 'RPC prog. not avail',
+  EPROTO: 'Protocol error',
+  EPROTONOSUPPORT: 'Protocol not supported',
+  EPROTOTYPE: 'Protocol wrong type for socket',
+  EPWROFF: 'Device power is off',
+  EQFULL: 'Interface output queue is full',
+  ERANGE: 'Result too large',
+  EREMOTE: 'Too many levels of remote in path',
+  ERPCMISMATCH: 'RPC version wrong',
+  ESHLIBVERS: 'Shared library version mismatch',
+  ESHUTDOWN: "Can't send after socket shutdown",
+  ESOCKTNOSUPPORT: 'Socket type not supported',
+  ESPIPE: 'Illegal seek',
+  ESRCH: 'No such process',
+  ESTALE: 'Stale NFS file handle',
+  ETIME: 'STREAM ioctl timeout',
+  ETIMEDOUT: 'Operation timed out',
+  ETOOMANYREFS: 'Too many references: can\'t splice',
+  ETXTBSY: 'Text file busy',
+  EUSERS: 'Too many users',
+  EXDEV: 'Cross-device link',
+};
+
+/**
  * The four of those nineteen where the WINDOWS C runtime says something else.
  *
  * `os.strerror` is the CRT's `strerror`, and the UCRT's table is not glibc's. MEASURED
@@ -137,7 +237,8 @@ const STRERROR_WINDOWS: Record<string, string> = {
 };
 
 /** The errno names this port claims to render in CPython's words. The suite reads it. */
-export const STRERROR_NAMES: readonly string[] = Object.keys(STRERROR);
+export const STRERROR_NAMES: readonly string[] =
+  process.platform === 'darwin' ? [...Object.keys(STRERROR), ...Object.keys(STRERROR_DARWIN)] : Object.keys(STRERROR);
 
 /**
  * `os.strerror` for one errno NAME — the table alone, with no Windows arm in front of it.
@@ -149,7 +250,8 @@ export const STRERROR_NAMES: readonly string[] = Object.keys(STRERROR);
  */
 export function pyStrerror(code: string): string | undefined {
   if (process.platform === 'win32' && code in STRERROR_WINDOWS) return STRERROR_WINDOWS[code];
-  return STRERROR[code];
+  if (process.platform === 'darwin' && Object.hasOwn(STRERROR_DARWIN, code)) return STRERROR_DARWIN[code];
+  return Object.hasOwn(STRERROR, code) ? STRERROR[code] : undefined;
 }
 
 /**
@@ -161,17 +263,25 @@ export function pyStrerror(code: string): string | undefined {
  * CPython's does. Anything not listed stays `OSError`, which is also CPython's default.
  */
 const OSERROR_SUBCLASS: Record<string, string> = {
+  // J103-AY: EALREADY, ECONNABORTED, ECONNREFUSED, ECONNRESET, EINPROGRESS, ESHUTDOWN, ETIMEDOUT added from CPython 3.12.13's errnomap, measured with STRERROR_DARWIN.
   EACCES: 'PermissionError',
   EAGAIN: 'BlockingIOError',
+  EALREADY: 'BlockingIOError',
   ECHILD: 'ChildProcessError',
+  ECONNABORTED: 'ConnectionAbortedError',
+  ECONNREFUSED: 'ConnectionRefusedError',
+  ECONNRESET: 'ConnectionResetError',
   EEXIST: 'FileExistsError',
+  EINPROGRESS: 'BlockingIOError',
   EINTR: 'InterruptedError',
   EISDIR: 'IsADirectoryError',
   ENOENT: 'FileNotFoundError',
   ENOTDIR: 'NotADirectoryError',
   EPERM: 'PermissionError',
   EPIPE: 'BrokenPipeError',
+  ESHUTDOWN: 'BrokenPipeError',
   ESRCH: 'ProcessLookupError',
+  ETIMEDOUT: 'TimeoutError',
 };
 
 /**
@@ -565,8 +675,24 @@ export function asPyOSError(
   const strerror =
     (winerror === null ? pyStrerror(finalCode) : WINERROR[winerror]) ??
     pyStrerror(finalCode) ??
-    `${finalCode}: ${e?.message ?? 'unknown error'}`;
+    libuvDescription(finalCode, e);
   return new PyOSError(finalErrno, finalCode, strerror, filename, filename2, winerror);
+}
+
+/**
+ * libuv's own description of an errno no table here carries: its message with the code in front
+ * (`EDQUOT: `) and the call behind (`, open '<p>'`) taken off, since `PyOSError` prints the code's
+ * number and the file itself. It printed `<CODE>: <CODE>: <description>, <call> '<p>': '<p>'`
+ * (J103-AR m1; #316 J103-AY).
+ */
+function libuvDescription(code: string, e: NodeFsError | undefined): string {
+  let text = typeof e?.message === 'string' ? e.message : 'unknown error';
+  if (text.startsWith(`${code}: `)) text = text.slice(code.length + 2);
+  if (typeof e?.syscall === 'string') {
+    const at = text.lastIndexOf(`, ${e.syscall}`);
+    if (at > 0) text = text.slice(0, at);
+  }
+  return text;
 }
 
 /**
