@@ -1807,6 +1807,23 @@ impl<'s> Lowerer<'s> {
                     || self.ctx.sync_methods.contains(name)))
     }
 
+    /// J103-U5 (row 1): `index` / `input` of a binding proven what `exec` answers (`Fact::match_`:
+    /// `None` or a `_JsMatchArray`) is data: `_js_get` reads the match array's own attribute, and
+    /// `null` throws the TypeError JS throws. No other name of a match array is.
+    fn match_data(&mut self, object: &Expression<'_>, name: &str) -> bool {
+        if !matches!(name, "index" | "input") {
+            return false;
+        }
+        // A fact is of the value: `m!` and a cast are the same value.
+        let Expression::Identifier(id) = strip(object) else {
+            return false;
+        };
+        let Some(key) = self.var_key(id.name.as_str()) else {
+            return false;
+        };
+        self.current(&key).is_some_and(|f| f.match_ && !f.top)
+    }
+
     /// The (scope owner, name) a receiver that is a binding was declared under.
     fn declared_key(&self, object: &Expression<'_>) -> Option<(u32, String)> {
         let Expression::Identifier(id) = strip_parens(object) else {
@@ -5670,6 +5687,7 @@ impl<'s> Lowerer<'s> {
                 if self.is_method_name(&m.object, m.property.name.as_str())
                     && !self.declared_data(&m.object, m.property.name.as_str())
                     && !self.declared_sync(&m.object, m.property.name.as_str(), true)
+                    && !self.match_data(&m.object, m.property.name.as_str())
                 {
                     let construct = method_as_value(m.property.name.as_str());
                     return self.refuse(m.span, construct);
