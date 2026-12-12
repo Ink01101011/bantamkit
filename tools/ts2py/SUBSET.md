@@ -852,6 +852,39 @@ instance. Such a class reaches another module only as a value a function returne
 modules never answer differently from Node: they answer as Node does or refuse. An exported
 class's method names still reach every module (`tests/g3_store.rs`,
 `j89_5a_a_private_class_keeps_its_method_names_in_its_module`, pinned to Node).
+J103-U5: **the name decides only where the receiver could be what the refusal protects against.**
+Five refinements lift the compile-time refusal; each read they allow is `_js_get` (or J103-U3's
+`dict` read), which still refuses at run time a method of the value's actual JS type, so a value
+that is not what its declaration says is refused, never answered differently.
+(1) `index` / `input` of a binding proven what `exec` answers (the `match` fact: `None` or a match
+array) is data. (2) `o["k"]`, a string literal key, on a receiver declared a string-keyed record
+(`Record<string, T>`, an object type of string index signatures only, an alias or interface of
+one; with `| null` / `| undefined`) or proven a plain object (`dict`, J103-U3) is data, unless `k`
+is a name a plain object inherits (`Object.prototype`'s) or a function's (`apply`, `bind`,
+`call`); `this`, a cast and an undeclared receiver stay refused. (3) A member the receiver's
+DECLARED type makes data is data: J87's annotations, plus a class type (its data fields: a field
+whose annotation is data or names a class, or whose initializer is a literal; never one a method or
+accessor of it shares), and the declared type of an unannotated `const` / `let` (its initializer:
+`new C(...)`, a call of a module-level function of the call with a declared return type, `a ?? b`
+/ `a || b` of two declared values, `e!`, another declared binding), of each element of
+`const [a, b] = f()` (a declared tuple), and of a call used as the receiver (`stat(p).present`).
+A function with no declared return type, a method call's answer and a cast declare nothing.
+(4) The method names of a compiled module's EXPORTED classes are method names, for a property
+read, only in that module and in the modules that import it, directly or through other modules
+of the call (type-only imports and re-exports too): J89-5a's rule widened to exported classes, so
+a module joining the call no longer refuses reads in modules that cannot import its classes
+(`docseams.ts`' `XmlElement.first` in `tokenledger.ts`). An instance can still reach such a module
+as a value handed to it; there `_js_object_get` refuses the read (`ts2py: reading the method
+'first' as a value is outside the subset`). Calls keep the whole call's names (their dispatch).
+(5) The async-member set (SUBSET.md, *Async functions*): a call `r.m()` whose receiver is DECLARED
+one or more classes (as in (3)), each a compiled class or a class adapter row's class (read from
+the row's TypeScript module), each NOMINAL (a `private` / `protected` / `#` member, so TypeScript
+lets only its own and its subclasses' instances stand there), each declaring `m` as its own sync
+method (not `async`, not annotated as answering a `Promise`), and no class of the call or of those
+modules extending one of them (by name, directly or not; any class whose base is not a plain name
+counts as extending every class) declaring `m` async, is a sync call. CX-8 is the property half.
+Pinned by `tests/j103_u5.rs` (each row's accepted form against Node, its refused twins, and the
+run-time refusal where an instance arrives).
 
 Some operations are checked at run time instead, because only the value can tell: each raises
 a `TypeError` naming the subset rather than answering differently from JS. `.toUpperCase()` on a
