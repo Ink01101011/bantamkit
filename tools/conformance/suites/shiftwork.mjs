@@ -1895,6 +1895,15 @@ function writeBrokenAccountingPacks(scratch) {
       m.parameters.properties.accounting.anyOf = [{ type: 'null' }];
       writeFileSync(join(pack, 'tools', 'shiftwork_clock_out.json'), JSON.stringify(m), 'utf8');
     }],
+    // M6 (#316 J103-AY, J103-AR M6): the shipped manifest with one member nested past
+    // `PARSE_JSON_DEPTH` (512) in all, the object itself counted. Refused before it is parsed on
+    // both sides, so the shape is unreadable; until J103-AY the 100,000-deep one raised
+    // RecursionError out of the reference's clock-out while the port read it.
+    ...[513, 100_000].map((depth) => [`manifest-nested-${depth}-deep`, (pack) => {
+      const text = JSON.stringify(manifest());
+      const deep = `${'['.repeat(depth - 1)}${']'.repeat(depth - 1)}`;
+      writeFileSync(join(pack, 'tools', 'shiftwork_clock_out.json'), `{"zz_deep": ${deep}, ${text.slice(1)}`, 'utf8');
+    }]),
   ];
   return shapes.map(([label, breakIt]) => {
     const pack = join(scratch, 'broken-accounting', label);
@@ -2099,6 +2108,22 @@ export async function run(ctx) {
     } else {
       notes.push(`J93-2: ${J93_SLOW_SPECS.length} slow spec (a relay probe that ignores SIGTERM) withheld; run with BANTAMKIT_CONFORMANCE_SLOW=1.`);
     }
+  }
+
+  // ---------------------------------- J101-1 (#351): mixed-runtime concurrency on one checkpoint
+  //
+  // 8, 16 and 40 Python and Node processes clock out one unit each at one instant; a herd on a
+  // dead holder's lock with the race windows widened; a holder killed mid-write; a holder slower
+  // than the (shortened) stale window. No update may be lost and nothing may be left behind.
+  // POSIX only (a signal kills the holder; pids are asked about only there).
+  if (process.platform === 'win32') {
+    notes.push('J101-1: the mixed-runtime concurrency scenarios (a SIGKILLed holder, pids) are withheld on win32.');
+  } else {
+    const { j101Concurrency } = await import('../lib/shiftwork_j101.mjs');
+    const root101 = join(ctx.scratch, 'j101-concurrency');
+    const ran101 = await j101Concurrency(ctx, root101);
+    cases.push(...ran101.cases);
+    notes.push(...ran101.notes.map((n) => `J101-1 concurrency ${n}`));
   }
 
   // ------------------------------------- AS-2: the refusal BIT and the sentence, per side

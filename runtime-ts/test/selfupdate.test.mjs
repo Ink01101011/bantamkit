@@ -251,16 +251,20 @@ test('compareVersions orders the pairs the sentences depend on', () => {
   }
 });
 
-test('a prerelease sorts AFTER its release, which is wrong by semver and right by the reference', () => {
-  // PINNED, NOT FIXED, and the pin is the point. `runtime-py`'s `_version_key` docstring gives
-  // the reason: no prerelease has ever been published to either registry, PEP 440 would be a
-  // much larger thing to reproduce byte for byte, and what matters is that both runtimes are
-  // wrong in the SAME direction. A correct semver comparison HERE would be a divergence, not
-  // an improvement — it would make one runtime install a release over a prerelease and the
-  // other refuse, from one command line.
-  assert.equal(compareVersions('0.31.0', '0.31.0rc1'), -1);
-  assert.equal(compareVersions('0.31.0rc1', '0.31.0'), 1);
-  assert.equal(compareVersions('1.0.0rc1', '1.0.0rc2'), -1, 'two prereleases still order by text');
+test('a final release sorts above its pre-releases, in either registry spelling (#316 J103-A5)', () => {
+  // PEP 440 and semver order `aN` < `bN` < `rcN` < the release. Until J103-A5 both runtimes read
+  // `rc1` as a text part above every number, so `0.31.0` sorted BELOW `0.31.0rc1` (the same wrong
+  // on both, pinned here) and an update check would have offered 1.0.0rc1 to a 1.0.0 user.
+  assert.equal(compareVersions('0.31.0', '0.31.0rc1'), 1);
+  assert.equal(compareVersions('0.31.0rc1', '0.31.0'), -1);
+  assert.equal(compareVersions('1.0.0a1', '1.0.0b1'), -1);
+  assert.equal(compareVersions('1.0.0b1', '1.0.0rc1'), -1);
+  assert.equal(compareVersions('1.0.0rc1', '1.0.0rc2'), -1);
+  assert.equal(compareVersions('1.0.0rc9', '1.0.0rc10'), -1, 'the pre-release number is a number');
+  assert.equal(compareVersions('1.0.0-rc.1', '1.0.0'), -1, "npm's spelling");
+  assert.equal(compareVersions('1.0.0-alpha.1', '1.0.0-beta.1'), -1);
+  assert.equal(compareVersions('1.0.0rc1', '1.0.0-rc.1'), 0, 'one pre-release, two spellings');
+  assert.equal(compareVersions('0.31.1rc1', '0.31.0'), 1, 'the release part decides first');
 });
 
 // ============================================================ the answer that changes something

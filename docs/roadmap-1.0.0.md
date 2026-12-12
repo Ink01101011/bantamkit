@@ -40,7 +40,8 @@ use another route. That route is still to be decided.
 --index-budget --install --install-hooks --mcp-report --remove-hooks --start --statusline
 --store --update --yes`. Bins differ: npm also ships `bantamkit-memory` (`dist/memory/cli.js`);
 PyPI reaches the same CLI as `python -m bantamkit.memory` (`memory/__main__.py`) and
-declares no script for it.
+declares no script for it. (Since J103-A1, 2026-12-11, PyPI declares the `bantamkit-memory`
+console script too, and both print that name.)
 
 **MCP.** The same 16 tools on both servers: the 14 in `docs/mcp.md` plus `memory_queries`
 and `shiftwork_draft`. **`docs/mcp.md` still says "Fourteen tools"; it is stale.** (Fixed by #333, J89-D: it now lists all sixteen.) Definitions

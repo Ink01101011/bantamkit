@@ -123,6 +123,15 @@ def _zip_infolist(adapters) -> list:
     return getattr(adapters.DocZipReader, "from")(buf.getvalue()).infolist()
 
 
+def _older_commands_sample(adapters) -> list:
+    """`hi_older_commands` with the shim's `_older_commands` answering one fixed entry."""
+    from unittest import mock
+
+    fixed = [("/base/bin/python3", ["-m", "bantamkit.mcpserver"])]
+    with mock.patch.object(adapters._hostinstall(), "_older_commands", lambda: fixed):
+        return adapters.hi_older_commands()
+
+
 def _probe_options(cwd: str) -> dict:
     """The options `probePasses` hands `spawnSync` (shiftwork.ts), at a short timeout."""
     return {"shell": True, "cwd": cwd, "stdio": "ignore", "timeout": 5000, "killSignal": "SIGKILL"}
@@ -139,18 +148,14 @@ def _adapters(request) -> dict:
     from bantamkit.memory import component
 
     classes = {name: sorted(getattr(adapters, name)._js_own) for name in request["classes"]}
-    fact = Path(request["scratch"]) / "native_fact.md"
-    fact.parent.mkdir(parents=True, exist_ok=True)
-    fact.write_text(
-        "---\nname: a-fact\ndescription: a fact\ntype: project\nlinks: [b]\n---\nbody\n",
-        encoding="utf-8",
-    )
+    # J103-B1: `parse_native` is gone (`storage/nativefact.ts` is compiled, adapter 63 retired).
+    # J103-B2: `parse_config_document` is gone (`memory/grantconfig.ts` is compiled, adapters
+    # 106/107 retired).
+    # The scratch directory the probes below run in (it held the `parse_native` sample's file).
+    scratch = Path(request["scratch"])
+    scratch.mkdir(parents=True, exist_ok=True)
     samples = {
-        "parse_native": [adapters.parse_native(str(fact))],
         "py_relative_scan": [adapters.py_relative_scan("met 3 days ago and yesterday, then")],
-        "parse_config_document": [
-            adapters.parse_config_document(text) for text in ("", "- 1\n", "a: [x, 1]\nb: 2\n")
-        ],
         "parse_json": [adapters.parse_json('{"a": [1, 1.5, "s", true, null, {}]}')],
         # J94-4P: `{t, tags, value}` of a dict document, of one with a 16-digit run, and of a list.
         "parse_json_js": [
@@ -160,8 +165,8 @@ def _adapters(request) -> dict:
         # J93-4: a probe that ran (`{status}`) and one whose shell could not start in its
         # directory (`{status, error}`).
         "spawn_sync": [
-            adapters.spawn_sync("exit 3", _probe_options(str(fact.parent))),
-            adapters.spawn_sync("true", _probe_options(str(fact.parent / "no-such-dir"))),
+            adapters.spawn_sync("exit 3", _probe_options(str(scratch))),
+            adapters.spawn_sync("true", _probe_options(str(scratch / "no-such-dir"))),
             # J95-4: `touch/repo.ts`'s two git spawns: the probe (`{status, signal}`, and a spawn
             # that fails, `{status, signal, error}`) and `git()` (`{status, signal, stdout}`).
             adapters.spawn_sync(
@@ -170,7 +175,7 @@ def _adapters(request) -> dict:
                 {"env": {}, "timeout": 20000, "windowsHide": True, "stdio": "ignore"},
             ),
             adapters.spawn_sync(
-                str(fact.parent / "no-such-git"),
+                str(scratch / "no-such-git"),
                 ["--version"],
                 {"env": {}, "timeout": 20000, "windowsHide": True, "stdio": "ignore"},
             ),
@@ -178,7 +183,7 @@ def _adapters(request) -> dict:
                 sys.executable,
                 ["-c", "print(1)"],
                 {
-                    "cwd": str(fact.parent),
+                    "cwd": str(scratch),
                     "env": {},
                     "timeout": 20000,
                     "windowsHide": True,
@@ -190,10 +195,10 @@ def _adapters(request) -> dict:
         # J94-8's `find_repo` sample is gone: `findRepo` is generated since J95-4 (no adapter).
         # J95-7B: the hook's two children, each over a scratch store / cwd (`hookio.ts`).
         "hook_compact_child": [
-            adapters.hook_compact_child(str(fact.parent / "store"), 24000, 0),
+            adapters.hook_compact_child(str(scratch / "store"), 24000, 0),
         ],
-        "hook_dream_child": [adapters.hook_dream_child(str(fact.parent))],
-        "hook_update_signal": [adapters.hook_update_signal(str(fact.parent), [])],
+        "hook_dream_child": [adapters.hook_dream_child(str(scratch))],
+        "hook_update_signal": [adapters.hook_update_signal(str(scratch), [])],
         # J96-4: docread's seams, each shape: a clean scan, an invalid sequence, an incomplete
         # tail; a two-part MIME message; a zip's entries, a file and a directory.
         "doc_utf8_scan": [
@@ -232,6 +237,9 @@ def _adapters(request) -> dict:
             adapters.schema_failure(adapters.parse_json(doc), adapters.parse_json(schema), 2020)
             for doc, schema in (('"a"', '{"type": "integer"}'), ('{"a": [1]}', '{"properties": {"a": {"items": {"type": "string"}}}}'))
         ],
+        # J103-A5: `olderCommands`'s `{command, args}` items, over a fixed older command (what
+        # `_older_commands()` answers depends on whether this interpreter is a venv's).
+        "hi_older_commands": _older_commands_sample(adapters),
         "component._context_in": [
             component._context_in(
                 types.SimpleNamespace(weights={}, strong_window=["p"], graph=None)

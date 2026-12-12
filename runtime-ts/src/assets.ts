@@ -19,7 +19,9 @@
 import { dirname, resolve } from 'node:path';
 
 import { packagedAssetsDir, repoAssetsDir } from './assetsseams.js';
+import { PyBuiltinValueError } from './contractseams.js';
 import { BantamError } from './errors.js';
+import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { pyExists, pyJoin, pyReadText } from './memory/pyfs.js';
 import { parseJsonHostDepth, parseJsonPlainHostDepth, PyJSONDecodeError } from './pyjson.js';
 import { PyKeyError, PyTypeError } from './pysem.js';
@@ -91,7 +93,11 @@ function assetPath(kind: string, name: string, ext: string): string {
 
 /** The text of one asset (`Path.read_text(encoding='utf-8')`), or the loader's `AssetNotFound`. */
 function readAsset(kind: string, name: string, ext: string): string {
-  const path = assetPath(kind, name, ext);
+  return readAssetAt(kind, assetPath(kind, name, ext));
+}
+
+/** `readAsset` at a path `assetPath` built. */
+function readAssetAt(kind: string, path: string): string {
   if (!pyExists(path)) {
     throw new AssetNotFound(`${kind} asset not found: ${path}`);
   }
@@ -147,7 +153,15 @@ function pyItem(data: unknown, key: string, text: string): void {
  * and neither belongs on the agent-facing `Tool`.
  */
 export function loadToolAsset(name: string): Record<string, unknown> {
-  return decodeAsset(readAsset('tool', name, '.json')) as Record<string, unknown>;
+  const path = assetPath('tool', name, '.json');
+  const text = readAssetAt('tool', path);
+  // #316 J103-AY (J103-AX's deep-pack finding, the M6 family): a manifest nested past
+  // `PARSE_JSON_DEPTH` is refused before it is parsed, with `nestedTooDeeply`'s sentence on both
+  // runtimes, as the `ValueError` the reference raised for it (`PyBuiltinValueError`; J103-DM:
+  // the compiled module cannot throw `SyntaxError`, the class this read threw before it was
+  // compiled). Before J103-AY this read it and the reference's `json.loads` raised RecursionError.
+  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) throw new PyBuiltinValueError(nestedTooDeeply(`tool asset ${path}`));
+  return decodeAsset(text) as Record<string, unknown>;
 }
 
 /**

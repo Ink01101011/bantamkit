@@ -14,7 +14,7 @@
  * J98-3: the owner ruled all 13 on 2026-12-10 (docs/porting.md, *G8 as it stands*). A ruled call
  * (`RULED`) is a plain comparison of the two sides and ONE literal (`pin`) both are held to, so a
  * change to both sides at once is still red. All 13 are landed; two differences J98-3 found that
- * no ruling names (`UNRULED_PROBES`) are pinned UNRULED as above.
+ * no ruling named were pinned UNRULED as above until J103-A4 landed them (J102-A U2, U3).
  *
  * The tree: `real/a.py` (`alpha`, `Beta`), `real/sub/b.py` (uses both), `real/notdir` (a file),
  * `other/c.py`, `other/link -> ../real`, `top.py`. `BANTAMKIT_J96_RECORD=1` writes the pins.
@@ -47,6 +47,20 @@ const RULED_FRACTION =
   '`per_file` that is not an integer is refused on both runtimes with one sentence, `<name> must be an integer; got <value>` (a TypeError), ' +
   'where the rank would run or a file\'s definitions would be cut.';
 
+const RULED_TRAILING_SEP =
+  'RULED "Python" by the owner on 2026-12-11 (ruling Q10, J102-A U2; landed in J103-A4): a `files` entry ending in `/` is joined as `PurePath` joins it, ' +
+  'the separator dropped, so `a.py/` stats `a.py` on both runtimes (its size under `unknown-language`); Node kept it until then (`ENOTDIR`, size 0).';
+
+const RULED_WALK_NUL =
+  'RULED "Node" by the owner on 2026-12-11 (ruling Q10, J102-A U3; landed in J103-A4): a direct `walk_sources` over a root holding a NUL answers an ' +
+  'empty walk on both runtimes, as `repo_map` does under the G8 NUL ruling; CPython\'s `ValueError` escaped it until then.';
+
+const RULED_M4 =
+  'RULED "one refusal" by the driver of #316 J103-AY (J103-AR m4, a driver decision under the owner\'s 1.0.0 definition; the owner may overturn it): ' +
+  'an option value that is not a number, a NaN or infinite `iterations`, a NaN `per_file` and a `damping` that leaves a rank non-finite are refused on both ' +
+  'runtimes in one sentence (a TypeError) where v0.40.0\'s Python raised whatever operator first met the value; an integral float (`2.0`) is the whole count ' +
+  'on both, because JavaScript has no `2.0` apart from `2`.';
+
 /** Ruled calls: both sides compared, and both held to one literal (`pin`). */
 export const RULED = {
   'root-through-a-link-then-dotdot': RULED_PATH,
@@ -69,18 +83,25 @@ export const RULED = {
   // both still answer, alike, and report the value given; held to one literal too.
   'iterations-2.5-empty-tree': RULED_FRACTION,
   'per-file-1.5-nothing-to-cut': RULED_FRACTION,
+  // J103-A4: J98-3's two unruled probes, landed (J102-A U2, U3; ruling Q10).
+  'files-entry-with-a-trailing-slash': RULED_TRAILING_SEP,
+  'walk-holding-a-nul': RULED_WALK_NUL,
+  // J103-AY (J103-AR m4): A4's 80 ill-typed option calls, one of each kind.
+  'budget-a-string': RULED_M4,
+  'budget-a-string-empty-tree': RULED_M4,
+  'damping-a-list': RULED_M4,
+  'damping-nan': RULED_M4,
+  'iterations-a-mapping': RULED_M4,
+  'iterations-nan': RULED_M4,
+  'iterations-2.0': RULED_M4,
+  'per-file-a-string': RULED_M4,
+  'per-file-nan': RULED_M4,
 };
 
-export const UNRULED_PROBES = {
-  // J98-3, NEW: not one of the 13. `PurePath` drops a trailing separator and `path.join` kept it; the
-  // path ruling names `..` and an absolute entry, not this, so Node keeps it (`pyJoinKeepingTrailingSep`):
-  // `a.py/` is stat'ed as `a.py` on Python (its size under `unknown-language`) and fails on Node.
-  'files-entry-with-a-trailing-slash':
-    'a `files` entry ending in `/`: `PurePath` (Python) drops the separator and stats the file; Node keeps it (`ENOTDIR`, size 0), as 0.40 did. Not ruled (J98-3).',
-  // J98-3, NEW: not one of the 13. The NUL ruling names `repo_map`; a direct `walk_sources` call still
-  // lets CPython's ValueError out where Node answers an empty walk.
-  'walk-holding-a-nul': `${NUL} A direct \`walk_sources\` call; the ruling names \`repo_map\` (J98-3).`,
-};
+// J103-A4 (J102-A U2, U3): the two differences J98-3 found that no ruling named, pinned UNRULED
+// until the owner accepted the planner's directions (ruling Q10, RULINGS-2026-12-11) and J103-A4
+// landed them. None is left.
+export const UNRULED_PROBES = {};
 const AGREE = [
   'root-trailing-slash',
   'root-double-slash',
@@ -141,6 +162,15 @@ function nodeProbes(rm, root) {
     'iterations-negative': () => map(join(root, 'real'), { iterations: -3 }),
     'iterations-2.5-empty-tree': () => map(join(root, 'missing'), { iterations: 2.5 }),
     'per-file-1.5-nothing-to-cut': () => map(join(root, 'other'), { perFile: 1.5 }),
+    'budget-a-string': () => map(join(root, 'real'), { budget: '3' }),
+    'budget-a-string-empty-tree': () => map(join(root, 'missing'), { budget: '3' }),
+    'damping-a-list': () => map(join(root, 'real'), { damping: [] }),
+    'damping-nan': () => map(join(root, 'real'), { damping: NaN }),
+    'iterations-a-mapping': () => map(join(root, 'real'), { iterations: {} }),
+    'iterations-nan': () => map(join(root, 'real'), { iterations: NaN }),
+    'iterations-2.0': () => map(join(root, 'real'), { iterations: 2.0 }),
+    'per-file-a-string': () => map(join(root, 'real'), { perFile: 'x' }),
+    'per-file-nan': () => map(join(root, 'real'), { perFile: NaN }),
   };
 }
 

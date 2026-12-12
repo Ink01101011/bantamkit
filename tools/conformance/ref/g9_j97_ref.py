@@ -63,6 +63,17 @@ def call(fn: str, args: list):
             installer=lambda command: (0, args[1]),
             installed_version=lambda: "0.41.0",
         )
+    if fn == "update_nested":
+        # U7 (#316 J103-A3): pip's report nested `args[0]` levels, the document's own object counted.
+        inner = "[" * (args[0] - 1) + "]" * (args[0] - 1)
+        payload = '{"install": [{"metadata": {"version": "0.41.0"}}], "x": ' + inner + "}"
+        return selfupdate.update(
+            "0.40.0",
+            selfupdate.Origin("registry", "/x"),
+            fetch=lambda command, timeout: payload,
+            installer=lambda command: (0, "ok"),
+            installed_version=lambda: "0.41.0",
+        )
     if fn == "pair_key":
         from bantamkit._generated import _ts2py_adapters as adapters
 
@@ -83,7 +94,7 @@ def main() -> None:
             results.append({"ok": call(c["fn"], c["args"])})
         except Exception as exc:  # noqa: BLE001 - the class is the datum
             threw = {"threw": type(exc).__name__}
-            if c["fn"] in ("install", "update"):
+            if c["fn"] in ("install", "update", "update_nested"):
                 threw["message"] = str(exc)
             results.append(threw)
     sys.stdout.write(json.dumps({"results": results}) + "\n")

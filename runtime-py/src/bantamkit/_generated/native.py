@@ -44,8 +44,9 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import as_py_os_error, BantamError, cmp_codepoint, homedir, parse_native, process_env, py_join, PyOSError, readdir_sync, stat_sync
+from ._ts2py_adapters import as_py_os_error, BantamError, cmp_codepoint, homedir, process_env, py_join, PyOSError, readdir_sync, stat_sync
 from .hotindex import DUPLICATE, INDEX_DIR_ENV, HotIndex
+from .nativefact import parse_native
 from .store import MemoryStore, one_line, pool_of, pool_without
 
 __all__ = ["NATIVE_INDEX", "NATIVE_LAYER", "NativeStore"]

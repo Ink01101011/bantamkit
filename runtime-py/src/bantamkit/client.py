@@ -10,8 +10,18 @@ from typing import Protocol
 import httpx
 
 from . import stdlib312 as _stdlib312
+from ._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than, nested_too_deeply
 
 BODY_SNIPPET = 200
+
+#: #316 J103-A3 (L11, a security fix): the one refusal for an API key that cannot travel as an
+#: `Authorization` header value unchanged on both runtimes. It never quotes the key. Before, httpx
+#: raised `UnicodeEncodeError` or retried into `TransportError: ... Illegal header value
+#: b'Bearer <the key>'`, and Node sent the key trimmed or threw `TypeError`.
+API_KEY_REFUSAL = (
+    "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in "
+    "a space or tab; nothing was sent"
+)
 
 
 class BantamError(Exception):
@@ -179,6 +189,18 @@ class ModelClient(Protocol):
     def chat(self, messages: list[Message], tools: list[Tool] | None = None) -> Response: ...
 
 
+def _check_api_key(key: object) -> None:
+    """Refuse, before the first attempt, a key `Bearer <key>` cannot carry unchanged (L11): every
+    character a tab or U+0020-U+007E, the last one visible. httpx encodes a header as ASCII and h11
+    refuses a value with a control character or trailing whitespace; Node's `http` refuses a
+    control character or one above U+00FF and trims trailing whitespace. A key that is not a
+    string is stringified as before. The sentence names no character of the key."""
+    if not isinstance(key, str):
+        return
+    if key == "" or key[-1] in " \t" or any(c != "\t" and not " " <= c <= "~" for c in key):
+        raise BantamError(API_KEY_REFUSAL)
+
+
 class OpenAICompatible:
     """One adapter covers Ollama / vLLM / LM Studio / llama.cpp server / OpenRouter."""
 
@@ -249,6 +271,7 @@ class OpenAICompatible:
             payload["seed"] = self.seed
         if response_format is not None:
             payload["response_format"] = response_format
+        _check_api_key(self.api_key)
         last_err: Exception | None = None
         for attempt in range(self.max_retries):
             try:
@@ -267,6 +290,10 @@ class OpenAICompatible:
                     # Non-retryable. Covers 1xx/3xx too: redirects are not followed, so
                     # anything but 2xx would otherwise reach _parse as non-JSON.
                     raise APIError(r.status_code, r.text)
+                # #316 J103-AY (J103-AR M6): past the generated `PARSE_JSON_DEPTH` the answer is
+                # refused before `json.loads` recurses, in the sentence `client.ts` raises too.
+                if nested_deeper_than(r.text, PARSE_JSON_DEPTH):
+                    raise BantamError(nested_too_deeply("chat response"))
                 return self._parse(r.json())
             except (httpx.TransportError, TransportError) as e:
                 last_err = e

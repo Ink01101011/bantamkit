@@ -410,17 +410,33 @@ test('the default shape is currentInstall()’s, and this tree is a checkout', a
   });
 });
 
-test('an install shape that cannot be derived is a refusal, not a guessed command', async () => {
+test('an install shape that cannot be derived inside an npx cache is a refusal, not a guessed command', async () => {
   const { Undetermined } = await import('../dist/mcp/identity.js');
   await withHome(async (h) => {
     const shape = () => {
-      throw new Undetermined('this install records its origin as git+https://example/x');
+      throw new Undetermined('this install records its origin as git+https://example/x', true);
     };
     assert.throws(
       () => h.installSelf('cursor', false, { shape, installer: mustNotInstall }),
       (e) => e instanceof h.InstallError && e.message.includes('git+https://example/x'),
     );
     assert.ok(!existsSync(h.hostConfigPath('cursor')));
+  });
+});
+
+// #316 J103-AY (J103-AR (3e)): outside an npx cache the command is this build's own `cli.js`,
+// which needs no origin, so the entry is written as the reference writes it from a git install.
+test('an install shape that cannot be derived outside an npx cache still writes this build', async () => {
+  const { Undetermined } = await import('../dist/mcp/identity.js');
+  await withHome(async (h) => {
+    const shape = () => {
+      throw new Undetermined('this install records its origin as git+https://example/x');
+    };
+    h.installSelf('cursor', false, { shape, installer: mustNotInstall });
+    assert.deepEqual(readJson(h.hostConfigPath('cursor')).mcpServers.bantamkit, {
+      command: process.execPath,
+      args: [OWN_CLI],
+    });
   });
 });
 
@@ -982,13 +998,24 @@ test('a directory that cannot be searched is unreadable, a parent that is a file
     const path = seedConfig(h, '{"mcpServers": {}}\n');
     spawnSync('/bin/chmod', ['000', dirname(path)]);
     try {
-      assert.throws(() => h.install('cursor', CMD, []), { message: new RegExp(`^cannot read ${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: EACCES`) });
+      // J103-A2: CPython's `str(OSError)` on both runtimes (it was libuv's `EACCES: ...` here).
+      assert.throws(() => h.install('cursor', CMD, []), { message: `cannot read ${path}: [Errno 13] Permission denied: '${path}'` });
     } finally {
       spawnSync('/bin/chmod', ['755', dirname(path)]);
     }
     rmSync(dirname(path), { recursive: true, force: true });
     writeFileSync(dirname(path), 'a file');
-    assert.throws(() => h.install('cursor', CMD, []), { message: new RegExp(`^cannot write ${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: `) });
+    assert.throws(() => h.install('cursor', CMD, []), { message: `cannot write ${path}: [Errno 17] File exists: '${dirname(path)}'` });
+  });
+});
+
+test('a command that is not a string or args that are not a list are one TypeError (F8, J103-A2)', async () => {
+  await withHome(async (h) => {
+    const sentence = 'install takes the command as a string and its args as a list';
+    for (const [host, command, args] of [['cursor', '/b', null], ['cursor', null, []], ['cursor', '/b', 'ab'], ['claude', '/b', undefined]]) {
+      assert.throws(() => h.install(host, command, args), (e) => e.constructor === TypeError && e.message === sentence);
+    }
+    assert.throws(() => h.install('nope', null, null), { message: /^unknown host 'nope'/ });
   });
 });
 
@@ -1004,4 +1031,21 @@ test('a claude on PATH that cannot be run is not on PATH (D10)', { skip: process
     process.env.PATH = previous;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// #316 J103-A5: the commands an older npm release wrote for the launcher running now. None: v0.29.0
+// to v0.33.x wrote `npx -y bantamkit-mcp` (other ARGS, so the ordinary "different settings"
+// refusal), and v0.34.0 on wrote `<process.execPath> <dist/cli.js>`, this release's own spelling.
+// The Python package's list is the base interpreter of its venv (J97-L); `install` replaces such an
+// entry without `--force`. Here an entry that differs only in its command is still refused.
+test('no older npm release wrote another command for this launcher, so nothing is migrated', async () => {
+  const seams = await import('../dist/hostinstallseams.js');
+  assert.deepEqual(seams.olderCommands(), []);
+  await withHome(async (hostinstall, root) => {
+    const path = join(root, '.cursor', 'mcp.json');
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ mcpServers: { bantamkit: { command: '/usr/bin/node', args: [CMD] } } }));
+    assert.throws(() => hostinstall.install('cursor', process.execPath, [CMD]), /different settings/);
+    assert.doesNotMatch(hostinstall.install('cursor', process.execPath, [CMD], true), /upgrade:/);
+  });
 });

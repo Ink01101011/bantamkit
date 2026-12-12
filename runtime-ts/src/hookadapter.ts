@@ -47,10 +47,10 @@ import * as path from 'node:path';
 
 import { Memory } from './memory/component.js';
 import type { RecallOutcome } from './memory/component.js';
-import { discoverProjectStore, resolveProjectStore } from './memory/layers.js';
-import { parseFrontmatter, pySplit } from './memory/factfile.js';
+import { discoverProjectStore, grantsRefusal, grantsRefusedNotice, resolveProjectStore } from './memory/layers.js';
+import { parseFrontmatterCodec, pySplit } from './memory/factfile.js';
 import { PyScalar } from './memory/pyyaml.js';
-import { MemoryStore, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyText, tokens, utcNow } from './memory/store.js';
+import { MemoryStore, MemoryValidationError, NAME_MAX_CHARS, RECALL_MIN_SCORE_RATIO, pyText, tokens, utcNow } from './memory/store.js';
 import { UsageLedger } from './memory/usage.js';
 import {
   collapseWhitespace,
@@ -67,7 +67,7 @@ import {
 import { message } from './hookmessage.js';
 import { exclusive } from './storage/lock.js';
 import { assignOwn, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
-import { cmpCodepoint, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
+import { cmpCodepoint, pyCut, pyLstrip, pyStrip, pyTruthy } from './pysem.js';
 import { classify, mode, plan, STATE_FILE, type ReplyMode, type ReplyPlan } from './replynative.js';
 import { LogSegment, ROTATE_BYTES } from './storage/logsegment.js';
 import { maybeSpawn } from './storage/retention.js';
@@ -82,10 +82,8 @@ import { SUMMARY_COMMIT_GRACE_S, capBytes, compactLine, lastSessionLine, previou
 import {
   compactChild,
   contextWeight,
-  cutOut,
   dreamChild,
   nativeRealpath,
-  promptChars,
   sameStore,
   setEnv,
   updateSignal,
@@ -317,6 +315,8 @@ interface Ledger {
   stopNudged?: boolean;
   /** #292: per context, reply-native part -> ISO stamp it was injected at. */
   replyNative?: Record<string, Record<string, string>>;
+  /** J103-B7: the grants-refusal notice this session was last shown, so a prompt repeats none. */
+  grantsNotice?: string;
 }
 
 /**
@@ -531,6 +531,48 @@ const SKIPPED_LINE_MAX = 500;
 // than the files (`HERE`, `DIST`, `UPDATE_PROBE`, the detached probe, `Date.parse`): that module
 // is not compiled, and its Python half answers `{line: null, state: null, probe: 'node-only'}`.
 
+// ------------------------------------------------- a refused grants config (J103-B7)
+
+/**
+ * The notice for a refused grants config behind `e`, or `null` when `e` is not one (owner ruling
+ * 2026-12-12). `e` is what binding `Memory.layered(cwd)` raised; it is the grants config's refusal
+ * exactly when the reader, asked again for the store `cwd` binds, gives the same sentence. Total:
+ * any failure of the second ask is "not a grants refusal", so a caller's `catch` cannot throw.
+ */
+function grantsNotice(e: unknown, cwd: string): string | null {
+  if (!(e instanceof MemoryValidationError)) return null;
+  try {
+    const refusal = grantsRefusal(resolveProjectStore(cwd).path);
+    return refusal !== null && refusal === e.message ? grantsRefusedNotice(refusal) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Record `notice` as shown in this session's ledger; `true` when the ledger did not already
+ * hold it (the first showing this session). WHERE THE HOST SHOWS IT: the `systemMessage`
+ * field, which Claude Code's hook-output schema describes as "Warning message shown to the
+ * user" and renders as `<hook> says: <text>` (read off the 2.1.337 binary); never
+ * `additionalContext`, which is model context and would read as a memory. The ledger is the
+ * session's own file, reset where a compaction or `/clear` rebuilds the window. A ledger
+ * that cannot be written answers `true`: a warning shown twice beats one never shown.
+ */
+function firstShowing(run: HookRun, sessionId: string | undefined, notice: string): boolean {
+  let first = true;
+  try {
+    updateLedger(run, sessionId, (ledger) => {
+      first = ledger.grantsNotice !== notice;
+      if (!first) return false;
+      ledger.grantsNotice = notice;
+      return true;
+    });
+  } catch {
+    first = true;
+  }
+  return first;
+}
+
 // ---------------------------------------------------------------- SessionStart
 function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string) => string | null): void {
   const cwd = input.cwd || process.cwd();
@@ -596,7 +638,9 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
     '[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.',
   );
   // #207 amendment 3 (Q8): S12, only while some fact has no likely-prompt queries, in its own
-  // try — a nudge is never worth a dead session.
+  // try — a nudge is never worth a dead session. J103-B7: it is also this arm's one binding of
+  // the layered memory, so a refused grants config surfaces here, at no cost to a valid one.
+  let notice: string | null = null;
   try {
     const [n, m] = Memory.layered(cwd, { native: native.dir }).queriesCoverage();
     if (n < m) {
@@ -606,6 +650,7 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
       );
     }
   } catch (e) {
+    notice = grantsNotice(e, cwd);
     log(run, { event: 'SessionStart', warn: `queries: ${message(e)}` });
   }
   // #205 (K1): one line, only for a skill-audit finding not shown before; absent otherwise, so a
@@ -715,6 +760,8 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
     updateState: update.state,
     updateProbe: update.probe,
     updateBytes: Buffer.byteLength(update.line || ''),
+    // J103-B7: present only when the grants config was refused, so a healthy record keeps its shape.
+    ...(notice !== null ? { grantsRefused: true } : {}),
   });
   // RETENTION (#204, J69-6): at most once a day, a detached silent child prunes, folds,
   // rotates and archives closed `.shiftwork` jobs under this session's cwd. Never inline,
@@ -722,7 +769,13 @@ function sessionStart(run: HookRun, input: HookInput, proposeLine: (home: string
   if (maybeSpawn(run.home, cwd) === 'failed') {
     log(run, { event: 'SessionStart', warn: 'retention: the child could not be started' });
   }
-  emit({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx } });
+  // J103-B7: the session's opening says it every time (startup, resume, clear, compact) and
+  // records it, so this session's prompts do not repeat it.
+  if (notice !== null) firstShowing(run, input.session_id, notice);
+  emit({
+    hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx },
+    ...(notice !== null ? { systemMessage: notice } : {}),
+  });
 }
 
 /**
@@ -823,7 +876,7 @@ function scoreHeader(head: string, queryTokens: Set<string>): ScoredHeader | nul
 function promptFingerprint(prompt: string): { sha256: string; chars: number; bytes: number } {
   return {
     sha256: createHash('sha256').update(prompt, 'utf8').digest('hex'),
-    chars: promptChars(prompt),
+    chars: [...prompt].length, // code points, `len(prompt)` (UTF-16 units on Node until J103-A2)
     bytes: Buffer.byteLength(prompt),
   };
 }
@@ -1042,7 +1095,30 @@ function userPromptSubmit(run: HookRun, input: HookInput): void {
   const prompt = String(input.prompt || '').trim();
   // #292: BEFORE the short-prompt skip and independent of recall; one emit carries both.
   const reply = replyNativePrompt(run, input, prompt);
-  const recall = recallContext(run, input, prompt);
+  let recall: string | null;
+  try {
+    recall = recallContext(run, input, prompt);
+  } catch (e) {
+    // J103-B7: a refused grants config is said to the user once per session; no recalled memory
+    // reaches the model (fail-closed: the recall arm injects nothing, as before). Any other
+    // error is as before.
+    // J103-BX (M2): the reply-native instruction is not recalled memory, so fail-closed does not
+    // cover it, and `replyNativePrompt` has already recorded it in the session ledger as sent.
+    // WAS: dropped here, so this prompt lost it and the ledger kept the next prompts (the config
+    // fixed) from sending it in that window. NOW: emitted beside the notice, as the arm with no
+    // refusal emits it beside recall.
+    const notice = grantsNotice(e, input.cwd || process.cwd());
+    if (notice === null) throw e;
+    const shown = firstShowing(run, input.session_id, notice);
+    log(run, { event: 'UserPromptSubmit', action: 'grants-refused', refusal: message(e), shown });
+    if (reply || shown) {
+      emit({
+        ...(reply ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: reply } } : {}),
+        ...(shown ? { systemMessage: notice } : {}),
+      });
+    }
+    return;
+  }
   const parts = [reply, recall].filter((x): x is string => !!x);
   if (parts.length) emit({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
 }
@@ -1763,6 +1839,8 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
   // The child is each runtime's own memory CLI (`hookio.compactChild`, an adapter row).
   const r = compactChild(m[STORE].root, budget, reserve);
   const out = r.out;
+  // Both cuts count CODE POINTS (`pyCut`, CPython's `out[:n]`), so an astral character in the
+  // report costs one of the 400 / 600, not two (job62 row 7; Node cut UTF-16 units until J103-A2).
   log(run, {
     event: 'PostToolUse',
     action: 'auto-compact',
@@ -1773,12 +1851,12 @@ function compactIfNeeded(run: HookRun, _input: HookInput, cwd: string, m: Memory
     budgetSource,
     budgetScope,
     exit: r.status,
-    out: cutOut(out, 400),
+    out: pyCut(out, 400),
   });
   emit({
     hookSpecificOutput: {
       hookEventName: 'PostToolUse',
-      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; auto-compacted to ≤${target} B. ${cutOut(out, 600)}`,
+      additionalContext: `[bantamkit] memory index was ${bytes}/${budget} B; auto-compacted to ≤${target} B. ${pyCut(out, 600)}`,
     },
   });
 }
@@ -2378,16 +2456,16 @@ function mirrorLinks(meta: Record<string, unknown>, body: string): string[] {
 }
 
 /**
- * `text.split("---\n", 2)` plus the frontmatter mapping, as the store's `_read_fact` reads
- * it. The port's parser refuses eight YAML shapes by ruling (see `parseFrontmatter`); a file
- * in one of them is a `frontmatter` skip here, as is a frontmatter with no keys at all
- * (PyYAML answers `None` for it, which is not a mapping).
+ * `text.split("---\n", 2)` plus the frontmatter mapping, read by the codec alone
+ * (`parseFrontmatterCodec`, which is `parseFrontmatter` on Node; J103-B1, owner ruling R5: the
+ * Python mirror reads with this codec too, where it read with PyYAML). A frontmatter the codec
+ * refuses is a `frontmatter` skip here, as is a frontmatter with no keys at all.
  */
 function parseNativeFact(text: string): [Record<string, unknown>, string] | null {
   const parts = pySplit(text, '---\n', 2);
   if (parts.length !== 3) return null;
   try {
-    const meta = parseFrontmatter(parts[1]!) as unknown as Record<string, unknown>;
+    const meta = parseFrontmatterCodec(parts[1]!) as unknown as Record<string, unknown>;
     if (Object.keys(meta).length === 0) return null;
     return [meta, parts[2]!];
   } catch {

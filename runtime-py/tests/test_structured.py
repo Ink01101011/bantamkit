@@ -33,6 +33,26 @@ def test_extract_json_no_object_raises():
         extract_json("no json here")
 
 
+_M6_OUTPUT = "output is nested too deeply (more than 512 levels), so this refuses to read it"
+
+
+@pytest.mark.parametrize("depth", [513, 1600, 20_000])
+def test_an_answer_nested_past_512_is_refused_in_one_sentence(depth):
+    """M6 (#316 J103-AY): an answer nested past `PARSE_JSON_DEPTH` is refused before it is
+    parsed, by `extract_json` (ValueError) and by `schema_error` (the not-parseable sentence),
+    alike on Node. Until J103-AY the reference raised RecursionError past CPython's limit and
+    Node threw RangeError past ~1,600, each at its own depth; 512 levels are still read."""
+    from bantamkit.contract import schema_error
+
+    deep = "[" * depth + "]" * depth
+    with pytest.raises(ValueError) as info:
+        extract_json("here: " + deep)
+    assert str(info.value) == _M6_OUTPUT
+    assert schema_error(deep, {"type": "array"}) == f"output was not parseable JSON: {_M6_OUTPUT}"
+    ok = "[" * 512 + "]" * 512
+    assert extract_json(ok) is not None and schema_error(ok, {"type": "array"}) is None
+
+
 def test_extract_json_top_level_array():
     assert extract_json("[1, 2]") == [1, 2]
 

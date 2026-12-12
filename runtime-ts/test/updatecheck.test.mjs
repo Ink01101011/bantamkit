@@ -262,12 +262,16 @@ test('version parts compare as the owner ruled V1-V4 (2026-12-10, J97-L)', () =>
   assert.equal(vcCompareVersions('1.a\u{1f600}', '1.a\u{1f600}'), 0);
 });
 
-test('a record nested past the limit, or holding NaN, is unreadable and never throws (U1, U4)', () => {
+test('a record nested past the limit, or holding NaN, is unreadable and never throws (U1, U4, U7)', () => {
+  // U7 (#316 J103-A3): the limit is the one fixed `PARSE_JSON_DEPTH` (512), not U4's 9,997. The
+  // record object is one level, so `x` nested 511 deep is a record 512 deep.
   withHome((home) => {
     const entry = '"npm":{"latest":"0.36.0","checked_at":"2026-09-19T21:04:11Z"}';
-    writeRecord(home, `{${entry},"x":${'['.repeat(9996)}${']'.repeat(9996)}}`);
+    writeRecord(home, `{${entry},"x":${'['.repeat(511)}${']'.repeat(511)}}`);
     assert.equal(updateStatus('0.36.0').state, STATE_CURRENT);
-    writeRecord(home, `{${entry},"x":${'['.repeat(9997)}${']'.repeat(9997)}}`);
+    writeRecord(home, `{${entry},"x":${'['.repeat(512)}${']'.repeat(512)}}`);
+    assert.equal(updateStatus('0.36.0').state, STATE_UNREADABLE);
+    writeRecord(home, `{${entry},"x":${'['.repeat(9996)}${']'.repeat(9996)}}`);
     assert.equal(updateStatus('0.36.0').state, STATE_UNREADABLE);
     writeRecord(home, `{${entry},"x":"${'['.repeat(20000)}"}`);
     assert.equal(updateStatus('0.36.0').state, STATE_CURRENT);
@@ -772,7 +776,11 @@ test('the source writes nothing and reaches no network', () => {
   // (#316 G9) moved the read, the parse, the trim, `fill` and `updateCommand` into
   // `updateseams.ts` and the comparator into `versioncmp.ts` (each over `versionseams.ts`), so the
   // file and URL imports are theirs now; the scan below covers all four files.
-  assert.deepEqual(imported.sort(), ['./updateseams.js', './versioncmp.js', 'node:os', 'node:path']);
+  // J103-A3 (#316 U7): the depth limit and its prescan come from `jsondepth.ts`, which imports
+  // nothing at all (asserted below).
+  assert.deepEqual(imported.sort(), ['./jsondepth.js', './updateseams.js', './versioncmp.js', 'node:os', 'node:path']);
+  const depth = code(readFileSync(join(dirname(SRC), 'jsondepth.ts'), 'utf8'));
+  assert.deepEqual([...depth.matchAll(/from '([^']+)'/g)].map((m) => m[1]), []);
   const seams = code(readFileSync(join(dirname(SRC), 'updateseams.ts'), 'utf8'));
   assert.deepEqual([...seams.matchAll(/from '([^']+)'/g)].map((m) => m[1]).sort(), ['node:fs', 'node:url']);
   const versions = ['versioncmp.ts', 'versionseams.ts'].map((name) => code(readFileSync(join(dirname(SRC), name), 'utf8')));
@@ -802,6 +810,7 @@ test('the source writes nothing and reaches no network', () => {
     assert.ok(!source.includes(forbidden), `\`${forbidden}\` appears in updatecheck.ts's CODE`);
     assert.ok(!seams.includes(forbidden), `\`${forbidden}\` appears in updateseams.ts's CODE`);
     for (const text of versions) assert.ok(!text.includes(forbidden), `\`${forbidden}\` appears in the version compare's CODE`);
+    assert.ok(!depth.includes(forbidden), `\`${forbidden}\` appears in jsondepth.ts's CODE`);
   }
 
   // RED-PROOF ON A SAMPLE, watched rather than asserted from the shape of the regex: the first

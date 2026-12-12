@@ -287,7 +287,14 @@ export function loadGrants(projectStore: string): string[] {
   // `entries` a data field for ts2py (J87-12) rather than `Map.prototype.entries`.
   const mapping: ConfigMapping = data;
   const raw = mapping.entries.get('extra_stores') ?? { kind: 'seq', items: [] };
-  if (raw.kind !== 'seq' || !raw.items.every((item) => item.kind === 'str')) {
+  // J89-5d's ruling (a crash is a bug), written once here since J103-B2: a string holding NUL
+  // names no path, so the list is not one of paths. Python's PyYAML adapter refused it so; with
+  // the compiled reader both runtimes reached `pyResolve` and raised their OS layer's own error.
+  if (
+    raw.kind !== 'seq' ||
+    !raw.items.every((item) => item.kind === 'str') ||
+    raw.items.some((item) => item.value.includes('\0'))
+  ) {
     throw new MemoryValidationError(
       `invalid memory config ${configPath}: extra_stores must be a list of paths`,
     );
@@ -304,6 +311,51 @@ export function loadGrants(projectStore: string): string[] {
     grants.push(resolved);
   }
   return grants;
+}
+
+/**
+ * J103-B7 (owner ruling 2026-12-12): `loadGrants`' refusal sentence for `projectStore`, or
+ * `null` when the config beside it is absent or read. Only the reader's `MemoryValidationError`
+ * is a refusal; any other error is not this answer and propagates.
+ */
+export function grantsRefusal(projectStore: string): string | null {
+  try {
+    loadGrants(projectStore);
+    return null;
+  } catch (e) {
+    if (e instanceof MemoryValidationError) return e.message;
+    throw e;
+  }
+}
+
+/**
+ * J103-B7: the one sentence a refused grants config is said out loud in, on the hooks' user
+ * channel and in `bantamkit_status`. `refusal` is the reader's own sentence (`grantsRefusal`),
+ * which names the config file and the reason; nothing here rewords it.
+ *
+ * FAIL-CLOSED, AND THE SENTENCE SAYS SO. `loadGrants` raises at construction on purpose ("a
+ * grant you wrote that is wrong is a mistake to surface ..., not silently drop"), so a refused
+ * config is never read as "no grants": the server refuses to start, and the prompt hook, which
+ * binds the same layered memory, recalls nothing.
+ */
+export function grantsRefusedNotice(refusal: string): string {
+  return (
+    "bantamkit refuses this project's memory grants config, so the MCP server cannot start " +
+    `with it and prompts get no recalled memory until it is fixed: ${refusal}`
+  );
+}
+
+/**
+ * J103-BX (J103-BR m6): the `bantamkit_status` condition for a refused grants config, written
+ * once: `{key, sentence}` for the project store a memory is bound to (`null` for a memory bound
+ * with `--store`, which reads no grants), or `null` when its config reads. Each runtime's status
+ * surface only reads its own binding and wraps the answer in its `Condition`. WAS: this decision
+ * and the key literal spelled in `status.ts` and in `mcpserver.py`, compared by no case.
+ */
+export function grantsCondition(projectStore: string | null): { key: string; sentence: string } | null {
+  if (projectStore === null) return null;
+  const refusal = grantsRefusal(projectStore);
+  return refusal === null ? null : { key: 'memory-grants-refused', sentence: grantsRefusedNotice(refusal) };
 }
 
 // ------------------------------------------------------------------------- the config

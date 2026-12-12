@@ -693,7 +693,35 @@ function checkStoreFlag(raw: string): void {
  * that can go stale, because `package.json` IS the install record and it ships in the package.
  */
 function version(): string {
-  return (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+  const found = versionOrNull();
+  if (found === null) {
+    // J103-AR m2 (#316 J103-AY): a build with no package.json beside it (Node runs one) died here
+    // with an uncaught ENOENT and Node's stack. Now one sentence and exit 1, the CLI's refusal.
+    throw new Refusal(
+      `bantamkit-mcp cannot tell its own version: there is no package.json at ${fileURLToPath(new URL('../package.json', import.meta.url))}, ` +
+        'which every install and checkout of this package has',
+    );
+  }
+  return found;
+}
+
+/** The version, or `null` when the build has no package.json beside it (J103-AY, J103-AR m2). */
+function versionOrNull(): string | null {
+  let text: string;
+  try {
+    text = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw e;
+  }
+  return (JSON.parse(text) as { version: string }).version;
+}
+
+/** `{ version }` for `--install` / `--install-hooks`, which need it only to fill an `npx` cache's kept install. */
+function knownVersion(): { version?: string } {
+  const found = versionOrNull();
+  return found === null ? {} : { version: found };
 }
 
 /** `os.path.realpath(os.path.expanduser("~"))`: the home the reference's server hands Retention. */
@@ -802,7 +830,7 @@ async function main(argv: readonly string[]): Promise<number> {
     // is resolved INSIDE the try: on an `npx` cache it makes the kept install first, and npm
     // failing there is an `InstallError` like any other refusal — `error:` and exit 1.
     try {
-      process.stdout.write(`${installSelf(options.install, options.force, { version: version() })}\n`);
+      process.stdout.write(`${installSelf(options.install, options.force, knownVersion())}\n`);
     } catch (e) {
       if (!(e instanceof InstallError)) throw e;
       process.stderr.write(`error: ${e.message}\n`);
@@ -826,7 +854,7 @@ async function main(argv: readonly string[]): Promise<number> {
     try {
       process.stdout.write(
         `${installHooks({
-          version: version(),
+          ...knownVersion(),
           yes: options.yes,
           ask: haveATerminal() ? (): boolean => askAtTheTerminal('Write these hook entries?') : null,
           tell: (text) => process.stderr.write(text),

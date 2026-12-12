@@ -63,11 +63,6 @@ name = "mode"
 why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.mode`: reply-native: a non-UTF-8 env value reads as U+FFFD, the hand-written answer."
 
 [[rebound]]
-module = "hookadapter.ts"
-name = "parse_frontmatter"
-why = "J95-7B: bantamkit/hookadapter.py rebinds `_generated.parse_frontmatter`: the mirror reads frontmatter with PyYAML, the hand-written answer (#228)."
-
-[[rebound]]
 module = "repomap.ts"
 name = "language_of"
 why = "J96-X: the hand-written repomap module's `_scan_tree` read `language_of` by its module name at call time, so a caller that rebound it on `bantamkit.repomap` reached the walk; the shim hands such a rebinding to `_generated.language_of` (converted to the JS shapes), and this row makes the compiled module read it."
@@ -733,13 +728,6 @@ why = "Python is the reference: `pyJoin` is `PurePath(*parts)` (its doc comment)
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
-name = "pyJoinKeepingTrailingSep"
-py_name = "py_join_keeping_trailing_sep"
-kind = "function"
-why = "J98-3 (#316 G8): the repo map's `files` join. Python is the reference for `..` and an absolute entry (owner ruling of 2026-12-10, the repomap path calls), so the Python half is `py_join` (`str(PurePath(directory, name))`) under its own name; the Node half keeps a trailing separator `PurePath` drops, the one difference, UNRULED and pinned (`--suite repomap`, `files-entry-with-a-trailing-slash`)."
-
-[[adapter]]
-module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyParent"
 py_name = "py_parent"
 kind = "function"
@@ -891,13 +879,6 @@ why = "Python is the reference: `pySearchWord(alternatives, text)` is `re.compil
 
 # J89-5 (#316 G3 U3: memory/native).
 [[adapter]]
-module = "runtime-ts/src/storage/nativefact.ts"
-name = "parseNative"
-py_name = "parse_native"
-kind = "function"
-why = "Python is the reference, by ruling (#228, docs/porting.md: the hot index over a native fact only PyYAML reads): `parseNative` is `divergence.parse_fact` for the native shape (its doc comment), so the adapter is that function, answering the name, description, type and body it read as the object the TypeScript returns, and its `MemoryValidationError` restated as the adapter's `BantamError` with the same message, so a compiled `catch` sees it. J90-2 (#316 G4): moved with the function to `storage/nativefact.ts`, and `meta` is now carried, because the generated hot index reads a native file's `links` / `tags` from it: it is what the reference's index read them with (`_secondary`: `load_frontmatter` of the same frontmatter, `{}` where that refuses), each mapping a dict, each list a list, each string or null itself and any other scalar opaque (`factcodec._Opaque`: not a string to `strList`, its `str()` to `pyText`), so `links` / `tags` read as the reference's `[str(x) for x in links]` / `_str_list` read them. `--suite storage-index` (the #228 ruling and the agreeing block-mapping fact), `recall-strings`, `skill-layer` and `hooks` compare the reads. J90-PF (#316 G4): and `front`, the frontmatter's text, the middle part of `split('---\\n', 2)` of the file as `pyReadText` reads it (`pySplit` is `str.split`), which the hot index tests for `NATIVE_EXTRA_LINE` where it read the file a third time."
-
-[[adapter]]
 module = "runtime-ts/src/storage/statstamp.ts"
 name = "statStamp"
 py_name = "stat_stamp"
@@ -931,7 +912,7 @@ module = "runtime-ts/src/memory/pyyaml.ts"
 name = "resolveImplicitTag"
 py_name = "resolve_implicit_tag"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/pyyaml.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-D4: `contractdoc.ts` (the G1 call) asks it whether a plain contract value resolves to a string, the resolver the fact-file emitter uses."
+why = "The function ts2py compiled from this same TypeScript (`_generated/pyyaml.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-D4: `contractdoc.ts` (the G1 call) asks it whether a plain contract value resolves to a string, the resolver the fact-file emitter uses. J103-B2 (owner ruling R5): `grantconfig.ts` is compiled with layers.ts, and its plain-scalar question is this resolver, the one the codec uses. One row serves both callers (J103-DM)."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -945,7 +926,7 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "formatFact"
 py_name = "format_fact"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J89-4b decides the Python-side boundary (factcodec's PyYAML fallback, #315's owner ruling) when the store is generated."
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. In bantamkit it is `factcodec.held_fact_text` (J89-4b): the codec over the Python values a fact stands for. Since J103-B1 (owner ruling R5) there is no `yaml.safe_dump` fallback, so a value the codec refuses raises its sentence as Node does; the row stays for the Python-value conversion."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -959,7 +940,7 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "parseFrontmatter"
 py_name = "parse_frontmatter"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J89-4b decides the Python-side boundary (factcodec's PyYAML fallback, #315's owner ruling) when the store is generated."
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. In bantamkit it is `factcodec.held_frontmatter` (J89-4b): the codec's read, cached. Since J103-B1 (owner ruling R5) there is no PyYAML fallback, so a frontmatter the codec refuses raises its `FactParseError` as Node does; the row stays for the cache and for the named `!!set` hold (BLOCKED-ON-OWNER Q4), which J103-B5 removes."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -974,6 +955,13 @@ name = "pySplit"
 py_name = "py_split"
 kind = "function"
 why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily."
+
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "splitFactText"
+py_name = "split_fact_text"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-B6: a fact file's three parts, the closing fence a `---` line."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -1009,7 +997,15 @@ module = "runtime-ts/src/memory/factfile.ts"
 name = "parseFrontmatterCodec"
 py_name = "parse_frontmatter_codec"
 kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the `parseFrontmatter` row is the memory store's (#315's owner ruling), and the skill file reads with the codec alone (owner ruling 2026-11-30 on J94-2's frontmatter divergences, Python as Node). `parseFrontmatterCodec` is `parseFrontmatter` on Node."
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the `parseFrontmatter` row is the memory store's (#315's owner ruling), and the hook's native mirror reads with the codec alone (J103-B1). `parseFrontmatterCodec` is `parseFrontmatter` on Node."
+
+# J103-B6: the skill file's reader, the #120 language `parseFrontmatter` was before J103-B6.
+[[adapter]]
+module = "runtime-ts/src/memory/factfile.ts"
+name = "parseFrontmatterFlat"
+py_name = "parse_frontmatter_flat"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/factfile.py`'s `parse_frontmatter_flat`, the #315 codec call, which stays a call of its own), imported lazily, with no PyYAML fallback: the skill file reads with the codec alone (owner ruling 2026-11-30 on J94-2's frontmatter divergences, Python as Node), in the language `parseFrontmatter` had before J103-B6 widened it for the fact-file round trip."
 
 [[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
@@ -1173,7 +1169,7 @@ module = "runtime-ts/src/pyjson.ts"
 name = "parseJson"
 py_name = "parse_json"
 kind = "function"
-why = "Python is the reference: `parseJson` is `json.loads` (its doc comment; pyjson.ts is the port of CPython's json module). The adapter is `json.loads`, its value answered as the tagged `PyValue` the TypeScript returns (`{t, v}`: an int as a BigInt, a dict as a Map in the dict's order, a repeated key at its first position with its last value, as both keep it), and a refusal is `PyJSONDecodeError` with CPython's message so a compiled `catch` sees it. The hand-written queries module read every sidecar with exactly this `json.loads` (`--suite recall-queries` reads malformed, BOM-led and non-int-`v` sidecars on both sides)."
+why = "Python is the reference: `parseJson` is `json.loads` (its doc comment; pyjson.ts is the port of CPython's json module). The adapter is `json.loads`, its value answered as the tagged `PyValue` the TypeScript returns (`{t, v}`: an int as a BigInt, a dict as a Map in the dict's order, a repeated key at its first position with its last value, as both keep it), and a refusal is `PyJSONDecodeError` with CPython's message so a compiled `catch` sees it. The hand-written queries module read every sidecar with exactly this `json.loads` (`--suite recall-queries` reads malformed, BOM-led and non-int-`v` sidecars on both sides). Past `PARSE_JSON_DEPTH` (512, J89-5e; read from the generated `jsondepth` module since #316 J103-AX) the adapter throws the RangeError Node throws past its stack; since #316 J103-A3 (F11) Node's `parseJson` throws it at the same 513th opener (`PARSE_JSON_DEPTH`, `jsondepth.ts`), so the two agree at every depth."
 
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"
@@ -1203,21 +1199,7 @@ py_name = "write_file_sync"
 kind = "function"
 why = "Node builtin, `(path, string, 'utf8')` only: opened `w` (O_TRUNC | O_CREAT | O_WRONLY, mode 0o666 under the umask, binary on Windows) and every byte of the string's UTF-8 written (Node loops until it is; a lone surrogate is U+FFFD's three bytes, as Node's encoder writes it), the path under the G2 path policy. The flags and mode are what `Path.write_text` opens with, which the hand-written queries module used for the sidecar and the term cache (tests/g3_store.rs `j89_5a_*`). J94-8: `(path, buffer)` with no options too, the buffer's bytes written the same way (the miner's proposals file and cache, written with `open(tmp, 'wb')` by the hand-written skillmine: the same flags and mode)."
 
-# J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts that is not compiled.
-[[adapter]]
-module = "runtime-ts/src/memory/grantconfig.ts"
-name = "firstTokenTab"
-py_name = "first_token_tab"
-kind = "function"
-why = "Python is the reference, by the orchestrator's ruling on J89-5's stop (option b: Python keeps PyYAML for the config, as #315 kept it for fact files). `firstTokenTab` is the port's search for the byte PyYAML refuses with `found character '\\t' that cannot start any token` (its doc comment); the reference reads that byte off the error, `_token_tab`: a `ScannerError` with exactly that problem and a mark. The adapter runs `yaml.safe_load` (once per text, shared with `parseConfigDocument`) and answers that mark's 1-based `[line, column]`, or null. An exception `load_grants` never caught (anything but `yaml.YAMLError`, e.g. CPython's `ValueError` from an implicit timestamp that is no date) is raised here, outside the compiled `try`, so it leaves `loadGrants` as it left `load_grants`."
-
-[[adapter]]
-module = "runtime-ts/src/memory/grantconfig.ts"
-name = "parseConfigDocument"
-py_name = "parse_config_document"
-kind = "function"
-why = "Python is the reference (the ruling above): `parseConfigDocument` is `yaml.safe_load` reduced to the three answers `load_grants` asks (its doc comment). The adapter is `yaml.safe_load` of the same text, its value converted to the `ConfigDocument` the compiled validator reads: `None` is `{kind: 'null'}`, a dict `{kind: 'mapping', entries}` (a Map of its `str` keys; `data.get('extra_stores')` matches no other key), anything else `{kind: 'other'}`; an entry that is a list is `{kind: 'seq', items}` with each `str` item `{kind: 'str', value}` and any other `{kind: 'other', value: null}` (`isinstance(p, str)` is the one question asked of an item), any other entry `{kind: 'other', value: null}`. A `yaml.YAMLError` is a `_JsError` whose message is `str(e)`, the text the reference interpolates (`--suite recall-strings` config battery and `RULED: config outside the reader's language`)."
-
+# J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts (and, since J103-B2, of grantconfig.ts) that is not compiled.
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyIsFile"
@@ -1265,7 +1247,7 @@ module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyExpanduser"
 py_name = "py_expanduser"
 kind = "function"
-why = "Python is the reference: `pyExpanduser` is `Path(raw).expanduser()` (its doc comment), so `str(Path(raw).expanduser())`, its `RuntimeError` included; `~<another user>` is the ruled difference (`RULED: ~someone-else needs a passwd lookup`), and Python keeps its passwd lookup."
+why = "Python is the reference: `pyExpanduser` is `Path(raw).expanduser()` (its doc comment), so `str(Path(raw).expanduser())`, its `RuntimeError` included. J103-B2 (owner ruling 2026-12-11; J102-A F19): `~<another user>` is refused with that `RuntimeError` as Node refuses it (WAS the ruled difference `RULED: ~someone-else needs a passwd lookup`, Python resolving any account through passwd); `~` and `~<the current user>` expand as before."
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
@@ -1493,20 +1475,6 @@ kind = "function"
 why = "J95-7: SessionStart's \"the project store is the profile store\", a realpath of both, compared: `os.path.realpath` here, the J74-4 port (`nativeRealpath`) on Node, so a project store that is a link to the profile store is one store on both. Owner ruling G7-1 of 2026-12-10, landed in J98-1: Node moved (it compared `path.resolve` of both and exported the profile into the host's native memory, J95-F); a compared case, `--suite hooks` `J95-1 same-store/project-store-a-link-to-the-profile-store`. An adapter because `hookio.ts` is not compiled. J95-X: each path reaches `realpath` as the OS receives it (`_os_text`), so a cwd holding a lone surrogate does not raise here (F1)."
 
 [[adapter]]
-module = "runtime-ts/src/hookio.ts"
-name = "cutOut"
-py_name = "hook_cut_out"
-kind = "function"
-why = "J95-7: the auto-compact report's cut, `text[:n]` (code points) on the reference and `text.slice(0, n)` (UTF-16 units) on Node: the ruled job62 row 7 (`--suite hooks` `row7`), kept until a ruling repairs it in both."
-
-[[adapter]]
-module = "runtime-ts/src/hookio.ts"
-name = "promptChars"
-py_name = "hook_prompt_chars"
-kind = "function"
-why = "J95-7B: the prompt fingerprint's `chars`, `len(prompt)` (code points) on the reference and `prompt.length` (UTF-16 units) on Node: the ruled `promptFingerprint.chars` row (`--suite hooks` `prompt-fingerprint`), row 7's class, kept until a ruling repairs it in both."
-
-[[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
 name = "message"
 py_name = "hook_message"
@@ -1594,6 +1562,20 @@ why = "Python is the reference: `pyWriteBytesExclusive` ports `Path.open('xb').w
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyWriteExclusiveSynced"
+py_name = "py_write_exclusive_synced"
+kind = "function"
+why = "Python is the reference (#351 item 1): `pyWriteExclusiveSynced` is `pyWriteTextExclusive` (`newlines` true) or `pyWriteBytesExclusive` followed by `os.fsync` of the descriptor before the close (its doc comment); the adapter is `Path.open('x'|'xb')`, `write`, `flush`, `os.fsync(handle.fileno())`, so the OSError of each step is CPython's own and the ENOSPC sentences keep their bytes. `--suite shiftwork` (`j101/fsync-*`) traces the fsync before the rename on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
+name = "pyFsyncDir"
+py_name = "py_fsync_dir"
+kind = "function"
+why = "Python is the reference (#351 item 1): `pyFsyncDir` is the house pattern's `fsyncDir` (retentionfs.ts, the reference's `_fsync_dir`): on POSIX the directory opened read-only and `os.fsync`ed, every OSError swallowed, nothing on Windows (a directory cannot be opened for fsync there); the adapter is that body. `--suite shiftwork` (`j101/fsync-*`) traces the directory sync after the rename on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyReadBytesEqual"
 py_name = "py_read_bytes_equal"
 kind = "function"
@@ -1613,12 +1595,14 @@ py_name = "py_os_error_at"
 kind = "function"
 why = "Python is the reference: `pyOSErrorAt` ports `shiftwork.py`'s `_at`, `str(OSError(e.errno, e.strerror, path))` (its doc comment; `PyOSError`'s message is `OSError.__str__`); the adapter is `_at`'s body."
 
+
+
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"
 name = "parseJsonHostDepth"
 py_name = "parse_json_host_depth"
 kind = "function"
-why = "Python is the reference: `parseJsonHostDepth` is `parseJson`, `json.loads`, read to the host's own depth (its doc comment): `shiftwork.py` read the checkpoint and every ledger line with `json.loads` itself, bounded only by CPython, and the J93-2 ruling for a checkpoint past both limits is that each side raises its own class (`ruled/checkpoint-nested-20000-deep`). The adapter is that `json.loads`, answered tagged as the `parseJson` row's, a malformed text `PyJSONDecodeError`; unlike that row it does not stop at 512 (J89-5e), so no answer of either side moves."
+why = "Python is the reference: `parseJsonHostDepth` is `parseJson`, `json.loads`, read to the host's own depth (its doc comment): `shiftwork.py` read the checkpoint and every ledger line with `json.loads` itself, bounded only by CPython, and the J93-2 ruling for a checkpoint past both limits is that each side raises its own class (`ruled/checkpoint-nested-20000-deep`). The adapter is that `json.loads`, answered tagged as the `parseJson` row's, a malformed text `PyJSONDecodeError`; unlike that row it does not stop at 512 (J89-5e), so no answer of either side moves. Since #316 J103-A3 the checkpoint is refused past `PARSE_JSON_DEPTH` before this reads it, by the generated `nestedDeeperThan` prescan, so only a ledger line reads to the host's depth."
 
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"
@@ -2060,14 +2044,14 @@ module = "runtime-ts/src/docseams.ts"
 name = "relsMemberOf"
 py_name = "doc_rels_member_of"
 kind = "function"
-why = "Python is the reference: `posixpath.join(posixpath.dirname(member), '_rels', posixpath.basename(member) + '.rels')`, the hand-written `_rel_targets` expression, which does not normalise (Node's `posix.join` does); for a member named with a `.` / `..` segment Node's answer, ported (G8, ruled Node 2026-12-10, J98-2)."
+why = "Node is the reference (one member-path rule): `posix.join(posix.dirname(member), '_rels', posix.basename(member) + '.rels')`, Node's path functions ported statement for statement. G8 ruled a `.` / `..` segment Node on 2026-12-10 (J98-2); J103-A4 (J102-A U6 (d)) extends it to a doubled `/` and a trailing `/`, where the hand-written `posixpath.join` answer stood until then."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
 name = "posixDirname"
 py_name = "doc_posix_dirname"
 kind = "function"
-why = "Python is the reference: `posixpath.dirname(member)`."
+why = "Node is the reference (one member-path rule, J103-A4, J102-A U6 (d)): `posix.dirname(member)`, Node's path function ported statement for statement, as `relsMemberOf`; `posixpath.dirname` answered until then, apart only for a member named with a trailing or a doubled `/`."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -2103,6 +2087,13 @@ name = "isDamagedMember"
 py_name = "doc_is_damaged_member"
 kind = "function"
 why = "Python is the reference: `except (zipfile.BadZipFile, zlib.error)` of the hand-written `_read`: the `BadZipFile` / `ZlibError` the `ZipReader` adapter restates them as."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "isMimeHeaderUnparsable"
+py_name = "doc_is_mime_header_unparsable"
+kind = "function"
+why = "J103-A4 (#316, J102-A U6 (c)): Python is the reference: the `IndexError` `email`'s header parser (`policy.default`) lets out of `message_from_bytes` and the walk, `isinstance(err, IndexError)`; the Node half is the port's `HvIndexError` at the same two statements. `extractMhtml` restates it as the reader's refusal on both."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -2214,7 +2205,7 @@ module = "runtime-ts/src/updateseams.ts"
 name = "parseRecordText"
 py_name = "uc_parse_record_text"
 kind = "function"
-why = "The parse of the hand-written `load_record`, `stdlib312.json_loads(text)`, `[True, value]`, as the owner ruled U1 and U4 on 2026-12-10 (J97-L): `NaN` / `Infinity` refused through `parse_constant` (U1 as Node's `JSON.parse`), and `[False, None]` for a `ValueError`, a `RecursionError` and a text nested deeper than 9,997 levels (U4: neither raises; Node checks the same depth after `JSON.parse`). `--suite updatecheck`."
+why = "The parse of the hand-written `load_record`, `stdlib312.json_loads(text)`, `[True, value]`, as the owner ruled U1 and U4 on 2026-12-10 (J97-L): `NaN` / `Infinity` refused through `parse_constant` (U1 as Node's `JSON.parse`), and `[False, None]` for a `ValueError` and a `RecursionError` (U4: neither raises). The depth (9,997 here and after `JSON.parse` on Node until #316 J103-A3) is now the generated `loadRecord`'s, `PARSE_JSON_DEPTH` before this is called. `--suite updatecheck`."
 
 [[adapter]]
 module = "runtime-ts/src/updateseams.ts"
@@ -2406,6 +2397,13 @@ name = "ownHookCommand"
 py_name = "hi_own_hook_command"
 kind = "function"
 why = "Ruled per runtime, as `ownCommand`: the hand-written `_own_hook_command()` read at call time (`hook_command(*this_command())`, `None` on any exception); Node's is `null` on an `npx` cache. `--suite hooks` (the stripped-marker cases)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "olderCommands"
+py_name = "hi_older_commands"
+kind = "function"
+why = "Each runtime's own history (#316 J103-A5): the commands an older release of THIS runtime wrote for the launcher running now, which the generated `install` replaces without `--force`. Python: the hand-written `_older_commands()`, from a virtual environment the base interpreter `this_command()` resolved its link to until J97-L (`str(Path(sys.executable).resolve())`, args `-m bantamkit.mcpserver`) when that base interpreter cannot import bantamkit (`_base_can_import`, one bounded `-E` probe, #316 J103-AX: when it can, the entry is the one this release writes from it and works), `[]` elsewhere, when the probe gives no answer and on any exception. Node: `[]`, since no older npm release wrote another command for the same launcher (`npx -y bantamkit-mcp` before v0.34.0 had other args). `--suite install` (the older-venv-entry cases, a real scratch venv)."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"
@@ -2775,3 +2773,33 @@ name = "documentFailure"
 py_name = "cr_document_failure"
 kind = "function"
 why = "FORCED (the JSON Schema engine is a library on Python and its port on Node): the `schemaFailure` row over a `JsonDocument` (J103-D7). Node: `schemaFailure(document.tagged, schema, draft)`. Python: `contract._schema_failure` over the document itself, which is the value `json.loads` built (`pyJsonLoads`, `jsonDocument`), the error `best_match` chooses as `{path, message, instance}` (the instance tagged) or None, as `schema_failure` answers. `--suite validate` (the 288-case corpus, drafts/, pattern/); J103-D6's sweep (12,273 calls)."
+
+# J101-1 (#351): what the checkpoint lock asks of the host (runtime-ts/src/lockhost.ts, an adapter
+# module like retentionfs.ts: not compiled, its CPython body in adapters.py).
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "lockHostName"
+py_name = "lock_host_name"
+kind = "function"
+why = "Node builtin (#351 item 2): `os.hostname()` is gethostname(2) (libuv `uv_os_gethostname`), which `socket.gethostname()` calls; '' when it fails. The lock records it so a waiter asks about the holder's pid only on the holder's own host. Windows unmeasured (the name only matters where `pidAlive` answers, which is not Windows)."
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "pidAlive"
+py_name = "pid_alive"
+kind = "function"
+why = "Node builtin (#351 item 2): `process.kill(pid, 0)` is kill(2) with signal 0, `os.kill(pid, 0)` the same call: ESRCH answers false (no such process), success or EPERM true (it exists), anything else null. On Windows neither side asks (null): CPython's `os.kill` there calls TerminateProcess for a signal that is not a console event, so it would kill the holder. A pid outside 1..2^31-1 is null on both, so kill(0) or kill(-1) is never sent. `--suite shiftwork` (`j101/lock-*`) holds both sides to the same answers for a reaped child's pid and a live one."
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "beatStart"
+py_name = "beat_start"
+kind = "function"
+why = "Node (#351 item 4): the holder's heartbeat, a worker thread that sets the lock's mtime to now (`utimesSync`) every `everyMs` until `beatStop`, while the main thread is blocked in the synchronous clock-out; the adapter is a daemon `threading.Thread` doing `os.utime(lock)` on `Event.wait(everyMs / 1000)`. Both answer a positive handle, 0 when no beat was started. Only the lock's mtime is observable; `--suite shiftwork`'s concurrency block holds a holder slower than a shortened stale window to keeping its lock on both sides."
+
+[[adapter]]
+module = "runtime-ts/src/lockhost.ts"
+name = "beatStop"
+py_name = "beat_stop"
+kind = "function"
+why = "Node (#351 item 4): stops the beat `beatStart` answered (the worker stops touching; the thread's Event is set); any other handle does nothing, on both sides."

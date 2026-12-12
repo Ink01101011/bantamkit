@@ -314,15 +314,6 @@ def _references_js(references: dict[str, set[str]]) -> _JsMap:
 # --- Python's answers the TypeScript does not give, kept here (J96-3) ---------------------
 
 
-def _refuse_nul_root(top: str) -> None:
-    # `os.walk` lets `scandir`'s ValueError out (its `onerror` sees only OSError); Node's
-    # `readdirSync` throws and `walkSources` catches it, an empty walk. Kept for a direct
-    # `walk_sources` call only: the G8 ruling of 2026-12-10 ("Node") names `repo_map`'s root
-    # and `files` entries, not this function, which still differs (unruled, J98-3).
-    if "\x00" in top:
-        os.scandir(top)
-
-
 def _not_text(value: object) -> None:
     # The hand-written scanner's first operation on a value that is not a `str`, so a wrong
     # argument raises what it raised (the generated code refuses it in ts2py's words).
@@ -362,9 +353,10 @@ def reference_names(text: str, language: str) -> set[str]:
 
 def walk_sources(root: str | os.PathLike[str]) -> list[str]:
     """Every path under `root`, relative, POSIX, code-point sorted (`repomap.ts`,
-    `walkSources`). Directory symlinks are NOT followed."""
+    `walkSources`). Directory symlinks are NOT followed. A root holding a NUL is an empty
+    walk, as on Node (J103-A4, J102-A U3: the G8 NUL ruling of 2026-12-10 extended from
+    `repo_map` to a direct call; until then `scandir`'s ValueError escaped here)."""
     top = os.fspath(Path(root))
-    _refuse_nul_root(top)
     _sync()
     return list(_GENERATED["walk_sources"](top))
 
@@ -483,45 +475,38 @@ def repo_map(
         for rel in candidates:
             if not isinstance(rel, str):
                 rel.rfind(".")
-    # A value the hand-written module could not compute with is not handed to the generated
-    # one (where `??` reads None as the default and JS coerces the rest); it raises below
-    # exactly where the hand-written module raised, or is echoed where that module echoed it.
-    numeric = (int, float)
-    # A finite `iterations` that is not an integer reaches the generated module, which refuses it
-    # where the rank would run (owner ruling G8 of 2026-12-10: one sentence on both runtimes).
-    rounds = iterations if isinstance(iterations, int) or _is_fraction(iterations) else 0
+    # Every option reaches the generated module as it was given (#316 J103-AY, J103-AR m4): it
+    # refuses a value that is not a number, a NaN or infinite count of rounds, a NaN per-file
+    # cap and a damping that leaves a rank non-finite in one sentence on both runtimes, where
+    # the hand-written module raised whatever operator first met the value, and reads an
+    # integral float (`2.0`) as the whole count Node must read it as.
     _sync()
     try:
         out = _g.repo_map(
             top,
             {
                 "focus": focus_in,
-                "budget": budget if isinstance(budget, numeric) else DEFAULT_BUDGET,
+                "budget": budget,
                 "files": candidates,
-                "damping": damping if isinstance(damping, numeric) else DAMPING,
-                "iterations": rounds,
-                "perFile": per_file if isinstance(per_file, numeric) else MAX_DEFINITIONS_PER_FILE,
+                "damping": damping,
+                "iterations": iterations,
+                "perFile": per_file,
             },
         )
     except _JsTypeError as error:
         # The generated refusal is JS's TypeError; Python's face of it is `TypeError` itself.
-        refusals = (
+        refusals = {
             _g.non_integer_refusal("iterations", iterations),
             _g.non_integer_refusal("per_file", per_file),
-        )
+            _g.not_a_number_refusal("budget", budget),
+            _g.not_a_number_refusal("damping", damping),
+            _g.not_a_number_refusal("iterations", iterations),
+            _g.not_a_number_refusal("per_file", per_file),
+            _g.non_finite_rank_refusal(damping),
+        }
         if str(error) in refusals:
             raise TypeError(str(error)) from None
         raise
-    _rounds(out["nodes"], damping, iterations)
-    if out["ranked"]:
-        if not isinstance(per_file, numeric):
-            per_file <= 0  # type: ignore[operator]  # noqa: B015
-        elif not isinstance(per_file, int) and any(
-            o["subject"] == OMIT_PER_FILE_CAP for o in out["omissions"]
-        ):
-            [][:per_file]  # type: ignore[misc]  # noqa: B018
-        if not isinstance(budget, numeric):
-            0 > budget  # type: ignore[operator]  # noqa: B015
     return RepoMap(
         text=out["text"],
         ranked=tuple(

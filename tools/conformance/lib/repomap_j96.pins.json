@@ -51,11 +51,36 @@
   "pin": "{\"ok\":{\"text\":\"c.py\\n  1 def gamma\",\"ranked\":[[\"c.py\",1000000000]],\"nodes\":1,\"budget\":4000,\"damping\":0.2,\"iterations\":30,\"perFile\":1.5}}"
  },
  "files-entry-with-a-trailing-slash": {
-  "python": "{\"ok\":[[\"unknown-language\",1,39]]}",
-  "node": "{\"ok\":[[\"unknown-language\",1,0]]}"
+  "pin": "{\"ok\":[[\"unknown-language\",1,39]]}"
  },
  "walk-holding-a-nul": {
-  "python": "{\"raise\":\"ValueError: scandir: embedded null character in path\"}",
-  "node": "{\"ok\":[]}"
+  "pin": "{\"ok\":[]}"
+ },
+ "budget-a-string": {
+  "pin": "{\"raise\":\"TypeError: budget must be a number; got '3'\"}"
+ },
+ "budget-a-string-empty-tree": {
+  "pin": "{\"ok\":{\"text\":\"\",\"ranked\":[],\"nodes\":0,\"budget\":\"3\",\"damping\":0.2,\"iterations\":30,\"perFile\":4}}"
+ },
+ "damping-a-list": {
+  "pin": "{\"raise\":\"TypeError: damping must be a number; got a list\"}"
+ },
+ "damping-nan": {
+  "pin": "{\"raise\":\"TypeError: damping must keep every rank finite; got NaN\"}"
+ },
+ "iterations-a-mapping": {
+  "pin": "{\"raise\":\"TypeError: iterations must be a number; got a mapping\"}"
+ },
+ "iterations-nan": {
+  "pin": "{\"raise\":\"TypeError: iterations must be an integer; got NaN\"}"
+ },
+ "iterations-2.0": {
+  "pin": "{\"ok\":{\"text\":\"a.py\\n  1 def alpha\\n  3 class Beta\\n\\nsub/b.py\\n  1 const x\\n  2 const y\\n# omitted: unknown-language=1\",\"ranked\":[[\"a.py\",545000000],[\"sub/b.py\",455000000]],\"nodes\":2,\"budget\":4000,\"damping\":0.2,\"iterations\":2,\"perFile\":4}}"
+ },
+ "per-file-a-string": {
+  "pin": "{\"raise\":\"TypeError: per_file must be a number; got 'x'\"}"
+ },
+ "per-file-nan": {
+  "pin": "{\"raise\":\"TypeError: per_file must be an integer; got NaN\"}"
  }
 }

@@ -139,8 +139,7 @@ same OS, CPU architecture and Python version, then `pip install --no-index --fin
 
 pip picks a mypyc-compiled wheel on macOS (Apple silicon) and on glibc Linux (x86_64, aarch64)
 for CPython 3.11–3.14, and the pure-Python `py3-none-any` wheel everywhere else, Windows
-included. Both give the same answers (one documented exception: JSON nested about 9,995 levels
-deep, D16); the compiled one is faster. Neither needs Rust or a C
+included. Both give the same answers; the compiled one is faster. Neither needs Rust or a C
 compiler to install. `build_identity` says which one is running (`compiled`):
 [compiled wheels and the pure fallback](docs/install.md#compiled-wheels-and-the-pure-fallback).
 
@@ -398,7 +397,7 @@ Measured on the bundled 22-task suite across four models, 528 runs each. Numbers
 | [Install](docs/install.md) | Requirements, editable install, endpoints, `BANTAMKIT_ASSETS`, measured MCP install detail |
 | [Architecture](docs/architecture.md) | The 5-layer model and the no-mixing rule |
 | [Usage](docs/usage.md) | Client, agent, tools, components, `structured()`, errors, recommended defaults |
-| [Memory](docs/memory.md) | Store layout, the four ops, dedupe and budget, layers, the operator CLI (`python -m bantamkit.memory` / `bantamkit-memory`) |
+| [Memory](docs/memory.md) | Store layout, the four ops, dedupe and budget, layers, the operator CLI (`bantamkit-memory`) |
 | [File-access graph](docs/filegraph.md) | The read ledger and the `file_graph` query tool |
 | [Eval](docs/eval.md) | Running the suite, the config matrix, [current results](docs/eval.md#current-results) |
 | [MCP](docs/mcp.md) | `bantamkit-mcp` for Claude Code, Codex and any MCP client |

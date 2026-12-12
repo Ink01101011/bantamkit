@@ -78,6 +78,32 @@ def single_byte(module: str) -> tuple[str, str | None] | None:
     return high, low
 
 
+def expat_codecs(tables: dict) -> list[str]:
+    """The `SINGLE_BYTE_TABLES` modules pyexpat reads a declared document in.
+
+    #316 J103-AY (J103-AR M3). pyexpat hands a name expat does not know itself to Python's
+    unknown-encoding handler, which decodes the 256 bytes 0x00..0xFF in one call with
+    `errors="replace"`: a result of any other length is `ValueError("multi-byte encodings are not
+    supported")`, an unknown name `LookupError`, and a map expat cannot use (an ASCII character of
+    XML's syntax mapped elsewhere: the EBCDIC pages, cp864, mac_arabic, mac_farsi) is expat's
+    "unknown encoding". A module is listed when it is a true byte map (a `SINGLE_BYTE_TABLES` row)
+    AND expat parses a declaration naming it. The stateful and transform codecs whose one-call
+    decode also happens to be 256 characters (`hz`, the `iso2022_jp*` family, `charmap`,
+    `raw_unicode_escape`, `unicode_escape`) are not: no byte map describes them, so both
+    packages refuse a declaration naming one (a driver decision, J103-AY).
+    """
+    import xml.etree.ElementTree as ET
+
+    listed = []
+    for module in sorted(tables):
+        try:
+            ET.fromstring(b'<?xml version="1.0" encoding="%s"?><a b="c">x</a>' % module.encode())
+        except ET.ParseError:
+            continue
+        listed.append(module)
+    return listed
+
+
 def main() -> None:
     modules = sorted(m.name for m in pkgutil.iter_modules(encodings.__path__))
     tables = {}
@@ -121,7 +147,14 @@ def main() -> None:
     out.write("/**\n * The CJK modules, each -> what bytes 0x80..0xFF decode to ALONE (U+FFFD: not a\n")
     out.write(" * character by itself, so a lead byte or a refusal).\n */\n")
     out.write("export const MULTI_BYTE_SINGLES: Readonly<Record<string, string>> = ")
-    out.write(json.dumps(singles, ensure_ascii=True, sort_keys=True, indent=2) + ";\n")
+    out.write(json.dumps(singles, ensure_ascii=True, sort_keys=True, indent=2) + ";\n\n")
+    listed = expat_codecs(tables)
+    import pyexpat
+
+    out.write("/**\n * The modules an XML declaration may name for pyexpat to read the document in, one byte\n")
+    out.write(f" * per character ({pyexpat.EXPAT_VERSION}); `utf_8` and `utf_8_sig` are read as UTF-8.\n */\n")
+    out.write("export const XML_EXPAT_CODECS: ReadonlySet<string> = new Set(")
+    out.write(json.dumps(listed, ensure_ascii=True) + ");\n")
 
 
 if __name__ == "__main__":

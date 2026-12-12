@@ -99,6 +99,7 @@ mcp = ["mcp>=2.3,<2.4"]
 
 [project.scripts]
 bantamkit-mcp = "bantamkit.mcpserver:main"
+bantamkit-memory = "bantamkit.memory.__main__:main"
 
 [project.urls]
 Homepage = "https://github.com/Ink01101011/bantamkit"

@@ -29,25 +29,18 @@
  * refuses to return until `<home>/.bantamkit/hooks/hook-log.jsonl` exists under the throwaway
  * home it was given. Both `HOME` and `USERPROFILE` are set, always, on both sides.
  *
- * WHAT IS RULED AND WHAT IS NOT. Three differences are ruled here (four until J95-7 retired
- * row 8, below), and every one of them carries the companion the rule demands:
+ * WHAT IS RULED AND WHAT IS NOT. One difference is ruled here (four until J95-7 retired row 8
+ * and J103-A2 the two below it):
  *
- *   - `nativeError`'s OS sentence — a REFUSAL, so the ruling is accompanied by a non-ruled
- *     case over the refusal BIT and by per-side literals, because a ruling only ever proves
- *     the two sides still DIFFER and never that either still refuses.
  *   - `--install-hooks`' recorded command — a spelling, so no refusal companion; the rest of
  *     the written document is compared unruled with the one command masked.
- *   - the 600/400 cut on the compact child's output (`docs/porting.md`, job62 J62-9 row 7).
+ *   - RETIRED by J103-A2 (the 2026-12-11 definition superseded both rulings): `nativeError`'s OS
+ *     sentence (Node now logs CPython's `str(OSError)`; the refusal-bit cases stay) and the
+ *     600/400 cut on the compact child's output (`docs/porting.md`, job62 J62-9 row 7: Node now
+ *     cuts by code point). Each is a compared case now, with its per-side literal.
  *   - the `.shiftwork` scan's filename tie-break (row 8): RETIRED by the owner's ruling of
  *     2026-12-04, Q12, landed in J95-7 (#316 G7): both runtimes break the tie by code point
  *     (`cmpCodepoint`), so the row-8 case is a compared case now, with its per-side literal.
- *
- * THE LAST TWO WERE NOT DELIBERATE, AND THE RULINGS SAY SO. They are latent parity bugs found
- * by J62-3B, written down as documentation, and MEASURED here for the first time. A ruling is
- * how this harness pins a difference that exists; it is not an endorsement. Both rulings name
- * the repair and the unit that owns it, and both carry per-side literals so that a repair
- * landing on ONE side reddens the ruling (stale) while a repair landing on BOTH reddens the
- * literals — which is the pair of failures that tells a reader what happened.
  *
  * AMENDED 2026-09-21 (job63, J63-4): THE MARKER-PRESENCE PROPERTY IS GATED HERE NOW. J62-22
  * decides whether a hook entry is bantamkit's by the PRESENCE of the `bantamkit` key on the
@@ -900,40 +893,29 @@ export async function run(ctx) {
       const rpy = rsequence('py');
       const rnd = rsequence('node');
       cases.push(
+        // J103-B1 (owner ruling R5, 2026-12-11): was RULED DIFFERENT (#228, job74 J74-4: the
+        // reference mirrored with PyYAML, the port skips as `frontmatter`). Python's mirror now
+        // reads with the generated codec alone (`parseFrontmatterCodec`), so both skip every one
+        // of these shapes: compared unruled, and each side pinned to the skip. J103-B6: the codec
+        // reads a block sequence two levels down (the keeper shape), as it must to read back what
+        // it writes, so both now MIRROR keeper.md; the flow mapping and the indented `links` list
+        // (a key the store owns keeps the #120 language) are still skipped.
         {
-          name: 'native-mirror-ruled: a frontmatter only PyYAML reads — the outcomes',
+          name: 'native-mirror-ruled: a frontmatter only PyYAML reads — the outcomes (J103-B1: both skip; J103-B6: both mirror keeper)',
           kind: 'json',
           expected: rpy.tuples,
           actual: rnd.tuples,
-          ruling:
-            'RULED DIFFERENT, and carried in `docs/porting.md` (job74 J74-4, #228). The port’s ' +
-            'frontmatter parser refuses, by #120’s standing ruling, every YAML shape it does not ' +
-            'implement — a flow mapping, a block sequence indented under its key, a list two ' +
-            'levels down — and PyYAML reads them. A native file in one of those shapes is ' +
-            'therefore mirrored by the reference and skipped as `frontmatter` by the port. ' +
-            'Making them agree means porting the scanner (#120 says no) or making the reference ' +
-            'drop a fact it can read. The skip is logged and nothing is written on either side.',
         },
         ...literalCases(
           rpy.tuples,
           rnd.tuples,
-          'native-mirror-ruled: the reference mirrors every ruled shape',
+          'native-mirror-ruled: J103-B1 both runtimes skip every codec-refused shape as frontmatter; J103-B6 both mirror the keeper shape',
           [
-            ['mirrored', null, 'flow'],
-            ['mirrored', null, 'indented'],
+            ['mirror-skipped', 'frontmatter', null],
+            ['mirror-skipped', 'frontmatter', null],
             ['mirrored', null, 'keeper'],
           ],
-        ).slice(0, 1),
-        ...literalCases(
-          rpy.tuples,
-          rnd.tuples,
-          'native-mirror-ruled: the port skips every ruled shape as frontmatter',
-          [
-            ['mirror-skipped', 'frontmatter', null],
-            ['mirror-skipped', 'frontmatter', null],
-            ['mirror-skipped', 'frontmatter', null],
-          ],
-        ).slice(1),
+        ),
         {
           name: 'native-mirror-ruled: the bit the ruling does not license — exit 0, nothing printed, the native directory untouched, side to side',
           kind: 'json',
@@ -973,27 +955,30 @@ export async function run(ctx) {
     const nd = runHook(ctx, 'node', { payload, cwd, home: home(id, 'node'), env });
     const ndMadeIt = existsSync(missing);
 
-    // THE RULING. One field, and its content is the operating system's sentence rather than
-    // bantamkit's: libuv's `CODE: message, syscall 'path'` against CPython's
-    // `[Errno n] strerror: 'path'`.
+    // ENFORCED SINCE J103-A2. One field, the operating system's sentence for the failed `open()`.
+    // It was RULED DIFFERENT (job62 J62-9, `docs/porting.md`): libuv's `ENOENT: no such file or
+    // directory, open '<p>'` on Node against CPython's `[Errno 2] No such file or directory: '<p>'`.
+    // The 2026-12-11 definition superseded that ruling; Node's hook `message` now restates a libuv
+    // error as CPython's `str(OSError)` (`pyOSErrorMessage`, through `asPyOSError`).
     cases.push({
-      name: 'native-missing-dir: nativeError carries each runtime’s own OS sentence',
+      name: 'native-missing-dir: nativeError, CPython’s OS sentence on both',
       kind: 'string',
       expected: py.last['nativeError'],
       actual: nd.last['nativeError'],
-      ruling:
-        'RULED DIFFERENT, and carried in `docs/porting.md` (job62 J62-9). `nativeError` holds ' +
-        'the sentence each language’s standard library spells for one `open()` that failed — ' +
-        "libuv's `ENOENT: no such file or directory, open '<p>'` on the port, CPython's " +
-        "`[Errno 2] No such file or directory: '<p>'` on the reference. It is not a bantamkit " +
-        'sentence, and there is no third spelling both could adopt without one of them ' +
-        "hand-rolling the other's strerror table — the same class as the three `open()` rows " +
-        'already in that table. The field is LOG-ONLY: it never reaches stdout. The refusal ' +
-        'BIT is compared unruled below, and pinned per side, because this case would stay ' +
-        'green if one runtime stopped refusing and started writing.',
     });
-    // THE REFUSAL BIT — the case the ruling cannot be. A ruling proves the two sides still
-    // DIFFER; it never proves either still refuses.
+    // PER SIDE, with the bed's directory masked, because a sentence that moved on BOTH sides keeps
+    // the comparison above green.
+    const sentence = (r) => String(r.last['nativeError']).split(missing).join('<DIR>');
+    cases.push(
+      ...literalCases(
+        sentence(py),
+        sentence(nd),
+        'native-missing-dir: nativeError against a literal',
+        "[Errno 2] No such file or directory: '<DIR>/alpha.md'",
+        'string',
+      ),
+    );
+    // THE REFUSAL BIT, kept from the ruled days: both still refuse, export nothing and exit 0.
     const bit = (r) => ({
       errorPresent: typeof r.last['nativeError'] === 'string' && r.last['nativeError'].length > 0,
       exported: r.last['nativeExported'],
@@ -1022,13 +1007,12 @@ export async function run(ctx) {
         stdoutObjects: 1,
       }),
     );
-    // The half the ruling does not license: everything else in the record is identical.
-    const masked = (r) => ({ ...NATIVE_FIELDS(r.last), nativeError: '<ruled above>' });
+    // Every native* field of the record, the sentence included.
     cases.push({
-      name: 'native-missing-dir: every other native* field agrees, with the ruled sentence masked',
+      name: 'native-missing-dir: every native* field agrees',
       kind: 'json',
-      expected: masked(py),
-      actual: masked(nd),
+      expected: NATIVE_FIELDS(py.last),
+      actual: NATIVE_FIELDS(nd.last),
     });
     // The directory really is not there afterwards. `mkdir` is a thing A must never do, and a
     // runtime that created it would turn this scenario into a successful export next session.
@@ -2209,92 +2193,55 @@ export async function run(ctx) {
     cases.push(
       ...literalCases(
         { astralInStorePath: astralCount(join(cwd, '.bantamkit', 'memory')), cutFired: codePoints(pyCtx) > prefixLen(pyRec) + 599 },
-        { astralInStorePath: astralCount(join(cwd, '.bantamkit', 'memory')), cutFired: codePoints(ndCtx) > prefixLen(ndRec) + 500 },
+        { astralInStorePath: astralCount(join(cwd, '.bantamkit', 'memory')), cutFired: codePoints(ndCtx) > prefixLen(ndRec) + 599 },
         'row7: precondition — eight astral characters sit in front of both cuts and both cuts fired',
         { astralInStorePath: 8, cutFired: true },
       ),
     );
 
+    // ENFORCED SINCE J103-A2. Until then this was ruled different and called a bug (job62
+    // J62-3B, `docs/porting.md` row 7): Node cut with `out.slice(0, 600)` (UTF-16 units) and the
+    // reference with `out[:600]` (code points), so each astral character in front of the cut cost
+    // Node one character of the report, on stdout, in the model's context (measured: 659 code
+    // points against 667 over this bed's eight emoji). Node now cuts by code point (`pyCut`, in
+    // the generated dispatch), so the text is one answer.
     cases.push({
-      name: 'row7: the compact report cut into additionalContext — 600 code points against 600 UTF-16 units',
+      name: 'row7: the compact report cut into additionalContext — 600 code points on both',
       kind: 'string',
       expected: pyCtx,
       actual: ndCtx,
-      ruling:
-        'RULED DIFFERENT AND IT IS A BUG, recorded rather than endorsed — `docs/porting.md` ' +
-        'row 7 (job62, J62-3B; the row itself is J62-9’s to write). `postSave` cuts the compact ' +
-        "child's output with `out.slice(0, 600)` on the port and `out[:600]` on the reference. " +
-        'Those are not the same cut: JavaScript counts UTF-16 code units, Python counts code ' +
-        'points, so every astral character before the cut costs the port one character of ' +
-        'content. MEASURED here for the first time, over a project directory carrying eight ' +
-        'emoji — which the compact report prints, twice — the port emits 8 code points fewer ' +
-        'than the reference ON STDOUT, into the model’s context. The repair is one line per ' +
-        'runtime (cut by code point on both: `[...out].slice(0, 600).join("")`), it lands in ' +
-        'BOTH or in neither, and when it lands this ruling goes stale and reddens, which is ' +
-        'the point of writing it down as a case instead of as a sentence. The unruled ' +
-        'companion below pins that the divergence is a CUT POINT and nothing else.',
     });
-    // The half the ruling does not license: the port's text is a PREFIX of the reference's,
-    // so the two agree on every character they both emitted and differ only in where they
-    // stopped. A port that also changed the wording would redden here while the ruling stayed
-    // green.
-    cases.push({
-      name: 'row7: the divergence is a cut point and nothing else — the port’s text is a prefix of the reference’s',
-      kind: 'json',
-      expected: { prefix: true, shorterByCodePoints: 8 },
-      actual: { prefix: pyCtx.startsWith(ndCtx), shorterByCodePoints: codePoints(pyCtx) - codePoints(ndCtx) },
-    });
-    // PER SIDE, against a literal: how many code points survived each cut. 600 on the
-    // reference; 600 units minus the eight astral characters = 592 on the port. A repair
-    // landing on BOTH sides reddens these two while the ruling above reddens as stale — the
-    // pair of failures that tells a reader which of the two things happened.
+    // PER SIDE, against a literal: how many code points survived each cut. A cut that moved on
+    // BOTH sides (back to UTF-16 units, or to bytes) would keep the comparison above green.
     cases.push(
-      {
-        name: 'row7: code points that survived the 600 cut, against a literal — the reference',
-        kind: 'json',
-        expected: 600,
-        actual: codePoints(pyCtx) - prefixLen(pyRec),
-      },
-      {
-        name: 'row7: code points that survived the 600 cut, against a literal — the port (600 units, eight of them paired)',
-        kind: 'json',
-        expected: 592,
-        actual: codePoints(ndCtx) - prefixLen(ndRec),
-      },
+      ...literalCases(
+        codePoints(pyCtx) - prefixLen(pyRec),
+        codePoints(ndCtx) - prefixLen(ndRec),
+        'row7: code points that survived the 600 cut, against a literal',
+        600,
+      ),
     );
-    // The SAME divergence in the log, under the 400 cut. Ruled for the same reason, and the
-    // two lengths are a literal per side for the same reason.
+    // The same cut in the log, at 400. Enforced since J103-A2 for the same reason (it was the
+    // second ruled half of row 7: 392 against 400 code points on this bed).
     cases.push({
       name: 'row7: the same cut in the log record’s `out`, at 400',
       kind: 'string',
       expected: pyRec['out'],
       actual: ndRec['out'],
-      ruling:
-        'RULED DIFFERENT AND IT IS THE SAME BUG one field over — `docs/porting.md` row 7. ' +
-        '`out[:400]` against `out.slice(0, 400)` in the `auto-compact` log line. This half is ' +
-        'log-only and costs nobody context; it is ruled beside the stdout half because the two ' +
-        'lines are repaired together or the repair is half done. The unruled companion below ' +
-        'pins that every OTHER field of that record agrees.',
     });
     cases.push(
-      {
-        name: 'row7: code points that survived the 400 cut, against a literal — the reference',
-        kind: 'json',
-        expected: 400,
-        actual: codePoints(pyRec['out']),
-      },
-      {
-        name: 'row7: code points that survived the 400 cut, against a literal — the port (400 units, eight of them paired)',
-        kind: 'json',
-        expected: 392,
-        actual: codePoints(ndRec['out']),
-      },
+      ...literalCases(
+        codePoints(pyRec['out']),
+        codePoints(ndRec['out']),
+        'row7: code points that survived the 400 cut, against a literal',
+        400,
+      ),
     );
     cases.push({
-      name: 'row7: every other field of the auto-compact record agrees, with the ruled `out` masked',
+      name: 'row7: every field of the auto-compact record agrees',
       kind: 'json',
-      expected: { ...pyRec, out: '<ruled above>', ts: '<clock>', ms: '<clock>' },
-      actual: { ...ndRec, out: '<ruled above>', ts: '<clock>', ms: '<clock>' },
+      expected: { ...pyRec, ts: '<clock>', ms: '<clock>' },
+      actual: { ...ndRec, ts: '<clock>', ms: '<clock>' },
     });
     notes.push(
       `row 7: additionalContext is ${codePoints(pyCtx)} code points on the reference and ${codePoints(ndCtx)} on the port; ` +
@@ -2625,42 +2572,25 @@ export async function run(ctx) {
         { astral: 3, codePoints: 62 },
       ),
     );
+    // ENFORCED SINCE J103-A2. Until then `chars` was ruled different and called a bug (J62-10,
+    // the `promptFingerprint.chars` paragraph of `docs/porting.md`): `prompt.length` (UTF-16
+    // units) on Node against `len(prompt)` (code points), 65 against 62 on this prompt. Node now
+    // counts code points (`[...prompt].length`, in the generated dispatch).
     cases.push({
-      name: 'prompt-fingerprint: chars — code points against UTF-16 code units',
+      name: 'prompt-fingerprint: sha256, chars (code points) and bytes',
       kind: 'json',
-      expected: { chars: py.last['prompt']['chars'] },
-      actual: { chars: nd.last['prompt']['chars'] },
-      ruling:
-        'RULED DIFFERENT AND IT IS A BUG, recorded rather than endorsed — `docs/porting.md`, ' +
-        'the `promptFingerprint.chars` paragraph under the divergence table. The ' +
-        '`UserPromptSubmit` arm logs `{sha256, chars, bytes}` for the prompt it answered; ' +
-        '`chars` is `String.prototype.length` on the port and `len(str)` on the reference, ' +
-        'so the two agree below U+10000 and part company by one per astral character. It is ' +
-        'the same class as row 7 and the same one-line repair closes both. Until J62-10 this ' +
-        'was named in prose and gated by nothing, on the stated grounds that a case would ' +
-        'have to read a hook log field nothing else reads — which this suite already does. ' +
-        'When the repair lands this ruling goes stale and reddens, and the per-side literals ' +
-        'below redden with it; that pair of failures is the whole reason it is a case.',
+      expected: py.last['prompt'],
+      actual: nd.last['prompt'],
     });
-    // The half the ruling does not license: the digest and the byte count are the same
-    // function on both sides, and a port that started hashing something else would redden
-    // here while the ruling stayed green.
-    cases.push({
-      name: 'prompt-fingerprint: everything the ruling does NOT license — sha256 and bytes',
-      kind: 'json',
-      expected: { sha256: py.last['prompt']['sha256'], bytes: py.last['prompt']['bytes'] },
-      actual: { sha256: nd.last['prompt']['sha256'], bytes: nd.last['prompt']['bytes'] },
-    });
-    // PER SIDE, because a repair landing on BOTH leaves the ruling stale but the differential
-    // green — the symmetric-regression shape.
+    // PER SIDE, because a count that moved on BOTH (back to UTF-16 units) keeps the comparison
+    // above green.
     cases.push(
       ...literalCases(
         py.last['prompt']['chars'],
         nd.last['prompt']['chars'],
-        'prompt-fingerprint: PINNED PER SIDE: 62 code points on the reference, 65 UTF-16 units on the port',
-        undefined,
-        'json',
-      ).map((c, i) => ({ ...c, expected: i === 0 ? 62 : 65 })),
+        'prompt-fingerprint: chars against a literal, 62 code points',
+        62,
+      ),
     );
   }
 
@@ -4564,6 +4494,212 @@ export async function run(ctx) {
         exits: [0, 0, 0, 0],
       }),
     );
+  }
+
+  // ------------------------------------------- grants-refused (J103-B7, owner ruling 2026-12-12)
+  //
+  // A refused grants config (`.bantamkit/config.yaml` beside the project store) is said to the
+  // USER, through the hook output's `systemMessage` (Claude Code: "Warning message shown to the
+  // user"), never through `additionalContext`. MEASURED BEFORE (35235543, both runtimes): the
+  // server exits 1 naming the file; SessionStart injected its index and said nothing;
+  // UserPromptSubmit printed nothing and logged an `error` record; only hook-log.jsonl held the
+  // reason. NOW: SessionStart carries the notice every time and records it in the session
+  // ledger; UserPromptSubmit carries it only when this session has not been shown it, and still
+  // injects nothing (fail-closed: a refused config is never read as "no grants"). One sentence,
+  // generated from `layers.ts`' `grantsRefusedNotice` over the reader's own refusal sentence.
+  //
+  // EVERY REFUSAL REASON the reader has (J103-B2's `grantconfig.ts` plus `loadGrants`' own), one
+  // bed each, run by both sides in turn over the SAME bed (so the notice's path is the same
+  // bytes): side to side on the whole stdout of four calls, and per side against a literal
+  // built here from the reader's sentence. A valid config is the control: no `systemMessage`.
+  {
+    const id = 'grants-refused';
+    const NOTICE =
+      "bantamkit refuses this project's memory grants config, so the MCP server cannot start " +
+      'with it and prompts get no recalled memory until it is fixed: ';
+    const GENV = { BANTAMKIT_RETENTION: 'off' };
+    const prompt = 'how does the deploy pipeline run on release day';
+    const reasons = [
+      // [label, config bytes (null: a directory), refusal sentence after `invalid memory config <cfg>: `,
+      //  or a function of (cfg, proj) for the two sentences that name a grant]
+      ['not-a-file', null, 'not a file'],
+      ['unreadable', 'extra_stores: []\n', (cfg) => `[Errno 13] Permission denied: '${cfg}'`],
+      ['not-utf8', Buffer.from([0xff, 0x0a]), "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"],
+      ['tab', 'extra_stores:\n\t- a\n', 'line 2, column 1: a tab cannot start a YAML token; indent with spaces'],
+      ['tag', '!!map\nextra_stores: []\n', 'a tag, an anchor, an alias or a second document is outside this reader'],
+      ['not-a-root-entry', 'extra_stores: []\n---\nx: 1\n', 'line 2 is not a root "key: value" mapping entry'],
+      ['null-item', 'extra_stores:\n  -\n', 'a null item in a block sequence is outside this reader'],
+      ['nested-sequence', 'extra_stores:\n  - [a]\n', 'a nested sequence is outside this reader'],
+      ['unterminated-flow', 'extra_stores: [a\n', 'an unterminated flow sequence'],
+      ['unterminated-quote', 'extra_stores: ["a]\n', 'an unterminated quoted scalar'],
+      ['flow-mapping', 'extra_stores: {a: b}\n', 'a flow mapping is outside this reader'],
+      ['trailing-after-quote', 'extra_stores: ["a" b]\n', 'trailing content after a quoted scalar'],
+      ['not-a-mapping', '[a]\n', 'expected a mapping'],
+      ['not-a-list', 'extra_stores: ../grant\n', 'extra_stores must be a list of paths'],
+      ['nul-grant', Buffer.from('extra_stores:\n  - a\u0000b\n'), 'extra_stores must be a list of paths'],
+      ['grant-missing', 'extra_stores:\n  - ../nowhere\n', (cfg, proj) => `granted store does not exist: ${join(proj, 'nowhere')} (from ${cfg})`],
+      ['grant-not-a-directory', 'extra_stores:\n  - ../afile\n', (cfg, proj) => `granted store is not a directory: ${join(proj, 'afile')} (from ${cfg})`],
+      ['valid', 'extra_stores:\n  - ../../grant\n', null],
+    ];
+    for (const [label, bytes, why] of reasons) {
+      const where = join(root, id, label);
+      rmSync(where, { recursive: true, force: true });
+      mkdirSync(where, { recursive: true });
+      const base = realpathSync(where);
+      const proj = join(base, 'proj');
+      const store = join(proj, '.bantamkit', 'memory');
+      mkdirSync(join(base, 'grant', 'facts'), { recursive: true });
+      seedStore(ctx, store, [{ type: 'project', name: 'deploy-steps', description: 'how the deploy pipeline runs on release day' }]);
+      writeFile(join(proj, 'afile'), 'not a directory\n');
+      const cfg = join(proj, '.bantamkit', 'config.yaml');
+      if (bytes === null) mkdirSync(cfg, { recursive: true });
+      else writeFileSync(cfg, bytes);
+      if (label === 'unreadable') chmodSync(cfg, 0o000);
+      const refusal =
+        why === null ? null : typeof why === 'function' && label.startsWith('grant-') ? why(cfg, proj) : `invalid memory config ${cfg}: ${typeof why === 'function' ? why(cfg) : why}`;
+      const probe = (side) => {
+        const h = home(`${id}-${label}`, side);
+        const call = (event, session) =>
+          runHook(ctx, side, {
+            payload: { hook_event_name: event, session_id: session, cwd: proj, source: 'startup', prompt },
+            cwd: proj,
+            home: h,
+            env: GENV,
+          });
+        // A: a prompt first (no SessionStart in this session), then a second prompt.
+        // B: a SessionStart, then a prompt in the same session.
+        const runs = [call('UserPromptSubmit', `${id}-a`), call('UserPromptSubmit', `${id}-a`), call('SessionStart', `${id}-b`), call('UserPromptSubmit', `${id}-b`)];
+        const out = runs.map((r) => dec(r.stdout));
+        const parsed = out.map((t) => (t ? JSON.parse(t) : null));
+        const recs = runs[3].records;
+        const ups = recs.filter((x) => x['event'] === 'UserPromptSubmit' && x['action'] === 'grants-refused');
+        const ss = recs.filter((x) => x['event'] === 'SessionStart' && 'bytes' in x);
+        return {
+          raw: { exit: runs.map((r) => r.exit), stdout: out },
+          seen: {
+            exit: runs.map((r) => r.exit),
+            keys: parsed.map((o) => (o === null ? null : Object.keys(o))),
+            systemMessage: parsed.map((o) => (o === null ? null : o['systemMessage'] ?? null)),
+            sessionIndex: parsed[2] !== null && String(parsed[2]?.hookSpecificOutput?.additionalContext ?? '').includes('[[deploy-steps]]'),
+            promptRecall: [0, 1, 3].map((i) => parsed[i] !== null && String(parsed[i]?.hookSpecificOutput?.additionalContext ?? '').includes('[project] [deploy-steps]')),
+            noticeInContext: parsed.some((o) => o !== null && String(o?.hookSpecificOutput?.additionalContext ?? '').includes('grants config')),
+            refusedRecords: ups.map((x) => ({ refusal: x['refusal'], shown: x['shown'] })),
+            sessionGrantsRefused: ss.map((x) => x['grantsRefused'] ?? null),
+            errorRecords: recs.filter((x) => x['event'] === 'error').length,
+          },
+        };
+      };
+      const py = probe('py');
+      const nd = probe('node');
+      const notice = refusal === null ? null : `${NOTICE}${refusal}`;
+      const expected =
+        notice === null
+          ? {
+              exit: [0, 0, 0, 0],
+              // The second prompt of session A repeats the fact session A was already shown (job64).
+              keys: [['hookSpecificOutput'], null, ['hookSpecificOutput'], ['hookSpecificOutput']],
+              systemMessage: [null, null, null, null],
+              sessionIndex: true,
+              promptRecall: [true, false, true],
+              noticeInContext: false,
+              refusedRecords: [],
+              sessionGrantsRefused: [null],
+              errorRecords: 0,
+            }
+          : {
+              exit: [0, 0, 0, 0],
+              keys: [['systemMessage'], null, ['hookSpecificOutput', 'systemMessage'], null],
+              systemMessage: [notice, null, notice, null],
+              sessionIndex: true,
+              promptRecall: [false, false, false],
+              noticeInContext: false,
+              refusedRecords: [
+                { refusal, shown: true },
+                { refusal, shown: false },
+                { refusal, shown: false },
+              ],
+              sessionGrantsRefused: [true],
+              errorRecords: 0,
+            };
+      cases.push(
+        { name: `${id}: ${label} — the four calls' stdout bytes and exits, side to side`, kind: 'json', expected: py.raw, actual: nd.raw },
+        ...literalCases(py.seen, nd.seen, `${id}: ${label} — ${notice === null ? 'a valid config says nothing' : 'said to the user once per session, nothing injected'}`, expected),
+      );
+      if (label === 'unreadable') chmodSync(cfg, 0o600);
+    }
+  }
+
+  // ------------------------------ grants-refused-reply-native (J103-BX, J103-BR M2)
+  //
+  // Reply-native's prompt part (`BANTAMKIT_REPLY_NATIVE=on`, a prompt not in English) is not
+  // recalled memory, so a refused grants config does not withhold it. WAS (J103-B7 to J103-BX,
+  // and the same since the exception first aborted the arm): `replyNativePrompt` recorded it in
+  // the session ledger as sent, then the refusal branch returned without emitting it, so that
+  // prompt lost it and, once the config was fixed, the ledger kept the next prompts of the
+  // session from sending it. NOW it is emitted beside the notice (`hookSpecificOutput` before
+  // `systemMessage`, as SessionStart orders them). Side to side on the stdout bytes of: a prompt
+  // on the refused config, the config fixed, a second prompt in the same session; a literal per
+  // side. A valid config is the control (reply-native and recall in one context).
+  {
+    const id = 'grants-refused-reply-native';
+    const NOTICE =
+      "bantamkit refuses this project's memory grants config, so the MCP server cannot start " +
+      'with it and prompts get no recalled memory until it is fixed: ';
+    const REPLY = '[bantamkit reply-native] ';
+    const RECALL = '[project] [deploy-steps]';
+    const prompt = 'ช่วยอธิบาย deploy pipeline ให้หน่อยครับ';
+    for (const [label, bytes] of [
+      ['not-a-list', 'extra_stores: ../grant\n'],
+      ['grant-missing', 'extra_stores:\n  - ../nowhere\n'],
+      ['valid', 'extra_stores:\n  - ../../grant\n'],
+    ]) {
+      const where = join(root, id, label);
+      rmSync(where, { recursive: true, force: true });
+      mkdirSync(where, { recursive: true });
+      const base = realpathSync(where);
+      const proj = join(base, 'proj');
+      const store = join(proj, '.bantamkit', 'memory');
+      mkdirSync(join(base, 'grant', 'facts'), { recursive: true });
+      seedStore(ctx, store, [{ type: 'project', name: 'deploy-steps', description: 'how the deploy pipeline runs on release day' }]);
+      const cfg = join(proj, '.bantamkit', 'config.yaml');
+      const probe = (side) => {
+        writeFileSync(cfg, bytes);
+        const h = home(`${id}-${label}`, side);
+        const call = () =>
+          runHook(ctx, side, {
+            payload: { hook_event_name: 'UserPromptSubmit', session_id: `${id}-a`, cwd: proj, prompt },
+            cwd: proj,
+            home: h,
+            env: { BANTAMKIT_RETENTION: 'off', BANTAMKIT_REPLY_NATIVE: 'on' },
+          });
+        const first = call();
+        writeFileSync(cfg, 'extra_stores:\n  - ../../grant\n');
+        const second = call();
+        const out = [first, second].map((r) => dec(r.stdout));
+        const parsed = out.map((t) => (t ? JSON.parse(t) : null));
+        const ctxOf = (o) => String(o?.hookSpecificOutput?.additionalContext ?? '');
+        return {
+          raw: { exit: [first.exit, second.exit], stdout: out },
+          seen: {
+            keys: parsed.map((o) => (o === null ? null : Object.keys(o))),
+            replyNative: parsed.map((o) => ctxOf(o).startsWith(REPLY)),
+            recall: parsed.map((o) => ctxOf(o).includes(RECALL)),
+            notice: parsed.map((o) => (o === null ? null : String(o['systemMessage'] ?? '').startsWith(NOTICE))),
+          },
+        };
+      };
+      const py = probe('py');
+      const nd = probe('node');
+      const expected =
+        label === 'valid'
+          ? // The second prompt repeats what this session was shown: nothing (job64; reply-native once).
+            { keys: [['hookSpecificOutput'], null], replyNative: [true, false], recall: [true, false], notice: [false, null] }
+          : { keys: [['hookSpecificOutput', 'systemMessage'], ['hookSpecificOutput']], replyNative: [true, false], recall: [false, true], notice: [true, false] };
+      cases.push(
+        { name: `${id}: ${label} — a prompt, the config fixed, a prompt: stdout bytes and exits, side to side`, kind: 'json', expected: py.raw, actual: nd.raw },
+        ...literalCases(py.seen, nd.seen, `${id}: ${label} — ${label === 'valid' ? 'reply-native beside recall' : 'reply-native emitted beside the notice, not lost'}`, expected),
+      );
+    }
   }
 
   notes.push(

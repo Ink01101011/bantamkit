@@ -90,6 +90,7 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/memory/retrieval.ts runtime-ts/src/memory/store.ts runtime-ts/src/memory/native.ts \
   runtime-ts/src/memory/queries.ts runtime-ts/src/memory/layers.ts runtime-ts/src/memory/dream.ts \
   runtime-ts/src/memory/component.ts runtime-ts/src/storage/lock.ts runtime-ts/src/storage/hotindex.ts \
+  runtime-ts/src/storage/nativefact.ts runtime-ts/src/memory/grantconfig.ts \
   runtime-ts/src/storage/coldindex.ts runtime-ts/src/storage/retention.ts \
   runtime-ts/src/storage/tiers.ts runtime-ts/src/storage/index.ts \
   runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts runtime-ts/src/skilllabel.ts \
@@ -159,13 +160,14 @@ built by mypyc 2.4.1 (`-O3`, debug level 0, `strip -x`); with the group library 
 extension files (26 at G5, 37 at G6, 49 at G7, 51 at G8 J96-2, 52 at J96-3, 54 at J96-4, 56 at J97-2, 57 at J97-3, 58 at J97-4). `_ts2py_adapters` stays
 interpreted. Python imports the extension when one matches the interpreter and the `.py` file
 otherwise, so there is no switch to set. Both builds answer the same — that is gated by the
-conformance suites run against each — with one documented exception (D16, accepted by the owner
-on 2026-12-10): CPython 3.12 parses JSON against a fixed C recursion budget, and the compiled
-build's native frames spend two or three levels of it, so a JSON text nested about 9,995 levels
-deep (an update record, or a package-index answer to `--update`) that the pure build still reads
-or refuses as `not a version` is unreadable, or refused as not JSON (a `RecursionError` until
-J97-X), on the compiled build (`docs/porting.md`, *G9 as it stands*; measured on CPython 3.12
-only). Otherwise only speed differs: measured on macOS
+conformance suites run against each. (D16, accepted by the owner on 2026-12-10 as a documented
+exception, is closed by #316 J103-A3: CPython 3.12 parses JSON against a fixed C recursion
+budget and the compiled build's native frames spend two or three levels of it, so an update
+record or a package-index answer to `--update` nested about 9,995 levels deep was read or
+refused as `not a version` on the pure build and unreadable, or refused as not JSON, on the
+compiled one. Both readers now refuse a text nested more than 512 levels before any parser
+sees it, on both builds, every CPython and Node alike: the record is unreadable and the answer
+is refused as not JSON; `docs/porting.md`, *One fixed JSON depth*.) Only speed differs: measured on macOS
 arm64 in J90-P7/P7B (`docs/porting.md`), the compiled build is at or below the hand-written
 Python of 9c6bc181 on every measured path, 3.11–3.14.
 
@@ -335,11 +337,10 @@ forms is `runtime-ts/mcp.json.example`.
 
 **The package declares two bins.** `bantamkit-mcp` is the server the config line above
 launches. `bantamkit-memory` is the operator CLI for memory lifecycle — `status`,
-`lint`, `compact`, `archived`, `restore` — and it is this install's spelling of the
-Python distribution's `python -m bantamkit.memory`, which the Python distribution has
-no console script for. Both spellings are documented together in
-[memory.md](memory.md#the-operator-cli) and the divergence is ruled in
-[porting.md](porting.md#where-the-two-runtimes-deliberately-differ). It is deliberately
+`lint`, `compact`, `archived`, `restore` — and the Python distribution declares the same
+console script (since J103-A1; `python -m bantamkit.memory` runs it too). It is documented in
+[memory.md](memory.md#the-operator-cli), and the two runtimes print the same bytes
+(`tools/conformance/suites/memorycli.mjs`). It is deliberately
 not an MCP surface: lifecycle prints reports, and this server's stdout is the wire.
 
 **Typing the server's name is now a way to check an install.** Added 2026-09-11
@@ -501,14 +502,22 @@ replace it`. Measured on Cursor: exit 1, then exit 0 with a `.backup-<date>` bes
 npx -y bantamkit-mcp@latest --install cursor --force
 ```
 
-**An entry recorded from a virtual environment before 1.0.0 needs `--force` once.** `python -m
+**An entry recorded from a virtual environment before 1.0.0 is replaced on its own.** `python -m
 bantamkit.mcpserver --install <host>` run from a venv now records that venv's interpreter
-(`<venv>/bin/python`), where 0.40 recorded the base interpreter the venv links to. A host file
-written by the older install therefore holds different settings, and a plain re-run refuses with
-`already has a bantamkit entry with different settings … re-run with --force to replace it` (exit
-1). Re-run it with `--force`: the old file is kept as a `.backup-<date>` beside it. The
-`bantamkit-mcp` console script, and an interpreter outside a venv, record what they recorded, so
-their entries need nothing.
+(`<venv>/bin/python`), where 0.40 recorded the base interpreter the venv links to (which cannot
+import bantamkit). When the host file holds exactly the entry the older install wrote from this venv
+(that base interpreter, `-m bantamkit.mcpserver`) AND that base interpreter cannot import bantamkit,
+a plain re-run replaces it and says so in one line, `  upgrade: replaced the entry an older
+bantamkit wrote here, which ran <base interpreter>`; the old file is kept as a `.backup-<date>`
+beside it. `--force` over that entry replaces it the same way and prints the same `upgrade:` line:
+the flag only lifts a refusal, and the line reports what was replaced. Whether the base interpreter
+can import bantamkit is one bounded run of it (`-E`, so `PYTHONPATH` is not read, which a host does
+not pass either; 5 s; no answer counts as "can"), made only when the host file holds a different
+entry. When it can (a `pip install --user bantamkit` run outside the venv writes exactly that entry,
+and it works), the entry is not stale and refuses like any other existing entry: `already has a
+bantamkit entry with different settings … re-run with --force` (#316 J103-A5, J103-AX). The
+`bantamkit-mcp` console script, an interpreter outside a venv, and the npm package record what they
+recorded, so their entries need nothing; hook entries were always replaced.
 
 **What the writer promises about YOUR file (job65: #118, #129, #136, #138).** Each is gated in
 `tools/conformance/suites/install.mjs` (the `install-foreign-bytes`, `install-non-finite`,
@@ -1022,22 +1031,26 @@ headroom: 24000
 archived: 0
 ```
 
-**The Python install does not provide this command**, measured against the distribution in this
+**The Python install provides the same command** since J103-A1 (it did not before: the
+distribution declared only `bantamkit-mcp`), measured against the distribution in this
 repository's venv:
 
 ```console
 $ .venv/bin/python -c "from importlib.metadata import distribution; d=distribution('bantamkit'); print(sorted(e.name for e in d.entry_points if e.group=='console_scripts'))"
-['bantamkit-mcp']
+['bantamkit-mcp', 'bantamkit-memory']
 $ env PATH="$PWD/.venv/bin:/usr/bin:/bin" sh -c 'command -v bantamkit-memory'
-$ echo $?
-1
+$PWD/.venv/bin/bantamkit-memory
+$ bantamkit-memory status --store pystore
+store: pystore
+facts: 0
+index: 0 bytes
+budget: 24000
+headroom: 24000
+archived: 0
 ```
 
-One console script, and it is the server, so the Python operator types
-`python -m bantamkit.memory`. The two CLIs are identical bytes after substituting one for the
-other — except the wrap, because argparse's hanging indent is `len(prefix) + len(prog) + 1`. Why
-there is no third spelling lives in the `prog` row of
-[porting.md's divergence table](porting.md#where-the-two-runtimes-deliberately-differ);
+`python -m bantamkit.memory` runs the same CLI and prints the same `bantamkit-memory` name. The
+two runtimes' CLIs print identical bytes, the wrap included, with nothing substituted;
 `tools/conformance/suites/memorycli.mjs` is the gate that compares the two.
 
 ### Python package: measured detail

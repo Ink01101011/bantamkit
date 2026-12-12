@@ -54,6 +54,7 @@ import {
   keepsEntry,
   lift,
   noServers,
+  olderCommands,
   ownCommand,
   ownHookCommand,
   pathExists,
@@ -121,11 +122,21 @@ export function entryFor(host: Host, command: string, args: string[]): Record<st
     : { command, args: [...args] };
 }
 
+/**
+ * `install`'s refusal of a `command` that is not a string or `args` that are not a list (J103-A2,
+ * F8): a `TypeError` with this sentence on both runtimes, before anything is read or run. Until
+ * then each runtime raised its own language's error (`'NoneType' object is not iterable` from the
+ * Python shim's `list(args)`, `args is not iterable` here) and a string `args` installed its
+ * characters on Python (`list('ab')`) and failed on `args.join` here.
+ */
+export const ARGS_REFUSAL = 'install takes the command as a string and its args as a list';
+
 /** Register this server with `host`. Returns the report to print; throws `InstallError`. */
 export function install(host: Host, command: string, args: string[], force = false): string {
   if (!(HOSTS as readonly string[]).includes(host)) {
     throw refusal(`unknown host ${quoted(host)}; choose one of: ${HOSTS.join(', ')}`);
   }
+  if (typeof command !== 'string' || !Array.isArray(args)) throw new TypeError(ARGS_REFUSAL);
 
   if (host === 'claude') {
     return `installed bantamkit into claude\n  ran    : ${claudeAdd(command, args)}`;
@@ -147,7 +158,10 @@ export function install(host: Host, command: string, args: string[], force = fal
   if (existing !== undefined && sameEntry(existing, wanted)) {
     return `bantamkit is already installed in ${host} and matches\n  file   : ${path}`;
   }
-  if (existing !== undefined && !truthy(force)) {
+  // An entry an older release of this runtime wrote for this launcher is ours and stale, so it is
+  // replaced without `--force` and the report says so (#316 J103-A5); every other entry refuses.
+  const older = existing === undefined ? null : olderEntry(existing, host, command, args);
+  if (existing !== undefined && older === null && !truthy(force)) {
     throw refusal(
       `${host} already has a bantamkit entry with different settings\n` +
         `  file    : ${path}\n` +
@@ -168,8 +182,38 @@ export function install(host: Host, command: string, args: string[], force = fal
     `  key    : ${key}`,
     commandLine(command, args),
   ];
+  if (older !== null) lines.push(UPGRADE_LINE + older);
   if (copied !== null) lines.push(`  backup : ${copied}`);
   return lines.join('\n');
+}
+
+/**
+ * The report line `install` adds when it replaced an entry an older release wrote (#316
+ * J103-A5), followed by the command that entry ran.
+ */
+const UPGRADE_LINE = '  upgrade: replaced the entry an older bantamkit wrote here, which ran ';
+
+/**
+ * The command of the entry an older release of this runtime wrote for this launcher, when
+ * `existing` is that entry and differs from the one this run writes only in its command; else
+ * `null`.
+ *
+ * #316 J103-A5. Until J97-L the Python package, run from a virtual environment, recorded the base
+ * interpreter the venv's interpreter links to, which cannot import bantamkit (migration row 109).
+ * A plain `--install` from the same venv then met that entry and refused with "different
+ * settings ... --force" (`docs/install.md` said to use `--force`). The entry is ours and stale,
+ * so it is replaced. Which commands an older release wrote is each runtime's own fact
+ * (`olderCommands`, a seam): the base interpreter of the running venv on Python, none on Node.
+ * Nothing else is replaced: the args must be this run's args and the entry must be, to the key,
+ * the entry that release would have written for this host.
+ */
+function olderEntry(existing: PyValue, host: Host, command: string, args: string[]): string | null {
+  for (const older of olderCommands()) {
+    if (older.command === command || older.args.length !== args.length) continue;
+    if (older.args.some((arg, index) => arg !== args[index])) continue;
+    if (sameEntry(existing, entryFor(host, older.command, args))) return older.command;
+  }
+  return null;
 }
 
 /** The seams `thisCommand` takes, so no test ever reaches npm or the network. */

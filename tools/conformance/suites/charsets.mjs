@@ -564,6 +564,8 @@ export async function run(ctx) {
     ['CODEC_ALIASES', nested(charsets.CODEC_ALIASES), gen.codec_aliases],
     ['SINGLE_BYTE_TABLES', nested(charsets.SINGLE_BYTE_TABLES), gen.single_byte_tables],
     ['MULTI_BYTE_SINGLES', nested(charsets.MULTI_BYTE_SINGLES), gen.multi_byte_singles],
+    // J103-AY (J103-AR M3): the byte maps an XML declaration may name, read by both halves.
+    ['XML_EXPAT_CODECS', [...charsets.XML_EXPAT_CODECS], gen.xml_expat_codecs],
     ['HTML5_ENTITIES', [...htmlentities.HTML5_ENTITIES], gen.html5_entities],
   ];
   for (const [exportName, port, python] of genCases) {

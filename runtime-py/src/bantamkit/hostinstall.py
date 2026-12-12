@@ -65,16 +65,15 @@ import shlex
 import shutil
 import subprocess
 import sys
-from array import array as _array
 from collections.abc import Callable
 from datetime import date
-from itertools import accumulate as _accumulate
 from pathlib import Path
 from typing import Any as _Any
 
 from . import stdlib312 as _stdlib312
 from ._generated import hostinstall as _g
-from ._generated._ts2py_runtime import _JsBigInt, _JsMap
+from ._generated import jsondepth as _jsondepth
+from ._generated._ts2py_runtime import _JsBigInt, _JsMap, _JsTypeError
 
 # J97-X (S2): the generated module's names as first imported, kept on it. `_resync` sets a name a
 # caller rebinds here on the generated module (a constant, or a bridge back into this module), and
@@ -172,11 +171,9 @@ _BOTH_SPACE = (
 )
 
 #: The deepest a host file may nest (containers, the top-level object counted): one deeper is
-#: refused on both runtimes (D12, ruled 2026-12-10). 988 is what CPython 3.12 read and wrote from
-#: the command line at the default recursion limit before the ruling (`--install cursor` and the
-#: hook flags, J97-L), so no file Python wrote then is refused now but a nesting inside the
-#: bantamkit entry or under `hooks` for `--remove-hooks`, written to 992.
-_DEPTH_LIMIT = 988
+#: refused on both runtimes (D12, ruled 2026-12-10). `jsondepth.ts`'s `HOST_FILE_DEPTH`, compiled,
+#: since #316 J103-AY (it was a second copy here).
+_DEPTH_LIMIT = _jsondepth.HOST_FILE_DEPTH
 
 
 def _too_deep(path: object) -> InstallError:
@@ -186,36 +183,11 @@ def _too_deep(path: object) -> InstallError:
     )
 
 
-#: The bytes `_nested_deeper_than` reads: a quote and the four brackets (every other byte goes), the
-#: four brackets, and each bracket's step (+1 opens, -1, as a signed byte, closes).
-_NOT_SYNTAX = bytes(range(256)).translate(None, b'"[]{}')
-_NOT_BRACKET = bytes(range(256)).translate(None, b"[]{}")
-_STEP = bytes.maketrans(b"[{]}", b"\x01\x01\xff\xff")
-#: A JSON string, from its quote to its closing quote or the end of the text.
-_JSON_STRING = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?', re.DOTALL)
-
-
-def _nested_deeper_than(text: str, limit: int) -> bool:
-    """Whether the JSON text opens more than `limit` arrays and objects at once, strings skipped.
-    Read off the text, so both runtimes answer it before either parser recurses.
-
-    Each step is one C-level pass (J97-X, perf; the walk it replaced was a Python loop over every
-    character, 28 ms for a 764 KB config): a text with an escaped quote loses its strings to one
-    regex; the bytes are cut to the quotes and brackets; `""` is dropped (an empty string, or the
-    end of one string and the start of the next: no bracket changes side), which leaves a quote
-    only around a string holding a bracket; what is inside those goes; and the depth is the
-    running sum of the bracket steps. Fuzzed against the character walk (J97-X)."""
-    if '\\"' in text:
-        text = _JSON_STRING.sub("", text)
-    syntax = text.encode("utf-8", "surrogatepass").translate(None, _NOT_SYNTAX)
-    if syntax.count(b"[") + syntax.count(b"{") <= limit:
-        return False
-    syntax = syntax.replace(b'""', b"")
-    if b'"' in syntax:
-        syntax = b"".join(syntax.split(b'"')[::2])
-        if syntax.count(b"[") + syntax.count(b"{") <= limit:
-            return False
-    return max(_accumulate(_array("b", syntax.translate(_STEP, _NOT_BRACKET)))) > limit
+#: Whether a JSON text nests deeper than `limit`, strings skipped, read off the text before any
+#: parser recurses: `jsondepth.ts`'s `nestedDeeperThan`, compiled, since #316 J103-AY. This was a
+#: hand-written twin of the Node walk (J97-X, three C-level passes); one source now, on both
+#: runtimes and the checkpoint, update-record and index readers alike.
+_nested_deeper_than = _jsondepth.nested_deeper_than
 
 
 def _read_config(path: Path) -> dict:
@@ -586,7 +558,15 @@ def install(host: str, command: str, args: list[str], force: bool = False) -> st
     comparison is against the entry this run WOULD write, so a second run with the same
     command is a no-op that says so rather than a rewrite that looks like work.
     """
-    return _G_INSTALL(host, command, args, force)
+    try:
+        return _G_INSTALL(host, command, args, force)
+    except _JsTypeError as exc:
+        # J103-A2 (F8): the generated `install`'s refusal of a command that is not a string or
+        # args that are not a list, raised here as CPython's own `TypeError` (the class Node's
+        # caller sees), the sentence unchanged.
+        if str(exc) == _g.ARGS_REFUSAL:
+            raise TypeError(str(exc)) from None
+        raise
 
 
 def this_command() -> tuple[str, list[str]]:
@@ -611,6 +591,77 @@ def this_command() -> tuple[str, list[str]]:
         # (J97-L, the owner: a bug, fixed before 1.0.0). The link is written as it is reached.
         return os.path.abspath(sys.executable), ["-m", "bantamkit.mcpserver"]
     return str(_stdlib312.path_resolve(Path(sys.executable))), ["-m", "bantamkit.mcpserver"]
+
+
+#: What `_base_can_import` runs in the base interpreter: whether `bantamkit` is FOUND on the path
+#: that interpreter starts with (its own and the user's site-packages; `-E` drops `PYTHONPATH`
+#: and the other `PYTHON*` variables, which a host does not pass). `find_spec` of a top-level name
+#: reads no module of it and runs none; the working directory (`''`, first on a `-c` path) is
+#: dropped, so where `--install` runs from cannot answer. Exit 0: found; 3: not found.
+_BASE_IMPORT_PROBE = (
+    "import importlib.util, sys; del sys.path[0]; "
+    "sys.exit(0 if importlib.util.find_spec('bantamkit') is not None else 3)"
+)
+
+#: Seconds the probe may take before it counts as no answer (the child is killed).
+_BASE_PROBE_TIMEOUT = 5
+
+
+def _base_can_import(base: str) -> bool | None:
+    """Whether the interpreter `base` can import bantamkit: `True`, `False`, or `None` when the
+    probe gave no answer (it could not start, timed out, or exited otherwise). #316 J103-AX
+    (J103-AR M1): one bounded run, `-E -B`, nothing read from stdin and nothing printed."""
+    try:
+        done = subprocess.run(
+            [base, "-E", "-B", "-c", _BASE_IMPORT_PROBE],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=_BASE_PROBE_TIMEOUT,
+            check=False,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return {0: True, 3: False}.get(done.returncode)
+
+
+def _older_commands() -> list[tuple[str, list[str]]]:
+    """The commands an older release of this package wrote for the launcher running now.
+
+    #316 J103-A5. Until J97-L `this_command()` resolved a virtual environment's interpreter to the
+    base interpreter it links to (`str(Path(sys.executable).resolve())`, since #88), which cannot
+    import bantamkit. An entry with that command and this run's args is ours and stale, so
+    `install` replaces it without `--force` and says so (a hook entry it wrote is claimed already:
+    its command names `bantamkit` and ends in ` --hook`, `_is_legacy_ours`). Empty outside a
+    virtual environment, when the console script is what runs (its command never changed), and
+    when the two spellings are one string. An observation: any failure is no older command.
+
+    ONLY THE STALE ENTRY (#316 J103-AX, J103-AR M1). The same bytes are what THIS release writes
+    from that base interpreter when it can import bantamkit itself (`pip install --user`, run
+    outside the venv: `this_command()`'s last branch), and what a person may write by hand. That
+    entry works, so it is not an older release's: when the base interpreter can import bantamkit
+    (`_base_can_import`, one bounded probe, run only when a differing entry is there) or the probe
+    gives no answer, there is no older command and the entry refuses without `--force` as any
+    other does.
+    """
+    try:
+        argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
+        if (
+            argv0 is not None
+            and argv0.name.startswith("bantamkit-mcp")
+            and _stdlib312.path_exists(argv0)
+        ):
+            return []
+        if sys.prefix == sys.base_prefix:
+            return []
+        base = str(_stdlib312.path_resolve(Path(sys.executable)))
+        if base == os.path.abspath(sys.executable):
+            return []
+        if _base_can_import(base) is not False:
+            return []
+        return [(base, ["-m", "bantamkit.mcpserver"])]
+    except Exception:  # noqa: BLE001 - an observation; see the docstring
+        return []
 
 
 # ==============================================================================================
@@ -1316,14 +1367,9 @@ _ORIGINAL = {
 }
 
 
-def _entry_for_listed(host: _Any, command: _Any, args: _Any) -> _Any:
-    """The generated `entry_for` behind `list(args)`, as the hand-written one began: so `install`
-    with `args` that is no iterable raises CPython's `TypeError` sentence (`'NoneType' object is
-    not iterable`), not the spread's (`Value after * must be an iterable`)."""
-    return _G_ENTRY_FOR(host, command, list(args))
-
-
-_g.entry_for = _entry_for_listed
+# (`_entry_for_listed`, the generated `entry_for` behind `list(args)` so that `install` with args
+# that are no iterable raised CPython's `'NoneType' object is not iterable`, is retired: J103-A2's
+# `ARGS_REFUSAL` refuses them in the generated `install` first, one sentence on both runtimes.)
 _GENERATED = {target: getattr(_g, target) for _, target, _ in _BRIDGED}
 _GENERATED_VALUES = {
     "HOSTS": _g.HOSTS,

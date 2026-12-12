@@ -1,6 +1,7 @@
 # ts2py adapters: hand-written Python for the imports and Node globals ts2py does not compile.
 # Every name here is declared in tools/ts2py-bantamkit/ts2py.toml with the reason it is faithful,
 # and RULES.md (Adapters) records how each was measured. Nothing else may be imported this way.
+import codecs as _codecs
 import datetime as _datetime
 import errno as _errno
 import fnmatch as _fnmatch
@@ -15,6 +16,7 @@ import pathlib as _pathlib
 import re as _re
 import secrets as _secrets
 import stat as _stat
+import sys as _sys
 import time as _time
 import typing as _typing
 import unicodedata as _unicodedata
@@ -124,6 +126,7 @@ __all__ = [
     "doc_html_head",
     "doc_html_rows",
     "doc_is_damaged_member",
+    "doc_is_mime_header_unparsable",
     "doc_is_os_error",
     "doc_is_unreadable_optional",
     "doc_mime_leaves",
@@ -200,7 +203,6 @@ __all__ = [
     "os_error_class_name",
     "parse_frontmatter",
     "parse_json",
-    "parse_native",
     "path_basename",
     "path_dirname",
     "path_join",
@@ -213,7 +215,6 @@ __all__ = [
     "py_float_repr",
     "py_is_dir",
     "py_join",
-    "py_join_keeping_trailing_sep",
     "py_lexists",
     "py_list",
     "py_log",
@@ -236,6 +237,7 @@ __all__ = [
     "py_scandir_probe",
     "py_search_word",
     "py_split",
+    "split_fact_text",
     "py_strip",
     "py_suffix",
     "py_truthy",
@@ -265,8 +267,6 @@ __all__ = [
     "today_local",
     "write_file_sync",
     "write_sync",
-    "first_token_tab",
-    "parse_config_document",
     "py_cwd",
     "py_expanduser",
     "py_is_absolute",
@@ -1263,11 +1263,39 @@ def open_sync(path, flags="r", mode=_JS_UNDEFINED, *rest):
     return _os.open(_node_path(path, "fs.openSync"), _OPEN_FLAGS[flags] | _BINARY, mode)
 
 
+_F_BARRIERFSYNC = 85  # <sys/fcntl.h> on darwin; the `fcntl` module does not name it
+
+
+def _uv_fsync(fd):
+    """What `fs.fsyncSync` does, libuv's `uv__fs_fsync` (#351, J101-X): on darwin
+    `fcntl(fd, F_FULLFSYNC)`, which asks the drive to flush its own cache (plain fsync(2) there
+    only hands the data to the drive), then, if that fails, `fcntl(fd, F_BARRIERFSYNC)`, then
+    fsync(2); elsewhere fsync(2) (Linux: libuv's `fsync`; Windows: `os.fsync` is `_commit`, which
+    is `FlushFileBuffers`, libuv's call). A failure is the last call's OSError, as libuv reports
+    the last call's error. `fcntl.fcntl` and `os.fsync` are looked up when called, so a test that
+    patches either sees them."""
+    if _sys.platform == "darwin":
+        import fcntl as _fcntl
+
+        try:
+            _fcntl.fcntl(fd, _fcntl.F_FULLFSYNC)
+            return
+        except OSError:
+            pass
+        try:
+            _fcntl.fcntl(fd, _F_BARRIERFSYNC)
+            return
+        except OSError:
+            pass
+    _os.fsync(fd)
+
+
 def fsync_sync(fd, *_):
-    """`fs.fsyncSync(fd)` (J94-4): fsync(2) (`os.fsync`); a failure is CPython's OSError."""
+    """`fs.fsyncSync(fd)` (J94-4): libuv's fsync (`_uv_fsync`: F_FULLFSYNC on darwin, fsync(2)
+    elsewhere, J101-X); a failure is CPython's OSError."""
     if isinstance(fd, bool) or not isinstance(fd, int):
         raise TypeError("ts2py: fs.fsyncSync of anything but a descriptor is outside the subset")
-    _os.fsync(fd)
+    _uv_fsync(fd)
     return _JS_UNDEFINED
 
 
@@ -1629,13 +1657,6 @@ def py_join(*parts):
     return str(_pathlib.PurePath(*parts))
 
 
-def py_join_keeping_trailing_sep(directory, name):
-    """`pyJoinKeepingTrailingSep` (runtime-ts/src/memory/pyfs.ts): `py_join`, the repo map's
-    `files` join (J98-3, #316 G8). The Node half keeps a trailing separator `PurePath` drops; this
-    half is Python's answer, unchanged (UNRULED, `--suite repomap`)."""
-    return py_join(directory, name)
-
-
 def py_parent(path):
     """`pyParent` (runtime-ts/src/memory/pyfs.ts): `str(PurePath(path).parent)`."""
     return str(_pathlib.PurePath(path).parent)
@@ -1953,6 +1974,9 @@ DocXmlEncodingError = _doc_error_class("LookupError", (LookupError,), "LookupErr
 DocZlibError = _doc_error_class("error", (_zlib.error,), "error")
 # `ZipFile.read`'s KeyError for a member it does not hold (a `RangeError` on Node).
 DocZipKeyError = _doc_error_class("KeyError", (KeyError,), "RangeError")
+# J103-A4 (J102-A U6 (c)): the `IndexError` `email`'s header parser lets out of the walk, restated
+# so a compiled `catch` sees it (`_js_catch` hands back only a JS error); still an `IndexError`.
+DocMimeHeaderIndexError = _doc_error_class("IndexError", (IndexError,), "IndexError")
 DocZipMethodUnsupported = _doc_error_class(
     "ZipMethodUnsupported", (RuntimeError,), "DocumentReadError"
 )
@@ -2015,6 +2039,7 @@ def _doc_zip_file(source):
 # exception is their `__context__`): what `doc_refusal_from` chains a refusal to (J96-X).
 _DOC_RESTATED = (
     DocBadZipFile,
+    DocMimeHeaderIndexError,
     DocXmlParseError,
     DocZlibError,
     DocZipKeyError,
@@ -2244,20 +2269,23 @@ def doc_mime_leaves(raw, *_):
     import email
     import email.policy
 
-    message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
     out = []
-    for part in message.walk():
-        if part.get_content_maintype() == "multipart":
-            continue
-        leaf = _DocMimeLeaf(
-            maintype=part.get_content_maintype(),
-            subtype=part.get_content_subtype(),
-            type=part.get_content_type(),
-            payload=part.get_payload(decode=True),
-            charset=part.get_content_charset(),
-        )
-        leaf.part = part
-        out.append(leaf)
+    try:
+        message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
+        for part in message.walk():
+            if part.get_content_maintype() == "multipart":
+                continue
+            leaf = _DocMimeLeaf(
+                maintype=part.get_content_maintype(),
+                subtype=part.get_content_subtype(),
+                type=part.get_content_type(),
+                payload=part.get_payload(decode=True),
+                charset=part.get_content_charset(),
+            )
+            leaf.part = part
+            out.append(leaf)
+    except IndexError as error:
+        raise DocMimeHeaderIndexError(str(error)) from None
     return out
 
 
@@ -2372,9 +2400,9 @@ def doc_decode_uu(encoded, *_):
 # 0x80, 0xA0, 0xFD-0xFF and maps 0x1A, 0x1C, 0x7F to U+001C, U+007F, U+001A (ICU's table);
 # windows-874 is cp874 that reads the bytes it leaves undefined (0x81-0x84, 0x86-0x90, 0x98-0x9F) as the code
 # points of the same value (0x85 and 0x91-0x97 keep their cp874 characters). A UTF-7
-# declaration answers the port's `LookupError` (it has no UTF-7 decoder). EUC-JP, GBK and Big5
-# would need tables the tree does not have (ICU's extensions, GB18030-2022's remapping, ICU's
-# Big5): they stay as expat answers them, pinned UNRULED (docs/porting.md, J98-2).
+# declaration is refused, as every name neither package reads (J103-AY). EUC-JP, GBK and Big5
+# (J103-A4) and GB18030 and EUC-KR (J103-AY) are routed the same way below; the sequences their
+# tables still read apart are job E's (docs/porting.md, J98-2).
 _DOC_XML_DECL = _re.compile(
     rb"<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*([\"'])[A-Za-z0-9._-]*\1"
     rb"(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*([\"'])([A-Za-z][A-Za-z0-9._-]*)\2)?"
@@ -2384,8 +2412,33 @@ _DOC_SHIFT_JIS_LABELS = frozenset(
     {"shift-jis", "sjis", "x-sjis", "csshiftjis", "ms932", "windows-31j"}
 )
 _DOC_WINDOWS_874_LABELS = frozenset({"windows-874", "dos-874", "iso885911"})
-_DOC_UTF7_LABELS = frozenset({"utf-7", "utf7", "u7", "unicode-1-1-utf-7", "csunicode11utf7"})
 _DOC_SJIS_SWAP = {0x1A: 0x1C, 0x1C: 0x7F, 0x7F: 0x1A}
+# J103-A4 (#316, J102-A U1; G8 DX5, ruled "Node" on 2026-12-10): the labels Node's `TextDecoder`
+# reads as EUC-JP, GBK or Big5 (after `_` -> `-`), decoded here before expat as the port decodes
+# them, through the CPython codec nearest Node's table (measured over every one- and two-byte
+# sequence, the 0x8F three-byte row of EUC-JP and the 0x81-0x84 four-byte rows: `euc_jp` 15,418
+# sequences apart, `gb18030` 229, `cp950` 15,510, each the fewest of its candidates). The
+# sequences still apart are table work, job E's; until J103-A4 pyexpat raised "multi-byte
+# encodings are not supported" (or had no codec for the name).
+_DOC_CJK_CODECS = {
+    **dict.fromkeys(("cseucpkdfmtjapanese", "euc-jp", "x-euc-jp"), "euc_jp"),
+    **dict.fromkeys(
+        ("chinese", "csgb2312", "csiso58gb231280", "gb2312", "gbk", "iso-ir-58", "x-gbk"),
+        "gb18030",
+    ),
+    **dict.fromkeys(("big5", "big5-hkscs", "cn-big5", "csbig5", "x-x-big5"), "cp950"),
+    # J103-AY (J103-AR M3): the GB18030 and EUC-KR labels, routed the same way (`euc_kr` is the
+    # nearer of `euc_kr` and `cp949` to Node's table, 8,831 of 66,048 one- and two-byte sequences
+    # apart against 15,343); what is still apart is job E2's tables.
+    "gb18030": "gb18030",
+    **dict.fromkeys(
+        (
+            "cseuckr", "csksc56011987", "euc-kr", "iso-ir-149", "korean", "ks-c-5601-1987",
+            "ks-c-5601-1989", "ksc5601", "ksc-5601", "windows-949",
+        ),
+        "euc_kr",
+    ),
+}
 
 
 def _doc_decode_shift_jis(data):
@@ -2405,8 +2458,22 @@ def _doc_windows_874_table():
     )
 
 
+#: The names expat reads a document in itself (compared without case, as written).
+_DOC_EXPAT_NAMES = frozenset({"utf-8", "us-ascii", "iso-8859-1", "utf-16", "utf-16le", "utf-16be"})
+
+
 def _doc_xml_as_port_reads(data):
-    """The characters of `data` when its declaration names a DX5 / DX6 label, else None."""
+    """The characters of `data` when its declaration names an encoding expat does not read itself,
+    decoded as the port decodes them; `None` when expat reads it (no declaration, a UTF-16 byte
+    order, or one of expat's own names).
+
+    J103-AY (#316, J103-AR M3): pyexpat's unknown-encoding handler answered any other name, from
+    the running CPython's registry (3.13 and 3.14 know names 3.12 does not), and it raised
+    `ValueError("multi-byte encodings are not supported")` or `LookupError` out of `extract`.
+    Now, after the DX5 / DX6 labels, the frozen 3.12 registry (`stdlib312.codec_module`, what the
+    port's `pyCodecModule` reads) names the codec: UTF-8 under any of its names is strict UTF-8, a
+    byte map expat accepts (`XML_EXPAT_CODECS`, generated) is read through its map, and every other
+    name is `DocXmlEncodingError`, which the reader words as one refusal."""
     body = data[3:] if data[:3] == b"\xef\xbb\xbf" else data
     if body[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<"):
         return None
@@ -2416,19 +2483,54 @@ def _doc_xml_as_port_reads(data):
     if match is None or match.group(3) is None:
         return None
     declared = match.group(3).decode("ascii").lower()
+    if declared in _DOC_EXPAT_NAMES:
+        return None
     name = declared.replace("_", "-")
-    if name in _DOC_UTF7_LABELS:
-        raise DocXmlEncodingError(f"unknown encoding: {declared}")
     try:
         if name in _DOC_SHIFT_JIS_LABELS:
             return _doc_decode_shift_jis(body)
+        if name in _DOC_CJK_CODECS:
+            return body.decode(_DOC_CJK_CODECS[name])
         if name in _DOC_WINDOWS_874_LABELS:
             import codecs
 
             return codecs.charmap_decode(body, "strict", _doc_windows_874_table())[0]
+        module = _stdlib312().codec_module(declared)
+        if module in ("utf_8", "utf_8_sig"):
+            return body.decode("utf-8")
+        table = _doc_expat_table(module)
+        if table is None:
+            raise DocXmlEncodingError(f"unknown encoding: {declared}")
+        # A byte map pyexpat would build itself from the same codec: let it, so expat converts the
+        # document as it always did (its 1,024-byte default-handler chunks, J103-A4 U6 (e), stay;
+        # the port sets `converted`). Only a name the running CPython resolves elsewhere, or not
+        # at all, is decoded here through the 3.12 map (J103-AY).
+        try:
+            if _codecs.lookup(declared).name == _codecs.lookup(module).name:
+                return None
+        except LookupError:
+            pass
+        # `charmap_decode` over the 256-character map: one C pass (J103-AY perf; `str.translate`
+        # of the Latin-1 text through a dict took twice the time of the whole read before).
+        text = _codecs.charmap_decode(body, "strict", table)[0]
+        if "\ufffd" in text:
+            raise UnicodeDecodeError(module, body, 0, 1, "no character for this byte")
+        return text
     except UnicodeDecodeError:
         raise DocXmlParseError("not well-formed (invalid token)") from None
-    return None
+
+
+@_functools.cache
+def _doc_expat_table(module):
+    """The 256-character map of a module pyexpat reads a document in, byte `i` at index `i` (a
+    `charmap_decode` table: U+FFFD where the byte has no character); `None` for any other module
+    (or none)."""
+    from .charsets import SINGLE_BYTE_TABLES, XML_EXPAT_CODECS
+
+    if module is None or module not in XML_EXPAT_CODECS:
+        return None
+    row = SINGLE_BYTE_TABLES[module]
+    return (row.get("low") or "".join(map(chr, range(128)))) + row["high"]
 
 
 def doc_parse_xml(data, *_):
@@ -2556,26 +2658,21 @@ def _node_posix_join(*parts):
 
 
 def doc_rels_member_of(member, *_):
-    # G8, `.rels` of a `.` / `..` member name: ruled "Node" by the owner on 2026-12-10 (J98-2).
-    # A member whose name carries a `.` or `..` segment has its relationships looked up where
-    # `docseams.ts` looks, `posix.join(posix.dirname(m), '_rels', posix.basename(m) + '.rels')`
-    # (Node's path functions, ported above), so `xl/./worksheets/sheet1.xml` reads
-    # `xl/worksheets/_rels/sheet1.xml.rels` as the npm package does. Every other member keeps
-    # `posixpath.join`'s answer: a doubled `/` or a trailing `/` without such a segment differs
-    # between the two too, and that was not ruled (reported, J98-2).
-    import posixpath
-
-    if any(segment in (".", "..") for segment in member.split("/")):
-        return _node_posix_join(
-            _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
-        )
-    return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
+    # One member-path rule on both runtimes: `docseams.ts`'s `posix.join(posix.dirname(m), '_rels',
+    # posix.basename(m) + '.rels')`, Node's path functions (ported above). G8 ruled the `.` / `..`
+    # segments "Node" on 2026-12-10 (J98-2); J103-A4 (J102-A U6 (d)) extends it to a doubled `/`
+    # and a trailing `/`, where `posixpath.join` answered until then (`xl//worksheets/sheet1.xml`:
+    # `xl//worksheets/_rels/sheet1.xml.rels`; `xl/worksheets/sheet1.xml/`:
+    # `xl/worksheets/sheet1.xml/_rels/.rels`).
+    return _node_posix_join(
+        _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
+    )
 
 
 def doc_posix_dirname(member, *_):
-    import posixpath
-
-    return posixpath.dirname(member)
+    # J103-A4 (J102-A U6 (d)): Node's `posix.dirname`, the one member-path rule `doc_rels_member_of`
+    # follows; `posixpath.dirname` until then (apart for a trailing or a doubled `/`).
+    return _node_posix_dirname(member)
 
 
 def doc_file_size(path, *_):
@@ -2602,9 +2699,26 @@ def doc_is_damaged_member(error, *_):
     return isinstance(error, (_zipfile.BadZipFile, _zlib.error))
 
 
+def doc_is_mime_header_unparsable(error, *_):
+    # J103-A4 (J102-A U6 (c)): the `IndexError` `email`'s header parser lets out of
+    # `doc_mime_leaves` (an empty RFC 2231 value, a parameter name ending `*` with nothing after it),
+    # which `extractMhtml` restates as the reader's refusal.
+    return isinstance(error, IndexError)
+
+
 def doc_is_unreadable_optional(error, *_):
+    # J103-AY (J103-AR M3): `DocXmlEncodingError` (a `LookupError`) too, as the port's list has it.
     return isinstance(
-        error, (_ET.ParseError, KeyError, OSError, RuntimeError, _zipfile.BadZipFile, _zlib.error)
+        error,
+        (
+            _ET.ParseError,
+            DocXmlEncodingError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            _zipfile.BadZipFile,
+            _zlib.error,
+        ),
     )
 
 
@@ -2850,6 +2964,10 @@ def __getattr__(name):
         # J94-4: the compiled codec's refusal class, so `instanceof FactParseError` in a module
         # compiled in another call is `isinstance` of the class the codec raises.
         from .factfile import FactParseError as value
+    elif name == "_PARSE_JSON_DEPTH":
+        # #316 J103-AX: the name the adapter module's readers held the depth under, now the
+        # generated `jsondepth` module's `PARSE_JSON_DEPTH` (read by tests of the adapter module).
+        value = _parse_json_depth()
     else:
         value = None
     if value is not None:
@@ -2936,92 +3054,6 @@ class _JsReadMap(_JsMap):
         raise TypeError("ts2py: writing a Map an index adapter answered is outside the subset")
 
 
-def _native_bantam_error(error):
-    """A `bantamkit.client.BantamError` the hand-written index raised, as the adapter's
-    `BantamError` (a JS Error a compiled `catch` holds) with the same message."""
-    # J89-5: the class already built when there is one. `__getattr__` builds a NEW class on every
-    # direct call, so a module that imported `BantamError` before the first restatement held a
-    # different class, and its `instanceof BantamError` was false for the restated error.
-    cls = globals().get("BantamError") or __getattr__("BantamError")
-    if isinstance(error, cls):
-        return error
-    return cls(str(error))
-
-
-def _native_meta(front):
-    """J90-2: the reference's `hotindex._secondary` read of a native frontmatter
-    (`load_frontmatter`, `{}` where it refuses or reads no mapping), as values the compiled index
-    reads the way the reference read the Python ones: a mapping a dict (its text keys), a list a
-    list, a string or None itself, and any other scalar opaque (`factcodec._Opaque`: not a
-    string to `strList`, its `str()` to `pyText`, as `[str(x) for x in links]` and `_str_list`
-    read them)."""
-    import yaml
-
-    from ..memory.factcodec import _Opaque, load_frontmatter
-
-    def held(value):
-        if value is None or type(value) is str:
-            return value
-        if type(value) is list:
-            return [held(item) for item in value]
-        if type(value) is dict:
-            return {key: held(item) for key, item in value.items() if type(key) is str}
-        return _Opaque(value)
-
-    try:
-        meta = load_frontmatter(front)
-    except (ValueError, yaml.YAMLError):
-        return {}
-    return held(meta) if isinstance(meta, dict) else {}
-
-
-# J90-2: `hotindex.ts`'s NATIVE_EXTRA_LINE, the `m` flag spelled out (JS's four line terminators).
-_NATIVE_EXTRA_LINE = _re.compile("(?:^|[\n\r\u2028\u2029])[ \t]*(?:tags|links):")
-
-
-def parse_native(path, *_):
-    """`parseNative` (runtime-ts/src/storage/nativefact.ts): `divergence.parse_fact`, which it ports
-    for the native shape (J89-5; kept by the #228 ruling). The name, description, type and body it
-    read, as the object the TypeScript returns; its `MemoryValidationError` (a
-    `bantamkit.client.BantamError`) restated as the adapter's `BantamError` with the same message.
-
-    J90-2: and `meta`, which the generated hot index reads a native file's `links` / `tags` from
-    when the frontmatter names one of them (`NATIVE_EXTRA_LINE`): what the reference's index read
-    them with (`hotindex._secondary`: `load_frontmatter` of the same frontmatter, `_native_meta`),
-    `{}` where that refuses. A frontmatter naming neither key is not read twice: its `meta` is
-    `{}`, which nothing reads.
-
-    J90-PF: and `front`, the frontmatter's text (the second of `split("---\\n", 2)`'s three parts
-    of the file read as `pyReadText` reads it, `""` without them), which the hot index tests for
-    `NATIVE_EXTRA_LINE` instead of reading the file a third time; the TypeScript returns the text
-    it parsed."""
-    from ..client import BantamError as _Native
-    from ..memory.divergence import parse_fact
-
-    if not isinstance(path, str):
-        raise TypeError("ts2py: parseNative of anything but a string path is outside the subset")
-    try:
-        stored = parse_fact(path)
-    except _Native as error:
-        raise _native_bantam_error(error) from None
-    meta = {}
-    try:
-        parts = _pathlib.Path(path).read_text(encoding="utf-8").split("---\n", 2)
-    except (OSError, ValueError):
-        parts = []
-    front = parts[1] if len(parts) == 3 else ""
-    if _NATIVE_EXTRA_LINE.search(front):
-        meta = _native_meta(front)
-    return {
-        "name": stored.name,
-        "description": stored.description,
-        "type": stored.type,
-        "body": stored.body,
-        "meta": meta,
-        "front": front,
-    }
-
-
 _FACTFILE = []
 
 
@@ -3044,8 +3076,9 @@ _PYYAML = []
 
 
 def resolve_implicit_tag(value, *_):
-    """`resolveImplicitTag` (memory/pyyaml.ts): `_generated/pyyaml.py`'s, compiled from it (J103-D4:
-    the contract reader, compiled in the G1 call, asks it whether a plain value is a string)."""
+    """`resolveImplicitTag` (memory/pyyaml.ts): `_generated/pyyaml.py`'s, compiled from it. Two
+    compiled callers ask it whether a plain value is a string: the contract reader (J103-D4,
+    `contractdoc.ts`) and the grants config reader (J103-B2, `grantconfig.ts`, with layers.ts)."""
     if not _PYYAML:
         from . import pyyaml as _yaml
 
@@ -3055,8 +3088,10 @@ def resolve_implicit_tag(value, *_):
 
 def _factcodec():
     # J89-4b: inside the bantamkit package the store reads and writes through
-    # `bantamkit.memory.factcodec` (#315's owner ruling: generated + PyYAML fallback); outside it
-    # (ts2py's own tests) the compiled codec alone. Imported late: factcodec imports the store.
+    # `bantamkit.memory.factcodec` (the compiled codec over Python values, its cache, and since
+    # J103-B1 / owner ruling R5 no PyYAML fallback; the `!!set` hold went in J103-B5, ruling Q4);
+    # outside it (ts2py's own tests) the compiled codec alone. Imported late: factcodec imports
+    # the store.
     try:
         from ..memory import factcodec as codec
     except ImportError:
@@ -3066,8 +3101,9 @@ def _factcodec():
 
 def format_fact(fact, *_):
     """`formatFact` (factfile.ts): in bantamkit, `factcodec.held_fact_text` -- the compiled
-    `format_fact`, then `yaml.safe_dump` where it refuses, over the Python values the fact stands
-    for (an opaque value's own object), so the bytes are `fact_text`'s (J89-4b); elsewhere
+    `format_fact` over the Python values the fact stands for (an opaque value's own object), so
+    the bytes are `fact_text`'s (J89-4b), and a value the codec refuses raises its sentence, as
+    Node's does (J103-B1, owner ruling R5: no `yaml.safe_dump` fallback); elsewhere
     `_generated/factfile.py`'s, compiled from it."""
     codec = _factcodec()
     if codec is None:
@@ -3082,9 +3118,10 @@ def lifecycle_of(meta, *_):
 
 def parse_frontmatter(front, *_):
     """`parseFrontmatter` (factfile.ts): in bantamkit, `factcodec.held_frontmatter` -- what
-    `load_frontmatter` reads (the compiled codec, then PyYAML where it refuses), in the codec's
-    shape, a PyYAML refusal a JS Error with PyYAML's text (J89-4b); elsewhere
-    `_generated/factfile.py`'s, compiled from it."""
+    `load_frontmatter` reads (the compiled codec, cached, in the codec's shape; J89-4b). Since
+    J103-B1 (owner ruling R5) a frontmatter the codec refuses raises its `FactParseError`, as
+    Node's does (a `!!set` value too since J103-B5, owner ruling Q4: the named hold is gone).
+    Elsewhere `_generated/factfile.py`'s, compiled from it."""
     codec = _factcodec()
     if codec is None:
         return _factfile("parse_frontmatter")(front)
@@ -3093,9 +3130,16 @@ def parse_frontmatter(front, *_):
 
 def parse_frontmatter_codec(front, *_):
     """`parseFrontmatterCodec` (factfile.ts, J94-4): `_generated/factfile.py`'s `parse_frontmatter`
-    alone, with no PyYAML fallback (the skill file's reader: owner ruling 2026-11-30, Python as
-    Node), so a frontmatter the codec refuses raises its `FactParseError` as Node's does."""
+    alone, with no PyYAML fallback (the hook's native mirror reads with it, J103-B1), so a
+    frontmatter the codec refuses raises its `FactParseError` as Node's does."""
     return _factfile("parse_frontmatter")(front)
+
+
+def parse_frontmatter_flat(front, *_):
+    """`parseFrontmatterFlat` (factfile.ts, J103-B6): `_generated/factfile.py`'s
+    `parse_frontmatter_flat` alone, the #120 language `parseFrontmatter` had before J103-B6, with
+    no PyYAML fallback (the skill file's reader: owner ruling 2026-11-30, Python as Node)."""
+    return _factfile("parse_frontmatter_flat")(front)
 
 
 def is_text_key(key, *_):
@@ -3128,6 +3172,11 @@ def py_list(value, *_):
 def py_split(text, sep, maxsplit, *_):
     """`pySplit` (factfile.ts): `_generated/factfile.py`'s, compiled from it."""
     return _factfile("py_split")(text, sep, maxsplit)
+
+
+def split_fact_text(text, *_):
+    """`splitFactText` (factfile.ts, J103-B6): `_generated/factfile.py`'s, compiled from it."""
+    return _factfile("split_fact_text")(text)
 
 
 def py_truthy(value=_JS_UNDEFINED, *_):
@@ -3466,13 +3515,20 @@ def _tagged_general(value):
     return out[0]
 
 
-#: J89-5e: the deepest nesting `parse_json` reads, counted as `JSON.parse` nests (each array or
-#: object one level, the outermost included: `[]` is 1, `[[]]` is 2). CPython's own limit is not
-#: one number: 3.11's C scanner is bounded by `sys.getrecursionlimit()` less the caller's frames
-#: (991 at the top level, 978 on the MCP and hook paths, measured), 3.12 and 3.13 read to ~9,994
-#: and 3.14 has no fixed limit. A fixed depth below all of them keeps Python's answer off the
-#: CPython version and its recursion limit (ruled: docs/porting.md, the J89-5d/J89-5e row).
-_PARSE_JSON_DEPTH = 512
+def _parse_json_depth():
+    """J89-5e: the deepest nesting `parse_json` reads, counted as `JSON.parse` nests (each array or
+    object one level, the outermost included: `[]` is 1, `[[]]` is 2). CPython's own limit is not
+    one number: 3.11's C scanner is bounded by `sys.getrecursionlimit()` less the caller's frames
+    (991 at the top level, 978 on the MCP and hook paths, measured), 3.12 and 3.13 read to ~9,994
+    and 3.14 has no fixed limit. A fixed depth below all of them keeps Python's answer off the
+    CPython version and its recursion limit (ruled: docs/porting.md, the J89-5d/J89-5e row).
+
+    It is `PARSE_JSON_DEPTH` of the generated `jsondepth` module (#316 J103-AX, J103-AR M5: spelled
+    once, in `runtime-ts/src/jsondepth.ts`; Node's `parseJson` stops at the same opener), read
+    here when a text is parsed so the adapter module imports no generated module when it loads."""
+    from .jsondepth import PARSE_JSON_DEPTH
+
+    return PARSE_JSON_DEPTH
 
 # A JSON string (an unterminated one runs to the end, as `json.loads` would refuse it there) or
 # one bracket: what `_json_too_deep` steps over to count nesting.
@@ -3481,10 +3537,11 @@ _JSON_NESTING = _re.compile(r'"(?:[^"\\]+|\\.)*"?|[\[\]{}]', _re.DOTALL)
 
 def _json_too_deep(text):
     """True when `json.loads(text)`, reading without a depth limit, would open an array or object
-    `_PARSE_JSON_DEPTH + 1` deep: the text is well-formed up to that opener, which is where a
-    recursive descent with `_PARSE_JSON_DEPTH` levels of stack stops. A text that is malformed
+    `_parse_json_depth() + 1` deep: the text is well-formed up to that opener, which is where a
+    recursive descent with `_parse_json_depth()` levels of stack stops. A text that is malformed
     before it is not too deep; `json.loads` refuses it with its own message. Never recurses."""
-    if text.count("[") + text.count("{") <= _PARSE_JSON_DEPTH:
+    limit = _parse_json_depth()
+    if text.count("[") + text.count("{") <= limit:
         return False
     depth = 0
     for match in _JSON_NESTING.finditer(text):
@@ -3493,7 +3550,7 @@ def _json_too_deep(text):
             continue
         if token in "[{":
             depth += 1
-            if depth > _PARSE_JSON_DEPTH:
+            if depth > limit:
                 cut = match.start()
                 break
         else:
@@ -3520,7 +3577,7 @@ def parse_json(text, *_):
     tagged `PyValue` the TypeScript returns; a malformed text is `PyJSONDecodeError` with CPython's
     message, so a compiled `catch` sees it.
 
-    A text nested past `_PARSE_JSON_DEPTH` (512) is the RangeError `Maximum call stack size
+    A text nested past `PARSE_JSON_DEPTH` (512, `jsondepth.ts`) is the RangeError `Maximum call stack size
     exceeded`, which is what `parseJson`, a recursive descent, throws past its stack: a compiled
     `catch` sees it as it sees Node's (J89-5d, ruled: a crash is a bug; J89-5e, ruled: the depth is
     Python's own, so the answer does not move with the CPython version or its recursion limit).
@@ -3808,106 +3865,11 @@ def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
 
 # ------------------------------------------------------------ J89-5b (#316 G3 U3): layers
 #
-# The grants config is read by PyYAML, as `load_grants` always read it: the orchestrator's ruling
-# on J89-5's stop (option b), following the owner's #315 ruling for fact files. `firstTokenTab`
-# and `parseConfigDocument` (runtime-ts/src/memory/grantconfig.ts) are the port's reduction of
-# `yaml.safe_load`; here they are `yaml.safe_load` itself.
-
-#: PyYAML's own wording for a tab where a token would start (job65/#158), matched exactly as the
-#: reference's `_TAB_PROBLEM` is, so a PyYAML that rewords it falls back to the generic sentence.
-_TAB_PROBLEM = "found character '\\t' that cannot start any token"
-
-# One text's `yaml.safe_load` outcome, `(text, value, error)`: `loadGrants` asks `firstTokenTab`
-# and then `parseConfigDocument` of the same text, and the reference loads it once.
-_GRANT_CONFIG = []
-
-#: J89-5d: the reason `load_grants` gives for a config nested past CPython's recursion limit.
-_GRANT_TOO_DEEP = "the document is nested too deeply to read"
-
-
-class _GrantConfigUnreadable(Exception):
-    """A config `yaml.safe_load` raised on with something other than a `yaml.YAMLError` (J89-5d):
-    refused through the same `invalid memory config <path>: <reason>` sentence."""
-
-
-def _grant_config_load(text):
-    if _GRANT_CONFIG and _GRANT_CONFIG[0][0] == text:
-        return _GRANT_CONFIG[0][1], _GRANT_CONFIG[0][2]
-    import yaml
-
-    value, error = None, None
-    try:
-        value = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        error = e
-    except RecursionError:
-        # J89-5d (ruled: a crash is a bug): a document nested past CPython's limit is refused by
-        # name, as every other config refusal is, instead of leaving `load_grants` raw.
-        error = _GrantConfigUnreadable(_GRANT_TOO_DEEP)
-    except ValueError as e:
-        # J89-5d: a scalar PyYAML resolves but cannot construct (an implicit timestamp such as
-        # `2001-02-30` or `25:00:00`, an int past CPython's 4,300-digit limit) is refused with
-        # CPython's own reason, as a `yaml.YAMLError` is -- 3.12's, which the port spells (J90-P8F:
-        # 3.14 rewrote the timestamp sentences, gh-109798; `stdlib312.pin_datetime_error`).
-        error = _GrantConfigUnreadable(str(_stdlib312().pin_datetime_error(e)))
-    _GRANT_CONFIG[:] = [(text, value, error)]
-    return value, error
-
-
-def first_token_tab(text, *_):
-    """`firstTokenTab` (grantconfig.ts): the 1-based `[line, column]` of the tab PyYAML refused,
-    read off its `ScannerError`'s mark as the reference's `_token_tab` reads it, or null. An
-    exception that is not a `yaml.YAMLError` (the reference never caught one) is raised here, out
-    of `loadGrants`, as it left `load_grants`."""
-    if not isinstance(text, str):
-        raise TypeError("ts2py: firstTokenTab of anything but a string is outside the subset")
-    import yaml.scanner
-
-    try:
-        _, error = _grant_config_load(text)
-    except BaseException:
-        _GRANT_CONFIG.clear()
-        raise
-    if not isinstance(error, yaml.scanner.ScannerError) or error.problem != _TAB_PROBLEM:
-        return None
-    mark = error.problem_mark
-    if mark is None:
-        return None
-    return [mark.line + 1, mark.column + 1]
-
-
-def _config_item(item):
-    # J89-5d: a string holding NUL (PyYAML decodes `"\0"`) names no path, so it is not one: the
-    # validator refuses the list (`extra_stores must be a list of paths`) where `Path.resolve`
-    # raised a raw `ValueError` out of `load_grants`.
-    if isinstance(item, str) and "\0" not in item:
-        return {"kind": "str", "value": item}
-    return {"kind": "other", "value": None}
-
-
-def parse_config_document(text, *_):
-    """`parseConfigDocument` (grantconfig.ts): `yaml.safe_load(text)` as the `ConfigDocument` the
-    compiled validator reads (the adapter row says how each shape converts); a `yaml.YAMLError` is
-    a `_JsError` whose message is `str(e)`, the text `load_grants` interpolates."""
-    if not isinstance(text, str):
-        raise TypeError("ts2py: parseConfigDocument of anything but a string is outside the subset")
-    value, error = _grant_config_load(text)
-    _GRANT_CONFIG.clear()
-    if error is not None:
-        raise _JsError(str(error))
-    if value is None:
-        return {"kind": "null"}
-    if not isinstance(value, dict):
-        return {"kind": "other"}
-    entries = _JsMap()
-    for key, entry in value.items():
-        if type(key) is not str:
-            continue
-        if isinstance(entry, list):
-            entries.set(key, {"kind": "seq", "items": [_config_item(i) for i in entry]})
-        else:
-            entries.set(key, {"kind": "other", "value": None})
-    return {"kind": "mapping", "entries": entries}
+# J103-B2 (owner ruling R5, 2026-12-11): the grants config is no longer read by PyYAML.
+# `runtime-ts/src/memory/grantconfig.ts` is compiled with layers.ts, so `firstTokenTab` and
+# `parseConfigDocument` are generated code and their adapters (`yaml.safe_load`) are retired. Its
+# one import outside the call is the codec's resolver, `resolve_implicit_tag` (one row with the
+# contract reader's, J103-D4; defined beside `extra_of`).
 
 
 def py_is_file(path, *_):
@@ -4085,9 +4047,32 @@ def py_cwd(*_):
     return str(_pathlib.Path.cwd())
 
 
+def _current_user_name():
+    # The account name Node's `os.userInfo().username` gives (libuv: the passwd entry of the
+    # effective uid on POSIX; the process token's user on Windows, where `USERNAME` is what
+    # CPython's `ntpath.expanduser` compares), or None when there is no entry.
+    if _os.name == "nt":
+        return _os.environ.get("USERNAME")
+    import pwd
+
+    try:
+        return pwd.getpwuid(_os.geteuid()).pw_name
+    except KeyError:
+        return None
+
+
 def py_expanduser(path, *_):
-    """`pyExpanduser` (pyfs.ts): `str(Path(path).expanduser())`, its `RuntimeError` included."""
-    return str(_pathlib.Path(path).expanduser())
+    """`pyExpanduser` (pyfs.ts): `str(Path(path).expanduser())`, its `RuntimeError` included.
+
+    J103-B2 (owner ruling 2026-12-11, "same unless forced"; J102-A F19): `~<another user>` is
+    refused with the `RuntimeError` CPython raises for an unknown user, as Node refuses it (Node
+    has no `getpwnam`). `~` and `~<the current user>` expand as before."""
+    p = _pathlib.Path(path)
+    first = p.parts[0] if p.parts else ""
+    if not (p.drive or p.root) and first[:1] == "~" and first != "~":
+        if first[1:] != _current_user_name():
+            raise RuntimeError("Could not determine home directory.")
+    return str(p.expanduser())
 
 
 def py_is_absolute(path, *_):
@@ -4638,7 +4623,7 @@ def _fsync_dir(directory):
     except OSError:
         return
     try:
-        _os.fsync(fd)
+        _uv_fsync(fd)
         retentionFs.syncs += 1
     except OSError:
         pass
@@ -4673,7 +4658,7 @@ class _RetentionFs(_JsObject):
             with open(tmp, "wb") as handle:
                 handle.write(gz)
                 handle.flush()
-                _os.fsync(handle.fileno())
+                _uv_fsync(handle.fileno())
                 self.syncs += 1
             _os.replace(tmp, target)
             _fsync_dir(directory)
@@ -4877,17 +4862,6 @@ def hook_same_store(store, profile, *_):
     `py_realpath` follows), so a cwd holding a lone surrogate CPython cannot encode no longer raises
     `UnicodeEncodeError` here."""
     return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
-
-
-def hook_cut_out(text, n, *_):
-    """`cutOut` (runtime-ts/src/hookio.ts): the first `n` code points (job62 row 7)."""
-    return text[: int(n)]
-
-
-def hook_prompt_chars(prompt, *_):
-    """`promptChars` (runtime-ts/src/hookio.ts): `len(prompt)`, code points (the ruled
-    `promptFingerprint.chars` row; J95-7B)."""
-    return len(prompt)
 
 
 def process_cwd(*_):
@@ -5095,6 +5069,47 @@ def py_write_bytes_exclusive(path, text, *_):
     with _pathlib.Path(path).open("xb") as handle:
         handle.write(text.encode("utf-8"))
     return _JS_UNDEFINED
+
+
+def py_write_exclusive_synced(path, text, newlines, *_):
+    """`pyWriteExclusiveSynced` (pyfs.ts, #351 item 1): `py_write_text_exclusive` (`newlines`) or
+    `py_write_bytes_exclusive`, then the buffer flushed and `os.fsync` of the descriptor before the
+    close, so the rename that follows publishes blocks that are on the disk. The OSError of the
+    open, the write or the fsync is CPython's own, as before."""
+    target = _pathlib.Path(path)
+    if newlines:
+        with target.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            _uv_fsync(handle.fileno())
+    else:
+        with target.open("xb") as handle:
+            handle.write(text.encode("utf-8"))
+            handle.flush()
+            _uv_fsync(handle.fileno())
+    return _JS_UNDEFINED
+
+
+def py_fsync_dir(directory, *_):
+    """`pyFsyncDir` (pyfs.ts, #351 item 1): the reference's `_fsync_dir` (retention), best effort:
+    POSIX only, the directory opened read-only and fsynced, any OSError swallowed; whether a sync
+    was made."""
+    if _os.name == "nt":
+        return False
+    try:
+        fd = _os.open(directory, _os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        _uv_fsync(fd)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            _os.close(fd)
+        except OSError:
+            pass
 
 
 def py_read_bytes_equal(path, text, *_):
@@ -5784,7 +5799,8 @@ def vc_compare_keys(left, right, *_):
 # J97-2 (#316 G9): the update check's seams (`runtime-ts/src/updateseams.ts`, not compiled).
 # The hand-written `bantamkit/updatecheck.py`'s own calls, with U1-U4 (J97-1) as the owner ruled
 # them on 2026-12-10 (J97-L): NaN / Infinity unreadable (U1 as Node), one whitespace set (U2 as
-# Node, U3 as Python), and no raise: a record nested past `_UC_DEPTH_LIMIT` is unreadable (U4).
+# Node, U3 as Python), and no raise (U4): since #316 J103-A3 a record nested past `PARSE_JSON_DEPTH`
+# is unreadable, decided by the generated `loadRecord` before this seam's parse.
 
 #: `RECORD_KEY`: the record key this runtime reads (ruled, J57-5); Node reads `npm`.
 UC_RECORD_KEY = "pypi"
@@ -5804,38 +5820,6 @@ def uc_read_record_text(path, *_):
     return [True, text]
 
 
-#: `RECORD_DEPTH_LIMIT`: the deepest nesting a record may have (U4); CPython 3.12's `json` reads
-#: 9,997 levels and raises `RecursionError` at 9,998.
-_UC_DEPTH_LIMIT = 9997
-
-
-def _uc_nested_deeper_than(text, limit):
-    """Whether `text` nests arrays and objects deeper than `limit` (`nestedDeeperThan`). The
-    bracket count answers most texts in C; only a text with more brackets than `limit` is walked."""
-    if text.count("[") + text.count("{") <= limit:
-        return False
-    depth = 0
-    in_string = False
-    escaped = False
-    for c in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif c == "\\":
-                escaped = True
-            elif c == '"':
-                in_string = False
-        elif c == '"':
-            in_string = True
-        elif c == "[" or c == "{":
-            depth += 1
-            if depth > limit:
-                return True
-        elif c == "]" or c == "}":
-            depth -= 1
-    return False
-
-
 def _uc_no_constant(name):
     raise ValueError(f"{name} is not JSON")
 
@@ -5843,10 +5827,10 @@ def _uc_no_constant(name):
 def uc_parse_record_text(text, *_):
     """`parseRecordText(text)` -> `[parsed, value]`: the hand-written `load_record`'s parse,
     `stdlib312.json_loads(text)`, with `NaN`, `Infinity` and `-Infinity` refused (U1, as
-    `JSON.parse`), and `[False, None]` for a text nested deeper than `_UC_DEPTH_LIMIT` or one
-    the parser raises `ValueError` or `RecursionError` on (U4: neither runtime raises)."""
-    if type(text) is str and _uc_nested_deeper_than(text, _UC_DEPTH_LIMIT):
-        return [False, None]
+    `JSON.parse`), and `[False, None]` for a text the parser raises `ValueError` or
+    `RecursionError` on (U4: neither runtime raises). The depth is the generated `loadRecord`'s
+    (`PARSE_JSON_DEPTH`, #316 J103-A3), checked before this is called; `RecursionError` stays
+    caught as the backstop."""
     try:
         return [True, _stdlib312().json_loads(text, parse_constant=_uc_no_constant)]
     except (ValueError, RecursionError):
@@ -6157,6 +6141,15 @@ def hi_own_command(*_):
 def hi_own_hook_command(*_):
     """`ownHookCommand(options)`: the hand-written `_own_hook_command()`."""
     return _hostinstall()._own_hook_command()
+
+
+def hi_older_commands(*_):
+    """`olderCommands(options)`: the hand-written `_older_commands()`, as `{command, args}` items:
+    the commands an older release of this package wrote for the launcher running now (#316
+    J103-A5; from a virtual environment, the base interpreter `this_command()` named until J97-L).
+    Node's is empty."""
+    older = _hostinstall()._older_commands()
+    return [{"command": command, "args": list(args)} for command, args in older]
 
 
 def hi_hook_line(command, args, *_):
@@ -6565,3 +6558,75 @@ def schema_failure(instance, schema, draft, *_):
     path, message, value = found
     return {"path": path, "message": message, "instance": _tagged(value)}
 
+
+# #351 (J101-1): runtime-ts/src/lockhost.ts, what the checkpoint lock asks of the host.
+
+
+def lock_host_name(*_):
+    """`lockHostName` (lockhost.ts): `os.hostname()`, which is gethostname(2), as
+    `socket.gethostname()` is; '' when it fails."""
+    import socket as _socket
+
+    try:
+        return _socket.gethostname()
+    except OSError:
+        return ""
+
+
+def pid_alive(pid, *_):
+    """`pidAlive` (lockhost.ts): `kill(pid, 0)` — False only for ESRCH, True for a process that
+    exists (EPERM included), None when nothing can be said: Windows (where `os.kill` would
+    TERMINATE the process, so it is never called there) or a pid outside 1..2**31-1."""
+    if _os.name == "nt":
+        return None
+    if isinstance(pid, bool) or not isinstance(pid, (int, float)) or pid != int(pid):
+        return None
+    pid = int(pid)
+    if pid <= 0 or pid > 2147483647:
+        return None
+    try:
+        _os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+_LOCK_BEATS = {}
+_LOCK_BEAT_COUNT = [0]
+
+
+def beat_start(lock, every_ms, *_):
+    """`beatStart` (lockhost.ts): a daemon thread that sets `lock`'s mtime to now every
+    `every_ms` until `beat_stop`, so a live holder is never older than the stale window however
+    long its clock-out takes; Node runs the same loop on a worker thread. A handle, 0 for none."""
+    import threading as _threading
+
+    if isinstance(every_ms, bool) or not isinstance(every_ms, (int, float)) or not every_ms >= 1:
+        return 0
+    stop = _threading.Event()
+    seconds = int(every_ms) / 1000
+
+    def beat():
+        while not stop.wait(seconds):
+            try:
+                _os.utime(lock)
+            except OSError:
+                pass
+
+    _threading.Thread(target=beat, name="bantamkit-lock-beat", daemon=True).start()
+    _LOCK_BEAT_COUNT[0] += 1
+    handle = _LOCK_BEAT_COUNT[0]
+    _LOCK_BEATS[handle] = stop
+    return handle
+
+
+def beat_stop(handle, *_):
+    """`beatStop` (lockhost.ts): stop the beat `handle` started; any other handle does nothing."""
+    stop = _LOCK_BEATS.pop(handle, None)
+    if stop is not None:
+        stop.set()
+    return _JS_UNDEFINED

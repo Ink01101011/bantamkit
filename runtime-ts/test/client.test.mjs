@@ -17,7 +17,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 
 import { BantamError } from '../dist/errors.js';
-import { APIError, OpenAICompatible, TransportError } from '../dist/client.js';
+import { API_KEY_REFUSAL, APIError, OpenAICompatible, TransportError } from '../dist/client.js';
 
 /**
  * A stub that records every raw request and answers from `respond(req, body, n)`, which
@@ -341,6 +341,46 @@ test('the seed is writable after construction and reaches the next request', asy
     c.seed = 11;
     await c.chat([{ role: 'user', content: 'x' }]);
     assert.ok(s.seen[0].body.toString().endsWith(',"seed":11}'));
+  } finally {
+    await s.close();
+  }
+});
+
+// L11 (#316 J103-A3, a security fix): an API key no header can carry is refused before the first
+// attempt, in one BantamError sentence that never quotes it, as Python's `client.py` refuses it.
+// Until J103-A3 Node's own header check threw `TypeError: Invalid character in header content
+// ["authorization"]` for some (the key reached a request attempt and its retries), sent an empty
+// key as `Bearer`, and trimmed a trailing space or tab off the key it sent.
+const L11_MARK = 'L11SECRETMARK';
+const L11_KEYS = ['', `${L11_MARK}\n`, `${L11_MARK}\r`, `${L11_MARK}\u0000x`, `${L11_MARK}\u007f`, `${L11_MARK}\u001f`,
+  `${L11_MARK}\u00e9`, `${L11_MARK}\u4e2d`, `${L11_MARK}\udc80`, `${L11_MARK} `, `${L11_MARK}\t`];
+
+test('an API key a header cannot carry is refused in one sentence, unquoted and unsent (L11)', async () => {
+  const s = await stub(() => [200, OK]);
+  try {
+    for (const apiKey of L11_KEYS) {
+      const waits = [];
+      const c = new OpenAICompatible(s.base, 'm', { apiKey, maxRetries: 3, sleep: noSleep(waits) });
+      const err = await c.chat([{ role: 'user', content: 'x' }]).then(() => null, (e) => e);
+      assert.ok(err instanceof BantamError, JSON.stringify(apiKey));
+      assert.equal(err.constructor, BantamError);
+      assert.equal(err.message, API_KEY_REFUSAL);
+      assert.ok(!String(err).includes(L11_MARK) && !String(err.stack).includes(L11_MARK));
+      assert.equal(err.cause, undefined);
+      assert.deepEqual(waits, []);
+    }
+    assert.equal(s.seen.length, 0);
+  } finally {
+    await s.close();
+  }
+});
+
+test('an API key a header can carry is sent as it is (L11)', async () => {
+  const s = await stub(() => [200, OK]);
+  try {
+    const keys = ['sk a\tb', ' sk-lead', 'sk-~!', 'x'];
+    for (const apiKey of keys) await new OpenAICompatible(s.base, 'm', { apiKey }).chat([{ role: 'user', content: 'x' }]);
+    assert.deepEqual(s.seen.map((q) => q.headers.authorization), keys.map((k) => `Bearer ${k}`));
   } finally {
     await s.close();
   }

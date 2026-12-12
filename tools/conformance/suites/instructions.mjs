@@ -352,7 +352,8 @@ function hook(event, env) {
 
 /** Every string inside a JSON value, joined — a tool's description and every property's. */
 /**
- * Row 58's surface: the operator CLI (`python -m bantamkit.memory` / `bantamkit-memory`) run
+ * Row 58's surface: the operator CLI (`bantamkit-memory` on both runtimes; the Python side is
+ * spawned as `python -m bantamkit.memory`, the same `main` under the same prog, J103-A1) run
  * as `status` over a store whose `archive/` exists and cannot be listed. `archived()` has no
  * MCP caller on either side (grep `mcpserver.py` and `mcp/server.ts`), so the CLI is the only
  * process that ever prints this sentence, and a model that runs the CLI in a shell is the

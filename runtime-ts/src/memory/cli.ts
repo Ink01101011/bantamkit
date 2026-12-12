@@ -6,7 +6,8 @@
  * are **not** agent tools — "lifecycle is an operator decision, not a model decision" —
  * and the sixteen-tool surface holds to it; `compact` is the one exception since job42
  * (`memory_compact`, the on-refusal path the model reaches itself). `runtime-py` made that
- * position coherent in August 2026 by giving the operator `python -m bantamkit.memory`.
+ * position coherent in August 2026 by giving the operator a module CLI (`python -m
+ * bantamkit.memory`, the `bantamkit-memory` console script since J103-A1).
  * `runtime-ts` did not. MEASURED 2026-08-24 before this file existed: `node dist/cli.js -h`
  * and `python -m bantamkit.mcpserver -h` print byte-identical help, neither offers a
  * subcommand, and the maintenance CLI existed only in Python — so an operator who ran
@@ -32,29 +33,21 @@
  * about a Claude Code `statusLine` registration and is unaffected: a host that names one
  * command still names one command.
  *
- * THE ONE STRING THAT CANNOT BE THE SAME
- * --------------------------------------
- * The Python operator types `python -m bantamkit.memory`; the Node operator types
- * `bantamkit-memory`. There is no third spelling that both could use: the reference's `prog`
- * is a Python `-m` invocation and a pure-npm install has no Python in it at all, while
- * `bantamkit-memory` names a console script that CPython does not install. Everything
- * downstream of `prog` moves with it — the usage line, every `…: error:` prefix, and the two
- * remediation sentences that name a command to run (`lint`'s `try:` line and `compact`'s
- * `restore one with:`). Those two are the reason this is a substitution and not a cosmetic
- * difference: printing `python -m bantamkit.memory compact …` to someone holding an npx
- * install would be an instruction they cannot follow.
+ * ONE PROGRAM NAME ON BOTH RUNTIMES (J103-A1, 2026-12-11)
+ * --------------------------------------------------------
+ * Both operators type `bantamkit-memory`. `package.json` declares it as a `bin` and
+ * `runtime-py/pyproject.toml` declares the same console script, so `prog`, the usage line,
+ * every `…: error:` prefix, and the two remediation sentences that name a command to run
+ * (`lint`'s `try:` line and `compact`'s `restore one with:`) are the same bytes on both, and
+ * `tools/conformance/suites/memorycli.mjs` compares them with no substitution.
  *
- * The rule, stated so a conformance case can rule on it and MEASURED at 2026-08-24: the two
- * CLIs produce IDENTICAL BYTES after substituting `python -m bantamkit.memory` ->
- * `bantamkit-memory`, EXCEPT that a usage line long enough to wrap wraps at different
- * points, because the hanging indent argparse computes is `len(prefix) + len(prog) + 1`.
- * Verified both halves: at `COLUMNS=200` all four help forms (`-h`, `status -h`,
- * `restore -h`, `compact -h`) are byte-identical after the substitution and nothing else; at
- * `COLUMNS=80` the ONLY diff in each is the continuation indent (31 columns here against 41
- * there) and, for the top parser, whether the line needed to wrap at all. So the divergence
- * is `prog` and the arithmetic downstream of `prog`, not a second rendering algorithm — a
- * ruling should compare at a width where the line fits, and pin the wrap separately.
- * `PROG` below is the only place the Node spelling appears.
+ * Until J103-A1 the reference's `prog` was `python -m bantamkit.memory`, and this header
+ * called it "the one string that cannot be the same" on the claim that CPython does not
+ * install a `bantamkit-memory` console script. That was a packaging choice, not a platform
+ * fact: the Python distribution simply did not declare one. It does now, and `python -m
+ * bantamkit.memory` still runs there and prints the same `bantamkit-memory` prog. The
+ * 33 rulings that licensed the two spellings and the wrap arithmetic downstream of their
+ * different lengths are gone with it.
  *
  * Scope is deliberately the writable project layer only, exactly as the reference has it.
  * `Memory.layered()` also mounts read-only grants and the profile store, and
@@ -91,7 +84,7 @@ import {
   VALID_TYPES,
 } from './store.js';
 
-/** The Node operator's spelling of the reference's `python -m bantamkit.memory`. */
+/** This CLI's name for itself: the `bin` here and the console script in `runtime-py`. */
 const PROG = 'bantamkit-memory';
 
 /** `SystemExit("...")`: the message on stderr, exit 1. */

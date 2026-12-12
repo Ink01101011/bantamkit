@@ -200,6 +200,8 @@ fn g1_modules_compile_and_answer_like_node() {
         "runtime-ts/src/pricing.ts",
         "runtime-ts/src/jobbudget.ts",
         "runtime-ts/src/assets.ts",
+        // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
+        "runtime-ts/src/jsondepth.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

@@ -1090,31 +1090,27 @@ written; the header of that file carries the numbers.
 
 ## The operator CLI
 
-There is a command line for triggering it without writing Python, and **which
-one you type depends on which install you have.** The Python distribution
-declares one console script, `bantamkit-mcp`, so its operator CLI is `python -m
-bantamkit.memory`; the npm package declares a second bin and its operator CLI is
-`bantamkit-memory`. Same subcommands, same flags, same exit codes, same bytes —
-except for the lines in which the program names itself. There is no third
-spelling, and the reason there is not is the `prog` row of
+There is a command line for triggering it without writing Python, and it is
+**`bantamkit-memory` on both installs**: the npm package declares it as a second
+bin, and the Python distribution declares the same console script beside
+`bantamkit-mcp` (since J103-A1; `python -m bantamkit.memory` runs the same CLI
+and prints the same name). Same subcommands, same flags, same exit codes, same
+bytes, the program's own name included — `tools/conformance/suites/memorycli.mjs`
+compares the two CLIs byte for byte with nothing substituted. Until J103-A1 the
+Python spelling was `python -m bantamkit.memory`; the `prog` row of
 [porting.md](porting.md#where-the-two-runtimes-deliberately-differ)'s divergence
-table; that row is where the reason lives and this page does not restate it.
-
-The synopsis below is written in the Python spelling. On an npm install,
-substitute `bantamkit-memory` for `python -m bantamkit.memory` in every line —
-which is the same substitution `tools/conformance/suites/memorycli.mjs` applies
-before comparing the two CLIs byte for byte.
+table records why that was not a forced difference.
 
 ```
-python -m bantamkit.memory status   [--store PATH | --start DIR] [--budget BYTES]
-python -m bantamkit.memory lint     [...]
-python -m bantamkit.memory compact  [...] [--reserve BYTES]
-python -m bantamkit.memory archived [...]
-python -m bantamkit.memory archive NAME  [...]
-python -m bantamkit.memory restore NAME [...]
-python -m bantamkit.memory list       [--type T] [--outcome error|success] [--status active|done] [...]
-python -m bantamkit.memory candidates [--older-than DAYS] [--apply] [...]
-python -m bantamkit.memory merge --names NAME NAME [NAME ...] --name NEW --type T --description D (--body TEXT | --body-file FILE) [--outcome O] [--status S] [--apply] [...]
+bantamkit-memory status   [--store PATH | --start DIR] [--budget BYTES]
+bantamkit-memory lint     [...]
+bantamkit-memory compact  [...] [--reserve BYTES]
+bantamkit-memory archived [...]
+bantamkit-memory archive NAME  [...]
+bantamkit-memory restore NAME [...]
+bantamkit-memory list       [--type T] [--outcome error|success] [--status active|done] [...]
+bantamkit-memory candidates [--older-than DAYS] [--apply] [...]
+bantamkit-memory merge --names NAME NAME [NAME ...] --name NEW --type T --description D (--body TEXT | --body-file FILE) [--outcome O] [--status S] [--apply] [...]
 ```
 
 With neither `--store` nor `--start`, it resolves the project store the same way
@@ -1173,12 +1169,14 @@ This is the one capability the `memory-keeper` plugin had that this CLI lacked.
 already here, which is why the fold was this subcommand and nothing else.
 
 The next two transcripts were run against a seeded 12-fact store, **from the
-Python install** — the repo venv activated, so `python` is `.venv/bin/python`:
+Python install** — the repo venv activated. They were taken as `python -m
+bantamkit.memory`; since J103-A1 the CLI's name is `bantamkit-memory` in the
+command and in every line that prints it, and only those bytes moved:
 
 ```console
-$ python -m bantamkit.memory lint --store .bantamkit/memory --budget 900
+$ bantamkit-memory lint --store .bantamkit/memory --budget 900
 lint: FAIL — index is 1189 bytes, budget is 900
-  try: python -m bantamkit.memory compact --store .bantamkit/memory --budget 900
+  try: bantamkit-memory compact --store .bantamkit/memory --budget 900
 $ echo $?
 1
 ```
@@ -1187,7 +1185,7 @@ $ echo $?
 byte arithmetic and the command that brings one back:
 
 ```console
-$ python -m bantamkit.memory compact --store .bantamkit/memory --budget 900
+$ bantamkit-memory compact --store .bantamkit/memory --budget 900
 compacted 4 fact(s)
 index: 1189 -> 775 bytes (budget 900, target 783, reserve 117, headroom 125)
 archived -> .bantamkit/memory/archive
@@ -1195,7 +1193,7 @@ archived -> .bantamkit/memory/archive
   ci-runner-is-macos-only (project, 99 bytes)
   conformance-runner-entrypoint (reference, 101 bytes)
   event-log-is-off-by-default (project, 110 bytes)
-restore one with: python -m bantamkit.memory restore <name> --store .bantamkit/memory
+restore one with: bantamkit-memory restore <name> --store .bantamkit/memory
 ```
 
 That report is the point. `archive/` is a directory nothing reads back on its own,
@@ -1240,7 +1238,7 @@ type, outcome (`-` when none), status (`active` when none), description. The hea
 below as `<store>/facts` because the real one is an absolute path:
 
 ```console
-$ python -m bantamkit.memory list --store .bantamkit/memory
+$ bantamkit-memory list --store .bantamkit/memory
 facts: 3 (<store>/facts)
 bad-one	feedback	error	active	the deploy pipeline crashed on rollout
 f-word	feedback	-	active	close issues when done
@@ -1263,7 +1261,7 @@ It is a dry run unless `--apply` is given. `--apply` archives each listed fact b
 already archived (exit 1).
 
 ```console
-$ python -m bantamkit.memory candidates --store .bantamkit/memory
+$ bantamkit-memory candidates --store .bantamkit/memory
 archive candidates: 1 (<store>/facts)
 p-done	status: done	a finished thing
 dry run; rerun with --apply to archive these 1
@@ -1283,7 +1281,7 @@ facts, a missing name, `--name` being one of the merged facts, a `--name` that i
 live or archived, or a new fact that duplicates a live fact it does not consume.
 
 ```console
-$ python -m bantamkit.memory merge --names bad-one good-one --name rollout-pattern --type feedback --description "the rollout pattern" --body "always stage" --store .bantamkit/memory
+$ bantamkit-memory merge --names bad-one good-one --name rollout-pattern --type feedback --description "the rollout pattern" --body "always stage" --store .bantamkit/memory
 consumes:
   bad-one	feedback	the deploy pipeline crashed on rollout
   good-one	feedback	staged rollout finished without incident
@@ -1608,6 +1606,14 @@ covers unparsable YAML, a top-level value that is not a mapping, an
 or is not a directory, and a `config.yaml` that is itself a directory. The two are
 distinct sentences (job65, #184): `granted store does not exist: <path> (from
 <config>)` and `granted store is not a directory: <path> (from <config>)`.
+
+**Where a refusal is seen (J103-B7, owner ruling 2026-12-12).** The MCP server refuses to start
+(`bantamkit-mcp: <sentence>`, exit 1). The hooks say it to the user once per session as a Claude
+Code `systemMessage` (`bantamkit refuses this project's memory grants config, so the MCP server
+cannot start with it and prompts get no recalled memory until it is fixed: <sentence>`), and a
+prompt gets no recalled memory until the config is fixed: a refused config is never read as no
+grants. A config broken while a server runs is reported by `bantamkit_status`. See `docs/hooks.md`,
+*A refused grants config is said to the user*.
 
 **A tab where YAML would start a token is refused (job65, #158).** YAML indents with
 spaces, and PyYAML refuses every tab outside a quoted scalar or a comment — leading

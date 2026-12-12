@@ -36,6 +36,7 @@ import { join } from 'node:path';
 import { AssetNotFound, assetsRoot } from '../assets.js';
 import type { EventLog } from '../eventlog.js';
 import { Memory } from '../memory/component.js';
+import { grantsCondition as grantsConditionOf, type StoreBinding } from '../memory/layers.js';
 import { INDEX_PRESSURE_PERCENT } from '../memory/store.js';
 import { statusLine } from '../memory/usage.js';
 import { statusLine as queriesStatusLine } from '../memory/queries.js';
@@ -236,19 +237,20 @@ export function unreadableLayerCondition(memory: Memory): Condition | null {
 /**
  * The index is nearly as big as the budget that has to hold it.
  *
- * THE REMEDY NAMES THE COMMAND *THIS* INSTALL PROVIDES, and that is the one place this
- * sentence is allowed to differ from `mcpserver.py`'s. The reference spells
- * `python -m bantamkit.memory compact`; a pure-npm install has no `bantamkit.memory` module
- * and no interpreter to run it with, so printing that here would hand the operator a command
- * that cannot run. `runtime-ts` ships the same lifecycle as the `bantamkit-memory` bin
- * (`src/memory/cli.ts`), so that is what is named. Ruled in `docs/porting.md`'s divergence
- * table and pinned on both sides by `tools/conformance/suites/wire.mjs`.
+ * THE REMEDY NAMES `bantamkit-memory compact`, the same sentence as `mcpserver.py`'s. Both
+ * installs provide that command: the npm `bin` here (`src/memory/cli.ts`) and the console
+ * script `runtime-py/pyproject.toml` declares there. Until J103-A1 the reference spelled
+ * `python -m bantamkit.memory compact` and this sentence was ruled different on the claim that
+ * the Python install has no `bantamkit-memory`; that was a packaging choice, not a platform
+ * fact, so both now name one command and `tools/conformance/suites/wire.mjs` compares the
+ * sentence with no substitution.
  *
  * IT IS A LITERAL AND NOT AN IMPORT, exactly as the reference's is. `memory/cli.ts`'s `PROG`
  * is the CLI's own name for itself and the MCP server does not import that module — the
  * coupling is held from the OUTSIDE instead, by `runtime-ts/test/server.test.mjs` here and by
  * `tests/test_status_surface.py`'s
- * `test_the_index_remedy_names_the_command_this_install_actually_provides` there.
+ * `test_the_index_remedy_names_the_command_this_install_actually_provides` and
+ * `test_the_command_the_remedy_names_is_a_console_script_this_package_declares` there.
  *
  * WHAT THE REMEDY DOES NOT PROMISE. `index-budget-low` fires at >= 90% of budget, while
  * `compact` archives only while the index is above `budget - reserve` and `reserve` defaults
@@ -403,6 +405,29 @@ export function degradedConditions(memory: Memory, log: EventLog): Condition[] {
     eventLogCondition(log),
     installSourceCondition(currentInstallOrNull()),
   ].filter((condition): condition is Condition => condition !== null);
+}
+
+/**
+ * J103-B7 (owner ruling 2026-12-12): the grants config beside the bound project store, read
+ * NOW, is refused. A running server read it at start and could not have started on a refused
+ * one, so this is a config broken since: the next start refuses, and the prompt hook recalls
+ * nothing meanwhile. The sentence is `grantsRefusedNotice`, the one the hooks show.
+ *
+ * ON DEMAND ONLY (`reportConditions`), never on the per-call footer: reading the config parses
+ * a file and resolves every grant, which `degradedConditions`' cost (no file opened, nothing
+ * parsed) excludes. A memory bound with `--store` has no binding, reads no grants and has none.
+ * `binding` is read by element access, as `unreadableLayerCondition` reads `layers`.
+ */
+export function grantsCondition(memory: Memory): Condition | null {
+  // J103-BX (m6): the decision is `layers.ts`'s `grantsCondition`, compiled for Python too.
+  const binding = memory['binding'] as StoreBinding | null;
+  return grantsConditionOf(binding === null ? null : binding.path);
+}
+
+/** What `bantamkit_status` (tool and prompt) reports: `degradedConditions`, then `grantsCondition`. */
+export function reportConditions(memory: Memory, log: EventLog): Condition[] {
+  const grants = grantsCondition(memory);
+  return grants === null ? degradedConditions(memory, log) : [...degradedConditions(memory, log), grants];
 }
 
 /**

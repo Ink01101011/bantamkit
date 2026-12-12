@@ -24,7 +24,8 @@
  * `archived` and `lint` remain operator-only, as `docs/memory.md` rules.
  *
  * What the trace could not see is the OTHER surface. `runtime-py` gives the operator that
- * decision at `python -m bantamkit.memory`; `runtime-ts` gave them nothing, so an operator
+ * decision at its memory CLI (then `python -m bantamkit.memory`, `bantamkit-memory` on both
+ * runtimes since J103-A1); `runtime-ts` gave them nothing, so an operator
  * who ran `npx bantamkit-mcp` and nothing else could not compact, could not lint, and could
  * not restore an archived fact. A position that hands lifecycle to an operator and ships
  * half its runtimes without a lever is not a position. `memory/cli.ts` is that lever and
@@ -53,9 +54,9 @@ import {
   lifecycleOf,
   parseFrontmatter,
   pyList,
-  pySplit,
   pyStrip,
   pyTruthy,
+  splitFactText,
   todayLocal,
   VALID_OUTCOMES,
 } from './factfile.js';
@@ -927,8 +928,8 @@ export function jaccard(a: Set<string>, b: Set<string>): number {
  * `_facts` does no type check: `meta["name"]` is whatever the YAML resolved to, and the
  * store then interpolates it into the index line, the token text and the FILE PATH. For
  * `None` Python writes `None` and JS would write `null` — a different index line and a
- * different file on disk from the same store. Only `null` is reproduced; see the ruling in
- * `tools/conformance/suites/store.mjs` for the sequence case, which is left differing.
+ * different file on disk from the same store. Only `null` is reproduced. A `name` that is a
+ * list or a mapping never reaches here: `readFact` refuses the file (J103-B3).
  *
  * Exported for `component._format`, which interpolates the same three fields into the line a
  * model reads. Two spellings of one coercion is how the index line and the recall line would
@@ -1287,10 +1288,27 @@ export class MemoryStore {
     keywords: readonly string[] = [],
     outcome: string | null = null,
     status: string | null = null,
-    dupExempt: readonly string[] = [],
   ): SaveResult {
-    // `dupExempt` is `merge`'s and nobody else's: the facts a merge consumes are still live
-    // while it saves, and they cannot be what the new fact duplicates (J73-6).
+    return this.saveExempt(type, name, description, body, links, keywords, outcome, status, []);
+  }
+
+  /**
+   * `save`, with the names the duplicate check passes over: `merge`'s and nobody else's, so it
+   * is private (#316 J103-A3, J102-C row 7: Python's is the keyword-only `_dup_exempt`, and the
+   * Python shim reaches this through the same private name). The facts a merge consumes are still
+   * live while it saves, and they cannot be what the new fact duplicates (J73-6).
+   */
+  private saveExempt(
+    type: string,
+    name: string,
+    description: string,
+    body: string,
+    links: readonly string[],
+    keywords: readonly string[],
+    outcome: string | null,
+    status: string | null,
+    dupExempt: readonly string[],
+  ): SaveResult {
     this.ensureDirs();
     if (!(VALID_TYPES as readonly string[]).includes(type)) {
       throw new MemoryValidationError(
@@ -1714,7 +1732,7 @@ export class MemoryStore {
     }
     linkedFrom.sort(cmpCodepoint);
     if (apply) {
-      const saved = this.save(type, name, description, fullBody, links, [], outcome, status, distinct);
+      const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct);
       if (saved.status === 'duplicate') {
         // a fact landed between the check above and the save
         throw new MemoryValidationError(
@@ -2634,7 +2652,8 @@ export class MemoryStore {
         throw e;
       }
 
-      const parts = pySplit(text, '---\n', 2);
+      // J103-B6: the closing fence is a `---` line (`splitFactText`), not a `---` ending a line.
+      const parts = splitFactText(text);
       if (parts.length !== 3) {
         throw malformed(`not enough values to unpack (expected 3, got ${parts.length})`);
       }
@@ -2653,7 +2672,28 @@ export class MemoryStore {
       const alias = lifecycleOf(meta);
       // Only when `type` is ABSENT: a `type:` holding null was read by 0.36.1 and still is.
       if (!('type' in meta) && alias.type === null) throw malformed("'type'");
-      const name = meta['name'] as FactValue;
+      // J103-B3 (J102-A F5): a `name` that is a list or a mapping makes the file malformed on
+      // both runtimes. It used to be read and interpolated, as `['a', 'b']` by Python and `a,b`
+      // by JS, into the index line and the file path; a scalar (`7`, `true`, `null`, a date)
+      // is still read as before.
+      const rawName = meta['name'];
+      if (!(rawName === null || typeof rawName === 'string' || rawName instanceof PyScalar)) {
+        throw malformed('name is not a scalar');
+      }
+      // J103-BX (J103-BR M1): the same for `description` and `type` (top level, or the
+      // memory-keeper `metadata.type` it falls back to). WAS: read, and rendered as text by each
+      // runtime's own `str()` (`['a', 'b']`, `{'a': 'b'}`) or `String()` (`a,b`, `[object Object]`)
+      // into the index, recall and list, and `type: [project]` passed Node's lint (`'project'`)
+      // where Python's refused it. NOW malformed on both runtimes, as `name` since J103-B3.
+      const rawDescription = meta['description'];
+      if (!(rawDescription === null || typeof rawDescription === 'string' || rawDescription instanceof PyScalar)) {
+        throw malformed('description is not a scalar');
+      }
+      const rawType = alias.type as unknown;
+      if (!(rawType === null || typeof rawType === 'string' || rawType instanceof PyScalar)) {
+        throw malformed('type is not a scalar');
+      }
+      const name = rawName as FactValue;
       const stamps: Record<string, FactValue | FactValue[] | undefined> = {};
       for (const key of ['created', 'last_recalled']) {
         const raw = meta[key] as FactValue | FactValue[] | undefined;
@@ -2689,13 +2729,23 @@ export class MemoryStore {
           );
         }
       }
-      const links = pyList(meta['links'] as FactValue | FactValue[] | undefined);
+      // J103-BX (J103-BR, a defect older than job B): a `links` holding a non-zero number, `true`
+      // or a date made `list()` raise `TypeError: 'int' object is not iterable` out of every read
+      // AND out of `save`, on both runtimes (`facts` skips only the store's own errors), so one
+      // hand-edited file stopped every save (#120). NOW that file is malformed, like the others.
+      const rawLinks = meta['links'];
+      if (rawLinks instanceof PyScalar) {
+        if (rawLinks.truthy) throw malformed('links is not a list');
+      }
+      const links = pyList(rawLinks as FactValue | FactValue[] | undefined);
       // #199: absent is `[]`; any other shape — a scalar, `null`, a list holding a non-string
       // — refuses the file with the reference's sentence, after the required keys and `links`.
       const keywords = 'keywords' in meta ? meta['keywords'] : [];
       if (!(Array.isArray(keywords) && keywords.every((k) => typeof k === 'string'))) {
         throw new MemoryValidationError(`fact '${pyText(name)}' in ${file}: keywords must be a list of strings`);
       }
+      // J103-BX (m5): built once (it was built twice, for the test and for the value).
+      const extra = extraOf(meta);
       return {
         name,
         description,
@@ -2704,7 +2754,7 @@ export class MemoryStore {
         links,
         keywords: [...(keywords as string[])],
         // #199 Task 6: every key the store does not own, in file order; absent when none.
-        ...(extraOf(meta).length > 0 ? { extra: extraOf(meta) } : {}),
+        ...(extra.length > 0 ? { extra } : {}),
         last_recalled: (stamps['last_recalled'] as FactValue) ?? null,
         // `or`, not `??`: every FALSY value falls back to the mtime, and that is now more
         // than the empty string — `created: 0`, `created: false` and `created: 0.0` are all

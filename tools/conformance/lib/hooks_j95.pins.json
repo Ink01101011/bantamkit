@@ -550,7 +550,7 @@
   }
  },
  "f1/session-start/cwd-holding-a-nul": {
-  "py": {
+  "pin": {
    "exit": 0,
    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
    "log": [
@@ -590,51 +590,10 @@
    "files": {
     "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
    }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[bantamkit] Toolbox is live: mcp__bantamkit__memory_recall reads the body of any fact above; memory_save stores a durable lesson (feedback|user|project|reference — never something derivable from the repo). Repeat reads of an unchanged file are refused once by the filegraph hook; a save nudge fires once at session end when nothing was saved.\"}}",
-   "log": [
-    {
-     "event": "SessionStart",
-     "warn": "[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
-    },
-    {
-     "event": "SessionStart",
-     "warn": "queries: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
-    },
-    {
-     "event": "SessionStart",
-     "source": "startup",
-     "cwd": "<BED>/Proj/a\u0000b",
-     "bytes": 344,
-     "touchBytes": 0,
-     "profileFacts": 0,
-     "profileInjected": 0,
-     "profileDropped": [],
-     "dropRule": "durable types first, then most recently recalled (else created) first, then name",
-     "nativeBranch": "unknown",
-     "nativeTried": [
-      "env",
-      "settings",
-      "transcript"
-     ],
-     "nativeDir": null,
-     "storeScope": null,
-     "skillAuditBytes": 0,
-     "skillProposeBytes": 0,
-     "updateState": null,
-     "updateProbe": "<RULED>",
-     "updateBytes": 0
-    }
-   ],
-   "files": {
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
-   }
   }
  },
  "f1/user-prompt/cwd-holding-a-nul": {
-  "py": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": [
@@ -647,24 +606,10 @@
     "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
     "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
    }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "error",
-     "error": "OSError: [Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>/P...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
-    }
-   ],
-   "files": {
-    "hooks/ledger-s1.turn.json": "{\"seq\":0,\"status\":{}}",
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
-   }
   }
  },
  "f1/stop/cwd-holding-a-nul": {
-  "py": {
+  "pin": {
    "exit": 0,
    "stdout": "",
    "log": [
@@ -673,21 +618,6 @@
      "action": "dream-skip",
      "reason": "unresolved-store",
      "error": "lstat: embedded null character in path"
-    }
-   ],
-   "files": {
-    "update-check.json": "{<CHECKED_AT>,\"npm\":{\"latest\":\"0.0.0\"}}"
-   }
-  },
-  "nd": {
-   "exit": 0,
-   "stdout": "",
-   "log": [
-    {
-     "event": "Stop",
-     "action": "dream-skip",
-     "reason": "unresolved-store",
-     "error": "[Errno 0] ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '<BED>/Proj/a\\x...: '<BED>/Proj/a\\x00b/.bantamkit/memory'"
     }
    ],
    "files": {

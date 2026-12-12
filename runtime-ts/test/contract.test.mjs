@@ -626,3 +626,19 @@ test('an int token past 4,300 digits is CPython\'s ValueError at that token (J10
   assert.equal(contract.schemaError(`{"a": ${'1'.repeat(4300)}}`, { type: 'object' }), null);
   assert.equal(contract.schemaError(`[${big}.5]`, {}), null);
 });
+
+// M6 (#316 J103-AY): an answer nested past `PARSE_JSON_DEPTH` (512) is refused before it is
+// parsed, in one sentence on both runtimes; until J103-AY this side threw RangeError past ~1,600
+// and the reference raised RecursionError past CPython's limit. 512 levels are still read. Since
+// J103-DM (C10's class, the contract compiled) the refusal is named `ValueError` here as there.
+test('an answer nested past 512 is refused in one sentence by extractJson and schemaError (M6)', () => {
+  const sentence = 'output is nested too deeply (more than 512 levels), so this refuses to read it';
+  for (const depth of [513, 1600, 20000]) {
+    const deep = '['.repeat(depth) + ']'.repeat(depth);
+    assert.throws(() => contract.extractJson(`here: ${deep}`), (e) => e.name === 'ValueError' && e instanceof pyjson.PyValueError && e.message === sentence, `${depth}`);
+    assert.equal(contract.schemaError(deep, js({ type: 'array' })), `output was not parseable JSON: ${sentence}`);
+  }
+  const ok = '['.repeat(512) + ']'.repeat(512);
+  assert.notEqual(contract.extractJson(ok), undefined);
+  assert.equal(contract.schemaError(ok, js({ type: 'array' })), null);
+});

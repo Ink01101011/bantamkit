@@ -57,6 +57,7 @@ import { randomBytes } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -120,6 +121,106 @@ const STRERROR: Record<string, string> = {
 };
 
 /**
+ * `os.strerror` on macOS for every OTHER errno CPython's `errno.errorcode` names there (#316
+ * J103-AY, J103-AR m1): 86 names, GENERATED on CPython 3.12.13, macOS-27.2.1-arm64-arm-64bit, by
+ * `{n: os.strerror(getattr(errno, n)) for n in errno.errorcode.values()}`, less the names
+ * `STRERROR` already carries (whose wordings that run matched, all 20). Until then an
+ * errno outside `STRERROR` printed libuv's message after its own code: `[Errno 69] EDQUOT:
+ * EDQUOT: ...` where CPython prints `[Errno 69] Disc quota exceeded`. Keyed on darwin because
+ * these wordings are BSD's and glibc's differ for many (Linux is unmeasured here: no Linux
+ * CPython on the machine that generated this); elsewhere such an errno falls back to libuv's
+ * description, with its code and syscall taken off (`asPyOSError`).
+ */
+const STRERROR_DARWIN: Record<string, string> = {
+  EADDRINUSE: 'Address already in use',
+  EADDRNOTAVAIL: "Can't assign requested address",
+  EAFNOSUPPORT: 'Address family not supported by protocol family',
+  EAGAIN: 'Resource temporarily unavailable',
+  EALREADY: 'Operation already in progress',
+  EAUTH: 'Authentication error',
+  EBADARCH: 'Bad CPU type in executable',
+  EBADEXEC: 'Bad executable (or shared library)',
+  EBADMACHO: 'Malformed Mach-o file',
+  EBADMSG: 'Bad message',
+  EBADRPC: 'RPC struct is bad',
+  EBUSY: 'Resource busy',
+  ECANCELED: 'Operation canceled',
+  ECHILD: 'No child processes',
+  ECONNABORTED: 'Software caused connection abort',
+  ECONNREFUSED: 'Connection refused',
+  ECONNRESET: 'Connection reset by peer',
+  EDEADLK: 'Resource deadlock avoided',
+  EDESTADDRREQ: 'Destination address required',
+  EDEVERR: 'Device error',
+  EDOM: 'Numerical argument out of domain',
+  EDQUOT: 'Disc quota exceeded',
+  EFTYPE: 'Inappropriate file type or format',
+  EHOSTDOWN: 'Host is down',
+  EHOSTUNREACH: 'No route to host',
+  EIDRM: 'Identifier removed',
+  EILSEQ: 'Illegal byte sequence',
+  EINPROGRESS: 'Operation now in progress',
+  EINTR: 'Interrupted system call',
+  EISCONN: 'Socket is already connected',
+  EMLINK: 'Too many links',
+  EMSGSIZE: 'Message too long',
+  EMULTIHOP: 'EMULTIHOP (Reserved)',
+  ENEEDAUTH: 'Need authenticator',
+  ENETDOWN: 'Network is down',
+  ENETRESET: 'Network dropped connection on reset',
+  ENETUNREACH: 'Network is unreachable',
+  ENOATTR: 'Attribute not found',
+  ENOBUFS: 'No buffer space available',
+  ENODATA: 'No message available on STREAM',
+  ENODEV: 'Operation not supported by device',
+  ENOEXEC: 'Exec format error',
+  ENOLCK: 'No locks available',
+  ENOLINK: 'ENOLINK (Reserved)',
+  ENOMSG: 'No message of desired type',
+  ENOPOLICY: 'Policy not found',
+  ENOPROTOOPT: 'Protocol not available',
+  ENOSR: 'No STREAM resources',
+  ENOSTR: 'Not a STREAM',
+  ENOSYS: 'Function not implemented',
+  ENOTBLK: 'Block device required',
+  ENOTCONN: 'Socket is not connected',
+  ENOTRECOVERABLE: 'State not recoverable',
+  ENOTSOCK: 'Socket operation on non-socket',
+  ENOTSUP: 'Operation not supported',
+  ENOTTY: 'Inappropriate ioctl for device',
+  ENXIO: 'Device not configured',
+  EOPNOTSUPP: 'Operation not supported on socket',
+  EOVERFLOW: 'Value too large to be stored in data type',
+  EOWNERDEAD: 'Previous owner died',
+  EPFNOSUPPORT: 'Protocol family not supported',
+  EPIPE: 'Broken pipe',
+  EPROCLIM: 'Too many processes',
+  EPROCUNAVAIL: 'Bad procedure for program',
+  EPROGMISMATCH: 'Program version wrong',
+  EPROGUNAVAIL: 'RPC prog. not avail',
+  EPROTO: 'Protocol error',
+  EPROTONOSUPPORT: 'Protocol not supported',
+  EPROTOTYPE: 'Protocol wrong type for socket',
+  EPWROFF: 'Device power is off',
+  EQFULL: 'Interface output queue is full',
+  ERANGE: 'Result too large',
+  EREMOTE: 'Too many levels of remote in path',
+  ERPCMISMATCH: 'RPC version wrong',
+  ESHLIBVERS: 'Shared library version mismatch',
+  ESHUTDOWN: "Can't send after socket shutdown",
+  ESOCKTNOSUPPORT: 'Socket type not supported',
+  ESPIPE: 'Illegal seek',
+  ESRCH: 'No such process',
+  ESTALE: 'Stale NFS file handle',
+  ETIME: 'STREAM ioctl timeout',
+  ETIMEDOUT: 'Operation timed out',
+  ETOOMANYREFS: 'Too many references: can\'t splice',
+  ETXTBSY: 'Text file busy',
+  EUSERS: 'Too many users',
+  EXDEV: 'Cross-device link',
+};
+
+/**
  * The four of those nineteen where the WINDOWS C runtime says something else.
  *
  * `os.strerror` is the CRT's `strerror`, and the UCRT's table is not glibc's. MEASURED
@@ -139,7 +240,8 @@ const STRERROR_WINDOWS: Record<string, string> = {
 };
 
 /** The errno names this port claims to render in CPython's words. The suite reads it. */
-export const STRERROR_NAMES: readonly string[] = Object.keys(STRERROR);
+export const STRERROR_NAMES: readonly string[] =
+  process.platform === 'darwin' ? [...Object.keys(STRERROR), ...Object.keys(STRERROR_DARWIN)] : Object.keys(STRERROR);
 
 /**
  * `os.strerror` for one errno NAME — the table alone, with no Windows arm in front of it.
@@ -151,7 +253,8 @@ export const STRERROR_NAMES: readonly string[] = Object.keys(STRERROR);
  */
 export function pyStrerror(code: string): string | undefined {
   if (process.platform === 'win32' && code in STRERROR_WINDOWS) return STRERROR_WINDOWS[code];
-  return STRERROR[code];
+  if (process.platform === 'darwin' && Object.hasOwn(STRERROR_DARWIN, code)) return STRERROR_DARWIN[code];
+  return Object.hasOwn(STRERROR, code) ? STRERROR[code] : undefined;
 }
 
 /**
@@ -163,17 +266,25 @@ export function pyStrerror(code: string): string | undefined {
  * CPython's does. Anything not listed stays `OSError`, which is also CPython's default.
  */
 const OSERROR_SUBCLASS: Record<string, string> = {
+  // J103-AY: EALREADY, ECONNABORTED, ECONNREFUSED, ECONNRESET, EINPROGRESS, ESHUTDOWN, ETIMEDOUT added from CPython 3.12.13's errnomap, measured with STRERROR_DARWIN.
   EACCES: 'PermissionError',
   EAGAIN: 'BlockingIOError',
+  EALREADY: 'BlockingIOError',
   ECHILD: 'ChildProcessError',
+  ECONNABORTED: 'ConnectionAbortedError',
+  ECONNREFUSED: 'ConnectionRefusedError',
+  ECONNRESET: 'ConnectionResetError',
   EEXIST: 'FileExistsError',
+  EINPROGRESS: 'BlockingIOError',
   EINTR: 'InterruptedError',
   EISDIR: 'IsADirectoryError',
   ENOENT: 'FileNotFoundError',
   ENOTDIR: 'NotADirectoryError',
   EPERM: 'PermissionError',
   EPIPE: 'BrokenPipeError',
+  ESHUTDOWN: 'BrokenPipeError',
   ESRCH: 'ProcessLookupError',
+  ETIMEDOUT: 'TimeoutError',
 };
 
 /**
@@ -567,8 +678,41 @@ export function asPyOSError(
   const strerror =
     (winerror === null ? pyStrerror(finalCode) : WINERROR[winerror]) ??
     pyStrerror(finalCode) ??
-    `${finalCode}: ${e?.message ?? 'unknown error'}`;
+    libuvDescription(finalCode, e);
   return new PyOSError(finalErrno, finalCode, strerror, filename, filename2, winerror);
+}
+
+/**
+ * libuv's own description of an errno no table here carries: its message with the code in front
+ * (`EDQUOT: `) and the call behind (`, open '<p>'`) taken off, since `PyOSError` prints the code's
+ * number and the file itself. It printed `<CODE>: <CODE>: <description>, <call> '<p>': '<p>'`
+ * (J103-AR m1; #316 J103-AY).
+ */
+function libuvDescription(code: string, e: NodeFsError | undefined): string {
+  let text = typeof e?.message === 'string' ? e.message : 'unknown error';
+  if (text.startsWith(`${code}: `)) text = text.slice(code.length + 2);
+  if (typeof e?.syscall === 'string') {
+    const at = text.lastIndexOf(`, ${e.syscall}`);
+    if (at > 0) text = text.slice(0, at);
+  }
+  return text;
+}
+
+/**
+ * The text CPython's `str(e)` gives for the error a Node `fs` call threw (J103-A2): a libuv
+ * rejection (a numeric `errno`, a string `code` and `syscall`) restated through `asPyOSError`, so
+ * `EACCES: permission denied, open '<p>'` reads `[Errno 13] Permission denied: '<p>'`; anything
+ * else (a `PyOSError` already, Node's own `ERR_INVALID_ARG_VALUE` TypeError, a JS error) keeps its
+ * message. `fallbackPath` names the file for a call whose rejection carries no path (a `read` of
+ * a directory: `EISDIR`). For the Node-only seams that print an OS error where the Python half
+ * prints `str(OSError)`: the hooks' `message` and the host installer's refusals.
+ */
+export function pyOSErrorMessage(error: unknown, fallbackPath?: string): string {
+  const e = error as NodeFsError & { syscall?: unknown };
+  if (e instanceof Error && typeof e.errno === 'number' && typeof e.code === 'string' && typeof e.syscall === 'string') {
+    return asPyOSError(error, fallbackPath).message;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 // -------------------------------------------------------------------------- utf-8 text
@@ -827,6 +971,63 @@ export function pyWriteBytesExclusive(path: string, text: string): void {
     writeFileSync(path, Buffer.from(text, 'utf8'), { flag: 'wx' });
   } catch (e) {
     throw asPyOSError(e, path, undefined, 'crt');
+  }
+}
+
+/**
+ * #351 item 1: `pyWriteTextExclusive` (`durable` false: `pyWriteBytesExclusive`) made durable — the
+ * same O_EXCL create and the same bytes, then `os.fsync` of the file before it is closed, so the
+ * rename that follows never publishes a name whose blocks a power cut can still lose. Every byte
+ * is written or a `PyOSError` is thrown (CPython's buffered writer writes all or raises); a failed
+ * fsync is CPython's OSError with no filename, which the caller puts its own path into.
+ */
+export function pyWriteExclusiveSynced(path: string, text: string, newlines: boolean): void {
+  let fd: number;
+  try {
+    fd = openSync(path, 'wx', 0o666);
+  } catch (e) {
+    throw asPyOSError(e, path, undefined, 'crt');
+  }
+  try {
+    const data = Buffer.from(newlines ? pyNewlineOut(text) : text, 'utf8');
+    let done = 0;
+    while (done < data.length) {
+      const n = writeSync(fd, data, done, data.length - done);
+      if (n <= 0) throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO', errno: -5, syscall: 'write' });
+      done += n;
+    }
+    fsyncSync(fd);
+  } catch (e) {
+    throw asPyOSError(e, undefined, undefined, 'crt');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * #351 item 1: fsync a directory so a rename into it is durable — `retentionfs.ts`'s `fsyncDir`,
+ * the house pattern: POSIX only (Windows cannot open a directory for fsync), best effort, never
+ * throws. Answers whether a sync was made.
+ */
+export function pyFsyncDir(dir: string): boolean {
+  if (process.platform === 'win32') return false;
+  let fd: number;
+  try {
+    fd = openSync(dir, 'r');
+  } catch {
+    return false;
+  }
+  try {
+    fsyncSync(fd);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      /* best effort */
+    }
   }
 }
 
@@ -1100,24 +1301,6 @@ export function pyJoin(...parts: string[]): string {
 }
 
 /**
- * `pyJoin(directory, name)`, except that a separator ending `name` is kept, as `path.join` kept it.
- *
- * The repo map's `files` entries (#316 G8, J98-3). The owner ruled the map's paths "Python, OS
- * path semantics" on 2026-12-10, so a `..` reaches the OS and an absolute entry replaces the root
- * (`pyJoin`). `PurePath` also drops a TRAILING separator, which no ruled call names: `files:
- * ['a.py/']` stats `a.py` on Python (its size counted under `unknown-language`) and `a.py/` on
- * Node (`ENOTDIR`, size 0), as in 0.40. Held, not moved: UNRULED, `--suite repomap`
- * (`files-entry-with-a-trailing-slash`). The `[[adapter]]` row's Python half calls `py_join`, so
- * the Python answer is `PurePath`'s.
- */
-export function pyJoinKeepingTrailingSep(directory: string, name: string): string {
-  const joined = pyJoin(directory, name);
-  const sep = process.platform === 'win32' ? '\\' : '/';
-  const trailing = name.endsWith('/') || (process.platform === 'win32' && name.endsWith('\\'));
-  return trailing && !joined.endsWith(sep) ? joined + sep : joined;
-}
-
-/**
  * `PurePath`'s parsing of ONE path string: its anchor and its `_tail` components.
  *
  * Empty and `.` components are dropped, `..` is kept, and exactly two leading separators are
@@ -1369,6 +1552,20 @@ export class PyRuntimeError extends Error {
 }
 
 /**
+ * The `ValueError` CPython's `os.lstat` / `os.stat` raise for a path holding a NUL
+ * (`lstat: embedded null character in path`), before any system call. NOT an `OSError`, so
+ * `realpath`'s non-strict `except OSError` does not swallow it and `Path.resolve()` raises it
+ * (J103-A2: Node treated the refused `lstat` as "not a link" and answered the path, so the next fs
+ * call threw `ERR_INVALID_ARG_VALUE`; the ruled G7-2 row).
+ */
+export class PyEmbeddedNulError extends Error {
+  constructor(syscall: string) {
+    super(`${syscall}: embedded null character in path`);
+    this.name = 'ValueError';
+  }
+}
+
+/**
  * `Path.home()`, which is `os.path.expanduser('~')`.
  *
  * `$HOME` FIRST, and only then the passwd database — verified by overriding it. That order
@@ -1403,13 +1600,12 @@ export function pyHome(): string {
  * `/~/x` and `a/~` are left alone. An MCP host passes `env` verbatim with no shell, so the
  * tilde arrives literal and this is the only thing that expands it — see `_pinned_store`.
  *
- * RULING — `~someone-else`. Python asks the passwd database and resolves any account on the
- * machine (measured: `~root` -> `/var/root`). Node has no `getpwnam`, so this resolves `~`
- * and `~<the current user>` and raises Python's own `RuntimeError` for anything else, where
- * Python would have answered a path. Reproducing it means shelling out to `dscl`/`getent` at
- * runtime — a subprocess, in a pure-Node package, for a spelling of the pin nothing has ever
- * used. Carried as a must-differ case in `tools/conformance/suites/recall-strings.mjs`, so
- * it is re-measured on every run rather than remembered.
+ * `~someone-else`. Node has no `getpwnam`, so this resolves `~` and `~<the current user>`
+ * and raises Python's own `RuntimeError` for anything else. Since J103-B2 (owner ruling
+ * 2026-12-11, "same unless forced"; J102-A F19) the Python adapter refuses it the same way;
+ * it USED to ask the passwd database and resolve any account (measured: `~root` ->
+ * `/var/root`), which was a ruled difference. `tools/conformance/suites/recall-strings.mjs`
+ * compares both runtimes on it.
  */
 export function pyExpanduser(path: string): string {
   const { anchor, parts } = parsePath(path);
@@ -1469,8 +1665,10 @@ export function pyCwd(): string {
  */
 export function pyResolve(path: string): string {
   if (process.platform === 'win32') return resolveWindows(path);
-  const [resolved] = joinRealpath('', pyJoin(path), new Map<string, string | null>());
+  const [resolved] = joinRealpath('', pyJoin(path), new Map<string, string | null>(), true);
   const absolute = posixAbspath(resolved);
+  // `p.stat()` after a non-strict realpath that stopped at a loop before the NUL's component.
+  if (absolute.includes('\0')) throw new PyEmbeddedNulError('stat');
   try {
     statSync(absolute);
   } catch (e) {
@@ -1491,7 +1689,9 @@ export function pyResolve(path: string): string {
 export function pyResolveTarget(path: string): string {
   try {
     return pyResolve(path);
-  } catch {
+  } catch (e) {
+    // `except (OSError, RuntimeError)`: the NUL's `ValueError` is neither (J103-A2).
+    if (e instanceof PyEmbeddedNulError) throw e;
     return path;
   }
 }
@@ -1530,6 +1730,7 @@ function joinRealpath(
   path: string,
   rest: string,
   seen: Map<string, string | null>,
+  nulRaises = false,
 ): [string, boolean] {
   let current = path;
   let remaining = rest;
@@ -1553,6 +1754,9 @@ function joinRealpath(
       continue;
     }
     const newpath = posixJoin(current, name);
+    // `os.lstat` raises `ValueError` for a NUL, which the non-strict `except OSError` lets out.
+    // Only `pyResolve` asks for it: `pyRealpath`'s callers keep the answer they had (J103-A2).
+    if (nulRaises && newpath.includes('\0')) throw new PyEmbeddedNulError('lstat');
     let isLink = false;
     try {
       isLink = lstatSync(newpath).isSymbolicLink();
@@ -1572,7 +1776,7 @@ function joinRealpath(
       return [posixJoin(newpath, remaining), false]; // a loop; non-strict leaves it alone
     }
     seen.set(newpath, null);
-    const [resolved, ok] = joinRealpath(current, readlinkSync(newpath), seen);
+    const [resolved, ok] = joinRealpath(current, readlinkSync(newpath), seen, nulRaises);
     if (!ok) return [posixJoin(resolved, remaining), false];
     current = resolved;
     seen.set(newpath, current);

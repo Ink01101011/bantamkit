@@ -84,7 +84,7 @@ import type { Memory } from '../memory/component.js';
 import { PyOSError, asPyOSError, pyReadText } from '../memory/pyfs.js';
 import { MemoryValidationError } from '../memory/store.js';
 import { RECALL_NEEDS_QUERY_OR_FILE } from '../touch/recallfile.js';
-import { fromJs, parseJson, reprValue, toJs, type PyValue } from '../pyjson.js';
+import { fromJs, parseJsonHostDepth, reprValue, toJs, type PyValue } from '../pyjson.js';
 import * as shiftwork from '../shiftwork.js';
 import { plan } from '../workplan.js';
 import { buildIdentity, SERVER_NAME } from './identity.js';
@@ -92,6 +92,7 @@ import { ARG_MODELS, PyValidationFailure, validateArguments } from './pyargs.js'
 import { sdkJson } from './sdkjson.js';
 import {
   degradedConditions,
+  reportConditions,
   degradedNotice,
   SERVED_PROMPTS,
   SERVED_RESOURCE_TEMPLATES,
@@ -741,7 +742,7 @@ function runTool(
         statusReport(
           memory,
           log,
-          degradedConditions(memory, log),
+          reportConditions(memory, log),
           buildIdentity(version, sdkVersion()),
           MCP_TOOLS.length,
           SERVED_PROMPTS,
@@ -1363,7 +1364,7 @@ export function buildServer(
         ],
       };
     }
-    const conditions = degradedConditions(memory, log);
+    const conditions = reportConditions(memory, log);
     const report = statusReport(
       memory,
       log,
@@ -1627,7 +1628,7 @@ const isAbsolutePath = (value: string): boolean =>
 /** `params.arguments` out of the raw request line, with every number literal intact. */
 function argumentsFrom(line: string): PyValue {
   try {
-    const params = asDict(parseJson(line)).get('params');
+    const params = asDict(parseJsonHostDepth(line)).get('params');
     const args = params === undefined ? undefined : asDict(params).get('arguments');
     // `arguments: null` is no arguments (pydantic's `dict | None = None`, #147).
     return args === undefined || args.t === 'null' ? { t: 'dict', v: new Map() } : args;

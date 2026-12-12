@@ -26,10 +26,10 @@
  *   `os.path.realpath` there, so a project store that is a link to the profile store is the same
  *   store on both and nothing of the profile is exported into the host's native memory. Node moved
  *   (it compared `path.resolve` of both, J95-F's unsafe answer); `--suite hooks` `same-store/…`.
- * - `cutOut`: the auto-compact report's cut, in UTF-16 code units here and code points there
- *   (job62 row 7, a ruled difference that stays until a ruling repairs it in both).
- * - `promptChars`: the prompt fingerprint's `chars`, UTF-16 code units here and code points there
- *   (the ruled `promptFingerprint.chars` row, row 7's class, kept until the same repair; J95-7B).
+ * - (`cutOut` and `promptChars`, the auto-compact report's cut and the prompt fingerprint's
+ *   `chars`, were rows here and counted UTF-16 units against the reference's code points: job62
+ *   row 7. J103-A2 cut and count by code point in the generated dispatch, `pysem.pyCut` and
+ *   `[...prompt].length`, so both rows and their Python halves are gone.)
  *
  * `import.meta.url` / `fileURLToPath` (`HERE`, `DIST`, `UPDATE_PROBE`), `spawn`, `Date.parse` and
  * `process.execPath` live here and nowhere in the generated dispatch.
@@ -342,16 +342,6 @@ export function contextWeight(): number {
  */
 export function sameStore(store: string, profile: string): boolean {
   return nativeRealpath(store) === nativeRealpath(profile);
-}
-
-/** `text.slice(0, n)`: UTF-16 code units (the reference cuts code points; job62 row 7). */
-export function cutOut(text: string, n: number): string {
-  return text.slice(0, n);
-}
-
-/** `prompt.length`: UTF-16 code units (the reference counts code points; `promptFingerprint.chars`). */
-export function promptChars(prompt: string): number {
-  return prompt.length;
 }
 
 /**

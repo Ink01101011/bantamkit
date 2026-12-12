@@ -823,3 +823,30 @@ def test_every_name_ruled_out_as_a_store_lever_moves_neither_resolver(tmp_path, 
         after = resolve_project_store(tmp_path)
         monkeypatch.delenv(name)
         assert (after.path, after.origin, after.state) == (before.path, before.origin, before.state)
+
+
+# ---- the instrument reads a fact file as the store does (J103-BX, J103-BR m2) ----
+
+
+def test_a_fact_file_is_split_and_read_as_the_store_reads_it(tmp_path):
+    """WAS `text.split("---\\n", 2)` and PyYAML: a description the store saved ending in `---`
+    was refused (`no 'type' at the top level`), a link `x---` turned the body into
+    `---\\n\\nb`, and an anchor the store refuses was read. NOW `split_fact_text` and the
+    package's codec, so this instrument and the store agree on every file."""
+    from bantamkit.memory.divergence import parse_fact
+    from bantamkit.memory.store import MemoryStore
+
+    store = MemoryStore(tmp_path / "bk")
+    store.save("project", "dash", "a subject---", "b")
+    store.save("project", "deep", "d", "b", ["x---"])
+    dash = parse_fact(tmp_path / "bk" / "facts" / "dash.md")
+    assert (dash.description, dash.body) == ("a subject---", "b")
+    assert parse_fact(tmp_path / "bk" / "facts" / "deep.md").body == "b"
+
+    anchor = tmp_path / "anchor.md"
+    anchor.write_text(
+        "---\nname: a\ndescription: &x d\ntype: project\n---\n\nb\n", encoding="utf-8"
+    )
+    refused = r'^malformed fact file .*anchor\.md: "&" starts an anchor'
+    with pytest.raises(MemoryValidationError, match=refused):
+        parse_fact(anchor)

@@ -3199,3 +3199,80 @@ def test_same_store_adapter_compares_realpaths(tmp_path):
     assert adapters.hook_same_store(str(tmp_path / "link"), str(real)) is True
     assert adapters.hook_same_store(str(tmp_path / "link" / ".." / "store"), str(real)) is True
     assert adapters.hook_same_store(str(tmp_path / "other"), str(real)) is False
+
+
+# --- J103-B7: a refused grants config is said to the user (owner ruling 2026-12-12) -------
+
+_GRANTS_NOTICE = (
+    "bantamkit refuses this project's memory grants config, so the MCP server cannot start "
+    "with it and prompts get no recalled memory until it is fixed: "
+)
+
+
+def test_a_refused_grants_config_is_a_system_message_once_per_session_and_nothing_else(tmp_path):
+    """SessionStart says it every time and records it; a prompt in that session repeats nothing;
+    a prompt in a session that never opened says it once. Only `systemMessage` (the host's
+    user channel) carries it: no `additionalContext` mentions it, and the prompt arm still
+    recalls nothing (fail-closed). `--suite hooks` `grants-refused/*` compares Node byte for
+    byte over every refusal reason of the reader."""
+    home, cwd = _bed(tmp_path, "grants-refused")
+    cwd = cwd.resolve()
+    store = cwd / ".bantamkit" / "memory"
+    _save(store, "project", "deploy-steps", "how the deploy pipeline runs on release day", "body")
+    config = cwd / ".bantamkit" / "config.yaml"
+    config.write_text("extra_stores: ../grant\n", encoding="utf-8")
+    refusal = f"invalid memory config {config}: extra_stores must be a list of paths"
+    notice = f"{_GRANTS_NOTICE}{refusal}"
+    quiet = {"BANTAMKIT_RETENTION": "off"}
+    prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "how does the deploy pipeline run"}
+
+    first = _run_hook(prompt, home=home, cwd=cwd, session="a", env_extra=quiet)
+    again = _run_hook(prompt, home=home, cwd=cwd, session="a", env_extra=quiet)
+    start = {"hook_event_name": "SessionStart", "source": "startup"}
+    opened = _run_hook(start, home=home, cwd=cwd, session="b", env_extra=quiet)
+    after = _run_hook(prompt, home=home, cwd=cwd, session="b", env_extra=quiet)
+
+    assert [d.returncode for d in (first, again, opened, after)] == [0, 0, 0, 0]
+    assert [d.stderr for d in (first, again, opened, after)] == [b"", b"", b"", b""]
+    assert json.loads(first.stdout) == {"systemMessage": notice}
+    assert again.stdout == b"" and after.stdout == b""
+    session = json.loads(opened.stdout)
+    assert list(session) == ["hookSpecificOutput", "systemMessage"]
+    assert session["systemMessage"] == notice
+    assert "[[deploy-steps]]" in session["hookSpecificOutput"]["additionalContext"]
+    assert "grants config" not in session["hookSpecificOutput"]["additionalContext"]
+    records = _log_lines(home)
+    refused = [r for r in records if r.get("action") == "grants-refused"]
+    assert [(r["refusal"], r["shown"]) for r in refused] == [
+        (refusal, True),
+        (refusal, False),
+        (refusal, False),
+    ]
+    opens = [r for r in records if r.get("event") == "SessionStart" and "bytes" in r]
+    assert [r.get("grantsRefused") for r in opens] == [True]
+    assert not [r for r in records if r.get("event") == "error"]
+
+
+def test_a_valid_grants_config_adds_no_system_message(tmp_path):
+    """The control: the shape of a healthy SessionStart and prompt is unchanged."""
+    home, cwd = _bed(tmp_path, "grants-valid")
+    cwd = cwd.resolve()
+    (tmp_path / "grants-valid" / "grant" / "facts").mkdir(parents=True)
+    store = cwd / ".bantamkit" / "memory"
+    _save(store, "project", "deploy-steps", "how the deploy pipeline runs on release day", "body")
+    config = cwd / ".bantamkit" / "config.yaml"
+    config.write_text("extra_stores:\n  - ../../grant\n", encoding="utf-8")
+    quiet = {"BANTAMKIT_RETENTION": "off"}
+    start = {"hook_event_name": "SessionStart", "source": "startup"}
+    opened = _run_hook(start, home=home, cwd=cwd, env_extra=quiet)
+    asked = _run_hook(
+        {"hook_event_name": "UserPromptSubmit", "prompt": "how does the deploy pipeline run"},
+        home=home,
+        cwd=cwd,
+        session="other",
+        env_extra=quiet,
+    )
+    assert list(json.loads(opened.stdout)) == ["hookSpecificOutput"]
+    assert list(json.loads(asked.stdout)) == ["hookSpecificOutput"]
+    context = json.loads(asked.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "[project] [deploy-steps]" in context

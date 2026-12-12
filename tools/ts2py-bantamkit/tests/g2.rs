@@ -235,6 +235,8 @@ fn g2_modules_compile_together() {
         "runtime-ts/src/storage/lock.ts",
         // J103-D3 (#316 G11): `assets` is compiled; its adapter rows are retired.
         "runtime-ts/src/assets.ts",
+        // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
+        "runtime-ts/src/jsondepth.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

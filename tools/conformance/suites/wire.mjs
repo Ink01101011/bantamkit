@@ -73,26 +73,17 @@ const EVENT_LOG_ENV = 'BANTAMKIT_EVENT_LOG';
 const EVENT_LOG_RELATIVE = ['events', 'mcp.jsonl'];
 
 /**
- * The one sentence on this wire that names a command for the OPERATOR to run, and the two
- * spellings of it.
+ * The one sentence on this wire that names a command for the OPERATOR to run.
  *
  * `index-budget-low` tells whoever is reading the degraded report how to get the index back
- * under its budget. `mcpserver.py` spells that `python -m bantamkit.memory compact`;
- * `runtime-ts/src/mcp/status.ts` spells it `bantamkit-memory compact`, because a pure-npm
- * install has neither the interpreter nor the `bantamkit.memory` module, and an npm install
- * of `bantamkit-mcp` DOES put `bantamkit-memory` on PATH. There is no third spelling either
- * side could print and mean, which is why this is ruled rather than fixed. Same reasoning,
- * same two literals and the same substitution direction as
- * `tools/conformance/suites/memorycli.mjs`, which compares the CLIs those names invoke.
- *
- * A ruling proves the two sides DIFFER and nothing else. So the substitution below is what
- * keeps every other byte of the sentence compared, and the three cases at the bottom of this
- * file pin the sentences themselves: RULED raw, UNRULED after the substitution, and the
- * backticked command on each side against the literal that install actually provides.
+ * under its budget, and both runtimes spell it `bantamkit-memory compact`: the npm `bin` and
+ * the console script `runtime-py/pyproject.toml` declares (J103-A1). Until J103-A1 the
+ * reference spelled `python -m bantamkit.memory compact`, this suite substituted that into the
+ * port's spelling on the reference side (`refMask`) and ruled the raw sentence. That was a
+ * packaging choice, not a platform fact; with one command there is no substitution and the
+ * sentence is compared as it left each process, here and in every session that carries it.
  */
-const PY_MEMORY_PROG = 'python -m bantamkit.memory';
-const NODE_MEMORY_PROG = 'bantamkit-memory';
-const substituteMemoryProg = (text) => text.split(PY_MEMORY_PROG).join(NODE_MEMORY_PROG);
+const MEMORY_PROG = 'bantamkit-memory';
 
 /** The `index-budget-low` sentence's opening words, which no other sentence on the wire uses. */
 const REMEDY_HEAD = 'the memory index is ';
@@ -154,6 +145,34 @@ const callTool = (id, name_, args) => rpc(id, 'tools/call', { name: name_, argum
 const HANGUP_GRACE_MS = 20_000;
 /** job66/J66-3: how long a `burst` waits for its frames before moving on (`wire_ref.py` too). */
 const BURST_WAIT_MS = 10_000;
+/**
+ * M6 (#316 J103-AY, J103-AR M6): `[line, answer]` for each frame of the `m6-depth` session, the
+ * answer as `id:code` (`id:result` for a result, `id:tool-error` for a tool's error). The
+ * reference's SDK reads a frame with pydantic-core's parser, which refuses a value inside more than
+ * 200 containers; it then answers JSON it could not read `-32600`, and the port does the same since
+ * J103-AY (it read such a frame before). Past `PARSE_JSON_DEPTH` (512) a line is not read on either
+ * side: `-32700` (the reference's `json.loads` recursed to CPython's limit and ended the server near
+ * 9,990). A tool argument STRING nested past 512 stays the string on both (Node kept it past its
+ * stack and the reference unwrapped it to CPython's limit), so the validation error names a string.
+ */
+const M6_NEST = (n) => '['.repeat(n) + ']'.repeat(n);
+const M6_DEPTH_LINES = [
+  // `params._meta.x` nested n inside the three objects of the frame: n + 3 containers in all
+  // (the innermost `[]` of n = 198 sits at level 201 and is empty, which pydantic-core still reads)
+  ...[[197, 'result'], [198, 'result'], [199, -32600], [509, -32600], [510, -32700], [9995, -32700], [20000, -32700]].map(
+    ([n, code], i) => [`{"jsonrpc":"2.0","id":${300 + i},"method":"ping","params":{"_meta":{"x":${M6_NEST(n)}}}}`, code === 'result' ? `${300 + i}:result` : `null:${code}`],
+  ),
+  // a bare nest: 201 `[]` deep is JSON the SDK reads (not a message), 202 is JSON it cannot read
+  [M6_NEST(201), 'null:-32600'],
+  [M6_NEST(202), 'null:-32600'],
+  [M6_NEST(600), 'null:-32700'],
+  // a tool argument nested in the frame (three objects around it) and one spelled as a string
+  [`{"jsonrpc":"2.0","id":320,"method":"tools/call","params":{"name":"memory_recall","arguments":{"query":${M6_NEST(196)}}}}`, '320:tool-error'],
+  [`{"jsonrpc":"2.0","id":321,"method":"tools/call","params":{"name":"memory_recall","arguments":{"query":${M6_NEST(197)}}}}`, '321:tool-error'],
+  [`{"jsonrpc":"2.0","id":322,"method":"tools/call","params":{"name":"memory_recall","arguments":{"query":${M6_NEST(199)}}}}`, 'null:-32600'],
+  ...[511, 512, 513, 9995].map((n, i) => [JSON.stringify({ jsonrpc: '2.0', id: 330 + i, method: 'tools/call', params: { name: 'memory_recall', arguments: { query: 'x', k: M6_NEST(n) } } }), `${330 + i}:tool-error`]),
+];
+
 /**
  * job66/J66-3 (#148): `[line, code]` for each malformed frame of the `j66-3-malformed` session.
  * Every one of these the SDKs used to DROP with no answer at all. Each is now answered `-32700`
@@ -896,6 +915,9 @@ export async function run(ctx) {
     '{"jsonrpc":"2.0","id":11,"method":"ping","params":null}',
     rpc(12, 'ping'),
   ], { compareInBlock: true });
+  // M6 (#316 J103-AY, J103-AR M6): frames and tool arguments nested deep. Each line is its own
+  // burst of one answer, so the session is lock-step and an answer with `id: null` is waited for.
+  add('m6-depth', [INIT(), INITIALIZED, ...M6_DEPTH_LINES.map(([line]) => burst(1, [line])), rpc(99, 'ping')], { compareInBlock: true });
   // #148: an integer id past 2^53 is answered, and echoed EXACTLY — including on the path
   // where the port splices an exact result in. Compared by the per-id loop as raw bytes too.
   add('j66-3-bigid', [
@@ -1054,17 +1076,10 @@ export async function run(ctx) {
    * masked and every other byte of both reports is compared. A SECOND mask would not be a
    * fix: it would mean something is diverging that the contract says should not.
    *
-   * AND ONE SUBSTITUTION, ON THE REFERENCE SIDE OF `status-degraded` ONLY. The
-   * `index-budget-low` remedy names a command for the operator to RUN, and the two installs
-   * provide different ones: `python -m bantamkit.memory compact` where there is an
-   * interpreter and a `bantamkit.memory` module, `bantamkit-memory compact` where there is
-   * an npm `bin`. Ruled in `docs/porting.md`; `substituteMemoryProg` below is what lets the
-   * rest of the sentence — the two byte counts, the wording, the footer it rides in and the
-   * count of places it appears — still be compared as bytes. It is a `refMask` and NOT a
-   * `mask`: applied to the reference only, so a Node report that regressed to spelling
-   * `python -m …` would go red on these frames rather than be normalised into agreement.
-   * `status-active` deliberately does NOT carry it — a remedy that leaked into a HEALTHY
-   * report should fail this suite, not be substituted inside it.
+   * NO SUBSTITUTION. The `index-budget-low` remedy names `bantamkit-memory compact` on both
+   * runtimes (J103-A1), so the problem list and the footer are compared as they left the
+   * process. Before J103-A1 the reference's `python -m bantamkit.memory compact` was
+   * substituted on the reference side (`refMask`) and the raw sentence was ruled.
    *
    * THE STRADDLE IS ONE BYTE OF BUDGET WIDE, and both sides of it are driven. One
    * `memory_save` writes a 46-byte `index.md`; 46 * 100 = 4600, so at a 51-byte budget
@@ -1098,7 +1113,6 @@ export async function run(ctx) {
   add('status-degraded', STATUS_LINES, {
     argv: ['--store', store, '--index-budget', '51'],
     mask: maskBuild,
-    refMask: substituteMemoryProg,
   });
 
   /**
@@ -1292,9 +1306,8 @@ export async function run(ctx) {
    * feedback facts left in the index and two project facts still standing, so the loop is seen
    * to have STOPPED at the target rather than run out of candidates.
    *
-   * ONE MASK AND ONE SUBSTITUTION, both the same as `status-degraded`'s and for the same
-   * reasons: `build sha256:` fingerprints two different trees, and the remedy sentence names
-   * the command THIS install provides.
+   * ONE MASK, the same as `status-degraded`'s and for the same reason: `build sha256:`
+   * fingerprints two different trees. The remedy sentence is compared raw (J103-A1).
    */
   const bandDesc = (word, n) => `${word} ${word.repeat(40)}`.slice(0, n);
   const BAND_FEEDBACK = ['alfa', 'bravo', 'coral', 'delta', 'ember', 'falcon', 'gamma'];
@@ -1320,7 +1333,6 @@ export async function run(ctx) {
   ], {
     argv: ['--store', store, '--index-budget', '1101'],
     mask: maskBuild,
-    refMask: substituteMemoryProg,
   });
 
   /**
@@ -1575,9 +1587,9 @@ export async function run(ctx) {
       ...Array.from({ length: 6 }, (_, i) => writeLine(join(store, 'facts', `f${i}.md`), factBytes(`f${i}`, `fact number ${i} here`))),
       callTool(3, 'memory_save', { type: 'project', name: 'x', description: 'x', body: 'x' }),
     ],
-    // `refMask`: the footer names each install's own compaction command, the ruled
-    // `index-budget-low` difference `status-degraded` documents; the literals below pin both.
-    { argv: ['--store', store, '--index-budget', '100'], refMask: substituteMemoryProg },
+    // The footer names `bantamkit-memory compact` on both runtimes (J103-A1); the literals
+    // below pin it per side.
+    { argv: ['--store', store, '--index-budget', '100'] },
   );
 
   // job66/J66-5 (#124): `skill_audit` and `token_ledger` answer ONE JSON document, and stay one
@@ -1595,7 +1607,7 @@ export async function run(ctx) {
     callTool(5, 'token_ledger', { root: '' }),
   ];
   add('j66-5-json-healthy', J66_5_LINES, { argv: ['--store', store, '--index-budget', '52'] });
-  add('j66-5-json-degraded', J66_5_LINES, { argv: ['--store', store, '--index-budget', '51'], refMask: substituteMemoryProg });
+  add('j66-5-json-degraded', J66_5_LINES, { argv: ['--store', store, '--index-budget', '51'] });
 
   // ---------------------------------------------------------------------- run them both
 
@@ -1797,8 +1809,8 @@ export async function run(ctx) {
      * A `mask` hides a value neither side can be held to. A `refMask` rewrites the reference
      * into the port's spelling of a RULED difference, so that everything around it stays a
      * byte comparison — and, because it runs on one side only, so that the port drifting INTO
-     * the reference's spelling still fails. Only `status-degraded` sets one today: the
-     * `index-budget-low` remedy names a command, and the two installs provide different ones.
+     * the reference's spelling still fails. No session sets one since J103-A1 (the
+     * `index-budget-low` remedy was the last, and both runtimes now name `bantamkit-memory`).
      */
     const refMask = spec.refMask ?? ((text) => text);
     const maskRef = (text) => refMask(mask(spellVersionForNpm(text)));
@@ -1869,6 +1881,20 @@ export async function run(ctx) {
       });
     }
 
+    // M6: side to side, the whole frames; then each side's ids and codes against the literal, and
+    // the validation error of a string argument past 512 (it names a string, not a list).
+    const m6 = results.get('m6-depth');
+    cases.push({ name: 'm6: frames and tool arguments nested deep, every answer in order — side to side', kind: 'json', expected: after(m6.python), actual: after(m6.node) });
+    const m6View = (frame) => {
+      const f = JSON.parse(frame);
+      return `${f.id}:${f.error ? f.error.code : f.result?.isError ? 'tool-error' : 'result'}`;
+    };
+    const m6Kinds = (side) => after(side).map(m6View);
+    for (const [label, key] of [['the reference', 'python'], ['the port', 'node']]) {
+      cases.push({ name: `m6: ${label} answers each deep frame as the depth rule says (literal)`, kind: 'json', expected: [...M6_DEPTH_LINES.map(([, a]) => a), '99:result'], actual: m6Kinds(m6[key]) });
+      const k = after(m6[key]).map((f) => JSON.parse(f)).filter((f) => f.id >= 330 && f.id <= 333).map((f) => /input_type=(\w+)/.exec(f.result.content[0].text)?.[1]);
+      cases.push({ name: `m6: ${label} keeps a string argument nested past 512 a string (literal)`, kind: 'json', expected: ['list', 'list', 'str', 'str'], actual: k });
+    }
     const bigid = results.get('j66-3-bigid');
     const bigidExpected = ['123456789012345678901234567890', '-9007199254740993', '9007199254740993', '"req-é"'];
     for (const [label, key] of [['the reference', 'python'], ['the port', 'node']]) {
@@ -2232,51 +2258,34 @@ export async function run(ctx) {
    * either half of this sentence drift to anything at all, as long as the other half stayed
    * different — and the drifting half is the one an operator is told to TYPE. So:
    *
-   *   `remedy-lines-raw`  RULED. The sentences as they left the two processes, as a LIST, so
-   *                       a runtime that moved the report's copy and forgot the footer's is a
-   *                       different list. It goes red as a STALE RULING the moment the two
-   *                       sides agree — which is what makes "the port copied the reference's
-   *                       command back" a failure rather than a silent regression.
-   *   `remedy-lines`      UNRULED, the same two lists after `substituteMemoryProg`. Everything
-   *                       that is NOT the prog — the byte counts, the wording, the footer's
-   *                       own tail, the number of places the sentence appears — must match.
-   *                       Changing EITHER side's sentence alone reddens here.
-   *   `remedy-commands`   UNRULED, the backticked command each side prints against the literal
-   *                       that install provides. This is the case that says which spelling is
-   *                       RIGHT: the two above would both stay green if the two runtimes swapped
-   *                       their sentences, and a Node report naming `python -m …` is precisely
-   *                       the defect this whole row exists to close.
+   *   `remedy-lines`      The sentences as they left the two processes, as a LIST, so a
+   *                       runtime that moved the report's copy and forgot the footer's is a
+   *                       different list. Until J103-A1 this was RULED raw and compared again
+   *                       after a prog substitution; one command, so one enforced case.
+   *   `remedy-commands`   The backticked command each side prints against the literal
+   *                       `bantamkit-memory compact` on BOTH sides. A differential stays green if
+   *                       both runtimes drift together; this literal does not.
    *
    * `runtime-ts/test/server.test.mjs` holds the other half of `remedy-commands` — that
    * `bantamkit-memory` is a `bin` `package.json` actually ships — and
-   * `runtime-py/tests/test_status_surface.py` holds the reference's. A conformance suite can
-   * say the two sentences name different commands; only those two can say the commands exist.
+   * `runtime-py/tests/test_status_surface.py` holds the reference's (the console script in
+   * `pyproject.toml`). A conformance suite can say what the sentences name; only those two can
+   * say the command exists.
    */
   {
     const { python, node } = results.get('status-degraded');
     const pySentences = remedySentences(python.frames);
     const nodeSentences = remedySentences(node.frames);
     cases.push({
-      name: 'status-degraded: the remedy lines, raw',
+      name: 'status-degraded: the remedy lines',
       kind: 'json',
       expected: pySentences,
-      actual: nodeSentences,
-      ruling:
-        'the index remedy names a command for the operator to RUN, and the two installs ' +
-        'provide different ones: `python -m bantamkit.memory compact` needs an interpreter ' +
-        'and the `bantamkit.memory` module, `bantamkit-memory compact` is the npm bin. ' +
-        'docs/porting.md, "the index-budget-low remedy".',
-    });
-    cases.push({
-      name: 'status-degraded: the remedy lines, after the one substitution',
-      kind: 'json',
-      expected: pySentences.map(substituteMemoryProg),
       actual: nodeSentences,
     });
     cases.push({
       name: 'status-degraded: the command each side tells the operator to type',
       kind: 'json',
-      expected: { python: [`${PY_MEMORY_PROG} compact`], node: [`${NODE_MEMORY_PROG} compact`] },
+      expected: { python: [`${MEMORY_PROG} compact`], node: [`${MEMORY_PROG} compact`] },
       actual: { python: remedyCommands(pySentences), node: remedyCommands(nodeSentences) },
     });
     notes.push(`the Node index remedy: ${JSON.stringify(remedyCommands(nodeSentences))}`);
@@ -3019,10 +3028,9 @@ export async function run(ctx) {
     );
     notes.push(
       'status: ONE mask over both reports — `build sha256:<64 hex>`, the value docs/porting.md ' +
-        'already rules divergent — and, on `status-degraded` only, ONE substitution on the ' +
-        'REFERENCE side: `python -m bantamkit.memory` -> `bantamkit-memory` in the ' +
-        'index-budget-low remedy, also ruled. Every other byte of the report, the prompt and ' +
-        'the footer is compared as it left the process.',
+        'already rules divergent — and no substitution: the index-budget-low remedy names ' +
+        '`bantamkit-memory compact` on both runtimes since J103-A1. Every other byte of the ' +
+        'report, the prompt and the footer is compared as it left the process.',
     );
   }
 
@@ -3649,17 +3657,16 @@ export async function run(ctx) {
     };
     const py = texts(python, over.python);
     const nd = texts(node, over.node);
-    // The footer names each install's own compaction command (the ruled `index-budget-low`
-    // difference above); everything else in it is pinned, the command per side.
+    // The footer names `bantamkit-memory compact` on both runtimes (J103-A1); pinned per side.
     const footer = (command) =>
       `the memory index is 279 bytes of a 100-byte budget, so it is full and every save is refused until it is compacted — archive or shorten facts with \`${command}\`. Call \`bantamkit_status\` for the full report.`;
     cases.push(
       // Two copies, both in the refused save's frame: a budget refusal is a NORMAL `str`
       // reply, so the footer is in `content[0].text` and again in `structuredContent.result`.
       { name: 'j65-9: PINNED PER SIDE (#155 #156 #160 #185 #186 #119) — the reference', kind: 'json',
-        expected: { ...expected, overBudgetFooter: Array(2).fill(footer('python -m bantamkit.memory compact')) }, actual: py },
+        expected: { ...expected, overBudgetFooter: Array(2).fill(footer(`${MEMORY_PROG} compact`)) }, actual: py },
       { name: 'j65-9: PINNED PER SIDE (#155 #156 #160 #185 #186 #119) — the port', kind: 'json',
-        expected: { ...expected, overBudgetFooter: Array(2).fill(footer('bantamkit-memory compact')) }, actual: nd },
+        expected: { ...expected, overBudgetFooter: Array(2).fill(footer(`${MEMORY_PROG} compact`)) }, actual: nd },
     );
   }
 

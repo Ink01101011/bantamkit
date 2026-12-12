@@ -3,10 +3,10 @@
  * the reference's `divergence.parse_fact` for Claude Code's auto-memory shape (`metadata:` holding
  * `type`, and the indented `links:` / `tags:` lists Claude Code writes).
  *
- * Moved out of `hotindex.ts` unchanged (#316 G4, J90-2) so that module can be compiled by
- * `tools/ts2py` while this one stays the `parseNative` ADAPTER onto `divergence.parse_fact`: the
- * #228 row of `docs/porting.md` rules that the reference's hot index keeps reading a native file
- * with PyYAML, which the codec below does not port.
+ * Moved out of `hotindex.ts` unchanged (#316 G4, J90-2). It was the `parseNative` ADAPTER onto
+ * `divergence.parse_fact` (PyYAML) by the #228 row of `docs/porting.md`; since J103-B1 (owner
+ * ruling R5: Python drops the PyYAML fallback) it is compiled by `tools/ts2py` like `hotindex.ts`,
+ * so both runtimes read a native fact with this code and the codec below.
  */
 import { BantamError } from '../errors.js';
 import { parseFrontmatter, pySplit, pyStrip } from '../memory/factfile.js';
@@ -55,7 +55,9 @@ function parseNativeFront(front: string): Record<string, unknown> {
         j += 1;
       }
       while (block.length > 0 && block[block.length - 1] === '') block.pop();
-      const indent = block.find((l) => l !== '')?.match(/^[ \t]*/)?.[0].length ?? 0;
+      // The first non-blank line's leading run of spaces and tabs (`^[ \t]*` always matches).
+      const first = block.find((l) => l !== '');
+      const indent = first === undefined ? 0 : /^[ \t]*/.exec(first)![0].length;
       metadata =
         block.length === 0
           ? undefined
@@ -70,7 +72,8 @@ function parseNativeFront(front: string): Record<string, unknown> {
   }
   const meta = parseFrontmatter(top.join('\n')) as Record<string, unknown>;
   if (metadata !== undefined) meta['metadata'] = metadata;
-  else if (front.match(/^metadata:/m)) meta['metadata'] = null;
+  // `/^metadata:/m` spelled out (JS's four line terminators), as hotindex.ts's NATIVE_EXTRA_LINE.
+  else if (/(?:^|[\n\r\u2028\u2029])metadata:/.test(front)) meta['metadata'] = null;
   return meta;
 }
 

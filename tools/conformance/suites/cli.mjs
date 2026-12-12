@@ -479,12 +479,19 @@ const NEWER_KEPT_INSTALL_RULING =
   'line differs: every other byte, stderr and the exit code are compared unruled beside this.';
 
 const UNDETERMINED_INSTALL_RULING =
-  'RULED DIFFERENT, and carried in `docs/porting.md` (J51-4). A port whose install shape cannot ' +
-  'be derived — here a `git+https` origin in the lockfile — REFUSES `--install`: which copy a ' +
-  'host should launch depends on the shape (an `npx` cache means the kept install), and ' +
-  'recording one anyway would be a guess. The reference does not consult the shape to register ' +
-  'itself — it records the console script it is running as — so it writes the entry. This is a ' +
-  'refusal on ONE side, so the refusal bit and the written file are pinned PER SIDE, unruled, ' +
+  'FORCED (platform: only npm records an ephemeral environment), decided by #316 J103-A5 and ' +
+  'carried in `docs/porting.md` (J51-4, AS-7a D1). The port here runs from an `npx` cache, which ' +
+  'npm marks with an `_npx` record, and its origin is a `git+https` URL it cannot derive a shape ' +
+  'from: which copy a host should launch depends on that (an `npx` cache means the kept install, ' +
+  '`npm install --prefix` of THIS version from the registry, not the git build that is running), ' +
+  'so it REFUSES `--install` rather than guess. `pipx run` and `uvx` leave no such record, so the ' +
+  'reference can never know it is in a throwaway environment and records the interpreter it runs ' +
+  'as, which is all it has (measured by #316 J103-AY: a venv laid out as `pipx run`\'s cache ' +
+  'with a git `direct_url.json` answers `_Undetermined` with the same sentence, and `--install ' +
+  'cursor` exits 0 recording `<venv>/bin/python -m bantamkit.mcpserver`; `pipx run` itself cannot ' +
+  'run offline). The evidence the port refuses on cannot exist on the reference. Outside an `npx` ' +
+  'cache the port writes the entry as the reference does (J103-AY, a separate arm). This ' +
+  'is a refusal on ONE side, so the refusal bit and the written file are pinned PER SIDE, unruled, ' +
   'beside this: a ruling only proves the two still differ, never that the port still refuses.';
 
 // `PARSE_ERROR_RULING` RETIRED (J65-18, #118). It ruled the reason after the colon of
@@ -559,12 +566,12 @@ const UPDATE_ARMS = [
   // `0.30` and `0.30.0` are one release, and both runtimes pad the shorter with zeros.
   { id: 'up-to-date-padded', installed: '0.30', shape: 'registry', source: '/s', latest: '0.30.0' },
   { id: 'ahead', installed: '0.31.0', shape: 'registry', source: '/s', latest: '0.30.0' },
-  // THE PRERELEASE, AND IT IS PINNED WRONG ON PURPOSE. `0.31.0 < 0.31.0rc1` by the rule both
-  // runtimes implement and NOT by PEP 440 or semver. A case over `0.30.0` vs `0.31.0` alone
-  // would prove nothing about it, exactly as J46-6's ceiling sweep proved that a
-  // round-budget-only corpus hides a missing `-1`. What matters is that both sides are wrong
-  // in the same direction; a correct comparison on ONE side would be a divergence.
-  { id: 'ahead-prerelease', installed: '0.31.0rc1', shape: 'registry', source: '/s', latest: '0.31.0' },
+  // THE PRERELEASE. A final release is above its pre-releases (#316 J103-A5, PEP 440 and
+  // semver), so a `0.31.0` with `0.31.0rc1` on the index is AHEAD and runs no installer. A case
+  // over `0.30.0` vs `0.31.0` alone would prove nothing about it, exactly as J46-6's ceiling sweep
+  // proved that a round-budget-only corpus hides a missing `-1`. Until J103-A5 this arm was
+  // `0.31.0rc1` against `0.31.0`, pinned "ahead": wrong by PEP 440, the same wrong on both.
+  { id: 'ahead-prerelease', installed: '0.31.0', shape: 'registry', source: '/s', latest: '0.31.0rc1' },
   // --- behind, and the shape HAS a route through this flag: the installer runs.
   {
     id: 'behind-prefix-tree',
@@ -682,6 +689,14 @@ const UPDATE_COMPARE_PAIRS = [
   ['0.31.0', '0.31.0rc1'],
   ['0.31.0rc1', '0.31.0'],
   ['1.0.0', '1.0'],
+  // #316 J103-A5: the pre-release phases in order, both registries' spellings, and rc10 > rc9.
+  ['1.0.0a1', '1.0.0b1'],
+  ['1.0.0b1', '1.0.0rc1'],
+  ['1.0.0rc9', '1.0.0rc10'],
+  ['1.0.0-rc.1', '1.0.0'],
+  ['1.0.0-alpha.1', '1.0.0-beta.1'],
+  ['1.0.0rc1', '1.0.0-rc.1'],
+  ['1.0', '1.0.0rc1'],
 ];
 
 const UPDATE_COMMAND_RULING =
@@ -1147,7 +1162,7 @@ function npmStub(scratch, version) {
   };
 }
 
-function npxCacheSandbox(scratch, name, resolved, keptVersion = PORT_VERSION) {
+function npxCacheSandbox(scratch, name, resolved, keptVersion = PORT_VERSION, npx = true) {
   const root = join(scratch, `install-${name}`);
   rmSync(root, { recursive: true, force: true });
   const project = join(root, 'npx-project');
@@ -1158,7 +1173,13 @@ function npxCacheSandbox(scratch, name, resolved, keptVersion = PORT_VERSION) {
   symlinkSync(join(repoRoot, 'runtime-ts', 'node_modules'), join(pkg, 'node_modules'), 'junction');
   writeFileSync(
     join(project, 'package.json'),
-    `${JSON.stringify({ dependencies: { 'bantamkit-mcp': PORT_VERSION }, _npx: { packages: [`bantamkit-mcp@${PORT_VERSION}`] } })}\n`,
+    // `npx: false` (#316 J103-AY, J103-AR (3e)): an ordinary project that asked npm for this
+    // origin, with no `_npx` record.
+    `${JSON.stringify(
+      npx
+        ? { dependencies: { 'bantamkit-mcp': PORT_VERSION }, _npx: { packages: [`bantamkit-mcp@${PORT_VERSION}`] } }
+        : { name: 'proj', version: '1.0.0', dependencies: { 'bantamkit-mcp': resolved } },
+    )}\n`,
   );
   writeFileSync(
     join(project, 'node_modules', '.package-lock.json'),
@@ -1842,6 +1863,15 @@ function matrix(scratch) {
       origin: UNDETERMINED_ORIGIN,
       ...npxCacheSandbox(scratch, 'npx-git', UNDETERMINED_ORIGIN),
     },
+    // (3e), #316 J103-AY on J103-AR: the same git origin in an ordinary project, outside any
+    // `npx` cache. The port's command is its own `cli.js` for every shape but `ephemeral`, so it
+    // needs no origin and writes the entry, as the reference does from a git install.
+    {
+      label: 'install-cursor-from-a-git-install-outside-an-npx-cache',
+      argv: ['--install', 'cursor'],
+      shape: 'install',
+      ...npxCacheSandbox(scratch, 'git-project', UNDETERMINED_ORIGIN, null, false),
+    },
     // A config that does not parse. Both runtimes refuse and neither writes, and since J65-18
     // (#118) the REASON after the colon is the same sentence on both — the port parses with its
     // CPython-decoder port — so stderr is compared as bytes; see `PARSE_ERROR_RULING` (retired).
@@ -2159,6 +2189,24 @@ export async function run(ctx) {
     } else if (spec.shape === 'assets') cases.push(...assetsRootCases(spec.label, py, node, ASSETS_ROOT_RULING));
     else if (spec.shape === 'install') {
       cases.push(...installCases(spec.label, py, node, spec.homes, INSTALL_RULING, spec.stderrRuling ?? null));
+      if (spec.label === 'install-cursor-from-a-git-install-outside-an-npx-cache') {
+        // The behaviour, per side against this file: both write, and the port records the
+        // `cli.js` it runs from (J103-AY). It refused here with `could not tell how this install
+        // was made` until J103-AY.
+        const wrote = (home) => existsSync(join(home, '.cursor', 'mcp.json'));
+        cases.push({
+          name: `${spec.label}/PINNED PER SIDE: both write the entry, each naming its own process`,
+          kind: 'json',
+          expected: {
+            python: { exit: 0, wroteConfig: true, command: '  command: <PYTHON> -m bantamkit.mcpserver' },
+            node: { exit: 0, wroteConfig: true, command: `  command: <NODE> ${spec.cli}` },
+          },
+          actual: {
+            python: { exit: py.exit, wroteConfig: wrote(spec.homes.py), command: maskedCommandLine(py.stdout, spec.homes.py, pythonResolved) },
+            node: { exit: node.exit, wroteConfig: wrote(spec.homes.node), command: maskedCommandLine(node.stdout, spec.homes.node, pythonResolved) },
+          },
+        });
+      }
       if (spec.label === 'install-cursor') {
         // THE RULING ABOVE ONLY PROVES THE TWO LINES DIFFER. This is what each line IS, against
         // text in this file: a port that went back to `npx -y bantamkit-mcp` would still differ
@@ -3496,16 +3544,23 @@ export async function run(ctx) {
     actual: updateNode.compare,
   });
 
-  // ---- the prerelease, PINNED PER SIDE AND PINNED WRONG. `0.31.0 < 0.31.0rc1` is wrong by
-  // PEP 440 and by semver, and it is kept because bantamkit has never published a prerelease
-  // to either registry and implementing PEP 440 would be a second, larger thing to keep
-  // byte-identical. A CORRECT comparison on one side would be a divergence, not an
-  // improvement — and the differential above cannot say so, because a fix on BOTH sides
-  // moves both answers together. This is the case that notices either way.
-  const PRERELEASE = { 'release vs rc': -1, 'rc vs release': 1 };
-  const prereleaseOf = (compare) => ({ 'release vs rc': compare[8], 'rc vs release': compare[9] });
+  // ---- the prerelease order, against this file on BOTH sides (#316 J103-A5). A final release is
+  // above its pre-releases (`aN` < `bN` < `rcN` < final, PEP 440; `-alpha.N` < `-beta.N` < `-rc.N`
+  // < final, semver), and one pre-release in the two spellings is one version. The differential
+  // above cannot see a change that moves both sides together, so the order is held to literals.
+  // Until J103-A5 this case pinned `0.31.0` BELOW `0.31.0rc1` on both: wrong by PEP 440 and kept
+  // because no pre-release had been published; #318 builds a release candidate.
+  const PRERELEASE = {
+    'release vs rc': 1, 'rc vs release': -1, 'a vs b': -1, 'b vs rc': -1, 'rc9 vs rc10': -1,
+    'semver rc vs release': -1, 'semver alpha vs beta': -1, 'rc1 vs -rc.1': 0, '1.0 vs 1.0.0rc1': 1,
+  };
+  const prereleaseOf = (compare) => ({
+    'release vs rc': compare[8], 'rc vs release': compare[9], 'a vs b': compare[11], 'b vs rc': compare[12],
+    'rc9 vs rc10': compare[13], 'semver rc vs release': compare[14], 'semver alpha vs beta': compare[15],
+    'rc1 vs -rc.1': compare[16], '1.0 vs 1.0.0rc1': compare[17],
+  });
   cases.push({
-    name: 'update/PINNED PER SIDE: 0.31.0 sorts BELOW 0.31.0rc1 — wrong by PEP 440, and the same wrong on both',
+    name: 'update/a final release orders above its pre-releases, on both sides, against this file',
     kind: 'json',
     expected: { python: PRERELEASE, node: PRERELEASE },
     actual: { python: prereleaseOf(updatePy.compare), node: prereleaseOf(updateNode.compare) },

@@ -73,6 +73,9 @@ MODULES = {
     # #316 G4 (J90-2), the same call: the lock and the hot index.
     "lock.py": TS / "storage" / "lock.ts",
     "hotindex.py": TS / "storage" / "hotindex.ts",
+    "nativefact.py": TS / "storage" / "nativefact.ts",
+    # J103-B2 (owner ruling R5), the same call: the grants config reader.
+    "grantconfig.py": TS / "memory" / "grantconfig.ts",
     # #316 G4 (J90-3), the same call: the cold index, retention, the tiers and the package file.
     "coldindex.py": TS / "storage" / "coldindex.ts",
     "retention.py": TS / "storage" / "retention.ts",
@@ -145,6 +148,9 @@ MODULES = {
     # `bantamkit/selfupdate.py`; `selfupdateseams.ts` is adapter rows and the async shell
     # `selfupdate.ts` is not compiled).
     "selfupdatecore.py": TS / "selfupdatecore.ts",
+    # #316 J103-AX (J103-AR M5), the same call: the one JSON depth and its prescan, an adapter row
+    # with a hand-written Python twin until then.
+    "jsondepth.py": TS / "jsondepth.ts",
     # #316 G11 (J103-D2), the same call: the shift-work experiment (its shim is
     # `bantamkit/experiment.py`).
     "experiment.py": TS / "experiment.ts",
@@ -184,6 +190,7 @@ REGENERATE = (
     "runtime-ts/src/memory/queries.ts runtime-ts/src/memory/layers.ts "
     "runtime-ts/src/memory/dream.ts runtime-ts/src/memory/component.ts "
     "runtime-ts/src/storage/lock.ts runtime-ts/src/storage/hotindex.ts "
+    "runtime-ts/src/storage/nativefact.ts runtime-ts/src/memory/grantconfig.ts "
     "runtime-ts/src/storage/coldindex.ts runtime-ts/src/storage/retention.ts "
     "runtime-ts/src/storage/tiers.ts runtime-ts/src/storage/index.ts "
     "runtime-ts/src/shiftworkcore.ts runtime-ts/src/shiftwork.ts runtime-ts/src/skilllabel.ts "
@@ -200,7 +207,7 @@ REGENERATE = (
     "runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts runtime-ts/src/repomap.ts "
     "runtime-ts/src/docerror.ts runtime-ts/src/docread.ts "
     "runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts "
-    "runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts "
+    "runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts runtime-ts/src/jsondepth.ts "
     "runtime-ts/src/experiment.ts runtime-ts/src/assets.ts runtime-ts/src/contractdoc.ts "
     "runtime-ts/src/contractrender.ts runtime-ts/src/schemacheck.ts runtime-ts/src/contract.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
@@ -346,7 +353,8 @@ _G1_G4 = [
     for m in (
         "pricing", "jobbudget", "storage/logsegment", "eventlog", "tokenledger", "memory/usage",
         "memory/retrieval", "memory/store", "memory/native", "memory/queries", "memory/layers",
-        "memory/dream", "memory/component", "storage/lock", "storage/hotindex", "storage/coldindex",
+        "memory/dream", "memory/component", "storage/lock", "storage/hotindex",
+        "storage/nativefact", "memory/grantconfig", "storage/coldindex",
         "storage/retention", "storage/tiers", "storage/index", "shiftworkcore",
         "shiftwork", "skilllabel", "skillfile", "skillhost", "skillaudit", "memory/skills",
         "skilldraftcore", "skillinstallcore", "skillminecore", "skillpromote", "skillreport",
@@ -354,7 +362,7 @@ _G1_G4 = [
         "replynative", "touch/summary", "touch/repo", "touch/bashturn", "touch/graph",
         "touch/recallfile", "hooknative", "hookadapter", "htmlentities", "charsets",
         "repomap", "docerror", "docread", "versioncmp", "updatecheck", "mcpreport",
-        "hostinstall", "selfupdatecore", "experiment", "assets", "contractdoc",
+        "hostinstall", "selfupdatecore", "jsondepth", "experiment", "assets", "contractdoc",
         "contractrender", "schemacheck", "contract",
     )
 ]

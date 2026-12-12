@@ -176,11 +176,15 @@ fn g3_modules_compile_together() {
         // J90-2 (#316 G4): the store imports the compiled lock and hot index; J90-3 the cold index.
         "runtime-ts/src/storage/lock.ts",
         "runtime-ts/src/storage/hotindex.ts",
+        // J103-B1: the hot index imports the compiled native-fact reader (adapter 63 retired).
+        "runtime-ts/src/storage/nativefact.ts",
         "runtime-ts/src/storage/coldindex.ts",
         // J95-1C (#316 G7): the hot index imports the compiled touch refs (no adapter row since).
         "runtime-ts/src/touch/refs.ts",
         // J103-D3 (#316 G11): `assets` is compiled; its adapter rows are retired.
         "runtime-ts/src/assets.ts",
+        // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
+        "runtime-ts/src/jsondepth.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

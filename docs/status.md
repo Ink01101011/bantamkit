@@ -120,9 +120,9 @@ skills: off; miner never ran; drafter host agent; auto off (BANTAMKIT_SKILL_AUTO
 - the memory index is 87 bytes of a 70-byte budget, so it is full and every save is refused until it is compacted — archive or shorten facts with `bantamkit-memory compact`.
 ```
 
-(It is the same 2026-10-27 capture with `--index-budget 70`; the Node spelling of the remedy is shown, the
-reference names `python -m bantamkit.memory compact` — the `index-budget-low` row of
-[porting.md](porting.md).)
+(It is the same 2026-10-27 capture with `--index-budget 70`. Both runtimes name
+`bantamkit-memory compact` since J103-A1; the reference named `python -m bantamkit.memory compact`
+before — the `index-budget-low` row of [porting.md](porting.md).)
 
 Field by field:
 
@@ -429,6 +429,43 @@ not the parse. A store whose facts were edited on disk behind the server's back 
 nearly spent**, not the budget check: `MemoryStore._check_index_budget` still refuses the
 save and still measures the parse. The two cannot disagree about a store only bantamkit has
 written.
+
+### Amendment, 2026-12-12 — a refused grants config, reported on demand only (J103-B7)
+
+Owner ruling 2026-12-12: a refused grants config is said out loud. A server cannot start on one
+(`bantamkit-mcp: invalid memory config <path>: <reason>`, exit 1), so what `bantamkit_status` can
+see is a config refused **since** the server started: the next start will refuse, and the prompt
+hook recalls nothing meanwhile (`docs/hooks.md`, *A refused grants config is said to the user*).
+`reportConditions` (Node) / `_report_conditions` (Python) append one condition after the five:
+
+| # | `key` | True when | Constructed in a test by |
+|---|---|---|---|
+| 6 | `memory-grants-refused` | the memory is layered (`Memory.layered`, not `--store`) and `loadGrants` over its binding refuses NOW | starting on `extra_stores: []`, then writing `extra_stores: ../grant` |
+
+Its sentence is the hooks' one, `grantsRefusedNotice` (generated) over the reader's own refusal:
+`bantamkit refuses this project's memory grants config, so the MCP server cannot start with it and
+prompts get no recalled memory until it is fixed: invalid memory config <path>: <reason>`.
+
+Three departures from the rules above, said rather than slipped in:
+
+* **On demand only.** It is in the tool's and the prompt's report (line 1 turns `Degraded`, and it
+  is listed last under `problems`), and **never** in `degraded_conditions` or the per-call footer:
+  reading the config opens and parses a file and resolves every grant, which the footer's cost
+  ("no fact file is opened") excludes.
+* **It names paths: a second exception to the path rule** that the J46-13 amendment said it was not
+  licence for. The reason is that amendment's own: the config path is the same string on both
+  runtimes for the same project and is the whole actionable content; and the sentence is the
+  reader's, which the ruling's brief says to reuse rather than reword. For the two grant reasons
+  (`granted store does not exist|is not a directory: <grant> (from <path>)`) it names the grant's
+  path, which the "no grant name" rule kept off this surface. **Raised with the owner** (J103-B7
+  report). The footer stays path-free.
+* A memory bound with `--store` reads no grants, so nothing is reported for a config beside it.
+
+Pinned: `test_status_surface.py`
+`test_a_grants_config_refused_after_startup_is_reported_in_the_hooks_sentence` and
+`test_a_memory_bound_with_store_reads_no_grants_config`; `runtime-ts/test/server.test.mjs`
+`a grants config refused after startup is a report condition and never a footer one` (the same
+literal).
 
 ## What is deliberately not here
 

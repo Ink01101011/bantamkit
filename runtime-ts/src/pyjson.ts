@@ -28,6 +28,7 @@
  * and `slice` want — and every index that reaches a MESSAGE is converted on the way out.
  */
 import { cmpCodepoint, pyFloatRepr, pyRepr as pyReprString } from './memory/pyfs.js';
+import { PARSE_JSON_DEPTH } from './jsondepth.js';
 
 // `pyFloatRepr` lives beside `pyRepr` in `pyfs.ts` — the two are one question (how does
 // CPython spell a value in a sentence) and `memory/pyyaml.ts` needs the float half to
@@ -664,8 +665,67 @@ export function rawDecode(s: string, idx = 0): [PyValue, number] {
  * and `read_text` KEEPS the U+FEFF (`utf-8-sig` is the codec that strips it), so a
  * BOM-prefixed checkpoint is refused by the reference and must be refused here. N8 measured
  * this port parsing one and then WRITING to it.
+ *
+ * AT MOST `PARSE_JSON_DEPTH` (512) DEEP (#316 J103-A3, F11): the depth its adapter, and so the
+ * generated Python, reads on every CPython. A text that opens an array or object 513 deep, where
+ * the text before that opener is well-formed and wants a value there, throws the RangeError
+ * `Maximum call stack size exceeded` this recursive descent throws past its stack (1,562 cold),
+ * found by `jsonTooDeep` before the descent starts, as the adapter's `_json_too_deep` finds it, so
+ * the descent's frames are those of `parseJsonHostDepth`. Before, this read to its stack and the
+ * band between the two was a ruled difference (J89-5d/5e). The hand-written readers whose Python
+ * half is `json.loads` itself read through `parseJsonHostDepth`, which keeps the stack's depth.
  */
 export function parseJson(s: string): PyValue {
+  if (jsonTooDeep(s)) throw new RangeError('Maximum call stack size exceeded');
+  return parseWhole(s);
+}
+
+/**
+ * Whether reading `text` without a depth limit would open an array or object
+ * `PARSE_JSON_DEPTH + 1` deep (#316 J103-A3): the adapter's `_json_too_deep`, ported. The text
+ * must be well-formed up to that opener, which is where a descent with `PARSE_JSON_DEPTH` levels
+ * stops; a text malformed before it is not too deep, and keeps its own refusal. Never recurses
+ * past `PARSE_JSON_DEPTH`: the prefix read is at most that deep.
+ */
+function jsonTooDeep(text: string): boolean {
+  let openers = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x5b || c === 0x7b) openers += 1;
+  }
+  if (openers <= PARSE_JSON_DEPTH) return false;
+  let level = 0;
+  let cut = -1;
+  for (let i = 0; i < text.length && cut < 0; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x22) {
+      // a string, to its closing quote or the end (`"(?:[^"\\]+|\\.)*"?`)
+      for (i += 1; i < text.length; i += 1) {
+        const d = text.charCodeAt(i);
+        if (d === 0x5c) i += 1;
+        else if (d === 0x22) break;
+      }
+    } else if (c === 0x5b || c === 0x7b) {
+      level += 1;
+      if (level > PARSE_JSON_DEPTH) cut = i;
+    } else if (c === 0x5d || c === 0x7d) {
+      level -= 1;
+      if (level < 0) return false;
+    }
+  }
+  if (cut < 0) return false;
+  // The opener at `cut` is reached exactly when the text before it is a well-formed prefix that
+  // wants a value there: reading that prefix stops at its end with `Expecting value`.
+  const prefix = text.slice(0, cut);
+  try {
+    parseWhole(prefix);
+  } catch (e) {
+    return e instanceof PyJSONDecodeError && e.msg === 'Expecting value' && e.pos === [...prefix].length;
+  }
+  return false;
+}
+
+function parseWhole(s: string): PyValue {
   if (s.startsWith('\ufeff')) {
     throw new PyJSONDecodeError('Unexpected UTF-8 BOM (decode using utf-8-sig)', s, 0);
   }
@@ -677,15 +737,20 @@ export function parseJson(s: string): PyValue {
 }
 
 /**
- * `json.loads` as the shift-work reader calls it: `parseJson`, read to the host's own depth (#316
- * G5, J93-4). The `parseJson` adapter reads at most 512 deep (J89-5e, the queries sidecar's
- * ruling); `shiftwork.py` read the checkpoint and the ledger with `json.loads` itself, bounded only
- * by CPython (and Node by its stack), and the ruling for a checkpoint past both limits (J93-2,
- * group 10) is that each side raises its own class. So the generated module reads through this
- * name, whose adapter is that plain `json.loads`, and no answer of either side moves.
+ * `json.loads` read to the host's own depth: `parseJson` without `PARSE_JSON_DEPTH`, bounded only
+ * by this stack, as `json.loads` is by CPython's (#316 G5, J93-4). The shift-work reader's (its
+ * adapter is that plain `json.loads`): the checkpoint is refused past `PARSE_JSON_DEPTH` before
+ * this reads it (J103-A3), and a ledger line reads to the host's depth on both sides. Since #316
+ * J103-A3 it is also the read of every hand-written module whose Python half calls `json.loads`
+ * itself (`client`, `contract`, the MCP transport and argument model, `hostinstallseams`,
+ * `mcpreportseams`), so the 512 of `parseJson` moved none of their answers. Since #316 J103-AY
+ * (J103-AR M6) every one of those callers refuses a text nested past `PARSE_JSON_DEPTH` before it
+ * calls this (`nestedDeeperThan`, each in its own words: `nestedTooDeeply`, a skipped line, a
+ * string kept, `-32700`), so no caller reads to either host's depth; `hostinstallseams` keeps its
+ * own ruled limit (D12, 988).
  */
 export function parseJsonHostDepth(s: string): PyValue {
-  return parseJson(s);
+  return parseWhole(s);
 }
 
 /**

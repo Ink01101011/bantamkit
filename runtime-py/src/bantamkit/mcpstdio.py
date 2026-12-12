@@ -58,6 +58,7 @@ from mcp.server import stdio as _sdk_stdio
 from mcp.shared.message import SessionMessage
 
 from . import stdlib312 as _stdlib312
+from ._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than
 
 # A surrogate code point that survives `json.loads` is lone: a pair becomes one code point.
 _LONE = re.compile("[\ud800-\udfff]")
@@ -102,6 +103,9 @@ def lone_surrogate_argument(arguments: Any) -> str | None:
 def refusal_for(line: str, tools: frozenset[str]) -> types.JSONRPCResponse | None:
     """The response for a `tools/call` frame carrying a lone surrogate, or `None`."""
     if _ESCAPE.search(line) is None:
+        return None
+    # #316 J103-AY: past the generated `PARSE_JSON_DEPTH` the line is not read (`_is_strict_json`).
+    if nested_deeper_than(line, PARSE_JSON_DEPTH):
         return None
     try:
         frame = _stdlib312.json_loads(line)
@@ -163,6 +167,11 @@ def malformed_frame_error(line: str) -> types.JSONRPCError | None:
 
 
 def _is_strict_json(line: str) -> bool:
+    # #316 J103-AY (J103-AR M6): a line nested past the generated `PARSE_JSON_DEPTH` is not read:
+    # `-32700`, as `transport.ts` answers it. Before, `json.loads` recursed to CPython's limit and
+    # its RecursionError, not a `ValueError`, ended the server (~9,990 levels on 3.12).
+    if nested_deeper_than(line, PARSE_JSON_DEPTH):
+        return False
     try:
         _stdlib312.json_loads(line, parse_constant=_no_constant)
     except ValueError:

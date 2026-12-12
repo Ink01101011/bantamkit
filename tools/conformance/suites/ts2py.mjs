@@ -155,6 +155,9 @@ const G1_SOURCES = [
   'runtime-ts/src/memory/component.ts',
   'runtime-ts/src/storage/lock.ts',
   'runtime-ts/src/storage/hotindex.ts',
+  'runtime-ts/src/storage/nativefact.ts',
+  // J103-B2 (owner ruling R5): the grants config reader, compiled (adapters 106/107 retired).
+  'runtime-ts/src/memory/grantconfig.ts',
   'runtime-ts/src/storage/coldindex.ts',
   'runtime-ts/src/storage/retention.ts',
   'runtime-ts/src/storage/tiers.ts',
@@ -221,6 +224,9 @@ const G1_SOURCES = [
   // #316 G9 (J97-5): the self-update decision (`selfupdateseams.ts` is not compiled; the async
   // shell `selfupdate.ts` is hand-written; `bantamkit/selfupdate.py` is the shim).
   'runtime-ts/src/selfupdatecore.ts',
+  // #316 J103-AX (J103-AR M5): the one JSON depth and its prescan (an adapter row with a
+  // hand-written Python twin until then).
+  'runtime-ts/src/jsondepth.ts',
   // #316 G11 (J103-D2): the shift-work experiment (`bantamkit/experiment.py` is its shim;
   // `shiftworkcore.ts` and `shiftwork.ts` import it, so it is compiled in this call and the
   // import resolves here).

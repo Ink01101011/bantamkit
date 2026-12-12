@@ -29,6 +29,7 @@
 import { parseErrorMessage, validationErrorMessage } from './contractrender.js';
 import { documentFailure, jsonDocument, PyBuiltinValueError, pyJsonLoads, type JsonDocument } from './contractseams.js';
 import { pyStrip } from './memory/factfile.js';
+import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { fromJs, PyJSONDecodeError, rawDecode, reprValue, type PyValue } from './pyjson.js';
 import { PyJsonSchemaRefusal, type SchemaFailure } from './pyjsonschema.js';
 import { clipText, prepareSchema } from './schemacheck.js';
@@ -133,7 +134,12 @@ export function extractJsonSource(text: string): string {
   } else {
     start = Math.min(startBrace, startBracket);
   }
-  return body.slice(start);
+  const source = body.slice(start);
+  // #316 J103-AY (J103-AR M6): a value nested past `PARSE_JSON_DEPTH` is refused before the
+  // decoder recurses, as a `ValueError` in `nestedTooDeeply`'s sentence on both runtimes
+  // (`PyBuiltinValueError`, the class C10 gives `extract_json`'s other refusal; J103-DM).
+  if (nestedDeeperThan(source, PARSE_JSON_DEPTH)) throw new PyBuiltinValueError(nestedTooDeeply('output'));
+  return source;
 }
 
 // -------------------------------------------------------------------------- schema_error
@@ -161,7 +167,11 @@ export function schemaError(output: string, schema: PyValue | unknown): string |
     // #152: a whole-text JSON document of any type first — `"x"`, `1.0` and `null` are JSON
     // texts — and only then the object/array search `extract_json` does (`json.loads` then
     // `extract_json` on the reference).
-    data = pyJsonLoads(unfenced(output));
+    // #316 J103-AY (J103-AR M6): a text nested past `PARSE_JSON_DEPTH` is not read whole;
+    // `extractJson` then refuses it in `nestedTooDeeply`'s sentence, the parse error's detail.
+    const text = unfenced(output);
+    if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) throw new PyBuiltinValueError(nestedTooDeeply('output'));
+    data = pyJsonLoads(text);
   } catch (whole) {
     if (!isValueError(whole)) throw whole;
     try {

@@ -1,4 +1,9 @@
-"""Reference side of the `memorycli` conformance suite: `python -m bantamkit.memory`.
+"""Reference side of the `memorycli` conformance suite: the Python `bantamkit-memory` CLI.
+
+It spawns `python -m bantamkit.memory` rather than the `bantamkit-memory` console script
+because the harness puts `runtime-py/src` on `PYTHONPATH` instead of installing the package,
+so no console script exists here. The two are one `main` and print the same prog,
+`bantamkit-memory` (J103-A1), so nothing is substituted on the way back.
 
 The sibling of `cli_ref.py`, and it is a sibling for the same reason: what is under test is
 the *process-level* surface of an operator command — which stream a sentence lands on, what
