@@ -167,7 +167,7 @@ fn j89_4a_refusals() {
     );
     assert_refused(
         "export class A {\n  *m(): Generator<number> {\n    yield 1;\n  }\n}\n",
-        "t.ts:2:3: unsupported generator or async method: *m(): Generator<number> { ...",
+        "t.ts:2:3: unsupported generator method: *m(): Generator<number> { ...",
     );
     // `forEach` takes no `thisArg`; `keys` no argument; `>>>` stays refused.
     assert_refused(

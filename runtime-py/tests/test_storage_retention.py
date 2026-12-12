@@ -360,8 +360,10 @@ def test_a_file_written_while_its_job_is_bundled_keeps_the_job_whole(bed, monkey
 def test_the_archive_reaches_the_disk_before_any_original_is_deleted(bed, monkeypatch):
     """J69-8: a read-back is served from the page cache, so the archive is fsynced (and its
     directory, on POSIX) BEFORE the first original is unlinked."""
+    from bantamkit._generated import _ts2py_adapters as adapters
+
     events: list[str] = []
-    real_fsync, real_unlink = os.fsync, os.unlink
+    real_fsync, real_unlink = adapters._uv_fsync, os.unlink
 
     def fsync(fd):
         events.append("fsync")
@@ -371,7 +373,8 @@ def test_the_archive_reaches_the_disk_before_any_original_is_deleted(bed, monkey
         events.append("unlink-job" if ".shiftwork" in Path(p).parts else "unlink")
         return real_unlink(p, *a, **k)
 
-    monkeypatch.setattr(retention.os, "fsync", fsync)
+    # J101-X (#351): each sync is libuv's call (`_uv_fsync`: F_FULLFSYNC on darwin)
+    monkeypatch.setattr(adapters, "_uv_fsync", fsync)
     monkeypatch.setattr(retention.os, "unlink", unlink)
     report = _run(bed)
     assert report["archived"], report

@@ -100,6 +100,77 @@ refused exactly as before.
    writes nothing — it is never let through unlocked, because through is the
    race; a lock older than 30 s is a dead holder's and is taken over. The
    ledger (`<checkpoint>.log.jsonl`) is still keyed by the path AS GIVEN.
+   Since #351 (J101-1) the lock is durable as well as exclusive. It holds
+   `<pid>\n<host>\n<nonce>\n` (the first line is still the pid, as 0.40.x
+   wrote it); a lock naming this host whose pid no process holds is a dead
+   holder's and is taken over at once; any other is judged by its age, and
+   a live holder keeps its lock young by refreshing its mtime every 10 s
+   from a thread of its own, so a clock-out may run past 30 s. A 0.40.x lock
+   (`<pid>\n`) whose pid is alive on this host is given 5 minutes, because
+   0.40.x never refreshes it. A stale lock is taken over by one waiter at a
+   time (`<lock>.steal`, created exclusively, and the lock re-read under it),
+   and a holder that finds its lock's bytes gone before the rename writes
+   nothing and answers `checkpoint lock lost to another clock-out, last log
+   line uncommitted: <lock>`, the retry accepted as after any failed write.
+   The holder removes, under the lock, the temps a killed writer of the
+   same checkpoint left (`<checkpoint>.<pid>.<8 hex>.tmp`, pid gone or older
+   than 30 s); the temp is fsynced before the rename and the directory after
+   it, with libuv's call on both runtimes (`F_FULLFSYNC` on macOS, which
+   makes the drive flush its cache; `fsync(2)` on Linux; `FlushFileBuffers`
+   on Windows). A checkpoint path of `''`, `.`, `..` or any path naming a
+   directory is refused before any lock. A 1.0.0 and a 0.40.x writer may
+   share a checkpoint during an upgrade: the lock's name is unchanged and
+   0.40.x never reads its content (see `docs/porting.md`, *Concurrency*, for
+   the pairings measured).
+   Since J101-X: a lock naming THIS host and a pid that is alive is never
+   taken by its age below ten windows (5 minutes) since its holder last
+   refreshed it, so a holder that is stopped (Ctrl-Z, a debugger, a paused
+   VM) between its last check and its rename keeps its lock; each other
+   writer answers `checkpoint locked by another clock-out, nothing written:
+   <lock>` after 5 s. Past ten windows the pid is taken to be reused and the
+   lock is taken over; the taker first removes the old holder's temp (older
+   than one window by then), so the old holder, if it wakes, answers
+   `checkpoint lock lost to another clock-out, last log line uncommitted:
+   <lock>` and writes nothing. A lock path holding a file no clock-out wrote
+   (a `yarn.lock` beside a checkpoint named `yarn`) is refused at once and
+   kept: `checkpoint lock is a file no clock-out wrote, nothing written:
+   <lock>`. A lock whose pid line cannot be written refuses the call:
+   `checkpoint lock unwritable, nothing written: <lock>`. `shiftwork_draft`
+   checks its lock before its checkpoint's rename too (`checkpoint lock lost
+   to another clock-out, checkpoint not written: <lock>`).
+
+   **Durability cost.** The two full flushes are most of a `clock_out` on
+   macOS: one costs about 3.9 ms on either runtime (median of 40, a 2 KiB
+   file, macOS arm64, J101-X), where Python's plain `fsync(2)` cost 0.03 ms.
+   A `clock_out` on a 200-unit checkpoint (best of 7 interleaved rounds of
+   50) is 47.6 ms on pure Python (38.9 ms before J101-X) and 12.3 ms on Node
+   (unchanged); `clock_in` makes no fsync (19.5 ms / 1.8 ms). Linux and
+   Windows are unmeasured.
+
+   **Known limits of the checkpoint lock** (each unmeasured unless said):
+   - *A holder hung but alive.* A holder whose process is alive and whose
+     heartbeat thread still runs (its main thread deadlocked) keeps the lock
+     for as long as the process lives: every other writer answers the locked
+     sentence after 5 s, each call. One that is stopped whole (SIGSTOP) stops
+     refreshing and is taken after ten windows. End the process, or remove
+     the lock by hand once it is known dead.
+   - *Another host (NFS and other shared directories).* "Dead" is proved
+     only on the lock's own host (`kill(pid, 0)`); a holder on another host
+     is judged by the lock's age against one window, and nothing guards a
+     holder there frozen between its last check and its rename past one
+     window: it can overwrite the writer that took its lock. The ages are
+     compared with this host's clock while the file's mtime may be set by
+     the server's (the lock's create) or the holder's (its refresh), so
+     clock skew between the hosts shortens or lengthens the window by the
+     skew.
+   - *Containers sharing a directory and a host name.* Two pid namespaces
+     with the same host name see each other's live holders as dead (ESRCH)
+     and take their locks at once. Give each container its own host name.
+   - *Windows.* A pid is never asked about (age alone, as on another host),
+     and an exclusive create over a lock that is being deleted answers
+     EACCES, not EEXIST, which the call treats as a directory refusing the
+     lock and goes on unlocked (as 0.40 did); the new checks open the lock
+     more often, which widens that window.
 
 `plan.units[].role` (planner | implementer | reviewer) exists purely so the
 driver can pick a model without reading a brief. Re-planning needs no special
@@ -191,6 +262,10 @@ an older server.
 | `plan.cursor` on a done/dropped unit or one whose dependencies have not run (job65, #164) | `clock_in()` refuses `unit <id> is not ready; ready is <…>` exactly as `clock_in(unit_id)` does; never briefed |
 | `handoff_patch` not an object, `follow_ups` not a list (or an item not an object), `agreements` not an object (J93-2, #316 G5) | Clock-out refuses before the lock, nothing written: `handoff_patch must be an object`, `follow_ups must be a list`, `follow_ups[<i>] must be an object`, `agreements must be an object`; `null` is the empty value |
 | A checkpoint path, a relay probe, or a drafted path holding a NUL or a lone surrogate; a drafted brief text holding a lone surrogate (J93-2) | A refusal sentence, never an exception and never a U+FFFD-substituted name: `checkpoint unreadable: its path holds a NUL or a lone surrogate, which no file name can hold`, `relay probe of open question <q> holds …, which no shell command can hold`, and `shiftwork_draft`'s `… unwritable: its path holds …` / `… its text holds a lone surrogate, which UTF-8 cannot encode`, each before anything is run or written |
+| The checkpoint's lock is held (J101-X: a live holder on this host, under ten windows) | `checkpoint locked by another clock-out, nothing written: <lock>` after 5 s; nothing written, retry |
+| The lock path holds a file no clock-out wrote (J101-X) | `checkpoint lock is a file no clock-out wrote, nothing written: <lock>` at once; the file is kept |
+| The lock's pid line cannot be written (ENOSPC, EIO; J101-X) | `checkpoint lock unwritable, nothing written: <lock>`; the lock removed |
+| The lock was taken while the clock-out ran (#351, J101-X) | `checkpoint lock lost to another clock-out, last log line uncommitted: <lock>`; an `uncommitted` marker, the retry accepted |
 | A relay probe still running at 30 s (J93-2) | Killed (SIGKILL) on both runtimes; the question stays pending |
 | A clock-out's `handoff_patch` adds a relay question whose probe holds a NUL or a lone surrogate (J93-2F) | Refused before the lock, nothing written, with `clock_in`'s sentence: `relay probe of open question <q> holds a NUL or a lone surrogate, which no shell command can hold` |
 | A ledger line's `tokens` or `duration_ms` is not finite (`Infinity`, `1e400`, `NaN`, `-Infinity`) for a candidate whose `candidate_budget` caps it (J93-2F) | `clock_in` refuses `candidate <id> budget <dim> spent is not a finite number on the ledger; correct the ledger line or drop the candidate`; the spend never reads as 0 |

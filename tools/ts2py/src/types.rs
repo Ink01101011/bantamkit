@@ -494,19 +494,28 @@ pub struct TypeDecls {
     pub facts: BTreeMap<String, Fact>,
     /// Names whose type is data-shaped (never callable).
     pub data: BTreeSet<String>,
+    /// J103-C1: type aliases of a function type that answers a `Promise`
+    /// (`type Sampler = (s: string) => Promise<unknown>`): a call through a binding of one is an
+    /// async call, which must be awaited (`returns_promise`).
+    pub promise_fns: BTreeSet<String>,
 }
 
 impl TypeDecls {
     pub fn read(program: &Program<'_>) -> TypeDecls {
         let mut aliases: BTreeMap<String, &TSType<'_>> = BTreeMap::new();
         let mut interfaces: BTreeMap<String, &TSInterfaceDeclaration<'_>> = BTreeMap::new();
+        // J103-CX: generic aliases too, for `promise_fns` only (`type AF<T> = () => Promise<T>`).
+        let mut generic: BTreeMap<String, &TSType<'_>> = BTreeMap::new();
         for stmt in &program.body {
             let decl = match stmt {
                 Statement::ExportDeclaration(e) => Some(&e.declaration),
                 _ => stmt.as_declaration(),
             };
             match decl {
-                Some(Declaration::TSTypeAliasDeclaration(a)) if a.type_parameters.is_none() => {
+                Some(Declaration::TSTypeAliasDeclaration(a)) if a.type_parameters.is_some() => {
+                    generic.insert(a.id.name.to_string(), &a.type_annotation);
+                }
+                Some(Declaration::TSTypeAliasDeclaration(a)) => {
                     aliases.insert(a.id.name.to_string(), &a.type_annotation);
                 }
                 Some(Declaration::TSInterfaceDeclaration(i)) if i.type_parameters.is_none() => {
@@ -520,6 +529,22 @@ impl TypeDecls {
             interfaces: &interfaces,
         };
         let mut out = TypeDecls::default();
+        // J103-C1: an alias of an alias of a Promise-answering function type is one too.
+        loop {
+            let known = &out.promise_fns;
+            let found: Vec<String> = aliases
+                .iter()
+                .chain(&generic)
+                .filter(|(name, t)| {
+                    !known.contains(*name) && returns_promise(t, &|n| known.contains(n))
+                })
+                .map(|(name, _)| name.clone())
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            out.promise_fns.extend(found);
+        }
         for (name, t) in &aliases {
             if let Some(fields) = env.fields_of(t, 0) {
                 out.fields.insert(name.clone(), fields);
@@ -786,6 +811,115 @@ fn signature_key(key: &PropertyKey<'_>) -> Option<String> {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
         PropertyKey::StringLiteral(s) => s.value.as_str().map(str::to_string),
         _ => None,
+    }
+}
+
+/// J103-C1: `t` is a `Promise` (or `PromiseLike`) type, or a union or parenthesis holding one:
+/// the type of a value an async call answers before it is awaited. ts2py erases `await`, so such
+/// a value never exists in the generated Python, and a binding of this type is refused.
+pub fn is_promise(t: &TSType<'_>) -> bool {
+    match t {
+        TSType::TSTypeReference(r) => matches!(
+            &r.type_name,
+            TSTypeName::IdentifierReference(id) if matches!(id.name.as_str(), "Promise" | "PromiseLike")
+        ),
+        TSType::TSUnionType(u) => u.types.iter().any(is_promise),
+        TSType::TSParenthesizedType(p) => is_promise(&p.type_annotation),
+        _ => false,
+    }
+}
+
+/// J103-C1: `t` is a function type answering a `Promise`, a name `promise_fn` says is an alias of
+/// one, or a union or parenthesis holding one (`((s: string) => Promise<T>) | null`): a call of a
+/// binding of this type is an async call.
+pub fn returns_promise(t: &TSType<'_>, promise_fn: &dyn Fn(&str) -> bool) -> bool {
+    match t {
+        TSType::TSFunctionType(f) => is_promise(&f.return_type.type_annotation),
+        // J103-CX: a generic alias with its arguments (`AF<number>`) too.
+        TSType::TSTypeReference(r) => matches!(
+            &r.type_name,
+            TSTypeName::IdentifierReference(id) if promise_fn(id.name.as_str())
+        ),
+        TSType::TSUnionType(u) => u.types.iter().any(|t| returns_promise(t, promise_fn)),
+        TSType::TSParenthesizedType(p) => returns_promise(&p.type_annotation, promise_fn),
+        _ => false,
+    }
+}
+
+/// J103-CX: the member names an object type written in `t`, at any depth, declares as answering
+/// a `Promise` (a method signature returning one; a property of a `returns_promise` type): an
+/// inline `{ start(): Promise<void> }` as much as an interface's members.
+pub fn promise_members(
+    t: &TSType<'_>,
+    promise_fn: &dyn Fn(&str) -> bool,
+    out: &mut BTreeSet<String>,
+) {
+    let mut each = |t: &TSType<'_>| promise_members(t, promise_fn, out);
+    match t {
+        TSType::TSTypeLiteral(l) => promise_signatures(&l.members, promise_fn, out),
+        TSType::TSUnionType(u) => u.types.iter().for_each(each),
+        TSType::TSIntersectionType(u) => u.types.iter().for_each(each),
+        TSType::TSParenthesizedType(p) => each(&p.type_annotation),
+        TSType::TSTypeOperatorType(o) => each(&o.type_annotation),
+        TSType::TSArrayType(a) => each(&a.element_type),
+        TSType::TSTupleType(u) => u
+            .element_types
+            .iter()
+            .filter_map(TSTupleElement::as_ts_type)
+            .for_each(each),
+        TSType::TSTypeReference(r) => r
+            .type_arguments
+            .iter()
+            .flat_map(|a| &a.params)
+            .for_each(each),
+        TSType::TSFunctionType(f) => {
+            promise_params(&f.params, promise_fn, out);
+            promise_members(&f.return_type.type_annotation, promise_fn, out);
+        }
+        _ => {}
+    }
+}
+
+/// J103-CX: `promise_members` of an interface's or object type's members, and of their types.
+pub fn promise_signatures(
+    members: &[TSSignature<'_>],
+    promise_fn: &dyn Fn(&str) -> bool,
+    out: &mut BTreeSet<String>,
+) {
+    for m in members {
+        match m {
+            TSSignature::TSMethodSignature(s) => {
+                let ret = s.return_type.as_ref().map(|r| &r.type_annotation);
+                if ret.is_some_and(is_promise) {
+                    out.extend(signature_key(&s.key));
+                }
+                promise_params(&s.params, promise_fn, out);
+                ret.into_iter()
+                    .for_each(|t| promise_members(t, promise_fn, out));
+            }
+            TSSignature::TSPropertySignature(s) => {
+                if let Some(a) = &s.type_annotation {
+                    if returns_promise(&a.type_annotation, promise_fn) {
+                        out.extend(signature_key(&s.key));
+                    }
+                    promise_members(&a.type_annotation, promise_fn, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// J103-CX: `promise_members` of each parameter's annotation.
+pub fn promise_params(
+    params: &FormalParameters<'_>,
+    promise_fn: &dyn Fn(&str) -> bool,
+    out: &mut BTreeSet<String>,
+) {
+    for p in &params.items {
+        if let Some(a) = &p.type_annotation {
+            promise_members(&a.type_annotation, promise_fn, out);
+        }
     }
 }
 

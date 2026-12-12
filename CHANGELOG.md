@@ -1018,6 +1018,112 @@ exit codes, the order of stdout and stderr, the installer's argv and the record'
 the index's version and the installer's words (entry 97, ruled 2026-12-10) and the nestings past
 the recursion limit (entry 110). `--update` decides 0.01 ms slower on the pure build.
 
+120. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). `clock_out`
+     on the working directory took `<cwd>.lock` in its PARENT before the read refused the path:
+     when another writer held a file of that name it waited `LOCK_WAIT_MS` (5 s) and answered
+     `checkpoint locked by another clock-out, nothing written: <parent>/<cwd>.lock`, and otherwise
+     created and removed that file. It now answers `checkpoint unreadable: [Errno 21] Is a
+     directory: '.'` at once, the answer it gave without such a file, and touches nothing outside
+     the directory. `draft` with `checkpoint` `.` or `./` answers `checkpoint . already exists;
+     shiftwork_draft never overwrites a job` at once, where it answered the lock sentence.
+121. **A lock whose holder line cannot be written is removed** (#351 item 5). When writing the pid
+     into a new `<checkpoint>.lock` failed (`ENOSPC`, `EIO`), `clock_out` and `draft` raised
+     `OSError: [Errno 28] No space left on device` and left the lock behind, so every writer was
+     refused for the next 30 s. The lock is now removed and the call is refused with nothing
+     written (entry 131).
+122. **A lock is judged by its holder first** (#351 item 2). A lock now holds
+     `<pid>\n<host>\n<16 hex>\n` (0.40 wrote `<pid>\n`; the first line is still the pid). A lock
+     that names this host and a pid no process holds (`kill(pid, 0)` answers ESRCH) is a dead
+     holder's and is taken over at once, where 0.40 waited 5 s and answered `checkpoint locked
+     by another clock-out, nothing written: <lock>` for the 30 s after the holder died. Any other
+     lock is judged by its age, as before. A 0.40 lock (`<pid>\n`) whose pid is alive on this host
+     is given ten stale windows (5 minutes), where 0.40 took it over after one (30 s): between the
+     two, `clock_out` now answers the lock sentence. Windows never asks about a pid (age alone).
+123. **A writer whose lock was taken writes nothing** (#351 item 3). A clock-out whose lock was
+     taken over while it ran (it was frozen past the window, or a 0.40 waiter took it) renamed
+     its checkpoint over the other writer's, answered `ok`, and then removed the OTHER writer's
+     lock. It now answers `checkpoint lock lost to another clock-out, last log line uncommitted:
+     <lock>` (a new sentence), writes no checkpoint, marks its accounting line `uncommitted` as a
+     failed write does (so the retry is accepted), and leaves the other writer's lock. A stale lock
+     is taken over by one waiter at a time (`<lock>.steal`, created exclusively), so two waiters
+     no longer both hold it: 8 processes on a dead holder's lock lost 6 of 8 updates on 0.40.0.
+     The check and the rename are two steps: on one host a holder frozen between them keeps its
+     lock (entry 127); a holder on another host sharing the directory (NFS) frozen there past
+     30 s can still overwrite the writer that took its lock (`docs/shiftwork.md`, *Known limits*).
+124. **A clock-out longer than 30 s keeps its lock** (#351 item 4). The holder refreshes the lock's
+     mtime every 10 s from a thread of its own; another writer now waits and answers the lock
+     sentence, where 0.40 took the lock over after 30 s and one of the two updates was lost. A
+     holder that is stopped (Ctrl-Z, a debugger, a paused VM) stops refreshing too; on its own host
+     it keeps the lock for ten windows (5 minutes, entry 127), on another host for one.
+125. **A killed writer's temp file is removed** (#351 item 6). Under the lock, `clock_out` and
+     `draft` remove `<checkpoint>.<pid>.<8 hex>.tmp` files of their own checkpoint whose writer's
+     pid is gone or that are older than 30 s; 0.40 left them forever. Another checkpoint's temps,
+     names off that pattern and directories are left alone.
+126. **The checkpoint is fsynced before it is renamed** (#351 item 1). `clock_out` and `draft`
+     fsync each temp before the rename and the directory after it (POSIX; Windows syncs the file
+     only), so a power cut after the rename no longer leaves an empty checkpoint where the drive
+     honours a flush (on macOS since entry 128: until then Python's fsync did not flush the
+     drive's cache, Node's did). An fsync that fails answers
+     `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
+     the sentence a failed write already gave, and the checkpoint is unchanged.
+127. **A live holder on this host is not taken by its age** (#351, J101-X). A lock naming this
+     host and a pid that is alive was taken over once it was older than 30 s, so a holder frozen
+     (Ctrl-Z, a debugger, a paused VM) after its last check and before its rename overwrote the
+     update of the writer that took it: both answered `ok` and one update was gone (7 of 8 trials,
+     J101-R). Such a lock is now waited on for ten stale windows (5 minutes) since its holder last
+     refreshed it; each writer answers `checkpoint locked by another clock-out, nothing written:
+     <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a pid reused by
+     another process, and the taker removes the old holder's temp before it reads, so the holder,
+     if it wakes, answers `checkpoint lock lost to another clock-out, last log line uncommitted:
+     <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable, last log line
+     uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the checkpoint
+     as missing when it was the holder's own temp that had been removed.
+128. **Every fsync is a full flush on macOS, as Node's is** (#351, J101-X). Python synced each
+     file with `os.fsync`, plain fsync(2), which on macOS hands the data to the drive and does not
+     make the drive write its cache; Node's `fs.fsyncSync` is libuv's, which asks for
+     `fcntl(F_FULLFSYNC)` there. Python now makes libuv's calls (F_FULLFSYNC, then
+     F_BARRIERFSYNC, then fsync(2) where a file system refuses the first) for the checkpoint temp
+     and its directory, the draft's files, the retention archive and the skill file writes; on
+     Linux both make fsync(2), on Windows both `FlushFileBuffers`. Answers do not change; a
+     `clock_out` costs more on macOS (see `docs/shiftwork.md`, *Durability*).
+129. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X). A
+     checkpoint named `yarn` takes `yarn.lock` as its lock, so `clock_out('yarn', ...)` or
+     `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or `Cargo.lock`, `Gemfile.lock`,
+     `flake.lock`) older than 30 s judged it a dead writer's lock and DELETED it, then went on (0.40
+     did the same); a fresh one made it wait 5 s and answer `checkpoint locked by another clock-out,
+     nothing written: <lock>`. A lock path holding text no clock-out writes (anything but empty,
+     `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one being written) is now refused at
+     once and left as it is: `checkpoint lock is a file no clock-out wrote, nothing written:
+     <lock>` (a new sentence), from `clock_out` and `draft` alike.
+130. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X).
+     `draft(checkpoint='cp.json/', write=True)` beside an existing `cp.json` overwrote that job
+     (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR) while the rename landed on
+     `cp.json`. It now answers `checkpoint cp.json/ already exists; shiftwork_draft never
+     overwrites a job`, the answer `cp.json` gets, and writes nothing.
+131. **A lock that cannot be written refuses the call** (#351, J101-X). When the pid line could not
+     be written into a new lock (`ENOSPC`, `EIO`, `EDQUOT`), entry 121 removed the lock and went on
+     UNLOCKED, landing `ok` when the checkpoint write then succeeded, with no protection from a
+     writer that did hold the lock. `clock_out` and `draft` now answer `checkpoint lock
+     unwritable, nothing written: <lock>` (a new sentence) and write nothing. A disk that is
+     full refuses the lock's create itself, which still goes on to the write that names the cause:
+     `checkpoint unwritable, last log line uncommitted: [Errno 28] No space left on device:
+     '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not permitted:
+     '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with `chflags uchg`).
+132. **A checkpoint path that names a directory takes no lock** (#351, J101-X). Entry 120 for `..`,
+     `a/..`, an existing directory and a link to one: `clock_out` took `<parent>.lock` beside the
+     directory and swept that directory for temps before the read refused the path, so a held file
+     of that name made it wait 5 s and answer `checkpoint locked by another clock-out, nothing
+     written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a directory: '..'` at
+     once, the answer it gave otherwise, and touches nothing; `draft` answers its `already exists`
+     at once. A draft to `a/..` where `a` did not exist wrote its briefs and then answered
+     `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers `checkpoint
+     a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
+133. **A draft whose lock was taken writes no checkpoint** (#351, J101-X). `draft` renamed its
+     checkpoint without checking that it still held the lock, so a draft frozen past the stale
+     window could land over a job another writer had made meanwhile. It now checks, as `clock_out`
+     does, and answers `checkpoint lock lost to another clock-out, checkpoint not written: <lock>`
+     (a new sentence) with the briefs it wrote in `written`.
+
 ### Changed (npm)
 
 The answers of the npm package that change in 1.0.0 are below. Entries 1 to 8 are shift work: entry 1
@@ -1234,6 +1340,105 @@ Node v26.13.0, with the same input:
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
     said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with
     an uncaught `Error`. The OS text after the colon is each package's own (D14).
+
+50. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). Entries 50
+    to 56 are the Python package's entries 120 to 126, the same change on the same input. `clockOut`
+    on the working directory took `<cwd>.lock` in its PARENT before the read refused the path:
+    when another writer held a file of that name it waited `LOCK_WAIT_MS` (5 s) and answered
+    `checkpoint locked by another clock-out, nothing written: <parent>/<cwd>.lock`, and otherwise
+    created and removed that file. It now answers `checkpoint unreadable: [Errno 21] Is a
+    directory: '.'` at once, the answer it gave without such a file, and touches nothing outside
+    the directory. `draft` with `checkpoint` `.` or `./` answers `checkpoint . already exists;
+    shiftwork_draft never overwrites a job` at once, where it answered the lock sentence.
+51. **A lock whose holder line cannot be written is removed** (#351 item 5). When writing the pid
+    into a new `<checkpoint>.lock` failed (`ENOSPC`, `EIO`), `clockOut` and `draft` raised
+    `Error: ENOSPC: no space left on device, write` and left the lock behind, so every writer was
+    refused for the next 30 s. The lock is now removed and the call is refused with nothing
+    written (entry 300).
+52. **A lock is judged by its holder first** (#351 item 2). A lock now holds
+    `<pid>\n<host>\n<16 hex>\n` (0.40 wrote `<pid>\n`; the first line is still the pid). A lock
+    that names this host and a pid no process holds (`kill(pid, 0)` answers ESRCH) is a dead
+    holder's and is taken over at once, where 0.40 waited 5 s and answered `checkpoint locked
+    by another clock-out, nothing written: <lock>` for the 30 s after the holder died. Any other
+    lock is judged by its age, as before. A 0.40 lock (`<pid>\n`) whose pid is alive on this host
+    is given ten stale windows (5 minutes), where 0.40 took it over after one (30 s): between the
+    two, `clockOut` now answers the lock sentence. Windows never asks about a pid (age alone).
+53. **A writer whose lock was taken writes nothing** (#351 item 3). A clock-out whose lock was
+    taken over while it ran (it was frozen past the window, or a 0.40 waiter took it) renamed
+    its checkpoint over the other writer's, answered `ok`, and then removed the OTHER writer's
+    lock. It now answers `checkpoint lock lost to another clock-out, last log line uncommitted:
+    <lock>` (a new sentence), writes no checkpoint, marks its accounting line `uncommitted` as a
+    failed write does (so the retry is accepted), and leaves the other writer's lock. A stale lock
+    is taken over by one waiter at a time (`<lock>.steal`, created exclusively), so two waiters
+    no longer both hold it: 8 processes on a dead holder's lock lost 6 of 8 updates on 0.40.0.
+    The check and the rename are two steps: on one host a holder frozen between them keeps its
+    lock (entry 57); a holder on another host sharing the directory (NFS) frozen there past
+    30 s can still overwrite the writer that took its lock (`docs/shiftwork.md`, *Known limits*).
+54. **A clock-out longer than 30 s keeps its lock** (#351 item 4). The holder refreshes the lock's
+    mtime every 10 s from a thread of its own; another writer now waits and answers the lock
+    sentence, where 0.40 took the lock over after 30 s and one of the two updates was lost. A
+    holder that is stopped (Ctrl-Z, a debugger, a paused VM) stops refreshing too; on its own host
+    it keeps the lock for ten windows (5 minutes, entry 57), on another host for one.
+55. **A killed writer's temp file is removed** (#351 item 6). Under the lock, `clockOut` and
+    `draft` remove `<checkpoint>.<pid>.<8 hex>.tmp` files of their own checkpoint whose writer's
+    pid is gone or that are older than 30 s; 0.40 left them forever. Another checkpoint's temps,
+    names off that pattern and directories are left alone.
+56. **The checkpoint is fsynced before it is renamed** (#351 item 1). `clockOut` and `draft`
+    fsync each temp before the rename and the directory after it (POSIX; Windows syncs the file
+    only), so a power cut after the rename no longer leaves an empty checkpoint where the drive
+    honours a flush (libuv's `F_FULLFSYNC` on macOS). An fsync that fails answers
+    `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
+    the sentence a failed write already gave, and the checkpoint is unchanged.
+57. **A live holder on this host is not taken by its age** (#351, J101-X; the Python package's entry
+    127). A lock naming this host and a pid that is alive was taken over once it was older than 30
+    s, so a holder frozen (Ctrl-Z, a debugger, a paused VM) after its last check and before its
+    rename overwrote the update of the writer that took it: both answered `ok` and one update was
+    gone (7 of 8 trials, J101-R). Such a lock is now waited on for ten stale windows (5 minutes)
+    since its holder last refreshed it; each writer answers `checkpoint locked by another clock-out,
+    nothing written: <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a
+    pid reused by another process, and the taker removes the old holder's temp before it reads, so
+    the holder, if it wakes, answers `checkpoint lock lost to another clock-out, last log line
+    uncommitted: <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable,
+    last log line uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the
+    checkpoint as missing when it was the holder's own temp that had been removed.
+58. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X; the Python
+    package's entry 129). A checkpoint named `yarn` takes `yarn.lock` as its lock, so
+    `clockOut('yarn', ...)` or `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or
+    `Cargo.lock`, `Gemfile.lock`, `flake.lock`) older than 30 s judged it a dead writer's lock and
+    DELETED it, then went on (0.40 did the same); a fresh one made it wait 5 s and answer
+    `checkpoint locked by another clock-out, nothing written: <lock>`. A lock path holding text no
+    clock-out writes (anything but empty, `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one
+    being written) is now refused at once and left as it is: `checkpoint lock is a file no clock-out
+    wrote, nothing written: <lock>` (a new sentence), from `clockOut` and `draft` alike.
+59. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X; the
+    Python package's entry 130). `draft({ checkpoint: 'cp.json/', write: true })` beside an existing
+    `cp.json` overwrote that job (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR)
+    while the rename landed on `cp.json`. It now answers `checkpoint cp.json/ already exists;
+    shiftwork_draft never overwrites a job`, the answer `cp.json` gets, and writes nothing.
+300. **A lock that cannot be written refuses the call** (#351, J101-X; the Python package's entry
+     131). When the pid line could not be written into a new lock (`ENOSPC`, `EIO`, `EDQUOT`), entry
+     51 removed the lock and went on UNLOCKED, landing `ok` when the checkpoint write then
+     succeeded, with no protection from a writer that did hold the lock. `clockOut` and `draft` now
+     answer `checkpoint lock unwritable, nothing written: <lock>` (a new sentence) and write
+     nothing. A disk that is full refuses the lock's create itself, which still goes on to the write
+     that names the cause: `checkpoint unwritable, last log line uncommitted: [Errno 28] No space
+     left on device: '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not
+     permitted: '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with
+     `chflags uchg`).
+301. **A checkpoint path that names a directory takes no lock** (#351, J101-X; the Python package's
+     entry 132). Entry 50 for `..`, `a/..`, an existing directory and a link to one: `clockOut` took
+     `<parent>.lock` beside the directory and swept that directory for temps before the read refused
+     the path, so a held file of that name made it wait 5 s and answer `checkpoint locked by another
+     clock-out, nothing written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a
+     directory: '..'` at once, the answer it gave otherwise, and touches nothing; `draft` answers
+     its `already exists` at once. A draft to `a/..` where `a` did not exist wrote its briefs and
+     then answered `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers
+     `checkpoint a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
+302. **A draft whose lock was taken writes no checkpoint** (#351, J101-X; the Python package's entry
+     133). `draft` renamed its checkpoint without checking that it still held the lock, so a draft
+     frozen past the stale window could land over a job another writer had made meanwhile. It now
+     checks, as `clockOut` does, and answers `checkpoint lock lost to another clock-out, checkpoint
+     not written: <lock>` (a new sentence) with the briefs it wrote in `written`.
 
 Entries 75 and 76 come with the grants config read moving to one reader on both packages (owner
 ruling R5, #316, J103-B2):
