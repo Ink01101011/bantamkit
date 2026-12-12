@@ -266,6 +266,17 @@ function directSpecs(dirs) {
     ['a lone CR', 'a: v\rb: w'], ['a final lone CR', 'a: v\r'], ['a comment before CRLF', 'a: v # c\r\nb: w'],
     ['CR then LF then CR', 'a: v\r\n\rb: w'], ['LF only (control)', 'a: v\nb: w\n'],
   ]) add(`parse_contract_document/${n}`, 'parse_contract_document', [t]);
+  // J103-DX (review finding F5): `pyAdd` is the generated code's `a + b`; with a str or a list on the
+  // left and anything but its own kind on the right CPython says `can only concatenate ...` (Node said
+  // `unsupported operand type(s)` for `None`, a list or a dict on the right: 77 of J103-DR's 2,325
+  // grid calls). The left sides that reach that branch against the grid's 25 values, and three
+  // left sides that do not, as the control.
+  {
+    const vals = [null, true, false, 0, 1, -3, 7, 2.5, -0.5, '', 'a', '3', ' 7 ', '١٢', '1_0', 'x y', '🐔', [], [1], ['a', 'b'], ['a', 1], [1, 2, 3], {}, { a: 1 }, { b: [1] }];
+    const show = (v) => JSON.stringify(v);
+    for (const l of ['', 'a', [], ['a', 1]]) for (const r of vals) add(`py_add/${show(l)} + ${show(r)}`, 'py_add', [l, r]);
+    for (const l of [null, 1, true]) for (const r of ['a', [1], {}]) add(`py_add/${show(l)} + ${show(r)}`, 'py_add', [l, r]);
+  }
   for (const key of Object.keys(dirs)) if (key.startsWith('template:')) add(`parse_error_message template/${key.slice(9)}`, 'parse_error_message', ['D'], key);
   // ---- contract: the sentences, over the shipped pack
   for (const [n, v] of [['braces', '{x} {{y}} }'], ['$\' and $&', "'A1' does not match '^[a-z]+$' $& $1"], ['a lone surrogate', 'a\ud800b'], ['empty', ''], ['astral', '🐔 ไทย']]) {
@@ -520,7 +531,7 @@ async function observeDirect(ctx, specs, dirs, home) {
   const packOf = (s) => (s.pack === null ? null : s.pack.startsWith('raw:') ? s.pack.slice(4) : dirs[s.pack]);
   const answer = runRef(ctx, { calls: specs.map((s) => ({ fn: s.fn, args: s.args, assets: packOf(s) })) }, home);
   const dist = (m) => import(pathToFileURL(join(ctx.runtimeTs, 'dist', m)).href);
-  const [c, a, x, cl, er, pj, cd] = await Promise.all([dist('contract.js'), dist('assets.js'), dist('experiment.js'), dist('client.js'), dist('errors.js'), dist('pyjson.js'), dist('contractdoc.js')]);
+  const [c, a, x, cl, er, pj, cd, cs] = await Promise.all([dist('contract.js'), dist('assets.js'), dist('experiment.js'), dist('client.js'), dist('errors.js'), dist('pyjson.js'), dist('contractdoc.js'), dist('contractseams.js')]);
   const saved = process.env.BANTAMKIT_ASSETS;
   delete process.env.BANTAMKIT_ASSETS;
   const shipped = c.loadContract();
@@ -535,6 +546,7 @@ async function observeDirect(ctx, specs, dirs, home) {
     if (f === 'load_contract') return delta(c.loadContract(...s.args));
     if (f === 'required_keys') return [...c.REQUIRED_KEYS];
     if (f === 'parse_contract_document') return cd.parseContractDocument(...s.args);
+    if (f === 'py_add') return cs.pyAdd(...s.args);
     if (camel[f]) return c[camel[f]](...s.args);
     if (f === 'extract_json') return pj.reprValue(c.extractJson(...s.args));
     if (f === 'assets_root') return a.assetsRoot();

@@ -83,6 +83,9 @@ def direct(fn: str, args: list):
         return contract_delta(contract.load_contract(*args))
     if fn == "required_keys":
         return list(contract.REQUIRED_KEYS)
+    if fn == "py_add":
+        # J103-DX (F5): `pyAdd`'s Python half is CPython's `+` itself.
+        return args[0] + args[1]
     if fn == "parse_contract_document":
         # J103-DX (F1): the generated reader (npm's public `parseContractDocument`).
         return dict(contractdoc.parse_contract_document(*args))

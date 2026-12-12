@@ -6931,3 +6931,15 @@ the filesystem root: a read answers, a write is one sentence (J103-DX)` and a li
 write at `/` runs only where `/` is not writable by the user (withheld with a note otherwise). Red
 proof over 49af07b2: 3 failures. CHANGELOG *Changed (Python)* 233, migration row 233; *Changed
 (npm)* 109.
+
+**F5: `pyAdd` with a str or list on the left.** Was: `pyAdd` (the generated code's `a + b`,
+`contractseams.ts`) raised CPython's `can only concatenate str (not "int") to str` only for a number
+on the right, and for a list only when the right was not `null`; `None`, a list or a dict on the
+right of a str, and `None` on the right of a list, were `unsupported operand type(s) for +: ...`
+(77 of J103-DR's 2,325 grid calls). Node moved: a str or a list on the left with anything but its
+own kind on the right is `can only concatenate <str|list> (not "<type>") to <str|list>`, as CPython
+says; the grid differs in 0 calls now. No CHANGELOG row: `pyAdd` is not in the npm package's
+exports, and its two callers (`contractrender.ts`, `documentManifest`) add integers, so no public
+answer moved. Enforced by 109 `J99-1 validate::py_add/...` specs of `--suite validate` (the four
+left sides that reach the branch against the grid's 25 values, and three controls), each pinned as
+a literal per side. Red proof over 49af07b2: 40 failures (20 specs, differential and Node literal).

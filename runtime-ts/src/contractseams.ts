@@ -197,14 +197,19 @@ function operands(op: string, a: unknown, b: unknown): never {
   throw new PyBuiltinError('TypeError', `unsupported operand type(s) for ${op}: '${pyTypeName(a)}' and '${pyTypeName(b)}'`);
 }
 
-/** `a + b` over numbers (and two strings, or two lists, concatenated). */
+/**
+ * `a + b` over numbers (and two strings, or two lists, concatenated). A str or a list on the left
+ * with anything else on the right is CPython's `can only concatenate ...`, whatever the right is
+ * (J103-DX, review finding F5: `None`, a list or a dict on the right was `unsupported operand
+ * type(s)` here, 77 of J103-DR's 2,325 grid calls).
+ */
 export function pyAdd(a: unknown, b: unknown): unknown {
   if (typeof a === 'string' && typeof b === 'string') return a + b;
   if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
-  if (typeof a === 'string' && arithmetic(b) !== null) {
+  if (typeof a === 'string') {
     throw new PyBuiltinError('TypeError', `can only concatenate str (not "${pyTypeName(b)}") to str`);
   }
-  if (Array.isArray(a) && b !== null) {
+  if (Array.isArray(a)) {
     throw new PyBuiltinError('TypeError', `can only concatenate list (not "${pyTypeName(b)}") to list`);
   }
   const x = arithmetic(a);

@@ -6955,6 +6955,1114 @@
    "ok": "output was not parseable JSON: True"
   }
  },
+ "validate::py_add/\"\" + \" 7 \"": {
+  "py": {
+   "ok": " 7 "
+  },
+  "node": {
+   "ok": " 7 "
+  }
+ },
+ "validate::py_add/\"\" + \"\"": {
+  "py": {
+   "ok": ""
+  },
+  "node": {
+   "ok": ""
+  }
+ },
+ "validate::py_add/\"\" + \"1_0\"": {
+  "py": {
+   "ok": "1_0"
+  },
+  "node": {
+   "ok": "1_0"
+  }
+ },
+ "validate::py_add/\"\" + \"3\"": {
+  "py": {
+   "ok": "3"
+  },
+  "node": {
+   "ok": "3"
+  }
+ },
+ "validate::py_add/\"\" + \"a\"": {
+  "py": {
+   "ok": "a"
+  },
+  "node": {
+   "ok": "a"
+  }
+ },
+ "validate::py_add/\"\" + \"x y\"": {
+  "py": {
+   "ok": "x y"
+  },
+  "node": {
+   "ok": "x y"
+  }
+ },
+ "validate::py_add/\"\" + \"١٢\"": {
+  "py": {
+   "ok": "١٢"
+  },
+  "node": {
+   "ok": "١٢"
+  }
+ },
+ "validate::py_add/\"\" + \"🐔\"": {
+  "py": {
+   "ok": "🐔"
+  },
+  "node": {
+   "ok": "🐔"
+  }
+ },
+ "validate::py_add/\"\" + -0.5": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"float\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"float\") to str"
+  }
+ },
+ "validate::py_add/\"\" + -3": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  }
+ },
+ "validate::py_add/\"\" + 0": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  }
+ },
+ "validate::py_add/\"\" + 1": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  }
+ },
+ "validate::py_add/\"\" + 2.5": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"float\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"float\") to str"
+  }
+ },
+ "validate::py_add/\"\" + 7": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  }
+ },
+ "validate::py_add/\"\" + [\"a\",\"b\"]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"\" + [\"a\",1]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"\" + [1,2,3]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"\" + [1]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"\" + []": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"\" + false": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"bool\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"bool\") to str"
+  }
+ },
+ "validate::py_add/\"\" + null": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"NoneType\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"NoneType\") to str"
+  }
+ },
+ "validate::py_add/\"\" + true": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"bool\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"bool\") to str"
+  }
+ },
+ "validate::py_add/\"\" + {\"a\":1}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  }
+ },
+ "validate::py_add/\"\" + {\"b\":[1]}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  }
+ },
+ "validate::py_add/\"\" + {}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + \" 7 \"": {
+  "py": {
+   "ok": "a 7 "
+  },
+  "node": {
+   "ok": "a 7 "
+  }
+ },
+ "validate::py_add/\"a\" + \"\"": {
+  "py": {
+   "ok": "a"
+  },
+  "node": {
+   "ok": "a"
+  }
+ },
+ "validate::py_add/\"a\" + \"1_0\"": {
+  "py": {
+   "ok": "a1_0"
+  },
+  "node": {
+   "ok": "a1_0"
+  }
+ },
+ "validate::py_add/\"a\" + \"3\"": {
+  "py": {
+   "ok": "a3"
+  },
+  "node": {
+   "ok": "a3"
+  }
+ },
+ "validate::py_add/\"a\" + \"a\"": {
+  "py": {
+   "ok": "aa"
+  },
+  "node": {
+   "ok": "aa"
+  }
+ },
+ "validate::py_add/\"a\" + \"x y\"": {
+  "py": {
+   "ok": "ax y"
+  },
+  "node": {
+   "ok": "ax y"
+  }
+ },
+ "validate::py_add/\"a\" + \"١٢\"": {
+  "py": {
+   "ok": "a١٢"
+  },
+  "node": {
+   "ok": "a١٢"
+  }
+ },
+ "validate::py_add/\"a\" + \"🐔\"": {
+  "py": {
+   "ok": "a🐔"
+  },
+  "node": {
+   "ok": "a🐔"
+  }
+ },
+ "validate::py_add/\"a\" + -0.5": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"float\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"float\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + -3": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + 0": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + 1": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + 2.5": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"float\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"float\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + 7": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"int\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + [\"a\",\"b\"]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + [\"a\",1]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + [1,2,3]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + [1]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + []": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"list\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + false": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"bool\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"bool\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + null": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"NoneType\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"NoneType\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + true": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"bool\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"bool\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + {\"a\":1}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + {\"b\":[1]}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  }
+ },
+ "validate::py_add/\"a\" + {}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate str (not \"dict\") to str"
+  }
+ },
+ "validate::py_add/1 + \"a\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'int' and 'str'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'int' and 'str'"
+  }
+ },
+ "validate::py_add/1 + [1]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'int' and 'list'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'int' and 'list'"
+  }
+ },
+ "validate::py_add/1 + {}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'int' and 'dict'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'int' and 'dict'"
+  }
+ },
+ "validate::py_add/[\"a\",1] + \" 7 \"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + \"\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + \"1_0\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + \"3\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + \"a\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + \"x y\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + \"١٢\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + \"🐔\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + -0.5": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"float\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"float\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + -3": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + 0": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + 1": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + 2.5": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"float\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"float\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + 7": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + [\"a\",\"b\"]": {
+  "py": {
+   "ok": [
+    "a",
+    1,
+    "a",
+    "b"
+   ]
+  },
+  "node": {
+   "ok": [
+    "a",
+    1,
+    "a",
+    "b"
+   ]
+  }
+ },
+ "validate::py_add/[\"a\",1] + [\"a\",1]": {
+  "py": {
+   "ok": [
+    "a",
+    1,
+    "a",
+    1
+   ]
+  },
+  "node": {
+   "ok": [
+    "a",
+    1,
+    "a",
+    1
+   ]
+  }
+ },
+ "validate::py_add/[\"a\",1] + [1,2,3]": {
+  "py": {
+   "ok": [
+    "a",
+    1,
+    1,
+    2,
+    3
+   ]
+  },
+  "node": {
+   "ok": [
+    "a",
+    1,
+    1,
+    2,
+    3
+   ]
+  }
+ },
+ "validate::py_add/[\"a\",1] + [1]": {
+  "py": {
+   "ok": [
+    "a",
+    1,
+    1
+   ]
+  },
+  "node": {
+   "ok": [
+    "a",
+    1,
+    1
+   ]
+  }
+ },
+ "validate::py_add/[\"a\",1] + []": {
+  "py": {
+   "ok": [
+    "a",
+    1
+   ]
+  },
+  "node": {
+   "ok": [
+    "a",
+    1
+   ]
+  }
+ },
+ "validate::py_add/[\"a\",1] + false": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"bool\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"bool\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + null": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"NoneType\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"NoneType\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + true": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"bool\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"bool\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + {\"a\":1}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + {\"b\":[1]}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  }
+ },
+ "validate::py_add/[\"a\",1] + {}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  }
+ },
+ "validate::py_add/[] + \" 7 \"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[] + \"\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[] + \"1_0\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[] + \"3\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[] + \"a\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[] + \"x y\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[] + \"١٢\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[] + \"🐔\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"str\") to list"
+  }
+ },
+ "validate::py_add/[] + -0.5": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"float\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"float\") to list"
+  }
+ },
+ "validate::py_add/[] + -3": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  }
+ },
+ "validate::py_add/[] + 0": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  }
+ },
+ "validate::py_add/[] + 1": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  }
+ },
+ "validate::py_add/[] + 2.5": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"float\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"float\") to list"
+  }
+ },
+ "validate::py_add/[] + 7": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"int\") to list"
+  }
+ },
+ "validate::py_add/[] + [\"a\",\"b\"]": {
+  "py": {
+   "ok": [
+    "a",
+    "b"
+   ]
+  },
+  "node": {
+   "ok": [
+    "a",
+    "b"
+   ]
+  }
+ },
+ "validate::py_add/[] + [\"a\",1]": {
+  "py": {
+   "ok": [
+    "a",
+    1
+   ]
+  },
+  "node": {
+   "ok": [
+    "a",
+    1
+   ]
+  }
+ },
+ "validate::py_add/[] + [1,2,3]": {
+  "py": {
+   "ok": [
+    1,
+    2,
+    3
+   ]
+  },
+  "node": {
+   "ok": [
+    1,
+    2,
+    3
+   ]
+  }
+ },
+ "validate::py_add/[] + [1]": {
+  "py": {
+   "ok": [
+    1
+   ]
+  },
+  "node": {
+   "ok": [
+    1
+   ]
+  }
+ },
+ "validate::py_add/[] + []": {
+  "py": {
+   "ok": []
+  },
+  "node": {
+   "ok": []
+  }
+ },
+ "validate::py_add/[] + false": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"bool\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"bool\") to list"
+  }
+ },
+ "validate::py_add/[] + null": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"NoneType\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"NoneType\") to list"
+  }
+ },
+ "validate::py_add/[] + true": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"bool\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"bool\") to list"
+  }
+ },
+ "validate::py_add/[] + {\"a\":1}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  }
+ },
+ "validate::py_add/[] + {\"b\":[1]}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  }
+ },
+ "validate::py_add/[] + {}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "can only concatenate list (not \"dict\") to list"
+  }
+ },
+ "validate::py_add/null + \"a\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'NoneType' and 'str'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'NoneType' and 'str'"
+  }
+ },
+ "validate::py_add/null + [1]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'NoneType' and 'list'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'NoneType' and 'list'"
+  }
+ },
+ "validate::py_add/null + {}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'NoneType' and 'dict'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'NoneType' and 'dict'"
+  }
+ },
+ "validate::py_add/true + \"a\"": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'bool' and 'str'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'bool' and 'str'"
+  }
+ },
+ "validate::py_add/true + [1]": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'bool' and 'list'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'bool' and 'list'"
+  }
+ },
+ "validate::py_add/true + {}": {
+  "py": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'bool' and 'dict'"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "unsupported operand type(s) for +: 'bool' and 'dict'"
+  }
+ },
  "validate::rank/-0 ties 0": {
   "py": {
    "ok": [
