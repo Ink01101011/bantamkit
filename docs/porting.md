@@ -6808,3 +6808,15 @@ one of the eight `parse_contract_document/...` specs (`--suite validate`, a diff
 literal per side) reads `yaml.safe_load`'s mapping. Both runtimes moved (one generated function);
 the Python half is private. Red proof: the new harness and pins over 49af07b2: 12 failures (six
 literals a side); `runtime-ts/test/contract.test.mjs` 1 failure. CHANGELOG *Changed (npm)* 104.
+
+**F2: the builtin-named error classes pickle again.** Was (since J103-D2 / D3 / D6): `PyKeyError`,
+`PyTypeError` and `PyBuiltinValueError` (`adapters.py`) name the builtin (`__module__ = "builtins"`,
+`__name__ = "KeyError"` ...), so `pickle` looked the class up, found the real builtin and refused
+(`PicklingError: Can't pickle <class 'KeyError'>: it's not the same object as builtins.KeyError`),
+pure and compiled; 0.40's builtins pickled. Now each reduces to `(<builtin>, self.args)`: the
+round trip is the builtin with the same `args`, `str()` and `repr()`. Python only (Node has no
+pickle). Enforced by `test_experimentation.py``::test_rank_errors_pickle_as_the_builtin`,
+`…::test_the_builtin_value_error_pickles_as_value_error` and `test_assets.py`
+`::test_load_tool_raises_as_data_name_does` (now with the round trip); red proof over 49af07b2: 10
+failed. CHANGELOG *Changed (Python)* 220 and 221 extended (one sentence each); migration rows 220,
+221.

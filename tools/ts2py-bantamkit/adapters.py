@@ -3972,6 +3972,12 @@ class PyKeyError(_JsError, KeyError):
         _JsError.__init__(self, repr(key))
         self.args = (key,)
 
+    def __reduce__(self):
+        # J103-DX (F2): `pickle` finds a class by `__module__` and `__name__`, which name the
+        # builtin here, so the default reduction is refused; pickle as the builtin it stands for,
+        # with the same `args` (and so the same `str()` and `repr()`), as 0.40's builtin pickled.
+        return (KeyError, self.args)
+
 
 PyKeyError.__module__ = "builtins"
 PyKeyError.__name__ = PyKeyError.__qualname__ = "KeyError"
@@ -3984,6 +3990,12 @@ class PyTypeError(_JsError, TypeError):
 
     _js_name = "PyTypeError"
     name = "TypeError"
+
+    def __reduce__(self):
+        # J103-DX (F2): `pickle` finds a class by `__module__` and `__name__`, which name the
+        # builtin here, so the default reduction is refused; pickle as the builtin it stands for,
+        # with the same `args` (and so the same `str()` and `repr()`), as 0.40's builtin pickled.
+        return (TypeError, self.args)
 
 
 PyTypeError.__module__ = "builtins"
@@ -6450,6 +6462,12 @@ class PyBuiltinValueError(_JsError, ValueError):
 
     _js_name = "PyBuiltinValueError"
     name = "ValueError"
+
+    def __reduce__(self):
+        # J103-DX (F2): `pickle` finds a class by `__module__` and `__name__`, which name the
+        # builtin here, so the default reduction is refused; pickle as the builtin it stands for,
+        # with the same `args` (and so the same `str()` and `repr()`), as 0.40's builtin pickled.
+        return (ValueError, self.args)
 
 
 PyBuiltinValueError.__module__ = "builtins"

@@ -723,8 +723,9 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     'str'")`, and int ids sort as numbers. Same `str()`, `repr()`, `args` and class name, and
     `except KeyError` / `except TypeError` still catch them; only `type(e) is KeyError` (or
     `TypeError`), true in 0.40, is now false: the class is a subclass that also carries the npm
-    package's Error face (`name`, `message`). The npm package now gives the same answers
-    (*Changed (npm)*, entry 90).
+    package's Error face (`name`, `message`). It pickles as the builtin, as 0.40's did
+    (J103-DX): `pickle.loads(pickle.dumps(e))` is a `KeyError` / `TypeError` with the same `args`.
+    The npm package now gives the same answers (*Changed (npm)*, entry 90).
 221. **`bantamkit.assets`'s `AssetNotFound`, and `load_tool`'s `KeyError` / `TypeError`, are
     classes of the generated module** (#316 G11, J103-D3: `bantamkit.assets` is compiled from
     `runtime-ts/src/assets.ts`). Every loader returns the value 0.40 returned and raises the error
@@ -735,8 +736,9 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `bantamkit._generated.assets.AssetNotFound` (still a `BantamError`, still importable from
     `bantamkit.assets`), and `load_tool`'s `KeyError('name')` / `TypeError(...)` over a manifest
     without a key or not an object is a subclass of the builtin class (`except KeyError` still
-    catches it; `type(e) is KeyError` is now false). The npm package now gives the same answers
-    (*Changed (npm)*, entries 91-93).
+    catches it; `type(e) is KeyError` is now false); it pickles as the builtin, as 0.40's did
+    (J103-DX: a `KeyError` / `TypeError` with the same `args`). The npm package now gives the same
+    answers (*Changed (npm)*, entries 91-93).
 222. **A pack contract outside the reader's subset is refused** — a breaking change for a contract
     (`BANTAMKIT_ASSETS=<pack>`, `contracts/<name>.yaml`) written in YAML the shipped contract does
     not use (#316 G11 C1, J103-D4: `load_contract` reads the contract with the subset reader

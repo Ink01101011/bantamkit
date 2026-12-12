@@ -6,6 +6,8 @@ across runtimes by `node tools/conformance/run.mjs --suite validate` (`asset-loa
 
 from __future__ import annotations
 
+import pickle
+
 import pytest
 
 from bantamkit.assets import AssetNotFound, load_schema, load_skill, load_tool, load_tool_asset
@@ -121,3 +123,11 @@ def test_load_tool_raises_as_data_name_does(tmp_path, monkeypatch, text, error, 
     with pytest.raises(error) as caught:
         load_tool("t")
     assert str(caught.value) == message
+    # J103-DX (F2): the error pickles as the builtin it stands for, as 0.40's builtin did.
+    back = pickle.loads(pickle.dumps(caught.value))
+    assert (type(back), back.args, str(back), repr(back)) == (
+        error,
+        caught.value.args,
+        message,
+        repr(caught.value),
+    )
