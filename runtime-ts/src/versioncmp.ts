@@ -39,9 +39,11 @@ const FINAL = '3';
 function releaseAndPhase(version: string): [string, string] {
   const found = PRE_RELEASE.exec(version);
   if (found === null) return [version, FINAL];
-  const phase = found[2] ?? found[4] ?? '';
-  const number = found[3] ?? found[5] ?? '';
-  return [found[1] ?? '', `${PHASE_RANK[phase] ?? FINAL}.${number}`];
+  // One group per spelling is set; each is read once (#316 J103-AX: the `??` chains this replaced
+  // cost a third of the compare on the generated Python).
+  const pep = found[2];
+  if (pep !== undefined) return [found[1] ?? '', `${PHASE_RANK[pep] ?? FINAL}.${found[3] ?? ''}`];
+  return [found[1] ?? '', `${PHASE_RANK[found[4] ?? ''] ?? FINAL}.${found[5] ?? ''}`];
 }
 
 /**
