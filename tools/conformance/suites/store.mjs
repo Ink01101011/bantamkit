@@ -2292,6 +2292,58 @@ async function runIn(ctx, home) {
     cases.push({ name: `LITERAL: ${dName} (node)`, kind: 'json', expected: literal, actual: node });
   }
 
+  // J103-DX (the driver's row 1): `with_suffix` on a path with NO NAME ('', '.', '/', '//') is
+  // CPython's `ValueError: PurePosixPath('/') has an empty name`; the port returned the path
+  // unchanged (87 of J103-D8's 291,041 path-algebra calls). Python is the reference, Node moved.
+  // Both flavours, on every platform: `pyWithSuffix` is the POSIX one off Windows, `winWithSuffix`
+  // is pure. A path that keeps a name (`a/..`, `a/.`) still answers, as the control.
+  {
+    const attempt = (f, raw) => {
+      try {
+        return `ok: ${f(raw, '.t')}`;
+      } catch (e) {
+        return `${e.name}: ${e.message}`;
+      }
+    };
+    const ePosix = ['', '.', '/', '//', '///', '/./', '//.', './/', 'a/..', 'a/.'];
+    const eWindows = ['', '.', 'C:', 'C:\\', 'C:/', '\\', '\\\\srv\\share\\', 'a\\..'];
+    const literal = {
+      posix: [
+        "ValueError: PurePosixPath('.') has an empty name",
+        "ValueError: PurePosixPath('.') has an empty name",
+        "ValueError: PurePosixPath('/') has an empty name",
+        "ValueError: PurePosixPath('//') has an empty name",
+        "ValueError: PurePosixPath('/') has an empty name",
+        "ValueError: PurePosixPath('/') has an empty name",
+        "ValueError: PurePosixPath('//') has an empty name",
+        "ValueError: PurePosixPath('.') has an empty name",
+        'ok: a/...t',
+        'ok: a.t',
+      ],
+      windows: [
+        "ValueError: PureWindowsPath('.') has an empty name",
+        "ValueError: PureWindowsPath('.') has an empty name",
+        "ValueError: PureWindowsPath('C:') has an empty name",
+        "ValueError: PureWindowsPath('C:/') has an empty name",
+        "ValueError: PureWindowsPath('C:/') has an empty name",
+        "ValueError: PureWindowsPath('/') has an empty name",
+        "ValueError: PureWindowsPath('//srv/share/') has an empty name",
+        'ok: a\\...t',
+      ],
+    };
+    const ref = ctx.runPython(REF, { op: 'emptynames', posix: ePosix.map(b64), windows: eWindows.map(b64) });
+    const python = { posix: ref.posix, windows: ref.windows };
+    const node = {
+      posix: process.platform === 'win32' ? literal.posix : ePosix.map((r) => attempt(pyfs.pyWithSuffix, r)),
+      windows: eWindows.map((r) => attempt(pyfs.winWithSuffix, r)),
+    };
+    if (process.platform === 'win32') notes.push('with_suffix on an empty name: the POSIX half of the Node side is the literal on win32 (`pyWithSuffix` is the Windows flavour there)');
+    const eName = 'with_suffix on a path with an empty name raises ValueError (J103-DX)';
+    cases.push({ name: eName, kind: 'json', expected: python, actual: node });
+    cases.push({ name: `LITERAL: ${eName} (py)`, kind: 'json', expected: literal, actual: python });
+    cases.push({ name: `LITERAL: ${eName} (node)`, kind: 'json', expected: literal, actual: node });
+  }
+
   // ------------------------------------------ the pressure line, as integer arithmetic
   //
   // `undegraded_index_ceiling(b)` is `(INDEX_PRESSURE_PERCENT * b - 1) // 100` on the

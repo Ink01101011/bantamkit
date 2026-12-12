@@ -1329,6 +1329,12 @@ Node v26.13.0, with the same input:
     `schemaError('null', {$ref: '#'})` threw `RangeError: Maximum call stack size exceeded` and
     now returns `the schema refers back to itself without moving into the output (a $ref cycle such as {"$ref": "#"}), or nests deeper than this validator follows, so no output can be checked against it`, as the Python package does; a schema nested past the stack returns the
     same. Any other `RangeError` still escapes.
+108. **`pyWithSuffix` on a path with no name throws CPython's `ValueError`** (#316 G11, J103-DX,
+    the driver's row 1). `pyWithSuffix('/', '.t')` returned `/` (likewise `''` and `.` as `.`, `//`
+    as `//`) and now throws `ValueError: PurePosixPath('/') has an empty name` (a
+    `PyBuiltinValueError`), as `PurePath.with_suffix` raises; `winWithSuffix` the same in the
+    Windows flavour (`PureWindowsPath('C:/') has an empty name`). No caller in the package passes
+    such a path.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

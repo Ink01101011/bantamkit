@@ -1851,3 +1851,12 @@ test('the status report counts read-repairs and names the usage ledger (#199 Tas
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// J103-DX (the driver's row 1): CPython's `with_suffix` refuses a path with no name.
+test('pyWithSuffix on a path with an empty name throws CPython\'s ValueError (J103-DX)', { skip: process.platform === 'win32' }, async () => {
+  const pyfs = await import('../dist/memory/pyfs.js');
+  for (const [raw, shown] of [['', '.'], ['.', '.'], ['/', '/'], ['//', '//'], ['///', '/']]) {
+    assert.throws(() => pyfs.pyWithSuffix(raw, '.t'), { name: 'ValueError', message: `PurePosixPath('${shown}') has an empty name` });
+  }
+  assert.equal(pyfs.pyWithSuffix('a/.', '.t'), 'a.t');
+});

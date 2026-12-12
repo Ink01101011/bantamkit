@@ -347,6 +347,19 @@ def main() -> None:
             ],
             "resolved": [b64(str(Path(unb64(r)).resolve())) for r in request["resolves"]],
         }
+    elif op == "emptynames":
+        # J103-DX (the driver's row 1): `with_suffix` on a path with no name raises `ValueError`
+        # (`PurePosixPath('/') has an empty name`); the port returned the path. Pure, both flavours.
+        def attempt(flavour: type, raw: str) -> str:
+            try:
+                return "ok: " + str(_with_suffix(flavour(raw), ".t"))
+            except ValueError as error:
+                return f"ValueError: {error}"
+
+        out = {
+            "posix": [attempt(PurePosixPath, unb64(r)) for r in request["posix"]],
+            "windows": [attempt(PureWindowsPath, unb64(r)) for r in request["windows"]],
+        }
     elif op == "winpaths":
         # PURE path algebra under the WINDOWS flavour, which `ntpath` and `PureWindowsPath`
         # compute identically on every operating system. That is the whole point: the port's

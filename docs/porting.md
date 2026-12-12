@@ -6899,3 +6899,14 @@ past either host's stack; where the two hosts' depths differ that was, and stays
 the bit (not swept here). Enforced by 13 `schema_error/$ref cycle: ...` rows of `--suite validate`.
 Red proof over 49af07b2: 11 failures (the two never-reached rows agree there). CHANGELOG *Changed
 (Python)* 232, migration row 232; *Changed (npm)* 107.
+
+**Row 1 (the driver's): `with_suffix` on a path with an empty name.** Was: `pyWithSuffix` returned
+the path unchanged for `''`, `.`, `/`, `//` and every spelling of them (87 of J103-D8's 291,041
+path-algebra calls), where CPython 3.12 raises `ValueError: PurePosixPath('/') has an empty name`.
+Python is the reference; Node moved: `pyWithSuffix` and `winWithSuffix` throw `PyBuiltinValueError`
+with CPython's sentence (the path's `as_posix()` in the flavour's `repr`). `pyfs.ts` now imports
+from `pyjson.ts`, which imports it back; the class is only read at call time. Enforced by `--suite
+store` `with_suffix on a path with an empty name raises ValueError (J103-DX)` (the differential case
+and a literal per side, both flavours) and an npm test in `store.test.mjs`. Red proof over
+49af07b2: 2 store failures, 1 npm failure. The exhaustive path-algebra sweep now differs in 0 of
+291,041 calls. CHANGELOG *Changed (npm)* 108.

@@ -74,6 +74,8 @@ import {
 import { constants as osConstants, homedir, userInfo } from 'node:os';
 
 import { cmpCodepoint, pyRepr } from '../pysem.js';
+// A cycle (`pyjson.ts` imports this module), safe because the class is only read at call time.
+import { PyBuiltinValueError } from '../pyjson.js';
 
 // ------------------------------------------------------------------------------ errno
 
@@ -1269,7 +1271,7 @@ export function winIsAbsolute(path: string): boolean {
 /** `PureWindowsPath.with_suffix`, which rebuilds the path in the flavour's own spelling. */
 export function winWithSuffix(path: string, suffix: string): string {
   const { drive, root, tail } = parseWindowsPath(path);
-  if (tail.length === 0) return winFormat(drive, root, tail);
+  if (tail.length === 0) throw emptyName('PureWindowsPath', winFormat(drive, root, tail).replaceAll('\\', '/'));
   const name = tail[tail.length - 1]!;
   const dot = suffixDot(name);
   const stem = dot === -1 ? name : name.slice(0, dot);
@@ -1826,7 +1828,9 @@ export function pyFloatRepr(x: number): string {
  * `_write_fact` writes `path.with_suffix(".md.tmp")`, and the rule is not "append": a name
  * whose last component already has a suffix has that suffix REPLACED, while a component
  * that is all leading dots has one appended. `facts/a.b.md` -> `facts/a.b.md.tmp`, and the
- * degenerate `facts/.md` (a fact whose frontmatter name is empty) -> `facts/.md.md.tmp`.
+ * degenerate `facts/.md` (a fact whose frontmatter name is empty) -> `facts/.md.md.tmp`. A path
+ * with no name at all (`''`, `.`, `/`, `//`) throws CPython's `ValueError` (`PyBuiltinValueError`):
+ * `PurePosixPath('/') has an empty name` (J103-DX).
  */
 export function pyWithSuffix(path: string, suffix: string): string {
   // `with_suffix` rebuilds a `PurePath`, so the answer comes back in the flavour's own
@@ -1835,11 +1839,18 @@ export function pyWithSuffix(path: string, suffix: string): string {
   // string kept `/f/a.md.tmp`, which is a path the reference never prints.
   if (process.platform === 'win32') return winWithSuffix(path, suffix);
   const { anchor, parts } = parsePath(path);
-  if (parts.length === 0) return renderPath(anchor, parts);
+  // J103-DX (the driver's row 1): CPython refuses a path with no name ('', '.', '/', '//'), where
+  // this returned the path unchanged (87 of J103-D8's 291,041 path-algebra calls).
+  if (parts.length === 0) throw emptyName('PurePosixPath', renderPath(anchor, parts));
   const name = parts[parts.length - 1]!;
   const dot = suffixDot(name);
   const stem = dot === -1 ? name : name.slice(0, dot);
   return renderPath(anchor, [...parts.slice(0, -1), `${stem}${suffix}`]);
+}
+
+/** `with_suffix`'s `ValueError("%r has an empty name" % (self,))`; `shown` is `as_posix()`. */
+function emptyName(flavour: string, shown: string): PyBuiltinValueError {
+  return new PyBuiltinValueError(`${flavour}(${pyRepr(shown)}) has an empty name`);
 }
 
 /**
