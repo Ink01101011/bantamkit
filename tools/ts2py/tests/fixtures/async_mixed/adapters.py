@@ -4,6 +4,7 @@
 # `hang` lets them interrupt a crossing that is still running.
 import asyncio
 import contextvars
+import time
 
 from __RUNTIME__ import _JsError
 
@@ -26,6 +27,9 @@ async def hang(label):
     try:
         await asyncio.sleep(30)
     except asyncio.CancelledError:
+        # Slow to wind down, so a crossing that stopped waiting before its worker ended is seen
+        # leaving the worker behind.
+        time.sleep(0.2)
         EVENTS.append(f"cancelled {label}")
         raise
     return label
