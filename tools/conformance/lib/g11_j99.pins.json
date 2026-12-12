@@ -6149,6 +6149,16 @@
    }
   }
  },
+ "validate::load_tool/t, tools/ unsearchable (chmod 000)": {
+  "py": {
+   "threw": "PermissionError",
+   "message": "[Errno 13] Permission denied: '<ROOT>/packs/sealed/tools/t.json'"
+  },
+  "node": {
+   "threw": "PermissionError",
+   "message": "[Errno 13] Permission denied: '<ROOT>/packs/sealed/tools/t.json'"
+  }
+ },
  "validate::load_tool_asset/absent": {
   "py": {
    "threw": "AssetNotFound",
@@ -6237,6 +6247,16 @@
   "node": {
    "threw": "AssetNotFound",
    "message": "tool asset not found: <ROOT>/packs/loaders/tools/absent.json"
+  }
+ },
+ "validate::load_tool_asset/absent, tools/ unsearchable (chmod 000)": {
+  "py": {
+   "threw": "PermissionError",
+   "message": "[Errno 13] Permission denied: '<ROOT>/packs/sealed/tools/absent.json'"
+  },
+  "node": {
+   "threw": "PermissionError",
+   "message": "[Errno 13] Permission denied: '<ROOT>/packs/sealed/tools/absent.json'"
   }
  },
  "validate::load_tool_asset/bigint": {
@@ -6579,6 +6599,16 @@
     "description": "d",
     "parameters": {}
    }
+  }
+ },
+ "validate::load_tool_asset/t, tools/ unsearchable (chmod 000)": {
+  "py": {
+   "threw": "PermissionError",
+   "message": "[Errno 13] Permission denied: '<ROOT>/packs/sealed/tools/t.json'"
+  },
+  "node": {
+   "threw": "PermissionError",
+   "message": "[Errno 13] Permission denied: '<ROOT>/packs/sealed/tools/t.json'"
   }
  },
  "validate::loop_note/null": {

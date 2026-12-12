@@ -29,7 +29,7 @@
  * refuses to write if an agree spec differs or an unruled spec agrees).
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -236,6 +236,15 @@ function packs(root, repoRoot) {
   dirs['loaders spelled /./'] = `${join(root, 'packs')}/./loaders/.`;
   dirs['loaders spelled ..'] = `${join(root, 'packs', 'far')}/../loaders`;
   dirs['loaders past a symlink'] = `${join(root, 'packs', 'hop')}/../../loaders`;
+  // J103-DX (review finding F6; npm 91): a pack whose `tools/` cannot be searched (`chmod 000`).
+  // POSIX and not root only (root searches anything); the caller restores the mode in a `finally`.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const sealed = join(root, 'packs', 'sealed');
+    mkdirSync(join(sealed, 'tools'), { recursive: true });
+    writeFileSync(join(sealed, 'tools', 't.json'), tool({ name: 't', description: 'd', parameters: {} }));
+    chmodSync(join(sealed, 'tools'), 0o000);
+    dirs.sealed = sealed;
+  }
   return dirs;
 }
 
@@ -444,6 +453,14 @@ function directSpecs(dirs) {
     add(`load_tool/plain, ${pack}`, 'load_tool', ['plain'], pack, posix);
     add(`load_tool_asset/absent, ${pack}`, 'load_tool_asset', ['absent'], pack, posix);
     add(`load_skill/crlf, ${pack}`, 'load_skill', ['crlf'], pack, posix);
+  }
+  // J103-DX (F6): npm 91's move, pinned: a loader over a `tools/` it cannot search raises
+  // `PermissionError: [Errno 13] Permission denied: '<pack>/tools/<name>.json'` on both (it said
+  // `tool asset not found` on Node before J103-D3), for a name that is there and one that is not.
+  if (dirs.sealed !== undefined) {
+    add('load_tool_asset/t, tools/ unsearchable (chmod 000)', 'load_tool_asset', ['t'], 'sealed', true);
+    add('load_tool/t, tools/ unsearchable (chmod 000)', 'load_tool', ['t'], 'sealed', true);
+    add('load_tool_asset/absent, tools/ unsearchable (chmod 000)', 'load_tool_asset', ['absent'], 'sealed', true);
   }
   for (const name of ['crlf', 'lonecr', 'bom', 'notutf8', 'absent']) add(`load_skill/${name}`, 'load_skill', [name], 'loaders');
   for (const name of ['trail', 'inner', 'ws', 'nel', 'u2028', 'absent']) add(`load_lang/${name}`, 'load_lang', [name], 'loaders');
@@ -945,7 +962,12 @@ export async function j99Suite(ctx, suite) {
   if (suite === 'validate') {
     const dirs = packs(root, ctx.repoRoot);
     specs = directSpecs(dirs);
-    observed = await observeDirect(ctx, specs, dirs, join(root, 'home'));
+    try {
+      observed = await observeDirect(ctx, specs, dirs, join(root, 'home'));
+    } finally {
+      if (dirs.sealed !== undefined) chmodSync(join(dirs.sealed, 'tools'), 0o755);
+    }
+    if (dirs.sealed === undefined) notes.push('J103-DX (F6): the 3 `tools/ unsearchable (chmod 000)` specs are withheld: Windows, or root (which searches anything)');
     how = 'direct calls on both sides, Python in a process with an environment built from nothing, every pack under the scratch';
   } else if (suite === 'llm-client') {
     specs = clientSpecs();

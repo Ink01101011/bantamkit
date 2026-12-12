@@ -6943,3 +6943,13 @@ exports, and its two callers (`contractrender.ts`, `documentManifest`) add integ
 answer moved. Enforced by 109 `J99-1 validate::py_add/...` specs of `--suite validate` (the four
 left sides that reach the branch against the grid's 25 values, and three controls), each pinned as
 a literal per side. Red proof over 49af07b2: 40 failures (20 specs, differential and Node literal).
+
+**F6: npm 91's EACCES move, pinned.** J103-D3 moved a Node loader over a directory it cannot search
+from `<kind> asset not found` to CPython's `PermissionError: [Errno 13] Permission denied:
+'<path>'`, and nothing enforced it. Now three `J99-1 validate::... tools/ unsearchable (chmod 000)`
+specs of `--suite validate` (`load_tool_asset('t')`, `load_tool('t')`, `load_tool_asset('absent')`
+over a pack whose `tools/` is mode 000) compare the two runtimes and pin each side; POSIX and not
+root only (withheld with a note otherwise), and the mode is restored in a `finally`. No answer
+moved. Red proof: a mutation of the 49af07b2 mirror's built `assets.js` (`pyExists` swallowing the
+error, as Node's `existsSync` did before J103-D3) reddens 6 cases (the 3 specs' differential and
+Node literal).
