@@ -238,6 +238,135 @@ fn j103_u5_row1_twins_not_proven_a_match_stay_refused() {
     ]);
 }
 
+// ------------------------------------------------------- row 2: string-keyed records
+
+const RECORDS: &str = r#"export class Box {
+  store(): number {
+    return 1;
+  }
+  link(): number {
+    return 2;
+  }
+}
+type Rec = Record<string, unknown>;
+interface Table {
+  [key: string]: number;
+}
+export function pick(values: Record<string, unknown>): unknown {
+  return values['store'] ?? 'none';
+}
+function viaAlias(entry: Rec): string {
+  return entry['link'] === true ? 'linked' : 'not';
+}
+function viaIndex(t: Table, u: { [k: string]: string } | null): string {
+  return `${t['store'] ?? -1}/${u === null ? '-' : u['link'] ?? '?'}`;
+}
+export function main(): string {
+  const out: unknown[] = [pick({ store: 'x' }), pick({}), pick({ store: 0 }), pick({ store: null })];
+  out.push(viaAlias({ link: true }), viaAlias({}), viaIndex({ store: 3 }, { link: 'l' }), viaIndex({}, null));
+  out.push(new Box().store() + new Box().link());
+  return out.map((v) => String(v)).join(',');
+}
+export function instance(): unknown {
+  return pick(new Box() as unknown as Record<string, unknown>);
+}
+"#;
+
+#[test]
+fn j103_u5_row2_a_string_keyed_record_read_by_literal_answers_as_node() {
+    let (js, py) = run(&[("records", RECORDS)], "records", &["instance"]);
+    assert_eq!(
+        js.lines().next(),
+        Some("x,none,0,none,linked,not,3/l,-1/-,3"),
+        "{js}"
+    );
+    same_main(&js, &py);
+}
+
+#[test]
+fn j103_u5_row2_reaches_a_class_instance_and_is_refused_at_run_time() {
+    let (js, py) = run(&[("records", RECORDS)], "records", &["instance"]);
+    assert!(js.contains("instance answered function"), "{js}");
+    assert!(
+        py.contains(
+            "instance refused ts2py: reading the method 'store' as a value is outside the subset"
+        ),
+        "{py}"
+    );
+}
+
+#[test]
+fn j103_u5_row2_twins_stay_refused() {
+    let boxed = "export class Box {\n  store(): number {\n    return 1;\n  }\n}\n";
+    refused(&[
+        // A cast declares nothing.
+        (
+            &[
+                ("box", boxed),
+                (
+                    "probe",
+                    "import type { Box } from './box.js';\ntype Rec = Record<string, unknown>;\nexport function f(v: unknown, b: Box): unknown {\n  return (v as Rec)['store'] ?? b;\n}\n",
+                ),
+            ],
+            "src/probe.ts:4:10: unsupported method .store read as a value (a method may only be called directly): (v as Rec)['store']",
+        ),
+        // No declared type.
+        (
+            &[
+                ("box", boxed),
+                (
+                    "probe",
+                    "import type { Box } from './box.js';\nexport function f(v: any, b: Box): unknown {\n  return v['store'] ?? b;\n}\n",
+                ),
+            ],
+            "src/probe.ts:3:10: unsupported method .store read as a value (a method may only be called directly): v['store']",
+        ),
+        // A name a plain object inherits, or a function's, even on a record.
+        (
+            &[
+                ("box", boxed),
+                (
+                    "probe",
+                    "export function f(v: Record<string, unknown>): unknown {\n  return v['toString'];\n}\n",
+                ),
+            ],
+            "src/probe.ts:2:10: unsupported method .toString read as a value (a method may only be called directly): v['toString']",
+        ),
+        (
+            &[
+                ("box", boxed),
+                (
+                    "probe",
+                    "export function f(v: Record<string, unknown>): unknown {\n  return v['call'];\n}\n",
+                ),
+            ],
+            "src/probe.ts:2:10: unsupported method .call read as a value (a method may only be called directly): v['call']",
+        ),
+        // A binding typed as the class.
+        (
+            &[
+                ("box", boxed),
+                (
+                    "probe",
+                    "import { Box } from './box.js';\nexport function f(v: Box): unknown {\n  return v['store'];\n}\n",
+                ),
+            ],
+            "src/probe.ts:3:10: unsupported method .store read as a value (a method may only be called directly): v['store']",
+        ),
+        // A record with a property beside its index signature is not only a record.
+        (
+            &[
+                ("box", boxed),
+                (
+                    "probe",
+                    "import type { Box } from './box.js';\nexport function f(v: { [k: string]: unknown; size: () => number }, b: Box): unknown {\n  return v['store'] ?? b;\n}\n",
+                ),
+            ],
+            "src/probe.ts:3:10: unsupported method .store read as a value (a method may only be called directly): v['store']",
+        ),
+    ]);
+}
+
 // ---------------------------------------------------------- row 3: declared data members
 
 const SHAPES: &str = r#"export class Store {

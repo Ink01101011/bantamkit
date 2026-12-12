@@ -1950,6 +1950,31 @@ impl<'s> Lowerer<'s> {
             .is_some_and(|fields| fields.contains(name))
     }
 
+    /// J103-U5 (row 2): `o["k"]` on a receiver declared a string-keyed record (`Record<string,
+    /// T>`, string index signatures only) or proven a plain object (`Fact::dict_`, J103-U3): a
+    /// data read, `_js_get(o, "k")`. TypeScript lets no string, array, `Map` or class instance
+    /// stand for a string-keyed record, and `_js_get` refuses at run time a method of whatever
+    /// does (a builtin prototype's, or a class's through `_js_object_get`). Never a name a plain
+    /// object inherits (`Object.prototype`'s) or a function's (`apply`, `bind`, `call`).
+    fn record_read(&mut self, object: &Expression<'_>, name: &str) -> bool {
+        if OBJECT_PROTO_NAMES.contains(&name) || matches!(name, "apply" | "bind" | "call") {
+            return false;
+        }
+        if matches!(strip_parens(object), Expression::ThisExpression(_)) {
+            return false;
+        }
+        if self.decl_of(object).record {
+            return true;
+        }
+        let Expression::Identifier(id) = strip_parens(object) else {
+            return false;
+        };
+        let Some(key) = self.var_key(id.name.as_str()) else {
+            return false;
+        };
+        self.current(&key).is_some_and(|f| f.dict_ && !f.top)
+    }
+
     /// The (scope owner, name) a receiver that is a binding was declared under.
     fn declared_key(&self, object: &Expression<'_>) -> Option<(u32, String)> {
         let Expression::Identifier(id) = strip_parens(object) else {
@@ -5961,6 +5986,7 @@ impl<'s> Lowerer<'s> {
                     && self.is_method_name(&m.object, name)
                     && !self.declared_data(&m.object, name)
                     && !self.decl_field(&m.object, name)
+                    && !self.record_read(&m.object, name)
                 {
                     let construct = method_as_value(name);
                     return self.refuse(m.span, construct);
