@@ -152,11 +152,13 @@ function stripSpaces(s: string): string {
 }
 
 /**
- * The document's lines, split at `\n` only, the empty piece after a final `\n` dropped; a
- * character YAML does not allow anywhere in the text is refused first, naming its line.
+ * The document's lines, split at `\r\n`, `\r` and `\n` (CPython's universal newlines, which
+ * `loadContract` already applies through `pyReadText`, so a text answers here what the same file
+ * answers there; J103-DX), the empty piece after a final break dropped; a character YAML does not
+ * allow anywhere in the text is refused first, naming its line.
  */
 export function documentLines(text: string): string[] {
-  const lines = text.split('\n');
+  const lines = text.split(/\r\n|\r|\n/);
   if (lines[lines.length - 1] === '') lines.pop();
   for (let i = 0; i < lines.length; i += 1) {
     const bad = NOT_PRINTABLE.exec(lines[i]!);

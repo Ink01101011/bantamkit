@@ -1252,6 +1252,16 @@ Node v26.13.0, with the same input:
     '/'` and now `'//'`; `bantamkit-memory status --store //` named the store `/` and now `//`.
     Every other spelling answers as before (`///a` is `/a`, `//a` was already `//a`). The Python
     package's answers do not move.
+104. **`parseContractDocument` splits a text at `\r\n`, `\r` and `\n`, as `loadContract` reads a
+    file** (#316 G11, J103-DX, review finding F1; CPython's universal newlines, which `loadContract`
+    already applied through `pyReadText`). Since J103-D4 the reader split at `\n` only, so a CRLF
+    text kept the `\r`: `parseContractDocument('a: v\r\nb: w')` answered `{a: 'v\r', b: 'w'}` and
+    `'a: "v"\r\nb: w'` threw `ContractParseError: line 1 has content after the closing quote, which
+    is outside this reader`; both now answer `{a: 'v', b: 'w'}`, as before J103-D4. A lone `\r`
+    now breaks a line too: `'a: v\rb: w'` threw `line 1 has ': ' or a final ':' inside a plain
+    value, ...` (before J103-D4 it read `{a: 'v\rb: w'}`) and now answers `{a: 'v', b: 'w'}`, the
+    mapping `yaml.safe_load` reads. `loadContract`'s answers do not move; the Python package does
+    not publish the reader (`load_contract` reads as before).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

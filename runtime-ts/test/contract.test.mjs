@@ -329,10 +329,23 @@ test('the contract reader refuses what YAML refuses, naming the line (J103-D4)',
   refuses(`${'k'.repeat(1025)}: v\n`, 'line 1 has a key over 1024 characters, which is outside this reader');
   refuses('a: "\\U00110000"\n', 'line 1 has a malformed \\U escape, which is outside this reader');
   refuses('a: #x\n', 'line 1 opens a block scalar or an empty value, which is outside this reader');
-  // C4: a key is its text; a line breaks only at \n (U+0085 inside double quotes is kept).
+  // C4: a key is its text; a line breaks only at \r\n, \r and \n (U+0085 inside double quotes is kept).
   assert.deepEqual([...contract.parseContractDocument('yes: "a\u0085b" # c\td\n')], [['yes', 'a\u0085b']]);
   // C5: an empty or comment-only document is the empty mapping.
   assert.equal(contract.parseContractDocument('# only\n\n').size, 0);
+});
+
+test('the reader splits at \\r\\n, \\r and \\n, as loadContract reads the file (J103-DX, F1)', () => {
+  const reads = (text, pairs) => assert.deepEqual([...contract.parseContractDocument(text)], pairs, JSON.stringify(text));
+  reads('a: v\r\nb: w', [['a', 'v'], ['b', 'w']]);
+  reads('a: v\r\nb: w\r\n', [['a', 'v'], ['b', 'w']]);
+  reads('a: "v"\r\nb: w', [['a', 'v'], ['b', 'w']]);
+  reads('a: v\rb: w', [['a', 'v'], ['b', 'w']]);
+  reads('a: v\r', [['a', 'v']]);
+  reads('a: v # c\r\nb: w', [['a', 'v'], ['b', 'w']]);
+  // the shipped contract with CRLF line ends reads as loadContract reads the file
+  const shipped = readFileSync(fileURLToPath(new URL('../../assets/contracts/default.yaml', import.meta.url)), 'utf8');
+  assert.deepEqual(Object.fromEntries(contract.parseContractDocument(shipped.replace(/\n/g, '\r\n'))), Object.fromEntries(contract.parseContractDocument(shipped)));
 });
 
 test('a template holds {name} fields only, and a field is str() of its value (J103-D5, C6-C8)', () => {

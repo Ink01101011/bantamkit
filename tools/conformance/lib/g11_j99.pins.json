@@ -6439,6 +6439,116 @@
    "ok": "(STOP calling tools. Give your final answer now, in exactly the format the task asked for.)"
   }
  },
+ "validate::parse_contract_document/CR then LF then CR": {
+  "py": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  },
+  "node": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  }
+ },
+ "validate::parse_contract_document/CRLF": {
+  "py": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  },
+  "node": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  }
+ },
+ "validate::parse_contract_document/CRLF, a final CRLF": {
+  "py": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  },
+  "node": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  }
+ },
+ "validate::parse_contract_document/LF only (control)": {
+  "py": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  },
+  "node": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  }
+ },
+ "validate::parse_contract_document/a comment before CRLF": {
+  "py": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  },
+  "node": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  }
+ },
+ "validate::parse_contract_document/a final lone CR": {
+  "py": {
+   "ok": {
+    "a": "v"
+   }
+  },
+  "node": {
+   "ok": {
+    "a": "v"
+   }
+  }
+ },
+ "validate::parse_contract_document/a lone CR": {
+  "py": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  },
+  "node": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  }
+ },
+ "validate::parse_contract_document/a quoted value before CRLF": {
+  "py": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  },
+  "node": {
+   "ok": {
+    "a": "v",
+    "b": "w"
+   }
+  }
+ },
  "validate::parse_error_message template/a brace inside a field": {
   "py": {
    "threw": "BantamError",

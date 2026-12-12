@@ -6611,7 +6611,8 @@ call's compiled function). PyYAML is still imported by `profile`, `critique`, `e
 A's to drop; `runtime-py/pyproject.toml` is untouched).
 
 **The subset.** One left-to-right pass over the lines (split at `\n` only, after `pyReadText`'s
-universal newlines). Everything it reads, `yaml.safe_load` reads to the same mapping except the two
+universal newlines; since J103-DX (F1) the reader itself splits at `\r\n`, `\r` and `\n`, so
+`parseContractDocument(text)` answers what `loadContract` answers for the same file). Everything it reads, `yaml.safe_load` reads to the same mapping except the two
 C4 rules; everything else is one `ContractParseError` naming the line, `... which is outside this
 reader`. One reader for the pack: J102-C row 32's assets (`profile`, `critique`, `evalrun`,
 `criticreplay`) extend this module rather than add a second one.
@@ -6795,3 +6796,15 @@ six `BANTAMKIT_ASSETS=//` calls, which now agree with Python. Enforced by `--sui
 (`PurePosixPath with exactly two leading separators (J103-D8)`, compared and pinned as a literal per
 side) and `--suite validate` (J99-1 `assets_root` / loader specs under `//`, `//.`, `//./`, `///`).
 CHANGELOG *Changed (npm)* 103; no Python row (no Python answer moved).
+
+### J103-DX: the review's findings (J103-DR, F1-F8) and the driver's three rows
+
+**F1: the reader splits at universal newlines.** Was (since J103-D4): `documentLines` split at `\n`
+only, so `parseContractDocument` (public on npm; `_generated.contractdoc` on Python) kept the `\r`
+of a CRLF text (`'a: v\r\nb: w'` read `{a: 'v\r', b: 'w'}`) and refused a quoted value before CRLF
+(`line 1 has content after the closing quote`), on both runtimes; `loadContract` was not affected
+(`pyReadText` applies universal newlines first). Now it splits at `\r\n`, `\r` and `\n`, and every
+one of the eight `parse_contract_document/...` specs (`--suite validate`, a differential case and a
+literal per side) reads `yaml.safe_load`'s mapping. Both runtimes moved (one generated function);
+the Python half is private. Red proof: the new harness and pins over 49af07b2: 12 failures (six
+literals a side); `runtime-ts/test/contract.test.mjs` 1 failure. CHANGELOG *Changed (npm)* 104.

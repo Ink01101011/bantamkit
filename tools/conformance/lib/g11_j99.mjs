@@ -254,6 +254,14 @@ function directSpecs(dirs) {
   add('load_contract/a name with .. after a missing directory', 'load_contract', ['nothere/../default'], 'contract:shipped', true);
   add('load_contract/an absolute name', 'load_contract', ['/nonexistent-j103-d4/x'], 'contract:shipped', true);
   add('REQUIRED_KEYS', 'required_keys', []);
+  // J103-DX (F1): the reader itself (npm's public `parseContractDocument`; Python's generated twin)
+  // splits at `\r\n`, `\r` and `\n`, CPython's universal newlines, which `load_contract` applies
+  // before it: a text answers what the same file answers (each literal is `yaml.safe_load`'s mapping).
+  for (const [n, t] of [
+    ['CRLF', 'a: v\r\nb: w'], ['CRLF, a final CRLF', 'a: v\r\nb: w\r\n'], ['a quoted value before CRLF', 'a: "v"\r\nb: w'],
+    ['a lone CR', 'a: v\rb: w'], ['a final lone CR', 'a: v\r'], ['a comment before CRLF', 'a: v # c\r\nb: w'],
+    ['CR then LF then CR', 'a: v\r\n\rb: w'], ['LF only (control)', 'a: v\nb: w\n'],
+  ]) add(`parse_contract_document/${n}`, 'parse_contract_document', [t]);
   for (const key of Object.keys(dirs)) if (key.startsWith('template:')) add(`parse_error_message template/${key.slice(9)}`, 'parse_error_message', ['D'], key);
   // ---- contract: the sentences, over the shipped pack
   for (const [n, v] of [['braces', '{x} {{y}} }'], ['$\' and $&', "'A1' does not match '^[a-z]+$' $& $1"], ['a lone surrogate', 'a\ud800b'], ['empty', ''], ['astral', '🐔 ไทย']]) {
@@ -491,7 +499,7 @@ async function observeDirect(ctx, specs, dirs, home) {
   const packOf = (s) => (s.pack === null ? null : s.pack.startsWith('raw:') ? s.pack.slice(4) : dirs[s.pack]);
   const answer = runRef(ctx, { calls: specs.map((s) => ({ fn: s.fn, args: s.args, assets: packOf(s) })) }, home);
   const dist = (m) => import(pathToFileURL(join(ctx.runtimeTs, 'dist', m)).href);
-  const [c, a, x, cl, er, pj] = await Promise.all([dist('contract.js'), dist('assets.js'), dist('experiment.js'), dist('client.js'), dist('errors.js'), dist('pyjson.js')]);
+  const [c, a, x, cl, er, pj, cd] = await Promise.all([dist('contract.js'), dist('assets.js'), dist('experiment.js'), dist('client.js'), dist('errors.js'), dist('pyjson.js'), dist('contractdoc.js')]);
   const saved = process.env.BANTAMKIT_ASSETS;
   delete process.env.BANTAMKIT_ASSETS;
   const shipped = c.loadContract();
@@ -505,6 +513,7 @@ async function observeDirect(ctx, specs, dirs, home) {
     const f = s.fn;
     if (f === 'load_contract') return delta(c.loadContract(...s.args));
     if (f === 'required_keys') return [...c.REQUIRED_KEYS];
+    if (f === 'parse_contract_document') return cd.parseContractDocument(...s.args);
     if (camel[f]) return c[camel[f]](...s.args);
     if (f === 'extract_json') return pj.reprValue(c.extractJson(...s.args));
     if (f === 'assets_root') return a.assetsRoot();

@@ -35,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime-py" / "src"))
 
 from bantamkit import assets, client, contract, experiment
+from bantamkit._generated import contractdoc
 
 
 def tag(v):
@@ -82,6 +83,9 @@ def direct(fn: str, args: list):
         return contract_delta(contract.load_contract(*args))
     if fn == "required_keys":
         return list(contract.REQUIRED_KEYS)
+    if fn == "parse_contract_document":
+        # J103-DX (F1): the generated reader (npm's public `parseContractDocument`).
+        return dict(contractdoc.parse_contract_document(*args))
     if fn in (
         "schema_instruction",
         "critique_feedback",
