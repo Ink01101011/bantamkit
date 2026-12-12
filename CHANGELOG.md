@@ -1271,6 +1271,13 @@ Node v26.13.0, with the same input:
     own `<node> <dist/cli.js>` outside an `npx` cache, as the reference writes its own command
     from a git install, where it refused with `--install could not tell how this install was
     made`; inside an `npx` cache it still refuses.
+45. **The CLI of a build with no `package.json` beside it no longer dies with an uncaught
+    `ENOENT`** (#316, J103-AY, J103-AR m2). `--install` needs the version only for an `npx`
+    cache's kept install and no longer asks for it; a run that needs it (the server,
+    `--update`) is refused in one sentence, exit 1, as the CLI's other refusals are:
+    `bantamkit-mcp cannot tell its own version: there is no package.json at <path>, which every
+    install and checkout of this package has`. It printed Node's stack. The Python package reads
+    its version from its own source and cannot reach this state.
 
 60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
     J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that

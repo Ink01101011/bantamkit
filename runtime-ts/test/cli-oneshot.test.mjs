@@ -5,7 +5,7 @@
 import './_sandbox.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -120,3 +120,41 @@ test('#174: --k with an Arabic-Indic digit is parsed, not refused', () =>
     const r = runCli(['--k', '٣', '--assets-root'], home);
     assert.equal(r.status, 0, r.stderr);
   }));
+
+// #316 J103-AY (J103-AR m2, F21 D3): a build with no package.json above it. Node runs one; the
+// CLI died at `version()` with an uncaught ENOENT and Node's stack. `--install` needs no version
+// outside an npx cache and writes this build (`checkout`, as the reference answers a tree no
+// installer lists); what needs one refuses in one sentence, exit 1, with no stack.
+test('a build with no package.json above it installs, and refuses in one sentence where it needs a version', () => {
+  withHome((home) => {
+    const build = realpathSync(mkdtempSync(join(tmpdir(), 'bk-unowned-')));
+    try {
+      cpSync(dirname(OWN_CLI), join(build, 'dist'), { recursive: true });
+      symlinkSync(join(dirname(dirname(OWN_CLI)), 'node_modules'), join(build, 'node_modules'), 'junction');
+      const cli = join(build, 'dist', 'cli.js');
+      const run = (argv) =>
+        spawnSync(process.execPath, [cli, ...argv], {
+          cwd: home,
+          env: { ...process.env, HOME: home, USERPROFILE: home },
+          encoding: 'utf8',
+          input: '',
+          timeout: 60_000,
+        });
+      const installed = run(['--install', 'cursor']);
+      assert.equal(installed.status, 0, installed.stderr);
+      const entry = JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers.bantamkit;
+      assert.deepEqual(entry, { command: process.execPath, args: [cli] });
+      const served = run([]);
+      assert.equal(served.status, 1);
+      assert.equal(served.stdout, '');
+      assert.equal(
+        served.stderr,
+        `bantamkit-mcp cannot tell its own version: there is no package.json at ${join(build, 'package.json')}, ` +
+          'which every install and checkout of this package has\n',
+      );
+      assert.ok(existsSync(cli));
+    } finally {
+      rmSync(build, { recursive: true, force: true });
+    }
+  });
+});
