@@ -76,6 +76,16 @@ def probes(root: str) -> dict:
         "iterations-negative": lambda: repomap.repo_map(tree / "real", iterations=-3),
         "iterations-2.5-empty-tree": lambda: repomap.repo_map(tree / "missing", iterations=2.5),
         "per-file-1.5-nothing-to-cut": lambda: repomap.repo_map(tree / "other", per_file=1.5),
+        # J103-AY (J103-AR m4): one ill-typed option call of each kind.
+        "budget-a-string": lambda: repomap.repo_map(tree / "real", budget="3"),
+        "budget-a-string-empty-tree": lambda: repomap.repo_map(tree / "missing", budget="3"),
+        "damping-a-list": lambda: repomap.repo_map(tree / "real", damping=[]),
+        "damping-nan": lambda: repomap.repo_map(tree / "real", damping=float("nan")),
+        "iterations-a-mapping": lambda: repomap.repo_map(tree / "real", iterations={}),
+        "iterations-nan": lambda: repomap.repo_map(tree / "real", iterations=float("nan")),
+        "iterations-2.0": lambda: repomap.repo_map(tree / "real", iterations=2.0),
+        "per-file-a-string": lambda: repomap.repo_map(tree / "real", per_file="x"),
+        "per-file-nan": lambda: repomap.repo_map(tree / "real", per_file=float("nan")),
     }
 
 

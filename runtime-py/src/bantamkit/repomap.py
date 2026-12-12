@@ -475,45 +475,38 @@ def repo_map(
         for rel in candidates:
             if not isinstance(rel, str):
                 rel.rfind(".")
-    # A value the hand-written module could not compute with is not handed to the generated
-    # one (where `??` reads None as the default and JS coerces the rest); it raises below
-    # exactly where the hand-written module raised, or is echoed where that module echoed it.
-    numeric = (int, float)
-    # A finite `iterations` that is not an integer reaches the generated module, which refuses it
-    # where the rank would run (owner ruling G8 of 2026-12-10: one sentence on both runtimes).
-    rounds = iterations if isinstance(iterations, int) or _is_fraction(iterations) else 0
+    # Every option reaches the generated module as it was given (#316 J103-AY, J103-AR m4): it
+    # refuses a value that is not a number, a NaN or infinite count of rounds, a NaN per-file
+    # cap and a damping that leaves a rank non-finite in one sentence on both runtimes, where
+    # the hand-written module raised whatever operator first met the value, and reads an
+    # integral float (`2.0`) as the whole count Node must read it as.
     _sync()
     try:
         out = _g.repo_map(
             top,
             {
                 "focus": focus_in,
-                "budget": budget if isinstance(budget, numeric) else DEFAULT_BUDGET,
+                "budget": budget,
                 "files": candidates,
-                "damping": damping if isinstance(damping, numeric) else DAMPING,
-                "iterations": rounds,
-                "perFile": per_file if isinstance(per_file, numeric) else MAX_DEFINITIONS_PER_FILE,
+                "damping": damping,
+                "iterations": iterations,
+                "perFile": per_file,
             },
         )
     except _JsTypeError as error:
         # The generated refusal is JS's TypeError; Python's face of it is `TypeError` itself.
-        refusals = (
+        refusals = {
             _g.non_integer_refusal("iterations", iterations),
             _g.non_integer_refusal("per_file", per_file),
-        )
+            _g.not_a_number_refusal("budget", budget),
+            _g.not_a_number_refusal("damping", damping),
+            _g.not_a_number_refusal("iterations", iterations),
+            _g.not_a_number_refusal("per_file", per_file),
+            _g.non_finite_rank_refusal(damping),
+        }
         if str(error) in refusals:
             raise TypeError(str(error)) from None
         raise
-    _rounds(out["nodes"], damping, iterations)
-    if out["ranked"]:
-        if not isinstance(per_file, numeric):
-            per_file <= 0  # type: ignore[operator]  # noqa: B015
-        elif not isinstance(per_file, int) and any(
-            o["subject"] == OMIT_PER_FILE_CAP for o in out["omissions"]
-        ):
-            [][:per_file]  # type: ignore[misc]  # noqa: B018
-        if not isinstance(budget, numeric):
-            0 > budget  # type: ignore[operator]  # noqa: B015
     return RepoMap(
         text=out["text"],
         ranked=tuple(

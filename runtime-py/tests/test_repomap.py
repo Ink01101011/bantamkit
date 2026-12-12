@@ -748,3 +748,42 @@ def test_the_map_over_this_repositorys_python_package_finds_its_own_modules():
     assert "memory/dream.py" not in listed
     assert result.listing_bytes <= DEFAULT_BUDGET
     assert result.damping > 0.0 and result.iterations == ITERATIONS
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "sentence"),
+    [
+        ("budget", "3", "budget must be a number; got '3'"),
+        ("budget", [], "budget must be a number; got a list"),
+        ("damping", "x", "damping must be a number; got 'x'"),
+        ("damping", {}, "damping must be a number; got a mapping"),
+        ("damping", float("nan"), "damping must keep every rank finite; got NaN"),
+        ("damping", float("inf"), "damping must keep every rank finite; got Infinity"),
+        ("iterations", "3", "iterations must be a number; got '3'"),
+        ("iterations", float("nan"), "iterations must be an integer; got NaN"),
+        ("iterations", float("-inf"), "iterations must be an integer; got -Infinity"),
+        ("per_file", "x", "per_file must be a number; got 'x'"),
+        ("per_file", float("nan"), "per_file must be an integer; got NaN"),
+    ],
+)
+def test_an_ill_typed_option_is_refused_in_one_sentence(tmp_path, option, value, sentence):
+    # #316 J103-AY (J103-AR m4): one TypeError sentence on both runtimes, where v0.40.0 raised
+    # whatever operator met the value first (`'>' not supported between instances of 'int' and
+    # 'str'`, `cannot convert float NaN to integer`) and Node answered.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\ny = Beta()\n", encoding="utf-8")
+    with pytest.raises(TypeError) as caught:
+        repo_map(tmp_path, **{option: value})
+    assert type(caught.value) is TypeError
+    assert str(caught.value) == sentence
+    # Nothing reaches the value in a tree with no source: answered, as on Node.
+    echoed = getattr(repo_map(tmp_path / "missing", **{option: value}), option)
+    assert echoed == value or value != value
+
+
+def test_an_integral_float_count_is_the_whole_count(tmp_path):
+    # #316 J103-AY (J103-AR m4): JavaScript has no 2.0 apart from 2, so both read it as 2.
+    (tmp_path / "a.py").write_text("def alpha():\n  pass\nclass Beta:\n  pass\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = alpha()\ny = Beta()\n", encoding="utf-8")
+    assert repo_map(tmp_path, iterations=2.0).ranked == repo_map(tmp_path, iterations=2).ranked
+    assert repo_map(tmp_path, per_file=1.0).ranked == repo_map(tmp_path, per_file=1).ranked

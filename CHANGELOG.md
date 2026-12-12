@@ -911,6 +911,19 @@ both runtimes give now (the user root alone), and the owner accepted that answer
       and a name no codec answers to.
     Measured on c9255c8a over 2,004 workbooks (668 labels, three bodies): the two packages
     answered 1,301 differently and 645 answers escaped `extract` here; none does now.
+169. **`repo_map` refuses an ill-typed option in one sentence** (#316, J103-AY, J103-AR m4; a
+    driver decision the owner may overturn). A `budget`, `damping`, `iterations` or `per_file`
+    that is not a number is `TypeError: <name> must be a number; got '3'` (`a list`, `a
+    mapping`); a NaN or infinite `iterations` and a NaN `per_file` are `<name> must be an integer;
+    got NaN`; a `damping` that leaves a rank NaN or infinite (NaN, the infinities, `1e300`) is
+    `damping must keep every rank finite; got <value>`. Each is raised where v0.40.0 raised
+    whatever operator first met the value (`'>' not supported between instances of 'int' and
+    'str'`, `can't multiply sequence by non-int of type 'float'`, `ValueError: cannot convert
+    float NaN to integer`), so a tree with nothing to rank still answers. An integral float
+    (`iterations=2.0`, `per_file=2.0`) is the whole count, where it raised `'float' object cannot
+    be interpreted as an integer`: the npm package cannot tell `2.0` from `2`. Measured over A4's
+    703 calls: 80 answered differently (83 counted then; 3 were the sweep writing `-Infinity` as
+    `null`); none does now.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1286,6 +1299,11 @@ Node v26.13.0, with the same input:
     printed `[Errno 69] EDQUOT: EDQUOT: disk quota exceeded, open '<p>': '<p>'`; `ECONNRESET`,
     `ETIMEDOUT` and five more name CPython's `OSError` subclass. Elsewhere (Linux, unmeasured here)
     an errno outside the table prints libuv's description once, without the code and call.
+47. **`repoMap` refuses an ill-typed option in one sentence** (#316, J103-AY, J103-AR m4; Python
+    entry 169). An option that is not a number (`budget: '3'`, `damping: []`, `iterations: {}`),
+    a NaN or infinite `iterations`, a NaN `perFile` and a `damping` that leaves a rank NaN or
+    infinite throw the Python package's `TypeError` sentence where it answered (coercing the
+    value, running no rounds or ranking a file at NaN).
 
 60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
     J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that
