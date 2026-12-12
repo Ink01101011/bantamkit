@@ -64,7 +64,9 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsMap,
     _JsSet,
 )
-from ._ts2py_adapters import dump_json, experiment_rank, from_js, full_sha, pysem_truthy, repr_value, schema_error, score_value, to_js, workplan_plan
+from ._ts2py_adapters import dump_json, from_js, pysem_truthy, repr_value, to_js, workplan_plan
+from .contract import schema_error
+from .experiment import full_sha, rank, score_value
 
 __all__ = ["ACCOUNTING_SHAPE_UNREADABLE", "AGREEMENTS_MAX", "DRAFT_BRIEFS_DIR", "DRAFT_CHECKPOINT", "REPAIR_CALL", "REPAIR_FALLBACK", "REPAIR_LOG", "REPAIR_SKIP_WHEN", "REPAIR_USE_WHEN", "REPAIR_WRITE", "RESERVED_LEDGER_KEYS", "RESUME_CAP", "REVIEW_FRESH_WHEN", "REVIEW_LOG", "REVIEW_TURN", "TERMINAL_UNIT_STATUS", "accounting_refusal", "agreements_change", "as_patch", "as_py_value", "attempts_of", "batch_view", "conclusion_refusal", "dict_", "draft_plan", "dropped_review", "error_result", "field", "find_unit", "follow_up_unit", "follow_ups_duplicate", "follow_ups_graph_refusal", "hints", "int_", "is_experiment", "model_refusal", "plan_answer", "py_format", "ready_ids", "reserved_refusal", "run_output_refusal", "shown", "str_", "strings", "sub_dict", "sub_list", "submit_refusal", "text", "timestamp", "upstream_of"]
 
@@ -453,10 +455,10 @@ def _ranking_entries(doc):
         sha, score = _submission(unit)
         sha_text = _js_get(sha, "v") if sha is not None and _js_get(sha, "t") == "str" else None
         score_text = _js_get(score, "v") if score is not None and _js_get(score, "t") == "str" else None
-        if _js_truthy(_js_and(_js_and(full_sha(sha_text), lambda: score_value(score_text) is not None), lambda: _validated(doc, text(_field__typed(unit, "id")), sha))):
+        if full_sha(sha_text) and score_value(score_text) is not None and _validated(doc, text(_field__typed(unit, "id")), sha):
             entries.append({"id": text(_field__typed(unit, "id")), "score": score_text, "sha": sha_text})
-    ranking = experiment_rank(entries, text(_field__typed(declared, "direction")))
-    return [["ranking", from_js(ranking)], ["winner", str_(_js_get(_js_get(ranking, 0), "id")) if _js_gt(_js_len(ranking), 0) else {"t": "null"}]]
+    ranking = rank(entries, text(_field__typed(declared, "direction")))
+    return [["ranking", from_js(ranking)], ["winner", str_(_js_get(_js_list_at(ranking, 0), "id")) if len(ranking) > 0 else {"t": "null"}]]
 
 
 def _submit_refusal__typed(doc, unit, status, history_entry):
@@ -469,7 +471,7 @@ def _submit_refusal__typed(doc, unit, status, history_entry):
         if len(commits) == 0:
             return "candidate " + _js_str(id_) + " submitted no commit; report {kind: commit, ref: <full sha>}"
         commit = _js_list_at(commits, 0)
-        if not _js_truthy(full_sha(_js_get(commit, "v") if _js_get(commit, "t") == "str" else None)):
+        if not full_sha(_js_get(commit, "v") if _js_get(commit, "t") == "str" else None):
             return "".join(("candidate ", _js_str(id_), " commit ", _js_str(py_format(commit)), " is not a full sha"))
         scores = _produced_refs(produced, "score")
         if len(scores) == 0:
@@ -505,7 +507,7 @@ def submit_refusal(doc, unit, status, history_entry):
         if len(commits) == 0:
             return "candidate " + _js_str(id_) + " submitted no commit; report {kind: commit, ref: <full sha>}"
         commit = _js_list_at(commits, 0)
-        if not _js_truthy(full_sha(_js_get(commit, "v") if _js_get(commit, "t") == "str" else None)):
+        if not full_sha(_js_get(commit, "v") if _js_get(commit, "t") == "str" else None):
             return "".join(("candidate ", _js_str(id_), " commit ", _js_str(py_format(commit)), " is not a full sha"))
         scores = _produced_refs(produced, "score")
         if len(scores) == 0:

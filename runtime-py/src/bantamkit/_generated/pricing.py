@@ -45,7 +45,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsBigInt,
     _mypyc_attr,
 )
-from ._ts2py_adapters import assets_root, BantamError, cmp_codepoint, exists_sync, path_join, process_env, py_repr, read_file_sync
+from ._ts2py_adapters import BantamError, cmp_codepoint, exists_sync, path_join, process_env, py_repr, read_file_sync
+from .assets import assets_root
 
 __all__ = ["CURRENCY", "MAX_SAFE_INT", "MICROS_PER_UNIT", "PRICES_ENV", "PRICE_SCHEMA_VERSION", "PriceTableError", "RATE_UNIT", "TOKENS_PER_RATE_UNIT", "TOKEN_CLASSES", "decode_price_json", "format_micros", "load_price_table", "price_table_path", "price_tokens", "validate_price_table"]
 

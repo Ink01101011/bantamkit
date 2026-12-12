@@ -467,12 +467,21 @@ kind = "function"
 contract = "compare-codepoints"
 why = "Python is the reference: `cmpCodepoint` exists to order strings as CPython's `sorted()` does, by code point (its doc comment). The adapter is the same function over Python's code points (-1, 1, or the length difference)."
 
+# J103-D2 (#316 G11, X1): CPython's `KeyError` and `TypeError` as `experiment.ts`'s `rank` raises
+# them. (`experiment.ts` is compiled in the G1 call since J103-D2, so its five rows are gone.)
 [[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "assetsRoot"
-py_name = "assets_root"
-kind = "function"
-why = "Python is the reference: `assetsRoot` mirrors `bantamkit.assets.assets_root()` arm for arm (its doc comment); each runtime resolves its own pack. The adapter returns that path as a string."
+module = "runtime-ts/src/pysem.ts"
+name = "PyKeyError"
+py_name = "PyKeyError"
+kind = "error-class"
+why = "Python is the reference: pysem.ts's `PyKeyError` is CPython's `KeyError` for `mapping[key]` on a missing key (name `KeyError`, message the key's repr). The adapter is a `KeyError` with JS's Error face: `str()` the key's repr, `args` the key itself, `repr()` and the class's `__name__` CPython's (`KeyError('score')`), so `except KeyError` holds what `rank` raises, as it held the hand-written `entry[\"score\"]`'s. `--suite validate` (J99-1 X1, `rank/an entry without score`, `rank/an entry without id`) compares it."
+
+[[adapter]]
+module = "runtime-ts/src/pysem.ts"
+name = "PyTypeError"
+py_name = "PyTypeError"
+kind = "error-class"
+why = "Python is the reference: pysem.ts's `PyTypeError` is CPython's `TypeError` with the sentence given (`'<' not supported between instances of 'str' and 'int'`, which `rank`'s `pyLt` builds as CPython's `sorted` words it). The adapter is a `TypeError` with JS's Error face and CPython's class name, so `except TypeError` holds it and `repr()` reads `TypeError(...)`."
 
 [[adapter]]
 module = "runtime-ts/src/errors.ts"
@@ -899,6 +908,13 @@ methods = []
 why = "The class ts2py compiled from this same TypeScript (`_generated/pyyaml.py`, the #315 codec call), so `instanceof PyScalar` is `isinstance` of the class the codec builds; imported lazily."
 
 [[adapter]]
+module = "runtime-ts/src/memory/pyyaml.ts"
+name = "resolveImplicitTag"
+py_name = "resolve_implicit_tag"
+kind = "function"
+why = "The function ts2py compiled from this same TypeScript (`_generated/pyyaml.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-D4: `contractdoc.ts` (the G1 call) asks it whether a plain contract value resolves to a string, the resolver the fact-file emitter uses. J103-B2 (owner ruling R5): `grantconfig.ts` is compiled with layers.ts, and its plain-scalar question is this resolver, the one the codec uses. One row serves both callers (J103-DM)."
+
+[[adapter]]
 module = "runtime-ts/src/memory/factfile.ts"
 name = "extraOf"
 py_name = "extra_of"
@@ -1185,13 +1201,6 @@ why = "Node builtin, `(path, string, 'utf8')` only: opened `w` (O_TRUNC | O_CREA
 
 # J89-5b (#316 G3 U3: memory/layers). Every import of layers.ts (and, since J103-B2, of grantconfig.ts) that is not compiled.
 [[adapter]]
-module = "runtime-ts/src/memory/pyyaml.ts"
-name = "resolveImplicitTag"
-py_name = "resolve_implicit_tag"
-kind = "function"
-why = "The function ts2py compiled from this same TypeScript (`_generated/pyyaml.py`, the #315 codec call, which stays a call of its own), imported lazily. J103-B2 (owner ruling R5): `grantconfig.ts` is compiled with layers.ts, and its plain-scalar question is this resolver, the one the codec uses."
-
-[[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyIsFile"
 py_name = "py_is_file"
@@ -1316,13 +1325,6 @@ name = "pyLower"
 py_name = "py_lower"
 kind = "function"
 why = "`pyLower` stood for `str.lower()`, the call component.py's `normalize_name` made; on CPython 3.11 to 3.13 that is not Node's `toLowerCase()` for the 55 code points CPython's table has no lowercase for (U+1C89) or a final sigma beside a code point the two tables classify apart, so the adapter is the runtime's `_js_m_toLowerCase` (J89-7b), which answers as Node does on every code point and never refuses."
-
-[[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "loadSkill"
-py_name = "load_skill"
-kind = "function"
-why = "Python is the reference: `loadSkill` mirrors `bantamkit.assets.load_skill` (its doc comment); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function."
 
 # J95-5 (#316 G7): touch/recallfile.ts is compiled in the G1-G7 call, so its rows `fileLinks`,
 # `QUERY_IGNORED` and `RECALL_NEEDS_QUERY_OR_FILE` (J89-6) are gone: component.py imports them
@@ -1518,39 +1520,11 @@ kind = "function"
 why = "Python is the reference: pysem.ts's `pyTruthy` is CPython's `bool()` of a decoded JSON value (its doc comment), `undefined` (a key `dict.get` answers None for) false. The adapter is `bool()` of the value the tag holds: None false, an int non-zero, a float non-zero or NaN, a string, list or dict non-empty. (factfile.ts's `pyTruthy`, over plain values, is a different function with its own row.)"
 
 [[adapter]]
-module = "runtime-ts/src/contract.ts"
-name = "schemaError"
-py_name = "schema_error"
-kind = "function"
-why = "Python is the reference: contract.ts's `schemaError` is the port of `bantamkit.contract.schema_error` (its doc comment: `extract_json`, `jsonschema.validate`, `best_match`, the pointed `where: detail` sentence), so the adapter is that function, the schema handed over untagged when it is a `PyValue`. `shiftwork.py` validated (before J93-4) the accounting line and the draft with exactly this call (`--suite shiftwork`, `--suite shiftwork-draft`)."
-
-[[adapter]]
 module = "runtime-ts/src/workplan.ts"
 name = "plan"
 py_name = "workplan_plan"
 kind = "function"
 why = "Generated: workplan.ts is compiled to `_generated/workplan.py` (#314), in a ts2py call of its own (its method `index` clashes with a member name in the G1-G4 call), so the adapter is that generated `plan`, and both runtimes run one TypeScript planner. `shiftwork.py` called it (before J93-4) through `bantamkit.workplan.plan`, the same function."
-
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "fullSha"
-py_name = "full_sha"
-kind = "function"
-why = "Python is the reference: experiment.ts is written independently of `bantamkit.experiment` and held to it by `--suite shiftwork` (experimentation, #265); the adapter is `experiment.full_sha`, which `shiftwork.py` called before J93-4 generated its I/O half (`undefined` read as None, not a string)."
-
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "scoreValue"
-py_name = "score_value"
-kind = "function"
-why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (above); the adapter is `experiment.score_value` (a float, None for a ref that is not a JSON number), which `shiftwork.py` called before J93-4 generated its I/O half."
-
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "rank"
-py_name = "experiment_rank"
-kind = "function"
-why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (above); the adapter is `experiment.rank` over the `{id, score, sha}` entries (a new list in pick order), which `shiftwork.py` called before J93-4 generated its I/O half."
 
 
 # J93-4 (#316 G5: shiftwork, the I/O half of shiftwork). Every import of shiftwork.ts that is
@@ -1558,28 +1532,6 @@ why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` 
 # TypeScript is its port, statement for statement), so the module's answers on disk do not move.
 # J93-4R: the three path spellings J93-4 kept per side (D1-D3) are ruled and compiled; no host
 # seam is left (`repoRoot` and the follow-up brief's test are shiftwork.ts's own).
-[[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "loadSchema"
-py_name = "load_schema"
-kind = "function"
-why = "Python is the reference: assets.ts mirrors `bantamkit.assets.load_schema` arm for arm (its doc comment), each runtime reading its own pack (`BANTAMKIT_ASSETS` honoured by both); the adapter is that function, a missing schema the reference's `AssetNotFound`."
-
-[[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "loadToolAsset"
-py_name = "load_tool_asset"
-kind = "function"
-why = "Python is the reference: assets.ts mirrors `bantamkit.assets.load_tool_asset` (its doc comment); the adapter is that function. The two failures the port spells with its own classes are raised as those: bytes that are not UTF-8 as `PyUnicodeDecodeError` (the `pyReadText` row's), text that is not JSON as the `SyntaxError` `JSON.parse` throws, each with CPython's message; `shiftwork.py` caught both as `ValueError` and answered `ACCOUNTING_SHAPE_UNREADABLE`, which `--suite shiftwork`'s trimmed and broken packs pin on both sides."
-
-[[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "AssetNotFound"
-py_name = "AssetNotFound"
-kind = "class"
-methods = []
-why = "Python is the reference: the port's `AssetNotFound` is `bantamkit.assets.AssetNotFound` (a `BantamError`). The adapter is a subclass of that class and of `_JsError`, built on first use as the `BantamError` row's is, which the `loadSchema` / `loadToolAsset` adapters raise for the reference's own (same message): a compiled `catch` holds it, and a Python caller it escapes to still catches `bantamkit.assets.AssetNotFound`. It is never constructed by compiled code."
-
 [[adapter]]
 module = "node:child_process"
 name = "spawnSync"
@@ -1654,6 +1606,13 @@ why = "Python is the reference: `parseJsonHostDepth` is `parseJson`, `json.loads
 
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"
+name = "parseJsonPlainHostDepth"
+py_name = "parse_json_plain_host_depth"
+kind = "function"
+why = "Python is the reference: `parseJsonPlainHostDepth(s)` is `plainValue(parseJsonHostDepth(s))` (its doc comment), and `parseJsonHostDepth` is `json.loads` read to the host's own depth (the row above). `plainValue` of what `json.loads` built, tagged, is that value again, container for container and in the same order, but for an int past 2**53, which it keeps as the BigInt. So the adapter is that `json.loads`, with `parse_json_host_depth`'s refusals: as it stands when the text holds no run of 16 ASCII digits (an int token of 15 digits or fewer is below 2**53), else with a `parse_int` of `int` that keeps an int outside +-2**53 as a `_JsBigInt`. The tagged tree is never built (J103-D7: the generated `plain` over it was 0.8 ms of `load_schema`'s 0.9 on the shipped checkpoint schema). J103-D3's sweep (4,061 calls: every shipped asset, 300 JSON bodies) answers the same before and after on both runtimes. J103-DX (F3): an int token past 4,300 digits is `json.loads`'s builtin `ValueError` on both (the Node half applies CPython's limit at that token)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
 name = "PyJSONDecodeError"
 py_name = "PyJSONDecodeError"
 kind = "error-class"
@@ -1664,28 +1623,14 @@ module = "runtime-ts/src/pyjsonschema.ts"
 name = "checkSchema"
 py_name = "check_schema"
 kind = "function"
-why = "Python is the reference: pyjsonschema.ts is the port of the `jsonschema` engine `bantamkit.contract` uses; the one call is `accountingSchema`'s, the port of `shiftwork.py`'s `jsonschema.validators.validator_for(schema).check_schema(schema)`, which the adapter makes (the tagged schema untagged), a `SchemaError` raised as `PyJsonSchemaUnsupported`. `--suite shiftwork`'s unusable-arm packs answer `ACCOUNTING_SHAPE_UNREADABLE` on both sides."
+why = "Generated (#316 G11, J103-D6): pyjsonschema.ts re-exports `schemacheck.ts`'s `checkSchema`, which is compiled to `_generated/schemacheck.py`, so the adapter is that generated function (the schema as tagged as the TypeScript hands it). `shiftwork.ts`'s `accountingSchema` imports it through pyjsonschema.ts; its `PyJsonSchemaUnsupported` answers ACCOUNTING_SHAPE_UNREADABLE on both sides (`--suite shiftwork`). Until J103-D6 the Python half was `jsonschema`'s `check_schema` (F18)."
 
 [[adapter]]
 module = "runtime-ts/src/pyjsonschema.ts"
 name = "PyJsonSchemaUnsupported"
 py_name = "PyJsonSchemaUnsupported"
 kind = "error-class"
-why = "Python is the reference: what `checkSchema` throws for a schema it cannot use; the adapter raises it for `jsonschema.SchemaError`, the one class `shiftwork.py` caught there."
-
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "spent"
-py_name = "experiment_spent"
-kind = "function"
-why = "Python is the reference: experiment.ts is held to `bantamkit.experiment` (the J93-3 rows above); the adapter is `experiment.spent`, which `shiftwork.py`'s candidate gate called, over `exactLine`'s lines read back as `json.loads` gave them (a top-level BigInt its int), its ints answered as BigInts as the port's `bigint`s and an unknown spend null (J93-2F). `--suite shiftwork` (experimentation, the `settled/ledger-candidate-*` specs) compares the sentences."
-
-[[adapter]]
-module = "runtime-ts/src/experiment.ts"
-name = "CANDIDATE_DIMENSIONS"
-py_name = "CANDIDATE_DIMENSIONS"
-kind = "constant"
-why = "Python is the reference: `bantamkit.experiment.CANDIDATE_DIMENSIONS`, `('tokens', 'wallclock_ms')`, the two a candidate budget caps, in the port's order; imported lazily, as a list."
+why = "Python is the reference for the class, the TypeScript for the words (#316 G11, J103-D6, F18): what `schemacheck.checkSchema` (compiled) raises for a schema it cannot use, the message led by `jsonschema seam: ` as the Node constructor leads it. One class on Python for every compiled raise and catch (`schemacheck`, `contract`, `shiftwork`)."
 
 # J94-4P (#316 G6): the tag round trip of the skill state, one adapter call each way.
 [[adapter]]
@@ -1846,13 +1791,26 @@ why = "Node global, `(size)`: a writable buffer of `size` bytes whose contents a
 # reached them from G3-G6 and J95-3 are gone (`frame`, `extractRefs`, `factRefs`, `FileSet`,
 # `shortestSuffix`): the modules are compiled in the same call. J97-3 (#316 G9): so is
 # `mcpreport.resolveEventLogPath`, which statusline imports (`mcpreport.ts` is compiled).
+
+# J103-D3 (#316 G11): assets.ts is compiled in the G1 call, so its six rows (`assetsRoot`,
+# `loadSkill`, `loadSchema`, `loadToolAsset`, `AssetNotFound`, `loadLang`) are gone: the generated
+# pricing, component, shiftwork and replynative import `_generated/assets.py` itself. What stays per
+# runtime is the seam `assetsseams.ts` (not compiled): where each runtime's own package keeps its pack.
 [[adapter]]
-module = "runtime-ts/src/assets.ts"
-name = "loadLang"
-py_name = "load_lang"
+module = "runtime-ts/src/assetsseams.ts"
+name = "packagedAssetsDir"
+py_name = "packaged_assets_dir"
 kind = "function"
 contract = "str"
-why = "Python is the reference: `loadLang` mirrors `bantamkit.assets.load_lang` (its doc comment: `assets/langs/<name>.md`, the trailing CR/LF run stripped); each runtime reads its own pack (`assetsRoot`'s row). The adapter is that function; a missing asset is the `AssetNotFound` row's class (a subclass of the reference's), same message, so replynative.ts's `e instanceof AssetNotFound` holds it. The hand-written replynative called `load_lang` the same way. `--suite reply-native` (`plan` over the real pack, a missing pack, over budget)."
+why = "FORCED (each registry installs its own package): the pack an installed package carries. Node's is `<pkg>/assets` beside `<pkg>/dist/`; the Python package's is `<site>/bantamkit/assets`, which the hand-written `assets_root()` spelled `Path(__file__).parent / \"assets\"`. The adapter is that path, as a string, off the `bantamkit` package directory. `runtime-ts/test/assets.test.mjs` builds Node's layouts; `runtime-py/tests/test_assets.py` Python's."
+
+[[adapter]]
+module = "runtime-ts/src/assetsseams.ts"
+name = "repoAssetsDir"
+py_name = "repo_assets_dir"
+kind = "function"
+contract = "str"
+why = "FORCED (each registry installs its own package): the repository's pack in a development checkout. Node's module is `<repo>/runtime-ts/dist/`, resolved through symlinks, two levels under the root; the Python package is `<repo>/runtime-py/src/bantamkit/`, three, which the hand-written `assets_root()` spelled `path_resolve(Path(__file__)).parents[3] / \"assets\"`. The adapter is that path, as a string, off `bantamkit/assets.py`."
 
 # J96-4 (#316 G8): docread's seams (`docseams.ts`, not compiled). Each Python half is the hand-written
 # reader's own code (`bantamkit/docread.py`), so no Python answer moves; docs/porting.md, "G8 as it stands".
@@ -2644,6 +2602,177 @@ kind = "function"
 contract = "str"
 why = "Python is the reference: `\"\\n\".join(lines)`, the hand-written success report; Node's `join('\\n')`. `--suite cli`."
 
+# J103-D5 (#316 G11): `contractrender.ts` is compiled in the G1 call; its seam is `contractseams.ts`
+# (not compiled), the CPython builtins the renderers apply to a caller's values. Each Python half IS
+# the builtin.
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyStr"
+py_name = "cr_str"
+kind = "function"
+why = "Python is the reference: `str(v)`, which `str.format` applies to every field the contract's templates hold (`format(v, \"\")` is `str(v)` for every builtin), and `f\"{v}\"`. J103-D5 (C7): the Node half ports it over a JS value (a string itself, an `Error` its `message`, else `reprValue(fromJs(v))`: `None`, `True`, `['a', 1]`, `{'a': 1}`), where `contract.ts` printed `String()` (`null`, `true`, `a,1`, `[object Object]`). FORCED (JS numbers are doubles): a number is read as CPython reads the JSON text `JSON.stringify` writes for it (an integral one under 1e21 an `int`, so `2.0` is `2`). `--suite validate` (J99-1 C7)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyBool"
+py_name = "cr_bool"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `bool(v)` (`if rows:`, `x or []`); the Node half ports CPython's truthiness (an empty list or object is false). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyIter"
+py_name = "cr_iter"
+kind = "function"
+why = "Python is the reference: `list(v)`, the `for` loops of the renderers (a dict its keys, a string its code points, anything else CPython's `TypeError: '<type>' object is not iterable`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyLen"
+py_name = "cr_len"
+kind = "function"
+why = "Python is the reference: `len(v)` (a string counts code points; `TypeError: object of type '<type>' has no len()`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyItem"
+py_name = "cr_item"
+kind = "function"
+why = "Python is the reference: `v[key]`, how the renderers read a record (J103-D5, C8: `KeyError: 'size'`, `IndexError`, `TypeError: '<type>' object is not subscriptable`), where `contract.ts` read `?? 0` / `?? ''` and printed a default. `--suite validate` (J99-1 C8)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyGet"
+py_name = "cr_get"
+kind = "function"
+why = "Python is the reference: `v.get(key, fallback)` (`omission.get(\"facts\")`; `AttributeError` for anything but a dict). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyHashable"
+py_name = "cr_hashable"
+kind = "function"
+why = "Python is the reference: `hash(v)`, which `document_manifest`'s `{entry[\"document\"]: ...}` and `package.pop(entry[\"document\"], [])` take (`TypeError: unhashable type: 'list'`); its answer is unused. `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyAdd"
+py_name = "cr_add"
+kind = "function"
+why = "Python is the reference: `a + b` over the row numbers a page prints (`offset + i`; CPython's `TypeError: unsupported operand type(s)` where a value is not a number). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pySub"
+py_name = "cr_sub"
+kind = "function"
+why = "Python is the reference: `a - b` (`row_count - 1`; CPython's `TypeError: unsupported operand type(s) for -`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyEq"
+py_name = "cr_eq"
+kind = "function"
+contract = "bool"
+why = "Python is the reference: `a == b` (`len(rows) == total`; `1 == 1.0 == True`), as the `if` that reads it takes it (`bool()`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyInt"
+py_name = "cr_int"
+kind = "function"
+why = "Python is the reference: `int(v)` over an unread page's facts (J103-D5, C8: `ValueError: invalid literal for int() with base 10: 'x'`, `TypeError: int() argument must be ... not 'NoneType'`), where `contract.ts` took `Math.trunc(v ?? 0)` and printed `ran NaN ... operator(s)`. The Node half ports CPython's base-10 reading (its whitespace, a sign, Unicode decimal digits, single underscores). `--suite validate` (J99-1 C8)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyStrJoin"
+py_name = "cr_str_join"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `sep.join(items)` (J103-D5, C8: `TypeError: sequence item 1: expected str instance, int found`), where `contract.ts` joined `String()` of each. `--suite validate` (J99-1 C8)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyUnpack3"
+py_name = "cr_unpack3"
+kind = "function"
+why = "Python is the reference: `argument, expected, actual = problem` in `tool_argument_types` (CPython's `ValueError: not enough values to unpack (expected 3, got N)` / `too many values to unpack (expected 3)`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyJsonDumps"
+py_name = "cr_json_dumps"
+kind = "function"
+contract = "str"
+why = "Python is the reference: `json.dumps(schema)` in `schema_instruction`, exactly (a Python caller's `1.0` stays `1.0`); the Node half is `pyjson.dumpJson` (CPython's encoder) over the value as `pyStr` reads it (FORCED: `1.0` is `1` in JS, and a JS object lists integer-like keys first). `--suite validate`."
+
+# J103-D6 (#316 G11): `schema_error` and the schema check written once. `contract.ts` and
+# `schemacheck.ts` are compiled; what stays per runtime is the JSON Schema engine and Python's `re`
+# (FORCED: a library on Python, its port in `pyjsonschema.ts` on Node). Each row's Python half is in
+# `bantamkit/contract.py` (the engine and the pattern runner), imported lazily.
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "PyJsonSchemaRefusal"
+py_name = "PyJsonSchemaRefusal"
+kind = "error-class"
+why = "Python is the reference: a schema the validator will not resolve (draft 3, a reference outside the one resource, a pattern outside the shared dialect or past the budget, a pointer to nowhere, an unknown anchor), ANSWERED as its sentence by `schema_error` rather than raised (#125). Raised by the compiled `schemacheck` and by the Python engine (`contract._schema_failure`), caught by the compiled `contract.schemaError`."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "pyRePatternError"
+py_name = "py_re_pattern_error"
+kind = "function"
+why = "FORCED (Python's `re` against its port): the message `re` refuses a pattern with (`re.error.msg`, no position), or None; `re.compile(pattern)` on Python, `translatePyPattern` on Node. An `OverflowError` or `ValueError` out of `re.compile` is `PyJsonSchemaUnsupported` with `<class>: <str>`, as the port raises it. `schemacheck.checkSchema` (compiled) words the refusal (`patternNotRegexSentence`). `--suite validate` (F18 `pattern does not compile`, the `pattern/` rows)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "pyRePatternUnsupported"
+py_name = "py_re_pattern_unsupported"
+kind = "function"
+why = "FORCED (Python's `re` against its port): a pattern `re` parses that uses a construct outside the dialect both runtimes share (#131); `contract._pattern_unsupported` (the `re._parser` tree) on Python, `translatePyPattern` on Node. A pattern `re` refuses is false here. `schemacheck`'s pre-scan words the refusal (`unsupportedPatternSentence`). `--suite validate` (`pattern/`)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjsonschema.ts"
+name = "schemaFailure"
+py_name = "schema_failure"
+kind = "function"
+why = "FORCED (the JSON Schema engine is a library on Python and its port on Node): over a schema `schemacheck.prepareSchema` has checked, the error `best_match` chooses under the dialect given, as `{path, message, instance}`, or None. Python: `contract._schema_failure`, `jsonschema`'s validator class for the draft (its `check_schema` first, which refuses only the shapes the compiled check does not know: J103-D6 report), `iter_errors`, `best_match`, the pattern clock, the `referencing` errors as `PyJsonSchemaRefusal` with `schemacheck`'s sentences. Node: `iterErrors` + `bestMatch` + `absolutePath`. `--suite validate` (the 288-case corpus, drafts/, pattern/)."
+
+[[adapter]]
+module = "runtime-ts/src/pyjson.ts"
+name = "rawDecode"
+py_name = "raw_decode"
+kind = "function"
+why = "Python is the reference: `rawDecode(s)` is `json.JSONDecoder().raw_decode(s)` (its doc comment; `extract_json`'s call, `stdlib312.json_raw_decode`), answered as `[PyValue, end]` with the value tagged as `parse_json` tags it; a malformed text is `PyJSONDecodeError` carrying CPython's error (`python_error`), any other `ValueError` (an int token past 4,300 digits) the builtin, as `json` raises it, and since J103-DX (F3) Node's half raises it at that token too (`PyBuiltinValueError`, CPython's sentence). `--suite validate` (`extract_json`, `raw_decode`)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "PyBuiltinValueError"
+py_name = "PyBuiltinValueError"
+kind = "error-class"
+why = "Python is the reference (J103-D6, C10): CPython's builtin `ValueError`, which `extract_json` raises (`no JSON object found in output`) and `schema_error` catches; the Python half IS `ValueError`, so `except ValueError` holds what the compiled `extractJson` raises and the compiled `catch` holds every `ValueError` CPython's decoder raises. Node's class is a `PyValueError` named `ValueError` (was `PyValueError`). `--suite validate` (J99-1 C10)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "pyJsonLoads"
+py_name = "cr_json_loads"
+kind = "function"
+why = "Python is the reference: `json.loads(text)` as `schema_error` read a model's whole output (`stdlib312.json_loads`, CPython's own depth), as a `JsonDocument`; a malformed text is `PyJSONDecodeError` carrying CPython's error, any other `ValueError` (an int token past 4,300 digits) `PyBuiltinValueError` carrying it; since J103-DX (F3) Node raises that `ValueError` at that token too, in CPython's sentence. The Node half is `{tagged: parseJsonIntLimited(text)}`. J103-D7: a `JsonDocument` is held for the engine alone (no compiled code reads into it), so the Python half is the value `json.loads` built, the engine's own input, where until J103-D7 it was that value tagged, which the `schemaFailure` row untagged again (5 ms of J103-D6's 40 ms `validate-large`). `--suite validate`."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "jsonDocument"
+py_name = "cr_json_document"
+kind = "function"
+why = "FORCED (the JSON Schema engine is a library on Python and its port on Node; the `schemaFailure` row): what each engine reads. `jsonDocument(v)` holds a decoded value for `documentFailure` (J103-D7): Node `{tagged: v}`, the port's input; Python the untagged value (`_untagged`), `jsonschema`'s input. No compiled code reads into a `JsonDocument`. `--suite validate` (`schema_error` over outputs `extract_json` reads)."
+
+[[adapter]]
+module = "runtime-ts/src/contractseams.ts"
+name = "documentFailure"
+py_name = "cr_document_failure"
+kind = "function"
+why = "FORCED (the JSON Schema engine is a library on Python and its port on Node): the `schemaFailure` row over a `JsonDocument` (J103-D7). Node: `schemaFailure(document.tagged, schema, draft)`. Python: `contract._schema_failure` over the document itself, which is the value `json.loads` built (`pyJsonLoads`, `jsonDocument`), the error `best_match` chooses as `{path, message, instance}` (the instance tagged) or None, as `schema_failure` answers. `--suite validate` (the 288-case corpus, drafts/, pattern/); J103-D6's sweep (12,273 calls)."
 
 # J101-1 (#351): what the checkpoint lock asks of the host (runtime-ts/src/lockhost.ts, an adapter
 # module like retentionfs.ts: not compiled, its CPython body in adapters.py).

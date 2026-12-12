@@ -45,7 +45,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsGlobalRegExp,
     _JsSet,
 )
-from ._ts2py_adapters import AssetNotFound, buffer_byte_length, load_lang, lstat_sync, path_join, py_strip, read_file_sync, TextDecoder
+from ._ts2py_adapters import buffer_byte_length, lstat_sync, path_join, py_strip, read_file_sync, TextDecoder
+from .assets import AssetNotFound, load_lang
 
 __all__ = ["CORE_MAX", "INJECT_MAX", "LANG_ENV", "NATIVE_ENV", "PACK_MAX", "RAW_LANG_MAX", "STATE_FILE", "classify", "frame", "mode", "plan", "status_line"]
 

@@ -287,6 +287,10 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/storage/coldindex.ts",
         // J95-1C (#316 G7): the hot index imports the compiled touch refs (no adapter row since).
         "runtime-ts/src/touch/refs.ts",
+        // J103-D3 (#316 G11): `assets` is compiled; its adapter rows are retired.
+        "runtime-ts/src/assets.ts",
+        // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
+        "runtime-ts/src/jsondepth.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -674,6 +678,7 @@ for r in out[0]:
     );
     std::fs::remove_dir_all(&dir).unwrap();
     let range = "RangeError: Maximum call stack size exceeded";
+    // J103-DM (F4 (i)): the adapter class carries CPython's class name, as Node's does.
     let expected = [
         "512",
         "True",
@@ -686,11 +691,11 @@ for r in out[0]:
         range,
         "read",
         range,
-        "PyJSONDecodeError: Expecting ',' delimiter: line 1 column 4 (char 3)",
-        "PyJSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+        "JSONDecodeError: Expecting ',' delimiter: line 1 column 4 (char 3)",
+        "JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
         range,
-        "PyJSONDecodeError: Expecting value: line 1 column 513 (char 512)",
-        "PyJSONDecodeError: Extra data: line 1 column 401 (char 400)",
+        "JSONDecodeError: Expecting value: line 1 column 513 (char 512)",
+        "JSONDecodeError: Extra data: line 1 column 401 (char 400)",
     ];
     assert_eq!(got.lines().collect::<Vec<_>>(), expected);
 }
@@ -862,6 +867,10 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/touch/graph.ts",
         "runtime-ts/src/touch/recallfile.ts",
         "runtime-ts/src/hooknative.ts",
+        // J103-D3 (#316 G11): `assets` is compiled; its adapter rows are retired.
+        "runtime-ts/src/assets.ts",
+        // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
+        "runtime-ts/src/jsondepth.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

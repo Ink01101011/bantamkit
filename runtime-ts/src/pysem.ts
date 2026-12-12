@@ -409,3 +409,30 @@ const ALNUM = /[\p{L}\p{N}]/u;
 export function pyHasAlnum(s: string): boolean {
   return ALNUM.test(s);
 }
+
+// ------------------------------------------------------ CPython's KeyError and TypeError, raised
+
+/**
+ * J103-D2 (#316 G11, X1): CPython's `KeyError` for `mapping[key]` on a key the mapping lacks.
+ * `name` is `KeyError` and `message` is `str()` of CPython's, the key's repr (`'score'`). ts2py's
+ * adapter seam maps it onto a Python `KeyError` with this face (`args` the key itself), so a
+ * compiled raise is what the hand-written `entry["score"]` raised.
+ */
+export class PyKeyError extends Error {
+  constructor(key: string) {
+    super(pyRepr(key));
+    this.name = 'KeyError';
+  }
+}
+
+/**
+ * J103-D2 (#316 G11, X1): CPython's `TypeError` for an operator its operands do not support (`'<'
+ * not supported between instances of 'str' and 'int'`), the sentence given. The adapter seam maps
+ * it onto a Python `TypeError` with this face.
+ */
+export class PyTypeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TypeError';
+  }
+}

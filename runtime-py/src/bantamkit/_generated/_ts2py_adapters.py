@@ -39,7 +39,6 @@ from ._ts2py_runtime import (
     _JsMap,
     _JsObject,
     _JsRangeError,
-    _JsSyntaxError,
     _JsTypeError,
 )
 
@@ -155,7 +154,6 @@ __all__ = [
     "TextDecoder",
     "append_file_sync",
     "as_py_os_error",
-    "assets_root",
     "bantamkit_dir_for",
     "buffer_alloc",
     "buffer_byte_length",
@@ -236,6 +234,7 @@ __all__ = [
     "read_file_sync",
     "read_sync",
     "readdir_sync",
+    "resolve_implicit_tag",
     "rename_sync",
     "rm_sync",
     "rmdir_sync",
@@ -252,7 +251,6 @@ __all__ = [
     "today_local",
     "write_file_sync",
     "write_sync",
-    "resolve_implicit_tag",
     "py_cwd",
     "py_expanduser",
     "py_is_absolute",
@@ -265,9 +263,9 @@ __all__ = [
     "py_slot_groups",
     "py_sub_spaces",
     "py_unresolved_terms",
-    "load_skill",
-    "load_lang",
+    "packaged_assets_dir",
     "path_resolve",
+    "repo_assets_dir",
     "py_home",
     "py_lower",
     "py_has_alnum",
@@ -277,6 +275,20 @@ __all__ = [
     "py_ends_with_alpha",
     "realpath_sync",
     "realpath_sync_native",
+    "cr_add",
+    "cr_bool",
+    "cr_eq",
+    "cr_get",
+    "cr_hashable",
+    "cr_int",
+    "cr_item",
+    "cr_iter",
+    "cr_json_dumps",
+    "cr_len",
+    "cr_str",
+    "cr_str_join",
+    "cr_sub",
+    "cr_unpack3",
 ]
 
 
@@ -372,10 +384,13 @@ def process_env(name):
     return _os.environ.get(name, _JS_UNDEFINED)
 
 
-def assets_root():
-    from ..assets import assets_root as _assets_root
+def packaged_assets_dir(*_):
+    return str(_pathlib.Path(__file__).parent.parent / "assets")
 
-    return str(_assets_root())
+
+def repo_assets_dir(*_):
+    here = _pathlib.Path(__file__).parent.parent / "assets.py"
+    return str(_stdlib312().path_resolve(here).parents[3] / "assets")
 
 
 def exists_sync(path, *_):
@@ -1566,34 +1581,6 @@ def _lazy_bantam_error():
     )
 
 
-def _lazy_asset_not_found():
-    from ..assets import AssetNotFound as python_class
-
-    def __init__(self, message=_JS_UNDEFINED, *_):
-        _JsError.__init__(self, message)
-        self.name = type(self)._js_name
-
-    return type(
-        "AssetNotFound",
-        (_JsError, python_class),
-        {
-            "__doc__": "`AssetNotFound` (runtime-ts/src/assets.ts): bantamkit.assets.AssetNotFound "
-            "with JS's Error face, raised by the asset adapters for the reference's own.",
-            "__module__": __name__,
-            "_js_name": "AssetNotFound",
-            "_js_own": frozenset(),
-            "_js_own_methods": frozenset(),
-            "__init__": __init__,
-        },
-    )
-
-
-def _asset_not_found(error):
-    cls = globals().get("AssetNotFound") or __getattr__("AssetNotFound")
-    return cls(str(error))
-
-
-
 
 
 def _docread_module():
@@ -2506,14 +2493,8 @@ def __getattr__(name):
         from .factfile import VALID_OUTCOMES as value
     elif name == "FactParseError":
         from .factfile import FactParseError as value
-    elif name == "AssetNotFound":
-        value = _lazy_asset_not_found()
     elif name == "_PARSE_JSON_DEPTH":
         value = _parse_json_depth()
-    elif name == "CANDIDATE_DIMENSIONS":
-        from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
-
-        value = list(_dimensions)
     else:
         value = None
     if value is not None:
@@ -2599,6 +2580,17 @@ def _factfile(name):
 
 def extra_of(meta, *_):
     return _factfile("extra_of")(meta)
+
+
+_PYYAML = []
+
+
+def resolve_implicit_tag(value, *_):
+    if not _PYYAML:
+        from . import pyyaml as _yaml
+
+        _PYYAML.append(_yaml)
+    return _PYYAML[0].resolve_implicit_tag(value)
 
 
 def _factcodec():
@@ -2850,7 +2842,7 @@ def sorted_path_names(names, *_):
 class PyJSONDecodeError(_JsError):
 
     _js_name = "PyJSONDecodeError"
-    name = "PyJSONDecodeError"
+    name = "JSONDecodeError"
 
 
 class _TaggedDict:
@@ -3199,12 +3191,6 @@ def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
 
 
 
-def resolve_implicit_tag(value, *_):
-    from .pyyaml import resolve_implicit_tag as resolve
-
-    return resolve(value)
-
-
 def py_is_file(path, *_):
     return _stdlib312().path_is_file(_pathlib.Path(path))
 
@@ -3242,6 +3228,36 @@ class _PyResolveValueError(_JsError, ValueError):
 
 _PyResolveValueError.__module__ = "builtins"
 _PyResolveValueError.__qualname__ = "ValueError"
+
+
+class PyKeyError(_JsError, KeyError):
+
+    _js_name = "PyKeyError"
+    name = "KeyError"
+
+    def __init__(self, key=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, repr(key))
+        self.args = (key,)
+
+    def __reduce__(self):
+        return (KeyError, self.args)
+
+
+PyKeyError.__module__ = "builtins"
+PyKeyError.__name__ = PyKeyError.__qualname__ = "KeyError"
+
+
+class PyTypeError(_JsError, TypeError):
+
+    _js_name = "PyTypeError"
+    name = "TypeError"
+
+    def __reduce__(self):
+        return (TypeError, self.args)
+
+
+PyTypeError.__module__ = "builtins"
+PyTypeError.__name__ = PyTypeError.__qualname__ = "TypeError"
 
 
 def _posix_joinrealpath_node(path, rest, seen):
@@ -3573,24 +3589,6 @@ def py_lower(text, *_):
     if not isinstance(text, str):
         raise TypeError("ts2py: pyLower of anything but a string is outside the subset")
     return _js_m_toLowerCase(text)
-
-
-def load_skill(name, *_):
-    from ..assets import load_skill as _load
-
-    return _load(name)
-
-
-def load_lang(name, *_):
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_lang as _load
-
-    try:
-        return _load(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
 
 
 
@@ -4105,16 +4103,6 @@ def pysem_truthy(value=_JS_UNDEFINED, *_):
     return bool(value["v"])
 
 
-def schema_error(output, schema, *_):
-    from ..contract import schema_error as _schema_error
-
-    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and schema.get("t") in (
-        "null", "bool", "int", "float", "str", "list", "dict",
-    ):
-        schema = _untagged(schema)
-    return _schema_error(output, schema)
-
-
 _WORKPLAN = []
 
 
@@ -4126,26 +4114,6 @@ def workplan_plan(nodes, *_):
     return _WORKPLAN[0].plan(nodes)
 
 
-def full_sha(ref=_JS_UNDEFINED, *_):
-    from ..experiment import full_sha as _full_sha
-
-    return _full_sha(None if ref is _JS_UNDEFINED else ref)
-
-
-def score_value(ref=_JS_UNDEFINED, *_):
-    from ..experiment import score_value as _score_value
-
-    return _score_value(None if ref is _JS_UNDEFINED else ref)
-
-
-def experiment_rank(entries, direction, *_):
-    from ..experiment import rank as _rank
-
-    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
-        raise TypeError("ts2py: rank of anything but a list of entries is outside the subset")
-    return _rank(entries, direction)
-
-
 
 
 def parse_json_host_depth(text, *_):
@@ -4154,8 +4122,31 @@ def parse_json_host_depth(text, *_):
     try:
         value = _stdlib312().json_loads(text)
     except _json.JSONDecodeError as error:
-        raise PyJSONDecodeError(str(error)) from None
+        wrapped = PyJSONDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
     return _tagged(value)
+
+
+def _plain_int(token):
+    number = int(token)
+    return number if -(2**53) <= number <= 2**53 else _JsBigInt(number)
+
+
+def parse_json_plain_host_depth(text, *_):
+    if not isinstance(text, str):
+        raise TypeError(
+            "ts2py: parseJsonPlainHostDepth of anything but a string is outside the subset"
+        )
+    digits = text.encode("utf-8", "surrogatepass").translate(_JSON_DIGITS_TO_ZERO)
+    try:
+        if _JSON_SIXTEEN_ZEROS in digits:
+            return _stdlib312().json_loads(text, parse_int=_plain_int)
+        return _stdlib312().json_loads(text)
+    except _json.JSONDecodeError as error:
+        wrapped = PyJSONDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
 
 
 def py_append_text(path, text, *_):
@@ -4430,45 +4421,22 @@ def access_sync(path, mode=_JS_UNDEFINED, *rest):
     return _JS_UNDEFINED
 
 
-def load_schema(name, *_):
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_schema as _load_schema
-
-    try:
-        return _load_schema(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-
-
-def load_tool_asset(name, *_):
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_tool_asset as _load_tool_asset
-
-    try:
-        return _load_tool_asset(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-    except UnicodeDecodeError as error:
-        wrapped = PyUnicodeDecodeError(str(error))
-        wrapped.python_error = error
-        raise wrapped from None
-    except ValueError as error:
-        raise _JsSyntaxError(str(error)) from None
-
-
 class PyJsonSchemaUnsupported(_JsError):
 
     _js_name = "PyJsonSchemaUnsupported"
     name = "PyJsonSchemaUnsupported"
 
+    def __init__(self, message=_JS_UNDEFINED, *_):
+        text = "" if message is _JS_UNDEFINED else _js_str(message)
+        _JsError.__init__(self, "jsonschema seam: " + text)
+
 
 def check_schema(schema, *_):
     import jsonschema as _jsonschema
 
+    from . import schemacheck as _schemacheck
+
+    _schemacheck.check_schema(schema)
     if isinstance(schema, dict) and set(schema) <= {"t", "v"} and "t" in schema:
         schema = _untagged(schema)
     try:
@@ -4476,19 +4444,6 @@ def check_schema(schema, *_):
     except _jsonschema.SchemaError as error:
         raise PyJsonSchemaUnsupported(str(error)) from None
     return _JS_UNDEFINED
-
-
-def experiment_spent(lines, unit_id, *_):
-    from ..experiment import spent as _spent
-
-    native = []
-    for line in lines:
-        if isinstance(line, dict):
-            native.append({k: (v.value if type(v) is _JsBigInt else v) for k, v in line.items()})
-        else:
-            native.append(line)
-    used = _spent(native, unit_id)
-    return {k: (None if v is None else _JsBigInt(v)) for k, v in used.items()}
 
 
 def py_resolve_target(path, *_):
@@ -5184,6 +5139,152 @@ def su_exited_non_zero(code, *_):
 
 def su_join_lines(lines, *_):
     return "\n".join(lines)
+
+
+
+
+def cr_str(value, *_):
+    return str(value)
+
+
+def cr_bool(value, *_):
+    return bool(value)
+
+
+def cr_iter(value, *_):
+    return list(value)
+
+
+def cr_len(value, *_):
+    return len(value)
+
+
+def cr_item(value, key, *_):
+    return value[key]
+
+
+def cr_get(value, key, fallback, *_):
+    return value.get(key, fallback)
+
+
+def cr_hashable(value, *_):
+    hash(value)
+
+
+def cr_add(left, right, *_):
+    return left + right
+
+
+def cr_sub(left, right, *_):
+    return left - right
+
+
+def cr_eq(left, right, *_):
+    return bool(left == right)
+
+
+def cr_int(value, *_):
+    return int(value)
+
+
+def cr_str_join(separator, items, *_):
+    return separator.join(items)
+
+
+def cr_unpack3(value, *_):
+    first, second, third = value
+    return [first, second, third]
+
+
+def cr_json_dumps(value, *_):
+    return _json.dumps(value)
+
+
+
+
+class PyJsonSchemaRefusal(_JsError):
+
+    _js_name = "PyJsonSchemaRefusal"
+    name = "PyJsonSchemaRefusal"
+
+
+class PyBuiltinValueError(_JsError, ValueError):
+
+    _js_name = "PyBuiltinValueError"
+    name = "ValueError"
+
+    def __reduce__(self):
+        return (ValueError, self.args)
+
+
+PyBuiltinValueError.__module__ = "builtins"
+PyBuiltinValueError.__name__ = PyBuiltinValueError.__qualname__ = "ValueError"
+
+
+def _json_value_error(error):
+    wrapped = (
+        PyJSONDecodeError(str(error))
+        if isinstance(error, _json.JSONDecodeError)
+        else PyBuiltinValueError(str(error))
+    )
+    wrapped.python_error = error
+    return wrapped
+
+
+def cr_json_loads(text, *_):
+    try:
+        return _stdlib312().json_loads(text)
+    except ValueError as error:
+        raise _json_value_error(error) from None
+
+
+def cr_json_document(value, *_):
+    return _untagged(value)
+
+
+def cr_document_failure(document, schema, draft, *_):
+    from ..contract import _schema_failure
+
+    found = _schema_failure(document, _untagged(schema), draft)
+    if found is None:
+        return None
+    path, message, value = found
+    return {"path": path, "message": message, "instance": _tagged(value)}
+
+
+_RAW_DECODER = _json.JSONDecoder()
+
+
+def raw_decode(text, *_):
+    if not isinstance(text, str):
+        raise TypeError("ts2py: rawDecode of anything but a string is outside the subset")
+    try:
+        value, end = _stdlib312().json_raw_decode(_RAW_DECODER, text)
+    except ValueError as error:
+        raise _json_value_error(error) from None
+    return [_tagged(value), end]
+
+
+def py_re_pattern_error(pattern, *_):
+    from ..contract import _re_pattern_error
+
+    return _re_pattern_error(pattern)
+
+
+def py_re_pattern_unsupported(pattern, *_):
+    from ..contract import _pattern_unsupported
+
+    return _pattern_unsupported(pattern)
+
+
+def schema_failure(instance, schema, draft, *_):
+    from ..contract import _schema_failure
+
+    found = _schema_failure(_untagged(instance), _untagged(schema), draft)
+    if found is None:
+        return None
+    path, message, value = found
+    return {"path": path, "message": message, "instance": _tagged(value)}
 
 
 

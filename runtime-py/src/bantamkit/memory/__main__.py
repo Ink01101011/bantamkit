@@ -213,14 +213,21 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+# The commands that only READ the store (`candidates` without `--apply`). J103-DX (the driver's
+# row 2): they open it without creating its directories, so a read never makes a directory and
+# a store that is not there reads as empty, as `_facts` defines it.
+_READS = frozenset({"status", "list", "lint", "archived"})
+
+
 def _open(args: argparse.Namespace) -> MemoryStore:
+    read = args.command in _READS or (args.command == "candidates" and not args.apply)
     if args.store is not None:
         if not args.store:
             raise SystemExit("--store requires a non-empty path")
         root = Path(args.store)
     else:
         root = discover_project_store(args.start)
-    return MemoryStore(root, index_budget=args.budget)
+    return MemoryStore(root, index_budget=args.budget, create=not read)
 
 
 def _size(store: MemoryStore) -> int:

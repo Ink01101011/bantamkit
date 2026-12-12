@@ -419,13 +419,22 @@ function parse(argv: readonly string[]): Args {
   };
 }
 
+/**
+ * The commands that only READ the store (`candidates` without `--apply`). J103-DX (the driver's
+ * row 2): they open it without creating its directories, so a read never makes a directory and a
+ * store that is not there reads as empty, as `facts()` defines it.
+ */
+const READS = new Set(['status', 'list', 'lint', 'archived']);
+const isRead = (args: Args): boolean => READS.has(args.command) || (args.command === 'candidates' && !args.apply);
+
 /** `_open`: the writable project store, and nothing else this CLI could reach. */
 function open(args: Args): MemoryStore {
+  const create = !isRead(args);
   if (args.store !== null) {
     if (args.store === '') throw new Refusal('--store requires a non-empty path');
-    return new MemoryStore(args.store, { indexBudget: args.budget });
+    return new MemoryStore(args.store, { indexBudget: args.budget, create });
   }
-  return new MemoryStore(discoverProjectStore(args.start), { indexBudget: args.budget });
+  return new MemoryStore(discoverProjectStore(args.start), { indexBudget: args.budget, create });
 }
 
 /**

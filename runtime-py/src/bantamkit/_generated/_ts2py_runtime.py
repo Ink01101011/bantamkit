@@ -90,6 +90,8 @@ def _js_truthy(value):
         return value != 0
     if kind is list or kind is dict:
         return True
+    if kind is float:
+        return value == value and value != 0
     if value is None or value is _JS_UNDEFINED:
         return False
     if isinstance(value, bool):
@@ -163,6 +165,9 @@ def _js_strict_eq(left, right):
 
 
 def _js_is_number(value):
+    kind = type(value)
+    if kind is int or kind is float:
+        return True
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
@@ -255,6 +260,8 @@ def _js_add(left, right):
         return _js_num(left + right)
     if type(left) is float and type(right) is float:
         return left + right
+    if type(left) is _JsBigInt and type(right) is _JsBigInt:
+        return _JsBigInt(left.value + right.value)
     if isinstance(left, str) or isinstance(right, str):
         return _js_cat(_js_str(left), _js_str(right))
     if _js_is_number(left) and _js_is_number(right):
@@ -314,6 +321,13 @@ def _js_less(left, right):
         and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
     ):
         return left < right
+    kind_l, kind_r = type(left), type(right)
+    if (kind_l is float or kind_l is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX) and (
+        kind_r is float or kind_r is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
+    ):
+        if left != left or right != right:
+            return None
+        return left < right
     left, right = _js_to_primitive(left), _js_to_primitive(right)
     if isinstance(left, str) and isinstance(right, str):
         if left.isascii() and right.isascii():
@@ -366,6 +380,11 @@ def _js_ge(left, right):
         and type(right) is int
         and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
         and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
+    ):
+        return left >= right
+    kind_l, kind_r = type(left), type(right)
+    if (kind_l is float or kind_l is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX) and (
+        kind_r is float or kind_r is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
     ):
         return left >= right
     return _js_less(left, right) is False
@@ -1332,6 +1351,11 @@ def _js_string_receiver(method, receiver):
 
 
 def _js_m_indexOf(receiver, search, position=_JS_UNDEFINED):
+    if type(receiver) is str and type(search) is str and receiver.isascii():
+        if position is _JS_UNDEFINED:
+            return receiver.find(search)
+        if type(position) is int:
+            return receiver.find(search, min(max(position, 0), len(receiver)))
     if isinstance(receiver, _JS_BYTES):
         return _js_buffer_index_of(receiver, search, position)
     if isinstance(receiver, list):
@@ -1644,6 +1668,14 @@ def _js_mul(left, right):
         if left and right:
             return _js_num(left * right)
         return -0.0 if left < 0 or right < 0 else 0
+    kind_r = type(right)
+    if (kind is float and (kind_r is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX)) or (
+        kind_r is float and (kind is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX)
+    ):
+        product = float(left) * float(right)
+        if not product.is_integer():
+            return product
+        return _js_double_out(product)
     left, right = _js_to_numeric(left), _js_to_numeric(right)
     if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
         a, b = _js_bigint_operands(left, right)
@@ -1791,6 +1823,11 @@ def _js_min(*values):
 def _js_number(value=0):
     if type(value) is str and 0 < len(value) <= 15 and value.isascii() and value.isdigit():
         return int(value)
+    if type(value) is str and value and value.isascii() and not value.strip("0123456789.eE+-"):
+        try:
+            return _js_double_out(float(value))
+        except ValueError:
+            pass
     value = _js_to_numeric(value)
     if isinstance(value, _JsBigInt):
         return _js_num(value.value)
@@ -1946,6 +1983,8 @@ _JS_BIGINT_TEXT: _Final = _js_re.compile(
 
 
 def _js_bigint(value):
+    if type(value) is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        return _JsBigInt(value)
     value = _js_to_primitive(value)
     if isinstance(value, _JsBigInt):
         return value
@@ -2383,6 +2422,10 @@ def _js_destructure(value, count):
 
 
 def _js_number_is_finite(value):
+    if type(value) is float:
+        return _js_math.isfinite(value)
+    if type(value) is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        return True
     if not _js_is_number(value):
         return False
     value = _js_num(value)
@@ -2390,7 +2433,10 @@ def _js_number_is_finite(value):
 
 
 def _js_trunc(value):
-    value = _js_math_arg(value)
+    if type(value) is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        return value
+    if type(value) is not float:
+        value = _js_math_arg(value)
     if type(value) is int or value != value or value in (_js_math.inf, -_js_math.inf):
         return value
     whole = float(_js_math.trunc(value))

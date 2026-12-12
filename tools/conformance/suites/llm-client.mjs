@@ -28,6 +28,8 @@ import { join } from 'node:path';
 import { dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { j99Suite } from '../lib/g11_j99.mjs';
+
 export const name = 'llm-client';
 export const summary = 'the OpenAI-compatible client: request bytes, retries, sentences, both runtimes';
 
@@ -420,5 +422,11 @@ export async function run(ctx) {
     deep.map(([, i]) => deepView(node[i])),
   );
   notes.push('one stub process serves both runtimes; every request is read back off its log, not reported by a runtime');
+  // J99-1 (#316 G11 prep): the public answers no case above compared, and the pinned divergences.
+  {
+    const j99 = await j99Suite(ctx, 'llm-client');
+    cases.push(...j99.cases);
+    notes.push(...j99.notes);
+  }
   return { cases, notes };
 }

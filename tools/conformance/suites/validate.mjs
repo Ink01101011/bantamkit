@@ -18,7 +18,8 @@
  *   4. `repr(float)`, because every numeric sentence interpolates it and Python and JS
  *      disagree about when to use scientific notation and how wide an exponent is.
  *   5. `load_contract` against `yaml.safe_load` of the SHIPPED `assets/contracts/default.yaml`,
- *      key for key. That is the gate on reading a YAML file with no YAML engine.
+ *      key for key. That is the gate on reading a YAML file with no YAML engine (since J103-D4
+ *      both runtimes read it with the generated subset reader; PyYAML reads it as the witness).
  *   6. job66/#145: `load_tool`/`load_schema`/`load_skill` against `loadTool`/`loadSchema`/
  *      `loadSkill` over a pack built here, one name per case — which names are refused and
  *      in what sentence. A name that is not bare (`..`, `/`, `\`, a drive colon, a NUL)
@@ -33,6 +34,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { j99Suite } from '../lib/g11_j99.mjs';
 
 export const name = 'validate';
 export const summary = 'the validator: every sentence a schema failure can produce';
@@ -732,7 +735,7 @@ export async function run(ctx) {
       const [value, end] = pyjson.rawDecode(damaged[i]);
       actual = `${pyjson.reprValue(value)} @${end}`;
     } catch (e) {
-      actual = `${e.name === 'PyJSONDecodeError' ? 'JSONDecodeError' : e.name}: ${e.message}`;
+      actual = `${e.name}: ${e.message}`;
     }
     const py = pyDecoded[i];
     const expected = py.error
@@ -750,7 +753,7 @@ export async function run(ctx) {
     try {
       actual = pyjson.reprValue(contract.extractJson(EXTRACT_TEXTS[i]));
     } catch (e) {
-      const type = e.name === 'PyJSONDecodeError' ? 'JSONDecodeError' : 'ValueError';
+      const type = e.name === 'JSONDecodeError' ? 'JSONDecodeError' : 'ValueError';
       actual = `${type}: ${e.message}`;
     }
     const py = pyExtracted[i];
@@ -772,8 +775,19 @@ export async function run(ctx) {
 
   // ---------------------------------------------- 5. the contract asset, key for key
 
-  const pyContract = ctx.runPython(REF, { op: 'contract', name: 'default' }).data;
+  const pyContractAnswer = ctx.runPython(REF, { op: 'contract', name: 'default' });
+  const pyContract = pyContractAnswer.data;
   const nodeContract = contract.loadContract();
+  // J103-D4: both runtimes read the contract with the generated subset reader, so the case that
+  // keeps the reader honest reads the shipped asset with `yaml.safe_load` too (PyYAML present).
+  if (pyContractAnswer.pyyaml !== null) {
+    cases.push({
+      name: 'load_contract/the shipped asset, read by yaml.safe_load',
+      kind: 'json',
+      expected: Object.fromEntries(Object.entries(pyContractAnswer.pyyaml).map(([k, v]) => [k, unb64(v)])),
+      actual: nodeContract,
+    });
+  }
   cases.push({
     name: 'load_contract/key-set',
     kind: 'string',
@@ -806,10 +820,12 @@ export async function run(ctx) {
   // asserted the general case from it; N8's correction is now a fix, and this is the
   // measurement at the width it was measured.
   //
-  // NOW both runtimes REFUSE all 50 of these and only the WORDS differ: Python quotes the
-  // metaschema (`'a' is not of type 'array'`, plus the failing metaschema path), this port
-  // names the keyword and the shape it wanted. Each is a ruled case, so a shape that ever
-  // stops differing — because someone made the port answer again — fails the run.
+  // Both runtimes REFUSE all 50 of these. Until J103-D6 (#316 G11, F18) only the WORDS differed:
+  // Python quoted the metaschema (`'a' is not of type 'array'`, plus the failing metaschema path),
+  // this port named the keyword and the shape it wanted, and each was a ruled case. Since J103-D6
+  // the schema check is written once (`runtime-ts/src/schemacheck.ts`, compiled to Python) and
+  // both raise `PyJsonSchemaUnsupported` with the port's sentence: each case below is enforced,
+  // the class and the sentence.
   const BAD_SCHEMAS = [
     ['required is a string', '{"required": "a"}'],
     ['required is an int', '{"required": 3}'],
@@ -854,6 +870,30 @@ export async function run(ctx) {
     ['dependentSchemas is a list', '{"dependentSchemas": []}'],
     ['dependentSchemas value is an int', '{"dependentSchemas": {"a": 3}}'],
     ['minContains is a string', '{"minContains": "a"}'],
+    // J103-DX (review finding F4 (ii)): the shapes only `jsonschema`'s metaschema refused (Python
+    // `SchemaError`, Node validated), refused by the schema check on both since: the annotation and
+    // content keywords, `prefixItems` empty, `dependentRequired` with a repeat, at any depth.
+    ['title is an int', '{"title": 3}'],
+    ['title is null', '{"title": null}'],
+    ['description is a list', '{"description": []}'],
+    ['$comment is an int', '{"$comment": 1}'],
+    ['examples is a string', '{"examples": "a"}'],
+    ['readOnly is a string', '{"readOnly": "yes"}'],
+    ['writeOnly is an int', '{"writeOnly": 1}'],
+    ['deprecated is null', '{"deprecated": null}'],
+    ['contentMediaType is an int', '{"contentMediaType": 1}'],
+    ['contentEncoding is a list', '{"contentEncoding": []}'],
+    ['contentSchema is an int', '{"contentSchema": 3}'],
+    ['bad shape under contentSchema', '{"contentSchema": {"title": 3}}'],
+    ['$vocabulary is a list', '{"$vocabulary": []}'],
+    ['$vocabulary value is a string', '{"$vocabulary": {"https://example.com/v": "yes"}}'],
+    ['$recursiveAnchor is not an anchor', '{"$recursiveAnchor": "#x"}'],
+    ['prefixItems is empty', '{"prefixItems": []}'],
+    ['dependentRequired has a duplicate', '{"dependentRequired": {"a": ["b", "b"]}}'],
+    ['title is an int under an if', '{"if": {"title": 3}}'],
+    ['title is an int under an unused $defs', '{"$defs": {"x": {"title": 3}}}'],
+    ['prefixItems is empty under a contains', '{"contains": {"prefixItems": []}}'],
+    ['the first keyword in order is the one named', '{"title": 3, "minLength": -1}'],
     ['the schema is a list', '[1]'],
     ['the schema is an int', '3'],
     ['the schema is a string', '"x"'],
@@ -872,7 +912,7 @@ export async function run(ctx) {
   for (let i = 0; i < BAD_SCHEMAS.length; i += 1) {
     const [nm, schema] = BAD_SCHEMAS[i];
     cases.push({
-      name: `ruling: check_schema/${nm}`,
+      name: `check_schema/${nm} (F18: one sentence since J103-D6)`,
       kind: 'string',
       expected: answer(pyBad[i]),
       actual: (() => {
@@ -882,23 +922,10 @@ export async function run(ctx) {
           return `${e.name}: ${e.message}`;
         }
       })(),
-      ruling:
-        'BOTH RUNTIMES REFUSE this schema and the exception escapes `validate_json` in both. ' +
-        "Python's `check_schema` quotes the 2020-12 metaschema and the path inside it; this " +
-        'port names the keyword and the shape the metaschema demands. Running the real ' +
-        'metaschema is not available here — it is eight documents wired with `$ref` and ' +
-        '`$dynamicRef`, the vocabulary this validator refuses to implement, so `check_schema` ' +
-        'would have to be more capable than `validate`. The RULING IS THAT BOTH REFUSE, ' +
-        'measured over 50 shapes and not generalised from one: the previous wording here ' +
-        'asserted the general case from `{"type": "nosuch"}` and N8 found five ' +
-        'counter-examples inside it.',
     });
   }
-  // THE RULED CASES ABOVE PIN THE WORDING, NOT THE REFUSAL, and that distinction is the
-  // trap N8 found in this file: a `ruling` case fails only when the two sides MATCH, so a
-  // port that went back to answering `{"valid": true}` would still "differ" from Python's
-  // SchemaError and every one of those 50 would stay green. This case is the other half and
-  // it is NOT ruled: one bit per schema, did you refuse, and the two arrays must be equal.
+  // The bit, kept beside the words: one bit per schema, did you refuse, and the two arrays must be
+  // equal (N8's trap: until J103-D6 the cases above were ruled and pinned only the wording).
   cases.push({
     name: `check_schema: all ${BAD_SCHEMAS.length} refuse on both sides — the bit, not the words`,
     kind: 'json',
@@ -916,8 +943,8 @@ export async function run(ctx) {
   // THE SAME CHECK, GATED BY DIALECT (job65, #126). A keyword the dialect does not know is DATA
   // to its metaschema, so the same value is a `SchemaError` under one `$schema` and a valid
   // schema under another. Each row below is the pair: the dialect that REFUSES it (both sides,
-  // the bit; the words are the already-ruled `refuse()` divergence above) and the dialect under
-  // which it is data (both sides ANSWER, compared as strings through `schemaError`).
+  // the bit, and since J103-D6 the words: one `PyJsonSchemaUnsupported` sentence) and the dialect
+  // under which it is data (both sides ANSWER, compared as strings through `schemaError`).
   const GATED = [
     ['if is an int', '{"if": 3}', 'draft-07', 'draft-04'],
     ['contains is an int', '{"contains": 3}', 'draft-06', 'draft-04'],
@@ -957,6 +984,21 @@ export async function run(ctx) {
     ['$ref is an int, under draft 4', '{"$ref": 3}', 'draft-04', null],
     ['$recursiveRef is an int', '{"$recursiveRef": 3}', '2019-09', 'draft-07'],
     ['$schema is an int', '{"$schema": 3}', null, null],
+    // J103-DX (F4 (ii)): the metaschema-only shapes, each under the first dialect that types it and
+    // the last that does not.
+    ['title is an int, under draft 4', '{"title": 3}', 'draft-04', null],
+    ['examples is a string', '{"examples": "a"}', 'draft-06', 'draft-04'],
+    ['$comment is an int', '{"$comment": 1}', 'draft-07', 'draft-06'],
+    ['readOnly is a string', '{"readOnly": "yes"}', 'draft-07', 'draft-06'],
+    ['contentMediaType is an int', '{"contentMediaType": 1}', 'draft-07', 'draft-06'],
+    ['writeOnly is an int', '{"writeOnly": 1}', '2019-09', 'draft-07'],
+    ['deprecated is a string', '{"deprecated": "x"}', '2019-09', 'draft-07'],
+    ['contentSchema is an int', '{"contentSchema": 3}', '2019-09', 'draft-07'],
+    ['$vocabulary value is a string', '{"$vocabulary": {"https://example.com/v": "yes"}}', '2019-09', 'draft-07'],
+    ['$recursiveAnchor is a string', '{"$recursiveAnchor": "x"}', '2019-09', 'draft-07'],
+    ['$recursiveAnchor is a boolean, under 2020-12', '{"$recursiveAnchor": true}', '2020-12', 'draft-07'],
+    ['prefixItems is empty', '{"prefixItems": []}', '2020-12', '2019-09'],
+    ['dependentRequired has a duplicate', '{"dependentRequired": {"a": ["b", "b"]}}', '2019-09', 'draft-07'],
   ];
   // Spliced into the TEXT, not through `JSON.parse`: `{"maxLength": 2.0}` has to reach both
   // decoders as a float, which a round trip through a JS number would erase.
@@ -981,11 +1023,31 @@ export async function run(ctx) {
   };
   let gi = 0;
   const gatedBits = { python: [], node: [] };
+  const gatedEngine = [];
+  // Named, not inferred from Python's answer: a row the check stopped refusing would otherwise leave
+  // the word cases unnoticed (the red proof at the base found exactly that).
+  // J103-DX (F4 (iii)): empty since the Python engine's draft-4 `$ref` raises the port's sentence
+  // (`refNotStringSentence`) where `referencing` raised `AttributeError`; kept for a later row.
+  const ENGINE_LAZY = new Set([]);
   for (const [nm, text, refuses, answers] of GATED) {
     const py = pyGated[gi++];
     const node = nodeGated(gatedSchema(refuses, text));
     gatedBits.python.push(typeof py === 'object' && py !== null && py.error !== undefined);
     gatedBits.node.push(typeof node === 'object');
+    // F18 (J103-D6): the refusing side's words too, now that the schema check is written once, where
+    // the schema check is what refuses. A refusal the ENGINE raises lazily (`{"$ref": 3}` under
+    // draft 4, whose metaschema has no `$ref`: `referencing` on Python, `refValue` here) is the
+    // engine's, per runtime, and stays compared by the bit below.
+    if (!ENGINE_LAZY.has(nm)) {
+      cases.push({
+        name: `check_schema/gated: ${nm} refused${refuses === null ? '' : ` under ${refuses}`} (F18: one sentence)`,
+        kind: 'string',
+        expected: answer(py),
+        actual: typeof node === 'object' ? node.error : node,
+      });
+    } else {
+      gatedEngine.push(nm);
+    }
     if (answers === null) continue;
     const pyA = pyGated[gi++];
     const nodeA = nodeGated(gatedSchema(answers, text));
@@ -1002,12 +1064,82 @@ export async function run(ctx) {
     expected: GATED.map(() => true),
     actual: gatedBits.python,
   });
+  notes.push(`check_schema/gated: ${GATED.length - gatedEngine.length} refusals compared by their words, ${gatedEngine.length} refused lazily by the engine and compared by the bit (${gatedEngine.join('; ')})`);
   cases.push({
     name: `check_schema/gated: the port's ${GATED.length} refusal bits equal the reference's`,
     kind: 'json',
     expected: gatedBits.python,
     actual: gatedBits.node,
   });
+
+  // J103-DX (review finding F4 (iii)): what draft 4 lets through the check and the engine meets
+  // LAZILY, when an instance reaches it: a `$ref` that is not a string (no `$ref` in draft 4's
+  // metaschema) and a `patternProperties` key `re` refuses (no `format: regex` there before draft
+  // 6). Python raised `AttributeError` out of `referencing` and a raw `re.error`; both now raise
+  // Node's sentence, and a key no property meets or a `$ref` no instance reaches still answers.
+  const D4 = '{"$schema": "http://json-schema.org/draft-04/schema#", ';
+  const LAZY = [
+    ['$ref is an int', `${D4}"$ref": 3}`, '{"a": 1}'],
+    ['$ref is null', `${D4}"$ref": null}`, '{}'],
+    ['$ref is a float', `${D4}"$ref": 1.5}`, '[]'],
+    ['$ref is a list', `${D4}"$ref": ["#"]}`, '1'],
+    ['$ref is an object', `${D4}"$ref": {"a": 1}}`, '"x"'],
+    ['$ref is a boolean', `${D4}"$ref": true}`, 'null'],
+    ['$ref is an int under properties, reached', `${D4}"properties": {"a": {"$ref": 3}}}`, '{"a": 1}'],
+    ['$ref is an int under properties, not reached', `${D4}"properties": {"a": {"$ref": 3}}}`, '{"b": 1}'],
+    ['$ref is an int under an unused definitions', `${D4}"definitions": {"x": {"$ref": 3}}}`, '{}'],
+    ['patternProperties key does not compile, a property meets it', `${D4}"patternProperties": {"[a-": {}}}`, '{"a": 1}'],
+    ['patternProperties key does not compile, no property', `${D4}"patternProperties": {"[a-": {}}}`, '{}'],
+    ['patternProperties key does not compile, through additionalProperties', `${D4}"patternProperties": {"(": {}}, "additionalProperties": false}`, '{"b": 1}'],
+    ['patternProperties: a good key first, then a bad one', `${D4}"patternProperties": {"^b": {"type": "string"}, "a)": {}}}`, '{"b": 1}'],
+  ];
+  const pyLazy = ctx.runPython(REF, {
+    op: 'schema_error',
+    cases: LAZY.map(([, schema, output]) => ({ schema: b64(schema), output: b64(output) })),
+  }).results;
+  for (let i = 0; i < LAZY.length; i += 1) {
+    const [nm, schema, output] = LAZY[i];
+    let node;
+    try {
+      node = nodeAnswer(contract.schemaError(output, pyjson.parseJson(schema)));
+    } catch (e) {
+      node = `${e.name}: ${e.message}`;
+    }
+    cases.push({ name: `check_schema/lazy under draft 4: ${nm} (J103-DX, F4 (iii))`, kind: 'string', expected: answer(pyLazy[i]), actual: node });
+  }
+
+  // J103-DX (review finding F4 (iv)): a `$ref` that leads back to a schema applied to the SAME
+  // instance never ends. Python raised `RecursionError`, Node `RangeError`; both now answer
+  // `schemacheck.refCycleSentence`, as a reference to nowhere is answered.
+  const CYCLES = [
+    ["$ref \"#\" at the root", "{\"$ref\": \"#\"}", "null"],
+    ["$ref \"\" at the root", "{\"$ref\": \"\"}", "{}"],
+    ["under draft 4", "{\"$schema\": \"http://json-schema.org/draft-04/schema#\", \"$ref\": \"#\"}", "[]"],
+    ["under draft 7, $ref \"\"", "{\"$schema\": \"http://json-schema.org/draft-07/schema#\", \"$ref\": \"\"}", "1"],
+    ["under 2019-09", "{\"$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$ref\": \"#\"}", "1"],
+    ["under 2020-12", "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"$ref\": \"#\"}", "1"],
+    ["two $defs that refer to each other", "{\"$defs\": {\"a\": {\"$ref\": \"#/$defs/b\"}, \"b\": {\"$ref\": \"#/$defs/a\"}}, \"$ref\": \"#/$defs/a\"}", "{}"],
+    ["unevaluatedProperties beside the cycle", "{\"unevaluatedProperties\": false, \"$ref\": \"#\"}", "{\"a\": 1}"],
+    ["unevaluatedItems beside the cycle (2019-09)", "{\"$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"unevaluatedItems\": false, \"$ref\": \"#\"}", "[1]"],
+    ["anyOf meets true first: never reached, answers", "{\"anyOf\": [true, {\"$ref\": \"#\"}]}", "1"],
+    ["anyOf meets false first: reached", "{\"anyOf\": [false, {\"$ref\": \"#\"}]}", "1"],
+    ["a recursive schema that moves into the output: answers", "{\"type\": \"object\", \"properties\": {\"c\": {\"$ref\": \"#\"}}}", "{\"c\": {\"c\": {\"c\": 1}}}"],
+    ["with an $id beside it", "{\"$schema\": \"http://json-schema.org/draft-07/schema#\", \"$id\": \"https://x/y\", \"$ref\": \"#\"}", "{}"],
+  ];
+  const pyCycles = ctx.runPython(REF, {
+    op: 'schema_error',
+    cases: CYCLES.map(([, schema, output]) => ({ schema: b64(schema), output: b64(output) })),
+  }).results;
+  for (let i = 0; i < CYCLES.length; i += 1) {
+    const [nm, schema, output] = CYCLES[i];
+    let node;
+    try {
+      node = nodeAnswer(contract.schemaError(output, pyjson.parseJson(schema)));
+    } catch (e) {
+      node = `${e.name}: ${e.message}`;
+    }
+    cases.push({ name: `schema_error/$ref cycle: ${nm} (J103-DX, F4 (iv))`, kind: 'string', expected: answer(pyCycles[i]), actual: node });
+  }
 
   // AMENDED (job65 J65-7, #131). Until this job this was `ruling: a Python-only regex in a
   // branch that never fires`: `checkSchema` compiled `pattern` as a JS RegExp, so `(?P<x>a)` —
@@ -1421,5 +1553,11 @@ export async function run(ctx) {
   });
   notes.push(`#145: ${ASSET_CASES.length} asset-loader names, each compared and pinned as a literal on each side`);
 
+  // J99-1 (#316 G11 prep): the public answers no case above compared, and the pinned divergences.
+  {
+    const j99 = await j99Suite(ctx, 'validate');
+    cases.push(...j99.cases);
+    notes.push(...j99.notes);
+  }
   return { cases, notes };
 }

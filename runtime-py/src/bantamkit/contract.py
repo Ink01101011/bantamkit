@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import contextvars
+import functools
 import importlib
 import json
 import queue
@@ -12,208 +13,213 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
 from re import _constants as _sre
 from re import _parser as _sre_parse
 
 import jsonschema
-import yaml
+from jsonschema import _keywords as _jsonschema_keywords
 from jsonschema.exceptions import _WrappedReferencingError
 from referencing.exceptions import NoSuchAnchor, PointerToNowhere
 
-from bantamkit.assets import AssetNotFound, assets_root
-from bantamkit.client import BantamError, Message
+from bantamkit.client import Message
 from bantamkit.textutil import truncate
 
 from . import stdlib312 as _stdlib312
-from ._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than, nested_too_deeply
-
-REQUIRED_KEYS = (
-    "schema_instruction",
-    "schema_retry",
-    "critique_feedback",
-    "parse_error",
-    "validation_error",
-    "json_answer_retry",
-    "loop_note",
-    "loop_warn",
-    "evidence_line",
-    "evidence_no_observation",
-    "evidence_empty",
-    "document_manifest_empty",
-    "document_manifest_part",
-    "document_manifest_header_row",
-    "document_manifest_first_row",
-    "document_manifest_last_row",
-    "document_manifest_package_media",
-    "document_manifest_omitted_media",
-    "document_manifest_omitted_blank",
-    "document_manifest_omitted_format",
-    "document_manifest_omitted_unread_page",
-    "document_manifest_unread_no_operator",
-    "document_manifest_unread_unmapped",
-    "document_manifest_unread_whitespace",
-    "document_manifest_unread_no_character",
-    "document_manifest_omitted_unmapped",
-    "document_manifest_omitted_other",
-    "document_page_header",
-    "document_page_next",
-    "document_page_end",
-    "document_page_truncated",
-    "document_unknown",
-    "document_offset_past_end",
-    "document_error",
-    "document_paste_preamble",
-    "document_paste_part",
-    "document_paste_complete",
-    "document_paste_truncated",
-    "document_paste_none",
-    "tool_failed",
-    "tool_arguments",
-    "tool_arguments_none",
-    "tool_argument_types",
-    "tool_argument_type",
+from ._generated import contract as _contract
+from ._generated import contractdoc as _contractdoc
+from ._generated import contractrender as _contractrender
+from ._generated import schemacheck as _schemacheck
+from ._generated._ts2py_adapters import (
+    PyBuiltinValueError,
+    PyJsonSchemaRefusal,
+    PyJsonSchemaUnsupported,
+    PyUnicodeDecodeError,
+    _tagged,
 )
+
+# J103-D4 (#316 G11): the contract asset is read by the pack's YAML subset reader, compiled from
+# `runtime-ts/src/contractdoc.ts` (`_generated/contractdoc.py`), as Node reads it; `yaml.safe_load`
+# is no longer on this path. A contract outside the subset raises `ContractParseError` naming the
+# line (docs/porting.md, J103-D4, has the subset in one table).
+
+#: The keys every contract must hold, in the order `missing key(s): ...` lists them.
+REQUIRED_KEYS = tuple(_contractdoc.REQUIRED_KEYS)
+
+#: A `BantamError`: a pack YAML document outside the subset `load_contract` reads (npm's
+#: `ContractParseError`, the same class on both runtimes).
+ContractParseError = _contractdoc.ContractParseError
 
 
 def load_contract(name: str = "default") -> dict:
-    path = assets_root() / "contracts" / f"{name}.yaml"
-    if not _stdlib312.path_exists(path):
-        raise AssetNotFound(f"contract asset not found: {path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    missing = [k for k in REQUIRED_KEYS if k not in data]
-    if missing:
-        raise BantamError(f"contract '{name}' missing key(s): {', '.join(missing)}")
-    return data
+    """The contract asset `contracts/<name>.yaml`, every key to its string, read on every call.
+
+    Raises `AssetNotFound` for a missing file, `UnicodeDecodeError` for one that is not UTF-8,
+    `ContractParseError` for one outside the subset, and `BantamError` naming the missing keys.
+    """
+    try:
+        return dict(_contractdoc.load_contract(name))
+    except PyUnicodeDecodeError as error:
+        raise error.python_error from None
 
 
-def schema_instruction(schema: dict) -> str:
-    return load_contract()["schema_instruction"] + json.dumps(schema)
+def _decoded(render):
+    """A renderer compiled from `contractrender.ts`, with `load_contract`'s one Python face: a
+    contract that is not UTF-8 raises CPython's `UnicodeDecodeError` (the compiled loader raises the
+    `PyUnicodeDecodeError` that carries it)."""
+
+    @functools.wraps(render)
+    def call(*args, **kwargs):
+        try:
+            return render(*args, **kwargs)
+        except PyUnicodeDecodeError as error:
+            raise error.python_error from None
+
+    return call
 
 
-def schema_retry_feedback(error: str) -> str:
-    return load_contract()["schema_retry"].format(error=error)
+# J103-D5 (#316 G11): every sentence built from a contract template is rendered by the module
+# compiled from `runtime-ts/src/contractrender.ts` (`_generated/contractrender.py`), as Node renders
+# it: a template holds `{name}` fields and `{{` / `}}` only (anything else is one `BantamError`
+# naming the template, C6), a field is `str()` of its value (C7), a record is read with `[]`,
+# `.get`, `int()` and `", ".join` as CPython's builtins (C8; `contractseams.ts`), and a contract
+# without the key a renderer reads raises `BantamError: contract missing key: <key>`.
+# `render_evidence` stays here until job G's `Message` type (J103-G2).
+schema_instruction = _decoded(_contractrender.schema_instruction)
+schema_retry_feedback = _decoded(_contractrender.schema_retry_feedback)
+critique_feedback = _decoded(_contractrender.critique_feedback)
+json_answer_retry = _decoded(_contractrender.json_answer_retry)
+loop_note = _decoded(_contractrender.loop_note)
+loop_warn = _decoded(_contractrender.loop_warn)
+parse_error_message = _decoded(_contractrender.parse_error_message)
+validation_error_message = _decoded(_contractrender.validation_error_message)
+document_manifest = _decoded(_contractrender.document_manifest)
+document_page = _decoded(_contractrender.document_page)
+document_unknown = _decoded(_contractrender.document_unknown)
+document_offset_past_end = _decoded(_contractrender.document_offset_past_end)
+bantamkit_read_unknown_part = _decoded(_contractrender.bantamkit_read_unknown_part)
+document_error = _decoded(_contractrender.document_error)
+document_paste = _decoded(_contractrender.document_paste)
+tool_failed = _decoded(_contractrender.tool_failed)
+tool_arguments = _decoded(_contractrender.tool_arguments)
+tool_argument_types = _decoded(_contractrender.tool_argument_types)
+# One omission's line (`test_docread` renders an unknown subject through it).
+_omission_line = _decoded(_contractrender._omission_line)
 
 
-def critique_feedback(score: int, threshold: int, feedback: str) -> str:
-    return load_contract()["critique_feedback"].format(
-        score=score, threshold=threshold, feedback=feedback
-    )
+# J103-D6 (#316 G11): `extract_json` and `schema_error` are compiled from
+# `runtime-ts/src/contract.ts` (`_generated/contract.py`), and the caller-schema half they run (the
+# dialect, the one-resource and pattern pre-scans, the schema check, every sentence) from
+# `runtime-ts/src/schemacheck.ts`
+# (`_generated/schemacheck.py`), as Node runs them. What stays here is what each runtime holds for
+# itself (FORCED): the `jsonschema` engine (`_schema_failure`), `re` (`_re_pattern_error`,
+# `_pattern_unsupported`) and the child interpreter that bounds a pattern's search.
 
 
-def json_answer_retry() -> str:
-    """Feedback for a final answer with no extractable JSON at all (P4)."""
-    return load_contract()["json_answer_retry"]
-
-
-def loop_note(count: int) -> str:
-    """Injected when a tool has returned the same observation `count` times in a row."""
-    return load_contract()["loop_note"].format(count=count)
-
-
-def loop_warn() -> str:
-    """The hard wording, past the warn threshold: stop calling tools, answer now."""
-    return load_contract()["loop_warn"]
-
-
-def parse_error_message(detail: object) -> str:
-    return load_contract()["parse_error"].format(detail=detail)
-
-
-def validation_error_message(where: str, detail: str) -> str:
-    return load_contract()["validation_error"].format(where=where, detail=detail)
-
-
-def _unfenced(text: str) -> str:
-    """The text `extract_json` searches: stripped, and the first fenced block's body if any."""
-    text = text.strip()
-    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
-    if fence:
-        text = fence.group(1).strip()
-    return text
+# J103-D7: one decoder for every `extract_json` (`raw_decode` keeps no state between calls).
+_DECODER = json.JSONDecoder()
 
 
 def extract_json(text: str) -> dict | list:
-    text = _unfenced(text)
-    start_brace = text.find("{")
-    start_bracket = text.find("[")
-    if start_brace == -1 and start_bracket == -1:
-        raise ValueError("no JSON object found in output")
-    elif start_brace == -1:
-        start = start_bracket
-    elif start_bracket == -1:
-        start = start_brace
-    else:
-        start = min(start_brace, start_bracket)
-    # #316 J103-AY (J103-AR M6): past the generated `PARSE_JSON_DEPTH`, refused before the decoder
-    # recurses, in the sentence `contract.ts` raises too.
-    if nested_deeper_than(text[start:], PARSE_JSON_DEPTH):
-        raise ValueError(nested_too_deeply("output"))
-    obj, _ = _stdlib312.json_raw_decode(json.JSONDecoder(), text[start:])
-    return obj
+    """The first JSON value in a model's output: a fenced block's body if there is one, else the
+    text from its first `{` or `[`. Raises `ValueError` (`json.JSONDecodeError` for a malformed
+    value)."""
+    # J103-D7: the compiled `extract_json_source` finds the text (`contract.ts`'s `extractJson`
+    # less its last step), and CPython's `raw_decode` decodes it here, the `rawDecode` row's Python
+    # half: the value it builds, its `JSONDecodeError` and its `ValueError`, never tagged and
+    # untagged again.
+    try:
+        source = _contract.extract_json_source(text)
+    except PyBuiltinValueError as error:
+        raise ValueError(str(error)) from None
+    return _stdlib312.json_raw_decode(_DECODER, source)[0]
 
 
-_REF_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
-# The keywords whose value holds subschemas, in ANY dialect — the walk the pre-scan takes.
-# `runtime-ts/src/pyjsonschema.ts` (`subschemas`) is the same walk in the same order, which
-# is what makes the two refusal sentences name the same place.
-_WALK_SUBSCHEMA = frozenset(
-    {
-        "additionalItems",
-        "additionalProperties",
-        "contains",
-        "else",
-        "if",
-        "items",
-        "not",
-        "propertyNames",
-        "then",
-        "unevaluatedItems",
-        "unevaluatedProperties",
-    }
-)
-_WALK_MAP = frozenset(
-    {"$defs", "definitions", "dependencies", "dependentSchemas", "patternProperties", "properties"}
-)
-_WALK_LIST = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+def schema_error(output: str, schema: dict) -> str | None:
+    """Return a pointed validation error for `output`, or None if it satisfies `schema`.
 
-
-def _subschemas(schema: object, path: str = "") -> Iterator[tuple[str, dict]]:
-    """Every subschema of `schema`, root first, in document order, with its path.
-
-    Structural, not blind: a PROPERTY named `$ref` is not a reference, and this walk never
-    mistakes it for one.
+    A schema the validator will not resolve (draft 3, a reference outside the one resource, a
+    pattern outside the shared dialect or past its budget) returns its one sentence, so
+    `validate_json` answers it instead of raising. A schema that is not one raises
+    `PyJsonSchemaUnsupported` naming the keyword and the shape (F18: `jsonschema.SchemaError` with
+    the metaschema's wording until J103-D6), as Node raises it.
     """
-    if not isinstance(schema, dict):
-        return
-    yield path, schema
-    for k, v in schema.items():
-        at = k if path == "" else f"{path}/{k}"
-        if k == "items" and isinstance(v, list):
-            for i, x in enumerate(v):
-                yield from _subschemas(x, f"{at}/{i}")
-        elif k in _WALK_SUBSCHEMA:
-            yield from _subschemas(v, at)
-        elif k in _WALK_MAP and isinstance(v, dict):
-            for n, x in v.items():
-                yield from _subschemas(x, f"{at}/{n}")
-        elif k in _WALK_LIST and isinstance(v, list):
-            for i, x in enumerate(v):
-                yield from _subschemas(x, f"{at}/{i}")
+    try:
+        return _contract.schema_error(output, _tagged(schema))
+    except PyUnicodeDecodeError as error:
+        raise error.python_error from None
 
 
-def _draft3_sentence(uri: str) -> str:
-    return (
-        f"the schema's $schema {json.dumps(uri)} names draft 3, which this validator does not "
-        "support (draft-04, draft-06, draft-07, 2019-09 and 2020-12 are)"
-    )
+# The shape names the Node port gives a JSON value (`PyValue.t`).
+_KIND = {bool: "bool", int: "int", float: "float", type(None): "null", list: "list", dict: "dict"}
 
 
-def _names_draft3(uri: object) -> bool:
-    if not isinstance(uri, str):
-        return False
-    found = jsonschema.validators.validator_for({"$schema": uri}, default=None)
-    return found is jsonschema.Draft3Validator
+def _draft4_ref(validator, ref, instance, schema):  # type: ignore[no-untyped-def]
+    """Draft 4's `$ref`, with the one refusal the Node port raises for a reference that is not a
+    string (`schemacheck.ref_not_string_sentence`). Draft 4's metaschema has no `$ref`, so the
+    schema check lets `{"$ref": 3}` through and the lookup meets it lazily: `referencing` raised
+    `AttributeError: 'int' object has no attribute 'startswith'` until J103-DX (F4 (iii))."""
+    if not isinstance(ref, str):
+        kind = _KIND.get(type(ref), type(ref).__name__)
+        raise PyJsonSchemaUnsupported(_schemacheck.ref_not_string_sentence("$ref", kind))
+    return _jsonschema_keywords.ref(validator, ref, instance, schema)
+
+
+_VALIDATORS = {
+    4: jsonschema.validators.extend(jsonschema.Draft4Validator, {"$ref": _draft4_ref}),
+    6: jsonschema.Draft6Validator,
+    7: jsonschema.Draft7Validator,
+    2019: jsonschema.Draft201909Validator,
+    2020: jsonschema.Draft202012Validator,
+}
+
+
+def _schema_failure(instance: object, schema: object, draft: int) -> tuple | None:
+    """The engine (`schemaFailure`'s Python half): `jsonschema.validate` after the compiled schema
+    check, under the dialect `schemacheck.dialect_of` chose. J103-DX (the driver's row 3):
+    `jsonschema`'s `check_schema` no longer runs here. Since F4 (ii) the compiled check refuses
+    every shape the metaschema types, and over J103-D6's 11,657-schema corpus the metaschema
+    refused none of the 3,937 the compiled check passed; it was 0.084 of validate-small's 0.115 ms.
+    What it could still have refused is a `format` a checker installed in the environment asserts
+    (`uri` with `rfc3987`), which Node never checks. `(path, message, instance)` of the error
+    `best_match` chooses, or None; a pattern past the budget, a pointer to nowhere or an unknown
+    anchor is `PyJsonSchemaRefusal` with `schemacheck`'s sentence."""
+    cls = _VALIDATORS[draft]
+    token = _PATTERN_CLOCK.set([0.0])
+    try:
+        error = jsonschema.exceptions.best_match(cls(schema).iter_errors(instance))
+    except _PatternRefusal as e:
+        raise PyJsonSchemaRefusal(str(e)) from None
+    except RecursionError:
+        # J103-DX (F4 (iv)): a `$ref` cycle (`{"$ref": "#"}`) or a schema past the interpreter's
+        # recursion limit is answered with Node's sentence (`RangeError` there), not raised.
+        raise PyJsonSchemaRefusal(_schemacheck.ref_cycle_sentence()) from None
+    except _WrappedReferencingError as e:
+        wrapped = e._wrapped
+        if isinstance(wrapped, PointerToNowhere):
+            sentence = _schemacheck.pointer_to_nowhere_sentence(wrapped.ref)
+            raise PyJsonSchemaRefusal(sentence) from None
+        if isinstance(wrapped, NoSuchAnchor):
+            sentence = _schemacheck.no_such_anchor_sentence(wrapped.anchor)
+            raise PyJsonSchemaRefusal(sentence) from None
+        raise
+    finally:
+        _PATTERN_CLOCK.reset(token)
+    if error is None:
+        return None
+    return list(error.absolute_path), error.message, error.instance
+
+
+def _re_pattern_error(pattern: str) -> str | None:
+    """`pyRePatternError`'s Python half: the message `re.compile` refuses `pattern` with
+    (`re.error.msg`), or None. `OverflowError` and `ValueError` are `PyJsonSchemaUnsupported`
+    `<class>: <message>`, as the port raises them."""
+    try:
+        re.compile(pattern)
+    except re.error as e:
+        return e.msg
+    except (OverflowError, ValueError) as e:
+        raise PyJsonSchemaUnsupported(f"{type(e).__name__}: {e}") from None
+    return None
 
 
 # ---- `pattern`: the dialect both runtimes share, and its clock (#131, #132) ----------------
@@ -264,8 +270,9 @@ def _tree_unsupported(items: object) -> bool:
 def _pattern_unsupported(pattern: str) -> bool:
     """True when `re` parses `pattern` and it uses a construct outside the shared dialect.
 
-    A pattern `re` refuses is NOT this function's: it is left to `check_schema`, which raises
-    where it always raised. `runtime-ts/src/pyjsonschema.ts` (`translatePyPattern`) parses
+    A pattern `re` refuses is NOT this function's: it is left to the compiled schema check
+    (`schemacheck`'s `checkPattern`, `_re_pattern_error` here). `runtime-ts/src/pyjsonschema.ts`
+    (`translatePyPattern`) parses
     with `re._parser`'s own grammar and marks the same constructs, which is what makes the
     refusal one sentence on both runtimes rather than two verdicts.
     """
@@ -283,30 +290,8 @@ def _pattern_unsupported(pattern: str) -> bool:
     return _tree_unsupported(parsed.data)
 
 
-def _clip(text: str, limit: int = 200) -> str:
-    """At most `limit` codepoints of `text`, then `…(N more)` (#153)."""
-    if len(text) <= limit:
-        return text
-    return f"{text[:limit]}…({len(text) - limit} more)"
-
-
-def _unsupported_pattern_sentence(pattern: str) -> str:
-    return (
-        f"the pattern {_clip(repr(pattern))} is not supported: this validator refuses inline "
-        "flags, look-behind, backreferences, atomic groups, possessive quantifiers, "
-        "conditional groups and \\N{...} escapes"
-    )
-
-
-PATTERN_BUDGET_MS = 500
-
-
-def _pattern_budget_sentence(pattern: str) -> str:
-    return (
-        f"the pattern {_clip(repr(pattern))} did not finish within the {PATTERN_BUDGET_MS} ms "
-        "this validator allows a document's patterns; rewrite it so it cannot backtrack "
-        "catastrophically, as (a+)+$ does"
-    )
+#: The milliseconds a document's patterns may spend, in total (#132; `schemacheck`'s constant).
+PATTERN_BUDGET_MS = _schemacheck.PATTERN_BUDGET_MS
 
 
 class _PatternRefusal(Exception):
@@ -422,133 +407,28 @@ class _BoundedRe:
         clock = _PATTERN_CLOCK.get()
         if clock is None or flags or not isinstance(pattern, str) or not isinstance(string, str):
             return _stdlib312.re_search(pattern, string, flags)
+        # J103-DX (F4 (iii)): a `patternProperties` key `re` refuses reaches the search only under
+        # draft 4 (its metaschema asserts no `format: regex` there); it is the schema check's
+        # sentence, as Node's `compilePyPattern` raises it, not a raw `re.error`.
+        message = _re_pattern_error(pattern)
+        if message is not None:
+            sentence = _schemacheck.pattern_not_regex_sentence(pattern, message)
+            raise PyJsonSchemaUnsupported(sentence)
         remaining = PATTERN_BUDGET_MS / 1000 - clock[0]
         if remaining <= 0:
-            raise _PatternRefusal(_pattern_budget_sentence(pattern))
+            raise _PatternRefusal(_schemacheck.pattern_budget_sentence(pattern))
         started = time.monotonic()
         try:
             found = _PATTERN_CHILD.search(pattern, string, remaining)
         finally:
             clock[0] += time.monotonic() - started
         if found is None:
-            raise _PatternRefusal(_pattern_budget_sentence(pattern))
+            raise _PatternRefusal(_schemacheck.pattern_budget_sentence(pattern))
         return found
 
 
 for _module in ("jsonschema._keywords", "jsonschema._utils", "jsonschema._legacy_keywords"):
     importlib.import_module(_module).re = _BoundedRe()  # type: ignore[attr-defined]
-
-
-def _unsupported_schema(schema: dict) -> str | None:
-    """The one sentence BOTH runtimes answer for a schema the validator will not resolve.
-
-    `jsonschema` resolves a `$ref` against a base URI and a registry; the Node port resolves
-    it inside the one resource a caller schema is (`pyjsonschema.ts`, module header). So
-    that the two never disagree, the reference narrows itself to the same rule BEFORE
-    `jsonschema.validate` runs, eagerly and in document order: draft 3 anywhere, a reference
-    that is not fragment-only, an embedded `$id` (`id` under draft 4) beside any reference.
-    Each is answered as `{valid: false, feedback}` rather than raised — a model handed the
-    sentence can act on it (#125). A pointer to nowhere or an unknown anchor is found
-    lazily, from the `referencing` exceptions, in `schema_error`.
-    """
-    # `validator_for` on a non-string `$schema` raises (AttributeError) — both runtimes raise.
-    cls = jsonschema.validators.validator_for(schema)
-    if cls is jsonschema.Draft3Validator:
-        return _draft3_sentence(schema["$schema"])
-    id_key = "id" if cls is jsonschema.Draft4Validator else "$id"
-    refs: list[tuple[str, str]] = []
-    ids: list[str] = []
-    for path, sub in _subschemas(schema):
-        if path != "":
-            if _names_draft3(sub.get("$schema")):
-                return _draft3_sentence(sub["$schema"])
-            if isinstance(sub.get(id_key), str):
-                ids.append(path)
-        for k in _REF_KEYWORDS:
-            v = sub.get(k)
-            if isinstance(v, str):
-                refs.append((k, v))
-    for k, v in refs:
-        # `$recursiveRef`'s value is never read by the reference, so it is never judged.
-        if k != "$recursiveRef" and v != "" and not v.startswith("#"):
-            return (
-                f"the reference {json.dumps(v)} cannot be resolved: only references into this "
-                'schema ("#", "#/..." and "#name") are supported'
-            )
-    if refs and ids:
-        return (
-            f'the schema declares "{id_key}" at {ids[0]}; references are only resolved in a '
-            "schema with a single resource"
-        )
-    # #131: every `pattern` and `patternProperties` key, in document order.
-    for _path, sub in _subschemas(schema):
-        candidates = []
-        if isinstance(sub.get("pattern"), str):
-            candidates.append(sub["pattern"])
-        if isinstance(sub.get("patternProperties"), dict):
-            candidates.extend(sub["patternProperties"])
-        for candidate in candidates:
-            if isinstance(candidate, str) and _pattern_unsupported(candidate):
-                return _unsupported_pattern_sentence(candidate)
-    return None
-
-
-def schema_error(output: str, schema: dict) -> str | None:
-    """Return a pointed validation error for `output`, or None if it satisfies `schema`.
-
-    A schema the validator will not resolve (see `_unsupported_schema`) returns its one
-    sentence here too, so `validate_json` answers it instead of raising.
-    """
-    try:
-        # #152: a whole-text JSON document of any type first — `"x"`, `1.0` and `null` are
-        # JSON texts — and only then the object/array search `extract_json` does.
-        text = _unfenced(output)
-        # #316 J103-AY: not read whole past `PARSE_JSON_DEPTH`; `extract_json` refuses it.
-        if nested_deeper_than(text, PARSE_JSON_DEPTH):
-            raise ValueError(nested_too_deeply("output"))
-        data = _stdlib312.json_loads(text)
-    except ValueError:
-        try:
-            data = extract_json(output)
-        except ValueError as e:
-            return parse_error_message(e)
-    if isinstance(schema, dict):
-        refusal = _unsupported_schema(schema)
-        if refusal is not None:
-            return refusal
-    token = _PATTERN_CLOCK.set([0.0])
-    try:
-        jsonschema.validate(data, schema)
-    except _PatternRefusal as e:
-        return str(e)
-    except jsonschema.ValidationError as e:
-        where = "/".join(str(p) for p in e.absolute_path) or "root"
-        return validation_error_message(_clip(where), _clip_detail(e.message, e.instance))
-    except _WrappedReferencingError as e:
-        wrapped = e._wrapped
-        if isinstance(wrapped, PointerToNowhere):
-            ref = json.dumps("#" + wrapped.ref)
-            return f"the reference {ref} points at nothing in this schema"
-        if isinstance(wrapped, NoSuchAnchor):
-            anchor = json.dumps("#" + wrapped.anchor)
-            return f"the reference {anchor} names no anchor in this schema"
-        raise
-    finally:
-        _PATTERN_CLOCK.reset(token)
-    return None
-
-
-def _clip_detail(message: str, instance: object) -> str:
-    """#153: the offending value quoted at most 200 codepoints, the sentence at most 1000.
-
-    Every `repr` of the instance in the message is clipped first, so a `maxLength` failure on a
-    1 MiB string still says `is too long`; the whole sentence is then capped, which bounds the
-    values a message quotes that are PARTS of the instance (an unexpected property's name).
-    """
-    quoted = repr(instance)
-    if len(quoted) > 200:
-        message = message.replace(quoted, _clip(quoted))
-    return _clip(message, 1000)
 
 
 def render_evidence(messages: list[Message], budget: int = 4096) -> str:
@@ -579,354 +459,3 @@ def render_evidence(messages: list[Message], budget: int = 4096) -> str:
     if not lines:
         return contract["evidence_empty"]
     return truncate("\n".join(lines), budget)
-
-
-# ---- the document reader pair (`document_list`, `document_read`) ------------------------
-#
-# These render what the model reads, so they live here and take PRIMITIVES: `contract.py`
-# may not import `docread` (`test_layers.py::test_import_direction`), and it does not need
-# to — a rendered row is already a string by the time a reader has one.
-
-
-def _omission_line(contract: dict, entry: dict, omission: dict) -> str:
-    """One omission, as one line. An unknown subject is PRINTED, never dropped.
-
-    That fallback is the whole point of the mechanism. `docread` can add a subject without
-    this layer being updated in the same breath, and the failure mode of that lag has to be a
-    line the model reads as slightly generic — never a count that vanishes, which is exactly
-    the silence the omission record was added to end.
-    """
-    subject = omission["subject"]
-    if subject == "media":
-        return contract["document_manifest_omitted_media"].format(
-            count=omission["count"], bytes=omission["size"]
-        )
-    if subject == "blank-rows":
-        return contract["document_manifest_omitted_blank"].format(
-            count=omission["count"], rows=entry["row_count"]
-        )
-    if subject == "number-format":
-        return contract["document_manifest_omitted_format"].format(
-            where=", ".join(omission["where"]),
-            count=omission["count"],
-            what=omission["what"],
-        )
-    if subject == "unread-page":
-        # A PDF page that rendered nothing, and WHICH of the four reasons. The reader ships
-        # four named counts and no prose; choosing between them is this layer's job, exactly as
-        # `docread._pdf_refusal` chooses between the same four one grain up. The branch order
-        # is that function's, so the page-grain sentence and the document-grain refusal cannot
-        # disagree about a file.
-        #
-        # `vouched` is the whitespace case: on a page with no rows, a character this reader
-        # mapped can only be sitting in a run the renderer dropped for stripping to nothing.
-        # That sentence is the one this fix exists for — it was previously indistinguishable
-        # from the last branch, which blames the reader, and it is not the reader's fault.
-        facts = omission.get("facts") or {}
-        show_ops = int(facts.get("show_ops", 0))
-        vouched = int(facts.get("vouched", 0))
-        unmapped = int(facts.get("unmapped", 0))
-        if show_ops == 0:
-            why = contract["document_manifest_unread_no_operator"]
-        elif vouched == 0 and unmapped:
-            why = contract["document_manifest_unread_unmapped"].format(
-                show_ops=show_ops, unmapped=unmapped
-            )
-        elif vouched:
-            why = contract["document_manifest_unread_whitespace"].format(
-                show_ops=show_ops, vouched=vouched
-            )
-        else:
-            why = contract["document_manifest_unread_no_character"].format(show_ops=show_ops)
-        return contract["document_manifest_omitted_unread_page"].format(
-            why=why,
-            count=int(facts.get("images", 0)),
-            bytes=int(facts.get("image_bytes", 0)),
-        )
-    if subject == "unmapped-text":
-        return contract["document_manifest_omitted_unmapped"].format(
-            count=omission["count"], what=omission["what"]
-        )
-    return contract["document_manifest_omitted_other"].format(
-        count=omission["count"], subject=subject, what=omission["what"]
-    )
-
-
-def document_manifest(parts: list[dict], documents: list[dict] | None = None) -> str:
-    """The answer to "what exists", as one observation.
-
-    This is the design decision of the pair, written out. A corpus of 12,001 rows cannot be
-    paged blind: 240 pages at the default limit against a 10-turn budget is a measurement of
-    the tool's ergonomics reported as the model's competence. So the first call states, per
-    part, the row COUNT and the row NUMBERING, plus three actual rows — the header (which
-    column is which), the first data row and the last. Those three are what make an offset
-    guessable: a key column whose first and last values are visible tells the model where a
-    row it has never seen must sit, and `document_read`'s `offset` takes it there.
-
-    It is deliberately not a search: it is a fixed description, identical on every call, and
-    it names no value the caller asked about. A `find`/`filter` argument would be a finder
-    primitive, which is a different axis and would make this job unable to say whether the
-    READER bought anything.
-
-    **And it states what the rendering left out.** J25 measured the alternative on the user's
-    own files: for an 18.62 MB workbook this said `4 parts, 28 rows` and stopped, when all 28
-    of those rows are empty lines and the file's content is 56 embedded images. A row count
-    with nothing beside it is not a neutral omission — it is a claim about what is there. So
-    each part's `omissions:` (and each document's, for what belongs to no part) is rendered
-    as a COUNT, right where the count it qualifies is stated. Both keys are optional and an
-    entry without them renders byte-for-byte as it did before, which is what keeps J10's nine
-    committed `document-read` rows where they are.
-    """
-    contract = load_contract()
-    if not parts:
-        return contract["document_manifest_empty"]
-    package = {entry["document"]: entry.get("omissions") or [] for entry in documents or []}
-    lines = []
-    for entry in parts:
-        rows: list[str] = entry["rows"]
-        last = entry["row_count"] - 1
-        for omission in package.pop(entry["document"], []):
-            if omission["subject"] == "media":
-                lines.append(
-                    contract["document_manifest_package_media"].format(
-                        document=entry["document"],
-                        count=omission["count"],
-                        what=omission["what"],
-                        bytes=omission["size"],
-                    )
-                )
-            else:
-                lines.append(_omission_line(contract, entry, omission))
-        lines.append(
-            contract["document_manifest_part"].format(
-                document=entry["document"],
-                kind=entry["kind"],
-                index=entry["index"],
-                part=entry["part"],
-                rows=entry["row_count"],
-                last=last,
-            )
-        )
-        if rows:
-            lines.append(contract["document_manifest_header_row"].format(row=rows[0]))
-        if len(rows) > 1:
-            lines.append(contract["document_manifest_first_row"].format(row=rows[1]))
-        if len(rows) > 2:
-            lines.append(
-                contract["document_manifest_last_row"].format(index=last, row=rows[-1])
-            )
-        for omission in entry.get("omissions") or []:
-            lines.append(_omission_line(contract, entry, omission))
-    # A document whose omissions matched no part above still gets said. `pop` is what makes
-    # this reachable at all, and it is reachable: a package can declare a sheet the manifest
-    # never lists. Dropping the line here would put the silence back one level up.
-    for document, omissions in package.items():
-        for omission in omissions:
-            lines.append(
-                contract["document_manifest_package_media"].format(
-                    document=document,
-                    count=omission["count"],
-                    what=omission["what"],
-                    bytes=omission["size"],
-                )
-                if omission["subject"] == "media"
-                else _omission_line(contract, {"row_count": 0}, omission)
-            )
-    return "\n".join(lines)
-
-
-def document_page(
-    document: str,
-    part: str,
-    offset: int,
-    rows: list[str],
-    row_count: int,
-    next_offset: int | None,
-    truncated_bytes: int = 0,
-    next_key: str = "document_page_next",
-) -> str:
-    """One page, with its own coordinates and its continuation, both in band.
-
-    Each line is prefixed with its own row number. `next_offset` is a number the caller has
-    to be able to act on, so it is spelled as the call to make and not left as a field: a
-    page that ends without saying how to get the next one is a page the model re-reads.
-
-    `next_key` names the contract sentence for that continuation, because the sentence
-    names the TOOL to call again: `document_read` for the eval pair, `bantamkit_read` for
-    the MCP reader (job43). Every other line of a page is the same bytes on both.
-    """
-    contract = load_contract()
-    end = offset + len(rows) - 1 if rows else offset
-    lines = [
-        contract["document_page_header"].format(
-            document=document, part=part, start=offset, end=end, rows=row_count
-        )
-    ]
-    lines += [f"{offset + i}\t{row}" for i, row in enumerate(rows)]
-    if truncated_bytes:
-        lines.append(
-            contract["document_page_truncated"].format(index=end, dropped=truncated_bytes)
-        )
-    if next_offset is None:
-        lines.append(contract["document_page_end"].format(part=part))
-    else:
-        lines.append(contract[next_key].format(next_offset=next_offset))
-    return "\n".join(lines)
-
-
-def document_unknown(name: str, available: list[str]) -> str:
-    return load_contract()["document_unknown"].format(name=name, available=", ".join(available))
-
-
-def document_offset_past_end(part: str, offset: int, row_count: int) -> str:
-    return load_contract()["document_offset_past_end"].format(
-        part=part, offset=offset, rows=row_count, last=row_count - 1
-    )
-
-
-def bantamkit_read_unknown_part(part: str, path: str, available: list[str]) -> str:
-    """`bantamkit_read` was asked for a part the file does not have.
-
-    Its own sentence rather than `document_unknown`'s, because a missing part is a fact
-    about the FILE ("in {path}; it has: ...") and not about "this task". The available
-    names are joined the way `document_unknown` joins its documents.
-    """
-    return load_contract()["bantamkit_read_unknown_part"].format(
-        part=part, path=path, available=", ".join(available)
-    )
-
-
-def document_error(detail: object) -> str:
-    """A reader failure, kept in the reader's own words.
-
-    `docread` was built to name what it saw rather than to re-raise the format's error, so
-    the useful sentence already exists; this puts the `error:` prefix on it that every other
-    tool observation in the harness uses.
-    """
-    return load_contract()["document_error"].format(detail=detail)
-
-
-# ---- the `paste` arm's system message (no reader attached) -------------------------------
-
-
-def document_paste(parts: list[dict]) -> str:
-    """The whole of what the `paste` arm tells the model, rendered from primitives.
-
-    The bar's §10.2 clause 4: the message states the part name, the total row count and how
-    many rows are shown, so the model is TOLD the paste is partial rather than left to infer
-    it from a sheet that simply stops. That is why the completeness sentence is a separate
-    contract string per case and not an `if` inside a format argument — the three cases
-    (complete, partial, nothing fitted) say different things to the model and each is
-    byte-pinned.
-
-    The rows are passed in already sliced and already rendered, and are emitted VERBATIM with
-    no row-number prefix. `document_page` prefixes its rows because a pager's caller has to
-    compute the next offset; a paste has no next call to make, and a prefix would put bytes in
-    front of the model that the bar's PASTE_MAX_BYTES accounting (each row plus its newline)
-    does not count. Clause 2's "the same bytes `document_read` would return" is about
-    docread's rendering of the row, which is what arrives here.
-    """
-    contract = load_contract()
-    lines = [contract["document_paste_preamble"]]
-    for entry in parts:
-        rows: list[str] = entry["rows"]
-        total = entry["row_count"]
-        last = total - 1
-        lines.append(
-            contract["document_paste_part"].format(
-                document=entry["document"],
-                kind=entry["kind"],
-                index=entry["index"],
-                part=entry["part"],
-                rows=total,
-                last=last,
-                shown=len(rows),
-            )
-        )
-        if not rows:
-            lines.append(contract["document_paste_none"].format(part=entry["part"]))
-            continue
-        if len(rows) == total:
-            lines.append(
-                contract["document_paste_complete"].format(
-                    part=entry["part"], last_shown=len(rows) - 1
-                )
-            )
-        else:
-            lines.append(
-                contract["document_paste_truncated"].format(
-                    part=entry["part"],
-                    last_shown=len(rows) - 1,
-                    first_missing=len(rows),
-                    last=last,
-                )
-            )
-        lines.extend(rows)
-    return "\n".join(lines)
-
-
-# ---- what the model is told when a tool CALL cannot be made, or fails --------------------
-#
-# Distinct from the observations above: those are a tool ANSWERING with its own error, in its
-# own words, about input it understood. These two are the dispatcher's, and they exist because
-# the dispatcher had none. Before 2026-08-20 `Agent._dispatch` formatted its own sentence and
-# interpolated the exception object, so the one failure a small model actually produces —
-# one extra argument on a tool that declares no properties — reached the model as
-# `_document_tools.<locals>.list_documents() got an unexpected keyword argument 'document'`.
-# That is model-facing text, it is Python's wording and not this repository's, no contract
-# asset owned it and no golden pinned it. X5 measured it on 5 of 5 seeds on the 4b.
-
-
-def tool_failed(tool: str, detail: object) -> str:
-    """A handler raised. `detail` is the handler's own words, never a signature fragment.
-
-    The argument-shaped failures — an undeclared key, a missing one — are settled before the
-    handler is called (`agent.select_declared_arguments` and the bind check in `_dispatch`),
-    so what reaches here is an exception from INSIDE a handler. Every tool in this repository
-    authors its model-facing errors deliberately (`docread` was built to name what it saw
-    rather than re-raise the format's error), and an exception that escapes one anyway is a
-    defect whose message is the most useful thing the transcript can carry for the operator.
-    """
-    return load_contract()["tool_failed"].format(tool=tool, detail=detail)
-
-
-def tool_arguments(tool: str, accepts: list[str]) -> str:
-    """The call could not be made with the arguments given: name what the tool does take.
-
-    The repository's convention for telling a model what it got wrong is to name what the
-    tool saw and what it has (`document_unknown`: "this task has: ..."). This follows it. The
-    empty case is a SEPARATE contract string rather than an `if` inside a format argument,
-    the same choice `document_paste` made for its three completeness cases: "it takes: " with
-    nothing after it is not a sentence, and a tool that takes nothing at all is a different
-    thing to say than a tool whose argument list the model got wrong.
-    """
-    contract = load_contract()
-    if not accepts:
-        return contract["tool_arguments_none"].format(tool=tool)
-    return contract["tool_arguments"].format(tool=tool, accepts=", ".join(accepts))
-
-
-def tool_argument_types(tool: str, problems: list[tuple[str, str, str]]) -> str:
-    """A DECLARED argument arrived with a type its schema does not declare.
-
-    `tool_arguments` above is about a name the tool does not have; this is about a name it
-    does have holding a value it cannot use. The distinction is the whole of `RB-P86`:
-    Amendment 1 stopped an UNDECLARED key from crashing a handler, and nothing stopped a
-    declared key of the wrong type, so `llama3.2:3b` reached `docs.get(name)` with a dict and
-    the model was handed `unhashable type: 'dict'` — CPython's words about a hash table, on
-    13 of 432 graded runs. Re-derived from the committed transcripts: 0 of the 13 passed and
-    11 of the 13 issued no further tool call of any kind, answering instead with invented
-    tool-call JSON. A sentence naming the argument is something the next turn can correct.
-
-    `problems` is `(argument, declared type, sent type)`, and every one of the three is data
-    off the schema and the call rather than a sentence: the wording is the asset's, and the
-    item is a SEPARATE contract string so that a call with three wrong arguments is one
-    sentence naming three, not three sentences or a count the model cannot act on.
-    """
-    contract = load_contract()
-    item = contract["tool_argument_type"]
-    rendered = "; ".join(
-        item.format(argument=argument, expected=expected, actual=actual)
-        for argument, expected, actual in problems
-    )
-    return contract["tool_argument_types"].format(tool=tool, problems=rendered)

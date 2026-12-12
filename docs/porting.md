@@ -1047,7 +1047,7 @@ generated code.
 
 **Every generated file is committed**, so `pip install`, `python -m build` and the wheel need no
 Rust. After any edit to `workplan.ts`, `memory/pyyaml.ts`, `memory/factfile.ts`, `pricing.ts`,
-`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
+`jobbudget.ts`, a G2/G3/G4 module (`memory/store.ts`, `memory/native.ts`, `memory/queries.ts`, `memory/layers.ts`, `memory/dream.ts`, `memory/component.ts`, `storage/lock.ts`, `storage/hotindex.ts`, `storage/coldindex.ts`, `storage/retention.ts`, `storage/tiers.ts`, `storage/index.ts`, G5, `shiftworkcore.ts` and `shiftwork.ts` and, G6, `skilllabel.ts`, `skillfile.ts`, `skillhost.ts`, `skillaudit.ts`, `memory/skills.ts`, `skilldraftcore.ts`, `skillinstallcore.ts`, `skillminecore.ts`, `skillpromote.ts`, `skillreport.ts` and `skillproposecore.ts` and, G7, `statusline.ts`, `touch/log.ts`, `touch/context.ts`, `touch/refs.ts`, `replynative.ts`, `touch/summary.ts`, `touch/repo.ts`, `touch/bashturn.ts`, `touch/graph.ts`, `touch/recallfile.ts`, `hooknative.ts` and `hookadapter.ts` and, G8, `htmlentities.ts`, `charsets.ts` and `repomap.ts` and, G11, `experiment.ts`, `assets.ts`, `contractdoc.ts`, `contractrender.ts`, `schemacheck.ts` and `contract.ts` among them) or `tools/ts2py`, regenerate from the repository root (all five; each is
 deterministic, so an unchanged input rewrites the same bytes):
 
 ```
@@ -1078,6 +1078,8 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
   runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts runtime-ts/src/jsondepth.ts \
+  runtime-ts/src/experiment.ts runtime-ts/src/assets.ts runtime-ts/src/contractdoc.ts \
+  runtime-ts/src/contractrender.ts runtime-ts/src/schemacheck.ts runtime-ts/src/contract.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py
@@ -7152,3 +7154,592 @@ trailing options argument: `ClockOptions` is a Node-only seam carrying `now`
 (`runtime-ts/src/shiftwork.ts:237–240`). Same behaviour, same `unit_id` tool input, same refusal
 sentences on both sides. The Node call surface broke only because it is the one with a parameter
 standing behind `unitId`.
+
+## job103 D: the G11 decision table (J103-D1)
+
+J99-1 (commit 1478397e, carried onto main as 817c95ec) pinned 114 UNRULED divergences of `client`,
+`contract`, `assets` and `experiment` in 27 families (`FAMILIES` in
+`tools/conformance/lib/g11_j99.mjs`, pins in `g11_j99.pins.json`). This table re-derives each family
+under the single-source definition of 2026-12-11: the runtimes answer the same; the only difference
+kept is one the language or the platform forces. **The directions are the planner's derivation
+(J103-1/J103-2, PLAN.md Q10), accepted by the owner as Q10 on 2026-12-11**; L3 and L7, left open by
+the planner, are decided here. No answer moves in J103-D1: every pin stands until its landing unit
+flips it to an enforced case.
+
+Both present answers were measured by J103-D1 on main 5dd8f340 (pure Python from the worktree's
+`.venv`, CPython 3.12.13; Node v26.13.0 from `runtime-ts/dist`), with the inputs the J99-1 specs give.
+The suites read `validate` 8812 cases, 135 ruled-different, 0 failures and `llm-client` 267 cases,
+32 ruled-different, 0 failures, the counts J99-1 measured on 58396529: no pin moved.
+
+**Forced, family by family: none of the 27 as a whole.** The forced parts inside them are named in
+the rows: the return TYPE of `assets_root()` (`pathlib.Path` against a string, ruled Q3b: JS has no
+path type, the string values are equal), the compressed bytes of a gzip body (ruled R4-gzip: zlib
+builds differ, the decompressed content is the answer), each HTTP library's header-line order and
+case and its own `Host` / `Content-Length` lines (the transport is a per-runtime adapter under R1;
+the values are equal), and the OS's or the HTTP library's words in a transport-failure tail (already
+masked by the suite; one sentence is F13, J103-G2).
+
+| family | specs | input (one of them) | Python today (measured) | Node today (measured) | forced? | direction | sentence(s) both print (draft; the landing unit finalises) | lands in |
+|---|---|---|---|---|---|---|---|---|
+| C1 | 16 | a pack `contracts/default.yaml` led by a UTF-8 BOM; or `extra: \|` block scalar, `'it''s'`, `{a: 1}`, `&x`/`*x`, `5`, `~`, `yes`, `2026-12-11`, a quoted key, a value over two lines, `name: null` | reads it (`yaml.safe_load`): the 47 keys; `extra` = `"a block\n"`, `{'a': 1}`, `5`, `None`, `True`, a date | `ContractParseError`, e.g. `line 1 is not a root "key: value" entry, which is outside this reader`; `line 91 opens a block scalar or an empty value, which is outside this reader`; `line 91 is a plain scalar resolving to tag:yaml.org,2002:int, and every contract value is a string; that is outside this reader` | no | **Python moves** to Node's subset reader, generated (as R5 moved fact files to the generated reader) | Node's present `ContractParseError` sentences, unchanged | J103-D4: **landed** (Python moved; refused on both with the generated reader; see *J103-D4* below) |
+| C2 | 6 | a second document; `extra: "v" x`; `extra:"v"`; `"\q"`; `"\x4"`; an indented first key | PyYAML's `ComposerError` / `ParserError` / `ScannerError`, multi-line (`expected a single document in the stream\n  in "<unicode string>", line 1, column 1: ...`) | `ContractParseError`, one line: `line 91 uses a tag, an anchor, an alias or a second document, which is outside this reader`; `line 91 has an unknown escape \q, which is outside this reader`; `line 91 has a malformed \x escape, which is outside this reader` | no | **Python moves** to Node's class and sentence | Node's present sentences | J103-D4: **landed** (Python moved to `ContractParseError`, one line) |
+| C3 | 3 | `extra: a: b`; `extra:<TAB>"v"`; `extra: a<U+2028>b` (plain) | `ScannerError` (`mapping values are not allowed here ...`; `found character '\t' that cannot start any token ...`; `could not find expected ':'` at line 92) | reads them: `extra` = `"a: b"`, `"v"`, `"a b"` | no | **Node moves**: refuse, as a `ContractParseError` | `line 91 has ': ' inside a plain value, which is outside this reader`; `line 91 has a tab after the colon, which is outside this reader`; `line 91 holds U+2028, a YAML line break, inside a value, which is outside this reader` | J103-D4: **landed** (Node moved; the family refused as YAML refuses it, finalised sentences in *J103-D4* below) |
+| C4 | 2 | a `yes: "a yes key"` line; `extra: "a<U+0085>b"` | key `True` (YAML 1.1 bool); U+0085 folded to a space (`"a b"`) | key `"yes"`; U+0085 kept (`"a\u0085b"`) | no | **Python moves** to Node (a key is its text; a line breaks only at `\n`) | none (no refusal) | J103-D4: **landed** (Python moved) |
+| C5 | 3 | an empty file; a comment-only file; `- a\n- b\n` | empty and comment-only: `TypeError: argument of type 'NoneType' is not iterable`; sequence: `BantamError: contract 'default' missing key(s): schema_instruction, ...` | empty and comment-only: `BantamError: contract 'default' missing key(s): schema_instruction, ...`; sequence: `ContractParseError: line 1 is not a root "key: value" entry, which is outside this reader` | no | **Python moves**: no crash; the missing-keys sentence for an empty document, Node's refusal for a non-mapping. Measured: Node already answers both, so only Python moves (PLAN.md's D4 row says "both") | Node's present sentences | J103-D4: **landed** (Python moved; Node unchanged on these three, moved for a BOM-led comment and a no-break-space line) |
+| C6 | 10 | `parse_error` templates `got {0}`, `{}`, `{detail.x}`, `{detail[0]}`, `{detail!r}`, `{detail:>12}`, `got } {detail}`, `{detail} {`, `{nope}`, `{ detail }`; detail `D` | `str.format`: `IndexError`, `AttributeError`, `KeyError`, `ValueError: Single '}' encountered in format string`, or a rendering (`got D`, `got 'D'`, `got            D`) | `pyFormat`: `BantamError: contract template wants field '0'` (and `''`, `'detail.x'`, ...); `got } D` for a lone `}`; `BantamError: unmatched '{' in contract template` | no | **both move**: `{name}` fields only (Python moves to Node) and a lone brace refused (Node moves for a lone `}`), one `BantamError` | `contract template wants field '<field>'`; `unmatched '{' in contract template`; NEW: `unmatched '}' in contract template` | J103-D5: **landed** (both moved: `contract template '<key>' wants field '<text>'`, `... has an unmatched '{'` / `'}'`; see *J103-D5* below) |
+| C7 | 13 | `document_error(null)`, `tool_failed('t', true)`, `parse_error_message(['a', 1])`, `{a: 1}`, a boolean omission count | `str()`: `error: None`, `True`, `['a', 1]`, `{'a': 1}`, `True embedded file(s)` | `String()`: `error: null`, `true`, `a,1`, `[object Object]`, `true embedded file(s)` | no | **Node moves** to Python's `str()` spelling, through one `str()` helper in the TS | none (no refusal) | J103-D5: **landed** (Node moved to `str()` through the `pyStr` seam; see *J103-D5* below) |
+| C8 | 9 | an unread-page omission with `show_ops: 'x'` / `null`; omissions without `size`, `where`, `what`, `subject`; a part without `rows`; `document_page(..., 'nope')`; a part name `1` | raises: `ValueError: invalid literal for int() with base 10: 'x'`; `TypeError: int() argument must be ... not 'NoneType'`; `KeyError: 'size'` (`'where'`, `'what'`, `'subject'`, `'rows'`, `'nope'`); `TypeError: sequence item 1: expected str instance, int found` | defaults or prints: `ran NaN text-showing operator(s)`, `0 bytes`, `column(s) : `, `2 brand-new ()`, `a, 1, `; `BantamError: contract template wants field 'subject'`; `TypeError: Cannot read properties of undefined (reading 'length')`; `BantamError: contract missing key: nope` | no | **Node moves** to Python's raise where it defaults or prints NaN; **Python moves** to Node's `BantamError` for an unknown contract key (`document_page` next key) | Python's present sentences under the builtin names (`KeyError: 'size'`, ...); `contract missing key: nope` | J103-D5: **landed** (Node moved to Python's raise; Python moved for the unknown contract key only, `contract missing key: <key>`; see *J103-D5* below) |
+| C9 | 2 | `extract_json` / `schema_error` over `[` x 100,000 then `]` x 100,000 | `RecursionError: maximum recursion depth exceeded while decoding a JSON array from a unicode string` | `RangeError: Maximum call stack size exceeded` | no | **both move**: one "nested too deeply" refusal, read off the text before parsing, at J103-A3's fixed limit (G9 D12 style) | `the model output is nested too deeply (more than <A3's limit> levels)` | J103-DM: **landed** (J103-AY's `output is nested too deeply (more than 512 levels), so this refuses to read it`, `ValueError` on both, carried into the generated `contract.ts`; the 2 pins are enforced equalities; see *J103-DM* below) |
+| C10 | 1 | `extract_json('')` | `ValueError: no JSON object found in output` | `PyValueError: no JSON object found in output` | no (a JS error's `name` is a value) | **Node moves** to the builtin name `ValueError`. Caution for D4: `PyValueError` is shared across pyjson's callers; rename only what this path shows, and sweep | the present sentence, class `ValueError` | J103-D4: NOT landed (not on the loader's path); J103-D6: **landed** (Node moved: `PyBuiltinValueError`, named `ValueError`, a `PyValueError` subclass; see *J103-D6* below) |
+| A1 | 2 | `BANTAMKIT_ASSETS=/x//y/`; `/x/y/.` | `/x/y` (pathlib-normalised `Path`) | `/x//y/`, `/x/y/.` (verbatim string) | the TYPE only (Q3b: Python keeps `Path`, Node a string; recorded language difference) | **Node moves** to Python's normalised VALUE | none | J103-D3: **landed** (Node answers Python's value; the type ruled Q3b; see *J103-D3* below); an override of exactly `//`: J103-D8 **landed** (Node answers `//`, was `/`; see *J103-D8* below) |
+| A2 | 2 | `load_tool('nameless')` (no `name`); `load_tool('list')` (`[1, 2]`) | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | a Tool with `name: undefined` (and every field undefined for the list) | no | **Node moves** to Python's raise | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | J103-D3: **landed** (both raise Python's; see *J103-D3* below) |
+| A3 | 12 | tool assets holding `NaN`, `12345678901234567890`, a BOM, `{"name": `, 100,000 levels; schemas `{"a": 1} x`, empty | CPython `json`: NaN read; the int exact; `JSONDecodeError: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: line 1 column 10 (char 9)`, `Extra data: line 1 column 10 (char 9)`; deep: `RecursionError` | `JSON.parse`: `SyntaxError` for NaN, the BOM, broken, trailing, empty (V8's sentences); the int rounded (`12345678901234567000`); deep: `RangeError` | no (pyjson carries the exact int) | **Node moves**: the loaders read through pyjson (CPython's answers) | CPython's `JSONDecodeError` sentences as pyjson prints them; deep nesting: the "nested too deeply" refusal of J103-A3 | J103-D3: **landed** but two parts (CPython's values and sentences on both; the class name of a malformed asset `SyntaxError` on Node until `shiftwork.ts` reads `PyJSONDecodeError`; deep nesting: J103-DM); J103-DM: **landed** (the class `JSONDecodeError` on both, F4 (i); every loader refuses past 512 levels as `ValueError: <kind> asset <path> is nested too deeply ...`; the 8 pins are enforced equalities; see *J103-DM* below) |
+| X1 | 3 | `rank([{id:'a', sha:'x'}, {id:'b', score:'-1', ...}], 'minimize')`; an entry without `id`; ids `2` and `1` | `KeyError: 'score'`; `KeyError: 'id'`; sorts the int ids (`1`, then `2`) | sorts the scoreless entry as 0; `TypeError: b is not iterable`; `TypeError: a is not iterable` | no | **Node moves** to Python (a missing key raises; ids compared as Python compares them) | `KeyError: 'score'`; `KeyError: 'id'` | J103-D2: **landed** (both answer Python's; see *J103-D2* below) |
+| L1 | 2 | a 200 body `{"choices":[{"message":{"content":"caf\xe9"}}]}` (Latin-1 byte; once with `charset=iso-8859-1`) | `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 38: invalid continuation byte` escapes `chat` | answers `content: "caf�"` | no | **Node moves**: refuse (Python's answer, as one sentence) | `the model's answer is not UTF-8 (byte 0xe9 at 38)` | J103-G2 |
+| L2 | 3 | the OK body in UTF-16 (BOM, no BOM) and UTF-32 | answers (`json.loads(bytes)` detects the encoding): `content: "drafted"` | `JSONDecodeError: Expecting value: line 1 column 1 (char 0)` | no | **Node moves**: port the detection into pyjson | none | J103-G2 |
+| L3 | 1 | a gzip-compressed OK body with `Content-Encoding: gzip`, not asked for | httpx decodes it; answers `content: "drafted"` | `JSONDecodeError: Expecting value: line 1 column 1 (char 0)` | the compressed bytes only (R4-gzip) | **decided here: Node moves**: both decode a body whose `Content-Encoding` is `gzip` or `deflate` (a per-runtime zlib call; the decompressed content is the answer), asked for or not | another `Content-Encoding`: `the model's answer is encoded as <name>, which this client does not decode` | J103-G2 |
+| L4 | 1 | `usage` of `1180591620717411303424` / `18446744073709551617` | exact ints | doubles (`1.1805916207174113e+21`, `18446744073709552000`) | no (pyjson carries the exact int) | **Node moves** to the exact int | none | J103-G2 |
+| L5 | 1 | a response body nested 100,000 levels | `RecursionError` | `RangeError` | no | **both move**: one "nested too deeply" refusal at J103-A3's limit | `the model's answer is nested too deeply (more than <A3's limit> levels)` | J103-G2; the pin: J103-DM **enforced** (J103-AY landed `chat response is nested too deeply (more than 512 levels), so this refuses to read it`, `BantamError`, on both; measured after the merge) |
+| L6 | 3 | a 500 / 404 error body `caf\xe9` with `charset=iso-8859-1`; a 404 body in UTF-16 | decoded by the declared charset: `server error 500: café`, `API error 404: 'café'`, `'nf'` | always UTF-8: `caf�`, `'n\x00f\x00'` | no | **Node moves** to Python (the declared charset) | the present sentences with the decoded body | J103-G2 |
+| L7 | 1 | the header names of one OK request | `accept, accept-encoding, authorization, connection, content-length, content-type, host, user-agent`; `Connection: keep-alive`, `Accept-Encoding: gzip, deflate`, `User-Agent: python-httpx/<v>` | `authorization, connection, content-length, content-type, host`; `Connection: close` | the line order and case, and the library's own `Host` / `Content-Length` lines (values equal) | **decided here: Python moves**: the header SET is chosen once in the TS and both transports send exactly `Host`, `Content-Length`, `Content-Type: application/json`, `Authorization`, `Connection: close` (Node's set today: no `Accept`, no `Accept-Encoding`, no `User-Agent`) | none | J103-G2 |
+| L8 | 5 | base URL `127.0.0.1:<port>/...`, `localhost:<port>/...`, empty, `ftp://127.0.0.1:<port>/...`, ` http://127.0.0.1:<port>/...` (a leading space) | `TransportError: chat failed after 3 attempts: Request URL is missing an 'http://' or 'https://' protocol.` (after 3 attempts) | `TypeError: Invalid URL` / `Protocol "ftp:" not supported. Expected "http:"` at once; the leading space trimmed and sent | no | **both move**: one `BantamError` before the first attempt; the URL is not quoted (L10: it may hold credentials) | `the model endpoint URL must start with http:// or https://` | J103-G2 |
+| L9 | 1 | a base URL whose path holds `\x` | sends the path with the backslash | WHATWG URL turns it into `/x` | no | **Node moves** to Python (the path as given) | none | J103-G2 |
+| L10 | 2 | `http://u:p%40ss@127.0.0.1:<port>/...`; `http://u@...` | `Authorization: Basic dTpwQHNz` (`Basic dTo=`), replacing Bearer | `Authorization: Bearer none`, credentials dropped | no | **Node moves** to Python | none | J103-G2 |
+| L11 | 5 | API keys `sk-abc\n`, `sk-é`, `sk-ไทย`, empty, ` sk ` | `TransportError: ... Illegal header value b'Bearer sk-abc\n'` (QUOTES THE KEY) or `UnicodeEncodeError` | `TypeError: Invalid character in header content ["Authorization"]`, or sends it | no | **both move**: refuse before sending, one `BantamError` that does not quote the key (a security fix) | J103-A3's sentence | J103-A3 (wave 1): **landed**; the 5 pins: J103-DM **enforced** equalities (see *J103-DM* below) |
+| L12 | 1 | `timeout=0` | every attempt fails: `TransportError: chat failed after 3 attempts: <the library or OS words>` | 0 read as no timeout; answers | the failure tail's words only (masked) | **Node moves**: 0 is no time | the transport-failure sentence (F13) | J103-G2 |
+| L13 | 4 | `HTTP_PROXY` / `http_proxy` / `ALL_PROXY` naming the stub, `NODE_USE_ENV_PROXY=1`; base a closed port | goes through the proxy (`viaProxy: true`); answers | ignores the variables (`agent: false`): `TransportError: chat failed after 1 attempts: <the OS words>` | the proxy mechanism per transport only | **Node moves** (accepted under Q10): both honour the proxy variables and `NO_PROXY` (the `NO_PROXY` spec already agrees) | none | J103-G2 |
+
+Overlaps J103-DM reconciles after job A merges: J103-A3 adds the L11 case to
+`suites/llm-client.mjs` and its fix turns L11's 5 pins red (DM replaces them with A3's enforced
+case); A3's fixed `pyjson` depth limit changes the A3 deep, C9 and L5 pins.
+
+### J103-D2: `experiment` generated, X1 enforced; `errors` NOT generated (stopped)
+
+**`experiment` is generated.** `runtime-ts/src/experiment.ts` is compiled in the G1-G9 call
+(`_generated/experiment.py`); `bantamkit/experiment.py` is a shim over it that keeps
+`CANDIDATE_DIMENSIONS`, `full_sha`, `score_value`, `rank` and `spent` and their Python types (a
+score a `float`, a spend an `int`, the dimensions a tuple; an int past 2**53 reaches `spent` as the
+exact BigInt the TypeScript sums, as `shiftwork.ts`'s `exactLine` hands one over). The five adapter
+rows the generated shift work called (J102-B 156 `fullSha`, 157 `scoreValue`, 158 `rank`, 173
+`spent`, 174 `CANDIDATE_DIMENSIONS`) are DELETED, not retargeted: `shiftworkcore.ts` and
+`shiftwork.ts` are compiled in the same call, so ts2py resolves their imports itself (`from
+.experiment import ...`), and no other compile set imports `experiment.ts`. Two rows are added,
+`PyKeyError` and `PyTypeError` (`pysem.ts`): CPython's `KeyError` / `TypeError` with JS's Error
+face, which X1 raises (RULES.md, *J103-D2*).
+
+**X1 (was UNRULED, J99-1; direction Python's, Q10): landed, Node moved.** `rank` computes every
+key first in list order, `score` before `id`, and compares ids as CPython does (`==`, then `<` only
+where they differ; when every id is a string the library sort, otherwise CPython's `count_run` and
+`binarysort`, as `sortScored` in `memory/store.ts`). Both runtimes now answer, measured on the
+unit's start 2d4389af (rank unchanged since v0.40.0 on both sides) and on its end:
+
+| input (`rank(entries, 'minimize')`) | Python before = after | Node before | Node after |
+|---|---|---|---|
+| `[{id:'a', sha:'x'}, {id:'b', score:'-1', ...}]` | `KeyError: 'score'` | ranks it as 0 | `KeyError: 'score'` |
+| `[{score:'1', sha:'x'}, {id:'b', score:'1', ...}]` | `KeyError: 'id'` | `TypeError: b is not iterable` | `KeyError: 'id'` |
+| ids `2`, `1`, scores tied | `1`, then `2` | `TypeError: a is not iterable` | `1`, then `2` |
+| `[[1], {id:'b', ...}]` | `TypeError: list indices must be integers or slices, not str` | ranks it | the same `TypeError` |
+| `[{id:'b', ...}, null]` | `TypeError: 'NoneType' object is not subscriptable` | `TypeError: Cannot read properties of null (reading 'score')` | the same as Python |
+| ids `'a'`, `1`, scores tied | `TypeError: '<' not supported between instances of 'int' and 'str'` | `TypeError: a is not iterable` | the same as Python |
+
+Python's value, class name, `str()`, `repr()` and `args` do not move; its exception is now a
+subclass of the builtin (`type(e) is KeyError` false; CHANGELOG *Changed (Python)* 220, migration
+row 220). Node: *Changed (npm)* 90. The three J99-1 pins are enforced cases and three specs are
+added (`--suite validate`: `rank/an entry without score`, `/an entry without id`, `/a numeric id`,
+`/a list entry`, `/a null entry`, `/a str id tied with an int id`, each with a literal per side).
+Forced: a JSON id `2.0` is the number 2 in JS, so a `TypeError` naming it says `int` where CPython
+holding a float says `float`. Not measured: past 64 entries CPython merges runs (`sortScored`'s
+edge).
+
+**`errors` is NOT generated: J103-D2 stopped on that row.** `errors.ts` compiles (a constructor in
+an Error subclass is outside the subset, so `name` becomes a class field holding
+`e.constructor.name`; kept out of the tree), and `bantamkit.client.BantamError` could be that
+class. Measured with it in place (pure, 9 classes x 7 argument shapes, `str` / `repr` / `args` /
+pickle / `except` / `issubclass`): one string message (ASCII, Unicode, empty) moves nothing; four
+shapes move 92 of 492 fields, because the generated class constructs as JS's `Error` (one message,
+`String()` of it): `BantamError()` reads `BantamError('')` with `args` `('',)`; `BantamError(None)`
+`str` `'null'` (was `'None'`); `BantamError(5)` `args` `('5',)`; `BantamError('a', 'b')` `str` `'a'`
+(was `"('a', 'b')"`), the same for every subclass. The brief says none may move, and C7's accepted
+direction (Python's `str()` spelling) points the other way for `None`, so the row waits for the
+owner. The `BantamError` adapter row and its lazy `_JsError` hybrid stay as they were.
+
+### J103-D3: `assets` generated, A1-A3 enforced (A3 but two parts)
+
+**`assets` is generated.** `runtime-ts/src/assets.ts` is compiled in the G1-G9 call
+(`_generated/assets.py`); `bantamkit/assets.py` is a shim over it that keeps `assets_root` a
+`pathlib.Path`, `load_tool` a `Tool`, an int past 2**53 an `int`, and CPython's `JSONDecodeError` /
+`UnicodeDecodeError` classes. The six adapter rows that held the hand-written loaders (`assetsRoot`,
+`loadSkill` 125, `loadSchema` 159, `loadToolAsset` 160, `AssetNotFound`, `loadLang` 195) are
+DELETED: every generated importer is compiled in the same call. The pack is read through `pyfs`
+(`pyJoin`, `pyExists`, `pyReadText`) and `pyjson` (`parseJsonHostDepth`), so the answers are
+Python's by construction.
+
+**The seam is FORCED.** Where the installed package's own files are cannot be one source: Node reads
+`import.meta.url`, Python `__file__`, and each registry installs its own package (npm's pack sits one
+level above `dist/`, the wheel's beside `bantamkit/`). `runtime-ts/src/assetsseams.ts` (not
+compiled) holds `packagedAssetsDir` and `repoAssetsDir`, two `[[adapter]]` rows (`contract = "str"`);
+the order of the arms and the refusal are in `assets.ts`, once.
+
+**A1 (Node moved).** `BANTAMKIT_ASSETS` is spelled as `pathlib` spells it on both sides: `/x//y/` and
+`/x/y/.` read `/x/y`, a `..` is kept and resolved by the OS (through a symlink, `hop/../../loaders`
+finds what Python finds; `path.join` dropped `hop/..`). Ruled (Q3b, a LANGUAGE difference): the root
+is a `Path` on Python, a string on Node, because JS has no path type; the string values are equal
+(`--suite validate`: `J99-1 validate::assets_root/the return type`, `ruling:`, beside the enforced
+`assets_root/...` value cases). Also moved, the same mechanism (`Path.exists()` raises where it
+cannot look): a loader over a directory it cannot search throws `PermissionError: [Errno 13]
+Permission denied: <path>` on Node, where it said `... asset not found` (not a J99-1 row; measured
+by hand, CHANGELOG *Changed (npm)* 91).
+
+**A2 (Node moved).** `load_tool` reads each key as `data["name"]` does: `KeyError: 'name'` (or
+`'description'`, `'parameters'`), `TypeError: list indices must be integers or slices, not str`,
+`TypeError: string indices must be integers, not 'str'`, `TypeError: '<type>' object is not
+subscriptable`.
+
+**A3 (Node moved, two parts wait).** `NaN`, the infinities, the exact int and `__proto__` are
+CPython's; a malformed asset's sentence is CPython's (`Unexpected UTF-8 BOM (decode using
+utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: ...`, `Extra data: ...`). Two parts stay
+UNRULED pins: the class name (`JSONDecodeError` on Python, `SyntaxError` on Node), because
+`shiftwork.ts`'s `accountingSchema` reads the refusal by the name `SyntaxError` (J103-A3's file in
+wave 1; 144 of the sweep's 153 Python/Node differences); and 100,000 levels (`RecursionError` /
+`RangeError`), which waits for J103-A3's depth limit (J103-DM). No depth limit is added here.
+
+**Not fixed, reported.** `pyJoin('//')` answers `/` on Node where `str(PurePath('//'))` is `//`
+(`pyfs.ts`'s `parsePath`: `'//'.split('/')` gives three empty parts); a root override of exactly
+`//` (6 of the sweep's 500 spellings) is the only A1 input still apart. Fixing it moves other
+`pyfs` answers, so it is left to `pyfs.ts`'s owner. **Now fixed by J103-D8** (see *J103-D8*
+below): Node answers `//` as Python does; the 6 calls agree.
+
+Python: values, `str()`, `repr()`, `args` and class names moved on none of the 4,061 sweep calls; the
+class hierarchy moved (`AssetNotFound` from the generated module, `KeyError` / `TypeError` the
+`pysem` subclasses: CHANGELOG *Changed (Python)* 221, migration row 221). Node: *Changed (npm)*
+91-93.
+
+### J103-D4: the contract loader generated, one YAML subset reader; C1-C5 enforced (C10 not landed)
+
+**`contractdoc` is generated.** The subset reader (`parseContractDocument`, `ContractParseError`)
+and `loadContract` / `REQUIRED_KEYS` moved out of `runtime-ts/src/contract.ts` into
+`runtime-ts/src/contractdoc.ts`, compiled in the G1-G9 call (`_generated/contractdoc.py`).
+`contract.ts` re-exports every name it exported (npm's `index.js` export set is unchanged: 141 names
+before and after). `bantamkit/contract.py`'s `load_contract` calls the compiled loader (a plain
+`dict`; a non-UTF-8 file still raises CPython's `UnicodeDecodeError`) and no longer imports `yaml`;
+`ContractParseError` is a public name of `bantamkit.contract` (J102-C row 3), the same class on both
+runtimes. `parse_contract_document` stays in `_generated.contractdoc` only: no test mirrors
+`contract.ts`'s export set on Python, and it is not on Q9's list (J102-C's family A3, not A1/A2).
+The contract's path is built with `pyJoin` / `pyExists`, as the asset loaders are since J103-D3
+(Node moved: CHANGELOG *Changed (npm)* 95). One new adapter row: `resolveImplicitTag` (the codec
+call's compiled function). PyYAML is still imported by `profile`, `critique`, `evalrun`,
+`criticreplay`, `memory/factcodec`, `memory/divergence` and `hookadapter` (the dependency is job
+A's to drop; `runtime-py/pyproject.toml` is untouched).
+
+**The subset.** One left-to-right pass over the lines (split at `\n` only, after `pyReadText`'s
+universal newlines; since J103-DX (F1) the reader itself splits at `\r\n`, `\r` and `\n`, so
+`parseContractDocument(text)` answers what `loadContract` answers for the same file). Everything it reads, `yaml.safe_load` reads to the same mapping except the two
+C4 rules; everything else is one `ContractParseError` naming the line, `... which is outside this
+reader`. One reader for the pack: J102-C row 32's assets (`profile`, `critique`, `evalrun`,
+`criticreplay`) extend this module rather than add a second one.
+
+| shape | read or refused | sentence (`line N ...`) |
+|---|---|---|
+| blank line (spaces), whole-line comment (`#` after spaces) | read (skipped) | |
+| one `---` before the first entry | read (skipped) | |
+| `key: "double-quoted"` closing on its line, YAML 1.1's escapes, an optional comment after | read | |
+| `key: plain` on one line that PyYAML's resolver reads as a string; ` #` starts a comment; spaces stripped (a no-break space kept) | read | |
+| a key is its text (`yes:` is `"yes"`); U+0085 inside double quotes kept (C4) | read | |
+| a repeated key | read: first place, last value | |
+| empty or comment-only document (C5) | the empty mapping: `missing key(s): ...` | |
+| a character YAML does not allow (C0 / C1 controls but tab and `\n`, U+FFFE, U+FFFF) | refused | `holds U+0007, a character YAML does not allow` |
+| U+0085, U+2028, U+2029 outside double quotes, in a comment too (C3) | refused | `holds U+2028, a YAML line break, outside a double-quoted value` |
+| a tab outside double quotes and outside a comment's text (C3) | refused | `has a tab outside a double-quoted value or a comment` |
+| `---` later, `...`, a line opening `!`, `&`, `*`, `<<` (C1, C2) | refused | `uses a tag, an anchor, an alias or a second document` |
+| a line not `key:` + space or end: indented, a BOM, `- `/`? ` first, a quoted key, a key opening with a YAML indicator (`%`, `@`, a backtick, `,`, `\|`, `>`, `[`, `]`, `{`, `}`, `#`, a quote), a key holding ` #`, `a:b: v`, a non-mapping document (C1, C2, C5) | refused | `is not a root "key: value" entry` |
+| a key over 1024 characters (YAML's implicit-key limit) | refused | `has a key over 1024 characters` |
+| no value, `#` right after the colon's spaces, `\|`, `>` (C1) | refused | `opens a block scalar or an empty value` |
+| a value opening `'`, `[`, `{`, `!`, `&`, `*`, `? `, `: ` (C1) | refused | `opens the value with a single quote, a flow collection, a tag, an anchor or an alias` |
+| a plain value opening `-`/`?`/`:` alone or before a space, or `%`, `@`, `` ` ``, `,`, `]`, `}` (C3) | refused | `opens the value with the YAML indicator '-'` |
+| `: ` or a final `:` inside a plain value (C3) | refused | `has ': ' or a final ':' inside a plain value` |
+| a plain value resolving to int, float, bool, null, timestamp, ... (C1) | refused | `is a plain scalar resolving to tag:yaml.org,2002:int, and every contract value is a string; that is outside this reader` |
+| content after the closing quote (C2) | refused | `has content after the closing quote` |
+| `\q` (unknown), `\x4` (short), `\U00110000` (past U+10FFFF) (C2) | refused | `has an unknown escape \q`; `has a malformed \x escape` |
+| a double-quoted value not closing on its line (C1) | refused | `has a double-quoted scalar that does not close on its own line` |
+
+**Rows.** C1 (Python moved: refused, 16 pins), C2 (Python moved to the one-line sentence, 6), C3
+(Node moved: refused; the family is every line YAML refuses that the old reader read, 3 pins plus 13
+new specs), C4 (Python moved, 2), C5 (Python moved, 3; Node unchanged on those three, moved for a
+BOM before a comment and a no-break-space line). Each is an ordinary enforced case comparing the two
+runtimes with a literal per side (`--suite validate`, `J99-1 validate::load_contract/...`). Red
+proof: the new harness and pins over the starting SHA 302caa3e: 122 failures, every one a
+`load_contract` key. **C10 not landed**: `extract_json('')`'s class (`ValueError` / `PyValueError`)
+is in `contract.ts`'s `extractJson`, not on the loader's path; it stays pinned for J103-D6, which
+compiles `contract.ts` with `pyjsonschema`.
+
+**Not handled, recorded.** The reader counts YAML's 1024-character key limit in code points, as
+PyYAML does. The draft sentences of the decision table for C3 were finalised wider (one sentence
+per mechanism, the whole family). Python: CHANGELOG *Changed (Python)* 222-225, migration rows
+222-225; Node: *Changed (npm)* 94-95.
+
+### J103-D5: the contract renderers generated; C6-C8 enforced; nine Python-only sentences ported (`render_evidence` not landed)
+
+**`contractrender` is generated.** Every renderer moved out of `runtime-ts/src/contract.ts` into
+`runtime-ts/src/contractrender.ts`, compiled in the G1-G9 call (`_generated/contractrender.py`):
+`schemaRetryFeedback`, `parseErrorMessage`, `validationErrorMessage`, `documentManifest` (with
+`omissionLine`, `packageMediaLine`, `packageLine`), `documentPage`, `documentOffsetPastEnd`,
+`bantamkitReadUnknownPart`, `documentError`, `toolFailed`, and `fillTemplate` in place of
+`pyFormat`. `contract.ts` re-exports every name it exported (npm's `index.js` export set is
+unchanged). `bantamkit/contract.py` binds each renderer to the generated function (its
+`UnicodeDecodeError` re-raised as CPython's) and keeps by hand only `load_contract`'s wrapper,
+`extract_json`, `schema_error` and its machinery (J103-D6), and `render_evidence`.
+
+**Python's own record semantics, through one seam module.** The renderers take records as Python
+does (a `dict` read with `entry["key"]`, `entry.get(...)`, `int(...)`, `", ".join(...)`, a
+three-way unpack), so every record operation goes through `runtime-ts/src/contractseams.ts`, a
+module that is not compiled: each export is an `[[adapter]]` row (`cr_*`, 14 rows, 294 -> 308)
+whose Python half is the builtin itself and whose Node half ports CPython's builtin with its
+sentence (`KeyError: 'size'`, `invalid literal for int() with base 10: 'x'`, `sequence item 1:
+expected str instance, int found`, `unhashable type: 'list'`). The Node error is an `Error` whose
+`name` is the builtin class's. `pyStr` is `str()`: `reprValue` over the value as CPython reads the
+JSON text `JSON.stringify` writes (an integral number under 1e21 is an `int`).
+
+**Rows.** C6 (both moved, 10 pins): `{name}` fields only; `{{` / `}}` a brace; anything else one
+`BantamError`: `contract template '<key>' wants field '<text>'`, `contract template '<key>' has an
+unmatched '{'`, `contract template '<key>' has an unmatched '}'`. C7 (Node moved, 13 pins):
+`str()`'s spelling (`None`, `True`, `['a', 1]`, `{'a': 1}`). C8 (Node moved to the raise, 9 pins;
+Python moved for the unknown contract key only, `contract missing key: <key>`, as Node answered).
+Each is an ordinary enforced case comparing the two runtimes with a literal per side (`--suite
+validate`, `J99-1 validate::parse_error_message template/...`, `.../document_error/...`,
+`.../document_manifest/...`); 66 new specs cover the nine ported sentences and the record errors.
+Red proof: the new harness and pins over the starting SHA 1859e36d: 196 failures, every one a
+renderer key.
+
+**The nine Python-only sentences** (`schema_instruction`, `critique_feedback`,
+`json_answer_retry`, `loop_note`, `loop_warn`, `document_unknown`, `document_paste`,
+`tool_arguments`, `tool_argument_types`; J102-C row 17) are written in `contractrender.ts` as they
+answer on Python: no Python answer moved, Node gains them in `dist/contract.js`. `index.ts` does
+not export them (not the agent API J103-V1 exports). **`render_evidence` not landed**: it reads
+`Message` dataclass attributes, and compiled code reads a value through `_js_get`, which answers
+`undefined` for a dataclass attribute (measured: `_js_get(Message(role='assistant'), 'role')` is
+`undefined`); it also calls `truncate`, which has no TS twin. It stays hand-written for J103-G2
+(job G's `Message`), and it still formats with `str.format` (C6 does not reach it).
+
+**`.trimEnd`.** No `trimEnd` is left on the renderers' path (J103-D4's reader removed the two
+uses); the row is moot.
+
+**Forced, recorded.** A JS number has no float `2.0` (`str()` prints `2`), an integer past 2**53
+is a double (`1152921504606846976 rows, numbered 0 to 1152921504606846976`), an integral float
+(`2.0`) types as `int` in a sentence naming its type, and a JS object lists integer-like keys first
+(`schema_instruction({"b": 1, "1": 2})` dumps `{"1": 2, "b": 1}` on Node). Python: CHANGELOG
+*Changed (Python)* 226-227, migration rows 226-227; Node: *Changed (npm)* 96-99.
+
+### J103-D6: `schema_error` and the schema check generated; F18 and C10 enforced; the engine stays per runtime
+
+**What is generated.** `runtime-ts/src/contract.ts` (`extractJson`, `schemaError`, `unfenced`,
+`clipDetail`) and the new `runtime-ts/src/schemacheck.ts` (the caller-schema half that was in
+`pyjsonschema.ts`: the dialect (`dialectOf`, `pyUrlNormalize`, the draft-3 sentence), `pyEqual`,
+`clipText`, the one-resource pre-scan, the pattern pre-scan, `checkSchema` with its tables, and
+every sentence: the unsupported-pattern, pattern-budget, not-a-regular-expression,
+pointer-to-nowhere and unknown-anchor sentences) are compiled in the G1-G9 call
+(`_generated/contract.py`, `_generated/schemacheck.py`). `prepareSchema` runs the four steps
+`schemaError` and `validate` run first, in the order both runtimes ran them. Python's
+`schema_error` and `extract_json` are the generated functions behind thin wrappers that convert
+the value and re-raise CPython's own `ValueError` / `JSONDecodeError`. Adapter 154
+(`schemaError`) is retired: the generated shift work calls the generated `schemaError`.
+
+**What stays per runtime, and why (FORCED).** The JSON Schema ENGINE: Python runs the
+`jsonschema` library (`bantamkit/contract.py` `_schema_failure`: `check_schema` under the chosen
+dialect's validator class, then `best_match(iter_errors(...))`), Node runs
+`runtime-ts/src/pyjsonschema.ts` (`schemaFailure`: `iterErrors`, `bestMatch`, `absolutePath`;
+not compiled), reached from the generated code through the `schemaFailure` row. Pattern
+compilation: Python's `re` (`_re_pattern_error`, `_pattern_unsupported`), Node's translator
+(`pyRePatternError`, `pyRePatternUnsupported`). The pattern budget's mechanism: a child
+interpreter on Python (`_PatternChild`, `_BoundedRe`), `node:vm` on Node; the 500 ms constant and
+its sentence are `schemacheck.ts`'s. The engine's own sentences (a validation error's message)
+are each library's, held equal by `--suite validate` as before.
+
+**Rows.** F18 (Python moved, 50 pins flipped to enforced equality): a malformed caller schema is
+refused with the port's sentence, `PyJsonSchemaUnsupported: jsonschema seam: the schema: <keyword
+path> <must ...>, got <shape>`, where Python raised `jsonschema.SchemaError` quoting the 2020-12
+metaschema path. The 33 gated shapes refused under a dialect now compare their words too (32
+cases); the one the engine refuses lazily (`{"$ref": 3}` under draft 4, whose metaschema has no
+`$ref`: Python `AttributeError: 'int' object has no attribute 'startswith'` from `referencing`,
+Node `jsonschema seam: $ref must be a string, got int`) stays compared by the bit, named in
+`validate.mjs` (`ENGINE_LAZY`). C10 (Node moved): `extractJson('')` throws an error named
+`ValueError`. Red proof: the new harness and pins over the starting SHA e8eb4d24: 84 failures
+(50 + 32 F18 word cases, 2 C10). Python: CHANGELOG *Changed (Python)* 228-229, migration rows
+228-229; Node: *Changed (npm)* 100-102.
+
+**Still apart, measured, not moved here.** A schema the compiled check accepts and only
+`jsonschema`'s metaschema refuses (`{"title": 3}`, `{"prefixItems": []}`, a `dependentRequired`
+list with a repeat): Python raises `SchemaError`, Node validates (30 of J103-D6's 6,183 swept
+pairs; unchanged from the base; one answer since J103-DX, F4 (ii)). Recursion past the stack (`{"$ref": "#"}`): `RecursionError` /
+`RangeError` (8). A draft-4 `patternProperties` key `re` cannot compile, searched lazily: Python
+`re.error`, Node the port's sentence (1). `JSONDecodeError` / `PyJSONDecodeError` from
+`extract_json` (60; the class name of a malformed text, A3's family). An int past 4,300 digits:
+Python's `ValueError` is answered as unparseable, Node reads it (labelled FORCED here; not forced,
+and since J103-DX (F3) one answer: Node refuses it as CPython does).
+
+### J103-D7: the G11 perf residue (no answer moves)
+
+J103-D2, D3, D5 and D6 measured the generated `experiment`, `assets`, contract renderers and
+schema check slower than the code they replaced. J103-D7 profiled each (cProfile on pure Python,
+the pieces timed on the mypyc build) and fixed the causes where they live: eleven runtime fast
+paths (`tools/ts2py/RULES.md`, *J103-D7*), three adapter rows that keep the tagged `PyValue` tree
+off two hot paths (`parseJsonPlainHostDepth` for the asset loaders; `jsonDocument` /
+`documentFailure` for the output `schemaError` validates), and behaviour-neutral respellings in
+`experiment.ts`, `contractrender.ts` (`fillTemplate`) and `contract.ts` (`extractJsonSource`).
+The Python `spent` wrapper scans the lines for an int past 2**53 once and copies them only when
+one is there. No answer moved: J103-D2's (3,165 calls), D3's (4,061), D4's (9,332), D5's (36,904)
+and D6's (12,273) sweeps, base 70599e80 against the new tree, 0 differing calls pure and Node (one
+D3 Node call names the checkout's ignored `runtime-ts/assets` packing copy, present in the
+worktree and absent in the fresh base: the tree, not the code). The perf table, the targets met
+and the rows left above target with their floor are in J103-D7's report.
+
+### J103-D8: a path of exactly two separators keeps both (`pyfs.ts` `parsePath`)
+
+Found by J103-D3 (A1, the last input apart). Was: `pyJoin('//')` answered `/` on Node where
+`str(PurePosixPath('//'))` is `//`, because `parsePath` counted the empty pieces of
+`'//'.split('/')` (three: the third is the empty text after the second separator) as three leading
+separators. Ruled: nothing (not a forced difference; the TypeScript was wrong about `pathlib`).
+Now: `parsePath` reads the root off the text as `posixpath.splitroot` does (`//` when the path
+starts with exactly two separators, `/` for one or three or more), and every `pyfs` answer built on
+it is CPython's: `pyJoin('//')`, `pyParent('//')`, `pyExpanduser('//')` and `pyJoin('/x', '//')`
+are `//`, `pyJoin('//', 'facts')` is `//facts` (all were `/` / `/facts`). Node moved; Python's
+halves are `pathlib` itself and did not move. POSIX only (the Windows arms are `ntpath`'s).
+
+Measured before the change, CPython 3.12.13 against `dist/memory/pyfs.js` over every string of
+`/`, `.`, `a`, `~` up to length 7 (21,845 strings, eight functions) and `pyJoin` over every pair up
+to length 4 (116,281 pairs): 601 Node answers moved, every one an input holding a part that is
+exactly `//`; afterwards Python and Node differ only where `PurePath('/').with_suffix(...)` raises
+`ValueError: ... has an empty name` and `pyWithSuffix` answers the path (87 calls: `''`, `.`, `/`,
+`//` and every spelling of them; a separate defect, not this row, reported in J103-D8's report). In
+a targeted probe (35 spellings, 18 joins) no `pyResolve` / `pyRealpath` answer differed before or
+after. Through the product (assets override,
+memory pin and `--store`, `start`, shift work `status`): only the 23 calls whose input was `//`,
+`//.` or `//./` moved. J103-D2..D6's sweeps (65,735 calls a runtime): 6 Node calls moved, J103-D3's
+six `BANTAMKIT_ASSETS=//` calls, which now agree with Python. Enforced by `--suite store`
+(`PurePosixPath with exactly two leading separators (J103-D8)`, compared and pinned as a literal per
+side) and `--suite validate` (J99-1 `assets_root` / loader specs under `//`, `//.`, `//./`, `///`).
+CHANGELOG *Changed (npm)* 103; no Python row (no Python answer moved).
+
+### J103-DX: the review's findings (J103-DR, F1-F8) and the driver's three rows
+
+**F1: the reader splits at universal newlines.** Was (since J103-D4): `documentLines` split at `\n`
+only, so `parseContractDocument` (public on npm; `_generated.contractdoc` on Python) kept the `\r`
+of a CRLF text (`'a: v\r\nb: w'` read `{a: 'v\r', b: 'w'}`) and refused a quoted value before CRLF
+(`line 1 has content after the closing quote`), on both runtimes; `loadContract` was not affected
+(`pyReadText` applies universal newlines first). Now it splits at `\r\n`, `\r` and `\n`, and every
+one of the eight `parse_contract_document/...` specs (`--suite validate`, a differential case and a
+literal per side) reads `yaml.safe_load`'s mapping. Both runtimes moved (one generated function);
+the Python half is private. Red proof: the new harness and pins over 49af07b2: 12 failures (six
+literals a side); `runtime-ts/test/contract.test.mjs` 1 failure. CHANGELOG *Changed (npm)* 104.
+
+**F2: the builtin-named error classes pickle again.** Was (since J103-D2 / D3 / D6): `PyKeyError`,
+`PyTypeError` and `PyBuiltinValueError` (`adapters.py`) name the builtin (`__module__ = "builtins"`,
+`__name__ = "KeyError"` ...), so `pickle` looked the class up, found the real builtin and refused
+(`PicklingError: Can't pickle <class 'KeyError'>: it's not the same object as builtins.KeyError`),
+pure and compiled; 0.40's builtins pickled. Now each reduces to `(<builtin>, self.args)`: the
+round trip is the builtin with the same `args`, `str()` and `repr()`. Python only (Node has no
+pickle). Enforced by `test_experimentation.py``::test_rank_errors_pickle_as_the_builtin`,
+`…::test_the_builtin_value_error_pickles_as_value_error` and `test_assets.py`
+`::test_load_tool_raises_as_data_name_does` (now with the round trip); red proof over 49af07b2: 10
+failed. CHANGELOG *Changed (Python)* 220 and 221 extended (one sentence each); migration rows 220,
+221.
+
+**F3: CPython's 4,300-digit int limit, one answer.** Was: an int token past 4,300 digits was the
+builtin `ValueError` on Python (`json.loads` / `raw_decode` apply `sys.int_max_str_digits` at the
+token) and a BigInt on Node, labelled FORCED ("a JS BigInt has no limit"). Not forced: the limit is
+a conversion rule a port applies or drops. The driver's direction: J89-5d's (Python reads past the
+limit, as the dream's counts do) where it applies; it does not apply here, because a JSON value
+that wide has no `str()` / `repr()` / `json.dumps` on Python either (each raises the same
+`ValueError`), so the value could not reach `extract_json`'s caller or a schema sentence without
+moving the process-wide limit, which a library must not do. So Node moved: `pyjson.ts`'s scanner
+refuses such a token, at the token, with CPython's sentence (`PyBuiltinValueError`, now defined in
+`pyjson.ts` and re-exported by `contractseams.ts`), in the three decoders that stand for CPython's
+on these paths: `rawDecode` (`extractJson`), `parseJsonIntLimited` (`schemaError`'s whole-text read,
+the `pyJsonLoads` row's Node half) and `parseJsonPlainHostDepth` (the asset loaders). Every other
+reader of `pyjson` keeps reading such an int (not a row here). New sentence: none (CPython's own,
+`Exceeds the limit (4300 digits) for integer string conversion: value has N digits; use
+sys.set_int_max_str_digits() to increase the limit`). Still apart, PLATFORM: a process that sets
+`PYTHONINTMAXSTRDIGITS` or calls `sys.set_int_max_str_digits` moves Python's limit; Node's stays at
+CPython's default. Enforced by 18 `--suite validate` specs (`extract_json/int digits: ...`,
+`schema_error/int digits: ...`, `load_tool_asset/digits`, `load_tool/digits`, `load_schema/digits`
+and their 4,300-digit controls; a differential case and a literal per side) and
+`runtime-ts/test/contract.test.mjs`. Red proof over 49af07b2: 36 failures (18 differential, 18 Node
+literals); the npm test 1 failure. CHANGELOG *Changed (npm)* 105; no Python answer moved.
+
+**F4 (ii): a schema only the metaschema refused.** Was: the generated check (`schemacheck.ts`) did
+not type the annotation and content keywords, `prefixItems`' length or `dependentRequired`'s
+uniqueness, so a schema such as `{"title": 3}` was `SchemaError` on Python (`jsonschema`'s
+`check_schema`, run after the generated check) and valid on Node: 31 of J103-D6's 6,183 swept
+`schema_error` calls and 44 of its 5,048 `check_schema` calls. Now the generated check types
+`title`, `description` (draft 4 on), `examples` (6 on), `$comment`, `readOnly`, `contentMediaType`,
+`contentEncoding` (7 on), `writeOnly`, `deprecated`, `contentSchema` (a subschema, recursed),
+`$vocabulary` (an object of booleans) (2019-09 on) and `$recursiveAnchor` (a boolean in 2019-09, an
+anchor string in 2020-12), refuses an empty `prefixItems` (2020-12) and a repeat in a
+`dependentRequired` list (2019-09 on), each in the existing sentence forms (`... must be a
+string, got int`, `... must be a non-empty array`, `... must have unique items, got 'b' twice`).
+Node moved (refuses), and Python's words and class moved with it (`PyJsonSchemaUnsupported`, as
+F18). Every refusal is the FIRST keyword in the schema's order the check refuses, so a schema the
+check refused already for a later keyword now names the earlier one (86 such calls in D6's corpus:
+53 `check_schema`, 33 `schema_error`; the refusal bit unchanged, both runtimes alike). Python's
+`check_schema` adapter and `_schema_failure` keep `jsonschema`'s `check_schema` as a backstop that
+no swept call reaches. Still apart (not this row): `{"pattern": "\\N{NO SUCH NAME}"}` (1 call):
+Python's `re` refuses an unknown character name, Node's translator has no Unicode name table and
+reads any `\N{...}` (the pattern engine's row, `pyRePatternError`). A `format` the metaschema
+asserts through a checker the Python environment may install (`uri`, `uri-reference` need
+`rfc3987`, not installed here) is a per-environment difference of the Python package, not checked.
+Enforced by 21 `check_schema/<shape> (F18: one sentence since J103-D6)` rows and 13
+`check_schema/gated: ...` rows of `--suite validate`. Red proof over 49af07b2: 35 failures (20 word
+cases, 13 gated word cases, the two bit cases). CHANGELOG *Changed (Python)* 230, migration row
+230; *Changed (npm)* 106.
+
+**F4 (iii): what draft 4 lets through and the engine meets lazily.** Was: `{"$ref": 3}` and a
+`patternProperties` key `re` cannot compile pass draft 4's schema check (its metaschema has no
+`$ref` and no `format: regex` on those keys), and when an instance reached them Node raised
+`PyJsonSchemaUnsupported` (`refValue`, `compilePyPattern`) while Python raised
+`AttributeError: 'int' object has no attribute 'startswith'` (from `referencing`) and a raw
+`re.error` (3 of J103-D6's swept `schema_error` calls; `validate.mjs` `ENGINE_LAZY` named the
+first). Python moved: the draft-4 validator's `$ref` is `contract.py`'s `_draft4_ref`, which raises
+`schemacheck.refNotStringSentence` (the sentence, now written once, that Node's `refValue` raises)
+before delegating to `jsonschema`'s `ref`; and `_BoundedRe.search` checks the pattern with
+`_re_pattern_error` before the search and raises `patternNotRegexSentence`, as Node's
+`compilePyPattern` does. Both stay lazy on both runtimes: an unreached `$ref` or an unmet key still
+answers (a decision: refusing them eagerly would move answers on both runtimes for schemas that
+validate today). Node's answers did not move. `ENGINE_LAZY` is empty. Enforced by 13
+`check_schema/lazy under draft 4: ...` rows of `--suite validate` and the gated row's words. Red
+proof over 49af07b2: 11 failures (the 10 reached rows and the gated word case). CHANGELOG *Changed
+(Python)* 231, migration row 231.
+
+**F4 (iv): a `$ref` cycle.** Was: `{"$ref": "#"}` (9 of J103-D6's swept `schema_error` calls)
+recursed until the host stopped it: Python `RecursionError`, Node `RangeError`, both escaping a
+public call. Now both answer one sentence, `schemacheck.refCycleSentence` (written once), as
+`PyJsonSchemaRefusal`: Python's `_schema_failure` catches `RecursionError`, Node's `schemaFailure`
+catches only V8's stack overflow (`RangeError` with `Maximum call stack size exceeded`; any other
+`RangeError` escapes). The catch is at the engine's boundary, not a static cycle check, so a cycle
+no instance reaches (`{"anyOf": [true, {"$ref": "#"}]}`) still answers as before on both, and no
+answer outside the cycle moved. Measured limit: the sentence also covers a finite schema nested
+past either host's stack; where the two hosts' depths differ that was, and stays, a difference of
+the bit (not swept here). Enforced by 13 `schema_error/$ref cycle: ...` rows of `--suite validate`.
+Red proof over 49af07b2: 11 failures (the two never-reached rows agree there). CHANGELOG *Changed
+(Python)* 232, migration row 232; *Changed (npm)* 107.
+
+**Row 1 (the driver's): `with_suffix` on a path with an empty name.** Was: `pyWithSuffix` returned
+the path unchanged for `''`, `.`, `/`, `//` and every spelling of them (87 of J103-D8's 291,041
+path-algebra calls), where CPython 3.12 raises `ValueError: PurePosixPath('/') has an empty name`.
+Python is the reference; Node moved: `pyWithSuffix` and `winWithSuffix` throw `PyBuiltinValueError`
+with CPython's sentence (the path's `as_posix()` in the flavour's `repr`). `pyfs.ts` now imports
+from `pyjson.ts`, which imports it back; the class is only read at call time. Enforced by `--suite
+store` `with_suffix on a path with an empty name raises ValueError (J103-DX)` (the differential case
+and a literal per side, both flavours) and an npm test in `store.test.mjs`. Red proof over
+49af07b2: 2 store failures, 1 npm failure. The exhaustive path-algebra sweep now differs in 0 of
+291,041 calls. CHANGELOG *Changed (npm)* 108.
+
+**Row 2 (the driver's): a store at the filesystem root, and reads that made directories.** Was: the
+memory CLI's read commands opened the store with `create=True`, so `status --store /` ran the
+store's `mkdir`: Python `memory store is not writable: /: Read-only file system; ...` and Node
+`memory store could not be created: /; ...` (32 of J103-D8's product-sweep calls: `status`, `list`,
+`candidates`, `archived` at `/`, `//` and their spellings). Two causes, both fixed. (a) Reads made
+directories: both CLIs (`memory/__main__.py` `_READS`, `memory/cli.ts` `READS`) now open the store
+with `create=False` for `status`, `list`, `lint`, `archived` and `candidates` without `--apply`, so
+a read makes nothing and an absent store reads as empty (both moved; 48 sweep answers a side now
+`exit 0`). (b) The two mkdirs reported different errnos: Node's `pyMkdirParents` was one recursive
+`mkdirSync`, which at `/` on macOS stats the missing `/facts` and reports ENOENT where
+`os.mkdir('/facts')` is EROFS; it is now CPython 3.12's `Path.mkdir(parents=True, exist_ok=True)`,
+one `mkdir` at a time (Node moved), so a write at `/` is `memory store is not writable: /:
+Read-only file system; ...` on both. One more swept answer moved on both sides, identically: the
+sweep's `shiftwork status '~//'` read a `~` directory in its cwd that the old reads had created
+(`[Errno 21] Is a directory` before, `[Errno 2] No such file or directory` now). Enforced by
+`--suite memorycli` `reads of a store that is not there make no directory (J103-DX)`, `a store at
+the filesystem root: a read answers, a write is one sentence (J103-DX)` and a literal for each; the
+write at `/` runs only where `/` is not writable by the user (withheld with a note otherwise). Red
+proof over 49af07b2: 3 failures. CHANGELOG *Changed (Python)* 233, migration row 233; *Changed
+(npm)* 109.
+
+**F5: `pyAdd` with a str or list on the left.** Was: `pyAdd` (the generated code's `a + b`,
+`contractseams.ts`) raised CPython's `can only concatenate str (not "int") to str` only for a number
+on the right, and for a list only when the right was not `null`; `None`, a list or a dict on the
+right of a str, and `None` on the right of a list, were `unsupported operand type(s) for +: ...`
+(77 of J103-DR's 2,325 grid calls). Node moved: a str or a list on the left with anything but its
+own kind on the right is `can only concatenate <str|list> (not "<type>") to <str|list>`, as CPython
+says; the grid differs in 0 calls now. No CHANGELOG row: `pyAdd` is not in the npm package's
+exports, and its two callers (`contractrender.ts`, `documentManifest`) add integers, so no public
+answer moved. Enforced by 109 `J99-1 validate::py_add/...` specs of `--suite validate` (the four
+left sides that reach the branch against the grid's 25 values, and three controls), each pinned as
+a literal per side. Red proof over 49af07b2: 40 failures (20 specs, differential and Node literal).
+
+**F6: npm 91's EACCES move, pinned.** J103-D3 moved a Node loader over a directory it cannot search
+from `<kind> asset not found` to CPython's `PermissionError: [Errno 13] Permission denied:
+'<path>'`, and nothing enforced it. Now three `J99-1 validate::... tools/ unsearchable (chmod 000)`
+specs of `--suite validate` (`load_tool_asset('t')`, `load_tool('t')`, `load_tool_asset('absent')`
+over a pack whose `tools/` is mode 000) compare the two runtimes and pin each side; POSIX and not
+root only (withheld with a note otherwise), and the mode is restored in a `finally`. No answer
+moved. Red proof: a mutation of the 49af07b2 mirror's built `assets.js` (`pyExists` swallowing the
+error, as Node's `existsSync` did before J103-D3) reddens 6 cases (the 3 specs' differential and
+Node literal).
+
+**Row 3 (the driver's): validate-small.** Was: J103-D6 measured validate-small +18% pure, +6%
+compiled, from its compiled schema pre-checks. Measured here (pure, `schema_error('{"a": 1}',
+{"type": "object", "required": ["a"]})`, best of 7 over 3,000 calls): the whole call 0.115 ms, of
+which the pre-checks (`prepare_schema`: dialect, pre-scans, compiled check) 0.005 ms and
+`jsonschema`'s `check_schema`, which `_schema_failure` still ran as a backstop, 0.084 ms; the
+validation itself 0.003 ms. Since F4 (ii) the backstop refuses nothing the compiled check passes
+(0 of the 3,937 corpus schemas that pass it), so it is removed from `_schema_failure` (the
+`check_schema` adapter `shiftwork` uses keeps it). validate-small, best of 7, interleaved, against
+the 49af07b2 mirror: pure 0.117 -> 0.012 ms, validate-small-fail 1.748 -> 1.633 ms, validate-large
+34.848 -> 33.886 ms; Node unchanged (0.005 ms). The compiled numbers are in the final gate's perf
+table. The one answer that can move is per-environment: a `format` an installed checker asserts
+(`rfc3987`), which Node never checks. Enforced by
+`test_contract_refs.py::test_schema_error_runs_no_metaschema_backstop` (a `check_schema` that
+raises is never reached; red over 49af07b2). CHANGELOG *Changed (Python)* 234, migration row 234.
+
+### J103-DM: job D after release/1.0.0 (#351, jobs C, A and B) is merged in
+
+**The merge** (14097e6c into b9e67cfe). Every conflict kept both sides' behaviour; `_generated/` was
+regenerated with the five commands above (`jsondepth.ts` joins the G1 call, which also compiles
+`assets.ts`, `contract.ts` and `shiftwork.ts`, its importers). Two of job A's answers had to be
+carried into modules job D compiles, and ts2py constructs no `SyntaxError`: J103-AY's refusals of a
+tool manifest (`loadToolAsset`) and a model output (`extractJson` / `schemaError`) nested past
+`PARSE_JSON_DEPTH` are thrown as `PyBuiltinValueError` (the class C10 gave `extract_json`'s other
+refusal: CPython's builtin `ValueError` on Python, a `PyValueError` named `ValueError` on Node), and
+`shiftwork.ts`'s `accountingSchema` holds it as the reference's `except ValueError` does. Python's
+answers are job A's; Node's class names moved (CHANGELOG *Changed (npm)* 320). One
+`resolveImplicitTag` adapter row serves both compiled callers (`contractdoc.ts`, J103-D4;
+`grantconfig.ts`, J103-B2), where the union held two and ts2py refused the host file.
+
+**A3, deep nesting: one refusal on every JSON loader.** Was, on 14097e6c: `load_tool_asset` /
+`load_tool` refused a tool asset nested past 512 levels (J103-AY), `load_schema` read it to the
+interpreter's depth (Python `RecursionError`, Node `RangeError` at 100,000 levels); on the merge
+commit `load_tool` read it again (J103-D3's generated `loadTool` does not go through
+`loadToolAsset`). Now `decodeAsset` refuses past `PARSE_JSON_DEPTH` for every JSON loader, before
+parsing, as `ValueError: <kind> asset <path> is nested too deeply (more than 512 levels), so this
+refuses to read it`, on pure, compiled and Node. CHANGELOG *Changed (Python)* 235, *Changed (npm)*
+320; migration row 235.
+
+**F4 (i): one name for a JSON text that is not JSON.** Was (J103-DX's report, not landed there: the
+npm numbers had run out): the same CPython sentence under three class names, `JSONDecodeError` on
+Python, `PyJSONDecodeError` from Node's `pyjson` / `extractJson`, and `SyntaxError` from Node's asset
+loaders (the name `shiftwork.ts`'s `accountingSchema` read to answer `ACCOUNTING_SHAPE_UNREADABLE`);
+J103-DX's sweeps counted 60 `extract_json` calls and J103-D3's 144 asset calls apart by that name
+alone. Now `PyJSONDecodeError`'s `name` is `JSONDecodeError` (and the adapter class's, which the
+compiled code reads), the loaders keep it, and `accountingSchema` holds the class
+(`instanceof PyJSONDecodeError`), not a name. Node moved; Python's answers do not (its public
+surfaces raise `json.JSONDecodeError` itself). The A3 pins (bom, broken, trailing, empty) are
+enforced equalities since. CHANGELOG *Changed (npm)* 321.
+
+**The validate pins.** C9 and A3 leave `FAMILIES` (`tools/conformance/lib/g11_j99.mjs`); their 10
+specs (`extract_json` / `schema_error` nested 100,000 levels; `load_tool_asset` / `load_tool` bom,
+broken, deep; `load_schema` trailing, empty) are enforced equalities with both literals re-recorded
+(`BANTAMKIT_J99_RECORD=1`): only those 10 of the 685 pins changed. `--suite validate`: 9788 cases,
+0 failures, 0 UNRULED specs left.
+
+**The llm-client pins: L11 and L5.** J103-A3 landed L11 (an API key no header can carry is refused
+before sending, `BantamError: invalid API key: it must be non-empty printable ASCII (tabs allowed)
+that does not end in a space or tab; nothing was sent`, no character of the key in any answer,
+request or output; its own `L11:` cases in `suites/llm-client.mjs`), and J103-AY the response depth
+(`BantamError: chat response is nested too deeply (more than 512 levels), so this refuses to read
+it`), so after the merge both runtimes answered the 5 L11 specs and L5's one alike and the UNRULED
+pins went stale. L11 and L5 leave `FAMILIES`; the 6 specs stay as enforced equalities, because they
+add what A3's cases lack (the client run as a process against the stub, so the stub's own log shows
+that no request was sent, and the keys `sk-ไทย` and ` sk `), and their literals were re-recorded:
+only those 6 of the 685 pins changed, and no pin holds a key's character any more (5 old pins
+quoted ` sk ` / `sk-abc\n` through `Illegal header value`). The client itself stays job G's.
+`--suite llm-client`: 313 cases, 0 failures.
+

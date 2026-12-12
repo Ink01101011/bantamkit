@@ -162,9 +162,6 @@ def _adapters(request) -> dict:
             adapters.parse_json_js(text)
             for text in ('{"version": 1, "skills": {}}', '{"h": "1234567890123456", "n": 2}', "[1]")
         ],
-        "experiment_rank": [
-            adapters.experiment_rank([{"id": "a", "score": "1", "sha": "0" * 40}], "minimize")
-        ],
         # J93-4: a probe that ran (`{status}`) and one whose shell could not start in its
         # directory (`{status, error}`).
         "spawn_sync": [
@@ -234,6 +231,11 @@ def _adapters(request) -> dict:
                 ["", "mm-dd-yy"],
                 {"remaining": 1 << 24, "total": 0, "dropped": 0},
             )
+        ],
+        # J103-D6: the engine's error `best_match` chose, at the root and below it.
+        "schema_failure": [
+            adapters.schema_failure(adapters.parse_json(doc), adapters.parse_json(schema), 2020)
+            for doc, schema in (('"a"', '{"type": "integer"}'), ('{"a": [1]}', '{"properties": {"a": {"items": {"type": "string"}}}}'))
         ],
         # J103-A5: `olderCommands`'s `{command, args}` items, over a fixed older command (what
         # `_older_commands()` answers depends on whether this interpreter is a venv's).

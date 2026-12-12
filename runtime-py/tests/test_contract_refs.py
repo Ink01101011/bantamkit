@@ -1,17 +1,30 @@
 """The one-resource rule and the dialects on the reference side (job65, #125 and #126).
 
 `jsonschema` resolves a `$ref` against a base URI and a registry; the Node port resolves it
-inside the one resource a caller schema is. So that the two never disagree, `contract.py`
-narrows the reference to the same rule BEFORE `jsonschema.validate` runs, and answers the
-narrowing as a sentence rather than letting `_WrappedReferencingError` escape. These tests pin
-the sentences; `tools/conformance/suites/validate.mjs` (`drafts/`) compares them with the port.
+inside the one resource a caller schema is. So that the two never disagree, the reference is
+narrowed to the same rule BEFORE `jsonschema` runs, and the narrowing is answered as a sentence
+rather than letting `_WrappedReferencingError` escape. Since J103-D6 (#316 G11) the narrowing is
+written once (`runtime-ts/src/schemacheck.ts`, `prepareSchema`, compiled to
+`_generated/schemacheck.py`). These tests pin the sentences; `tools/conformance/suites/validate.mjs`
+(`drafts/`) compares them with the port.
 """
 
 from __future__ import annotations
 
 import pytest
 
-from bantamkit.contract import _unsupported_schema, schema_error
+from bantamkit._generated import schemacheck as _schemacheck
+from bantamkit._generated._ts2py_adapters import PyJsonSchemaRefusal, _tagged
+from bantamkit.contract import schema_error
+
+
+def _unsupported_schema(schema: object) -> str | None:
+    """The eager pre-scan's sentence for `schema` (the generated `prepare_schema`), or None."""
+    try:
+        _schemacheck.prepare_schema(_tagged(schema))
+    except PyJsonSchemaRefusal as refusal:
+        return str(refusal)
+    return None
 
 D3 = "http://json-schema.org/draft-03/schema#"
 D4 = "http://json-schema.org/draft-04/schema#"
@@ -153,3 +166,27 @@ def test_126_the_dialect_is_the_references_own_dispatch():
     }
     assert schema_error('{"a": [1, "x"]}', tup) == at("a/1", "'x' is not of type 'integer'")
     assert schema_error('{"a": [1, 2, "x"]}', tup) is None
+
+
+def test_schema_error_runs_no_metaschema_backstop(monkeypatch):
+    """J103-DX (the driver's row 3): `_schema_failure` no longer runs `jsonschema`'s
+    `check_schema` after the compiled check (0.084 of validate-small's 0.115 ms, and since F4 (ii)
+    it refused nothing the compiled check passed). A `check_schema` that raises is never reached."""
+    import jsonschema
+
+    from bantamkit import contract
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("check_schema ran")
+
+    for cls in (jsonschema.Draft202012Validator, jsonschema.Draft7Validator):
+        monkeypatch.setattr(cls, "check_schema", classmethod(refuse))
+    assert contract.schema_error('{"a": 1}', {"type": "object", "required": ["a"]}) is None
+    assert contract.schema_error('{"a": "x"}', {"properties": {"a": {"type": "integer"}}}) == (
+        "JSON does not match schema at 'a': 'x' is not of type 'integer'"
+    )
+    draft7 = {"$schema": "http://json-schema.org/draft-07/schema#", "required": ["b"]}
+    assert contract.schema_error("{}", draft7) == (
+        "JSON does not match schema at 'root': 'b' is a required property"
+    )
+

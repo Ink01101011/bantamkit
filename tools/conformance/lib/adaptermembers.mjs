@@ -53,8 +53,8 @@ const DICTS = [
   { file: 'src/pyjson.ts', type: 'PyJsDocument', provider: 'parse_json_js' },
   { file: 'src/pyjson.ts', provider: 'parse_json' },
   { file: 'src/touch/context.ts', provider: 'component._context_in' },
-  // J93-3 (#316 G5): the `{id, score, sha}` entries `rank` answers (`experiment_rank`).
-  { file: 'src/experiment.ts', provider: 'experiment_rank' },
+  // (J93-3's `{id, score, sha}` entries of `rank`, `experiment_rank`, were a row until J103-D2,
+  // #316 G11, compiled experiment.ts.)
   // J93-4 (#316 G5): the `{status, error}` a relay probe's `spawnSync` answers (`spawn_sync`).
   { file: 'node_modules/@types/node/child_process.d.ts', provider: 'spawn_sync' },
   // J94-8 (#316 G6): the `{top, gitdir, id}` repository `findRepo` answers (`find_repo`).
@@ -74,6 +74,9 @@ const DICTS = [
   // `{rows, blank, dated, unplaced, duplicated}`.
   { file: 'src/docseams.ts', type: 'Utf8Prefix', provider: 'doc_utf8_prefix' },
   { file: 'src/docseams.ts', type: 'SheetTally', provider: 'doc_sheet_tally' },
+  // J103-D6 (#316 G11): the engine's `{path, message, instance}` (`schemaFailure`; the Python half
+  // is `jsonschema`, `bantamkit/contract.py`).
+  { file: 'src/pyjsonschema.ts', type: 'SchemaFailure', provider: 'schema_failure' },
   // J103-A5 (#316): the `{command, args}` an older release wrote for this launcher (`olderCommands`).
   { file: 'src/hostinstallseams.ts', type: 'OlderCommand', provider: 'hi_older_commands' },
 ];

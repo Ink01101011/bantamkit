@@ -75,6 +75,8 @@ import {
 import { constants as osConstants, homedir, userInfo } from 'node:os';
 
 import { cmpCodepoint, pyRepr } from '../pysem.js';
+// A cycle (`pyjson.ts` imports this module), safe because the class is only read at call time.
+import { PyBuiltinValueError } from '../pyjson.js';
 
 // ------------------------------------------------------------------------------ errno
 
@@ -1097,14 +1099,33 @@ export function pyExists(path: string): boolean {
  * `exist_ok` suppresses `FileExistsError` only when the path is a DIRECTORY: CPython
  * re-raises when a regular file sits there, which is exactly how `save` fails on a store
  * whose `facts/` is a file — before the listing, with a bare `FileExistsError`
- * (`test_a_facts_path_that_is_not_a_directory_is_unreadable_not_empty` says so). Node's
- * recursive `mkdirSync` raises EEXIST there too; this only restates the error.
+ * (`test_a_facts_path_that_is_not_a_directory_is_unreadable_not_empty` says so).
+ *
+ * J103-DX (the driver's row 2): CPython 3.12's algorithm, one `os.mkdir` at a time, not Node's
+ * recursive `mkdirSync`. The recursive call does not pass the filesystem's errno through: at `/`
+ * on macOS it stats the missing `/facts` and reports ENOENT where `os.mkdir('/facts')` is EROFS,
+ * so a store at the filesystem root was "could not be created" here and "not writable: ...:
+ * Read-only file system" on Python.
  */
 export function pyMkdirParents(path: string): void {
   try {
-    mkdirSync(path, { recursive: true });
+    mkdirSync(path);
   } catch (e) {
-    throw asPyOSError(e, path);
+    if ((e as NodeFsError)?.code === 'ENOENT') {
+      // `except FileNotFoundError: if self.parent == self: raise`, then the parent, then this
+      // one again with `parents=False` (a second ENOENT is raised, anything else is `exist_ok`'s).
+      const parent = pyParent(path);
+      if (parent === pyJoin(path)) throw asPyOSError(e, path);
+      pyMkdirParents(parent);
+      try {
+        mkdirSync(path);
+      } catch (again) {
+        if ((again as NodeFsError)?.code === 'ENOENT' || !pyIsDir(path)) throw asPyOSError(again, path);
+      }
+      return;
+    }
+    // `except OSError: if not exist_ok or not self.is_dir(): raise` (EEXIST, EACCES, EROFS alike).
+    if (!pyIsDir(path)) throw asPyOSError(e, path);
   }
 }
 
@@ -1295,17 +1316,19 @@ function parsePath(path: string): ParsedPath {
     const { drive, root, tail } = parseWindowsPath(path);
     return { anchor: drive + root, parts: tail };
   }
-  const pieces = path.split('/');
+  // `posixpath.splitroot`, read off the TEXT: the root is `//` when the path starts with
+  // exactly two separators and `/` when it starts with one or with three or more. `''` has no
+  // anchor (`str(PurePath(''))` is `.`, measured through `Path('').expanduser()`).
+  //
+  // J103-D8: this used to count the empty pieces of `path.split('/')`, and `'//'.split('/')`
+  // is THREE empty pieces (the third is the empty text after the second separator), so `//`
+  // alone was read as three separators and answered `/` where `str(PurePosixPath('//'))` is
+  // `//`. Measured (CPython 3.12.13): `PurePath('//')`, `PurePath('//', 'a')` and
+  // `PurePath('/x', '//')` are `//`, `//a` and `//`. No other spelling parsed differently.
   let anchor = '';
-  // `''.split('/')` is `['']`, which is not a leading separator: `str(PurePath(''))` is `.`
-  // and has no anchor. Measured against CPython through `Path('').expanduser()`.
-  if (path !== '' && pieces[0] === '') {
-    let leading = 0;
-    while (pieces[leading] === '') leading += 1;
-    anchor = leading === 2 && pieces.length > 2 ? '//' : '/';
-    pieces.splice(0, leading);
-  }
-  return { anchor, parts: pieces.filter((piece) => piece !== '' && piece !== '.') };
+  if (path.startsWith('/')) anchor = path.startsWith('//') && !path.startsWith('///') ? '//' : '/';
+  const parts = path.split('/').filter((piece) => piece !== '' && piece !== '.');
+  return { anchor, parts };
 }
 
 // --------------------------------------------------------------------- ntpath, on Windows
@@ -1450,7 +1473,7 @@ export function winIsAbsolute(path: string): boolean {
 /** `PureWindowsPath.with_suffix`, which rebuilds the path in the flavour's own spelling. */
 export function winWithSuffix(path: string, suffix: string): string {
   const { drive, root, tail } = parseWindowsPath(path);
-  if (tail.length === 0) return winFormat(drive, root, tail);
+  if (tail.length === 0) throw emptyName('PureWindowsPath', winFormat(drive, root, tail).replaceAll('\\', '/'));
   const name = tail[tail.length - 1]!;
   const dot = suffixDot(name);
   const stem = dot === -1 ? name : name.slice(0, dot);
@@ -2028,7 +2051,9 @@ export function pyFloatRepr(x: number): string {
  * `_write_fact` writes `path.with_suffix(".md.tmp")`, and the rule is not "append": a name
  * whose last component already has a suffix has that suffix REPLACED, while a component
  * that is all leading dots has one appended. `facts/a.b.md` -> `facts/a.b.md.tmp`, and the
- * degenerate `facts/.md` (a fact whose frontmatter name is empty) -> `facts/.md.md.tmp`.
+ * degenerate `facts/.md` (a fact whose frontmatter name is empty) -> `facts/.md.md.tmp`. A path
+ * with no name at all (`''`, `.`, `/`, `//`) throws CPython's `ValueError` (`PyBuiltinValueError`):
+ * `PurePosixPath('/') has an empty name` (J103-DX).
  */
 export function pyWithSuffix(path: string, suffix: string): string {
   // `with_suffix` rebuilds a `PurePath`, so the answer comes back in the flavour's own
@@ -2037,11 +2062,18 @@ export function pyWithSuffix(path: string, suffix: string): string {
   // string kept `/f/a.md.tmp`, which is a path the reference never prints.
   if (process.platform === 'win32') return winWithSuffix(path, suffix);
   const { anchor, parts } = parsePath(path);
-  if (parts.length === 0) return renderPath(anchor, parts);
+  // J103-DX (the driver's row 1): CPython refuses a path with no name ('', '.', '/', '//'), where
+  // this returned the path unchanged (87 of J103-D8's 291,041 path-algebra calls).
+  if (parts.length === 0) throw emptyName('PurePosixPath', renderPath(anchor, parts));
   const name = parts[parts.length - 1]!;
   const dot = suffixDot(name);
   const stem = dot === -1 ? name : name.slice(0, dot);
   return renderPath(anchor, [...parts.slice(0, -1), `${stem}${suffix}`]);
+}
+
+/** `with_suffix`'s `ValueError("%r has an empty name" % (self,))`; `shown` is `as_posix()`. */
+function emptyName(flavour: string, shown: string): PyBuiltinValueError {
+  return new PyBuiltinValueError(`${flavour}(${pyRepr(shown)}) has an empty name`);
 }
 
 /**

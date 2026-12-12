@@ -106,6 +106,8 @@ cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2
   runtime-ts/src/repomap.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts \
   runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts \
   runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts \
+  runtime-ts/src/experiment.ts runtime-ts/src/assets.ts runtime-ts/src/contractdoc.ts \
+  runtime-ts/src/contractrender.ts runtime-ts/src/schemacheck.ts runtime-ts/src/contract.ts \
   --out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime
 cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml \
   --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py

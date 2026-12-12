@@ -721,6 +721,30 @@ def test_load_contract_missing_key(tmp_path, monkeypatch):
         load_contract()
 
 
+def test_load_contract_reads_the_generated_subset(tmp_path, monkeypatch):
+    # J103-D4 (#316 G11 C1-C5): the contract is read by the subset reader generated from
+    # runtime-ts/src/contractdoc.ts, as Node reads it; `ContractParseError` is a `BantamError`.
+    from bantamkit.contract import ContractParseError
+
+    repo = Path(__file__).resolve().parents[2]
+    shipped = (repo / "assets" / "contracts" / "default.yaml").read_text(encoding="utf-8")
+    (tmp_path / "contracts").mkdir(parents=True)
+    monkeypatch.setenv("BANTAMKIT_ASSETS", str(tmp_path))
+    target = tmp_path / "contracts" / "default.yaml"
+    target.write_text(shipped + "extra: |\n  block\n", encoding="utf-8")
+    with pytest.raises(ContractParseError) as caught:
+        load_contract()
+    assert str(caught.value) == (
+        "line 91 opens a block scalar or an empty value, which is outside this reader"
+    )
+    assert isinstance(caught.value, BantamError)
+    target.write_text(shipped + 'yes: "a\u0085b"\n', encoding="utf-8")
+    assert load_contract()["yes"] == "a\u0085b"
+    target.write_text("", encoding="utf-8")
+    with pytest.raises(BantamError, match="missing key"):
+        load_contract()
+
+
 def test_load_profile_missing_asset(tmp_path, monkeypatch):
     monkeypatch.setenv("BANTAMKIT_ASSETS", str(tmp_path))
     from bantamkit.assets import AssetNotFound
@@ -737,3 +761,77 @@ def test_load_profile_missing_key(tmp_path, monkeypatch):
     monkeypatch.setenv("BANTAMKIT_ASSETS", str(tmp_path))
     with pytest.raises(BantamError, match="missing key"):
         load_profile()
+
+
+def test_contract_templates_are_generated(tmp_path, monkeypatch):
+    # J103-D5 (#316 G11 C6-C8): the renderers are generated from runtime-ts/src/contractrender.ts,
+    # as Node renders: `{name}` fields only, one `BantamError` naming the template; a contract
+    # without a key a renderer reads is `contract missing key: <key>`.
+    from bantamkit import contract
+
+    repo = Path(__file__).resolve().parents[2]
+    shipped = (repo / "assets" / "contracts" / "default.yaml").read_text(encoding="utf-8")
+    (tmp_path / "contracts").mkdir(parents=True)
+    monkeypatch.setenv("BANTAMKIT_ASSETS", str(tmp_path))
+    target = tmp_path / "contracts" / "default.yaml"
+
+    def with_template(line):
+        lines = [line if x.startswith("parse_error:") else x for x in shipped.split("\n")]
+        target.write_text("\n".join(lines), encoding="utf-8")
+
+    for template, sentence in [
+        ("got {detail!r}", "contract template 'parse_error' wants field 'detail!r'"),
+        ("got {detail:>12}", "contract template 'parse_error' wants field 'detail:>12'"),
+        ("got } {detail}", "contract template 'parse_error' has an unmatched '}'"),
+        ("got {detail} {", "contract template 'parse_error' has an unmatched '{'"),
+    ]:
+        with_template(f'parse_error: "{template}"')
+        with pytest.raises(BantamError) as caught:
+            contract.parse_error_message("D")
+        assert str(caught.value) == sentence
+    with_template('parse_error: "{{{detail}}}"')
+    assert contract.parse_error_message("D") == "{D}"
+    monkeypatch.delenv("BANTAMKIT_ASSETS")
+    assert contract.document_error(None) == "error: None"
+    with pytest.raises(BantamError) as caught:
+        contract.document_page("d", "p", 0, ["a"], 3, 1, next_key="nope")
+    assert str(caught.value) == "contract missing key: nope"
+
+
+def test_schema_error_is_generated():
+    # J103-D6 (#316 G11, F18, C10): `extract_json` and `schema_error` are generated from
+    # runtime-ts/src/contract.ts and the schema check from runtime-ts/src/schemacheck.ts, as Node
+    # runs them; the engine (`jsonschema`) and `re` stay Python's own.
+    from bantamkit import contract
+    from bantamkit._generated import contract as generated
+
+    assert contract.schema_error.__module__ == "bantamkit.contract"
+    assert generated.schema_error.__module__ == "bantamkit._generated.contract"
+    with pytest.raises(ValueError) as caught:
+        contract.extract_json("")
+    assert type(caught.value) is ValueError
+    assert str(caught.value) == "no JSON object found in output"
+    with pytest.raises(Exception) as caught:
+        contract.schema_error('{"a": 1}', {"required": "a"})
+    assert type(caught.value).__name__ == "PyJsonSchemaUnsupported"
+    assert str(caught.value) == "jsonschema seam: the schema: required must be an array, got str"
+    # J103-DX (F4 (ii)): a shape only the metaschema typed (`title`) is the compiled check's too,
+    # where it stayed `jsonschema`'s `SchemaError`.
+    with pytest.raises(Exception) as caught:
+        contract.schema_error('{"a": 1}', {"title": 3})
+    assert type(caught.value).__name__ == "PyJsonSchemaUnsupported"
+    assert str(caught.value) == "jsonschema seam: the schema: title must be a string, got int"
+    assert contract.schema_error('{"a": 1}', {"properties": {"a": {"type": "string"}}}) == (
+        "JSON does not match schema at 'a': 1 is not of type 'string'"
+    )
+    # A sentence quoting a schema value spells a non-ASCII character as itself (JSON.stringify).
+    assert contract.schema_error("true", {"$ref": "\u00e9"}) == (
+        'the reference "\u00e9" cannot be resolved: only references into this schema '
+        '("#", "#/..." and "#name") are supported'
+    )
+    # An int past 4,300 digits is CPython's `ValueError`, answered as unparseable (on Node too
+    # since J103-DX, F3).
+    assert contract.schema_error("[" + "1" * 5000 + "]", {}).startswith(
+        "output was not parseable JSON: Exceeds the limit (4300 digits)"
+    )
+

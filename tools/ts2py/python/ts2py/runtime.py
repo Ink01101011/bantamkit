@@ -100,6 +100,9 @@ def _js_truthy(value):
         return value != 0
     if kind is list or kind is dict:
         return True
+    # J103-D7: a float, the `isinstance` branch below (NaN and both zeros falsy).
+    if kind is float:
+        return value == value and value != 0
     if value is None or value is _JS_UNDEFINED:
         return False
     if isinstance(value, bool):
@@ -190,6 +193,10 @@ def _js_strict_eq(left, right):
 
 
 def _js_is_number(value):
+    # J103-D7: the exact types first, each the `isinstance` test's answer.
+    kind = type(value)
+    if kind is int or kind is float:
+        return True
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
@@ -297,6 +304,9 @@ def _js_add(left, right):
     # J89-2: two floats are two doubles; their IEEE sum is the general path's `_js_num(l + r)`.
     if type(left) is float and type(right) is float:
         return left + right
+    # J103-D7: two BigInts are their own ToNumeric; their sum is the last branch's.
+    if type(left) is _JsBigInt and type(right) is _JsBigInt:
+        return _JsBigInt(left.value + right.value)
     if isinstance(left, str) or isinstance(right, str):
         return _js_cat(_js_str(left), _js_str(right))
     if _js_is_number(left) and _js_is_number(right):
@@ -366,6 +376,16 @@ def _js_less(left, right):
         and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
     ):
         return left < right
+    # J103-D7: a float against a float or a safe int, either order: each is its own ToNumber (a
+    # safe int is an exact double, and Python compares an int with a float exactly), so the answer
+    # is the last lines' (None when either is NaN).
+    kind_l, kind_r = type(left), type(right)
+    if (kind_l is float or kind_l is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX) and (
+        kind_r is float or kind_r is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
+    ):
+        if left != left or right != right:
+            return None
+        return left < right
     left, right = _js_to_primitive(left), _js_to_primitive(right)
     if isinstance(left, str) and isinstance(right, str):
         if left.isascii() and right.isascii():
@@ -426,6 +446,13 @@ def _js_ge(left, right):
         and type(right) is int
         and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX
         and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
+    ):
+        return left >= right
+    # J103-D7: a float against a float or a safe int, either order: `_js_less`'s J103-D7 branch
+    # inline (NaN on either side is false).
+    kind_l, kind_r = type(left), type(right)
+    if (kind_l is float or kind_l is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX) and (
+        kind_r is float or kind_r is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX
     ):
         return left >= right
     return _js_less(left, right) is False
@@ -1619,6 +1646,14 @@ def _js_m_indexOf(receiver, search, position=_JS_UNDEFINED):
     an array: the first index at or after `from` (ToIntegerOrInfinity; negative from the end,
     clamped at 0; +Infinity finds nothing) whose element is `===` to `x` (so NaN is never found
     and `1` is not `true`), else -1."""
+    # J103-D7: an ASCII `str` is its own code units, and a needle that is not ASCII is found in it
+    # nowhere, as its units are not; a missing position is 0 and an int one is clamped into
+    # [0, length] (an int past 2**53 rounds to a double that clamps to the same end).
+    if type(receiver) is str and type(search) is str and receiver.isascii():
+        if position is _JS_UNDEFINED:
+            return receiver.find(search)
+        if type(position) is int:
+            return receiver.find(search, min(max(position, 0), len(receiver)))
     if isinstance(receiver, _JS_BYTES):
         return _js_buffer_index_of(receiver, search, position)
     if isinstance(receiver, list):
@@ -1987,6 +2022,17 @@ def _js_mul(left, right):
         # J94-8P: a zero factor is the general path's `_js_double_out(float(left) * float(right))`:
         # -0.0 when the other factor is negative, else 0.
         return -0.0 if left < 0 or right < 0 else 0
+    # J103-D7: a float and a safe int, either order, are their own ToNumeric and `_js_num`; their
+    # product is the last lines' `_js_double_out(float(left) * float(right))` (the first branch's
+    # shortcut for a product that is not integral).
+    kind_r = type(right)
+    if (kind is float and (kind_r is int and _JS_SAFE_MIN <= right <= _JS_SAFE_MAX)) or (
+        kind_r is float and (kind is int and _JS_SAFE_MIN <= left <= _JS_SAFE_MAX)
+    ):
+        product = float(left) * float(right)
+        if not product.is_integer():
+            return product
+        return _js_double_out(product)
     left, right = _js_to_numeric(left), _js_to_numeric(right)
     if isinstance(left, _JsBigInt) or isinstance(right, _JsBigInt):
         a, b = _js_bigint_operands(left, right)
@@ -2162,6 +2208,14 @@ def _js_number(value=0):
     # that double exactly, and `_js_double_out` answers the int).
     if type(value) is str and 0 < len(value) <= 15 and value.isascii() and value.isdigit():
         return int(value)
+    # J103-D7: a non-empty string of `[0-9.eE+-]` only (no whitespace, no `Infinity`, no radix
+    # prefix, no `_`) that `float()` reads: Python's float grammar over those characters is
+    # `_JS_DECIMAL`'s finite branch, so `_js_to_number` would answer this `float(text)`.
+    if type(value) is str and value and value.isascii() and not value.strip("0123456789.eE+-"):
+        try:
+            return _js_double_out(float(value))
+        except ValueError:
+            pass
     value = _js_to_numeric(value)
     if isinstance(value, _JsBigInt):
         return _js_num(value.value)
@@ -2335,6 +2389,9 @@ _JS_BIGINT_TEXT: _Final = _js_re.compile(
 def _js_bigint(value):
     """`BigInt(value)`: an integral number, a boolean, or a string in StringToBigInt's grammar (JS
     whitespace trimmed, empty is 0n, a sign only on decimal digits, `0x` / `0o` / `0b`)."""
+    # J103-D7: a safe int is its own ToPrimitive and an integral number (the branch below).
+    if type(value) is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        return _JsBigInt(value)
     value = _js_to_primitive(value)
     if isinstance(value, _JsBigInt):
         return value
@@ -2835,6 +2892,11 @@ def _js_destructure(value, count):
 def _js_number_is_finite(value):
     """`Number.isFinite`: a number that is neither NaN nor +-Infinity; no coercion, so a string or
     a boolean is not finite. An int past the double range is Infinity in JS, so not finite."""
+    # J103-D7: a float or a safe int is its own `_js_num` (the lines below).
+    if type(value) is float:
+        return _js_math.isfinite(value)
+    if type(value) is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        return True
     if not _js_is_number(value):
         return False
     value = _js_num(value)
@@ -2844,7 +2906,11 @@ def _js_number_is_finite(value):
 def _js_trunc(value):
     """`Math.trunc`: ToNumber, then toward zero; NaN, the infinities and the sign of a zero kept, so
     `Math.trunc(-0.5)` is -0."""
-    value = _js_math_arg(value)
+    # J103-D7: a safe int is its own ToNumber and whole; a float is its own ToNumber.
+    if type(value) is int and _JS_SAFE_MIN <= value <= _JS_SAFE_MAX:
+        return value
+    if type(value) is not float:
+        value = _js_math_arg(value)
     if type(value) is int or value != value or value in (_js_math.inf, -_js_math.inf):
         return value
     whole = float(_js_math.trunc(value))

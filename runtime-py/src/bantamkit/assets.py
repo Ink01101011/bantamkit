@@ -1,57 +1,76 @@
-"""Locate and load the language-agnostic asset pack."""
+"""Locate and load the language-agnostic asset pack.
+
+J103-D3 (#316 G11): compiled from `runtime-ts/src/assets.ts` by tools/ts2py
+(`_generated/assets.py`); where the installed package keeps its pack is the seam
+`runtime-ts/src/assetsseams.ts`, whose Python half is in `_generated/_ts2py_adapters.py`. This
+module keeps the public names and their Python types: `assets_root()` is a `pathlib.Path` (a
+string on Node: JS has no path type, the string values are equal), a JSON asset is the value
+`json.loads` builds (an int past 2**53 an `int`, which the TypeScript holds as a BigInt),
+`load_tool` a `bantamkit.client.Tool`, and a file that is not UTF-8 or not JSON raises the
+`UnicodeDecodeError` / `json.JSONDecodeError` CPython raised for it.
+"""
 
 from __future__ import annotations
 
-import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
-from bantamkit.client import BantamError, Tool
+from bantamkit.client import Tool
 
-from . import stdlib312 as _stdlib312
-from ._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than, nested_too_deeply
+from ._generated import assets as _assets
+from ._generated._ts2py_adapters import PyJSONDecodeError, PyUnicodeDecodeError
+from ._generated._ts2py_runtime import _JsBigInt
+
+__all__ = [
+    "AssetNotFound",
+    "assets_root",
+    "load_lang",
+    "load_schema",
+    "load_skill",
+    "load_tool",
+    "load_tool_asset",
+]
+
+#: A `BantamError`; raised for a missing pack, a missing asset and a name that is not bare.
+AssetNotFound = _assets.AssetNotFound
 
 
-class AssetNotFound(BantamError):
-    pass
+@contextmanager
+def _cpython_errors() -> Iterator[None]:
+    # The decode and parse failures as the CPython classes the generated module's adapters caught.
+    try:
+        yield
+    except (PyUnicodeDecodeError, PyJSONDecodeError) as error:
+        raise error.python_error from None
+
+
+def _python(value: Any) -> Any:
+    # The decoded document with each BigInt an `int` again. Iterative: `json.loads` reads deeper
+    # than a recursive walk could follow.
+    if type(value) is _JsBigInt:
+        return value.value
+    work = [value]
+    while work:
+        item = work.pop()
+        if type(item) is dict:
+            for key, held in item.items():
+                if type(held) is _JsBigInt:
+                    item[key] = held.value
+                elif type(held) is dict or type(held) is list:
+                    work.append(held)
+        elif type(item) is list:
+            for at, held in enumerate(item):
+                if type(held) is _JsBigInt:
+                    item[at] = held.value
+                elif type(held) is dict or type(held) is list:
+                    work.append(held)
+    return value
 
 
 def assets_root() -> Path:
-    env = os.environ.get("BANTAMKIT_ASSETS")
-    if env:
-        return Path(env)
-    packaged = Path(__file__).parent / "assets"
-    if _stdlib312.path_exists(packaged):
-        return packaged
-    repo = _stdlib312.path_resolve(Path(__file__)).parents[3] / "assets"
-    if _stdlib312.path_exists(repo):
-        return repo
-    raise AssetNotFound("no assets directory found; set BANTAMKIT_ASSETS")
-
-
-def _asset_path(kind: str, name: str, ext: str) -> Path:
-    """job66/#145: the one path every loader below builds, and the containment check on it.
-
-    `name` is a BARE asset name (`memory`, `shiftwork-checkpoint`, `memory_recall`) and
-    nothing else. Before this, each loader joined `name` under its directory verbatim, so a
-    caller passing user input could read any `.json`/`.md` on disk through `..`. A name
-    holding a path separator (`/` or `\\`, either platform's), `..`, a drive colon or a NUL
-    is refused BEFORE any filesystem access, and the joined path is then checked LEXICALLY
-    (`os.path.abspath`, not `resolve()`: a pack may be a symlink farm, and the check is about
-    the name) to sit directly inside `<root>/<kind>s/`. On Windows `Path("tools") / "C:x"`
-    is drive-relative and leaves the pack, which is what the colon refusal and the lexical
-    check close. The refusal is an `AssetNotFound`, so the MCP resource handler's existing
-    `unknown skill asset: <name>` answer is unchanged. `runtime-ts/src/assets.ts::assetPath`
-    raises the same sentence.
-    """
-    directory = assets_root() / f"{kind}s"
-    path = directory / f"{name}{ext}"
-    if (
-        any(c in name for c in "/\\:\0")
-        or ".." in name
-        or os.path.dirname(os.path.abspath(path)) != os.path.abspath(directory)
-    ):
-        raise AssetNotFound(f"{kind} asset name is not a bare name: {name}")
-    return path
+    return Path(_assets.assets_root())
 
 
 def load_tool_asset(name: str) -> dict:
@@ -62,15 +81,8 @@ def load_tool_asset(name: str) -> dict:
     register this at all?) and `output_schema` (what do I advertise as the return shape?)
     and neither belongs on the agent-facing `Tool`.
     """
-    path = _asset_path("tool", name, ".json")
-    if not _stdlib312.path_exists(path):
-        raise AssetNotFound(f"tool asset not found: {path}")
-    text = path.read_text(encoding="utf-8")
-    # #316 J103-AY: past the generated `PARSE_JSON_DEPTH` a manifest is refused as text that is
-    # not JSON is, in `nested_too_deeply`'s sentence (`assets.ts` throws it as `SyntaxError`).
-    if nested_deeper_than(text, PARSE_JSON_DEPTH):
-        raise ValueError(nested_too_deeply(f"tool asset {path}"))
-    return _stdlib312.json_loads(text)
+    with _cpython_errors():
+        return _python(_assets.load_tool_asset(name))
 
 
 def load_tool(name: str) -> Tool:
@@ -81,28 +93,23 @@ def load_tool(name: str) -> Tool:
     passed the dict through would add them to every tool definition an eval-run model is
     shown, changing the agent surface every time the manifest grows.
     """
-    data = load_tool_asset(name)
+    with _cpython_errors():
+        data = _python(_assets.load_tool(name))
     return Tool(name=data["name"], description=data["description"], parameters=data["parameters"])
 
 
 def load_schema(name: str) -> dict:
     """Return a JSON Schema asset (parsed) — e.g. the shift-work checkpoint contract."""
-    path = _asset_path("schema", name, ".json")
-    if not _stdlib312.path_exists(path):
-        raise AssetNotFound(f"schema asset not found: {path}")
-    return _stdlib312.json_loads(path.read_text(encoding="utf-8"))
+    with _cpython_errors():
+        return _python(_assets.load_schema(name))
 
 
 def load_skill(name: str) -> str:
-    path = _asset_path("skill", name, ".md")
-    if not _stdlib312.path_exists(path):
-        raise AssetNotFound(f"skill asset not found: {path}")
-    return path.read_text(encoding="utf-8")
+    with _cpython_errors():
+        return _assets.load_skill(name)
 
 
 def load_lang(name: str) -> str:
     """A reply-native directive (`assets/langs/<name>.md`, #292), trailing newline stripped."""
-    path = _asset_path("lang", name, ".md")
-    if not _stdlib312.path_exists(path):
-        raise AssetNotFound(f"lang asset not found: {path}")
-    return path.read_text(encoding="utf-8").rstrip("\r\n")
+    with _cpython_errors():
+        return _assets.load_lang(name)

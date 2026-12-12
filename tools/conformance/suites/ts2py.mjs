@@ -227,6 +227,26 @@ const G1_SOURCES = [
   // #316 J103-AX (J103-AR M5): the one JSON depth and its prescan (an adapter row with a
   // hand-written Python twin until then).
   'runtime-ts/src/jsondepth.ts',
+  // #316 G11 (J103-D2): the shift-work experiment (`bantamkit/experiment.py` is its shim;
+  // `shiftworkcore.ts` and `shiftwork.ts` import it, so it is compiled in this call and the
+  // import resolves here).
+  'runtime-ts/src/experiment.ts',
+  // #316 G11 (J103-D3): the asset loader (`bantamkit/assets.py` is its shim; `assetsseams.ts`, where
+  // each runtime's own package keeps its pack, is adapter rows and is not compiled). pricing,
+  // component, shiftwork and replynative import it, so it is compiled in this call.
+  'runtime-ts/src/assets.ts',
+  // #316 G11 (J103-D4): the pack's YAML subset reader and the contract loader (`bantamkit/contract.py`'s
+  // `load_contract` calls it; `contract.ts` re-exports it and is not compiled yet).
+  'runtime-ts/src/contractdoc.ts',
+  // #316 G11 (J103-D5): the contract's renderers (`bantamkit/contract.py` imports them;
+  // `contractseams.ts`, the CPython builtins they apply, is adapter rows and is not compiled).
+  'runtime-ts/src/contractrender.ts',
+  // #316 G11 (J103-D6): the caller-schema half of `schema_error` (the dialect, the pre-scans, the
+  // schema check, every sentence), and `extract_json` / `schema_error` themselves (`contract.ts`, which
+  // also re-exports contractdoc and contractrender). `pyjsonschema.ts`, the Node engine, is not
+  // compiled: its seams are adapter rows whose Python half is `jsonschema` (`bantamkit/contract.py`).
+  'runtime-ts/src/schemacheck.ts',
+  'runtime-ts/src/contract.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

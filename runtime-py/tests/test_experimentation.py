@@ -5,6 +5,9 @@ field, so a check both runtimes dropped together is still red here.
 """
 
 import json
+import pickle
+
+import pytest
 
 from bantamkit import experiment
 from bantamkit import shiftwork as ops
@@ -90,6 +93,49 @@ def _refused(path, answer, sentence):
     assert answer() == {"result": "error", "reason": sentence}
     assert path.read_bytes() == before
     assert (log.read_bytes() if log.exists() else None) == lines
+
+
+@pytest.mark.parametrize(
+    ("entries", "error", "args"),
+    [
+        (
+            [{"id": "a", "sha": SHA_A}, {"id": "b", "score": "1", "sha": SHA_B}],
+            KeyError,
+            ("score",),
+        ),
+        (
+            [{"score": "1", "sha": SHA_A}, {"id": "b", "score": "1", "sha": SHA_B}],
+            KeyError,
+            ("id",),
+        ),
+        (
+            [{"id": "a", "score": "1", "sha": SHA_A}, {"id": 1, "score": "1", "sha": SHA_B}],
+            TypeError,
+            ("'<' not supported between instances of 'int' and 'str'",),
+        ),
+    ],
+)
+def test_rank_errors_pickle_as_the_builtin(entries, error, args):
+    """J103-DX (F2): `rank`'s errors are subclasses of the builtin carrying JS's Error face, and
+    pickle as the builtin with the same `args` (0.40 raised the builtin, which pickled)."""
+    with pytest.raises(error) as caught:
+        experiment.rank(entries, "minimize")
+    assert caught.value.args == args
+    back = pickle.loads(pickle.dumps(caught.value))
+    assert (type(back), back.args, str(back), repr(back)) == (
+        error,
+        args,
+        str(caught.value),
+        repr(caught.value),
+    )
+
+
+def test_the_builtin_value_error_pickles_as_value_error():
+    """J103-DX (F2): `PyBuiltinValueError` (contractseams.ts) pickles as a `ValueError`."""
+    from bantamkit._generated._ts2py_adapters import PyBuiltinValueError
+
+    back = pickle.loads(pickle.dumps(PyBuiltinValueError("no JSON object found in output")))
+    assert (type(back), back.args) == (ValueError, ("no JSON object found in output",))
 
 
 def test_rank_orders_by_direction_then_id():

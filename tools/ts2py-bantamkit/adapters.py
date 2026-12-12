@@ -38,7 +38,6 @@ from __RUNTIME__ import (
     _JsMap,
     _JsObject,
     _JsRangeError,
-    _JsSyntaxError,
     _JsTypeError,
 )
 
@@ -171,7 +170,6 @@ __all__ = [
     "TextDecoder",
     "append_file_sync",
     "as_py_os_error",
-    "assets_root",
     "bantamkit_dir_for",
     "buffer_alloc",
     "buffer_byte_length",
@@ -252,6 +250,7 @@ __all__ = [
     "read_file_sync",
     "read_sync",
     "readdir_sync",
+    "resolve_implicit_tag",
     "rename_sync",
     "rm_sync",
     "rmdir_sync",
@@ -268,7 +267,6 @@ __all__ = [
     "today_local",
     "write_file_sync",
     "write_sync",
-    "resolve_implicit_tag",
     "py_cwd",
     "py_expanduser",
     "py_is_absolute",
@@ -281,9 +279,9 @@ __all__ = [
     "py_slot_groups",
     "py_sub_spaces",
     "py_unresolved_terms",
-    "load_skill",
-    "load_lang",
+    "packaged_assets_dir",
     "path_resolve",
+    "repo_assets_dir",
     "py_home",
     "py_lower",
     "py_has_alnum",
@@ -293,6 +291,20 @@ __all__ = [
     "py_ends_with_alpha",
     "realpath_sync",
     "realpath_sync_native",
+    "cr_add",
+    "cr_bool",
+    "cr_eq",
+    "cr_get",
+    "cr_hashable",
+    "cr_int",
+    "cr_item",
+    "cr_iter",
+    "cr_json_dumps",
+    "cr_len",
+    "cr_str",
+    "cr_str_join",
+    "cr_sub",
+    "cr_unpack3",
 ]
 
 
@@ -407,12 +419,21 @@ def process_env(name):
     return _os.environ.get(name, _JS_UNDEFINED)
 
 
-def assets_root():
-    """`assetsRoot` (runtime-ts/src/assets.ts): `bantamkit.assets.assets_root()`, which the
-    TypeScript mirrors arm for arm (its doc comment), as the string JS holds."""
-    from ..assets import assets_root as _assets_root
+def packaged_assets_dir(*_):
+    """`packagedAssetsDir` (runtime-ts/src/assetsseams.ts, J103-D3): the pack the installed Python
+    package carries, `<bantamkit>/assets`, as the hand-written `assets_root()` spelled it
+    (`Path(__file__).parent / "assets"` from `bantamkit/assets.py`). FORCED: each registry installs
+    its own package. This module is `bantamkit/_generated/_ts2py_adapters.py`."""
+    return str(_pathlib.Path(__file__).parent.parent / "assets")
 
-    return str(_assets_root())
+
+def repo_assets_dir(*_):
+    """`repoAssetsDir` (runtime-ts/src/assetsseams.ts, J103-D3): the repository's pack in a
+    development checkout, `<repo>/assets`, as the hand-written `assets_root()` spelled it
+    (`path_resolve(Path(__file__)).parents[3] / "assets"` from `<repo>/runtime-py/src/bantamkit/
+    assets.py`, resolved through symlinks). FORCED: each registry installs its own package."""
+    here = _pathlib.Path(__file__).parent.parent / "assets.py"
+    return str(_stdlib312().path_resolve(here).parents[3] / "assets")
 
 
 def exists_sync(path, *_):
@@ -1909,37 +1930,6 @@ def _lazy_bantam_error():
     )
 
 
-def _lazy_asset_not_found():
-    # J93-4: `AssetNotFound` (runtime-ts/src/assets.ts, a `BantamError`) as the reference's
-    # `bantamkit.assets.AssetNotFound` with JS's Error face, built on first use like `BantamError`.
-    from ..assets import AssetNotFound as python_class
-
-    def __init__(self, message=_JS_UNDEFINED, *_):
-        _JsError.__init__(self, message)
-        self.name = type(self)._js_name
-
-    return type(
-        "AssetNotFound",
-        (_JsError, python_class),
-        {
-            "__doc__": "`AssetNotFound` (runtime-ts/src/assets.ts): bantamkit.assets.AssetNotFound "
-            "with JS's Error face, raised by the asset adapters for the reference's own.",
-            "__module__": __name__,
-            "_js_name": "AssetNotFound",
-            "_js_own": frozenset(),
-            "_js_own_methods": frozenset(),
-            "__init__": __init__,
-        },
-    )
-
-
-def _asset_not_found(error):
-    # The reference's `AssetNotFound` as the adapter class, same message.
-    cls = globals().get("AssetNotFound") or __getattr__("AssetNotFound")
-    return cls(str(error))
-
-
-
 # --------------------------------------------------------------------------------------------
 # J96-4 (#316 G8): docread's seams (runtime-ts/src/docseams.ts, not compiled). Every function
 # here is the hand-written reader's own code (`bantamkit/docread.py`, imported on first use) or
@@ -2974,18 +2964,10 @@ def __getattr__(name):
         # J94-4: the compiled codec's refusal class, so `instanceof FactParseError` in a module
         # compiled in another call is `isinstance` of the class the codec raises.
         from .factfile import FactParseError as value
-    elif name == "AssetNotFound":
-        # J93-4: a subclass of the reference's class and of `_JsError`, so a compiled `catch` holds
-        # it and a Python caller it escapes to still sees `bantamkit.assets.AssetNotFound`.
-        value = _lazy_asset_not_found()
     elif name == "_PARSE_JSON_DEPTH":
         # #316 J103-AX: the name the adapter module's readers held the depth under, now the
         # generated `jsondepth` module's `PARSE_JSON_DEPTH` (read by tests of the adapter module).
         value = _parse_json_depth()
-    elif name == "CANDIDATE_DIMENSIONS":
-        from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
-
-        value = list(_dimensions)
     else:
         value = None
     if value is not None:
@@ -3088,6 +3070,20 @@ def _factfile(name):
 def extra_of(meta, *_):
     """`extraOf` (memory/factfile.ts): `_generated/factfile.py`'s, compiled from it."""
     return _factfile("extra_of")(meta)
+
+
+_PYYAML = []
+
+
+def resolve_implicit_tag(value, *_):
+    """`resolveImplicitTag` (memory/pyyaml.ts): `_generated/pyyaml.py`'s, compiled from it. Two
+    compiled callers ask it whether a plain value is a string: the contract reader (J103-D4,
+    `contractdoc.ts`) and the grants config reader (J103-B2, `grantconfig.ts`, with layers.ts)."""
+    if not _PYYAML:
+        from . import pyyaml as _yaml
+
+        _PYYAML.append(_yaml)
+    return _PYYAML[0].resolve_implicit_tag(value)
 
 
 def _factcodec():
@@ -3427,7 +3423,8 @@ class PyJSONDecodeError(_JsError):
     Error, its message `str()` of the one CPython raised."""
 
     _js_name = "PyJSONDecodeError"
-    name = "PyJSONDecodeError"
+    # J103-DM (F4 (i)): CPython's class name, as Node's `name` is since then.
+    name = "JSONDecodeError"
 
 
 class _TaggedDict:
@@ -3872,14 +3869,8 @@ def write_file_sync(path, data, options=_JS_UNDEFINED, *rest):
 # J103-B2 (owner ruling R5, 2026-12-11): the grants config is no longer read by PyYAML.
 # `runtime-ts/src/memory/grantconfig.ts` is compiled with layers.ts, so `firstTokenTab` and
 # `parseConfigDocument` are generated code and their adapters (`yaml.safe_load`) are retired. Its
-# one import outside the call is the codec's resolver, below.
-
-
-def resolve_implicit_tag(value, *_):
-    """`resolveImplicitTag` (memory/pyyaml.ts): `_generated/pyyaml.py`'s, compiled from it."""
-    from .pyyaml import resolve_implicit_tag as resolve
-
-    return resolve(value)
+# one import outside the call is the codec's resolver, `resolve_implicit_tag` (one row with the
+# contract reader's, J103-D4; defined beside `extra_of`).
 
 
 def py_is_file(path, *_):
@@ -3929,6 +3920,49 @@ class _PyResolveValueError(_JsError, ValueError):
 
 _PyResolveValueError.__module__ = "builtins"
 _PyResolveValueError.__qualname__ = "ValueError"
+
+
+class PyKeyError(_JsError, KeyError):
+    """J103-D2 (#316 G11, X1): `PyKeyError` (runtime-ts/src/pysem.ts), CPython's `KeyError` for
+    `mapping[key]` on a missing key with JS's Error face: `message` and `str()` the key's repr,
+    `args` the key itself, and CPython's class name, so `repr()` reads `KeyError('score')` and
+    `except KeyError` holds it, as it held the hand-written `rank`'s `entry["score"]`."""
+
+    _js_name = "PyKeyError"
+    name = "KeyError"
+
+    def __init__(self, key=_JS_UNDEFINED, *_):
+        _JsError.__init__(self, repr(key))
+        self.args = (key,)
+
+    def __reduce__(self):
+        # J103-DX (F2): `pickle` finds a class by `__module__` and `__name__`, which name the
+        # builtin here, so the default reduction is refused; pickle as the builtin it stands for,
+        # with the same `args` (and so the same `str()` and `repr()`), as 0.40's builtin pickled.
+        return (KeyError, self.args)
+
+
+PyKeyError.__module__ = "builtins"
+PyKeyError.__name__ = PyKeyError.__qualname__ = "KeyError"
+
+
+class PyTypeError(_JsError, TypeError):
+    """J103-D2 (#316 G11, X1): `PyTypeError` (runtime-ts/src/pysem.ts), CPython's `TypeError` with
+    the sentence given (`'<' not supported between instances of 'str' and 'int'`), with JS's Error
+    face and CPython's class name, so `except TypeError` holds it and `repr()` reads `TypeError(...)`."""
+
+    _js_name = "PyTypeError"
+    name = "TypeError"
+
+    def __reduce__(self):
+        # J103-DX (F2): `pickle` finds a class by `__module__` and `__name__`, which name the
+        # builtin here, so the default reduction is refused; pickle as the builtin it stands for,
+        # with the same `args` (and so the same `str()` and `repr()`), as 0.40's builtin pickled.
+        return (TypeError, self.args)
+
+
+PyTypeError.__module__ = "builtins"
+PyTypeError.__name__ = PyTypeError.__qualname__ = "TypeError"
 
 
 def _posix_joinrealpath_node(path, rest, seen):
@@ -4325,27 +4359,6 @@ def py_lower(text, *_):
     if not isinstance(text, str):
         raise TypeError("ts2py: pyLower of anything but a string is outside the subset")
     return _js_m_toLowerCase(text)
-
-
-def load_skill(name, *_):
-    """`loadSkill` (assets.ts): `bantamkit.assets.load_skill`."""
-    from ..assets import load_skill as _load
-
-    return _load(name)
-
-
-def load_lang(name, *_):
-    """`loadLang` (assets.ts): `bantamkit.assets.load_lang`, which it mirrors (J95-1C); a missing
-    asset is the `AssetNotFound` row's class (a subclass of the reference's), same message."""
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_lang as _load
-
-    try:
-        return _load(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
 
 
 # ---------------------------------------------------------------- J90-2 (#316 G4): lock, hotindex
@@ -4970,18 +4983,6 @@ def pysem_truthy(value=_JS_UNDEFINED, *_):
     return bool(value["v"])
 
 
-def schema_error(output, schema, *_):
-    """`schemaError` (runtime-ts/src/contract.ts): `bantamkit.contract.schema_error(output,
-    schema)`, which it ports; a tagged schema is handed over untagged, a plain one as it is."""
-    from ..contract import schema_error as _schema_error
-
-    if isinstance(schema, dict) and set(schema) <= {"t", "v"} and schema.get("t") in (
-        "null", "bool", "int", "float", "str", "list", "dict",
-    ):
-        schema = _untagged(schema)
-    return _schema_error(output, schema)
-
-
 _WORKPLAN = []
 
 
@@ -4993,32 +4994,6 @@ def workplan_plan(nodes, *_):
 
         _WORKPLAN.append(_wp)
     return _WORKPLAN[0].plan(nodes)
-
-
-def full_sha(ref=_JS_UNDEFINED, *_):
-    """`fullSha` (runtime-ts/src/experiment.ts): `bantamkit.experiment.full_sha`, to which the
-    TypeScript is held (`--suite shiftwork`, experimentation); `undefined` is not a string."""
-    from ..experiment import full_sha as _full_sha
-
-    return _full_sha(None if ref is _JS_UNDEFINED else ref)
-
-
-def score_value(ref=_JS_UNDEFINED, *_):
-    """`scoreValue` (runtime-ts/src/experiment.ts): `bantamkit.experiment.score_value` (a float, or
-    None for a ref that is not a JSON number), to which the TypeScript is held."""
-    from ..experiment import score_value as _score_value
-
-    return _score_value(None if ref is _JS_UNDEFINED else ref)
-
-
-def experiment_rank(entries, direction, *_):
-    """`rank` (runtime-ts/src/experiment.ts): `bantamkit.experiment.rank` over the `{id, score,
-    sha}` entries, to which the TypeScript is held: a new list in pick order."""
-    from ..experiment import rank as _rank
-
-    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
-        raise TypeError("ts2py: rank of anything but a list of entries is outside the subset")
-    return _rank(entries, direction)
 
 
 # ------------------------------------------------------- J93-4 (#316 G5): shiftwork, the I/O half
@@ -5035,8 +5010,42 @@ def parse_json_host_depth(text, *_):
     try:
         value = _stdlib312().json_loads(text)
     except _json.JSONDecodeError as error:
-        raise PyJSONDecodeError(str(error)) from None
+        wrapped = PyJSONDecodeError(str(error))
+        # J103-D3: the CPython error itself, so a Python surface over a generated module can raise
+        # the class its callers catch (`bantamkit.assets`), as `py_read_text`'s does.
+        wrapped.python_error = error
+        raise wrapped from None
     return _tagged(value)
+
+
+def _plain_int(token):
+    # J103-D7: `int(token)`, what `json.loads` makes of an int token itself (its `ValueError` past
+    # 4,300 digits included), kept as the BigInt `plainValue` keeps outside +-2**53.
+    number = int(token)
+    return number if -(2**53) <= number <= 2**53 else _JsBigInt(number)
+
+
+def parse_json_plain_host_depth(text, *_):
+    """`parseJsonPlainHostDepth` (runtime-ts/src/pyjson.ts, J103-D7): `plainValue` of
+    `parseJsonHostDepth(text)`, which is the value `json.loads(text)` built, container for container
+    and in its order, with an int past 2**53 a `_JsBigInt` (the BigInt `plainValue` keeps), read to
+    CPython's own depth; `parse_json_host_depth`'s refusals. An int token of 15 digits or fewer is
+    below 2**53, so a text with no run of 16 ASCII digits (no byte of a multi-byte UTF-8 sequence is
+    one) holds none past it and is read as it stands; one with such a run is read with a `parse_int`
+    that keeps an int outside +-2**53 as a `_JsBigInt`. The tagged tree is never built."""
+    if not isinstance(text, str):
+        raise TypeError(
+            "ts2py: parseJsonPlainHostDepth of anything but a string is outside the subset"
+        )
+    digits = text.encode("utf-8", "surrogatepass").translate(_JSON_DIGITS_TO_ZERO)
+    try:
+        if _JSON_SIXTEEN_ZEROS in digits:
+            return _stdlib312().json_loads(text, parse_int=_plain_int)
+        return _stdlib312().json_loads(text)
+    except _json.JSONDecodeError as error:
+        wrapped = PyJSONDecodeError(str(error))
+        wrapped.python_error = error
+        raise wrapped from None
 
 
 def py_append_text(path, text, *_):
@@ -5370,59 +5379,33 @@ def access_sync(path, mode=_JS_UNDEFINED, *rest):
     return _JS_UNDEFINED
 
 
-def load_schema(name, *_):
-    """`loadSchema` (runtime-ts/src/assets.ts): `bantamkit.assets.load_schema`, which it mirrors arm
-    for arm (each runtime reads its own pack); a missing asset is the `AssetNotFound` row's class (a
-    subclass of the reference's), same message."""
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_schema as _load_schema
-
-    try:
-        return _load_schema(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-
-
-def load_tool_asset(name, *_):
-    """`loadToolAsset` (runtime-ts/src/assets.ts): `bantamkit.assets.load_tool_asset`, which it
-    mirrors. What the port throws past the two it shares with the reference (`AssetNotFound`, an
-    OS error) is the class a compiled `catch` reads: bytes that are not UTF-8 `PyUnicodeDecodeError`
-    (as `pyReadText` raises it), text that is not JSON the `SyntaxError` `JSON.parse` throws, each
-    with CPython's message (`shiftwork.py` caught the reference's two as `ValueError`)."""
-    from ..assets import AssetNotFound as _AssetNotFound
-    from ..assets import load_tool_asset as _load_tool_asset
-
-    try:
-        return _load_tool_asset(name)
-    except _AssetNotFound as error:
-        if isinstance(error, _JsError):
-            raise
-        raise _asset_not_found(error) from None
-    except UnicodeDecodeError as error:
-        wrapped = PyUnicodeDecodeError(str(error))
-        wrapped.python_error = error
-        raise wrapped from None
-    except ValueError as error:
-        raise _JsSyntaxError(str(error)) from None
-
-
 class PyJsonSchemaUnsupported(_JsError):
-    """`PyJsonSchemaUnsupported` (runtime-ts/src/pyjsonschema.ts): what `checkSchema` throws for a
-    schema it cannot use, here `jsonschema.SchemaError`'s message."""
+    """`PyJsonSchemaUnsupported` (runtime-ts/src/pyjsonschema.ts): what the compiled
+    `schemacheck.checkSchema` raises for a schema it cannot use (J103-D6, F18), its message led by
+    `jsonschema seam: ` as the TypeScript constructor leads it."""
 
     _js_name = "PyJsonSchemaUnsupported"
     name = "PyJsonSchemaUnsupported"
 
+    def __init__(self, message=_JS_UNDEFINED, *_):
+        text = "" if message is _JS_UNDEFINED else _js_str(message)
+        _JsError.__init__(self, "jsonschema seam: " + text)
+
 
 def check_schema(schema, *_):
-    """`checkSchema` (runtime-ts/src/pyjsonschema.ts): Python is the reference,
-    `jsonschema.validators.validator_for(s).check_schema(s)` as `shiftwork.py`'s
-    `_accounting_schema` called it (a tagged schema untagged); a `SchemaError` is
-    `PyJsonSchemaUnsupported`."""
+    """`checkSchema` (runtime-ts/src/pyjsonschema.ts, which re-exports `schemacheck.ts`'s): the
+    generated `schemacheck.check_schema` (J103-D6, F18), the schema as tagged as the TypeScript
+    hands it, so a shape the port refuses is refused in the port's words. A schema it accepts is
+    then checked against `jsonschema`'s metaschema as before (`shiftwork.py`'s
+    `_accounting_schema`), as a backstop: since J103-DX (F4 (ii)) the generated check refuses every
+    shape the metaschema types (`{"title": 3}`, `{"prefixItems": []}` included), so only a `format`
+    a checker of this environment asserts (none installed here) could still reach it, never
+    handing `schema_error` a schema its engine would refuse."""
     import jsonschema as _jsonschema
 
+    from . import schemacheck as _schemacheck
+
+    _schemacheck.check_schema(schema)
     if isinstance(schema, dict) and set(schema) <= {"t", "v"} and "t" in schema:
         schema = _untagged(schema)
     try:
@@ -5430,23 +5413,6 @@ def check_schema(schema, *_):
     except _jsonschema.SchemaError as error:
         raise PyJsonSchemaUnsupported(str(error)) from None
     return _JS_UNDEFINED
-
-
-def experiment_spent(lines, unit_id, *_):
-    """`spent` (runtime-ts/src/experiment.ts): `bantamkit.experiment.spent`, to which the TypeScript
-    is held (`--suite shiftwork`, experimentation). Its lines are `exactLine`'s (a top-level int an
-    exact BigInt, the rest as `toJs` leaves it), read back as `json.loads` gave them to the
-    reference; the answer's ints are BigInts, as the port's `bigint`s, and None stays null."""
-    from ..experiment import spent as _spent
-
-    native = []
-    for line in lines:
-        if isinstance(line, dict):
-            native.append({k: (v.value if type(v) is _JsBigInt else v) for k, v in line.items()})
-        else:
-            native.append(line)
-    used = _spent(native, unit_id)
-    return {k: (None if v is None else _JsBigInt(v)) for k, v in used.items()}
 
 
 def py_resolve_target(path, *_):
@@ -6394,6 +6360,204 @@ def su_exited_non_zero(code, *_):
 def su_join_lines(lines, *_):
     """`joinLines(lines)`: `"\\n".join(lines)`."""
     return "\n".join(lines)
+
+
+# J103-D5 (#316 G11): `contractseams.ts`, the CPython builtins `contractrender.ts` applies to a
+# caller's values. Each Python half IS the builtin, so every answer and refusal is CPython's own.
+
+
+def cr_str(value, *_):
+    """`pyStr(v)`: `str(v)` (a field of a contract template, `format(v, "")` for every builtin)."""
+    return str(value)
+
+
+def cr_bool(value, *_):
+    """`pyBool(v)`: `bool(v)`."""
+    return bool(value)
+
+
+def cr_iter(value, *_):
+    """`pyIter(v)`: `list(v)` (a dict its keys, a string its code points)."""
+    return list(value)
+
+
+def cr_len(value, *_):
+    """`pyLen(v)`: `len(v)`."""
+    return len(value)
+
+
+def cr_item(value, key, *_):
+    """`pyItem(v, key)`: `v[key]`."""
+    return value[key]
+
+
+def cr_get(value, key, fallback, *_):
+    """`pyGet(v, key, fallback)`: `v.get(key, fallback)`."""
+    return value.get(key, fallback)
+
+
+def cr_hashable(value, *_):
+    """`pyHashable(v)`: `hash(v)` (a dict key, `dict.pop`), its answer unused."""
+    hash(value)
+
+
+def cr_add(left, right, *_):
+    """`pyAdd(a, b)`: `a + b`."""
+    return left + right
+
+
+def cr_sub(left, right, *_):
+    """`pySub(a, b)`: `a - b`."""
+    return left - right
+
+
+def cr_eq(left, right, *_):
+    """`pyEq(a, b)`: `a == b`, as the `if` that reads it takes it."""
+    return bool(left == right)
+
+
+def cr_int(value, *_):
+    """`pyInt(v)`: `int(v)`."""
+    return int(value)
+
+
+def cr_str_join(separator, items, *_):
+    """`pyStrJoin(sep, items)`: `sep.join(items)`."""
+    return separator.join(items)
+
+
+def cr_unpack3(value, *_):
+    """`pyUnpack3(v)`: `a, b, c = v`, as a list of the three."""
+    first, second, third = value
+    return [first, second, third]
+
+
+def cr_json_dumps(value, *_):
+    """`pyJsonDumps(v)`: `json.dumps(v)`."""
+    return _json.dumps(value)
+
+
+# ---------------------------------------- J103-D6 (#316 G11): schema_error and the schema check
+
+
+class PyJsonSchemaRefusal(_JsError):
+    """`PyJsonSchemaRefusal` (runtime-ts/src/pyjsonschema.ts): a schema the validator will not
+    resolve, ANSWERED as its sentence by the compiled `schema_error` (#125)."""
+
+    _js_name = "PyJsonSchemaRefusal"
+    name = "PyJsonSchemaRefusal"
+
+
+class PyBuiltinValueError(_JsError, ValueError):
+    """`PyBuiltinValueError` (runtime-ts/src/contractseams.ts): CPython's `ValueError` with JS's
+    Error face (J103-D6, C10), so a compiled `catch` holds it and `except ValueError` outside holds
+    it; its class name is `ValueError`. `extract_json`'s `no JSON object found in output`, and the
+    `ValueError` (not a `JSONDecodeError`) CPython's JSON decoder raises, carried as `python_error`."""
+
+    _js_name = "PyBuiltinValueError"
+    name = "ValueError"
+
+    def __reduce__(self):
+        # J103-DX (F2): `pickle` finds a class by `__module__` and `__name__`, which name the
+        # builtin here, so the default reduction is refused; pickle as the builtin it stands for,
+        # with the same `args` (and so the same `str()` and `repr()`), as 0.40's builtin pickled.
+        return (ValueError, self.args)
+
+
+PyBuiltinValueError.__module__ = "builtins"
+PyBuiltinValueError.__name__ = PyBuiltinValueError.__qualname__ = "ValueError"
+
+
+def _json_value_error(error):
+    # A `ValueError` out of `json` as the compiled code catches it: `PyJSONDecodeError` for a
+    # malformed text, `PyBuiltinValueError` for any other (an int past 4,300 digits), each carrying
+    # CPython's error as `python_error`.
+    wrapped = (
+        PyJSONDecodeError(str(error))
+        if isinstance(error, _json.JSONDecodeError)
+        else PyBuiltinValueError(str(error))
+    )
+    wrapped.python_error = error
+    return wrapped
+
+
+def cr_json_loads(text, *_):
+    """`pyJsonLoads` (runtime-ts/src/contractseams.ts): `json.loads(text)` as `schema_error` read a
+    model's output (`stdlib312.json_loads`, CPython's own depth), as a `JsonDocument`: the value
+    itself (J103-D7; no compiled code reads into one, and `cr_document_failure` hands it to
+    `jsonschema` as it is)."""
+    try:
+        return _stdlib312().json_loads(text)
+    except ValueError as error:
+        raise _json_value_error(error) from None
+
+
+def cr_json_document(value, *_):
+    """`jsonDocument` (runtime-ts/src/contractseams.ts, J103-D7): a decoded `PyValue` as a
+    `JsonDocument`, the value untagged (what `cr_json_loads` holds for the same text)."""
+    return _untagged(value)
+
+
+def cr_document_failure(document, schema, draft, *_):
+    """`documentFailure` (runtime-ts/src/contractseams.ts, J103-D7): `schema_failure` over a
+    `JsonDocument`, which is the untagged instance itself: `contract._schema_failure` over it and
+    the untagged schema, the error `best_match` chooses as `{path, message, instance}` (the
+    instance tagged), or None."""
+    from ..contract import _schema_failure
+
+    found = _schema_failure(document, _untagged(schema), draft)
+    if found is None:
+        return None
+    path, message, value = found
+    return {"path": path, "message": message, "instance": _tagged(value)}
+
+
+# J103-D7: one decoder for every call (`raw_decode` keeps no state between calls).
+_RAW_DECODER = _json.JSONDecoder()
+
+
+def raw_decode(text, *_):
+    """`rawDecode` (runtime-ts/src/pyjson.ts): `json.JSONDecoder().raw_decode(text)` as
+    `extract_json` calls it (`stdlib312.json_raw_decode`), the value tagged as `parse_json` tags
+    it; a malformed text is `PyJSONDecodeError` carrying CPython's error, any other `ValueError`
+    (an int past 4,300 digits) the builtin, as `json` raises it."""
+    if not isinstance(text, str):
+        raise TypeError("ts2py: rawDecode of anything but a string is outside the subset")
+    try:
+        value, end = _stdlib312().json_raw_decode(_RAW_DECODER, text)
+    except ValueError as error:
+        raise _json_value_error(error) from None
+    return [_tagged(value), end]
+
+
+def py_re_pattern_error(pattern, *_):
+    """`pyRePatternError` (runtime-ts/src/pyjsonschema.ts): `contract._re_pattern_error`, the
+    message `re.compile` refuses `pattern` with, or None (FORCED: `re` against its port)."""
+    from ..contract import _re_pattern_error
+
+    return _re_pattern_error(pattern)
+
+
+def py_re_pattern_unsupported(pattern, *_):
+    """`pyRePatternUnsupported` (runtime-ts/src/pyjsonschema.ts): `contract._pattern_unsupported`
+    (FORCED: `re` against its port)."""
+    from ..contract import _pattern_unsupported
+
+    return _pattern_unsupported(pattern)
+
+
+def schema_failure(instance, schema, draft, *_):
+    """`schemaFailure` (runtime-ts/src/pyjsonschema.ts): `contract._schema_failure`, the
+    `jsonschema` engine over the untagged instance and schema (FORCED: the library against its
+    port); the error `best_match` chooses as `{path, message, instance}` (the instance tagged), or
+    None."""
+    from ..contract import _schema_failure
+
+    found = _schema_failure(_untagged(instance), _untagged(schema), draft)
+    if found is None:
+        return None
+    path, message, value = found
+    return {"path": path, "message": message, "instance": _tagged(value)}
 
 
 # #351 (J101-1): runtime-ts/src/lockhost.ts, what the checkpoint lock asks of the host.

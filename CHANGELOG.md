@@ -728,7 +728,6 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `RecursionError` traceback, get the same answers. On Python 3.11 `--install`,
     `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested
     too deeply (entry 106), where it died with a `RecursionError` traceback.
-
 150. **The memory CLI calls itself `bantamkit-memory`** (#316, J103-A1; under the owner's 1.0.0
     definition of 2026-12-11 the old name was a packaging choice, not a difference the platform
     forces). Its help and usage line read `usage: bantamkit-memory [-h] …` (`usage: bantamkit-memory
@@ -1130,6 +1129,173 @@ is data loss). No file that read before reads differently.
     saved now reads (it was refused, `no 'type' at the top level`), a link `x---` no longer turns the
     body into `---\n\nb`, and a file the store refuses (an anchor, a tag) is refused as malformed
     (it was read).
+220. **`experiment.rank` raises a subclass of the builtin `KeyError` / `TypeError`** (#316 G11,
+    J103-D2: `bantamkit.experiment` is compiled from `runtime-ts/src/experiment.ts`). Its answers
+    are 0.40's: `rank([{"id": "a", "sha": "x"}, ...], "minimize")` raises `KeyError('score')`, an
+    entry without `id` `KeyError('id')`, a list entry `TypeError('list indices must be integers or
+    slices, not str')`, a `None` entry `TypeError("'NoneType' object is not subscriptable")`, a
+    `str` id tied with an `int` id `TypeError("'<' not supported between instances of 'int' and
+    'str'")`, and int ids sort as numbers. Same `str()`, `repr()`, `args` and class name, and
+    `except KeyError` / `except TypeError` still catch them; only `type(e) is KeyError` (or
+    `TypeError`), true in 0.40, is now false: the class is a subclass that also carries the npm
+    package's Error face (`name`, `message`). It pickles as the builtin, as 0.40's did
+    (J103-DX): `pickle.loads(pickle.dumps(e))` is a `KeyError` / `TypeError` with the same `args`.
+    The npm package now gives the same answers (*Changed (npm)*, entry 90).
+221. **`bantamkit.assets`'s `AssetNotFound`, and `load_tool`'s `KeyError` / `TypeError`, are
+    classes of the generated module** (#316 G11, J103-D3: `bantamkit.assets` is compiled from
+    `runtime-ts/src/assets.ts`). Every loader returns the value 0.40 returned and raises the error
+    0.40 raised, with the same `str()`, `repr()`, `args` and class name (measured over the shipped
+    pack, J99-1's loader pack, 300 JSON bodies and 500 `BANTAMKIT_ASSETS` spellings); `assets_root()`
+    is still a `pathlib.Path`, a malformed JSON asset still raises `json.JSONDecodeError` and a
+    non-UTF-8 one `UnicodeDecodeError`. Only the class hierarchy moved: `AssetNotFound` is now
+    `bantamkit._generated.assets.AssetNotFound` (still a `BantamError`, still importable from
+    `bantamkit.assets`), and `load_tool`'s `KeyError('name')` / `TypeError(...)` over a manifest
+    without a key or not an object is a subclass of the builtin class (`except KeyError` still
+    catches it; `type(e) is KeyError` is now false); it pickles as the builtin, as 0.40's did
+    (J103-DX: a `KeyError` / `TypeError` with the same `args`). The npm package now gives the same
+    answers (*Changed (npm)*, entries 91-93).
+222. **A pack contract outside the reader's subset is refused** — a breaking change for a contract
+    (`BANTAMKIT_ASSETS=<pack>`, `contracts/<name>.yaml`) written in YAML the shipped contract does
+    not use (#316 G11 C1, J103-D4: `load_contract` reads the contract with the subset reader
+    compiled from `runtime-ts/src/contractdoc.ts`, as the npm package reads it; `bantamkit.contract`
+    no longer calls `yaml.safe_load`). What `yaml.safe_load` read and the reader does not now raises
+    `bantamkit.contract.ContractParseError` (a `BantamError`) naming the line: the shipped contract
+    plus `extra: |` and an indented `a block` read `extra` as `"a block\n"` and now raises
+    `line 91 opens a block scalar or an empty value, which is outside this reader`; a contract led
+    by a UTF-8 BOM read and now raises `line 1 is not a root "key: value" entry, which is outside
+    this reader`; `extra: 5` read `5` and now raises `line 91 is a plain scalar resolving to
+    tag:yaml.org,2002:int, and every contract value is a string; that is outside this reader`. The
+    same for `---` / `...` markers, folded scalars, single quotes, flow collections, anchors and
+    aliases, quoted keys, a value over two lines, `~` / `yes` / a date, and `extra: #x` (YAML's
+    `None`). The subset, shape by shape, is in `docs/porting.md` (*J103-D4*).
+223. **A malformed pack contract raises `ContractParseError` with one line** (#316 G11 C2, C3,
+    J103-D4). It raised PyYAML's `ScannerError` / `ParserError` / `ComposerError` with a
+    multi-line sentence; `extra: "\q"` raised `while scanning a double-quoted scalar ... found
+    unknown escape character 'q' ...` and now raises `ContractParseError: line 91 has an unknown
+    escape \q, which is outside this reader`; `extra: a: b` raised `mapping values are not allowed
+    here ...` and now raises `line 91 has ': ' or a final ':' inside a plain value, which is outside
+    this reader`; `extra:<TAB>"v"` raised `found character '\t' that cannot start any token ...`
+    and now raises `line 91 has a tab outside a double-quoted value or a comment, which is outside
+    this reader`. `except yaml.YAMLError` no longer catches a contract refusal; `except
+    BantamError` does.
+224. **A contract key is its text, and a contract value breaks a line only at `\n`** (#316 G11 C4,
+    J103-D4). `yes: "a yes key"` read the key `True` and now reads the key `"yes"` (`1:`, `null:`,
+    `on:` the same: the key is the string written); `extra: "a<U+0085>b"` read `"a b"` (PyYAML
+    folded U+0085 to a space) and now reads `"a\x85b"`.
+225. **An empty or comment-only contract names the missing keys, and a contract that is not a
+    mapping is refused** (#316 G11 C5, J103-D4). An empty file, or one holding only comments, raised
+    `TypeError: argument of type 'NoneType' is not iterable` and now raises `BantamError: contract
+    'default' missing key(s): schema_instruction, schema_retry, ...`; `- a` / `- b` raised that
+    `BantamError` and now raises `ContractParseError: line 1 is not a root "key: value" entry,
+    which is outside this reader`. `bantamkit.contract.ContractParseError` is a new public name
+    (npm's `ContractParseError`, the same class on both runtimes), and the `missing key(s)`
+    `BantamError` is now raised by the generated module: a subclass of `BantamError` carrying the
+    npm package's Error face (`except BantamError` catches it as before; `type(e) is BantamError`
+    is now false). The npm package gives the same answers (*Changed (npm)*, entries 94 and 95).
+226. **A contract template holds `{name}` fields only, and a template it cannot fill raises one
+    `BantamError` naming it** (#316 G11 C6, J103-D5: the renderers are compiled from
+    `runtime-ts/src/contractrender.ts`, as the npm package renders; `bantamkit.contract` no longer
+    calls `str.format`). A pack template (`BANTAMKIT_ASSETS=<pack>`) that `str.format` filled with
+    a conversion, a format spec, an index or an attribute is refused: `parse_error: "got
+    {detail!r}"` rendered `got 'D'` and now raises `BantamError: contract template 'parse_error'
+    wants field 'detail!r'`; `{detail:>12}` rendered `got            D`, `{detail[0]}` `got D`
+    (both now `wants field ...`). What raised a builtin error raises that one sentence: `{nope}`
+    (`KeyError: 'nope'`), `{0}` and `{}` (`IndexError: Replacement index 0 out of range ...`),
+    `{detail.x}` (`AttributeError`) now raise `contract template 'parse_error' wants field '<the
+    text between the braces>'`; a lone `}` (`ValueError: Single '}' encountered in format string`)
+    now `contract template 'parse_error' has an unmatched '}'`, a lone `{` `... has an unmatched
+    '{'`. `{{` and `}}` are a brace, as before; a value is never re-read for braces. The shipped
+    contract renders every sentence as before. The `BantamError` is the generated module's
+    subclass (`except BantamError` catches it; `type(e) is BantamError` is false). A breaking
+    change for a pack template outside `{name}`.
+227. **A renderer asked for a contract key the contract does not hold raises `BantamError:
+    contract missing key: <key>`** (#316 G11 C8, J103-D5; the npm package's sentence). It raised
+    `KeyError`: `document_page(..., next_key="nope")` raised `KeyError: 'nope'` and now raises
+    `BantamError: contract missing key: nope`; a pack contract without
+    `bantamkit_read_unknown_part` the same. Every other answer of the renderers is as before,
+    the record errors included (`document_manifest` over an omission without `size` still raises
+    `KeyError: 'size'`).
+228. **A caller schema the schema check refuses raises `PyJsonSchemaUnsupported` with the npm
+    package's sentence, not `jsonschema.SchemaError`** (#316 G11 F18, J103-D6: `schema_error`,
+    `extract_json` and the schema check are compiled from `runtime-ts/src/contract.ts` and
+    `schemacheck.ts`; the engine is still `jsonschema`). The refusal bit is unchanged; the class and
+    the words moved. `schema_error('{"a": 1}', {"required": "a"})` raised `SchemaError: 'a' is not
+    of type 'array'` followed by the metaschema path, and now raises `PyJsonSchemaUnsupported:
+    jsonschema seam: the schema: required must be an array, got str`; a pattern `re` cannot compile
+    (`{"pattern": "("}`) raised `SchemaError: '(' is not a 'regex'` and now `... jsonschema seam:
+    pattern "(" is not a regular expression: missing ), unterminated subpattern`. What raised a
+    builtin error raises that class too: a schema that is neither an object nor a boolean (`3`,
+    `null`: `TypeError: argument of type 'int' is not iterable`) now `jsonschema seam: the schema
+    must be an object or a boolean, got int`; a `$schema` that is not a string (`3`:
+    `AttributeError: 'int' object has no attribute 'decode'`) now `jsonschema seam: $schema must be
+    a string, got int` (`null`, which was read as no `$schema`, `got null`); a repetition past
+    `re`'s bound (`a{4294967296}`: `OverflowError: the repetition number is too large`) now
+    `jsonschema seam: OverflowError: the repetition number is too large`. `validate_json` records
+    the class `PyJsonSchemaUnsupported` in the event log where it recorded `SchemaError`. A breaking
+    change for `except jsonschema.SchemaError` around `schema_error`; `PyJsonSchemaUnsupported`
+    (`bantamkit.contract.PyJsonSchemaUnsupported`) is an `Exception`, not a `ValueError`. A schema only `jsonschema`'s metaschema refuses
+    (`{"title": 3}`, `{"prefixItems": []}`) still raised `SchemaError`; since J103-DX it is refused
+    the same way (entry 230).
+229. **A refusal quoting a schema value spells a non-ASCII character as itself** (#316 G11,
+    J103-D6; the npm package's sentence). `schema_error("true", {"$ref": "é"})` answered `the
+    reference "\u00e9" cannot be resolved: ...` and now `the reference "é" cannot be resolved:
+    ...`; the same for the draft-3 `$schema`, a pointer to nowhere and an unknown anchor.
+230. **A caller schema only `jsonschema`'s metaschema refused raises `PyJsonSchemaUnsupported` with
+    the npm package's sentence** (#316 G11, J103-DX, review finding F4 (ii); the generated schema
+    check now types the annotation and content keywords, `prefixItems` and `dependentRequired` as
+    the metaschemas do). `schema_error('{"a": 1}', {"title": 3})` raised `SchemaError: 3 is not of
+    type 'string'` followed by the metaschema path, and now raises `PyJsonSchemaUnsupported:
+    jsonschema seam: the schema: title must be a string, got int`; `{"prefixItems": []}` now `...
+    the schema: prefixItems must be a non-empty array`; `{"dependentRequired": {"a": ["b",
+    "b"]}}` now `... the schema: dependentRequired/a must have unique items, got 'b' twice`; the
+    same for `description`, `$comment`, `examples`, `readOnly`, `writeOnly`, `deprecated`,
+    `contentMediaType`, `contentEncoding`, `contentSchema`, `$vocabulary` and `$recursiveAnchor`,
+    each from the first dialect that types it, at any depth (`{"if": {"title": 3}}` names `if:
+    title`). A schema that was already refused for another keyword is refused for the FIRST
+    keyword in its order the check refuses: `{"title": 3, "minLength": -1}` said `minLength must
+    be a non-negative integer, got -1` and now says `title must be a string, got int`. The refusal
+    bit is unchanged on Python; `shift work`'s accounting schema check is unchanged (it refused
+    these already). A breaking change for `except jsonschema.SchemaError` around `schema_error`.
+231. **A draft-4 schema's lazy `$ref` that is not a string, or `patternProperties` key `re`
+    refuses, raises `PyJsonSchemaUnsupported` with the npm package's sentence** (#316 G11, J103-DX,
+    review finding F4 (iii)). Draft 4's metaschema types neither, so both reach the engine only
+    when an instance does. `schema_error('{"a": 1}', {"$schema": ".../draft-04/schema#", "$ref":
+    3})` raised `AttributeError: 'int' object has no attribute 'startswith'` out of `referencing`,
+    and now raises `PyJsonSchemaUnsupported: jsonschema seam: $ref must be a string, got int`
+    (`null`, `float`, `bool`, `list`, `dict` likewise); `{"patternProperties": {"[a-": {}}}` under
+    draft 4 met by a property raised `re.error: unterminated character set at position 0`, and now
+    raises `PyJsonSchemaUnsupported: jsonschema seam: pattern "[a-" is not a regular expression:
+    unterminated character set`. A `$ref` no instance reaches and a key no property meets still
+    answer as before.
+232. **A `$ref` cycle is answered, not raised** (#316 G11, J103-DX, review finding F4 (iv)).
+    `schema_error("null", {"$ref": "#"})` (any `$ref` that leads back to a schema applied to the
+    same value, under every dialect) raised `RecursionError: maximum recursion depth exceeded` and
+    now returns `the schema refers back to itself without moving into the output (a $ref cycle such as {"$ref": "#"}), or nests deeper than this validator follows, so no output can be checked against it`; a schema nested past the interpreter's recursion limit returns the same.
+    `validate_json` answers it as it answers a reference to nowhere.
+233. **`python -m bantamkit.memory`'s read commands no longer create the store's directories**
+    (#316 G11, J103-DX, the driver's row 2). `status`, `list`, `lint`, `archived` and `candidates`
+    without `--apply` open the store with `create=False`: a store that is not there reads as empty
+    (`facts: 0`, exit 0) and nothing is made, where they ran `mkdir` (and wrote `.bantamkit/.gitignore`)
+    first. So `status --store /`, which said `memory store is not writable: /: Read-only file system;
+    ...` and exited 1, now answers. The write commands (`compact`, `merge`, `archive`, `restore`,
+    `candidates --apply`) still create the store, and at `/` still refuse with that sentence.
+234. **`schema_error` no longer runs `jsonschema`'s `check_schema` after the compiled schema check**
+    (#316 G11, J103-DX, the driver's row 3). Since entry 230 the compiled check refuses every shape
+    the metaschemas type, and the metaschema refused none of the 3,937 schemas of J103-D6's corpus
+    the compiled check passed, so the second check was cost only: validate-small (pure Python,
+    best of 7) 0.117 ms at J103-D8, 0.012 ms now. What it could still refuse is a `format` a checker
+    installed beside `jsonschema` asserts (`$id` or `$ref` not a URI with `rfc3987` installed): such
+    a schema now validates, as the npm package (which checks no format there) does, where it
+    raised `jsonschema.SchemaError`.
+235. **A pack JSON asset nested more than 512 levels is refused by every loader** (#316 G11 A3,
+    J103-DM; the limit and the sentence family of entry 167, which refused a tool manifest).
+    `load_schema("<name>")` over a schema nested past `PARSE_JSON_DEPTH` raises `ValueError: schema
+    asset <path> is nested too deeply (more than 512 levels), so this refuses to read it` before
+    the file is parsed: it read 513 and 2,000 levels and raised `RecursionError: maximum recursion
+    depth exceeded while decoding a JSON array from a unicode string` at 100,000 (measured on
+    14097e6c, CPython 3.12.13). `load_tool` and `load_tool_asset` keep entry 167's `ValueError:
+    tool asset <path> is nested too deeply ...`, now raised by the generated loader (J103-D3) for
+    both; 512 levels are still read.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1623,6 +1789,81 @@ Node v26.13.0, with the same input:
     declaration`. Not visible through `extract`, which words both as the file's `not well-formed
     XML` sentence on both packages.
 
+50. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). Entries 50
+    to 56 are the Python package's entries 120 to 126, the same change on the same input. `clockOut`
+    on the working directory took `<cwd>.lock` in its PARENT before the read refused the path:
+    when another writer held a file of that name it waited `LOCK_WAIT_MS` (5 s) and answered
+    `checkpoint locked by another clock-out, nothing written: <parent>/<cwd>.lock`, and otherwise
+    created and removed that file. It now answers `checkpoint unreadable: [Errno 21] Is a
+    directory: '.'` at once, the answer it gave without such a file, and touches nothing outside
+    the directory. `draft` with `checkpoint` `.` or `./` answers `checkpoint . already exists;
+    shiftwork_draft never overwrites a job` at once, where it answered the lock sentence.
+51. **A lock whose holder line cannot be written is removed** (#351 item 5). When writing the pid
+    into a new `<checkpoint>.lock` failed (`ENOSPC`, `EIO`), `clockOut` and `draft` raised
+    `Error: ENOSPC: no space left on device, write` and left the lock behind, so every writer was
+    refused for the next 30 s. The lock is now removed and the call is refused with nothing
+    written (entry 300).
+52. **A lock is judged by its holder first** (#351 item 2). A lock now holds
+    `<pid>\n<host>\n<16 hex>\n` (0.40 wrote `<pid>\n`; the first line is still the pid). A lock
+    that names this host and a pid no process holds (`kill(pid, 0)` answers ESRCH) is a dead
+    holder's and is taken over at once, where 0.40 waited 5 s and answered `checkpoint locked
+    by another clock-out, nothing written: <lock>` for the 30 s after the holder died. Any other
+    lock is judged by its age, as before. A 0.40 lock (`<pid>\n`) whose pid is alive on this host
+    is given ten stale windows (5 minutes), where 0.40 took it over after one (30 s): between the
+    two, `clockOut` now answers the lock sentence. Windows never asks about a pid (age alone).
+53. **A writer whose lock was taken writes nothing** (#351 item 3). A clock-out whose lock was
+    taken over while it ran (it was frozen past the window, or a 0.40 waiter took it) renamed
+    its checkpoint over the other writer's, answered `ok`, and then removed the OTHER writer's
+    lock. It now answers `checkpoint lock lost to another clock-out, last log line uncommitted:
+    <lock>` (a new sentence), writes no checkpoint, marks its accounting line `uncommitted` as a
+    failed write does (so the retry is accepted), and leaves the other writer's lock. A stale lock
+    is taken over by one waiter at a time (`<lock>.steal`, created exclusively), so two waiters
+    no longer both hold it: 8 processes on a dead holder's lock lost 6 of 8 updates on 0.40.0.
+    The check and the rename are two steps: on one host a holder frozen between them keeps its
+    lock (entry 57); a holder on another host sharing the directory (NFS) frozen there past
+    30 s can still overwrite the writer that took its lock (`docs/shiftwork.md`, *Known limits*).
+54. **A clock-out longer than 30 s keeps its lock** (#351 item 4). The holder refreshes the lock's
+    mtime every 10 s from a thread of its own; another writer now waits and answers the lock
+    sentence, where 0.40 took the lock over after 30 s and one of the two updates was lost. A
+    holder that is stopped (Ctrl-Z, a debugger, a paused VM) stops refreshing too; on its own host
+    it keeps the lock for ten windows (5 minutes, entry 57), on another host for one.
+55. **A killed writer's temp file is removed** (#351 item 6). Under the lock, `clockOut` and
+    `draft` remove `<checkpoint>.<pid>.<8 hex>.tmp` files of their own checkpoint whose writer's
+    pid is gone or that are older than 30 s; 0.40 left them forever. Another checkpoint's temps,
+    names off that pattern and directories are left alone.
+56. **The checkpoint is fsynced before it is renamed** (#351 item 1). `clockOut` and `draft`
+    fsync each temp before the rename and the directory after it (POSIX; Windows syncs the file
+    only), so a power cut after the rename no longer leaves an empty checkpoint where the drive
+    honours a flush (libuv's `F_FULLFSYNC` on macOS). An fsync that fails answers
+    `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
+    the sentence a failed write already gave, and the checkpoint is unchanged.
+57. **A live holder on this host is not taken by its age** (#351, J101-X; the Python package's entry
+    127). A lock naming this host and a pid that is alive was taken over once it was older than 30
+    s, so a holder frozen (Ctrl-Z, a debugger, a paused VM) after its last check and before its
+    rename overwrote the update of the writer that took it: both answered `ok` and one update was
+    gone (7 of 8 trials, J101-R). Such a lock is now waited on for ten stale windows (5 minutes)
+    since its holder last refreshed it; each writer answers `checkpoint locked by another clock-out,
+    nothing written: <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a
+    pid reused by another process, and the taker removes the old holder's temp before it reads, so
+    the holder, if it wakes, answers `checkpoint lock lost to another clock-out, last log line
+    uncommitted: <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable,
+    last log line uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the
+    checkpoint as missing when it was the holder's own temp that had been removed.
+58. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X; the Python
+    package's entry 129). A checkpoint named `yarn` takes `yarn.lock` as its lock, so
+    `clockOut('yarn', ...)` or `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or
+    `Cargo.lock`, `Gemfile.lock`, `flake.lock`) older than 30 s judged it a dead writer's lock and
+    DELETED it, then went on (0.40 did the same); a fresh one made it wait 5 s and answer
+    `checkpoint locked by another clock-out, nothing written: <lock>`. A lock path holding text no
+    clock-out writes (anything but empty, `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one
+    being written) is now refused at once and left as it is: `checkpoint lock is a file no clock-out
+    wrote, nothing written: <lock>` (a new sentence), from `clockOut` and `draft` alike.
+59. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X; the
+    Python package's entry 130). `draft({ checkpoint: 'cp.json/', write: true })` beside an existing
+    `cp.json` overwrote that job (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR)
+    while the rename landed on `cp.json`. It now answers `checkpoint cp.json/ already exists;
+    shiftwork_draft never overwrites a job`, the answer `cp.json` gets, and writes nothing.
+
 60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
     J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that
     compacts puts the first 600 code points of the compact report into `additionalContext`, and
@@ -1728,105 +1969,6 @@ Node v26.13.0, with the same input:
     size under `unknown-language`, the Python package's answer. On e02a96dd it was stat'ed as
     `a.py/` (`ENOTDIR`, size 0).
 
-50. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). Entries 50
-    to 56 are the Python package's entries 120 to 126, the same change on the same input. `clockOut`
-    on the working directory took `<cwd>.lock` in its PARENT before the read refused the path:
-    when another writer held a file of that name it waited `LOCK_WAIT_MS` (5 s) and answered
-    `checkpoint locked by another clock-out, nothing written: <parent>/<cwd>.lock`, and otherwise
-    created and removed that file. It now answers `checkpoint unreadable: [Errno 21] Is a
-    directory: '.'` at once, the answer it gave without such a file, and touches nothing outside
-    the directory. `draft` with `checkpoint` `.` or `./` answers `checkpoint . already exists;
-    shiftwork_draft never overwrites a job` at once, where it answered the lock sentence.
-51. **A lock whose holder line cannot be written is removed** (#351 item 5). When writing the pid
-    into a new `<checkpoint>.lock` failed (`ENOSPC`, `EIO`), `clockOut` and `draft` raised
-    `Error: ENOSPC: no space left on device, write` and left the lock behind, so every writer was
-    refused for the next 30 s. The lock is now removed and the call is refused with nothing
-    written (entry 300).
-52. **A lock is judged by its holder first** (#351 item 2). A lock now holds
-    `<pid>\n<host>\n<16 hex>\n` (0.40 wrote `<pid>\n`; the first line is still the pid). A lock
-    that names this host and a pid no process holds (`kill(pid, 0)` answers ESRCH) is a dead
-    holder's and is taken over at once, where 0.40 waited 5 s and answered `checkpoint locked
-    by another clock-out, nothing written: <lock>` for the 30 s after the holder died. Any other
-    lock is judged by its age, as before. A 0.40 lock (`<pid>\n`) whose pid is alive on this host
-    is given ten stale windows (5 minutes), where 0.40 took it over after one (30 s): between the
-    two, `clockOut` now answers the lock sentence. Windows never asks about a pid (age alone).
-53. **A writer whose lock was taken writes nothing** (#351 item 3). A clock-out whose lock was
-    taken over while it ran (it was frozen past the window, or a 0.40 waiter took it) renamed
-    its checkpoint over the other writer's, answered `ok`, and then removed the OTHER writer's
-    lock. It now answers `checkpoint lock lost to another clock-out, last log line uncommitted:
-    <lock>` (a new sentence), writes no checkpoint, marks its accounting line `uncommitted` as a
-    failed write does (so the retry is accepted), and leaves the other writer's lock. A stale lock
-    is taken over by one waiter at a time (`<lock>.steal`, created exclusively), so two waiters
-    no longer both hold it: 8 processes on a dead holder's lock lost 6 of 8 updates on 0.40.0.
-    The check and the rename are two steps: on one host a holder frozen between them keeps its
-    lock (entry 57); a holder on another host sharing the directory (NFS) frozen there past
-    30 s can still overwrite the writer that took its lock (`docs/shiftwork.md`, *Known limits*).
-54. **A clock-out longer than 30 s keeps its lock** (#351 item 4). The holder refreshes the lock's
-    mtime every 10 s from a thread of its own; another writer now waits and answers the lock
-    sentence, where 0.40 took the lock over after 30 s and one of the two updates was lost. A
-    holder that is stopped (Ctrl-Z, a debugger, a paused VM) stops refreshing too; on its own host
-    it keeps the lock for ten windows (5 minutes, entry 57), on another host for one.
-55. **A killed writer's temp file is removed** (#351 item 6). Under the lock, `clockOut` and
-    `draft` remove `<checkpoint>.<pid>.<8 hex>.tmp` files of their own checkpoint whose writer's
-    pid is gone or that are older than 30 s; 0.40 left them forever. Another checkpoint's temps,
-    names off that pattern and directories are left alone.
-56. **The checkpoint is fsynced before it is renamed** (#351 item 1). `clockOut` and `draft`
-    fsync each temp before the rename and the directory after it (POSIX; Windows syncs the file
-    only), so a power cut after the rename no longer leaves an empty checkpoint where the drive
-    honours a flush (libuv's `F_FULLFSYNC` on macOS). An fsync that fails answers
-    `checkpoint unwritable, last log line uncommitted: [Errno 5] Input/output error: '<path>'`,
-    the sentence a failed write already gave, and the checkpoint is unchanged.
-57. **A live holder on this host is not taken by its age** (#351, J101-X; the Python package's entry
-    127). A lock naming this host and a pid that is alive was taken over once it was older than 30
-    s, so a holder frozen (Ctrl-Z, a debugger, a paused VM) after its last check and before its
-    rename overwrote the update of the writer that took it: both answered `ok` and one update was
-    gone (7 of 8 trials, J101-R). Such a lock is now waited on for ten stale windows (5 minutes)
-    since its holder last refreshed it; each writer answers `checkpoint locked by another clock-out,
-    nothing written: <lock>` after 5 s, as for any held lock. Past the ten windows it is taken as a
-    pid reused by another process, and the taker removes the old holder's temp before it reads, so
-    the holder, if it wakes, answers `checkpoint lock lost to another clock-out, last log line
-    uncommitted: <lock>` and writes nothing. That sentence also replaces `checkpoint unwritable,
-    last log line uncommitted: [Errno 2] No such file or directory: '<checkpoint>'`, which named the
-    checkpoint as missing when it was the holder's own temp that had been removed.
-58. **A file beside the checkpoint that is not a lock is never removed** (#351, J101-X; the Python
-    package's entry 129). A checkpoint named `yarn` takes `yarn.lock` as its lock, so
-    `clockOut('yarn', ...)` or `draft(checkpoint='yarn')` beside a user's `yarn.lock` (or
-    `Cargo.lock`, `Gemfile.lock`, `flake.lock`) older than 30 s judged it a dead writer's lock and
-    DELETED it, then went on (0.40 did the same); a fresh one made it wait 5 s and answer
-    `checkpoint locked by another clock-out, nothing written: <lock>`. A lock path holding text no
-    clock-out writes (anything but empty, `<pid>\n`, `<pid>\n<host>\n<16 hex>\n` or a prefix of one
-    being written) is now refused at once and left as it is: `checkpoint lock is a file no clock-out
-    wrote, nothing written: <lock>` (a new sentence), from `clockOut` and `draft` alike.
-59. **A draft to an existing job spelled with a trailing slash is refused** (#351, J101-X; the
-    Python package's entry 130). `draft({ checkpoint: 'cp.json/', write: true })` beside an existing
-    `cp.json` overwrote that job (0.40 did too): the existence test saw no `cp.json/` (ENOTDIR)
-    while the rename landed on `cp.json`. It now answers `checkpoint cp.json/ already exists;
-    shiftwork_draft never overwrites a job`, the answer `cp.json` gets, and writes nothing.
-300. **A lock that cannot be written refuses the call** (#351, J101-X; the Python package's entry
-     131). When the pid line could not be written into a new lock (`ENOSPC`, `EIO`, `EDQUOT`), entry
-     51 removed the lock and went on UNLOCKED, landing `ok` when the checkpoint write then
-     succeeded, with no protection from a writer that did hold the lock. `clockOut` and `draft` now
-     answer `checkpoint lock unwritable, nothing written: <lock>` (a new sentence) and write
-     nothing. A disk that is full refuses the lock's create itself, which still goes on to the write
-     that names the cause: `checkpoint unwritable, last log line uncommitted: [Errno 28] No space
-     left on device: '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not
-     permitted: '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with
-     `chflags uchg`).
-301. **A checkpoint path that names a directory takes no lock** (#351, J101-X; the Python package's
-     entry 132). Entry 50 for `..`, `a/..`, an existing directory and a link to one: `clockOut` took
-     `<parent>.lock` beside the directory and swept that directory for temps before the read refused
-     the path, so a held file of that name made it wait 5 s and answer `checkpoint locked by another
-     clock-out, nothing written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a
-     directory: '..'` at once, the answer it gave otherwise, and touches nothing; `draft` answers
-     its `already exists` at once. A draft to `a/..` where `a` did not exist wrote its briefs and
-     then answered `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers
-     `checkpoint a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
-302. **A draft whose lock was taken writes no checkpoint** (#351, J101-X; the Python package's entry
-     133). `draft` renamed its checkpoint without checking that it still held the lock, so a draft
-     frozen past the stale window could land over a job another writer had made meanwhile. It now
-     checks, as `clockOut` does, and answers `checkpoint lock lost to another clock-out, checkpoint
-     not written: <lock>` (a new sentence) with the briefs it wrote in `written`.
-
 Entries 75 and 76 come with the grants config read moving to one reader on both packages (owner
 ruling R5, #316, J103-B2):
 
@@ -1880,6 +2022,224 @@ Entry 77 comes with the same store change on both packages (#316, J103-B3, J102-
 84. **The grants config reader refuses what it misread** (J103-BX), as the Python package (its entry
     207): an unsupported double-quoted escape, an anchor, alias or tag opening a value or item, a
     nested sequence item and a `-` before a no-break space, each read as a path before.
+
+90. **`rank` answers as the Python package** (#316 G11 X1, J103-D2; direction Python's, accepted
+    as Q10 on 2026-12-11; `experiment.ts` is the one source both packages run). Over
+    `rank(entries, 'minimize')`: an entry without `score` was ranked as if it scored 0 (`[{"id":
+    "b", "score": "-1", ...}, {"id": "a", "sha": "x"}]`) and now throws `KeyError: 'score'`; an
+    entry without `id` threw `TypeError: b is not iterable` and now throws `KeyError: 'id'`; ids
+    `2` and `1` threw `TypeError: a is not iterable` and now sort as numbers (`1`, then `2`); a
+    list entry (`[[1], {...}]`) was ranked and now throws `TypeError: list indices must be
+    integers or slices, not str`; a `null` entry threw `TypeError: Cannot read properties of null
+    (reading 'score')` and now throws `TypeError: 'NoneType' object is not subscriptable`; a
+    string id tied with a numeric id threw `TypeError: a is not iterable` and now throws
+    `TypeError: '<' not supported between instances of 'int' and 'str'`. Shift work validates its
+    entries before ranking, so only a direct caller of `rank` sees these.
+91. **`assetsRoot()` and every asset loader read `BANTAMKIT_ASSETS` as the Python package does**
+    (#316 G11 A1, J103-D3; `assets.ts` is the one source both packages run). The override is
+    spelled as `pathlib` spells it: `/x//y/` and `/x/y/.` now give `/x/y` (they were returned
+    verbatim), and a `..` is kept and resolved by the OS, through a symlink if there is one (Node's
+    `path.join` dropped `link/..`, so a pack Python could not find was read). A loader over a
+    directory it cannot search now throws `PermissionError: [Errno 13] Permission denied: <path>`,
+    where it said `<kind> asset not found: <path>`. `assetsRoot()` is still a string (JS has no path
+    type; ruled Q3b).
+92. **`loadTool` over a manifest without a key, or that is not an object, throws as the Python
+    package does** (#316 G11 A2, J103-D3). It returned a tool whose fields were `undefined`; it now
+    throws `KeyError: 'name'` (or `'description'`, `'parameters'`), `TypeError: list indices must be
+    integers or slices, not str` for a list, `TypeError: string indices must be integers, not
+    'str'` for a string, and `TypeError: '<type>' object is not subscriptable` for `null` or a
+    number (`NoneType`, `int`, `float`, `bool`).
+93. **A JSON asset is read as CPython's `json` reads it** (#316 G11 A3, J103-D3). `NaN`,
+    `Infinity` and `-Infinity` are read (they were a `SyntaxError`); an integer past 2**53 is the
+    exact `BigInt` (it was rounded: `12345678901234567890` read `12345678901234567000`); a
+    malformed asset still throws a `SyntaxError`, now with CPython's sentence (`Unexpected UTF-8 BOM
+    (decode using utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: line 1 column 10 (char
+    9)`, `Extra data: line 1 column 10 (char 9)`) where it had V8's. The class name stays
+    `SyntaxError` until `shiftwork.ts` reads the refusal as `PyJSONDecodeError`; an asset nested
+    100,000 levels deep still throws `RangeError` (J103-A3's depth limit).
+94. **A pack contract line YAML refuses is refused** (#316 G11 C3, J103-D4; `contractdoc.ts` is
+    the one reader both packages run). `extra: a: b` read `"a: b"` and now throws
+    `ContractParseError: line 91 has ': ' or a final ':' inside a plain value, which is outside this
+    reader`; `extra:<TAB>"v"` read `"v"` and now throws `line 91 has a tab outside a double-quoted
+    value or a comment, which is outside this reader`; `extra: a<U+2028>b` read `"a b"` and now
+    throws `line 91 holds U+2028, a YAML line break, outside a double-quoted value, which is outside
+    this reader`. The same family, each refused in one sentence naming the line: a tab anywhere
+    outside a double-quoted value or a comment (a tab-only line included); U+0085, U+2028 or
+    U+2029 outside a double-quoted value (in a comment too: YAML ends the comment there); a
+    character YAML does not allow (`holds U+0007, a character YAML does not allow`); a plain value
+    opening with `-`, `?` or `:` and a space, or with `%`, `@`, `` ` ``, `,`, `]` or `}` (`opens the
+    value with the YAML indicator '-'`); `extra: #x`, which read `"#x"` (YAML reads a comment, so an
+    empty value); a key over 1024 characters (`has a key over 1024 characters`); a line opening with
+    `- ` or `? `, a key holding ` #`, a line of no-break spaces, and a UTF-8 BOM before a comment
+    line (`is not a root "key: value" entry`); `"\U00110000"`, which threw `RangeError: Invalid code
+    point 1114112` (`has a malformed \U escape`). A contract both packages refused before may now
+    name an earlier line. A key and a plain value are stripped of spaces only (a trailing no-break
+    space is kept, as YAML keeps it).
+95. **`loadContract(name)` builds the path as the Python package does** (#316 G11, J103-D4; the
+    asset loaders' A1 mechanism, J103-D3). `loadContract('nothere/../default')` read the pack's
+    `contracts/default.yaml` (`path.join` dropped `nothere/..`) and now throws `AssetNotFound:
+    contract asset not found: <pack>/contracts/nothere/../default.yaml`, the OS refusing the
+    missing directory; `loadContract('/nonexistent/x')` named `<pack>/contracts/nonexistent/x.yaml`
+    and now names `/nonexistent/x.yaml` (an absolute name replaces the pack, as `pathlib` joins).
+96. **A contract template holds `{name}` fields only, and the refusal names the template** (#316
+    G11 C6, J103-D5; `contractrender.ts` is the one renderer both packages run). The refusals
+    `contract template wants field 'nope'` and `unmatched '{' in contract template` are now
+    `contract template 'parse_error' wants field 'nope'` and `contract template 'parse_error' has
+    an unmatched '{'` (the key read); a lone `}`, which was printed (`got } D`), is refused
+    `contract template 'parse_error' has an unmatched '}'`.
+97. **A non-string detail is spelled as Python's `str()`** (#316 G11 C7, J103-D5).
+    `documentError(null)` answered `error: null` and now `error: None`; `true` `True`; `['a', 1]`
+    `a,1` and now `['a', 1]`; `{a: 1}` `[object Object]` and now `{'a': 1}`. The same in
+    `parseErrorMessage`, `toolFailed`, `documentPage`, `documentOffsetPastEnd`,
+    `bantamkitReadUnknownPart`, `schemaRetryFeedback`, `validationErrorMessage` and the
+    `documentManifest` lines. A number is the JSON number (`2.0` is `2`: JS holds no float `2.0`,
+    a difference the platform forces).
+98. **A record missing a key, or holding a value Python cannot use, throws as Python raises**
+    (#316 G11 C8, J103-D5). `documentManifest` printed a default where Python raised: an omission
+    without `size` printed `0 bytes` and now throws `KeyError: 'size'` (without `where` / `what`
+    the same, `'where'` / `'what'`); an `unread-page` omission with `show_ops: 'x'` printed `ran
+    NaN ... operator(s)` and now throws `ValueError: invalid literal for int() with base 10:
+    'x'` (`null`: `TypeError: int() argument must be a string, a bytes-like object or a real
+    number, not 'NoneType'`); a part without `rows` threw `TypeError: Cannot read properties of
+    undefined (reading 'length')` and now `KeyError: 'rows'`; an omission without `subject` threw
+    `BantamError: contract template wants field 'subject'` and now `KeyError: 'subject'`;
+    `bantamkitReadUnknownPart('x', 'd', ['a', 1])` answered `... it has: a, 1, ` and now throws
+    `TypeError: sequence item 1: expected str instance, int found`. The error is a JS `Error`
+    whose `name` is the builtin class's (`KeyError`, `TypeError`, `ValueError`, `IndexError`,
+    `AttributeError`, `OverflowError`) and whose `message` is CPython's text.
+99. **The contract module gains nine of the sentences only the Python package rendered** (#316
+    G11, J103-D5, J102-C row 17): `schemaInstruction`, `critiqueFeedback`, `jsonAnswerRetry`,
+    `loopNote`, `loopWarn`, `documentUnknown`, `documentPaste`, `toolArguments` and
+    `toolArgumentTypes` in `dist/contract.js`, with `fillTemplate`, each answering as
+    `bantamkit.contract` answers. They are module-internal: the package's `exports` map and
+    `index.ts` do not name them (they are not the agent API). `render_evidence` is not ported
+    yet (it reads the Python `Message` dataclass; job G).
+100. **`extractJson` with no JSON in the text throws an error named `ValueError`** (#316 G11 C10,
+    J103-D6; CPython's builtin name). `extractJson('')` threw `PyValueError: no JSON object found
+    in output` and now `ValueError: no JSON object found in output`; it is still an instance of
+    `PyValueError` (a subclass).
+101. **A pattern with incompatible inline flags is refused in CPython 3.12's words** (#316 G11,
+    J103-D6). `{"pattern": "(?au)x"}` was refused `... is not a regular expression: bad inline
+    flag: flags 'a', 'u' and 'L' are incompatible` and now `... bad inline flags: flags 'a', 'u'
+    and 'L' are incompatible`, as `re` says it.
+102. **A fenced block whose body starts with U+FEFF keeps it** (#316 G11, J103-D6; `str.strip`
+    does not strip U+FEFF). `schemaError('```json\uFEFF"x"```', {})` read the string `"x"` and now
+    answers `output was not parseable JSON: no JSON object found in output`, as the Python package
+    does; an object or array in such a block is still found (by `extractJson`).
+103. **A path of exactly two separators keeps both, as `pathlib` does** (#316 G11, J103-D8;
+    `posixpath.splitroot`: `//` is a root of its own, one or three or more separators are `/`).
+    The npm package read `//` alone as `/`, and every path built on it followed; POSIX only.
+    `pyJoin('//')`, `pyParent('//')` and `pyExpanduser('//')` answered `/` and now `//`;
+    `pyJoin('//', 'facts')` `/facts` and now `//facts`; `pyJoin('/x', '//')` `/` and now `//`.
+    Through the product: with `BANTAMKIT_ASSETS=//` (or `//.`, `//./`) `assetsRoot()` answered `/`
+    and now `//`, and `loadToolAsset('absent')` threw `tool asset not found: /tools/absent.json`
+    and now `... //tools/absent.json` (`loadTool`, `loadSkill`, `loadSchema`, `loadContract`
+    the same); with `BANTAMKIT_MEMORY_DIR=//` `resolveProjectStore().path` was `/` and is now
+    `//`; `status('//')` (shift work) answered `checkpoint unreadable: [Errno 21] Is a directory:
+    '/'` and now `'//'`; `bantamkit-memory status --store //` named the store `/` and now `//`.
+    Every other spelling answers as before (`///a` is `/a`, `//a` was already `//a`). The Python
+    package's answers do not move.
+104. **`parseContractDocument` splits a text at `\r\n`, `\r` and `\n`, as `loadContract` reads a
+    file** (#316 G11, J103-DX, review finding F1; CPython's universal newlines, which `loadContract`
+    already applied through `pyReadText`). Since J103-D4 the reader split at `\n` only, so a CRLF
+    text kept the `\r`: `parseContractDocument('a: v\r\nb: w')` answered `{a: 'v\r', b: 'w'}` and
+    `'a: "v"\r\nb: w'` threw `ContractParseError: line 1 has content after the closing quote, which
+    is outside this reader`; both now answer `{a: 'v', b: 'w'}`, as before J103-D4. A lone `\r`
+    now breaks a line too: `'a: v\rb: w'` threw `line 1 has ': ' or a final ':' inside a plain
+    value, ...` (before J103-D4 it read `{a: 'v\rb: w'}`) and now answers `{a: 'v', b: 'w'}`, the
+    mapping `yaml.safe_load` reads. `loadContract`'s answers do not move; the Python package does
+    not publish the reader (`load_contract` reads as before).
+105. **An int token past 4,300 digits is refused as CPython's `json` refuses it** (#316 G11,
+    J103-DX, review finding F3; CPython's default `sys.int_max_str_digits`, which `json.loads` and
+    `raw_decode` apply at the token). The package read such an int as a BigInt where the Python
+    package raised `ValueError`. `extractJson('{"a": <5,000 digits>}')` returned the object and
+    now throws `ValueError: Exceeds the limit (4300 digits) for integer string conversion: value
+    has 5000 digits; use sys.set_int_max_str_digits() to increase the limit`;
+    `schemaError('{"a": <5,000 digits>}', {type: 'object'})` answered `null` and now `output was
+    not parseable JSON: Exceeds the limit (4300 digits) ...`; `schemaError(<5,000 digits>, {})`
+    answered `null` and now `output was not parseable JSON: no JSON object found in output`;
+    `schemaError('[<5,000 digits>]', {type: 'array', items: {type: 'string'}})` answered `JSON
+    does not match schema at '0': 1111…` and now the `Exceeds the limit` sentence; `loadToolAsset`,
+    `loadTool` and `loadSchema` over an asset holding such an int returned it as a BigInt and now
+    throw that `ValueError`; `rawDecode` the same. 4,300 digits are read as before, a number with a
+    fraction or an exponent is a float as before, and a malformed text before the int keeps its
+    `Expecting ...` sentence. The other readers of `pyjson` keep reading such an int (not moved).
+106. **A caller schema only `jsonschema`'s metaschema refuses is refused here too** (#316 G11,
+    J103-DX, review finding F4 (ii); the schema check is written once, `schemacheck.ts`).
+    `schemaError('{"a": 1}', {title: 3})` answered `null` (valid) and now throws
+    `PyJsonSchemaUnsupported: jsonschema seam: the schema: title must be a string, got int`;
+    `{prefixItems: []}` `... prefixItems must be a non-empty array`; `{dependentRequired: {a: ['b',
+    'b']}}` `... dependentRequired/a must have unique items, got 'b' twice`; the same for
+    `description`, `$comment`, `examples`, `readOnly`, `writeOnly`, `deprecated`,
+    `contentMediaType`, `contentEncoding`, `contentSchema`, `$vocabulary` and `$recursiveAnchor`,
+    each from the first dialect that types it, at any depth. `checkSchema` throws the same, and a
+    shift-work plan whose accounting schema is such a schema is answered as a schema the check
+    refuses, as the Python package answered it. A schema refused already for another keyword is
+    refused for the first keyword in its order the check refuses (`{title: 3, minLength: -1}`
+    names `title`).
+107. **A `$ref` cycle is answered, not thrown** (#316 G11, J103-DX, review finding F4 (iv)).
+    `schemaError('null', {$ref: '#'})` threw `RangeError: Maximum call stack size exceeded` and
+    now returns `the schema refers back to itself without moving into the output (a $ref cycle such as {"$ref": "#"}), or nests deeper than this validator follows, so no output can be checked against it`, as the Python package does; a schema nested past the stack returns the
+    same. Any other `RangeError` still escapes.
+108. **`pyWithSuffix` on a path with no name throws CPython's `ValueError`** (#316 G11, J103-DX,
+    the driver's row 1). `pyWithSuffix('/', '.t')` returned `/` (likewise `''` and `.` as `.`, `//`
+    as `//`) and now throws `ValueError: PurePosixPath('/') has an empty name` (a
+    `PyBuiltinValueError`), as `PurePath.with_suffix` raises; `winWithSuffix` the same in the
+    Windows flavour (`PureWindowsPath('C:/') has an empty name`). No caller in the package passes
+    such a path.
+109. **`bantamkit-memory`'s read commands no longer create the store's directories, and a store at
+    the filesystem root is refused in the Python package's sentence** (#316 G11, J103-DX, the
+    driver's row 2). `status`, `list`, `lint`, `archived` and `candidates` without `--apply` read a
+    store that is not there as empty and make nothing (they made its directories first). A write at
+    `/` (`compact --store /`) said `memory store could not be created: /; the directory is not there
+    ...` and now says `memory store is not writable: /: Read-only file system; the directory exists
+    but cannot be written to, so nothing was written` (the strerror is the filesystem's), as the
+    Python package does: `pyMkdirParents` is CPython's `Path.mkdir(parents=True, exist_ok=True)`,
+    one `mkdir` at a time, where Node's recursive `mkdirSync` reported ENOENT in place of EROFS.
+
+300. **A lock that cannot be written refuses the call** (#351, J101-X; the Python package's entry
+     131). When the pid line could not be written into a new lock (`ENOSPC`, `EIO`, `EDQUOT`), entry
+     51 removed the lock and went on UNLOCKED, landing `ok` when the checkpoint write then
+     succeeded, with no protection from a writer that did hold the lock. `clockOut` and `draft` now
+     answer `checkpoint lock unwritable, nothing written: <lock>` (a new sentence) and write
+     nothing. A disk that is full refuses the lock's create itself, which still goes on to the write
+     that names the cause: `checkpoint unwritable, last log line uncommitted: [Errno 28] No space
+     left on device: '<checkpoint>'` and, for an immutable checkpoint, `... [Errno 1] Operation not
+     permitted: '<checkpoint>'`, both unchanged (measured on a full 2 MB HFS+ volume and with
+     `chflags uchg`).
+301. **A checkpoint path that names a directory takes no lock** (#351, J101-X; the Python package's
+     entry 132). Entry 50 for `..`, `a/..`, an existing directory and a link to one: `clockOut` took
+     `<parent>.lock` beside the directory and swept that directory for temps before the read refused
+     the path, so a held file of that name made it wait 5 s and answer `checkpoint locked by another
+     clock-out, nothing written: <lock>`. It now answers `checkpoint unreadable: [Errno 21] Is a
+     directory: '..'` at once, the answer it gave otherwise, and touches nothing; `draft` answers
+     its `already exists` at once. A draft to `a/..` where `a` did not exist wrote its briefs and
+     then answered `checkpoint a/.. unwritable: [Errno 21] Is a directory: 'a/..'`; it now answers
+     `checkpoint a/.. already exists; shiftwork_draft never overwrites a job` and writes nothing.
+302. **A draft whose lock was taken writes no checkpoint** (#351, J101-X; the Python package's entry
+     133). `draft` renamed its checkpoint without checking that it still held the lock, so a draft
+     frozen past the stale window could land over a job another writer had made meanwhile. It now
+     checks, as `clockOut` does, and answers `checkpoint lock lost to another clock-out, checkpoint
+     not written: <lock>` (a new sentence) with the briefs it wrote in `written`.
+320. **A pack JSON asset or a model output nested past 512 levels throws `ValueError`, as the
+    Python package raises it** (#316 G11 A3 / C9, J103-DM; entry 42's refusals, one class).
+    `loadToolAsset` threw entry 42's refusal as `SyntaxError` and `extractJson` as an error named
+    `PyValueError` (still an `instanceof PyValueError`); both are named `ValueError` now, the
+    sentence unchanged. `loadSchema` refuses too, before parsing: `ValueError: schema asset <path>
+    is nested too deeply (more than 512 levels), so this refuses to read it`, where it read 513
+    and 2,000 levels and threw `RangeError: Maximum call stack size exceeded` at 100,000
+    (measured on 14097e6c, Node v26.13.0); `loadTool` throws `tool asset <path> is nested too
+    deeply ...` as `ValueError` (it threw `loadToolAsset`'s `SyntaxError`). 512 levels are still
+    read.
+321. **A JSON text that is not JSON throws an error named `JSONDecodeError`, CPython's class name**
+    (#316 G11, J103-DM, review finding F4 (i)). `pyjson.PyJSONDecodeError` (exported) is named
+    `JSONDecodeError`, where it was `PyJSONDecodeError`: `extractJson('{"a": }')` and
+    `parseJson('[1,')` throw `JSONDecodeError: Expecting value: line 1 column 7 (char 6)` (`... column
+    4 (char 3)`), measured on 14097e6c and on this tree, Node v26.13.0. A malformed pack JSON asset
+    (`loadToolAsset`, `loadTool`, `loadSchema`: a BOM, broken, trailing data, empty) throws it too,
+    where the loaders renamed it `SyntaxError` (entry 93), so the class name is the Python package's
+    (`json.JSONDecodeError`) on every path; the sentence is unchanged and the error is still an
+    `instanceof PyJSONDecodeError`. `schemaError`'s answer does not change.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

@@ -311,6 +311,93 @@ test('the contract reader refuses a document outside the language it reads', () 
   assert.throws(() => contract.parseContractDocument('a:\n  b: 1\n'), /outside this reader/);
 });
 
+// J103-D4 (#316 G11 C3): a line YAML refuses is refused here too, each in one sentence naming the line.
+test('the contract reader refuses what YAML refuses, naming the line (J103-D4)', () => {
+  const refuses = (text, sentence) =>
+    assert.throws(() => contract.parseContractDocument(text), (e) => {
+      assert.ok(e instanceof contract.ContractParseError);
+      assert.equal(e.message, sentence);
+      return true;
+    });
+  refuses('a: "v"\nb: x: y\n', "line 2 has ': ' or a final ':' inside a plain value, which is outside this reader");
+  refuses('a:\t"v"\n', 'line 1 has a tab outside a double-quoted value or a comment, which is outside this reader');
+  refuses('\t\n', 'line 1 has a tab outside a double-quoted value or a comment, which is outside this reader');
+  refuses('a: x\u2028y\n', 'line 1 holds U+2028, a YAML line break, outside a double-quoted value, which is outside this reader');
+  refuses('# a\u0085b: c\n', 'line 1 holds U+0085, a YAML line break, outside a double-quoted value, which is outside this reader');
+  refuses('a: "x\x07"\n', 'line 1 holds U+0007, a character YAML does not allow, which is outside this reader');
+  refuses('a: - b\n', "line 1 opens the value with the YAML indicator '-', which is outside this reader");
+  refuses(`${'k'.repeat(1025)}: v\n`, 'line 1 has a key over 1024 characters, which is outside this reader');
+  refuses('a: "\\U00110000"\n', 'line 1 has a malformed \\U escape, which is outside this reader');
+  refuses('a: #x\n', 'line 1 opens a block scalar or an empty value, which is outside this reader');
+  // C4: a key is its text; a line breaks only at \r\n, \r and \n (U+0085 inside double quotes is kept).
+  assert.deepEqual([...contract.parseContractDocument('yes: "a\u0085b" # c\td\n')], [['yes', 'a\u0085b']]);
+  // C5: an empty or comment-only document is the empty mapping.
+  assert.equal(contract.parseContractDocument('# only\n\n').size, 0);
+});
+
+test('the reader splits at \\r\\n, \\r and \\n, as loadContract reads the file (J103-DX, F1)', () => {
+  const reads = (text, pairs) => assert.deepEqual([...contract.parseContractDocument(text)], pairs, JSON.stringify(text));
+  reads('a: v\r\nb: w', [['a', 'v'], ['b', 'w']]);
+  reads('a: v\r\nb: w\r\n', [['a', 'v'], ['b', 'w']]);
+  reads('a: "v"\r\nb: w', [['a', 'v'], ['b', 'w']]);
+  reads('a: v\rb: w', [['a', 'v'], ['b', 'w']]);
+  reads('a: v\r', [['a', 'v']]);
+  reads('a: v # c\r\nb: w', [['a', 'v'], ['b', 'w']]);
+  // the shipped contract with CRLF line ends reads as loadContract reads the file
+  const shipped = readFileSync(fileURLToPath(new URL('../../assets/contracts/default.yaml', import.meta.url)), 'utf8');
+  assert.deepEqual(Object.fromEntries(contract.parseContractDocument(shipped.replace(/\n/g, '\r\n'))), Object.fromEntries(contract.parseContractDocument(shipped)));
+});
+
+test('a template holds {name} fields only, and a field is str() of its value (J103-D5, C6-C8)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'bk-d5-'));
+  const shipped = readFileSync(fileURLToPath(new URL('../../assets/contracts/default.yaml', import.meta.url)), 'utf8');
+  const saved = process.env.BANTAMKIT_ASSETS;
+  mkdirSync(join(root, 'contracts'));
+  process.env.BANTAMKIT_ASSETS = root;
+  const withTemplate = (line) =>
+    writeFileSync(
+      join(root, 'contracts', 'default.yaml'),
+      shipped.split('\n').map((l) => (l.startsWith('parse_error:') ? line : l)).join('\n'),
+    );
+  try {
+    const refused = (template, sentence) => {
+      withTemplate(`parse_error: "${template}"`);
+      assert.throws(() => contract.parseErrorMessage('D'), { name: 'BantamError', message: sentence });
+    };
+    refused('got {detail!r}', "contract template 'parse_error' wants field 'detail!r'");
+    refused('got {0}', "contract template 'parse_error' wants field '0'");
+    refused('got } {detail}', "contract template 'parse_error' has an unmatched '}'");
+    refused('got {detail} {', "contract template 'parse_error' has an unmatched '{'");
+    withTemplate('parse_error: "{{{detail}}}"');
+    assert.equal(contract.parseErrorMessage('D'), '{D}');
+  } finally {
+    if (saved === undefined) delete process.env.BANTAMKIT_ASSETS;
+    else process.env.BANTAMKIT_ASSETS = saved;
+    rmSync(root, { recursive: true, force: true });
+  }
+  assert.equal(contract.documentError(null), 'error: None');
+  assert.equal(contract.toolFailed('t', ['a', 1]), "error: t failed: ['a', 1]. fix the arguments and retry.");
+  assert.equal(contract.parseErrorMessage({ a: true }), "output was not parseable JSON: {'a': True}");
+  const part = { document: 'd', kind: 'k', index: 0, part: 'p', row_count: 1, rows: ['h'] };
+  assert.throws(() => contract.documentManifest([{ ...part, omissions: [{ subject: 'media', count: 1 }] }]), {
+    name: 'KeyError',
+    message: "'size'",
+  });
+  assert.throws(
+    () => contract.documentManifest([{ ...part, omissions: [{ subject: 'unread-page', count: 1, facts: { show_ops: 'x' } }] }]),
+    { name: 'ValueError', message: "invalid literal for int() with base 10: 'x'" },
+  );
+  assert.throws(() => contract.bantamkitReadUnknownPart('x', 'd', ['a', 1]), {
+    name: 'TypeError',
+    message: 'sequence item 1: expected str instance, int found',
+  });
+  assert.throws(() => contract.documentPage('d', 'p', 0, ['a'], 3, 1, 0, 'nope'), {
+    name: 'BantamError',
+    message: 'contract missing key: nope',
+  });
+  assert.equal(contract.toolArguments('t', []), 'error: t takes no arguments at all. call it with none and retry.');
+});
+
 test('the shipped default.yaml is inside the language, every line of it', () => {
   const text = readFileSync(join(assets.assetsRoot(), 'contracts', 'default.yaml'), 'utf8');
   const parsed = contract.parseContractDocument(text);
@@ -494,14 +581,61 @@ test('bestMatch on an empty error list is null, as best_match returns None', () 
   assert.equal(pyjsonschema.bestMatch([]), null);
 });
 
+test('schema_error and the schema check are written once (J103-D6, F18, C10)', () => {
+  // C10: CPython's builtin name, still an instance of npm's `PyValueError`.
+  assert.throws(() => contract.extractJson(''), (e) => {
+    assert.equal(e.name, 'ValueError');
+    assert.equal(e.message, 'no JSON object found in output');
+    assert.ok(e instanceof pyjson.PyValueError);
+    return true;
+  });
+  // F18: the schema check's sentence, the one Python raises too.
+  const refused = (schema, message) =>
+    assert.throws(() => contract.schemaError('{"a": 1}', pyjson.parseJson(schema)), {
+      name: 'PyJsonSchemaUnsupported',
+      message: `jsonschema seam: ${message}`,
+    });
+  refused('{"required": "a"}', 'the schema: required must be an array, got str');
+  refused('{"type": ["string", "string"]}', "the schema: type must have unique items, got 'string' twice");
+  refused('{"pattern": "("}', 'pattern "(" is not a regular expression: missing ), unterminated subpattern');
+  refused('{"pattern": "(?au)x"}', "pattern \"(?au)x\" is not a regular expression: bad inline flags: flags 'a', 'u' and 'L' are incompatible");
+  refused('{"$schema": 3}', '$schema must be a string, got int');
+  // `validate` (the npm module API) runs the same compiled check first.
+  assert.throws(() => pyjsonschema.validate(pyjson.parseJson('1'), pyjson.parseJson('{"minimum": "a"}')), {
+    name: 'PyJsonSchemaUnsupported',
+  });
+  assert.equal(
+    contract.schemaError('{"a": 1}', { properties: { a: { type: 'string' } } }),
+    "JSON does not match schema at 'a': 1 is not of type 'string'",
+  );
+  assert.equal(
+    contract.schemaError('true', { $ref: '\u00e9' }),
+    'the reference "\u00e9" cannot be resolved: only references into this schema ("#", "#/..." and "#name") are supported',
+  );
+  // A fence followed by U+FEFF: the body is the text between the fences, stripped as `str.strip()` strips.
+  assert.equal(contract.schemaError('```json﻿"x"```', {}), 'output was not parseable JSON: no JSON object found in output');
+});
+
+test('an int token past 4,300 digits is CPython\'s ValueError at that token (J103-DX, F3)', () => {
+  const big = '1'.repeat(5000);
+  const limit = 'Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit';
+  assert.throws(() => contract.extractJson(`{"a": ${big}}`), (e) => e.name === 'ValueError' && e.message === limit);
+  assert.equal(contract.schemaError(`{"a": ${big}}`, { type: 'object' }), `output was not parseable JSON: ${limit}`);
+  assert.equal(contract.schemaError(big, {}), 'output was not parseable JSON: no JSON object found in output');
+  // 4,300 digits read; a float of any width is a float
+  assert.equal(contract.schemaError(`{"a": ${'1'.repeat(4300)}}`, { type: 'object' }), null);
+  assert.equal(contract.schemaError(`[${big}.5]`, {}), null);
+});
+
 // M6 (#316 J103-AY): an answer nested past `PARSE_JSON_DEPTH` (512) is refused before it is
 // parsed, in one sentence on both runtimes; until J103-AY this side threw RangeError past ~1,600
-// and the reference raised RecursionError past CPython's limit. 512 levels are still read.
+// and the reference raised RecursionError past CPython's limit. 512 levels are still read. Since
+// J103-DM (C10's class, the contract compiled) the refusal is named `ValueError` here as there.
 test('an answer nested past 512 is refused in one sentence by extractJson and schemaError (M6)', () => {
   const sentence = 'output is nested too deeply (more than 512 levels), so this refuses to read it';
   for (const depth of [513, 1600, 20000]) {
     const deep = '['.repeat(depth) + ']'.repeat(depth);
-    assert.throws(() => contract.extractJson(`here: ${deep}`), (e) => e.constructor.name === 'PyValueError' && e.message === sentence, `${depth}`);
+    assert.throws(() => contract.extractJson(`here: ${deep}`), (e) => e.name === 'ValueError' && e instanceof pyjson.PyValueError && e.message === sentence, `${depth}`);
     assert.equal(contract.schemaError(deep, js({ type: 'array' })), `output was not parseable JSON: ${sentence}`);
   }
   const ok = '['.repeat(512) + ']'.repeat(512);
