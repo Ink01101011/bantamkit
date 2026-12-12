@@ -9228,6 +9228,17 @@ impl<'s> Lowerer<'s> {
         self.class_decl_body(c, out);
         let lines = out.split_off(start);
         out.extend(hoist_closure_methods(lines));
+        // J103-U4: a `[[python_args]]` row's docstring, set once the class exists: mypyc gives
+        // every non-native class a filler `__doc__` after its body runs, so a docstring in the
+        // body would hold only when interpreted.
+        if let Some(id) = &c.id
+            && let Some(Some(doc)) = self.ctx.python_args.get(id.name.as_str())
+            && let Some(py) = self.classes.get(id.name.as_str())
+        {
+            out.push(String::new());
+            out.push(String::new());
+            out.push(format!("_js_class_doc({py}, {})", py_str(doc)));
+        }
     }
 
     fn class_decl_body(&mut self, c: &Class<'_>, out: &mut Vec<String>) {
@@ -9388,10 +9399,6 @@ impl<'s> Lowerer<'s> {
         // reflective lists are class attributes, so they say so.
         out.push("@_mypyc_attr(native_class=False)".to_string());
         out.push(format!("class {name}({base}):"));
-        // J103-U4: the docstring a `[[python_args]]` row gives (Python's `__doc__` of the class).
-        if let Some(Some(doc)) = &python_args {
-            out.push(format!("    {}", py_str(doc)));
-        }
         out.push(format!(
             "    _js_name: _ClassVar[str] = {}",
             py_str(id.name.as_str())

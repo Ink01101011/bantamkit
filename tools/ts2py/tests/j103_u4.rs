@@ -207,7 +207,8 @@ fn j103_u4_python_args_construct_as_cpython_and_read_as_js() {
     let options = host(ROW);
     let module = compile_with(ERRORS_TS, "t.ts", &options);
     assert!(
-        module.contains("class AppError(_JsPyArgsError):\n    \"Base for all app errors.\"\n"),
+        module.contains("class AppError(_JsPyArgsError):\n    _js_name")
+            && module.contains("\n\n\n_js_class_doc(AppError, \"Base for all app errors.\")\n"),
         "{module}"
     );
     assert!(

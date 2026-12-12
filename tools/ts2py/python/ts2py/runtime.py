@@ -2665,6 +2665,12 @@ class _JsPyArgsError(_JsError):
         return Exception.__str__(self)
 
 
+def _js_class_doc(cls, doc):
+    """J103-U4: a `[[python_args]]` row's docstring, set on the class after its statement (mypyc
+    gives a non-native class a filler `__doc__` after its body runs)."""
+    cls.__doc__ = doc
+
+
 def _js_new_target_name(obj):
     """`new.target.name` in a constructor: the name of the class `new` was called on (a compiled
     class's JS name, a Python subclass's own name)."""

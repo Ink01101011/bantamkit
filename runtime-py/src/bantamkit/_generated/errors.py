@@ -6,6 +6,7 @@
 from ._ts2py_runtime import (  # noqa: F401
     _JS_UNDEFINED,
     _ClassVar,
+    _js_class_doc,
     _js_new_target_name,
     _JsPyArgsError,
     _mypyc_attr,
@@ -16,7 +17,6 @@ __all__ = ["BantamError"]
 
 @_mypyc_attr(native_class=False)
 class BantamError(_JsPyArgsError):
-    "Base for all bantamkit errors."
     _js_name: _ClassVar[str] = "BantamError"
     _js_own: _ClassVar[frozenset[str]] = frozenset()
     _js_own_methods: _ClassVar[frozenset[str]] = frozenset()
@@ -25,3 +25,6 @@ class BantamError(_JsPyArgsError):
         _JsPyArgsError.__init__(self, *_js_args)
         message = _js_args[0] if len(_js_args) > 0 else _JS_UNDEFINED
         self.name = _js_new_target_name(self)
+
+
+_js_class_doc(BantamError, "Base for all bantamkit errors.")

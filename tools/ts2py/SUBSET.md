@@ -614,7 +614,7 @@ runtime's own attributes do), and on an Error subclass a member named `args`, `w
 constructs an exception (any arguments; `args`, `str()`, `repr()` and pickling are `Exception`'s),
 while compiled code reads JS's face (`message` is the first argument as `String()`, `name` as for
 every Error). Its constructor, if it has one, must pass its parameters to `super` unchanged; its
-compiled subclasses inherit the construction. bantamkit's `BantamError` is the one such class.
+compiled subclasses inherit the construction. The row's `doc` becomes the class's `__doc__` (`_js_class_doc`, after the class statement, so mypyc's filler does not replace it). bantamkit's `BantamError` is the one such class.
 
 ## Modules and the adapter seam (J86)
 

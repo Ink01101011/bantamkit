@@ -2227,6 +2227,10 @@ class _JsPyArgsError(_JsError):
         return Exception.__str__(self)
 
 
+def _js_class_doc(cls, doc):
+    cls.__doc__ = doc
+
+
 def _js_new_target_name(obj):
     cls = type(obj)
     name = cls.__dict__.get("_js_name")
