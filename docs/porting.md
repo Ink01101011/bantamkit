@@ -6470,7 +6470,7 @@ masked by the suite; one sentence is F13, J103-G2).
 | C8 | 9 | an unread-page omission with `show_ops: 'x'` / `null`; omissions without `size`, `where`, `what`, `subject`; a part without `rows`; `document_page(..., 'nope')`; a part name `1` | raises: `ValueError: invalid literal for int() with base 10: 'x'`; `TypeError: int() argument must be ... not 'NoneType'`; `KeyError: 'size'` (`'where'`, `'what'`, `'subject'`, `'rows'`, `'nope'`); `TypeError: sequence item 1: expected str instance, int found` | defaults or prints: `ran NaN text-showing operator(s)`, `0 bytes`, `column(s) : `, `2 brand-new ()`, `a, 1, `; `BantamError: contract template wants field 'subject'`; `TypeError: Cannot read properties of undefined (reading 'length')`; `BantamError: contract missing key: nope` | no | **Node moves** to Python's raise where it defaults or prints NaN; **Python moves** to Node's `BantamError` for an unknown contract key (`document_page` next key) | Python's present sentences under the builtin names (`KeyError: 'size'`, ...); `contract missing key: nope` | J103-D5: **landed** (Node moved to Python's raise; Python moved for the unknown contract key only, `contract missing key: <key>`; see *J103-D5* below) |
 | C9 | 2 | `extract_json` / `schema_error` over `[` x 100,000 then `]` x 100,000 | `RecursionError: maximum recursion depth exceeded while decoding a JSON array from a unicode string` | `RangeError: Maximum call stack size exceeded` | no | **both move**: one "nested too deeply" refusal, read off the text before parsing, at J103-A3's fixed limit (G9 D12 style) | `the model output is nested too deeply (more than <A3's limit> levels)` | J103-DM (after job A) |
 | C10 | 1 | `extract_json('')` | `ValueError: no JSON object found in output` | `PyValueError: no JSON object found in output` | no (a JS error's `name` is a value) | **Node moves** to the builtin name `ValueError`. Caution for D4: `PyValueError` is shared across pyjson's callers; rename only what this path shows, and sweep | the present sentence, class `ValueError` | J103-D4: NOT landed (not on the loader's path); J103-D6: **landed** (Node moved: `PyBuiltinValueError`, named `ValueError`, a `PyValueError` subclass; see *J103-D6* below) |
-| A1 | 2 | `BANTAMKIT_ASSETS=/x//y/`; `/x/y/.` | `/x/y` (pathlib-normalised `Path`) | `/x//y/`, `/x/y/.` (verbatim string) | the TYPE only (Q3b: Python keeps `Path`, Node a string; recorded language difference) | **Node moves** to Python's normalised VALUE | none | J103-D3: **landed** (Node answers Python's value; the type ruled Q3b; see *J103-D3* below) |
+| A1 | 2 | `BANTAMKIT_ASSETS=/x//y/`; `/x/y/.` | `/x/y` (pathlib-normalised `Path`) | `/x//y/`, `/x/y/.` (verbatim string) | the TYPE only (Q3b: Python keeps `Path`, Node a string; recorded language difference) | **Node moves** to Python's normalised VALUE | none | J103-D3: **landed** (Node answers Python's value; the type ruled Q3b; see *J103-D3* below); an override of exactly `//`: J103-D8 **landed** (Node answers `//`, was `/`; see *J103-D8* below) |
 | A2 | 2 | `load_tool('nameless')` (no `name`); `load_tool('list')` (`[1, 2]`) | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | a Tool with `name: undefined` (and every field undefined for the list) | no | **Node moves** to Python's raise | `KeyError: 'name'`; `TypeError: list indices must be integers or slices, not str` | J103-D3: **landed** (both raise Python's; see *J103-D3* below) |
 | A3 | 12 | tool assets holding `NaN`, `12345678901234567890`, a BOM, `{"name": `, 100,000 levels; schemas `{"a": 1} x`, empty | CPython `json`: NaN read; the int exact; `JSONDecodeError: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)`, `Expecting value: line 1 column 10 (char 9)`, `Extra data: line 1 column 10 (char 9)`; deep: `RecursionError` | `JSON.parse`: `SyntaxError` for NaN, the BOM, broken, trailing, empty (V8's sentences); the int rounded (`12345678901234567000`); deep: `RangeError` | no (pyjson carries the exact int) | **Node moves**: the loaders read through pyjson (CPython's answers) | CPython's `JSONDecodeError` sentences as pyjson prints them; deep nesting: the "nested too deeply" refusal of J103-A3 | J103-D3: **landed** but two parts (CPython's values and sentences on both; the class name of a malformed asset `SyntaxError` on Node until `shiftwork.ts` reads `PyJSONDecodeError`; deep nesting: J103-DM) |
 | X1 | 3 | `rank([{id:'a', sha:'x'}, {id:'b', score:'-1', ...}], 'minimize')`; an entry without `id`; ids `2` and `1` | `KeyError: 'score'`; `KeyError: 'id'`; sorts the int ids (`1`, then `2`) | sorts the scoreless entry as 0; `TypeError: b is not iterable`; `TypeError: a is not iterable` | no | **Node moves** to Python (a missing key raises; ids compared as Python compares them) | `KeyError: 'score'`; `KeyError: 'id'` | J103-D2: **landed** (both answer Python's; see *J103-D2* below) |
@@ -6585,7 +6585,8 @@ wave 1; 144 of the sweep's 153 Python/Node differences); and 100,000 levels (`Re
 **Not fixed, reported.** `pyJoin('//')` answers `/` on Node where `str(PurePath('//'))` is `//`
 (`pyfs.ts`'s `parsePath`: `'//'.split('/')` gives three empty parts); a root override of exactly
 `//` (6 of the sweep's 500 spellings) is the only A1 input still apart. Fixing it moves other
-`pyfs` answers, so it is left to `pyfs.ts`'s owner.
+`pyfs` answers, so it is left to `pyfs.ts`'s owner. **Now fixed by J103-D8** (see *J103-D8*
+below): Node answers `//` as Python does; the 6 calls agree.
 
 Python: values, `str()`, `repr()`, `args` and class names moved on none of the 4,061 sweep calls; the
 class hierarchy moved (`AssetNotFound` from the generated module, `KeyError` / `TypeError` the
@@ -6767,3 +6768,30 @@ and D6's (12,273) sweeps, base 70599e80 against the new tree, 0 differing calls 
 D3 Node call names the checkout's ignored `runtime-ts/assets` packing copy, present in the
 worktree and absent in the fresh base: the tree, not the code). The perf table, the targets met
 and the rows left above target with their floor are in J103-D7's report.
+
+### J103-D8: a path of exactly two separators keeps both (`pyfs.ts` `parsePath`)
+
+Found by J103-D3 (A1, the last input apart). Was: `pyJoin('//')` answered `/` on Node where
+`str(PurePosixPath('//'))` is `//`, because `parsePath` counted the empty pieces of
+`'//'.split('/')` (three: the third is the empty text after the second separator) as three leading
+separators. Ruled: nothing (not a forced difference; the TypeScript was wrong about `pathlib`).
+Now: `parsePath` reads the root off the text as `posixpath.splitroot` does (`//` when the path
+starts with exactly two separators, `/` for one or three or more), and every `pyfs` answer built on
+it is CPython's: `pyJoin('//')`, `pyParent('//')`, `pyExpanduser('//')` and `pyJoin('/x', '//')`
+are `//`, `pyJoin('//', 'facts')` is `//facts` (all were `/` / `/facts`). Node moved; Python's
+halves are `pathlib` itself and did not move. POSIX only (the Windows arms are `ntpath`'s).
+
+Measured before the change, CPython 3.12.13 against `dist/memory/pyfs.js` over every string of
+`/`, `.`, `a`, `~` up to length 7 (21,845 strings, eight functions) and `pyJoin` over every pair up
+to length 4 (116,281 pairs): 601 Node answers moved, every one an input holding a part that is
+exactly `//`; afterwards Python and Node differ only where `PurePath('/').with_suffix(...)` raises
+`ValueError: ... has an empty name` and `pyWithSuffix` answers the path (87 calls: `''`, `.`, `/`,
+`//` and every spelling of them; a separate defect, not this row, reported in J103-D8's report). In
+a targeted probe (35 spellings, 18 joins) no `pyResolve` / `pyRealpath` answer differed before or
+after. Through the product (assets override,
+memory pin and `--store`, `start`, shift work `status`): only the 23 calls whose input was `//`,
+`//.` or `//./` moved. J103-D2..D6's sweeps (65,735 calls a runtime): 6 Node calls moved, J103-D3's
+six `BANTAMKIT_ASSETS=//` calls, which now agree with Python. Enforced by `--suite store`
+(`PurePosixPath with exactly two leading separators (J103-D8)`, compared and pinned as a literal per
+side) and `--suite validate` (J99-1 `assets_root` / loader specs under `//`, `//.`, `//./`, `///`).
+CHANGELOG *Changed (npm)* 103; no Python row (no Python answer moved).

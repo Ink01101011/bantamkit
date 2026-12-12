@@ -1239,6 +1239,19 @@ Node v26.13.0, with the same input:
     does not strip U+FEFF). `schemaError('```json\uFEFF"x"```', {})` read the string `"x"` and now
     answers `output was not parseable JSON: no JSON object found in output`, as the Python package
     does; an object or array in such a block is still found (by `extractJson`).
+103. **A path of exactly two separators keeps both, as `pathlib` does** (#316 G11, J103-D8;
+    `posixpath.splitroot`: `//` is a root of its own, one or three or more separators are `/`).
+    The npm package read `//` alone as `/`, and every path built on it followed; POSIX only.
+    `pyJoin('//')`, `pyParent('//')` and `pyExpanduser('//')` answered `/` and now `//`;
+    `pyJoin('//', 'facts')` `/facts` and now `//facts`; `pyJoin('/x', '//')` `/` and now `//`.
+    Through the product: with `BANTAMKIT_ASSETS=//` (or `//.`, `//./`) `assetsRoot()` answered `/`
+    and now `//`, and `loadToolAsset('absent')` threw `tool asset not found: /tools/absent.json`
+    and now `... //tools/absent.json` (`loadTool`, `loadSkill`, `loadSchema`, `loadContract`
+    the same); with `BANTAMKIT_MEMORY_DIR=//` `resolveProjectStore().path` was `/` and is now
+    `//`; `status('//')` (shift work) answered `checkpoint unreadable: [Errno 21] Is a directory:
+    '/'` and now `'//'`; `bantamkit-memory status --store //` named the store `/` and now `//`.
+    Every other spelling answers as before (`///a` is `/a`, `//a` was already `//a`). The Python
+    package's answers do not move.
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
