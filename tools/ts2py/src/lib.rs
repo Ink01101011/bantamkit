@@ -186,6 +186,13 @@ pub fn compile_modules(
     };
     ctx.class_methods
         .extend(options.host.adapters.class_methods().map(str::to_string));
+    // J103-CX: every adapter class's methods, an imported class's too, are sync.
+    for row in &options.host.adapters.rows {
+        if let adapters::AdapterKind::Class(m) | adapters::AdapterKind::ImportedClass(m) = &row.kind
+        {
+            ctx.sync_methods.extend(m.iter().cloned());
+        }
+    }
     let mut stems = Vec::new();
     // J89-5a: each module's own non-exported classes' method names (`scan_module`).
     let mut private_methods: HashMap<String, HashSet<String>> = HashMap::new();
@@ -222,6 +229,7 @@ pub fn compile_modules(
         let members = lower::async_members(program, &|n| promise_fns.contains(n));
         let params = lower::promise_params(program, &|n| promise_fns.contains(n));
         ctx.async_members.extend(members);
+        ctx.sync_methods.extend(lower::sync_methods(program));
         // J103-CX: a name declared twice keeps only the parameters both annotate so.
         for (name, flags) in params {
             let merged = match ctx.promise_params.get(&name) {

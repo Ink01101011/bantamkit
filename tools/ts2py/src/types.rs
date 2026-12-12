@@ -498,6 +498,9 @@ pub struct TypeDecls {
     /// (`type Sampler = (s: string) => Promise<unknown>`): a call through a binding of one is an
     /// async call, which must be awaited (`returns_promise`).
     pub promise_fns: BTreeSet<String>,
+    /// J103-CX (review F6): per interface and object-type alias, the properties typed as a sync
+    /// function (`sync_props`).
+    pub sync_fns: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl TypeDecls {
@@ -556,7 +559,13 @@ impl TypeDecls {
                 out.data.insert(name.clone());
             }
         }
+        for (name, t) in &aliases {
+            if let TSType::TSTypeLiteral(l) = t {
+                out.sync_fns.insert(name.clone(), sync_props(&l.members));
+            }
+        }
         for (name, i) in &interfaces {
+            out.sync_fns.insert(name.clone(), sync_props(&i.body.body));
             if let Some(fields) = env.signatures(&i.body.body, 0) {
                 out.fields.insert(name.clone(), fields);
                 out.data.insert(name.clone());
@@ -581,6 +590,19 @@ impl TypeDecls {
                 _ => env.fact_of(t, 0),
             },
             _ => env.fact_of(t, 0),
+        }
+    }
+
+    /// J103-CX: the sync-function properties an annotation declares (an object type, an
+    /// interface or an alias of one: `sync_fns`).
+    pub fn annotation_sync_fns(&self, t: &TSType<'_>) -> Option<BTreeSet<String>> {
+        match t {
+            TSType::TSTypeLiteral(l) => Some(sync_props(&l.members)),
+            TSType::TSTypeReference(r) if r.type_arguments.is_none() => match &r.type_name {
+                TSTypeName::IdentifierReference(id) => self.sync_fns.get(id.name.as_str()).cloned(),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -908,6 +930,45 @@ pub fn promise_signatures(
             _ => {}
         }
     }
+}
+
+/// J103-CX (review F6): the properties `members` types as a function answering a primitive
+/// (`boolean`, `number`, `string`, `bigint`), alone or with `null` / `undefined`: TypeScript lets
+/// no async callable, nor a method answering a `Promise`, stand there (`() => void` or
+/// `() => unknown` would).
+fn sync_props(members: &[TSSignature<'_>]) -> BTreeSet<String> {
+    fn sync_fn(t: &TSType<'_>) -> bool {
+        match t {
+            TSType::TSFunctionType(f) => matches!(
+                f.return_type.type_annotation,
+                TSType::TSBooleanKeyword(_)
+                    | TSType::TSNumberKeyword(_)
+                    | TSType::TSStringKeyword(_)
+                    | TSType::TSBigIntKeyword(_)
+            ),
+            TSType::TSParenthesizedType(p) => sync_fn(&p.type_annotation),
+            TSType::TSUnionType(u) => {
+                u.types.iter().any(sync_fn)
+                    && u.types.iter().all(|t| {
+                        sync_fn(t)
+                            || matches!(t, TSType::TSNullKeyword(_) | TSType::TSUndefinedKeyword(_))
+                    })
+            }
+            _ => false,
+        }
+    }
+    let typed = |p: &TSPropertySignature<'_>| {
+        p.type_annotation
+            .as_ref()
+            .is_some_and(|a| sync_fn(&a.type_annotation))
+    };
+    members
+        .iter()
+        .filter_map(|m| match m {
+            TSSignature::TSPropertySignature(p) if typed(p) => signature_key(&p.key),
+            _ => None,
+        })
+        .collect()
 }
 
 /// J103-CX: `promise_members` of each parameter's annotation.

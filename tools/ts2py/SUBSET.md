@@ -673,7 +673,11 @@ module-level declaration writes it, at any depth: an alias, an interface, a clas
 a function's or module-level arrow's parameters and return, a module-level variable's annotation
 (`o: { start(): Promise<void> }`, `{ inner: { start: Fn<void> }[] }`). Members are matched by NAME
 whatever the receiver, since ts2py has no type checker: a same-named sync member elsewhere is held
-to the rule too (an extra refusal, never a silent difference).
+to the rule too (an extra refusal, never a silent difference). J103-H1 (CX-8): except where the receiver's
+declared type (an interface, an object-type alias or literal on the binding) makes the member a
+property holding a function that answers a primitive (`boolean`, `number`, `string`, `bigint`,
+alone or with `null` / `undefined`), where TypeScript lets no async callable stand: `options.ask ??
+null` with `ask?: (() => boolean) | null` is read as the sync property it is.
 
 **J103-CX: a Promise-callable binding is called, or read only where the read cannot start a call
 unseen:** as the callee of an awaited call; tested against `null` / `undefined` or for truth

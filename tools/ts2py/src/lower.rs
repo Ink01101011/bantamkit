@@ -705,6 +705,9 @@ pub struct ModuleCtx {
     /// J103-C1: type aliases of a function type answering a `Promise`, in any compiled module
     /// (`types::TypeDecls::promise_fns`), so a module importing the type sees it.
     pub promise_fns: HashSet<String>,
+    /// J103-CX (review F6): the names of the sync methods of every compiled class and adapter
+    /// class (`sync_methods`), which a declared sync-function property may still hold.
+    pub sync_methods: HashSet<String>,
     /// J103-CX: per module-level function and class (its constructor) of any compiled module, by
     /// name, which parameters are annotated Promise-callable (`promise_params`): the places a
     /// Promise-callable binding may be passed on. A name two modules declare differently keeps
@@ -829,6 +832,8 @@ pub struct Lowerer<'s> {
     types: TypeDecls,
     /// J87: the data fields a binding's annotation declares, by (scope owner, source name).
     declared: HashMap<(u32, String), BTreeSet<String>>,
+    /// J103-CX: the sync-function properties a binding's annotation declares (`declared_sync`).
+    declared_sync: HashMap<(u32, String), BTreeSet<String>>,
     /// J87: the call being lowered is a whole expression statement.
     statement_call: bool,
     /// J89-4a: a spread argument must be an array PROVEN a list (`a.splice(i, n, ...xs)`).
@@ -1095,6 +1100,7 @@ impl<'s> Lowerer<'s> {
             frozen: HashSet::new(),
             types: TypeDecls::default(),
             declared: HashMap::new(),
+            declared_sync: HashMap::new(),
             statement_call: false,
             spread_list: false,
             in_generator: false,
@@ -1576,12 +1582,15 @@ impl<'s> Lowerer<'s> {
             self.async_locals.insert(name.to_string());
         }
         self.check_inline_async(&annotation.type_annotation, annotation.span);
-        let Some(fields) = self.types.annotation_fields(&annotation.type_annotation) else {
-            return;
-        };
         let owner = match self.scopes.iter().rposition(|s| s.contains(name)) {
             Some(i) => self.scope_owner[i],
             None => MODULE,
+        };
+        if let Some(props) = self.types.annotation_sync_fns(&annotation.type_annotation) {
+            self.declared_sync.insert((owner, name.to_string()), props);
+        }
+        let Some(fields) = self.types.annotation_fields(&annotation.type_annotation) else {
+            return;
         };
         self.declared.insert((owner, name.to_string()), fields);
     }
@@ -1621,8 +1630,32 @@ impl<'s> Lowerer<'s> {
 
     /// J87: the receiver's declared type proves `name` is a data field, not a method.
     fn declared_data(&self, object: &Expression<'_>, name: &str) -> bool {
+        self.declared_key(object)
+            .and_then(|key| self.declared.get(&key))
+            .is_some_and(|fields| fields.contains(name))
+    }
+
+    /// J103-CX (review F6): the receiver's declared type makes `name` a property holding a sync
+    /// function (`types::TypeDecls::sync_fns`), where TypeScript lets no async callable or async
+    /// method stand: the async-member rule does not hold it. With `method_too`, it is no method
+    /// read as a value either, unless a builtin, compiled class or adapter class has a sync method
+    /// so named (one of those could stand there).
+    fn declared_sync(&self, object: &Expression<'_>, name: &str, method_too: bool) -> bool {
+        let declared = self
+            .declared_key(object)
+            .and_then(|key| self.declared_sync.get(&key))
+            .is_some_and(|props| props.contains(name));
+        declared
+            && !(method_too
+                && (JS_METHOD_NAMES.contains(&name)
+                    || METHODS.iter().any(|(m, ..)| *m == name)
+                    || self.ctx.sync_methods.contains(name)))
+    }
+
+    /// The (scope owner, name) a receiver that is a binding was declared under.
+    fn declared_key(&self, object: &Expression<'_>) -> Option<(u32, String)> {
         let Expression::Identifier(id) = strip_parens(object) else {
-            return false;
+            return None;
         };
         let owner = match self
             .scopes
@@ -1631,11 +1664,9 @@ impl<'s> Lowerer<'s> {
         {
             Some(i) => self.scope_owner[i],
             None if self.globals.contains_key(id.name.as_str()) => MODULE,
-            None => return false,
+            None => return None,
         };
-        self.declared
-            .get(&(owner, id.name.to_string()))
-            .is_some_and(|fields| fields.contains(name))
+        Some((owner, id.name.to_string()))
     }
 
     fn refuse(&mut self, span: Span, construct: impl Into<String>) -> Py {
@@ -4935,6 +4966,7 @@ impl<'s> Lowerer<'s> {
                 // J103-CX: or read where `allow_async_read` allows it (a `null` or truth test).
                 if self.ctx.async_members.contains(m.property.name.as_str())
                     && !self.async_read_ok.contains(&m.span)
+                    && !self.declared_sync(&m.object, m.property.name.as_str(), false)
                 {
                     return self.refuse(m.span, ASYNC_MEMBER_REFUSAL);
                 }
@@ -5029,6 +5061,7 @@ impl<'s> Lowerer<'s> {
                 // J87: unless the receiver's declared type makes the member a data field.
                 if self.is_method_name(&m.object, m.property.name.as_str())
                     && !self.declared_data(&m.object, m.property.name.as_str())
+                    && !self.declared_sync(&m.object, m.property.name.as_str(), true)
                 {
                     let construct = method_as_value(m.property.name.as_str());
                     return self.refuse(m.span, construct);
@@ -6662,7 +6695,7 @@ impl<'s> Lowerer<'s> {
                 {
                     return true;
                 }
-                self.ctx.async_members.contains(name)
+                self.ctx.async_members.contains(name) && !self.declared_sync(&m.object, name, false)
             }
             _ => false,
         }
@@ -9484,6 +9517,28 @@ pub fn export_answers_promise(
         }
     }
     None
+}
+
+/// J103-CX (review F6): the names of the module's top-level classes' sync methods.
+pub fn sync_methods(program: &Program<'_>) -> Vec<String> {
+    let mut out = Vec::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        if let Some(Declaration::ClassDeclaration(c)) = decl {
+            for element in &c.body.body {
+                if let ClassElement::MethodDefinition(m) = element
+                    && m.kind == MethodDefinitionKind::Method
+                    && !m.value.r#async
+                {
+                    out.extend(property_key_name(&m.key));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// J103-CX: per module-level function and class (its constructor), which parameters are annotated
