@@ -22,6 +22,12 @@
 //! # promise = true                     # function only: TS's answer is a Promise (`Adapter::promise`;
 //! #                                    held to the module's export when it can be read, J103-CX)
 //! why = "Node builtin: ... measured on ..."
+//!
+//! [[python_args]]                      # J103-U4: an Error class constructed as CPython constructs
+//! module = "src/errors.ts"             # an exception (`args`, `str()`, `repr()`, pickling), with
+//! name = "AppError"                    # JS's `message` / `name` for compiled code
+//! doc = "Base for all app errors."     # optional: the class's Python docstring
+//! why = "Python is the reference: ..."
 //! ```
 //!
 //! Without a file the host is empty: no adapter, so every import of a module that is not compiled
@@ -56,6 +62,20 @@ pub struct Rebound {
     pub why: String,
 }
 
+/// J103-U4: a compiled class that `extends Error` itself and that Python callers construct as
+/// CPython constructs an exception: its `__init__` takes any arguments and keeps them as `args`
+/// (`str()`, `repr()` and pickling are `Exception`'s), while compiled code reads JS's face
+/// (`message`, the first argument as `String()`; `name`). Its compiled subclasses inherit it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PythonArgs {
+    /// The end of the module's display path (`src/errors.ts`).
+    pub module: String,
+    pub name: String,
+    /// The class's Python docstring.
+    pub doc: Option<String>,
+    pub why: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Host {
     pub generator: String,
@@ -64,6 +84,7 @@ pub struct Host {
     pub adapter_source: Option<String>,
     pub adapters: AdapterTable,
     pub rebound: Vec<Rebound>,
+    pub python_args: Vec<PythonArgs>,
 }
 
 impl Default for Host {
@@ -74,6 +95,7 @@ impl Default for Host {
             adapter_source: None,
             adapters: AdapterTable::default(),
             rebound: Vec::new(),
+            python_args: Vec::new(),
         }
     }
 }
@@ -88,6 +110,17 @@ struct FileHost {
     rebound: Vec<FileRebound>,
     #[serde(default)]
     adapter: Vec<FileAdapter>,
+    #[serde(default)]
+    python_args: Vec<FilePythonArgs>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilePythonArgs {
+    module: String,
+    name: String,
+    doc: Option<String>,
+    why: String,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +181,22 @@ impl Host {
             host.rebound.push(Rebound {
                 module: r.module,
                 name: r.name,
+                why: r.why,
+            });
+        }
+        let mut classes: HashSet<(String, String)> = HashSet::new();
+        for r in file.python_args {
+            let label = format!("python_args {} of {}", r.name, r.module);
+            if r.why.trim().is_empty() {
+                return Err(format!("{label}: no why"));
+            }
+            if !classes.insert((r.module.clone(), r.name.clone())) {
+                return Err(format!("{label}: declared twice"));
+            }
+            host.python_args.push(PythonArgs {
+                module: r.module,
+                name: r.name,
+                doc: r.doc,
                 why: r.why,
             });
         }

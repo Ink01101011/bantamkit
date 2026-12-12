@@ -18,7 +18,7 @@ use oxc_parser::Parser;
 use oxc_span::{SourceType, Span};
 use sha2::{Digest, Sha256};
 
-pub use host::{Host, Rebound};
+pub use host::{Host, PythonArgs, Rebound};
 
 /// The runtime support module, pure stdlib (`python/ts2py/runtime.py`). Inlined into the output
 /// unless `runtime_module` names a module to import it from (`--emit-runtime` writes this text to
@@ -347,6 +347,14 @@ pub fn compile_modules(
                 .iter()
                 .filter(|r| display_path.ends_with(r.module.as_str()))
                 .map(|r| r.name.clone())
+                .collect();
+            // J103-U4: the classes of this module a `[[python_args]]` row names.
+            module_ctx.python_args = options
+                .host
+                .python_args
+                .iter()
+                .filter(|r| display_path.ends_with(r.module.as_str()))
+                .map(|r| (r.name.clone(), r.doc.clone()))
                 .collect();
             // J87: rounds of the type-fact fixpoint (`types.rs`): each lowers the whole module
             // under the facts the last one left standing, until a round observes exactly what it

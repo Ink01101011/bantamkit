@@ -38,9 +38,11 @@ fn class() {
         "export class A { m(): number { return this.y; } }\n",
         "t.ts:1:39: unsupported this.y for a member the class does not declare: this.y",
     );
+    // J103-U4: a constructor in a class that extends Error is accepted when it opens with
+    // `super(...)` (`tests/j103_u4.rs`); one that does not is refused.
     assert_refused(
-        "export class E extends Error { constructor(m: string) { super(m); } }\n",
-        "t.ts:1:32: unsupported constructor in a class that extends Error: constructor(m: string) { super(m); }",
+        "export class E extends Error { constructor(m: string) { const x = m; super(x); } }\n",
+        "t.ts:1:32: unsupported constructor in a class that extends Error whose first statement is not super(...): constructor(m: string) { const x = m; super(x); }",
     );
 }
 

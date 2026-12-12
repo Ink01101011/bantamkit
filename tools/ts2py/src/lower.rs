@@ -814,6 +814,9 @@ pub struct ModuleCtx {
     /// never its typed body, and proves nothing of its answer: a hand-written shim may have
     /// rebound it.
     pub rebound: HashSet<String>,
+    /// J103-U4: this module's classes a `[[python_args]]` row names (source name -> the docstring
+    /// the row gives): constructed as CPython constructs an exception (`_JsPyArgsError`).
+    pub python_args: HashMap<String, Option<String>>,
 }
 
 /// A class being lowered: its members as JS spells them.
@@ -888,6 +891,15 @@ pub struct Lowerer<'s> {
     cyclic_py: HashSet<String>,
     /// J86: the class whose body is being lowered.
     class_ctx: Option<ClassCtx>,
+    /// J103-U4: the constructor being lowered (its depth in `rets`, and whether its class extends
+    /// an Error class), for `new.target.name` and a `return` of a value.
+    ctor: Option<(usize, bool)>,
+    /// J103-U4: lowering the arguments of a constructor's opening `super(...)`, where `this` is
+    /// not bound yet.
+    before_super: bool,
+    /// J103-U4: the base an Error subclass's constructor opens with (`super(...)` as its first
+    /// statement lowers to `<base>.__init__(self, ...)`); taken by that one call.
+    super_base: Option<String>,
     /// J86: index into `scopes` where each enclosing `def` starts, innermost last, with the names
     /// it must declare `nonlocal`.
     defs: Vec<(usize, BTreeSet<String>)>,
@@ -1188,6 +1200,9 @@ impl<'s> Lowerer<'s> {
             late_imports: BTreeMap::new(),
             cyclic_py: HashSet::new(),
             class_ctx: None,
+            ctor: None,
+            before_super: false,
+            super_base: None,
             defs: Vec::new(),
             breaks: Vec::new(),
             assume,
@@ -3049,6 +3064,20 @@ impl<'s> Lowerer<'s> {
             Statement::ReturnStatement(r) if self.in_generator => {
                 if r.argument.is_some() {
                     self.refuse(r.span, "return with a value in a generator function");
+                } else {
+                    out.push(format!("{p}return"));
+                }
+            }
+            // J103-U4: a constructor's `return;` ends `__init__` (which answers `None`); a value
+            // returned from an Error subclass's constructor is refused (JS would answer it from
+            // `new`).
+            Statement::ReturnStatement(r)
+                if let Some((depth, is_error)) = self.ctor
+                    && depth == self.rets.len()
+                    && (is_error || r.argument.is_none()) =>
+            {
+                if r.argument.is_some() {
+                    self.refuse(r.span, "return of a value in a constructor");
                 } else {
                     out.push(format!("{p}return"));
                 }
@@ -5107,6 +5136,12 @@ impl<'s> Lowerer<'s> {
     // ---------------------------------------------------------------- expressions
 
     fn expr(&mut self, e: &Expression<'_>) -> Py {
+        // J103-U4: `this.x`, `this.m()`, `this[k]` in the arguments of a constructor's `super(...)`.
+        if self.before_super
+            && let Some(span) = this_root(e)
+        {
+            return self.refuse(span, "this before super(...)");
+        }
         let since = self.fact_seq;
         let value = self.expr_inner(e);
         self.hot(value, since)
@@ -5520,6 +5555,21 @@ impl<'s> Lowerer<'s> {
                 if m.optional {
                     return self.refuse(m.span, "optional chaining");
                 }
+                // J103-U4: `new.target.name` in a constructor: the constructing class's name.
+                if let Expression::NewTarget(_) = strip(&m.object) {
+                    if m.property.name == "name"
+                        && self.ctor.is_some_and(|(depth, _)| depth == self.rets.len())
+                    {
+                        return Py {
+                            is_str: true,
+                            ..Py::atom("_js_new_target_name(self)")
+                        };
+                    }
+                    return self.refuse(
+                        m.span,
+                        "new.target other than new.target.name in a constructor",
+                    );
+                }
                 // J103-C1: an async member is only ever called (`call` sees every call of it).
                 // J103-CX: or read where `allow_async_read` allows it (a `null` or truth test).
                 if self.ctx.async_members.contains(m.property.name.as_str())
@@ -5928,7 +5978,9 @@ impl<'s> Lowerer<'s> {
             // by `nested_def`, inside a loop.
             Expression::ArrowFunctionExpression(a) => self.hoisted_arrow(a),
             Expression::ThisExpression(t) => {
-                if self.class_ctx.is_some() {
+                if self.before_super {
+                    self.refuse(t.span, "this before super(...)")
+                } else if self.class_ctx.is_some() {
                     Py {
                         pure: true,
                         ..Py::atom("self")
@@ -7290,6 +7342,25 @@ impl<'s> Lowerer<'s> {
         let generator_ok = std::mem::take(&mut self.generator_call_ok);
         if c.optional {
             return self.refuse(c.span, "optional call");
+        }
+        // J103-U4: the `super(...)` an Error subclass's constructor opens with is its base's
+        // `__init__`; `this` is not bound while its arguments are evaluated.
+        if let Expression::Super(_) = &c.callee {
+            let Some(base) = self.super_base.take() else {
+                return self.refuse(
+                    c.span,
+                    "super(...) anywhere but as the first statement of a constructor",
+                );
+            };
+            let saved = std::mem::replace(&mut self.before_super, true);
+            let lowered = self.args_py(&c.arguments, None, false);
+            self.before_super = saved;
+            let Some(lowered) = lowered else {
+                return Py::atom("None");
+            };
+            let mut args = vec!["self".to_string()];
+            args.extend(lowered.iter().map(|a| a.code.clone()));
+            return Py::atom(format!("{base}.__init__({})", args.join(", ")));
         }
         // J103-C1: an async call is the operand of `await`, nowhere else.
         if self.awaited_call != Some(c.span) && self.is_async_callee(&c.callee) {
@@ -9197,6 +9268,21 @@ impl<'s> Lowerer<'s> {
                 }
             },
         };
+        // J103-U4: a class a `[[python_args]]` row names extends `Error` itself and is built on
+        // `_JsPyArgsError`: CPython's `args`, `str()`, `repr()` and pickling for Python callers,
+        // JS's `message` and `name` for compiled code.
+        let python_args = self.ctx.python_args.get(id.name.as_str()).cloned();
+        let error_base = match (&python_args, error_base) {
+            (Some(_), Some(b)) if b == "_JsError" => Some("_JsPyArgsError".to_string()),
+            (Some(_), other) => {
+                self.refuse(
+                    id.span,
+                    "[[python_args]] class that does not extend Error itself",
+                );
+                other
+            }
+            (None, other) => other,
+        };
         let is_error = error_base.is_some();
         if is_error {
             self.error_classes.insert(id.name.to_string());
@@ -9250,11 +9336,8 @@ impl<'s> Lowerer<'s> {
                         continue;
                     }
                     match m.kind {
+                        // J103-U4: an Error subclass's constructor opens with `super(...)`.
                         MethodDefinitionKind::Constructor => {
-                            if is_error {
-                                self.refuse(m.span, "constructor in a class that extends Error");
-                                continue;
-                            }
                             constructor = Some(m);
                         }
                         MethodDefinitionKind::Method | MethodDefinitionKind::Get => {
@@ -9305,6 +9388,10 @@ impl<'s> Lowerer<'s> {
         // reflective lists are class attributes, so they say so.
         out.push("@_mypyc_attr(native_class=False)".to_string());
         out.push(format!("class {name}({base}):"));
+        // J103-U4: the docstring a `[[python_args]]` row gives (Python's `__doc__` of the class).
+        if let Some(Some(doc)) = &python_args {
+            out.push(format!("    {}", py_str(doc)));
+        }
         out.push(format!(
             "    _js_name: _ClassVar[str] = {}",
             py_str(id.name.as_str())
@@ -9338,6 +9425,38 @@ impl<'s> Lowerer<'s> {
                     }
                     None => (Vec::new(), HashSet::new(), &[]),
                 };
+            // J103-U4: an Error subclass's constructor: `super(...)` is its first statement, and
+            // the only `super` (ES2022 order: the base constructor, then the class's fields, then
+            // the rest of the body). `opening` is that statement, `body` the rest.
+            let (opening, body): (&[Statement<'_>], &[Statement<'_>]) = match constructor {
+                Some(ctor) if is_error => {
+                    if body.first().is_some_and(opens_with_super) {
+                        (&body[..1], &body[1..])
+                    } else {
+                        self.refuse(
+                            ctor.span,
+                            "constructor in a class that extends Error whose first statement is not super(...)",
+                        );
+                        (&[], body)
+                    }
+                }
+                _ => (&[], body),
+            };
+            // J103-U4: a `[[python_args]]` class's constructor passes its parameters to `super`
+            // unchanged; Python's `__init__` takes any arguments, as `Exception`'s does.
+            let forwards = match (constructor, &python_args) {
+                (Some(ctor), Some(_)) => {
+                    let ok = super_forwards(opening, &ctor.value.params);
+                    if !ok && !opening.is_empty() {
+                        self.refuse(
+                            ctor.span,
+                            "super(...) in a [[python_args]] class that does not pass the constructor's parameters on unchanged",
+                        );
+                    }
+                    ok
+                }
+                _ => false,
+            };
             let mut signature = vec!["self".to_string()];
             signature.extend(params.iter().map(|(_, py)| py.clone()));
             // Extra constructor arguments are ignored in JS. G7-1 (J95-X): a parameter spelled `_`
@@ -9351,16 +9470,31 @@ impl<'s> Lowerer<'s> {
             if is_error && constructor.is_none() {
                 out.push("    def __init__(self, *args):".to_string());
                 out.push(format!("        {base}.__init__(self, *args)"));
+            } else if forwards {
+                out.push("    def __init__(self, *_js_args):".to_string());
+                out.push(format!("        {base}.__init__(self, *_js_args)"));
             } else {
                 out.push(format!("    def __init__({}):", signature.join(", ")));
             }
             let owner = constructor.map_or(c.span.start, |ctor| ctor.span.start);
             self.push_scope(locals, owner);
             self.rets.push(None);
+            let saved_ctor = self.ctor.replace((self.rets.len(), is_error));
             if let Some(ctor) = constructor {
                 self.bind_params(&ctor.value.params, &[]);
-                self.param_defaults(&ctor.value.params, 2, out);
-                self.hoist_params(&ctor.value.params, 2, out);
+                if forwards {
+                    for (at, (_, py)) in params.iter().enumerate() {
+                        out.push(format!(
+                            "        {py} = _js_args[{at}] if len(_js_args) > {at} else _JS_UNDEFINED"
+                        ));
+                    }
+                } else {
+                    self.param_defaults(&ctor.value.params, 2, out);
+                    self.hoist_params(&ctor.value.params, 2, out);
+                    self.super_base = Some(base.to_string());
+                    self.block(opening, 2, out);
+                    self.super_base = None;
+                }
             }
             for field in &fields {
                 let key = property_key_name(&field.key).expect("checked by member_name");
@@ -9372,9 +9506,15 @@ impl<'s> Lowerer<'s> {
                 out.push(format!("        self.{key} = {value}"));
             }
             self.block(body, 2, out);
-            if fields.is_empty() && body.is_empty() && !(is_error && constructor.is_none()) {
+            if fields.is_empty()
+                && body.is_empty()
+                && opening.is_empty()
+                && !forwards
+                && !(is_error && constructor.is_none())
+            {
                 out.push("        pass".to_string());
             }
+            self.ctor = saved_ctor;
             self.rets.pop();
             self.pop_scope();
         }
@@ -10872,6 +11012,46 @@ fn leaves(s: &Statement<'_>) -> bool {
         Statement::BlockStatement(b) => b.body.last().is_some_and(leaves),
         other => exits(other),
     }
+}
+
+/// J103-U4: the `this` a member chain (`this.a.b`, `this.m()`, `this[k]`) starts from.
+fn this_root(e: &Expression<'_>) -> Option<Span> {
+    match strip(e) {
+        Expression::ThisExpression(t) => Some(t.span),
+        Expression::StaticMemberExpression(m) => this_root(&m.object),
+        Expression::ComputedMemberExpression(m) => this_root(&m.object),
+        Expression::CallExpression(c) => this_root(&c.callee),
+        _ => None,
+    }
+}
+
+/// J103-U4: whether `s` is a `super(...)` call statement (an Error subclass's constructor opens
+/// with one).
+fn opens_with_super(s: &Statement<'_>) -> bool {
+    matches!(s, Statement::ExpressionStatement(e)
+        if matches!(strip(&e.expression), Expression::CallExpression(c)
+            if matches!(c.callee, Expression::Super(_))))
+}
+
+/// J103-U4: whether `opening` (a constructor's `super(...)` statement) passes the constructor's
+/// parameters on unchanged: plain names, no default, no rest, in order, all of them.
+fn super_forwards(opening: &[Statement<'_>], params: &FormalParameters<'_>) -> bool {
+    let Some(Statement::ExpressionStatement(e)) = opening.first() else {
+        return false;
+    };
+    let Expression::CallExpression(c) = strip(&e.expression) else {
+        return false;
+    };
+    if params.rest.is_some() || params.items.len() != c.arguments.len() {
+        return false;
+    }
+    params.items.iter().zip(&c.arguments).all(|(p, a)| {
+        let BindingPattern::BindingIdentifier(name) = &p.pattern else {
+            return false;
+        };
+        p.initializer.is_none()
+            && matches!(a.as_expression().map(strip), Some(Expression::Identifier(id)) if id.name == name.name)
+    })
 }
 
 fn ends_in_exit(stmts: &[Statement<'_>]) -> bool {

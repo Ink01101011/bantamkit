@@ -2644,6 +2644,36 @@ _JS_ERROR_CLASS: type = _JsError
 
 
 @_mypyc_attr(native_class=False)
+class _JsPyArgsError(_JsError):
+    """J103-U4: an `Error` a host's `[[python_args]]` row names, constructed as CPython constructs
+    an exception: `__init__` takes any arguments and keeps them as `args`, so `str()`, `repr()` and
+    pickling are `Exception`'s. Compiled code reads JS's face: `message` is the first argument as
+    `String()` (own only when one was passed; a value JS cannot hold, which only a Python caller
+    passes, as `str()`), `name` as for every Error. Compiled subclasses inherit it."""
+
+    def __init__(self, *args):
+        Exception.__init__(self, *args)
+        if args:
+            first = args[0]
+            try:
+                message = _js_str(first)
+            except TypeError:
+                message = str(first)
+            self.message = message
+
+    def __str__(self):
+        return Exception.__str__(self)
+
+
+def _js_new_target_name(obj):
+    """`new.target.name` in a constructor: the name of the class `new` was called on (a compiled
+    class's JS name, a Python subclass's own name)."""
+    cls = type(obj)
+    name = cls.__dict__.get("_js_name")
+    return name if isinstance(name, str) else cls.__name__
+
+
+@_mypyc_attr(native_class=False)
 class _JsTypeError(_JsError, TypeError):
     _js_name = "TypeError"
     name = "TypeError"
