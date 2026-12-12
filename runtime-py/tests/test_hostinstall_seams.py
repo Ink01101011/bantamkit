@@ -666,7 +666,8 @@ def test_a_real_venv_migrates_the_entry_its_base_interpreter_wrote(tmp_path: Pat
     assert real != str(python)
     # J103-AX (J103-AR M1): the third run's base interpreter can import bantamkit (a user-site
     # package under that run's HOME), so the entry it names works and is refused as any other.
-    for command, want, user_site in ((real, 0, False), ("/usr/bin/python3", 1, False), (real, 1, True)):
+    runs = ((real, 0, False), ("/usr/bin/python3", 1, False), (real, 1, True))
+    for command, want, user_site in runs:
         home = tmp_path / f"home-{want}-{user_site}"
         (home / ".cursor").mkdir(parents=True)
         if user_site:
