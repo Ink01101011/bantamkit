@@ -678,6 +678,7 @@ for r in out[0]:
     );
     std::fs::remove_dir_all(&dir).unwrap();
     let range = "RangeError: Maximum call stack size exceeded";
+    // J103-DM (F4 (i)): the adapter class carries CPython's class name, as Node's does.
     let expected = [
         "512",
         "True",
@@ -690,11 +691,11 @@ for r in out[0]:
         range,
         "read",
         range,
-        "PyJSONDecodeError: Expecting ',' delimiter: line 1 column 4 (char 3)",
-        "PyJSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+        "JSONDecodeError: Expecting ',' delimiter: line 1 column 4 (char 3)",
+        "JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
         range,
-        "PyJSONDecodeError: Expecting value: line 1 column 513 (char 512)",
-        "PyJSONDecodeError: Extra data: line 1 column 401 (char 400)",
+        "JSONDecodeError: Expecting value: line 1 column 513 (char 512)",
+        "JSONDecodeError: Extra data: line 1 column 401 (char 400)",
     ];
     assert_eq!(got.lines().collect::<Vec<_>>(), expected);
 }
