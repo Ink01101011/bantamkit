@@ -129,13 +129,20 @@ def read_record(path=_JS_UNDEFINED):
 @_js_late
 def _latest_in(record, key):
     entry = _js_own_get(record, key)
-    if _js_typeof(entry) != "object" or entry is None or isinstance(entry, list):
+    if type(entry) is dict:
+        latest = (entry["latest"] if "latest" in entry else _JS_UNDEFINED)
+        if not isinstance(latest, str):
+            return None
+        trimmed = uc_trim_text(latest)
+        return trimmed if _js_truthy(_version_shaped(trimmed)) else None
+    elif _js_typeof(entry) != "object" or entry is None or isinstance(entry, list):
         return None
-    latest = _js_get(entry, "latest")
-    if not isinstance(latest, str):
-        return None
-    trimmed = uc_trim_text(latest)
-    return trimmed if _js_truthy(_version_shaped(trimmed)) else None
+    else:
+        latest = _js_get(entry, "latest")
+        if not isinstance(latest, str):
+            return None
+        trimmed = uc_trim_text(latest)
+        return trimmed if _js_truthy(_version_shaped(trimmed)) else None
 
 
 _latest_in__typed = _latest_in
@@ -228,7 +235,7 @@ def _update_line__typed(installed, key=_JS_UNDEFINED, path=_JS_UNDEFINED, comman
         key = KEY
     if path is _JS_UNDEFINED:
         path = record_path()
-    return _js_get(_update_status__typed(installed, key, path, command), "line")
+    return _update_status__typed(installed, key, path, command).get("line", _JS_UNDEFINED)
 
 
 def update_line(installed, key=_JS_UNDEFINED, path=_JS_UNDEFINED, command=_JS_UNDEFINED):
@@ -238,4 +245,4 @@ def update_line(installed, key=_JS_UNDEFINED, path=_JS_UNDEFINED, command=_JS_UN
         key = KEY
     if path is _JS_UNDEFINED:
         path = record_path()
-    return _js_get(update_status(installed, key, path, command), "line")
+    return update_status(installed, key, path, command).get("line", _JS_UNDEFINED)

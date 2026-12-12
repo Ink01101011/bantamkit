@@ -1756,7 +1756,7 @@ def _js_method_MemoryStore_readFact(self, path, findings=_JS_UNDEFINED):
     stem = file if suffix == "" else _js_m_slice(file, 0, _js_num(_js_num(_js_len(file)) - _js_num(_js_len(suffix))))
     if findings is not _JS_UNDEFINED and stem != py_text(name):
         _js_m_push(findings, "".join(("fact '", py_text(name), "' in ", _js_str(file), ": the file name does not match the fact name; ")) + ("rename the file to " + py_text(name) + ".md or the fact to " + _js_str(stem)))
-    raw_created = _js_get(stamps, "created")
+    raw_created = (stamps["created"] if "created" in stamps else _JS_UNDEFINED)
     description = _js_get(meta, "description")
     broken = _not_one_line(description) if isinstance(description, str) else None
     if broken is not None:
@@ -1772,7 +1772,7 @@ def _js_method_MemoryStore_readFact(self, path, findings=_JS_UNDEFINED):
     if not (isinstance(keywords, list) and _js_every_string(keywords)):
         raise MemoryValidationError("".join(("fact '", py_text(name), "' in ", _js_str(file), ": keywords must be a list of strings")))
     extra = extra_of(meta)
-    return {"name": name, "description": description, "type": _js_get(alias, "type"), "body": py_strip(_js_get(parts, 2)), "links": links, "keywords": [*keywords], **_js_spread({"extra": extra} if _js_gt(_js_len(extra), 0) else {}), "last_recalled": _js_coalesce_value(_js_get(stamps, "last_recalled"), None), "created": raw_created if _js_truthy(py_truthy(raw_created)) else py_mtime_date(path), "outcome": _js_get(alias, "outcome"), "status": _js_get(alias, "status"), "source": path}
+    return {"name": name, "description": description, "type": _js_get(alias, "type"), "body": py_strip(_js_get(parts, 2)), "links": links, "keywords": [*keywords], **_js_spread({"extra": extra} if _js_gt(_js_len(extra), 0) else {}), "last_recalled": _js_coalesce_value((stamps["last_recalled"] if "last_recalled" in stamps else _JS_UNDEFINED), None), "created": raw_created if _js_truthy(py_truthy(raw_created)) else py_mtime_date(path), "outcome": _js_get(alias, "outcome"), "status": _js_get(alias, "status"), "source": path}
 
 
 def _js_method_MemoryStore_poolIndexed(idx, q):

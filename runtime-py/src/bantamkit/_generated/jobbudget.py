@@ -45,22 +45,38 @@ DIMENSIONS: _JsAny = ["tokens", "units", "wallclock_ms"]
 def _counted(lines):
     kept = []
     for raw in lines:
-        if _js_typeof(raw) != "object" or raw is None or isinstance(raw, list):
+        if type(raw) is dict:
+            line = raw
+            event = (line["event"] if "event" in line else _JS_UNDEFINED)
+            if event == "brief":
+                continue
+            if event == "uncommitted":
+                i = len(kept) - 1
+                while i >= 0:
+                    if _js_strict_eq(_js_get((kept[i] if type(i) is int and 0 <= i < len(kept) else _js_list_at(kept, i)), "unit"), (line["unit"] if "unit" in line else _JS_UNDEFINED)):
+                        _js_m_splice(kept, i, 1)
+                        break
+                    i = _js_num(i - 1)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                kept.append(line)
+        elif _js_typeof(raw) != "object" or raw is None or isinstance(raw, list):
             continue
-        line = raw
-        event = _js_get(line, "event")
-        if event == "brief":
-            continue
-        if event == "uncommitted":
-            i = len(kept) - 1
-            while i >= 0:
-                if _js_strict_eq(_js_get((kept[i] if type(i) is int and 0 <= i < len(kept) else _js_list_at(kept, i)), "unit"), _js_get(line, "unit")):
-                    _js_m_splice(kept, i, 1)
-                    break
-                i = _js_num(i - 1)
-            continue
-        if event is _JS_UNDEFINED or event is None:
-            kept.append(line)
+        else:
+            line = raw
+            event = _js_get(line, "event")
+            if event == "brief":
+                continue
+            if event == "uncommitted":
+                i = len(kept) - 1
+                while i >= 0:
+                    if _js_strict_eq(_js_get((kept[i] if type(i) is int and 0 <= i < len(kept) else _js_list_at(kept, i)), "unit"), _js_get(line, "unit")):
+                        _js_m_splice(kept, i, 1)
+                        break
+                    i = _js_num(i - 1)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                kept.append(line)
     return kept
 
 

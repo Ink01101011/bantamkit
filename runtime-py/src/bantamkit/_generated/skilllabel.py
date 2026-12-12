@@ -75,7 +75,7 @@ def _label_units(run):
     return out
 
 
-_STOP_UNITS: _JsAny = _js_sort_keyed([_label_units(_label_fold(w)) for w in LABEL_STOPWORDS], lambda a, *_: _js_len(a), True, lambda a, b, *_: _js_num(_js_num(_js_len(b)) - _js_num(_js_len(a))))
+_STOP_UNITS: _JsAny = _js_sort_keyed([_label_units(_label_fold(w)) for w in LABEL_STOPWORDS], lambda a, *_: len(a), True, lambda a, b, *_: len(b) - len(a))
 
 
 def _stop_index():

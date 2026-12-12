@@ -453,9 +453,17 @@ function readMap(x: Opts): string {
 fn data_field_named_like_a_method_reads_as_data_where_declared() {
     let module = compile(FIELDS, "fields.ts");
     let body = def_of(&module, "probe");
-    has(body, "_js_get(o, \"get\")");
-    has(body, "_js_get(opts, \"map\")");
-    has(body, "_js_get(box, \"link\")");
+    // J103-U3: each receiver is bound to an object literal, so a proven `dict`: the read is
+    // `_js_get`'s own first branch for (`dict`, `str`), inline.
+    has(body, "(o[\"get\"] if \"get\" in o else _JS_UNDEFINED)");
+    has(
+        body,
+        "(opts[\"map\"] if \"map\" in opts else _JS_UNDEFINED)",
+    );
+    has(
+        body,
+        "(box[\"link\"] if \"link\" in box else _JS_UNDEFINED)",
+    );
     has(def_of(&module, "_read_map"), "return _js_get(x, \"map\")");
     assert_eq!(run(&module, "null"), r###"[5,5,"m",7,["l"],"m"]"###);
 }

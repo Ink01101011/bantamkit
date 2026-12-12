@@ -80,6 +80,13 @@ pub struct Fact {
     pub big: bool,
     /// J103-U2: `isinstance(v, _JsBigInt)`: what `typeof v === 'bigint'` proves (a subclass too).
     pub bigint: bool,
+    /// J103-U3: `type(v) is dict`: a plain object (an object literal, or a binding a
+    /// `typeof x === 'object'` guard split on `type(x) is dict` proves one). A property of the
+    /// value, so a binding keeps it.
+    pub dict_: bool,
+    /// J103-U3: a number `Number.isFinite` answers `true` for (never NaN or an infinity): what
+    /// `Number.isFinite(x)` being true proves. Says nothing of the value's type on its own.
+    pub finite: bool,
 }
 
 impl Fact {
@@ -152,6 +159,13 @@ impl Fact {
             ..Fact::default()
         }
     }
+    /// J103-U3: a `dict` itself (a plain object).
+    pub fn dict() -> Fact {
+        Fact {
+            dict_: true,
+            ..Fact::default()
+        }
+    }
     /// J91-1: an index (`idx`), so also a safe int.
     pub fn idx() -> Fact {
         Fact {
@@ -180,6 +194,7 @@ impl Fact {
             || self.map
             || self.gregex
             || self.bigint
+            || self.dict_
     }
 
     /// Never `None`.
@@ -212,6 +227,8 @@ impl Fact {
             top: self.top,
             big: self.big,
             bigint: self.bigint,
+            dict_: self.dict_,
+            finite: self.finite,
             ..Fact::default()
         }
     }
@@ -257,6 +274,8 @@ impl Fact {
             own: self.own && other.own,
             big: self.big && other.big,
             bigint: self.bigint && other.bigint,
+            dict_: self.dict_ && other.dict_,
+            finite: self.finite && other.finite,
             tuple: match (&self.tuple, &other.tuple) {
                 (Some(a), Some(b)) if a.len() == b.len() => {
                     Some(a.iter().zip(b).map(|(x, y)| x.meet(y)).collect())
@@ -318,6 +337,8 @@ impl Fact {
             is_undef: self.is_undef && other.is_undef,
             big: self.big && other.big,
             bigint: self.bigint && other.bigint,
+            dict_: self.dict_ && other.dict_,
+            finite: self.finite && other.finite,
         }
     }
 
@@ -336,6 +357,8 @@ impl Fact {
                 && (!need.gregex || self.gregex)
                 && (!need.big || self.big)
                 && (!need.bigint || self.bigint)
+                && (!need.dict_ || self.dict_)
+                && (!need.finite || self.finite)
     }
 
     /// What a BINDING may keep of a value: no array contents, here or in what it is when defined

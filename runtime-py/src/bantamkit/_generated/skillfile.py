@@ -223,12 +223,12 @@ def _parse_skill__typed(text):
     if not _printable__typed(parts[1]):
         raise SkillFileError(_UNREADABLE)
     front = _place_non_text_keys__typed(parts[1])
-    got = _read_front(_js_get(front, "text"))
-    if _js_gt(_js_len(_js_get(front, "placed")), 0) and _holds_text(_js_get(got, "meta"), _NONTEXT):
+    got = _read_front((front["text"] if "text" in front else _JS_UNDEFINED))
+    if _js_gt(_js_len((front["placed"] if "placed" in front else _JS_UNDEFINED)), 0) and _holds_text((got["meta"] if "meta" in got else _JS_UNDEFINED), _NONTEXT):
         front = {"text": parts[1], "placed": []}
-        got = _read_front(_js_get(front, "text"))
-    meta = _js_get(got, "meta")
-    if _break_refused(_js_get(got, "seen")):
+        got = _read_front((front["text"] if "text" in front else _JS_UNDEFINED))
+    meta = (got["meta"] if "meta" in got else _JS_UNDEFINED)
+    if _break_refused((got["seen"] if "seen" in got else _JS_UNDEFINED)):
         raise SkillFileError(_UNREADABLE)
     if not all(is_text_key(k) for k in _js_array("every", _js_object_keys(meta))):
         raise SkillFileError(_UNREADABLE)
@@ -245,7 +245,7 @@ def _parse_skill__typed(text):
         metadata = {}
     if not _is_mapping(metadata):
         raise SkillFileError("SKILL.md metadata is not a mapping")
-    if not all(not _js_m_includes(_js_get(front, "placed"), k) and is_text_key(k) for k in _js_array("every", _js_object_keys(metadata))):
+    if not all(not _js_m_includes((front["placed"] if "placed" in front else _JS_UNDEFINED), k) and is_text_key(k) for k in _js_array("every", _js_object_keys(metadata))):
         raise SkillFileError("SKILL.md metadata is not a mapping")
     md = {}
     for k, v in _js_rows(_js_object_entries(metadata), 2, (0, 1)):
@@ -266,12 +266,12 @@ def parse_skill(text):
     if not _printable(parts[1]):
         raise SkillFileError(_UNREADABLE)
     front = _place_non_text_keys(parts[1])
-    got = _read_front(_js_get(front, "text"))
-    if _js_gt(_js_len(_js_get(front, "placed")), 0) and _holds_text(_js_get(got, "meta"), _NONTEXT):
+    got = _read_front((front["text"] if "text" in front else _JS_UNDEFINED))
+    if _js_gt(_js_len((front["placed"] if "placed" in front else _JS_UNDEFINED)), 0) and _holds_text((got["meta"] if "meta" in got else _JS_UNDEFINED), _NONTEXT):
         front = {"text": parts[1], "placed": []}
-        got = _read_front(_js_get(front, "text"))
-    meta = _js_get(got, "meta")
-    if _break_refused(_js_get(got, "seen")):
+        got = _read_front((front["text"] if "text" in front else _JS_UNDEFINED))
+    meta = (got["meta"] if "meta" in got else _JS_UNDEFINED)
+    if _break_refused((got["seen"] if "seen" in got else _JS_UNDEFINED)):
         raise SkillFileError(_UNREADABLE)
     if not all(is_text_key(k) for k in _js_array("every", _js_object_keys(meta))):
         raise SkillFileError(_UNREADABLE)
@@ -288,7 +288,7 @@ def parse_skill(text):
         metadata = {}
     if not _is_mapping(metadata):
         raise SkillFileError("SKILL.md metadata is not a mapping")
-    if not all(not _js_m_includes(_js_get(front, "placed"), k) and is_text_key(k) for k in _js_array("every", _js_object_keys(metadata))):
+    if not all(not _js_m_includes((front["placed"] if "placed" in front else _JS_UNDEFINED), k) and is_text_key(k) for k in _js_array("every", _js_object_keys(metadata))):
         raise SkillFileError("SKILL.md metadata is not a mapping")
     md = {}
     for k, v in _js_rows(_js_object_entries(metadata), 2, (0, 1)):
@@ -1090,7 +1090,7 @@ def _is_edited__typed(text):
     stored = _JS_UNDEFINED
     _js_caught10 = None
     try:
-        stored = _js_get(_js_get(_parse_skill__typed(text), "metadata"), HASH_KEY)
+        stored = _js_get(_parse_skill__typed(text).get("metadata", _JS_UNDEFINED), HASH_KEY)
     except Exception as _js_error10:
         _js_caught10 = _js_catch(_js_error10)
     if _js_caught10 is not None:
@@ -1106,7 +1106,7 @@ def is_edited(text):
     stored = _JS_UNDEFINED
     _js_caught11 = None
     try:
-        stored = _js_get(_js_get(parse_skill(text), "metadata"), HASH_KEY)
+        stored = _js_get(parse_skill(text).get("metadata", _JS_UNDEFINED), HASH_KEY)
     except Exception as _js_error11:
         _js_caught11 = _js_catch(_js_error11)
     if _js_caught11 is not None:
@@ -1123,9 +1123,9 @@ def _stamp__typed(text, metadata_updates):
             raise SkillFileError("".join(("metadata key ", _js_str(py_repr(key)), " is not a ", KEY_PREFIX, " key")))
         if not isinstance(_js_get(metadata_updates, key), str):
             raise SkillFileError("metadata " + _js_str(key) + " must be a string")
-    metadata = {**_js_spread(_js_get(doc, "metadata")), **_js_spread(metadata_updates)}
+    metadata = {**_js_spread((doc["metadata"] if "metadata" in doc else _JS_UNDEFINED)), **_js_spread(metadata_updates)}
     _js_put(metadata, HASH_KEY, "")
-    draft = {"name": _js_get(doc, "name"), "description": _js_get(doc, "description"), "metadata": metadata, "body": _js_get(doc, "body")}
+    draft = {"name": (doc["name"] if "name" in doc else _JS_UNDEFINED), "description": (doc["description"] if "description" in doc else _JS_UNDEFINED), "metadata": metadata, "body": (doc["body"] if "body" in doc else _JS_UNDEFINED)}
     _js_put(metadata, HASH_KEY, _canonical_hash__typed(render(draft)))
     return render(draft)
 
@@ -1139,9 +1139,9 @@ def stamp(text, metadata_updates):
             raise SkillFileError("".join(("metadata key ", _js_str(py_repr(key)), " is not a ", KEY_PREFIX, " key")))
         if not isinstance(_js_get(metadata_updates, key), str):
             raise SkillFileError("metadata " + _js_str(key) + " must be a string")
-    metadata = {**_js_spread(_js_get(doc, "metadata")), **_js_spread(metadata_updates)}
+    metadata = {**_js_spread((doc["metadata"] if "metadata" in doc else _JS_UNDEFINED)), **_js_spread(metadata_updates)}
     _js_put(metadata, HASH_KEY, "")
-    draft = {"name": _js_get(doc, "name"), "description": _js_get(doc, "description"), "metadata": metadata, "body": _js_get(doc, "body")}
+    draft = {"name": (doc["name"] if "name" in doc else _JS_UNDEFINED), "description": (doc["description"] if "description" in doc else _JS_UNDEFINED), "metadata": metadata, "body": (doc["body"] if "body" in doc else _JS_UNDEFINED)}
     _js_put(metadata, HASH_KEY, _canonical_hash__typed(render(draft)))
     return render(draft)
 
@@ -1835,8 +1835,8 @@ def _backups(root, name):
         if _js_caught53 is not None:
             continue
         found.append([(m[1] if type(m) is list and 1 < len(m) else _js_get(m, 1)), _js_number(_js_coalesce_value((m[2] if type(m) is list and 2 < len(m) else _js_get(m, 2)), "1")), entry])
-    _js_sort_lex(found, ((lambda a, *_: _js_get(a, 0), False, True), (lambda a, *_: _js_get(a, 1), False, False),), lambda a, b, *_: _js_or(cmp_codepoint(_js_get(a, 0), _js_get(b, 0)), lambda: _js_num(_js_num(_js_get(a, 1)) - _js_num(_js_get(b, 1)))))
-    return [_js_get(f, 2) for f in found]
+    _js_sort_lex(found, ((lambda a, *_: _js_list_at(a, 0), False, True), (lambda a, *_: _js_list_at(a, 1), False, False),), lambda a, b, *_: _js_or(cmp_codepoint(_js_list_at(a, 0), _js_list_at(b, 0)), lambda: _js_num(_js_num(_js_list_at(a, 1)) - _js_num(_js_list_at(b, 1)))))
+    return [_js_list_at(f, 2) for f in found]
 
 
 _backups__typed = _backups

@@ -214,7 +214,7 @@ def _linked_names__typed(graph, p, now):
                     continue
                 w = _js_add(w, py_pow(0.5, _js_div(_js_max(0, _js_div(_js_div(_js_num(_js_num(t_now) - _js_num(t)), 1000), 86400)), USAGE_HALF_LIFE_DAYS)))
             weak.append([w, fact])
-    _js_sort_lex(weak, ((lambda a, *_: _js_get(a, 0), True, False), (lambda a, *_: _js_get(a, 1), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(b, 0)) - _js_num(_js_get(a, 0))), lambda: cmp_codepoint(_js_get(a, 1), _js_get(b, 1))))
+    _js_sort_lex(weak, ((lambda a, *_: _js_list_at(a, 0), True, False), (lambda a, *_: _js_list_at(a, 1), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_list_at(b, 0)) - _js_num(_js_list_at(a, 0))), lambda: cmp_codepoint(_js_list_at(a, 1), _js_list_at(b, 1))))
     for _js_r2 in weak:
         _js_hole, f = _js_r2 if type(_js_r2) is list and len(_js_r2) == 2 else _js_row(_js_r2, 2, (1,))
         out.append(f)
@@ -243,7 +243,7 @@ def linked_names(graph, p, now):
                     continue
                 w = _js_add(w, py_pow(0.5, _js_div(_js_max(0, _js_div(_js_div(_js_num(_js_num(t_now) - _js_num(t)), 1000), 86400)), USAGE_HALF_LIFE_DAYS)))
             weak.append([w, fact])
-    _js_sort_lex(weak, ((lambda a, *_: _js_get(a, 0), True, False), (lambda a, *_: _js_get(a, 1), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(b, 0)) - _js_num(_js_get(a, 0))), lambda: cmp_codepoint(_js_get(a, 1), _js_get(b, 1))))
+    _js_sort_lex(weak, ((lambda a, *_: _js_list_at(a, 0), True, False), (lambda a, *_: _js_list_at(a, 1), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_list_at(b, 0)) - _js_num(_js_list_at(a, 0))), lambda: cmp_codepoint(_js_list_at(a, 1), _js_list_at(b, 1))))
     for _js_r3 in weak:
         _js_hole, f = _js_r3 if type(_js_r3) is list and len(_js_r3) == 2 else _js_row(_js_r3, 2, (1,))
         out.append(f)
@@ -276,7 +276,7 @@ def _file_links__typed(file, layers):
         return ended(ambiguous(want, found, fs))
     p = _js_get(found, 0)
     suffix = shortest_suffix(p, fs)
-    history = history_line(repo, p, _js_invoke(TouchLog(home, _js_get(repo, "id")), "read"), suffix)
+    history = history_line(repo, p, _js_invoke(TouchLog(home, (repo["id"] if "id" in repo else _JS_UNDEFINED)), "read"), suffix)
     names = linked_names(graph, p, utc_now())
     return {"said": None, "history": history, "names": names, "none": history + "\n\n" + _js_str(_fill__typed(FILE_NO_FACTS, {"suffix": suffix}))}
 
@@ -309,6 +309,6 @@ def file_links(file, layers):
         return ended(ambiguous(want, found, fs))
     p = _js_get(found, 0)
     suffix = shortest_suffix(p, fs)
-    history = history_line(repo, p, _js_invoke(TouchLog(home, _js_get(repo, "id")), "read"), suffix)
+    history = history_line(repo, p, _js_invoke(TouchLog(home, (repo["id"] if "id" in repo else _JS_UNDEFINED)), "read"), suffix)
     names = linked_names(graph, p, utc_now())
     return {"said": None, "history": history, "names": names, "none": history + "\n\n" + _js_str(_fill__typed(FILE_NO_FACTS, {"suffix": suffix}))}

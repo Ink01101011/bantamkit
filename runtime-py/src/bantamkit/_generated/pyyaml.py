@@ -447,9 +447,9 @@ def _js_method__Emitter_writeScalar(self, value, tag, simple_key_context):
     implicit = resolve_implicit_tag(value) == tag
     split = not _js_truthy(simple_key_context)
     style = "\""
-    if _js_truthy(_js_and(implicit and not _js_truthy(_js_and(simple_key_context, lambda: _js_or(_js_get(analysis, "empty"), lambda: _js_get(analysis, "multiline")))), lambda: _js_get(analysis, "allowBlockPlain"))):
+    if _js_truthy(_js_and(implicit and not _js_truthy(_js_and(simple_key_context, lambda: _js_or((analysis["empty"] if "empty" in analysis else _JS_UNDEFINED), lambda: (analysis["multiline"] if "multiline" in analysis else _JS_UNDEFINED)))), lambda: (analysis["allowBlockPlain"] if "allowBlockPlain" in analysis else _JS_UNDEFINED))):
         style = ""
-    elif _js_truthy(_js_and(_js_get(analysis, "allowSingleQuoted"), lambda: not _js_truthy(_js_and(simple_key_context, lambda: _js_get(analysis, "multiline"))))):
+    elif _js_truthy(_js_and((analysis["allowSingleQuoted"] if "allowSingleQuoted" in analysis else _JS_UNDEFINED), lambda: not _js_truthy(_js_and(simple_key_context, lambda: (analysis["multiline"] if "multiline" in analysis else _JS_UNDEFINED))))):
         style = "'"
     if style == "":
         self.writePlain(chars, split)
@@ -527,7 +527,7 @@ def safe_dump_mapping(entries):
 def _is_simple_key(key):
     chars = [*key]
     analysis = _analyze_scalar(chars)
-    return 5 + len(chars) < 128 and not _js_truthy(_js_get(analysis, "empty")) and not _js_truthy(_js_get(analysis, "multiline"))
+    return 5 + len(chars) < 128 and not _js_truthy((analysis["empty"] if "empty" in analysis else _JS_UNDEFINED)) and not _js_truthy((analysis["multiline"] if "multiline" in analysis else _JS_UNDEFINED))
 
 
 _is_simple_key__typed = _is_simple_key

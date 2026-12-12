@@ -1098,8 +1098,8 @@ def _extract_xlsx__typed(path, opened=_JS_UNDEFINED):
             parts.append(Part(name, index, rows, omissions))
             index = _js_num(index + 1)
         capped = []
-        if _js_truthy(_js_get(budget, "dropped")):
-            capped.append(Omission(OMIT_SIZE_CAP, _js_get(budget, "dropped"), 0, [], _js_str(_js_get(budget, "total")) + " rows in this workbook; this reader renders " + _js_str(XLSX_MAX_TEXT_BYTES) + " bytes of cell text"))
+        if _js_truthy((budget["dropped"] if "dropped" in budget else _JS_UNDEFINED)):
+            capped.append(Omission(OMIT_SIZE_CAP, (budget["dropped"] if "dropped" in budget else _JS_UNDEFINED), 0, [], _js_str((budget["total"] if "total" in budget else _JS_UNDEFINED)) + " rows in this workbook; this reader renders " + _js_str(XLSX_MAX_TEXT_BYTES) + " bytes of cell text"))
         return Document("xlsx", parts, [*capped, *_media_omission(media)])
     finally:
         if opened is None:
@@ -1130,8 +1130,8 @@ def extract_xlsx(path, opened=_JS_UNDEFINED):
             parts.append(Part(name, index, rows, omissions))
             index = _js_num(index + 1)
         capped = []
-        if _js_truthy(_js_get(budget, "dropped")):
-            capped.append(Omission(OMIT_SIZE_CAP, _js_get(budget, "dropped"), 0, [], _js_str(_js_get(budget, "total")) + " rows in this workbook; this reader renders " + _js_str(XLSX_MAX_TEXT_BYTES) + " bytes of cell text"))
+        if _js_truthy((budget["dropped"] if "dropped" in budget else _JS_UNDEFINED)):
+            capped.append(Omission(OMIT_SIZE_CAP, (budget["dropped"] if "dropped" in budget else _JS_UNDEFINED), 0, [], _js_str((budget["total"] if "total" in budget else _JS_UNDEFINED)) + " rows in this workbook; this reader renders " + _js_str(XLSX_MAX_TEXT_BYTES) + " bytes of cell text"))
         return Document("xlsx", parts, [*capped, *_media_omission(media)])
     finally:
         if opened is None:

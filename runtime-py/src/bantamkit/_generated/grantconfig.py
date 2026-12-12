@@ -238,7 +238,7 @@ def _scan_block_sequence(lines, from_):
         if rest == "":
             raise _ConfigParseError("a null item in a block sequence is outside this reader")
         value = _scan_value(rest)
-        if _js_get(value, "kind") == "seq":
+        if (value["kind"] if "kind" in value else _JS_UNDEFINED) == "seq":
             raise _ConfigParseError("a nested sequence is outside this reader")
         items.append(value)
         i = _js_num(i + 1)

@@ -576,19 +576,32 @@ def _exact_line(line):
 def _clock_out_lines__typed(log):
     lines = []
     for record in [to_js(line) for line in _ledger__typed(log)]:
-        if record is None or _js_typeof(record) != "object" or isinstance(record, list):
+        if type(record) is dict:
+            rec = record
+            event = (rec["event"] if "event" in rec else _JS_UNDEFINED)
+            if event is _JS_UNDEFINED or event is None:
+                lines.append(rec)
+            elif event == UNCOMMITTED_EVENT:
+                i = len(lines) - 1
+                while i >= 0:
+                    if _js_strict_eq(_js_coalesce_value(_js_get((lines[i] if type(i) is int and 0 <= i < len(lines) else _js_list_at(lines, i)), "unit"), None), _js_coalesce_value((rec["unit"] if "unit" in rec else _JS_UNDEFINED), None)):
+                        _js_m_splice(lines, i, 1)
+                        break
+                    i = _js_num(i - 1)
+        elif record is None or _js_typeof(record) != "object" or isinstance(record, list):
             continue
-        rec = record
-        event = _js_get(rec, "event")
-        if event is _JS_UNDEFINED or event is None:
-            lines.append(rec)
-        elif event == UNCOMMITTED_EVENT:
-            i = len(lines) - 1
-            while i >= 0:
-                if _js_strict_eq(_js_coalesce_value(_js_get((lines[i] if type(i) is int and 0 <= i < len(lines) else _js_list_at(lines, i)), "unit"), None), _js_coalesce_value(_js_get(rec, "unit"), None)):
-                    _js_m_splice(lines, i, 1)
-                    break
-                i = _js_num(i - 1)
+        else:
+            rec = record
+            event = _js_get(rec, "event")
+            if event is _JS_UNDEFINED or event is None:
+                lines.append(rec)
+            elif event == UNCOMMITTED_EVENT:
+                i = len(lines) - 1
+                while i >= 0:
+                    if _js_strict_eq(_js_coalesce_value(_js_get((lines[i] if type(i) is int and 0 <= i < len(lines) else _js_list_at(lines, i)), "unit"), None), _js_coalesce_value(_js_get(rec, "unit"), None)):
+                        _js_m_splice(lines, i, 1)
+                        break
+                    i = _js_num(i - 1)
     return lines
 
 
@@ -597,19 +610,32 @@ def clock_out_lines(log):
         return _clock_out_lines__typed(log)
     lines = []
     for record in [to_js(line) for line in _ledger(log)]:
-        if record is None or _js_typeof(record) != "object" or isinstance(record, list):
+        if type(record) is dict:
+            rec = record
+            event = (rec["event"] if "event" in rec else _JS_UNDEFINED)
+            if event is _JS_UNDEFINED or event is None:
+                lines.append(rec)
+            elif event == UNCOMMITTED_EVENT:
+                i = len(lines) - 1
+                while i >= 0:
+                    if _js_strict_eq(_js_coalesce_value(_js_get((lines[i] if type(i) is int and 0 <= i < len(lines) else _js_list_at(lines, i)), "unit"), None), _js_coalesce_value((rec["unit"] if "unit" in rec else _JS_UNDEFINED), None)):
+                        _js_m_splice(lines, i, 1)
+                        break
+                    i = _js_num(i - 1)
+        elif record is None or _js_typeof(record) != "object" or isinstance(record, list):
             continue
-        rec = record
-        event = _js_get(rec, "event")
-        if event is _JS_UNDEFINED or event is None:
-            lines.append(rec)
-        elif event == UNCOMMITTED_EVENT:
-            i = len(lines) - 1
-            while i >= 0:
-                if _js_strict_eq(_js_coalesce_value(_js_get((lines[i] if type(i) is int and 0 <= i < len(lines) else _js_list_at(lines, i)), "unit"), None), _js_coalesce_value(_js_get(rec, "unit"), None)):
-                    _js_m_splice(lines, i, 1)
-                    break
-                i = _js_num(i - 1)
+        else:
+            rec = record
+            event = _js_get(rec, "event")
+            if event is _JS_UNDEFINED or event is None:
+                lines.append(rec)
+            elif event == UNCOMMITTED_EVENT:
+                i = len(lines) - 1
+                while i >= 0:
+                    if _js_strict_eq(_js_coalesce_value(_js_get((lines[i] if type(i) is int and 0 <= i < len(lines) else _js_list_at(lines, i)), "unit"), None), _js_coalesce_value(_js_get(rec, "unit"), None)):
+                        _js_m_splice(lines, i, 1)
+                        break
+                    i = _js_num(i - 1)
     return lines
 
 
@@ -644,9 +670,9 @@ def clock_in(checkpoint, unit_id=_JS_UNDEFINED, options=_JS_UNDEFINED):
         options = {}
     now = _js_get(_seams_of(options), "now")
     read = _read_valid(py_join(checkpoint))
-    if _js_get(read, "refusal") is not None:
-        return _js_get(read, "refusal")
-    doc = _js_get(read, "document")
+    if (read["refusal"] if "refusal" in read else _JS_UNDEFINED) is not None:
+        return (read["refusal"] if "refusal" in read else _JS_UNDEFINED)
+    doc = (read["document"] if "document" in read else _JS_UNDEFINED)
     handoff = sub_dict(doc, "handoff")
     open_questions = sub_list(handoff, "open_questions")
     if _js_gt(_js_len(_js_get(open_questions, "v")), 0):
@@ -985,13 +1011,13 @@ _clock_out__typed = clock_out
 
 
 def _working_directory_refusal__typed(path):
-    return _js_get(_read_valid__typed(path), "refusal") if _js_truthy(_js_or(path == ".", lambda: _target_is_directory__typed(path))) else None
+    return _read_valid__typed(path).get("refusal", _JS_UNDEFINED) if _js_truthy(_js_or(path == ".", lambda: _target_is_directory__typed(path))) else None
 
 
 def _working_directory_refusal(path):
     if type(path) is str:
         return _working_directory_refusal__typed(path)
-    return _js_get(_read_valid(path), "refusal") if _js_truthy(_js_or(path == ".", lambda: _target_is_directory(path))) else None
+    return _read_valid(path).get("refusal", _JS_UNDEFINED) if _js_truthy(_js_or(path == ".", lambda: _target_is_directory(path))) else None
 
 
 def _target_is_directory__typed(path):
@@ -1036,7 +1062,7 @@ def _acquire_lock__typed(lock, wait_ms, stale_ms):
             if _js_opt_get(_js_caught24, "code") != "EEXIST":
                 return {"held": None, "refusal": None}
             there = _lock_seen__typed(lock)
-            if there is not None and _lock_foreign(_js_get(there, "body")):
+            if there is not None and _lock_foreign((there["body"] if "body" in there else _JS_UNDEFINED)):
                 return {"held": None, "refusal": error_result("checkpoint lock is a file no clock-out wrote, nothing written: " + lock)}
             if _steal_if_stale__typed(lock, stale_ms):
                 continue
@@ -1073,7 +1099,7 @@ def _acquire_lock(lock, wait_ms, stale_ms):
             if _js_opt_get(_js_caught26, "code") != "EEXIST":
                 return {"held": None, "refusal": None}
             there = _lock_seen(lock)
-            if there is not None and _lock_foreign(_js_get(there, "body")):
+            if there is not None and _lock_foreign((there["body"] if "body" in there else _JS_UNDEFINED)):
                 return {"held": None, "refusal": error_result("checkpoint lock is a file no clock-out wrote, nothing written: " + _js_str(lock))}
             if _steal_if_stale(lock, stale_ms):
                 continue
@@ -1150,7 +1176,7 @@ def _steal_if_stale__typed(lock, stale_ms):
         try:
             if _write_lock_file(fd, _lock_content()):
                 now = _lock_seen__typed(lock)
-                if now is not None and _js_strict_eq(_js_get(now, "stamp"), _js_get(seen, "stamp")) and _js_strict_eq(_js_get(now, "body"), _js_get(seen, "body")):
+                if now is not None and _js_strict_eq((now["stamp"] if "stamp" in now else _JS_UNDEFINED), (seen["stamp"] if "stamp" in seen else _JS_UNDEFINED)) and _js_strict_eq((now["body"] if "body" in now else _JS_UNDEFINED), (seen["body"] if "body" in seen else _JS_UNDEFINED)):
                     unlink_sync(lock)
                     stolen = True
         except Exception as _js_error32:
@@ -1199,7 +1225,7 @@ def _steal_if_stale(lock, stale_ms):
         try:
             if _write_lock_file(fd, _lock_content()):
                 now = _lock_seen(lock)
-                if now is not None and _js_strict_eq(_js_get(now, "stamp"), _js_get(seen, "stamp")) and _js_strict_eq(_js_get(now, "body"), _js_get(seen, "body")):
+                if now is not None and _js_strict_eq((now["stamp"] if "stamp" in now else _JS_UNDEFINED), (seen["stamp"] if "stamp" in seen else _JS_UNDEFINED)) and _js_strict_eq((now["body"] if "body" in now else _JS_UNDEFINED), (seen["body"] if "body" in seen else _JS_UNDEFINED)):
                     unlink_sync(lock)
                     stolen = True
         except Exception as _js_error36:
@@ -1286,13 +1312,13 @@ _lock_seen__typed = _lock_seen
 
 def _lock_is_stale(seen, stale_ms):
     holder = _lock_holder(_js_get(seen, "body"))
-    if _js_get(holder, "pid") is not None and _js_get(holder, "host") is not None and _js_strict_eq(_js_get(holder, "host"), lock_host_name()):
-        alive = pid_alive(_js_get(holder, "pid"))
+    if (holder["pid"] if "pid" in holder else _JS_UNDEFINED) is not None and (holder["host"] if "host" in holder else _JS_UNDEFINED) is not None and _js_strict_eq((holder["host"] if "host" in holder else _JS_UNDEFINED), lock_host_name()):
+        alive = pid_alive((holder["pid"] if "pid" in holder else _JS_UNDEFINED))
         if _js_strict_eq(alive, False):
             return True
         if _js_strict_eq(alive, True):
             return _js_gt(_js_get(seen, "ageMs"), _js_mul(stale_ms, LOCK_LIVE_CAP_WINDOWS))
-    if _js_truthy(_js_and(_js_get(holder, "legacy"), lambda: _js_strict_eq(pid_alive(_js_get(holder, "pid")), True))):
+    if _js_truthy(_js_and((holder["legacy"] if "legacy" in holder else _JS_UNDEFINED), lambda: _js_strict_eq(pid_alive((holder["pid"] if "pid" in holder else _JS_UNDEFINED)), True))):
         return _js_gt(_js_get(seen, "ageMs"), _js_mul(stale_ms, LOCK_LEGACY_LIVE_WINDOWS))
     return _js_gt(_js_get(seen, "ageMs"), stale_ms)
 
@@ -1776,7 +1802,7 @@ def _status__typed(checkpoint, search=_JS_UNDEFINED):
     history = sub_list(doc, "history")
     out = dict_([["result", str_("status")], ["cursor", field(sub_dict(doc, "plan"), "cursor")], ["units", {"t": "dict", "v": counts}], ["open_questions", int_(_js_len(_js_get(sub_list(sub_dict(doc, "handoff"), "open_questions"), "v")))], ["last_history", _js_get(_js_get(history, "v"), _js_num(_js_num(_js_len(_js_get(history, "v"))) - 1)) if _js_gt(_js_len(_js_get(history, "v")), 0) else {"t": "null"}]])
     if search is not None:
-        _js_m_set(_js_get(out, "v"), "search", from_js(search_archived(checkpoint, search, homedir())))
+        _js_m_set((out["v"] if "v" in out else _JS_UNDEFINED), "search", from_js(search_archived(checkpoint, search, homedir())))
     return out
 
 
@@ -1799,7 +1825,7 @@ def status(checkpoint, search=_JS_UNDEFINED):
     history = sub_list(doc, "history")
     out = dict_([["result", str_("status")], ["cursor", field(sub_dict(doc, "plan"), "cursor")], ["units", {"t": "dict", "v": counts}], ["open_questions", int_(_js_len(_js_get(sub_list(sub_dict(doc, "handoff"), "open_questions"), "v")))], ["last_history", _js_get(_js_get(history, "v"), _js_num(_js_num(_js_len(_js_get(history, "v"))) - 1)) if _js_gt(_js_len(_js_get(history, "v")), 0) else {"t": "null"}]])
     if search is not None:
-        _js_m_set(_js_get(out, "v"), "search", from_js(search_archived(checkpoint, search, homedir())))
+        _js_m_set((out["v"] if "v" in out else _JS_UNDEFINED), "search", from_js(search_archived(checkpoint, search, homedir())))
     return out
 
 
@@ -1833,13 +1859,13 @@ def draft(args):
     def _js_fn66(*_js_extra):
         return load_schema(SCHEMA_NAME)
     composed = draft_plan(args, _js_fn66)
-    if _js_get(composed, "refusal") is not None:
-        return _js_get(composed, "refusal")
+    if (composed["refusal"] if "refusal" in composed else _JS_UNDEFINED) is not None:
+        return (composed["refusal"] if "refusal" in composed else _JS_UNDEFINED)
     write = _js_get(composed, "write")
     doc = _js_get(composed, "doc")
     if not _js_truthy(write):
-        return {"t": "dict", "v": _js_get(composed, "answer")}
-    return _draft_write(_js_get(composed, "checkpoint"), doc, _js_get(composed, "briefs"), _js_get(composed, "answer"))
+        return {"t": "dict", "v": (composed["answer"] if "answer" in composed else _JS_UNDEFINED)}
+    return _draft_write((composed["checkpoint"] if "checkpoint" in composed else _JS_UNDEFINED), doc, (composed["briefs"] if "briefs" in composed else _JS_UNDEFINED), (composed["answer"] if "answer" in composed else _JS_UNDEFINED))
 
 
 def _landed__typed(dest, data, held=_JS_UNDEFINED):

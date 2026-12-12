@@ -1034,7 +1034,7 @@ def _run_retention__typed(home, roots, now):
     def _js_fn61(b=_JS_UNDEFINED, *_js_extra):
         return b == STATE_NAME
     for n in remove_stale_temps(state_dir, _js_fn61):
-        _js_m_push(_js_get(report, "deleted"), path_join(state_dir, n))
+        _js_m_push((report["deleted"] if "deleted" in report else _JS_UNDEFINED), path_join(state_dir, n))
     _prune_ledgers__typed(home, now_ns, report)
     _fold_logs__typed(home, now_ms, report)
     root_paths = [path_join(r) for r in roots]
@@ -1064,7 +1064,7 @@ def run_retention(home, roots, now):
     def _js_fn63(b=_JS_UNDEFINED, *_js_extra):
         return b == STATE_NAME
     for n in remove_stale_temps(state_dir, _js_fn63):
-        _js_m_push(_js_get(report, "deleted"), path_join(state_dir, n))
+        _js_m_push((report["deleted"] if "deleted" in report else _JS_UNDEFINED), path_join(state_dir, n))
     _prune_ledgers(home, now_ns, report)
     _fold_logs(home, now_ms, report)
     root_paths = [path_join(r) for r in _js_array("map", roots)]

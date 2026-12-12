@@ -145,13 +145,20 @@ def promoted_names(home):
         raise _js_caught1
     out = _JsSet()
     for name, entry in _js_rows(_js_object_entries(skills), 2, (0, 1)):
-        if entry is None or _js_typeof(entry) != "object" or isinstance(entry, list):
+        if type(entry) is dict:
+            if not _js_object_has_own(entry, "promoted"):
+                continue
+            value = (entry["promoted"] if "promoted" in entry else _JS_UNDEFINED)
+            if value is not None and value is not _JS_UNDEFINED and not _js_strict_eq(value, False):
+                _js_m_add(out, name)
+        elif entry is None or _js_typeof(entry) != "object" or isinstance(entry, list):
             continue
-        if not _js_object_has_own(entry, "promoted"):
-            continue
-        value = _js_get(entry, "promoted")
-        if value is not None and value is not _JS_UNDEFINED and not _js_strict_eq(value, False):
-            _js_m_add(out, name)
+        else:
+            if not _js_object_has_own(entry, "promoted"):
+                continue
+            value = _js_get(entry, "promoted")
+            if value is not None and value is not _JS_UNDEFINED and not _js_strict_eq(value, False):
+                _js_m_add(out, name)
     return out
 
 

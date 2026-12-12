@@ -1370,11 +1370,11 @@ def _columns(docs, data):
     def _js_fn23(name=_JS_UNDEFINED, i=_JS_UNDEFINED, *_js_extra):
         d = _js_m_get(docs, name)
         l = _js_m_get(_js_get(data, "lens"), name) if raw is None else _js_get(raw, name)
-        _js_m_push(_js_get(cols, "file"), "" if _js_get(d, "file") == _js_str(name) + ".md" else _js_get(d, "file"))
-        _js_m_push(_js_get(cols, "type"), _js_m_get(code, _js_get(d, "type")))
+        _js_m_push((cols["file"] if "file" in cols else _JS_UNDEFINED), "" if _js_get(d, "file") == _js_str(name) + ".md" else _js_get(d, "file"))
+        _js_m_push((cols["type"] if "type" in cols else _JS_UNDEFINED), _js_m_get(code, _js_get(d, "type")))
         _js_m_push(_js_len(cols), _js_add(_js_add(_js_mul(_js_list_at(boost, 0), _js_get(l, 0)), _js_mul(_js_list_at(boost, 1), _js_get(l, 1))), _js_mul(_js_list_at(boost, 2), _js_get(l, 2))))
         if stale(_js_get(d, "description")):
-            _js_m_push(_js_get(cols, "stale"), i)
+            _js_m_push((cols["stale"] if "stale" in cols else _JS_UNDEFINED), i)
         return _JS_UNDEFINED
     _js_m_forEach(names, _js_fn23)
     return cols

@@ -676,7 +676,7 @@ class ClaudeCodeAdapter(_JsObject):
             if not _js_strict_eq(_real(project), _real(user)):
                 candidates.append(["project", project])
         candidates.append(["user", user])
-        roots = [c for c in candidates if _js_truthy(_is_dir(_js_get(c, 1)))]
+        roots = [c for c in candidates if _js_truthy(_is_dir(_js_list_at(c, 1)))]
         enabled, sources = _enabled_plugins(home, cwd)
         own_roots = [*([path_join(cwd, ".bantamkit", "skills")] if cwd is not None else []), path_join(home, ".bantamkit", "skills")]
         known = _known_skills__typed([*[_js_get(r, 1) for r in roots], *[p for p in own_roots if _js_truthy(_is_dir(p))]])

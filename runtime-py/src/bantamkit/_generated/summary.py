@@ -170,7 +170,7 @@ def _edited(rows):
             keyed.append([_js_coalesce_value(_seq_of(_js_get(r, "seq")), -1), i, _js_get(r, "path")])
         return _JS_UNDEFINED
     _js_m_forEach(rows, _js_fn0)
-    _js_sort_lex(keyed, ((lambda a, *_: _js_get(a, 0), True, False), (lambda a, *_: _js_get(a, 1), True, False),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(b, 0)) - _js_num(_js_get(a, 0))), lambda: _js_num(_js_num(_js_get(b, 1)) - _js_num(_js_get(a, 1)))))
+    _js_sort_lex(keyed, ((lambda a, *_: _js_list_at(a, 0), True, False), (lambda a, *_: _js_list_at(a, 1), True, False),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_list_at(b, 0)) - _js_num(_js_list_at(a, 0))), lambda: _js_num(_js_num(_js_list_at(b, 1)) - _js_num(_js_list_at(a, 1)))))
     out = []
     seen = _JsSet()
     for _js_r1 in keyed:

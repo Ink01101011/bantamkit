@@ -637,17 +637,17 @@ class Memory(_JsObject):
         if options is _JS_UNDEFINED:
             options = {}
         binding = resolve_project_store(start)
-        mem = Memory(_js_get(binding, "path"), options, binding)
+        mem = Memory((binding["path"] if "path" in binding else _JS_UNDEFINED), options, binding)
         _js_put(mem, "showLayers", True)
         k = _js_coalesce_value(_js_get(options, "k"), 3)
         today = _js_get(_clocks_of(options), "today")
         now = _js_get(_clocks_of(options), "now")
-        for grant in load_grants(_js_get(binding, "path")):
+        for grant in load_grants((binding["path"] if "path" in binding else _JS_UNDEFINED)):
             _js_m_push(_js_get(mem, "layers"), ["extra:" + _js_str(layer_label(grant)), MemoryStore(grant, {"k": k, "create": False, **_js_spread({"today": today} if _js_truthy(today) else {}), **_js_spread({"now": now} if _js_truthy(now) else {})}), False])
         profile_root = profile_store()
-        if not _same_directory(profile_root, _js_get(binding, "path")):
+        if not _same_directory(profile_root, (binding["path"] if "path" in binding else _JS_UNDEFINED)):
             _js_m_push(_js_get(mem, "layers"), ["profile", MemoryStore(profile_root, {"k": k, "create": False, **_js_spread({"today": today} if _js_truthy(today) else {}), **_js_spread({"now": now} if _js_truthy(now) else {})}), False])
-        _js_invoke(mem, "addSkills", skill_roots(_js_get(binding, "path"), py_home()), True)
+        _js_invoke(mem, "addSkills", skill_roots((binding["path"] if "path" in binding else _JS_UNDEFINED), py_home()), True)
         _js_invoke(mem, "addNative", _js_coalesce_value(_js_get(options, "native"), None))
         return mem
 
@@ -1129,15 +1129,15 @@ def _js_method_Memory_dreamOutcome(self, dry_run=_JS_UNDEFINED):
         return {"reply": "nothing to consolidate: no profile layer is bound, so the project " + ("store " + _js_str(_js_get(self.store, "root")) + " is the only layer there is."), "status": "no-profile-layer", "dryRun": dry_run, "merged": 0, "consumed": 0, "absolutised": 0, "superseded": 0, "indexBefore": 0, "indexAfter": 0, "budget": _js_get(self.store, "indexBudget"), "result": None}
     result = dream(self.store, profile, dry_run)
     status = _JS_UNDEFINED
-    if _js_truthy(_js_get(result, "overBudget")):
+    if _js_truthy((result["overBudget"] if "overBudget" in result else _JS_UNDEFINED)):
         status = "refused-budget"
-    elif _js_strict_eq(_js_get(result, "changes"), 0):
+    elif _js_strict_eq((result["changes"] if "changes" in result else _JS_UNDEFINED), 0):
         status = "nothing-to-consolidate"
-    elif _js_truthy(_js_get(result, "applied")):
+    elif _js_truthy((result["applied"] if "applied" in result else _JS_UNDEFINED)):
         status = "consolidated"
     else:
         status = "previewed"
-    return {"reply": Memory.dreamReply(status, result), "status": status, "dryRun": _js_get(result, "dryRun"), "merged": _js_len(_js_get(result, "merged")), "consumed": _js_len(_js_get(result, "consumed")), "absolutised": _js_len(_js_get(result, "absolutised")), "superseded": _js_len(_js_get(result, "superseded")), "indexBefore": _js_get(result, "indexBefore"), "indexAfter": _js_get(result, "indexAfter"), "budget": _js_get(result, "budget"), "result": result}
+    return {"reply": Memory.dreamReply(status, result), "status": status, "dryRun": (result["dryRun"] if "dryRun" in result else _JS_UNDEFINED), "merged": _js_len((result["merged"] if "merged" in result else _JS_UNDEFINED)), "consumed": _js_len((result["consumed"] if "consumed" in result else _JS_UNDEFINED)), "absolutised": _js_len((result["absolutised"] if "absolutised" in result else _JS_UNDEFINED)), "superseded": _js_len((result["superseded"] if "superseded" in result else _JS_UNDEFINED)), "indexBefore": (result["indexBefore"] if "indexBefore" in result else _JS_UNDEFINED), "indexAfter": (result["indexAfter"] if "indexAfter" in result else _JS_UNDEFINED), "budget": (result["budget"] if "budget" in result else _JS_UNDEFINED), "result": result}
 
 
 def _js_method_Memory_unreadableLayers(self):

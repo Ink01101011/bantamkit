@@ -250,11 +250,11 @@ def _fact_of_parsed(parsed):
     body = _js_get(parsed, "body")
     alias = lifecycle_of(meta)
     for key in ["name", "description", "type"]:
-        if not _js_in("type", meta) and _js_get(alias, "type") is None if key == "type" else not _js_in(key, meta):
+        if not _js_in("type", meta) and (alias["type"] if "type" in alias else _JS_UNDEFINED) is None if key == "type" else not _js_in(key, meta):
             raise FactParseError("formatFact: the frontmatter has no '" + key + "' key, and a fact must carry name, description and type")
     def one(key, *_js_extra):
         return _js_get(meta, key)
-    return {"name": one("name"), "description": one("description"), "type": _js_get(alias, "type"), "outcome": _js_get(alias, "outcome"), "status": _js_get(alias, "status"), "created": None if _js_get(meta, "created") is _JS_UNDEFINED else one("created"), "last_recalled": None if _js_get(meta, "last_recalled") is _JS_UNDEFINED else one("last_recalled"), "links": py_list(_js_get(meta, "links")), **_js_spread({"keywords": [*_js_get(meta, "keywords")]} if isinstance(_js_get(meta, "keywords"), list) and _js_every_string(_js_get(meta, "keywords")) else {}), **_js_spread({"extra": extra_of(meta)} if len(extra_of(meta)) > 0 else {}), "body": body}
+    return {"name": one("name"), "description": one("description"), "type": (alias["type"] if "type" in alias else _JS_UNDEFINED), "outcome": (alias["outcome"] if "outcome" in alias else _JS_UNDEFINED), "status": (alias["status"] if "status" in alias else _JS_UNDEFINED), "created": None if _js_get(meta, "created") is _JS_UNDEFINED else one("created"), "last_recalled": None if _js_get(meta, "last_recalled") is _JS_UNDEFINED else one("last_recalled"), "links": py_list(_js_get(meta, "links")), **_js_spread({"keywords": [*_js_get(meta, "keywords")]} if isinstance(_js_get(meta, "keywords"), list) and _js_every_string(_js_get(meta, "keywords")) else {}), **_js_spread({"extra": extra_of(meta)} if len(extra_of(meta)) > 0 else {}), "body": body}
 
 
 def py_truthy(value):
@@ -519,9 +519,9 @@ def _read_value__typed(front, pos, label, deep, keys, root=_JS_UNDEFINED):
             value, pos = _scan_block_sequence(front, _js_add(pos, gap), deep, keys)
         elif deep:
             block = _indented_block(front, pos)
-            node = None if block is None else _read_collection(_js_get(block, "text"))
+            node = None if block is None else _read_collection((block["text"] if "text" in block else _JS_UNDEFINED))
             if block is not None and node is not None:
-                value, pos = [node, _js_get(block, "end")]
+                value, pos = [node, (block["end"] if "end" in block else _JS_UNDEFINED)]
             else:
                 value = None
         else:
@@ -555,9 +555,9 @@ def _read_value(front, pos, label, deep, keys, root=_JS_UNDEFINED):
             value, pos = _scan_block_sequence(front, _js_add(pos, gap), deep, keys)
         elif _js_truthy(deep):
             block = _indented_block(front, pos)
-            node = None if block is None else _read_collection(_js_get(block, "text"))
+            node = None if block is None else _read_collection((block["text"] if "text" in block else _JS_UNDEFINED))
             if block is not None and node is not None:
-                value, pos = [node, _js_get(block, "end")]
+                value, pos = [node, (block["end"] if "end" in block else _JS_UNDEFINED)]
             else:
                 value = None
         else:
@@ -678,10 +678,10 @@ def _read_complex_entry__typed(front, pos):
     if at >= len(_jsu_front) or (_jsu_front[at] if type(at) is int and 0 <= at < len(_jsu_front) else _js_str_at(front, at)) == "\n":
         raise FactParseError("frontmatter line is not a plain \"key:\" mapping entry: " + _js_str(_line__typed(front, pos)))
     key_block = _compact_block__typed(front, at)
-    key, used = _scan_node(_js_get(key_block, "text"), 0)
-    if not isinstance(key, str) or _js_m_trim(_js_m_slice(_js_get(key_block, "text"), _skip_trailing_comment(_js_get(key_block, "text"), used))) != "":
+    key, used = _scan_node((key_block["text"] if "text" in key_block else _JS_UNDEFINED), 0)
+    if not isinstance(key, str) or _js_m_trim(_js_m_slice((key_block["text"] if "text" in key_block else _JS_UNDEFINED), _skip_trailing_comment((key_block["text"] if "text" in key_block else _JS_UNDEFINED), used))) != "":
         raise FactParseError("frontmatter line is not a plain \"key:\" mapping entry: " + _js_str(_line__typed(front, pos)))
-    i = _js_get(key_block, "end")
+    i = (key_block["end"] if "end" in key_block else _JS_UNDEFINED)
     gap = _js_str_len(_js_get(_js_re_exec(_JS_RE_4, _js_units_slice(_jsu_front, i)), 0))
     if not (_js_units_at(_jsu_front, front, _js_add(i, gap)) == ":" and _blank_or_end(_js_units_at(_jsu_front, front, _js_add(_js_add(i, gap), 1)))):
         return [key, None, i]
@@ -691,7 +691,7 @@ def _read_complex_entry__typed(front, pos):
         v = _js_add(v, 1)
     if _js_lt(v, len(_jsu_front)) and (_jsu_front[v] if type(v) is int and 0 <= v < len(_jsu_front) else _js_str_at(front, v)) != "\n" and _starts_collection(front, v):
         block = _compact_block(front, v)
-        return [key, _read_collection(_js_get(block, "text")), _js_get(block, "end")]
+        return [key, _read_collection((block["text"] if "text" in block else _JS_UNDEFINED)), (block["end"] if "end" in block else _JS_UNDEFINED)]
     value, next = _read_value(front, i, key, True, True)
     return [key, value, next]
 
@@ -705,10 +705,10 @@ def _read_complex_entry(front, pos):
     if _js_ge(at, _js_len(front)) or _js_get(front, at) == "\n":
         raise FactParseError("frontmatter line is not a plain \"key:\" mapping entry: " + _js_str(_line(front, pos)))
     key_block = _compact_block(front, at)
-    key, used = _scan_node(_js_get(key_block, "text"), 0)
-    if not isinstance(key, str) or _js_m_trim(_js_m_slice(_js_get(key_block, "text"), _skip_trailing_comment(_js_get(key_block, "text"), used))) != "":
+    key, used = _scan_node((key_block["text"] if "text" in key_block else _JS_UNDEFINED), 0)
+    if not isinstance(key, str) or _js_m_trim(_js_m_slice((key_block["text"] if "text" in key_block else _JS_UNDEFINED), _skip_trailing_comment((key_block["text"] if "text" in key_block else _JS_UNDEFINED), used))) != "":
         raise FactParseError("frontmatter line is not a plain \"key:\" mapping entry: " + _js_str(_line(front, pos)))
-    i = _js_get(key_block, "end")
+    i = (key_block["end"] if "end" in key_block else _JS_UNDEFINED)
     gap = _js_str_len(_js_get(_js_m_exec(_JS_RE_4, _js_m_slice(front, i)), 0))
     if not (_js_get(front, _js_add(i, gap)) == ":" and _blank_or_end(_js_get(front, _js_add(_js_add(i, gap), 1)))):
         return [key, None, i]
@@ -718,7 +718,7 @@ def _read_complex_entry(front, pos):
         v = _js_add(v, 1)
     if _js_lt(v, _js_len(front)) and _js_get(front, v) != "\n" and _starts_collection(front, v):
         block = _compact_block(front, v)
-        return [key, _read_collection(_js_get(block, "text")), _js_get(block, "end")]
+        return [key, _read_collection((block["text"] if "text" in block else _JS_UNDEFINED)), (block["end"] if "end" in block else _JS_UNDEFINED)]
     value, next = _read_value(front, i, key, True, True)
     return [key, value, next]
 
@@ -1691,8 +1691,8 @@ def _scan_block_sequence__typed(front, pos, deep, keys):
                 at = _js_add(at, 1)
             if _js_lt(at, len(_jsu_front)) and (_jsu_front[at] if type(at) is int and 0 <= at < len(_jsu_front) else _js_str_at(front, at)) != "\n" and _starts_collection(front, at):
                 block = _compact_block(front, at)
-                items.append(_read_collection(_js_get(block, "text")))
-                i = _js_get(block, "end")
+                items.append(_read_collection((block["text"] if "text" in block else _JS_UNDEFINED)))
+                i = (block["end"] if "end" in block else _JS_UNDEFINED)
                 continue
         value, next = _scan_node(front, (i + 2 if type(i) is int and -4503599627370496 <= i <= 4503599627370496 else _js_add(i, 2)))
         if isinstance(value, list) and not deep:
@@ -1728,8 +1728,8 @@ def _scan_block_sequence(front, pos, deep, keys):
                 at = _js_add(at, 1)
             if _js_lt(at, _js_len(front)) and _js_get(front, at) != "\n" and _starts_collection(front, at):
                 block = _compact_block(front, at)
-                items.append(_read_collection(_js_get(block, "text")))
-                i = _js_get(block, "end")
+                items.append(_read_collection((block["text"] if "text" in block else _JS_UNDEFINED)))
+                i = (block["end"] if "end" in block else _JS_UNDEFINED)
                 continue
         value, next = _scan_node(front, (i + 2 if type(i) is int and -4503599627370496 <= i <= 4503599627370496 else _js_add(i, 2)))
         if isinstance(value, list) and not _js_truthy(deep):

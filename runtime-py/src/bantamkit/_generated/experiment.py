@@ -83,8 +83,8 @@ def rank(entries, direction):
             raise PyKeyError("id")
         return {"k": k, "e": e}
     keyed = _js_m_map(entries, _js_fn1)
-    if all(isinstance(_js_get(_js_get(x, "e"), "id"), str) for x in keyed):
-        return [_js_get(x, "e") for x in _js_sort_lex(keyed, ((lambda a, *_: _js_get(a, "k"), False, False), (lambda a, *_: _js_get(_js_get(a, "e"), "id"), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num(_js_get(a, "k")) - _js_num(_js_get(b, "k"))), lambda: cmp_codepoint(_js_get(_js_get(a, "e"), "id"), _js_get(_js_get(b, "e"), "id"))))]
+    if all(isinstance(_js_get((x["e"] if "e" in x else _JS_UNDEFINED), "id"), str) for x in keyed):
+        return [(x["e"] if "e" in x else _JS_UNDEFINED) for x in _js_sort_lex(keyed, ((lambda a, *_: (a["k"] if "k" in a else _JS_UNDEFINED), False, False), (lambda a, *_: _js_get((a["e"] if "e" in a else _JS_UNDEFINED), "id"), False, True),), lambda a, b, *_: _js_or(_js_num(_js_num((a["k"] if "k" in a else _JS_UNDEFINED)) - _js_num((b["k"] if "k" in b else _JS_UNDEFINED))), lambda: cmp_codepoint(_js_get((a["e"] if "e" in a else _JS_UNDEFINED), "id"), _js_get((b["e"] if "e" in b else _JS_UNDEFINED), "id"))))]
     def lt(x, y, *_js_extra):
         return _js_lt(_js_get(x, "k"), _js_get(y, "k")) if not _js_strict_eq(_js_get(x, "k"), _js_get(y, "k")) else False if _py_eq(_js_get(_js_get(x, "e"), "id"), _js_get(_js_get(y, "e"), "id")) else _py_lt(_js_get(_js_get(x, "e"), "id"), _js_get(_js_get(y, "e"), "id"))
     a = [*keyed]
@@ -212,17 +212,28 @@ def _py_lt(a, b):
 def _spent__typed(lines, unit_id):
     counted = []
     for line in lines:
-        if _js_typeof(line) != "object" or line is None or isinstance(line, list):
+        if type(line) is dict:
+            record = line
+            if (record["unit"] if "unit" in record else _JS_UNDEFINED) != unit_id:
+                continue
+            event = (record["event"] if "event" in record else _JS_UNDEFINED)
+            if event == "uncommitted":
+                _js_m_pop(counted)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                counted.append(record)
+        elif _js_typeof(line) != "object" or line is None or isinstance(line, list):
             continue
-        record = line
-        if _js_get(record, "unit") != unit_id:
-            continue
-        event = _js_get(record, "event")
-        if event == "uncommitted":
-            _js_m_pop(counted)
-            continue
-        if event is _JS_UNDEFINED or event is None:
-            counted.append(record)
+        else:
+            record = line
+            if _js_get(record, "unit") != unit_id:
+                continue
+            event = _js_get(record, "event")
+            if event == "uncommitted":
+                _js_m_pop(counted)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                counted.append(record)
     def total(key, *_js_extra):
         sum = _JsBigInt(0)
         for line in counted:
@@ -236,7 +247,7 @@ def _spent__typed(lines, unit_id):
                 if not _js_math.isfinite(value):
                     return None
                 if value >= 0:
-                    sum = _JsBigInt(sum.value + _js_bigint(_js_trunc(value)).value)
+                    sum = _JsBigInt(sum.value + int(value))
             elif _js_is_number(value):
                 if not _js_number_is_finite(value):
                     return None
@@ -253,17 +264,28 @@ def spent(lines, unit_id):
         return _spent__typed(lines, unit_id)
     counted = []
     for line in lines:
-        if _js_typeof(line) != "object" or line is None or isinstance(line, list):
+        if type(line) is dict:
+            record = line
+            if (_js_h1 != unit_id if type(_js_h1 := (record["unit"] if "unit" in record else _JS_UNDEFINED)) is type(unit_id) is str or type(_js_h1) is type(unit_id) is int and -9007199254740992 <= _js_h1 <= 9007199254740992 and -9007199254740992 <= unit_id <= 9007199254740992 else not _js_strict_eq(_js_h1, unit_id)):
+                continue
+            event = (record["event"] if "event" in record else _JS_UNDEFINED)
+            if event == "uncommitted":
+                _js_m_pop(counted)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                counted.append(record)
+        elif _js_typeof(line) != "object" or line is None or isinstance(line, list):
             continue
-        record = line
-        if (_js_h1 != unit_id if type(_js_h1 := _js_get(record, "unit")) is type(unit_id) is str or type(_js_h1) is type(unit_id) is int and -9007199254740992 <= _js_h1 <= 9007199254740992 and -9007199254740992 <= unit_id <= 9007199254740992 else not _js_strict_eq(_js_h1, unit_id)):
-            continue
-        event = _js_get(record, "event")
-        if event == "uncommitted":
-            _js_m_pop(counted)
-            continue
-        if event is _JS_UNDEFINED or event is None:
-            counted.append(record)
+        else:
+            record = line
+            if (_js_h2 != unit_id if type(_js_h2 := _js_get(record, "unit")) is type(unit_id) is str or type(_js_h2) is type(unit_id) is int and -9007199254740992 <= _js_h2 <= 9007199254740992 and -9007199254740992 <= unit_id <= 9007199254740992 else not _js_strict_eq(_js_h2, unit_id)):
+                continue
+            event = _js_get(record, "event")
+            if event == "uncommitted":
+                _js_m_pop(counted)
+                continue
+            if event is _JS_UNDEFINED or event is None:
+                counted.append(record)
     def total(key, *_js_extra):
         sum = _JsBigInt(0)
         for line in counted:
@@ -277,7 +299,7 @@ def spent(lines, unit_id):
                 if not _js_math.isfinite(value):
                     return None
                 if value >= 0:
-                    sum = _JsBigInt(sum.value + _js_bigint(_js_trunc(value)).value)
+                    sum = _JsBigInt(sum.value + int(value))
             elif _js_is_number(value):
                 if not _js_number_is_finite(value):
                     return None

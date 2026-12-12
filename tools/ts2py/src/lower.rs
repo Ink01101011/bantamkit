@@ -86,6 +86,14 @@ struct Py {
     is_big: bool,
     /// J103-U2: always a `_JsBigInt` or a subclass of it (`types::Fact::bigint`).
     is_bigint: bool,
+    /// J103-U3: always a `dict` itself (`types::Fact::dict_`).
+    is_dict: bool,
+    /// J103-U3: a number `Number.isFinite` is true of (`types::Fact::finite`).
+    is_finite: bool,
+    /// J103-U3: a hoisted callback (`hoisted_arrow`): what every call of it returns (the meet of
+    /// its `return`s, `undefined` when it can run off its end). Read only by the call it is an
+    /// argument of (`.map`); never part of the value's own fact.
+    returns: Option<Box<Fact>>,
 }
 
 impl Py {
@@ -133,6 +141,8 @@ impl Py {
             is_undef: self.is_undef,
             big: self.is_big && self.is_bigint,
             bigint: self.is_bigint,
+            dict_: self.is_dict,
+            finite: self.is_finite,
         }
     }
 
@@ -155,6 +165,8 @@ impl Py {
                 self.own = true;
                 self.is_big = true;
                 self.is_bigint = true;
+                self.is_dict = true;
+                self.is_finite = true;
             }
             Some(f) => {
                 self.is_str |= f.str_;
@@ -185,6 +197,8 @@ impl Py {
                 self.is_gregex |= f.gregex;
                 self.is_big |= f.big;
                 self.is_bigint |= f.bigint || f.big;
+                self.is_dict |= f.dict_;
+                self.is_finite |= f.finite;
                 self.own |= f.own;
                 self.is_match |= f.match_;
                 self.no_null |= f.no_null;
@@ -230,6 +244,8 @@ impl Py {
             no_undef: both.no_undef,
             is_null: both.is_null,
             is_undef: both.is_undef,
+            is_dict: both.dict_,
+            is_finite: both.finite,
             ..code
         }
     }
@@ -504,6 +520,68 @@ const JS_METHOD_NAMES: &[&str] = &[
     // J90-3: Buffer.prototype's `equals` (a Uint8Array method the subset now calls).
     "equals",
 ];
+
+/// J103-U3: `xs.sort(...)` answers `xs` itself, reordered: what every element of a proven list is
+/// still holds of the answer (not `own`: the binding reaches the same list).
+fn sorted_in_place(receiver: &Py, result: Py) -> Py {
+    match &receiver.elem {
+        Some(e) if receiver.is_list && !receiver.top && !e.top => Py {
+            elem: Some(e.clone()),
+            ..result
+        },
+        _ => result,
+    }
+}
+
+/// J103-U3: what a callback's element parameter is bound to over `receiver`: optimistic under an
+/// optimistic receiver (a round that has not proven it yet must not pin "nothing proven" on the
+/// parameter: facts only shrink), what every element of a proven list is when that is proven
+/// (`Fact::elem`, each element shallow), else nothing.
+fn element_param(receiver: &Py) -> Fact {
+    if receiver.top {
+        return Fact::top();
+    }
+    match &receiver.elem {
+        Some(e) if receiver.is_list && !e.top => e.shallow(),
+        _ => Fact::default(),
+    }
+}
+
+/// J103-U3: the runtime's `_JS_OBJECT_PROTO_NAMES`: the names a plain object inherits from
+/// `Object.prototype`. `_js_get` refuses a read of one a `dict` does not own (`_js_inherited`), so a
+/// dict-proven read keeps `_js_get` for these keys.
+const OBJECT_PROTO_NAMES: &[&str] = &[
+    "__proto__",
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "constructor",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    "toString",
+    "valueOf",
+];
+
+/// J103-U3: `obj.key` / `obj['key']` of a value proven `type(obj) is dict` (`types::Fact::dict_`),
+/// `key` a literal that names no `Object.prototype` member: the dict's own value or `undefined`,
+/// which is `_js_get`'s first branch for exactly that pair (`dict`, `str`). A receiver that is a
+/// name is read as `(o["k"] if "k" in o else _JS_UNDEFINED)` (no method call: under mypyc the
+/// generic `.get` costs more than the two lookups), anything else as `o.get("k", _JS_UNDEFINED)`.
+fn dict_read(object: &Py, key: &str) -> Option<Py> {
+    if !object.is_dict || object.top || OBJECT_PROTO_NAMES.contains(&key) {
+        return None;
+    }
+    let k = py_str(key);
+    Some(if is_name(&object.code) {
+        let o = &object.code;
+        Py::atom(format!("({o}[{k}] if {k} in {o} else _JS_UNDEFINED)"))
+    } else {
+        Py::atom(format!("{}.get({k}, _JS_UNDEFINED)", object.at(ATOM)))
+    })
+}
 
 /// J103-C1: the refusal of `Promise` (a construction, a static call, the name as a value).
 const PROMISE_REFUSAL: &str = "Promise (each async call is awaited where it is made)";
@@ -959,6 +1037,22 @@ pub struct Lowerer<'s> {
     /// lowering that very expression (`proven`): every operand it would test is a name read there.
     name_facts: HashMap<String, (Fact, u64)>,
     fact_seq: u64,
+    /// J103-U3: the span start of the `if` statement `split_dict` is lowering the general copy of
+    /// (so that statement is not split again).
+    dict_split_general: Option<u32>,
+    /// J103-U3: the Python names the copy `split_dict` is lowering proves a `dict` (the guarded
+    /// binding and its `const` aliases), and how many dict-proven reads of them the copy made.
+    dict_split_names: Vec<String>,
+    dict_split_hits: usize,
+    /// J103-U3: per nested `def` being lowered, the depth of `rets` its body runs at and the meet
+    /// of what its `return`s gave so far (None: none yet).
+    ret_facts: Vec<(usize, Option<Fact>)>,
+    /// J103-U3: the `xs.sort(...)` about to be lowered is the receiver an inline comprehension
+    /// iterates at once, so its answer (`xs` itself) is not held: a sealed use of `xs`.
+    sealed_sort: bool,
+    /// J103-U3: what a `sort` comparator's two parameters are (`element_param` of the receiver),
+    /// for the `callback` the comparator is lowered by next.
+    sort_elem: Option<Fact>,
 }
 
 /// J89-3: what `fast_loop_plan` found in a counted loop's body.
@@ -1155,6 +1249,12 @@ impl<'s> Lowerer<'s> {
             hot_tmp: 0,
             name_facts: HashMap::new(),
             fact_seq: 0,
+            dict_split_general: None,
+            dict_split_names: Vec::new(),
+            dict_split_hits: 0,
+            ret_facts: Vec::new(),
+            sealed_sort: false,
+            sort_elem: None,
         }
     }
 
@@ -1367,6 +1467,11 @@ impl<'s> Lowerer<'s> {
             return None;
         };
         let key = self.var_key(id.name.as_str())?;
+        self.narrowable_key(&key).then_some(key)
+    }
+
+    /// J87 / J103-U3: `narrowable`'s test of the binding's key.
+    fn narrowable_key(&self, key: &Key) -> bool {
         let module = matches!(key, Key::Var { owner: MODULE, .. });
         // J91-3 (#341): and nothing assigns the binding anywhere. A `const` and a `let` of one
         // name in two blocks of a function are one Python binding (one key), so the `const`'s key
@@ -1375,10 +1480,9 @@ impl<'s> Lowerer<'s> {
         let assigned = self
             .assume
             .assign_spans
-            .get(&key)
+            .get(key)
             .is_some_and(|spans| !spans.is_empty());
-        ((module || self.consts.contains(&key) || self.assume.stable.contains(&key)) && !assigned)
-            .then_some(key)
+        (module || self.consts.contains(key) || self.assume.stable.contains(key)) && !assigned
     }
 
     /// J87: the current fact of a binding (a narrowing in force, else this round's assumption).
@@ -1451,6 +1555,29 @@ impl<'s> Lowerer<'s> {
                 {
                     Some(key) => vec![(key, Fact::list())],
                     None => Vec::new(),
+                }
+            }
+            // J103-U3: `Number.isFinite(x)` true: `x` is a number Number.isFinite is true of
+            // (`types::Fact::finite`), on top of what it already is. Nothing when the binding is
+            // still optimistic (the next round narrows it).
+            Expression::CallExpression(c)
+                if when
+                    && !c.optional
+                    && c.arguments.len() == 1
+                    && matches!(strip(&c.callee), Expression::StaticMemberExpression(m)
+                        if !m.optional && m.property.name == "isFinite"
+                            && matches!(strip(&m.object), Expression::Identifier(o) if o.name == "Number"))
+                    && !self.is_local("Number") =>
+            {
+                let Some(key) = c.arguments[0]
+                    .as_expression()
+                    .and_then(|x| self.narrowable(x))
+                else {
+                    return Vec::new();
+                };
+                match self.current(&key) {
+                    Some(f) if !f.top => vec![(key, Fact { finite: true, ..f })],
+                    _ => Vec::new(),
                 }
             }
             Expression::Identifier(_) if when => match self.narrowable(test) {
@@ -2278,6 +2405,16 @@ impl<'s> Lowerer<'s> {
 
     /// J87: a `return` of `fact` from the innermost body that records its returns.
     fn observe_return(&mut self, fact: Fact) {
+        // J103-U3: a `return` of the nested `def` itself (not of a function nested in it).
+        let depth = self.rets.len();
+        if let Some((at, slot)) = self.ret_facts.last_mut()
+            && *at == depth
+        {
+            *slot = Some(match slot.take() {
+                Some(seen) => seen.meet(&fact),
+                None => fact.clone(),
+            });
+        }
         if let Some(Some(key)) = self.rets.last().cloned() {
             self.observed.observe(key, fact);
         }
@@ -2775,6 +2912,59 @@ impl<'s> Lowerer<'s> {
                 }
                 break;
             }
+            // J103-U3: `if (T) <leaves>` and the rest of the block, `T` an `object_guard` on `x`
+            // false for a `dict`: the rest under `x: dict`, then `elif T: <leaves>`, then the rest
+            // as before.
+            if let Statement::IfStatement(i) = s
+                && i.alternate.is_none()
+                && at + 1 < stmts.len()
+                && self.breaks.last() != Some(&BreakTarget::Switch)
+                && leaves(&i.consequent)
+                && let Some((key, _, false)) = self.object_guard(&i.test, i.span.start)
+                && stmts_size(&stmts[at + 1..]) <= SPLIT_MAX_STATEMENTS
+            {
+                let start = out.len();
+                let saved_pre = std::mem::take(&mut self.pre);
+                let saved_indent = std::mem::replace(&mut self.cur_indent, indent);
+                let x = match &key {
+                    Key::Var { name, .. } => py_name(name, false, false),
+                    Key::Ret { .. } => unreachable!("object_guard answers a binding"),
+                };
+                let depth = self.narrow.len();
+                let (lines, gained) = self.dict_copy(&x, |me, lines| {
+                    lines.push(format!("{}if type({x}) is dict:", pad(indent)));
+                    me.narrow_on(&i.test, false);
+                    me.narrow.push((key.clone(), Fact::dict()));
+                    me.lower_region(&Region::Rest(&stmts[at + 1..]), indent + 1, lines);
+                    me.narrow.truncate(depth);
+                });
+                if !gained {
+                    // Nothing read as a `dict`: the block as before.
+                    self.cur_indent = saved_indent;
+                    self.pre = saved_pre;
+                    self.stmt(s, indent, out);
+                    if exits(&i.consequent) {
+                        self.narrow_on(&i.test, false);
+                    }
+                    continue;
+                }
+                out.extend(lines);
+                let test = self.condition(&i.test);
+                out.push(format!("{}elif {test}:", pad(indent)));
+                self.narrow_on(&i.test, true);
+                self.body(&i.consequent, indent + 1, out);
+                self.narrow.truncate(depth);
+                out.push(format!("{}else:", pad(indent)));
+                self.narrow_on(&i.test, false);
+                self.lower_region(&Region::Rest(&stmts[at + 1..]), indent + 1, out);
+                self.narrow.truncate(depth);
+                self.cur_indent = saved_indent;
+                let pre = std::mem::replace(&mut self.pre, saved_pre);
+                if !pre.is_empty() {
+                    out.splice(start..start, pre);
+                }
+                break;
+            }
             self.stmt(s, indent, out);
             // J87: after `if (<test>) <exits>`, the rest of the block runs only when the test
             // was false.
@@ -2876,6 +3066,50 @@ impl<'s> Lowerer<'s> {
                     out.push(format!("{p}return _JS_UNDEFINED"));
                 }
             },
+            // J103-U3: `if (T) A else B`, `T` an `object_guard` on `x`: first the branch a `dict`
+            // takes, under `x: dict`, then the statement as before, its `if` an `elif`. `T` reads
+            // only `x` and calls only `Array.isArray`, so not evaluating it for a `dict` is not
+            // observable.
+            Statement::IfStatement(i)
+                if let Some((key, x, when)) = self.object_guard(&i.test, i.span.start)
+                    && let Some(taken) = if when {
+                        Some(&i.consequent)
+                    } else {
+                        i.alternate.as_ref()
+                    }
+                    && stmt_size(taken) <= SPLIT_MAX_STATEMENTS =>
+            {
+                let (lines, gained) = self.dict_copy(&x, |me, lines| {
+                    me.dict_branch(&key, &i.test, when, taken, indent, lines);
+                });
+                // A copy that read nothing as a `dict` is dropped: the statement as before.
+                if gained {
+                    out.extend(lines);
+                }
+                let start = out.len();
+                let saved = self.dict_split_general.replace(i.span.start);
+                self.stmt_inner(s, indent, out);
+                self.dict_split_general = saved;
+                if !gained {
+                    return;
+                }
+                let head = format!("{p}if ");
+                if out.get(start).is_some_and(|l| l.starts_with(&head)) {
+                    out[start] = format!("{p}elif {}", &out[start][head.len()..]);
+                } else {
+                    // Not an `if` line first (a lowering that writes another statement): the
+                    // general copy, as it is, under `else:`.
+                    for line in &mut out[start..] {
+                        if !line.is_empty() {
+                            line.insert_str(0, "    ");
+                        }
+                    }
+                    out.insert(start, format!("{p}else:"));
+                    if out.len() == start + 1 {
+                        out.push(format!("{p}    pass"));
+                    }
+                }
+            }
             // J103-U2: `if (typeof x === 'number') N else O` (or `!==` with `N` the alternate):
             // `N` split on the exact type of `x` (`split_number`), then `O`.
             Statement::IfStatement(i)
@@ -3028,6 +3262,117 @@ impl<'s> Lowerer<'s> {
                 self.refuse(other.span(), statement_kind(other));
             }
         }
+    }
+
+    /// J103-U3: `dict_read`, counting a read of a name the current `split_dict` copy proves.
+    fn dict_read(&mut self, object: &Py, key: &str) -> Option<Py> {
+        let read = dict_read(object, key)?;
+        if self.dict_split_names.contains(&object.code) {
+            self.dict_split_hits += 1;
+        }
+        Some(read)
+    }
+
+    /// J103-U3: lower `f` as a `split_dict` copy proving `x` a `dict`: its lines, and whether it
+    /// read `x` (or an alias) as one at least once. A copy that does not gains nothing and is
+    /// dropped by the caller (its refusals with it: the general copy records the same ones).
+    fn dict_copy(
+        &mut self,
+        x: &str,
+        f: impl FnOnce(&mut Self, &mut Vec<String>),
+    ) -> (Vec<String>, bool) {
+        let names = std::mem::replace(&mut self.dict_split_names, vec![x.to_string()]);
+        let hits = std::mem::replace(&mut self.dict_split_hits, 0);
+        let refusals = self.refusals.len();
+        let mut lines = Vec::new();
+        f(self, &mut lines);
+        let gained = self.dict_split_hits > 0;
+        if !gained {
+            self.refusals.truncate(refusals);
+        }
+        self.dict_split_names = names;
+        self.dict_split_hits = hits;
+        (lines, gained)
+    }
+
+    /// J103-U3: the arguments of `BigInt(...)` are exactly `Math.trunc(y)`, `y` a name whose read
+    /// is proven a finite float (and not optimistic): `y`'s Python code.
+    fn finite_float_trunc(&mut self, args: &[Argument<'_>]) -> Option<String> {
+        let [arg] = args else { return None };
+        let Expression::CallExpression(t) = strip(arg.as_expression()?) else {
+            return None;
+        };
+        let Expression::StaticMemberExpression(m) = strip(&t.callee) else {
+            return None;
+        };
+        if t.optional
+            || m.optional
+            || m.property.name != "trunc"
+            || !matches!(strip(&m.object), Expression::Identifier(o) if o.name == "Math")
+            || self.is_local("Math")
+        {
+            return None;
+        }
+        let [inner] = t.arguments.as_slice() else {
+            return None;
+        };
+        let inner = inner.as_expression()?;
+        if !matches!(strip(inner), Expression::Identifier(_)) {
+            return None;
+        }
+        let y = self.expr(inner);
+        (y.is_f64 && y.is_num && y.is_double && y.is_finite && !y.top && is_name(&y.code))
+            .then_some(y.code)
+    }
+
+    /// J103-U3 (J103-D9 design (c)): a test that contains `typeof x === 'object'` (or `!==`) and is
+    /// otherwise made only of `typeof x` against a string, `x` against `null` / `undefined`,
+    /// `Array.isArray(x)`, `!`, `&&` and `||`, all of one local binding `x` nothing assigns: its
+    /// key, its Python name, and the value the whole test has when `type(x) is dict` (every part
+    /// is then decided: `typeof` says `object`, `x` is neither nullish nor an array). Not when `x`
+    /// is already proven a `dict`, nor for the statement `split_dict` is lowering generally.
+    fn object_guard(&mut self, test: &Expression<'_>, span: u32) -> Option<(Key, String, bool)> {
+        if self.dict_split_general == Some(span) {
+            return None;
+        }
+        let name = typeof_object_name(test)?;
+        if !self.is_scoped(&name) || self.catch_params.iter().any(|(n, _)| *n == name) {
+            return None;
+        }
+        if self.is_local("Array") || self.is_local("undefined") {
+            return None;
+        }
+        let when = dict_decides(test, &name)?;
+        let Expression::Identifier(_) = find_typeof_arg(test)? else {
+            return None;
+        };
+        let key = self.narrowable(find_typeof_arg(test)?)?;
+        if self.current(&key).is_some_and(|f| !f.top && f.dict_) {
+            return None;
+        }
+        Some((key, py_name(&name, false, false), when))
+    }
+
+    /// J103-U3: the branch a `dict` takes through `if (<object_guard>) ...`, under `x: dict`.
+    fn dict_branch(
+        &mut self,
+        key: &Key,
+        test: &Expression<'_>,
+        when: bool,
+        body: &Statement<'_>,
+        indent: usize,
+        out: &mut Vec<String>,
+    ) {
+        let x = match key {
+            Key::Var { name, .. } => py_name(name, false, false),
+            Key::Ret { .. } => unreachable!("object_guard answers a binding"),
+        };
+        out.push(format!("{}if type({x}) is dict:", pad(indent)));
+        let mark = self.narrow.len();
+        self.narrow_on(test, when);
+        self.narrow.push((key.clone(), Fact::dict()));
+        self.body(body, indent + 1, out);
+        self.narrow.truncate(mark);
     }
 
     /// J103-U2: `typeof x === 'number'` / `!==` (either side), `x` a local binding nothing assigns
@@ -4324,6 +4669,8 @@ impl<'s> Lowerer<'s> {
                 && self
                     .var_key(id.name.as_str())
                     .is_some_and(|key| !self.assume.unsealed.contains(&key));
+            // J103-U3: what an alias `const y = x` of a proven `dict` keeps (below).
+            let alias = fact.shallow();
             if held && let Some(key) = self.var_key(id.name.as_str()) {
                 self.observed.declared.insert(key.clone());
                 self.observed.observe(key, fact);
@@ -4335,6 +4682,25 @@ impl<'s> Lowerer<'s> {
             }
             out.push(format!("{p}{name} = {value}"));
             self.hoist_line(id.name.as_str(), indent, out);
+            // J103-U3: `const y = x`, `x` read as a proven `dict` here (in the copy `split_dict`
+            // lowers under `x: dict`), `y` a `const` nothing assigns: `y` is that `dict` for the
+            // rest of the block. (Its binding's own fact is met with the other copy's.)
+            if v.kind == VariableDeclarationKind::Const
+                && alias.dict_
+                && !alias.top
+                && matches!(d.init.as_ref().map(strip), Some(Expression::Identifier(_)))
+                && let Some(key) = self.var_key(id.name.as_str())
+                && self.narrowable_key(&key)
+            {
+                self.narrow.push((key, alias));
+                if let Some(Expression::Identifier(src)) = d.init.as_ref().map(strip)
+                    && self
+                        .dict_split_names
+                        .contains(&py_name(src.name.as_str(), false, false))
+                {
+                    self.dict_split_names.push(name.clone());
+                }
+            }
         }
     }
 
@@ -5329,7 +5695,10 @@ impl<'s> Lowerer<'s> {
                     "length" => Py::atom(format!("_js_len({})", object.code)),
                     "size" => Py::atom(format!("_js_size({})", object.code)),
                     prop => {
-                        let read = Py::atom(format!("_js_get({}, {})", object.code, py_str(prop)));
+                        // J103-U3: a receiver proven a `dict` (`dict_read`).
+                        let read = self.dict_read(&object, prop).unwrap_or_else(|| {
+                            Py::atom(format!("_js_get({}, {})", object.code, py_str(prop)))
+                        });
                         self.frozen_member(&object, read)
                     }
                 }
@@ -5413,6 +5782,13 @@ impl<'s> Lowerer<'s> {
                 if object.top || key.top {
                     return Py::atom(format!("_js_get({}, {})", object.code, key.code))
                         .with_fact(None);
+                }
+                // J103-U3: `o['k']`, `o` proven a `dict` (`dict_read`).
+                if let Expression::StringLiteral(k) = strip(&m.expression)
+                    && let Some(k) = k.value.as_str()
+                    && let Some(read) = self.dict_read(&object, k)
+                {
+                    return self.frozen_member(&object, read);
                 }
                 // J94-4P: a module `const` bound to a plain object literal (`plain_objects`, a
                 // `dict` whatever was done to it) read by a name proven a `str`: the dict's own
@@ -5786,6 +6162,8 @@ impl<'s> Lowerer<'s> {
                 ArrayExpressionElement::SpreadElement(s) => {
                     self.generator_call_ok =
                         matches!(strip(&s.argument), Expression::CallExpression(_));
+                    // J103-U3: `[...xs]` iterates `xs` where it is read (`Seal::Use`).
+                    self.seal_next(&s.argument, Seal::Use);
                     let value = self.expr(&s.argument);
                     self.generator_call_ok = false;
                     items.push(format!("*{}", value.at(ATOM)));
@@ -5880,8 +6258,10 @@ impl<'s> Lowerer<'s> {
                 }
             }
         }
+        // J103-U3: a dict display (a `**_js_spread` item included) is a `dict` itself.
         Py {
             pure: items.is_empty(),
+            is_dict: true,
             elem: values.filter(|_| !spread).map(Box::new),
             ..Py::atom(format!("{{{}}}", items.join(", ")))
         }
@@ -6397,10 +6777,12 @@ impl<'s> Lowerer<'s> {
             }
         }
         let callback_params: Vec<String> = scope.iter().cloned().collect();
+        // J103-U3: a `sort` comparator's parameters are two elements of the receiver.
+        let element = self.sort_elem.take().unwrap_or_default();
         self.open_lambda();
         self.push_scope(scope, a.span.start);
         for name in callback_params {
-            self.bind(&name, Fact::default());
+            self.bind(&name, element.clone());
             // J90-P: an expression body cannot assign a parameter (an assignment inside an
             // expression is refused), so each is a `const` there, which a guard may narrow.
             if let Some(key) = self.var_key(&name) {
@@ -6520,7 +6902,12 @@ impl<'s> Lowerer<'s> {
     /// `callback` lowers it (the parameter a `const` a guard may narrow). J93-PF: `genexp` when
     /// the body is a generator expression's element (`every`, `some`), whose variable a lambda in
     /// it then binds as a default (`open_lambda`).
-    fn inline_callback(&mut self, a: &ArrowFunctionExpression<'_>, genexp: bool) -> (String, Py) {
+    fn inline_callback(
+        &mut self,
+        a: &ArrowFunctionExpression<'_>,
+        genexp: bool,
+        element: Fact,
+    ) -> (String, Py) {
         let BindingPattern::BindingIdentifier(id) = &a.params.items[0].pattern else {
             unreachable!("inlinable_callback checked a plain parameter")
         };
@@ -6536,7 +6923,8 @@ impl<'s> Lowerer<'s> {
         if genexp {
             self.genexp_scopes.push(self.scopes.len() - 1);
         }
-        self.bind(id.name.as_str(), Fact::default());
+        // J103-U3: an element of the receiver (`element_param`).
+        self.bind(id.name.as_str(), element);
         if let Some(key) = self.var_key(id.name.as_str()) {
             self.consts.insert(key);
         }
@@ -6963,6 +7351,19 @@ impl<'s> Lowerer<'s> {
                         let construct = format!("argument count for {name}()");
                         return self.refuse(c.span, construct);
                     }
+                    // J103-U3 (J103-D9 design (d)): `BigInt(Math.trunc(y))`, `y` a name proven a
+                    // finite float (`types::Fact::{f64, finite}`): `int(y)`, Python's exact
+                    // truncation toward zero, is the integer `Math.trunc` keeps and `BigInt` takes
+                    // (a `-0` truncation is `0n`, as `int(-0.5)` is `0`), so `_JsBigInt(int(y))`.
+                    if helper == "_js_bigint"
+                        && let Some(y) = self.finite_float_trunc(&c.arguments)
+                    {
+                        return Py {
+                            is_big: true,
+                            is_bigint: true,
+                            ..Py::atom(format!("_JsBigInt(int({y}))"))
+                        };
+                    }
                     let Some(args) = self.args_py(&c.arguments, None, false) else {
                         return Py::atom("None");
                     };
@@ -7325,8 +7726,14 @@ impl<'s> Lowerer<'s> {
                     && self.inlinable_callback(arrow)
                 {
                     // J90-P6: the comprehension's iterable, where `:=` is a SyntaxError.
+                    // J103-U3: iterated where it is read, as a for-of's iterable (`Seal::Use`).
                     self.no_walrus += 1;
+                    self.seal_next(&m.object, Seal::Use);
+                    self.sealed_sort = matches!(strip(&m.object), Expression::CallExpression(s)
+                        if matches!(strip(&s.callee), Expression::StaticMemberExpression(sm)
+                            if sm.property.name == "sort"));
                     let receiver = self.expr(&m.object);
+                    self.sealed_sort = false;
                     self.no_walrus -= 1;
                     let items = if receiver.is_list {
                         receiver.at(OR + 1)
@@ -7334,8 +7741,11 @@ impl<'s> Lowerer<'s> {
                         format!("_js_array({}, {})", py_str(method), receiver.code)
                     };
                     self.hot_comp += 1;
-                    let (param, value) =
-                        self.inline_callback(arrow, matches!(method, "every" | "some"));
+                    let (param, value) = self.inline_callback(
+                        arrow,
+                        matches!(method, "every" | "some"),
+                        element_param(&receiver),
+                    );
                     self.hot_comp -= 1;
                     // A comprehension's element may be a conditional expression; its `if` clause
                     // may not.
@@ -7365,22 +7775,47 @@ impl<'s> Lowerer<'s> {
                         ),
                     };
                     let result = returned(ret, code);
-                    return if receiver.top || value.top {
-                        result.with_fact(None)
-                    } else {
-                        result
-                    };
+                    if receiver.top || value.top {
+                        return result.with_fact(None);
+                    }
+                    // J103-U3: `map`'s comprehension is a fresh list of what the body gave.
+                    if method == "map" {
+                        return result.with_fact(Some(&Fact {
+                            list: true,
+                            own: true,
+                            elem: Some(Box::new(value.fact().shallow())),
+                            ..Fact::default()
+                        }));
+                    }
+                    return result;
                 }
                 // J91-3 (#341): these read or change the receiver in place (`Seal::Use`).
-                if matches!(method, "push" | "set" | "get" | "has" | "add") {
+                // J103-U3: and `sort`, which reorders it in place (its comparator is handed
+                // elements, never the array), where its answer (the array itself) is not held: a
+                // statement, or the receiver an inline comprehension iterates (`sealed_sort`).
+                let sealed_sort = std::mem::take(&mut self.sealed_sort);
+                if matches!(method, "push" | "set" | "get" | "has" | "add")
+                    || method == "sort" && (as_statement || sealed_sort)
+                {
                     self.seal_next(&m.object, Seal::Use);
                 }
                 let receiver = self.expr(&m.object);
                 // J89-4a: `a.splice(start, count, ...xs)`, `xs` proven a list.
                 let splice_spread = method == "splice";
                 self.spread_list = splice_spread;
+                // J103-U3: a comparator's parameters are elements of the receiver.
+                self.sort_elem = (method == "sort"
+                    && !class_method
+                    && c.arguments.len() == 1
+                    && matches!(
+                        c.arguments[0].as_expression().map(strip),
+                        Some(Expression::ArrowFunctionExpression(a))
+                            if !matches!(a.body, ArrowFunctionBody::FunctionBody(_))
+                    ))
+                .then(|| element_param(&receiver));
                 let lowered =
                     self.args_py(&c.arguments, callback, method == "push" || splice_spread);
+                self.sort_elem = None;
                 let Some(args) = lowered else {
                     return Py::atom("None");
                 };
@@ -7422,7 +7857,7 @@ impl<'s> Lowerer<'s> {
                             receiver.code, flag, args[0].code
                         )
                     } else {
-                        let key = self.key_lambda(arrow, key);
+                        let key = self.key_lambda(arrow, key, element_param(&receiver));
                         format!(
                             "_js_sort_keyed({}, {}, {}, {})",
                             receiver.code, key, flag, args[0].code
@@ -7432,14 +7867,14 @@ impl<'s> Lowerer<'s> {
                     return if receiver.top {
                         result.with_fact(None)
                     } else {
-                        result
+                        sorted_in_place(&receiver, result)
                     };
                 }
                 if let Some((arrow, parts)) = lex {
                     let parts: Vec<String> = parts
                         .into_iter()
                         .map(|(key, descending, cp)| {
-                            let key = self.key_lambda(arrow, key);
+                            let key = self.key_lambda(arrow, key, element_param(&receiver));
                             let flag = |b: bool| if b { "True" } else { "False" };
                             format!("({key}, {}, {})", flag(descending), flag(cp))
                         })
@@ -7454,7 +7889,7 @@ impl<'s> Lowerer<'s> {
                     return if receiver.top {
                         result.with_fact(None)
                     } else {
-                        result
+                        sorted_in_place(&receiver, result)
                     };
                 }
                 // J90-PF: `[...new Set(xs)].sort(cmp)`, `cmp` an adapter whose row promises
@@ -7515,6 +7950,12 @@ impl<'s> Lowerer<'s> {
                     return fast;
                 }
                 let arg_facts: Vec<Fact> = args.iter().map(Py::fact).collect();
+                // J103-U3: `xs.map(cb)`, `cb` a hoisted callback whose every return is proven
+                // (`Py::returns`): `_js_m_map` answers a fresh list of what `cb` returned.
+                let map_returns = match args.as_slice() {
+                    [cb] if method == "map" => cb.returns.clone(),
+                    _ => None,
+                };
                 let args: Vec<String> = args.into_iter().map(|a| a.code).collect();
                 if class_method && method != "toString" {
                     // J86: a compiled class also declares this name, so the receiver decides, as
@@ -7536,6 +7977,13 @@ impl<'s> Lowerer<'s> {
                 // argument's contents (`contents_fact`), taken before the codes are moved.
                 let contents = if optimistic || class_method {
                     None
+                } else if let Some(returns) = map_returns {
+                    Some(Fact {
+                        list: true,
+                        own: true,
+                        elem: Some(Box::new(returns.shallow())),
+                        ..Fact::default()
+                    })
                 } else {
                     contents_fact(method, &receiver, &arg_facts)
                 };
@@ -8015,7 +8463,12 @@ impl<'s> Lowerer<'s> {
         one_expression(inner).then(|| inner.to_string())
     }
 
-    fn key_lambda(&mut self, arrow: &ArrowFunctionExpression<'_>, key: &Expression<'_>) -> String {
+    fn key_lambda(
+        &mut self,
+        arrow: &ArrowFunctionExpression<'_>,
+        key: &Expression<'_>,
+        element: Fact,
+    ) -> String {
         let BindingPattern::BindingIdentifier(id) = &arrow.params.items[0].pattern else {
             unreachable!("keyed_comparator matched a plain parameter")
         };
@@ -8025,7 +8478,8 @@ impl<'s> Lowerer<'s> {
         scope.insert(id.name.to_string());
         self.open_lambda();
         self.push_scope(scope, arrow.span.start);
-        self.bind(id.name.as_str(), Fact::default());
+        // J103-U3: an element of the receiver (`element_param`).
+        self.bind(id.name.as_str(), element);
         self.rets.push(None);
         self.in_callback += 1;
         let value = self.expr(key);
@@ -9087,9 +9541,13 @@ impl<'s> Lowerer<'s> {
         self.tmp += 1;
         let mut lines = Vec::new();
         let indent = self.cur_indent;
-        self.nested_def_with(&name, a, indent, &mut lines, true);
+        let returns = self.nested_def_with(&name, a, indent, &mut lines, true);
         self.pre.extend(lines);
-        Py::atom(name)
+        // J103-U3: what its calls return, for the `.map` it is the callback of.
+        Py {
+            returns: returns.map(Box::new),
+            ..Py::atom(name)
+        }
     }
 
     /// `const f = (...) => ...` inside a function: a nested `def`, which closes over the enclosing
@@ -9114,14 +9572,14 @@ impl<'s> Lowerer<'s> {
         indent: usize,
         out: &mut Vec<String>,
         loose: bool,
-    ) {
+    ) -> Option<Fact> {
         if a.r#async {
             self.refuse(a.span, ASYNC_ARROW_REFUSAL);
-            return;
+            return None;
         }
         if self.breaks.contains(&BreakTarget::Loop) {
             self.refuse(a.span, "function defined inside a loop");
-            return;
+            return None;
         }
         let mut names = self.params(&a.params);
         if loose {
@@ -9138,6 +9596,7 @@ impl<'s> Lowerer<'s> {
         }
         self.push_scope(locals, a.span.start);
         self.rets.push(None);
+        self.ret_facts.push((self.rets.len(), None));
         self.bind_params(&a.params, &[]);
         self.defs.push((self.scopes.len() - 1, BTreeSet::new()));
         let saved_breaks = std::mem::take(&mut self.breaks);
@@ -9150,6 +9609,10 @@ impl<'s> Lowerer<'s> {
                 self.block(&body.statements, indent + 1, &mut body_out);
                 if !ends_in_exit(&body.statements) {
                     body_out.push(format!("{}return _JS_UNDEFINED", pad(indent + 1)));
+                    self.observe_return(Fact {
+                        is_undef: true,
+                        ..Fact::default()
+                    });
                 }
             }
             other => {
@@ -9157,9 +9620,12 @@ impl<'s> Lowerer<'s> {
                     .as_expression()
                     .expect("an arrow body is a block or an expression");
                 let value = self.expr(expr);
+                self.observe_return(value.fact());
                 body_out.push(format!("{}return {}", pad(indent + 1), value.code));
             }
         }
+        // J103-U3: the meet of its returns (a body that only throws returns nothing: no fact).
+        let (_, returns) = self.ret_facts.pop().expect("pushed above");
         self.breaks = saved_breaks;
         self.in_generator = saved_generator;
         let (_, nonlocals) = self.defs.pop().expect("pushed above");
@@ -9178,6 +9644,7 @@ impl<'s> Lowerer<'s> {
             out.push(format!("{}nonlocal {}", pad(indent + 1), names.join(", ")));
         }
         out.extend(body_out);
+        returns.filter(|f| !f.top)
     }
 
     /// An assignment target that is a name: it must be a local (a module-level binding is a
@@ -10159,6 +10626,12 @@ fn big_value(p: &Py) -> String {
         if name || int && !inner.starts_with('-') {
             return inner.to_string();
         }
+        // J103-U3: `_JsBigInt(int(y))`, `y` a name: its `.value` is that `int(y)`.
+        if let Some(arg) = inner.strip_prefix("int(").and_then(|r| r.strip_suffix(')'))
+            && is_name(arg)
+        {
+            return inner.to_string();
+        }
     }
     format!("{}.value", p.at(ATOM))
 }
@@ -10227,6 +10700,131 @@ fn is_trail(unit: u16) -> bool {
 
 /// The statement list cannot run off its end: its last statement returns or throws (through
 /// blocks, and an `if` whose both arms exit).
+/// J103-U3: the name `x` of the first `typeof x` compared with the string `'object'` in `test`
+/// (through `!`, `&&`, `||` and parentheses), if any.
+fn typeof_object_name(test: &Expression<'_>) -> Option<String> {
+    match strip_parens(test) {
+        Expression::LogicalExpression(l) => {
+            typeof_object_name(&l.left).or_else(|| typeof_object_name(&l.right))
+        }
+        Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
+            typeof_object_name(&u.argument)
+        }
+        Expression::BinaryExpression(b)
+            if matches!(
+                b.operator,
+                BinaryOperator::StrictEquality | BinaryOperator::StrictInequality
+            ) =>
+        {
+            for (side, other) in [(&b.left, &b.right), (&b.right, &b.left)] {
+                if let (Expression::UnaryExpression(u), Expression::StringLiteral(lit)) =
+                    (strip_parens(side), strip_parens(other))
+                    && u.operator == UnaryOperator::Typeof
+                    && lit.value.as_str() == Some("object")
+                    && let Expression::Identifier(id) = strip_parens(&u.argument)
+                {
+                    return Some(id.name.to_string());
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// J103-U3: the `typeof x` operand `typeof_object_name` found (the identifier expression).
+fn find_typeof_arg<'b, 'a>(test: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+    match strip_parens(test) {
+        Expression::LogicalExpression(l) => {
+            find_typeof_arg(&l.left).or_else(|| find_typeof_arg(&l.right))
+        }
+        Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
+            find_typeof_arg(&u.argument)
+        }
+        Expression::BinaryExpression(b)
+            if matches!(
+                b.operator,
+                BinaryOperator::StrictEquality | BinaryOperator::StrictInequality
+            ) =>
+        {
+            for (side, other) in [(&b.left, &b.right), (&b.right, &b.left)] {
+                if let (Expression::UnaryExpression(u), Expression::StringLiteral(lit)) =
+                    (strip_parens(side), strip_parens(other))
+                    && u.operator == UnaryOperator::Typeof
+                    && lit.value.as_str() == Some("object")
+                    && matches!(strip_parens(&u.argument), Expression::Identifier(_))
+                {
+                    return Some(&u.argument);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// J103-U3: the value `test` has when `x` (the source name) is a Python `dict`, if every part of
+/// it is decided then: `typeof x` against a string (`_js_typeof` of a `dict` is `object`), `x`
+/// against `null` / `undefined` (`===`, `!==`, `==`, `!=`: a `dict` is neither), `Array.isArray(x)`
+/// (false), and `!`, `&&`, `||` of decided parts. Anything else (another name, a call, a member)
+/// is undecided, and so is the whole test.
+fn dict_decides(test: &Expression<'_>, x: &str) -> Option<bool> {
+    let is_x =
+        |e: &Expression<'_>| matches!(strip_parens(e), Expression::Identifier(id) if id.name == x);
+    match strip_parens(test) {
+        Expression::LogicalExpression(l) => {
+            let (a, b) = (dict_decides(&l.left, x)?, dict_decides(&l.right, x)?);
+            match l.operator {
+                LogicalOperator::And => Some(a && b),
+                LogicalOperator::Or => Some(a || b),
+                _ => None,
+            }
+        }
+        Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
+            dict_decides(&u.argument, x).map(|v| !v)
+        }
+        Expression::BinaryExpression(b) => {
+            let (equal, strict) = match b.operator {
+                BinaryOperator::StrictEquality => (true, true),
+                BinaryOperator::StrictInequality => (false, true),
+                BinaryOperator::Equality => (true, false),
+                BinaryOperator::Inequality => (false, false),
+                _ => return None,
+            };
+            for (side, other) in [(&b.left, &b.right), (&b.right, &b.left)] {
+                if strict
+                    && let (Expression::UnaryExpression(u), Expression::StringLiteral(lit)) =
+                        (strip_parens(side), strip_parens(other))
+                    && u.operator == UnaryOperator::Typeof
+                    && is_x(&u.argument)
+                {
+                    let object = lit.value.as_str()? == "object";
+                    return Some(object == equal);
+                }
+                if is_x(side)
+                    && matches!(strip_parens(other), Expression::NullLiteral(_))
+                        | matches!(strip_parens(other), Expression::Identifier(id) if id.name == "undefined")
+                {
+                    // A `dict` is neither `null` nor `undefined`: equal is false.
+                    return Some(!equal);
+                }
+            }
+            None
+        }
+        Expression::CallExpression(c)
+            if !c.optional
+                && c.arguments.len() == 1
+                && matches!(strip_parens(&c.callee), Expression::StaticMemberExpression(m)
+                    if !m.optional && m.property.name == "isArray"
+                        && matches!(strip_parens(&m.object), Expression::Identifier(o) if o.name == "Array"))
+                && c.arguments[0].as_expression().is_some_and(is_x) =>
+        {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
 /// J103-U2: the largest region (statements, nested ones counted) `split_number` copies; a larger
 /// one keeps the general lowering alone (the code-size guard).
 const SPLIT_MAX_STATEMENTS: usize = 40;

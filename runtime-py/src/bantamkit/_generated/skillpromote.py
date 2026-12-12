@@ -423,7 +423,7 @@ def _promote__typed(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFIN
             _js_delete(live, "promote_refused")
         return _JS_UNDEFINED
     update_state(home, _js_fn19)
-    return {"ok": True, "mode": _js_get(rec, "mode"), "reason": "promoted skill " + name}
+    return {"ok": True, "mode": (rec["mode"] if "mode" in rec else _JS_UNDEFINED), "reason": "promoted skill " + name}
 
 
 def promote(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFINED):
@@ -479,7 +479,7 @@ def promote(name, home, cwd, now, budget=_JS_UNDEFINED, opts=_JS_UNDEFINED):
             _js_delete(live, "promote_refused")
         return _JS_UNDEFINED
     update_state(home, _js_fn21)
-    return {"ok": True, "mode": _js_get(rec, "mode"), "reason": "promoted skill " + _js_str(name)}
+    return {"ok": True, "mode": (rec["mode"] if "mode" in rec else _JS_UNDEFINED), "reason": "promoted skill " + _js_str(name)}
 
 
 def _record_refusal__typed(home, name, now, reason):
