@@ -222,9 +222,13 @@ pub fn compile_modules(
                 rets: HashMap::new(),
                 error_classes: HashSet::new(),
                 asyncs: lower::async_names(program),
+                class_keys: Default::default(),
+                fn_decls: HashMap::new(),
             },
         );
     }
+    // J103-U5: the declared types the read and async checks use (`class_registry`).
+    class_registry(&mut ctx, sources, &programs, &options.host.adapters);
     // J103-C1: what is called async in any module of the call, once every module's Promise
     // aliases are known (an interface member may be typed by another module's alias).
     for program in &programs {
@@ -775,4 +779,75 @@ fn snippet(source: &str, span: Span) -> String {
         out.push_str(" ...");
     }
     out
+}
+
+/// J103-U5: every class of the call's compiled modules and of the modules its class adapter rows
+/// name (read from disk, as `check_promise_rows` reads them), by key (`<module>#<Class>`); each
+/// compiled module's class keys and its functions' declared return types.
+fn class_registry(
+    ctx: &mut lower::ModuleCtx,
+    sources: &[(&str, &str)],
+    programs: &[oxc_ast::ast::Program<'_>],
+    adapters: &adapters::AdapterTable,
+) {
+    use std::collections::BTreeMap;
+    let mut infos: BTreeMap<String, types::ClassInfo> = BTreeMap::new();
+    let mut keyed: Vec<(String, BTreeMap<String, String>)> = Vec::new();
+    for ((display_path, _), program) in sources.iter().zip(programs) {
+        let decls = types::TypeDecls::read(program);
+        let keys = lower::class_keys(program, display_path, &ctx.modules, adapters);
+        for (name, mut info) in types::class_infos(program, &decls) {
+            for (field, t) in std::mem::take(&mut info.ref_fields) {
+                if keys.contains_key(&t) {
+                    info.fields.insert(field);
+                }
+            }
+            infos.insert(format!("{display_path}#{name}"), info);
+        }
+        keyed.push((display_path.to_string(), keys));
+    }
+    let mut modules: Vec<&str> = Vec::new();
+    for row in &adapters.rows {
+        if let Some(m) = row.module.as_deref()
+            && matches!(
+                row.kind,
+                adapters::AdapterKind::Class(_) | adapters::AdapterKind::ImportedClass(_)
+            )
+            && m.ends_with(".ts")
+            && !ctx.modules.contains_key(m)
+            && !modules.contains(&m)
+        {
+            modules.push(m);
+        }
+    }
+    for module in modules {
+        let Ok(source) = std::fs::read_to_string(module) else {
+            continue;
+        };
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, &source, SourceType::ts()).parse();
+        if parsed.fatal_error {
+            continue;
+        }
+        let decls = types::TypeDecls::read(&parsed.program);
+        let found = types::class_infos(&parsed.program, &decls);
+        let own: HashSet<String> = found.keys().cloned().collect();
+        for (name, mut info) in found {
+            for (field, t) in std::mem::take(&mut info.ref_fields) {
+                if own.contains(&t) {
+                    info.fields.insert(field);
+                }
+            }
+            infos.insert(format!("{module}#{name}"), info);
+        }
+    }
+    for (((display_path, keys), (_, _)), program) in keyed.into_iter().zip(sources).zip(programs) {
+        let decls = types::TypeDecls::read(program);
+        let decls_of = lower::fn_decls(program, &decls, &keys, &infos);
+        if let Some(m) = ctx.modules.get_mut(&display_path) {
+            m.class_keys = keys;
+            m.fn_decls = decls_of;
+        }
+    }
+    ctx.class_infos = infos;
 }

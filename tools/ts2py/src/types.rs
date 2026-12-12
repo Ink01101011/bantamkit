@@ -560,6 +560,9 @@ pub struct TypeDecls {
     /// J103-CX (review F6): per interface and object-type alias, the properties typed as a sync
     /// function (`sync_props`).
     pub sync_fns: BTreeMap<String, BTreeSet<String>>,
+    /// J103-U5 (row 2): the aliases and interfaces of a string-keyed record (`Record<string, T>`,
+    /// an object type whose only members are string index signatures): `decl_ty`'s `record`.
+    pub records: BTreeSet<String>,
 }
 
 impl TypeDecls {
@@ -623,6 +626,17 @@ impl TypeDecls {
                 out.sync_fns.insert(name.clone(), sync_props(&l.members));
             }
         }
+        // J103-U5 (row 2): string-keyed record aliases and interfaces.
+        for (name, t) in &aliases {
+            if is_record_type(t) {
+                out.records.insert(name.clone());
+            }
+        }
+        for (name, i) in &interfaces {
+            if i.extends.is_empty() && is_record_members(&i.body.body) {
+                out.records.insert(name.clone());
+            }
+        }
         for (name, i) in &interfaces {
             out.sync_fns.insert(name.clone(), sync_props(&i.body.body));
             if let Some(fields) = env.signatures(&i.body.body, 0) {
@@ -677,6 +691,11 @@ impl TypeDecls {
         }
     }
 
+    /// J103-U5: `literal_fields`, for `decl_ty`.
+    pub fn literal_fields_of(&self, members: &[TSSignature<'_>]) -> Option<BTreeSet<String>> {
+        self.literal_fields(members)
+    }
+
     fn literal_fields(&self, members: &[TSSignature<'_>]) -> Option<BTreeSet<String>> {
         let mut fields = BTreeSet::new();
         for member in members {
@@ -702,7 +721,7 @@ impl TypeDecls {
     }
 
     /// `shallow_data` with the module's named types already read (for a local `{...}` literal).
-    fn shallow_data(&self, t: &TSType<'_>) -> bool {
+    pub fn shallow_data(&self, t: &TSType<'_>) -> bool {
         match t {
             TSType::TSTypeReference(r) if r.type_arguments.is_none() => match &r.type_name {
                 TSTypeName::IdentifierReference(id) => self.data.contains(id.name.as_str()),
@@ -1110,5 +1129,291 @@ fn breaks_out(s: &Statement<'_>) -> bool {
             body.iter().any(breaks_out)
         }),
         _ => false,
+    }
+}
+
+// ------------------------------------------------------------- J103-U5: declared types
+
+/// J103-U5: what a binding's DECLARED TypeScript type says, as far as the read-as-value and the
+/// async-member checks use it (never a fact of the Python value: `lower.rs` only lifts a
+/// compile-time refusal with it, and the read it allows is `_js_get`, which still refuses at run
+/// time a method of the value's actual JS type).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeclTy {
+    /// The members every non-nullish member of the type declares as data (J87's sense; for a
+    /// class, its data fields).
+    pub fields: Option<BTreeSet<String>>,
+    /// Every non-nullish member is a string-keyed record (`Record<string, T>`, an object type of
+    /// string index signatures only, an alias or interface of one).
+    pub record: bool,
+    /// Every non-nullish member is a class (compiled or adapter), by key (`<module>#<Class>`).
+    pub classes: Option<BTreeSet<String>>,
+    /// A tuple type: each element's declared type.
+    pub tuple: Option<Vec<DeclTy>>,
+}
+
+impl DeclTy {
+    /// Nothing is declared (no proof).
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_none() && !self.record && self.classes.is_none() && self.tuple.is_none()
+    }
+
+    /// The type of a value that is either `a` or `b`: what both prove.
+    pub fn either(a: &DeclTy, b: &DeclTy) -> DeclTy {
+        DeclTy {
+            fields: match (&a.fields, &b.fields) {
+                (Some(x), Some(y)) => Some(x.intersection(y).cloned().collect()),
+                _ => None,
+            },
+            record: a.record && b.record,
+            classes: match (&a.classes, &b.classes) {
+                (Some(x), Some(y)) => Some(x.union(y).cloned().collect()),
+                _ => None,
+            },
+            tuple: None,
+        }
+    }
+}
+
+/// J103-U5: a class as the read and async checks see it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClassInfo {
+    /// The class's own data fields (a property whose annotation is data or a known class, or
+    /// whose initializer is a literal), never one a method or accessor of it shares.
+    pub fields: BTreeSet<String>,
+    /// Own methods that are sync: neither `async` nor annotated as answering a `Promise`.
+    pub sync_methods: BTreeSet<String>,
+    /// Own methods that are `async` or annotated as answering a `Promise` (or `PromiseLike`).
+    pub async_methods: BTreeSet<String>,
+    /// TypeScript types it nominally: it declares a `private` / `protected` / `#` member, so only
+    /// its own instances and its subclasses' are of its type (no structural stand-in).
+    pub nominal: bool,
+    /// The name it `extends`, if any.
+    pub base: Option<String>,
+    /// Fields typed by a bare type name that may be a class (`lib.rs` resolves them: a field
+    /// holding a class instance is data).
+    pub ref_fields: BTreeMap<String, String>,
+}
+
+/// J103-U5: the top-level classes of `program` (exported or not), by name.
+pub fn class_infos(program: &Program<'_>, decls: &TypeDecls) -> BTreeMap<String, ClassInfo> {
+    let mut out = BTreeMap::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        let Some(Declaration::ClassDeclaration(c)) = decl else {
+            continue;
+        };
+        let Some(id) = &c.id else { continue };
+        let mut info = ClassInfo {
+            base: match &c.heritage {
+                Some(h) => match &h.expression {
+                    Expression::Identifier(b) => Some(b.name.to_string()),
+                    _ => Some(String::new()),
+                },
+                None => None,
+            },
+            ..ClassInfo::default()
+        };
+        let mut callable: BTreeSet<String> = BTreeSet::new();
+        let mut candidates: BTreeSet<String> = BTreeSet::new();
+        for element in &c.body.body {
+            match element {
+                ClassElement::MethodDefinition(m) => {
+                    if m.accessibility
+                        .is_some_and(|a| a != TSAccessibility::Public)
+                        || matches!(m.key, PropertyKey::PrivateIdentifier(_))
+                    {
+                        info.nominal = true;
+                    }
+                    if m.r#static {
+                        continue;
+                    }
+                    let Some(name) = signature_key(&m.key) else {
+                        continue;
+                    };
+                    callable.insert(name.clone());
+                    if m.kind != MethodDefinitionKind::Method {
+                        continue;
+                    }
+                    let promise = m.value.r#async
+                        || m.value
+                            .return_type
+                            .as_ref()
+                            .is_some_and(|r| is_promise(&r.type_annotation));
+                    if promise {
+                        info.async_methods.insert(name);
+                    } else {
+                        info.sync_methods.insert(name);
+                    }
+                }
+                ClassElement::PropertyDefinition(p) => {
+                    if p.accessibility
+                        .is_some_and(|a| a != TSAccessibility::Public)
+                        || matches!(p.key, PropertyKey::PrivateIdentifier(_))
+                    {
+                        info.nominal = true;
+                    }
+                    if p.r#static {
+                        continue;
+                    }
+                    let Some(name) = signature_key(&p.key) else {
+                        continue;
+                    };
+                    // A field typed by a bare name that is no data type of this module may name
+                    // a class: `lib.rs` keeps it when the name resolves to one (`ref_fields`).
+                    if let Some(a) = &p.type_annotation
+                        && !decls.shallow_data(&a.type_annotation)
+                        && let TSType::TSTypeReference(r) = &a.type_annotation
+                        && r.type_arguments.is_none()
+                        && let TSTypeName::IdentifierReference(t) = &r.type_name
+                    {
+                        info.ref_fields.insert(name.clone(), t.name.to_string());
+                    }
+                    let data = match (&p.type_annotation, &p.value) {
+                        (Some(a), _) => decls.shallow_data(&a.type_annotation),
+                        (None, Some(v)) => matches!(
+                            v,
+                            Expression::StringLiteral(_)
+                                | Expression::NumericLiteral(_)
+                                | Expression::BooleanLiteral(_)
+                                | Expression::NullLiteral(_)
+                                | Expression::TemplateLiteral(_)
+                                | Expression::ArrayExpression(_)
+                                | Expression::ObjectExpression(_)
+                        ),
+                        (None, None) => false,
+                    };
+                    if data {
+                        candidates.insert(name);
+                    } else if !info.ref_fields.contains_key(&name) {
+                        callable.insert(name);
+                    }
+                }
+                ClassElement::AccessorProperty(_) | ClassElement::TSIndexSignature(_) => {}
+                ClassElement::StaticBlock(_) => {}
+            }
+        }
+        // A constructor's parameter properties (`private readonly data: Buffer`) make it nominal.
+        for element in &c.body.body {
+            if let ClassElement::MethodDefinition(m) = element
+                && m.kind == MethodDefinitionKind::Constructor
+                && m.value.params.items.iter().any(|p| {
+                    p.accessibility
+                        .is_some_and(|a| a != TSAccessibility::Public)
+                })
+            {
+                info.nominal = true;
+            }
+        }
+        info.fields = candidates.difference(&callable).cloned().collect();
+        info.ref_fields.retain(|name, _| !callable.contains(name));
+        out.insert(id.name.to_string(), info);
+    }
+    out
+}
+
+/// `Record<string, T>` (also `Readonly<Record<string, T>>`), or an object type literal whose
+/// members are all string index signatures.
+pub fn is_record_type(t: &TSType<'_>) -> bool {
+    match t {
+        TSType::TSParenthesizedType(p) => is_record_type(&p.type_annotation),
+        TSType::TSTypeReference(r) => match (&r.type_name, &r.type_arguments) {
+            (TSTypeName::IdentifierReference(id), Some(args)) if id.name == "Record" => {
+                matches!(args.params.first(), Some(TSType::TSStringKeyword(_)))
+            }
+            (TSTypeName::IdentifierReference(id), Some(args)) if id.name == "Readonly" => {
+                args.params.len() == 1 && is_record_type(&args.params[0])
+            }
+            _ => false,
+        },
+        TSType::TSTypeLiteral(l) => is_record_members(&l.members),
+        _ => false,
+    }
+}
+
+fn is_record_members(members: &[TSSignature<'_>]) -> bool {
+    !members.is_empty()
+        && members.iter().all(|m| match m {
+            TSSignature::TSIndexSignature(i) => matches!(
+                i.parameter.type_annotation.type_annotation,
+                TSType::TSStringKeyword(_)
+            ),
+            _ => false,
+        })
+}
+
+/// J103-U5: the declared type `t` is, in a module whose class names resolve through `classes`
+/// (local name -> key) to `infos`, and whose interfaces and aliases are `decls`.
+pub fn decl_ty(
+    t: &TSType<'_>,
+    decls: &TypeDecls,
+    classes: &BTreeMap<String, String>,
+    infos: &BTreeMap<String, ClassInfo>,
+) -> DeclTy {
+    match t {
+        TSType::TSParenthesizedType(p) => decl_ty(&p.type_annotation, decls, classes, infos),
+        TSType::TSUnionType(u) => {
+            let mut members = u
+                .types
+                .iter()
+                .filter(|t| !matches!(t, TSType::TSNullKeyword(_) | TSType::TSUndefinedKeyword(_)));
+            let Some(first) = members.next() else {
+                return DeclTy::default();
+            };
+            let mut out = decl_ty(first, decls, classes, infos);
+            for t in members {
+                out = DeclTy::either(&out, &decl_ty(t, decls, classes, infos));
+            }
+            out
+        }
+        TSType::TSTupleType(tuple) => {
+            let mut elements = Vec::new();
+            for e in &tuple.element_types {
+                match e.as_ts_type() {
+                    Some(t) => elements.push(decl_ty(t, decls, classes, infos)),
+                    None => return DeclTy::default(),
+                }
+            }
+            DeclTy {
+                tuple: Some(elements),
+                ..DeclTy::default()
+            }
+        }
+        TSType::TSTypeLiteral(l) => DeclTy {
+            fields: decls.literal_fields_of(&l.members),
+            record: is_record_members(&l.members),
+            ..DeclTy::default()
+        },
+        TSType::TSTypeReference(r) => {
+            if is_record_type(t) {
+                return DeclTy {
+                    record: true,
+                    ..DeclTy::default()
+                };
+            }
+            let TSTypeName::IdentifierReference(id) = &r.type_name else {
+                return DeclTy::default();
+            };
+            if r.type_arguments.is_some() {
+                return DeclTy::default();
+            }
+            let name = id.name.as_str();
+            if let Some(key) = classes.get(name) {
+                return DeclTy {
+                    fields: Some(infos.get(key).map(|i| i.fields.clone()).unwrap_or_default()),
+                    classes: Some(BTreeSet::from([key.clone()])),
+                    ..DeclTy::default()
+                };
+            }
+            DeclTy {
+                fields: decls.fields.get(name).cloned(),
+                record: decls.records.contains(name),
+                ..DeclTy::default()
+            }
+        }
+        _ => DeclTy::default(),
     }
 }

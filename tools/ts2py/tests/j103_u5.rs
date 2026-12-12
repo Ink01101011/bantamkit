@@ -238,6 +238,127 @@ fn j103_u5_row1_twins_not_proven_a_match_stay_refused() {
     ]);
 }
 
+// ---------------------------------------------------------- row 3: declared data members
+
+const SHAPES: &str = r#"export class Store {
+  store(): string {
+    return 'method';
+  }
+  present(): boolean {
+    return true;
+  }
+  digest(): string {
+    return 'm';
+  }
+}
+export class Memory {
+  readonly store: Store;
+  readonly limit = 5;
+  constructor(store: Store) {
+    this.store = store;
+  }
+}
+interface Options {
+  readonly store: string | null;
+  readonly start: number;
+}
+function parse(flag: boolean): Options {
+  return { store: flag ? 'path' : null, start: 2 };
+}
+function stat(path: string): { present: boolean | null; reason: string } {
+  return { present: path === '' ? null : path.length > 2, reason: 'r' };
+}
+function fingerprint(): { digest: string; files: number } {
+  return { digest: 'abc', files: 3 };
+}
+export function main(): string {
+  const memory = new Memory(new Store());
+  const out: unknown[] = [memory.store.store(), memory.limit];
+  const options = parse(true);
+  const other = parse(false);
+  out.push(options.store, other.store, options.start);
+  out.push(stat('').present, stat('abcd').present, stat('ab').present);
+  const code = fingerprint();
+  out.push(code.digest, code.files);
+  const typed: Memory = memory;
+  out.push(typed.store === memory.store);
+  return out.map((v) => String(v)).join(',');
+}
+"#;
+
+#[test]
+fn j103_u5_row3_declared_data_members_answer_as_node() {
+    let (js, py) = run(&[("shapes", SHAPES)], "shapes", &[]);
+    assert_eq!(
+        js.lines().next(),
+        Some("method,5,path,null,2,null,true,false,abc,3,true"),
+        "{js}"
+    );
+    same_main(&js, &py);
+}
+
+#[test]
+fn j103_u5_row3_twins_stay_refused() {
+    let store = "export class Store {\n  store(): string {\n    return 'm';\n  }\n}\n";
+    refused(&[
+        // The member is the class's method.
+        (
+            &[
+                ("store", store),
+                (
+                    "probe",
+                    "import { Store } from './store.js';\nexport function f(s: Store): unknown {\n  return s.store;\n}\n",
+                ),
+            ],
+            "src/probe.ts:3:10: unsupported method .store read as a value (a method may only be called directly): s.store",
+        ),
+        // A field typed by a function alias is no data field.
+        (
+            &[
+                ("store", store),
+                (
+                    "probe",
+                    "import type { Store } from './store.js';\ntype Fn = () => string;\nexport class K {\n  store: Fn | null = null;\n}\nexport function f(k: K, s: Store): unknown {\n  return k.store ?? s;\n}\n",
+                ),
+            ],
+            "src/probe.ts:7:10: unsupported method .store read as a value (a method may only be called directly): k.store",
+        ),
+        // A function with no declared return type declares nothing.
+        (
+            &[
+                ("store", store),
+                (
+                    "probe",
+                    "import type { Store } from './store.js';\nfunction make() {\n  return { store: 1 };\n}\nexport function f(s: Store): unknown {\n  const o = make();\n  return o.store ?? s;\n}\n",
+                ),
+            ],
+            "src/probe.ts:7:10: unsupported method .store read as a value (a method may only be called directly): o.store",
+        ),
+        // A cast declares nothing.
+        (
+            &[
+                ("store", store),
+                (
+                    "probe",
+                    "import type { Store } from './store.js';\ninterface O {\n  readonly store: number;\n}\nexport function f(v: unknown, s: Store): unknown {\n  return (v as O).store ?? s;\n}\n",
+                ),
+            ],
+            "src/probe.ts:6:10: unsupported method .store read as a value (a method may only be called directly): (v as O).store",
+        ),
+        // A union with a member that does not declare it.
+        (
+            &[
+                ("store", store),
+                (
+                    "probe",
+                    "import { Store } from './store.js';\ninterface O {\n  readonly store: number;\n}\nexport function f(v: O | Store): unknown {\n  return v.store;\n}\n",
+                ),
+            ],
+            "src/probe.ts:6:10: unsupported method .store read as a value (a method may only be called directly): v.store",
+        ),
+    ]);
+}
+
 // ------------------------------------------- row 4: method names scoped by the import graph
 
 /// `tree.ts` exports a class with a `first` method; `ledger.ts` does not import it and reads

@@ -11,7 +11,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::adapters::{AdapterKind, AdapterTable, Contract};
 use crate::pyfmt::{is_py_keyword, py_name, py_number, py_str, py_str_utf16};
-use crate::types::{self, Assume, Fact, Key, MODULE, Observed, TypeDecls};
+use crate::types::{self, Assume, ClassInfo, DeclTy, Fact, Key, MODULE, Observed, TypeDecls};
 
 /// One refusal: where, and what construct.
 pub struct Refusal {
@@ -722,6 +722,11 @@ pub struct ModuleExports {
     /// importing one must await every call of it, as this module must (SUBSET.md, *Async
     /// functions*).
     pub asyncs: HashSet<String>,
+    /// J103-U5: each name the module binds to a class (its own, or imported from a compiled
+    /// module or a class adapter row), by key (`class_keys`).
+    pub class_keys: BTreeMap<String, String>,
+    /// J103-U5: each module-level function's declared return type (`fn_decls`).
+    pub fn_decls: HashMap<String, DeclTy>,
 }
 
 /// J94-8: each top-level class of `program` that extends a plain name: (the class, that name,
@@ -821,6 +826,9 @@ pub struct ModuleCtx {
     /// the adapter classes', this module's, and the exported classes' of the compiled modules it
     /// imports, directly or not); `None`: every class's (`class_methods`).
     pub read_methods: Option<HashSet<String>>,
+    /// J103-U5 (rows 3 and 5): every class of the call's compiled modules and of the modules its
+    /// class adapter rows name, by key (`<module>#<Class>`).
+    pub class_infos: BTreeMap<String, ClassInfo>,
 }
 
 /// A class being lowered: its members as JS spells them.
@@ -938,6 +946,11 @@ pub struct Lowerer<'s> {
     declared: HashMap<(u32, String), BTreeSet<String>>,
     /// J103-CX: the sync-function properties a binding's annotation declares (`declared_sync`).
     declared_sync: HashMap<(u32, String), BTreeSet<String>>,
+    /// J103-U5: a binding's declared type (its annotation, or what its initializer declares:
+    /// `decl_of`), by (scope owner, source name).
+    decl_tys: HashMap<(u32, String), DeclTy>,
+    /// J103-U5: an imported function's module and exported name, by local name.
+    imported_from: HashMap<String, (String, String)>,
     /// J87: the call being lowered is a whole expression statement.
     statement_call: bool,
     /// J89-4a: a spread argument must be an array PROVEN a list (`a.splice(i, n, ...xs)`).
@@ -1224,6 +1237,8 @@ impl<'s> Lowerer<'s> {
             types: TypeDecls::default(),
             declared: HashMap::new(),
             declared_sync: HashMap::new(),
+            decl_tys: HashMap::new(),
+            imported_from: HashMap::new(),
             statement_call: false,
             spread_list: false,
             in_generator: false,
@@ -1748,6 +1763,11 @@ impl<'s> Lowerer<'s> {
         if let Some(props) = self.types.annotation_sync_fns(&annotation.type_annotation) {
             self.declared_sync.insert((owner, name.to_string()), props);
         }
+        // J103-U5: what the annotation declares, for the read and async checks.
+        let decl = self.decl_of_type(&annotation.type_annotation);
+        if !decl.is_empty() {
+            self.decl_tys.insert((owner, name.to_string()), decl);
+        }
         let Some(fields) = self.types.annotation_fields(&annotation.type_annotation) else {
             return;
         };
@@ -1826,6 +1846,108 @@ impl<'s> Lowerer<'s> {
             return false;
         };
         self.current(&key).is_some_and(|f| f.match_ && !f.top)
+    }
+
+    /// J103-U5: what the annotation `t` declares, in this module.
+    fn decl_of_type(&self, t: &TSType<'_>) -> DeclTy {
+        let empty = BTreeMap::new();
+        let classes = self
+            .ctx
+            .modules
+            .get(&self.ctx.path)
+            .map_or(&empty, |m| &m.class_keys);
+        types::decl_ty(t, &self.types, classes, &self.ctx.class_infos)
+    }
+
+    /// J103-U5: record `decl` as what the binding `name` declares (nothing when it declares
+    /// nothing).
+    fn declare_decl(&mut self, name: &str, decl: DeclTy) {
+        if decl.is_empty() {
+            return;
+        }
+        let owner = match self.scopes.iter().rposition(|s| s.contains(name)) {
+            Some(i) => self.scope_owner[i],
+            None => MODULE,
+        };
+        self.decl_tys.insert((owner, name.to_string()), decl);
+    }
+
+    /// J103-U5: what TypeScript DECLARES the value of `e` to be, where the compiler can read it:
+    /// a binding's annotation (or its initializer's declared type), `new C(...)` of a class, a call
+    /// of a module-level function (this module's, or one imported from a compiled module) with a
+    /// declared return type, `a ?? b` / `a || b` (what both declare), `e!`. A cast (`as`) declares
+    /// nothing: it is no proof.
+    fn decl_of(&self, e: &Expression<'_>) -> DeclTy {
+        match e {
+            Expression::ParenthesizedExpression(p) => self.decl_of(&p.expression),
+            Expression::TSNonNullExpression(x) => self.decl_of(&x.expression),
+            Expression::Identifier(_) => self
+                .declared_key(e)
+                .and_then(|key| self.decl_tys.get(&key).cloned())
+                .unwrap_or_default(),
+            Expression::NewExpression(n) => match strip_parens(&n.callee) {
+                Expression::Identifier(c) if !self.is_scoped(c.name.as_str()) => {
+                    let key = self
+                        .ctx
+                        .modules
+                        .get(&self.ctx.path)
+                        .and_then(|m| m.class_keys.get(c.name.as_str()));
+                    match key {
+                        Some(key) => DeclTy {
+                            fields: Some(
+                                self.ctx
+                                    .class_infos
+                                    .get(key)
+                                    .map(|i| i.fields.clone())
+                                    .unwrap_or_default(),
+                            ),
+                            classes: Some(BTreeSet::from([key.clone()])),
+                            ..DeclTy::default()
+                        },
+                        None => DeclTy::default(),
+                    }
+                }
+                _ => DeclTy::default(),
+            },
+            Expression::CallExpression(c) if !c.optional => match strip_parens(&c.callee) {
+                Expression::Identifier(f) if !self.is_scoped(f.name.as_str()) => {
+                    let name = f.name.as_str();
+                    let found = match self.imported_from.get(name) {
+                        Some((module, exported)) => self
+                            .ctx
+                            .modules
+                            .get(module)
+                            .filter(|m| m.names.contains_key(exported))
+                            .and_then(|m| m.fn_decls.get(exported)),
+                        None => self
+                            .ctx
+                            .modules
+                            .get(&self.ctx.path)
+                            .and_then(|m| m.fn_decls.get(name)),
+                    };
+                    found.cloned().unwrap_or_default()
+                }
+                _ => DeclTy::default(),
+            },
+            Expression::LogicalExpression(l)
+                if matches!(l.operator, LogicalOperator::Coalesce | LogicalOperator::Or) =>
+            {
+                DeclTy::either(&self.decl_of(&l.left), &self.decl_of(&l.right))
+            }
+            _ => DeclTy::default(),
+        }
+    }
+
+    /// J103-U5 (row 3): the receiver's declared type (`decl_of`) makes `name` a data member: a
+    /// data property of the interface or object type, or a data field of the class. The read
+    /// lowers to `_js_get`, which still refuses at run time a method of the value's actual type.
+    fn decl_field(&self, object: &Expression<'_>, name: &str) -> bool {
+        if matches!(strip_parens(object), Expression::ThisExpression(_)) {
+            return false;
+        }
+        self.decl_of(object)
+            .fields
+            .is_some_and(|fields| fields.contains(name))
     }
 
     /// The (scope owner, name) a receiver that is a binding was declared under.
@@ -4629,6 +4751,13 @@ impl<'s> Lowerer<'s> {
             };
             let name = py_name(id.name.as_str(), false, false);
             self.declare_annotation(id.name.as_str(), d.type_annotation.as_deref());
+            // J103-U5: an unannotated binding is declared what its initializer declares.
+            if d.type_annotation.is_none()
+                && let Some(init) = &d.init
+            {
+                let decl = self.decl_of(init);
+                self.declare_decl(id.name.as_str(), decl);
+            }
             // J103-CX: a binding annotated Promise-callable may be bound to one.
             if self.async_locals.contains(id.name.as_str())
                 && let Some(init) = &d.init
@@ -5692,6 +5821,7 @@ impl<'s> Lowerer<'s> {
                     && !self.declared_data(&m.object, m.property.name.as_str())
                     && !self.declared_sync(&m.object, m.property.name.as_str(), true)
                     && !self.match_data(&m.object, m.property.name.as_str())
+                    && !self.decl_field(&m.object, m.property.name.as_str())
                 {
                     let construct = method_as_value(m.property.name.as_str());
                     return self.refuse(m.span, construct);
@@ -5830,6 +5960,7 @@ impl<'s> Lowerer<'s> {
                     && let Some(name) = key.value.as_str()
                     && self.is_method_name(&m.object, name)
                     && !self.declared_data(&m.object, name)
+                    && !self.decl_field(&m.object, name)
                 {
                     let construct = method_as_value(name);
                     return self.refuse(m.span, construct);
@@ -9017,6 +9148,10 @@ impl<'s> Lowerer<'s> {
                     continue;
                 };
                 self.claim(local, &py, s.span);
+                if let Some(path) = &resolved {
+                    self.imported_from
+                        .insert(local.to_string(), (path.clone(), imported.to_string()));
+                }
                 let cyclic = resolved
                     .as_ref()
                     .is_some_and(|path| self.ctx.cyclic_imports.contains(path));
@@ -9900,6 +10035,14 @@ impl<'s> Lowerer<'s> {
             self.refuse(a.span, "destructuring rest element");
             return;
         }
+        // J103-U5: each element of a declared tuple is declared its element type.
+        if let Some(tuple) = self.decl_of(init).tuple {
+            for (element, decl) in a.elements.iter().zip(tuple) {
+                if let Some(BindingPattern::BindingIdentifier(id)) = element {
+                    self.declare_decl(id.name.as_str(), decl);
+                }
+            }
+        }
         let mut names = Vec::new();
         for element in &a.elements {
             match element {
@@ -10173,6 +10316,85 @@ fn property_key_name(key: &PropertyKey<'_>) -> Option<String> {
 /// `.ts` it is compiled from (`src/memory/pyyaml.ts`). None for a bare specifier.
 /// J90-2: the compiled modules of the call `program` imports a value from (a type-only import
 /// binds nothing at run time and is no edge of an import cycle).
+/// J103-U5: each name `program` binds to a class, by key (`<module>#<Class>`): its own top-level
+/// classes, and the names it imports (value or type) that a compiled module of the call exports
+/// as a class or that a class adapter row declares.
+pub fn class_keys(
+    program: &Program<'_>,
+    path: &str,
+    modules: &HashMap<String, ModuleExports>,
+    adapters: &AdapterTable,
+) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for stmt in &program.body {
+        if let Statement::ImportDeclaration(i) = stmt {
+            let (Some(spec), Some(specifiers)) = (i.source.value.as_str(), &i.specifiers) else {
+                continue;
+            };
+            let Some(target) = resolve_specifier(path, spec) else {
+                continue;
+            };
+            for specifier in specifiers {
+                let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier else {
+                    continue;
+                };
+                let imported = s.imported.name().to_string();
+                let is_class = match modules.get(&target) {
+                    Some(m) => m.names.get(&imported).is_some_and(|(_, c)| *c),
+                    None => adapters.import(&target, &imported).is_some_and(|a| {
+                        matches!(
+                            a.kind,
+                            AdapterKind::Class(_) | AdapterKind::ImportedClass(_)
+                        )
+                    }),
+                };
+                if is_class {
+                    out.insert(s.local.name.to_string(), format!("{target}#{imported}"));
+                }
+            }
+            continue;
+        }
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        if let Some(Declaration::ClassDeclaration(c)) = decl
+            && let Some(id) = &c.id
+        {
+            out.insert(id.name.to_string(), format!("{path}#{}", id.name));
+        }
+    }
+    out
+}
+
+/// J103-U5: each module-level function's declared return type (`types::decl_ty`).
+pub fn fn_decls(
+    program: &Program<'_>,
+    decls: &TypeDecls,
+    classes: &BTreeMap<String, String>,
+    infos: &BTreeMap<String, ClassInfo>,
+) -> HashMap<String, DeclTy> {
+    let mut out = HashMap::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        if let Some(Declaration::FunctionDeclaration(f)) = decl
+            && let Some(id) = &f.id
+            && !f.r#async
+            && !f.generator
+            && let Some(ret) = &f.return_type
+        {
+            let d = types::decl_ty(&ret.type_annotation, decls, classes, infos);
+            if !d.is_empty() {
+                out.insert(id.name.to_string(), d);
+            }
+        }
+    }
+    out
+}
+
 /// J103-U5 (row 4): every compiled module `program` imports or re-exports from, type-only
 /// imports included (`compiled_imports` keeps the value imports only).
 pub fn imported_modules(
