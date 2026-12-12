@@ -4,7 +4,6 @@
 """Generated from `runtime-ts/src/errors.ts` by tools/ts2py; the TypeScript source is the documentation."""
 
 from ._ts2py_runtime import (  # noqa: F401
-    _JS_UNDEFINED,
     _ClassVar,
     _js_class_doc,
     _js_new_target_name,
@@ -23,7 +22,6 @@ class BantamError(_JsPyArgsError):
 
     def __init__(self, *_js_args):
         _JsPyArgsError.__init__(self, *_js_args)
-        message = _js_args[0] if len(_js_args) > 0 else _JS_UNDEFINED
         self.name = _js_new_target_name(self)
 
 

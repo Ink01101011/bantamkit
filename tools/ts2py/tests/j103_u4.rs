@@ -213,7 +213,7 @@ fn j103_u4_python_args_construct_as_cpython_and_read_as_js() {
     );
     assert!(
         module.contains(
-            "    def __init__(self, *_js_args):\n        _JsPyArgsError.__init__(self, *_js_args)\n        message = _js_args[0] if len(_js_args) > 0 else _JS_UNDEFINED\n        self.name = _js_new_target_name(self)\n"
+            "    def __init__(self, *_js_args):\n        _JsPyArgsError.__init__(self, *_js_args)\n        self.name = _js_new_target_name(self)\n"
         ),
         "{module}"
     );
@@ -286,5 +286,41 @@ fn j103_u4_python_args_refusals_and_host_checks() {
             doc: Some("Base for all app errors.".to_string()),
             why: "Python is the reference.".to_string(),
         }]
+    );
+}
+
+/// Row 2: a forwarding constructor whose body reads a parameter binds it from the arguments
+/// (`undefined` when not passed, as JS's missing argument); one it does not read is not bound.
+#[test]
+fn j103_u4_python_args_binds_the_parameters_the_body_reads() {
+    let row =
+        "[[python_args]]\nmodule = \"t.ts\"\nname = \"Echo\"\nwhy = \"Python is the reference.\"\n";
+    let source = "export class Echo extends Error {\n  constructor(m: string, unused: string) {\n    super(m, unused);\n    this.name = 'Echo:' + m;\n  }\n}\n";
+    let module = compile_with(source, "t.ts", &host(row));
+    assert!(
+        module.contains(
+            "        _JsPyArgsError.__init__(self, *_js_args)\n        m = _js_args[0] if len(_js_args) > 0 else _JS_UNDEFINED\n        self.name = "
+        ),
+        "{module}"
+    );
+    assert!(!module.contains("unused = _js_args"), "{module}");
+    assert!(!module.contains("\n_js_class_doc(Echo"), "{module}");
+    let dir = scratch("echo");
+    std::fs::write(dir.join("echo.py"), &module).unwrap();
+    let driver = "import importlib.util, sys\nspec = importlib.util.spec_from_file_location('echo', sys.argv[1] + '/echo.py')\nm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\nfor args in [('x',), (), ('x', 'y', 'z')]:\n    e = m.Echo(*args)\n    print(repr(e.name), repr(e.args))\n";
+    let run = Command::new(python())
+        .args(["-I", "-c", driver])
+        .arg(&dir)
+        .output()
+        .expect("TS2PY_PYTHON must name a working Python interpreter");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(run.stdout).unwrap(),
+        "'Echo:x' ('x',)\n'Echo:undefined' ()\n'Echo:x' ('x', 'y', 'z')\n"
     );
 }

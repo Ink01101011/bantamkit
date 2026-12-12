@@ -9487,15 +9487,11 @@ impl<'s> Lowerer<'s> {
             self.push_scope(locals, owner);
             self.rets.push(None);
             let saved_ctor = self.ctor.replace((self.rets.len(), is_error));
+            // J103-U4: where a forwarding constructor binds the parameters its body reads.
+            let bind_at = out.len();
             if let Some(ctor) = constructor {
                 self.bind_params(&ctor.value.params, &[]);
-                if forwards {
-                    for (at, (_, py)) in params.iter().enumerate() {
-                        out.push(format!(
-                            "        {py} = _js_args[{at}] if len(_js_args) > {at} else _JS_UNDEFINED"
-                        ));
-                    }
-                } else {
+                if !forwards {
                     self.param_defaults(&ctor.value.params, 2, out);
                     self.hoist_params(&ctor.value.params, 2, out);
                     self.super_base = Some(base.to_string());
@@ -9513,6 +9509,20 @@ impl<'s> Lowerer<'s> {
                 out.push(format!("        self.{key} = {value}"));
             }
             self.block(body, 2, out);
+            if forwards {
+                let after = out[bind_at..].join("\n");
+                let reads: Vec<String> = params
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, py))| mentions(&after, py))
+                    .map(|(at, (_, py))| {
+                        format!(
+                            "        {py} = _js_args[{at}] if len(_js_args) > {at} else _JS_UNDEFINED"
+                        )
+                    })
+                    .collect();
+                out.splice(bind_at..bind_at, reads);
+            }
             if fields.is_empty()
                 && body.is_empty()
                 && opening.is_empty()
@@ -11019,6 +11029,15 @@ fn leaves(s: &Statement<'_>) -> bool {
         Statement::BlockStatement(b) => b.body.last().is_some_and(leaves),
         other => exits(other),
     }
+}
+
+/// J103-U4: whether `code` holds `name` as a whole Python identifier.
+fn mentions(code: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(name).any(|(at, _)| {
+        !code[..at].chars().next_back().is_some_and(word)
+            && !code[at + name.len()..].chars().next().is_some_and(word)
+    })
 }
 
 /// J103-U4: the `this` a member chain (`this.a.b`, `this.m()`, `this[k]`) starts from.
