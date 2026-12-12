@@ -1112,17 +1112,19 @@ function parsePath(path: string): ParsedPath {
     const { drive, root, tail } = parseWindowsPath(path);
     return { anchor: drive + root, parts: tail };
   }
-  const pieces = path.split('/');
+  // `posixpath.splitroot`, read off the TEXT: the root is `//` when the path starts with
+  // exactly two separators and `/` when it starts with one or with three or more. `''` has no
+  // anchor (`str(PurePath(''))` is `.`, measured through `Path('').expanduser()`).
+  //
+  // J103-D8: this used to count the empty pieces of `path.split('/')`, and `'//'.split('/')`
+  // is THREE empty pieces (the third is the empty text after the second separator), so `//`
+  // alone was read as three separators and answered `/` where `str(PurePosixPath('//'))` is
+  // `//`. Measured (CPython 3.12.13): `PurePath('//')`, `PurePath('//', 'a')` and
+  // `PurePath('/x', '//')` are `//`, `//a` and `//`. No other spelling parsed differently.
   let anchor = '';
-  // `''.split('/')` is `['']`, which is not a leading separator: `str(PurePath(''))` is `.`
-  // and has no anchor. Measured against CPython through `Path('').expanduser()`.
-  if (path !== '' && pieces[0] === '') {
-    let leading = 0;
-    while (pieces[leading] === '') leading += 1;
-    anchor = leading === 2 && pieces.length > 2 ? '//' : '/';
-    pieces.splice(0, leading);
-  }
-  return { anchor, parts: pieces.filter((piece) => piece !== '' && piece !== '.') };
+  if (path.startsWith('/')) anchor = path.startsWith('//') && !path.startsWith('///') ? '//' : '/';
+  const parts = path.split('/').filter((piece) => piece !== '' && piece !== '.');
+  return { anchor, parts };
 }
 
 // --------------------------------------------------------------------- ntpath, on Windows

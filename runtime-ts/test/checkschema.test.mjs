@@ -241,6 +241,25 @@ test('an asset that is not UTF-8 raises CPython\'s decode message, not U+FFFD', 
   }
 });
 
+// J103-D8: `posixpath.splitroot` keeps EXACTLY two leading separators as a root of their own,
+// `//` alone included. `'//'.split('/')` is three empty pieces, and counting them read `//` as
+// three separators (`/`). The differential half is `tools/conformance/suites/store.mjs`, case
+// `PurePosixPath with exactly two leading separators (J103-D8)`.
+test('PurePosixPath: `//` alone is a root of its own, `///` is not', { skip: process.platform === 'win32' }, () => {
+  assert.equal(pyfs.pyJoin('//'), '//');
+  assert.equal(pyfs.pyJoin('//.'), '//');
+  assert.equal(pyfs.pyJoin('//', 'facts'), '//facts');
+  assert.equal(pyfs.pyJoin('/x', '//'), '//');
+  assert.equal(pyfs.pyJoin('//', '..', 'a'), '//../a');
+  assert.equal(pyfs.pyParent('//'), '//');
+  assert.deepEqual(pyfs.pyParents('//a/b'), ['//a', '//']);
+  assert.equal(pyfs.pyExpanduser('//'), '//');
+  assert.equal(pyfs.pyJoin('///'), '/');
+  assert.equal(pyfs.pyJoin('///a'), '/a');
+  assert.equal(pyfs.pyJoin('/'), '/');
+  assert.equal(pyfs.pyJoin(''), '.');
+});
+
 // ------------------------------------------------------- what Windows answers, from here
 //
 // Every node below runs on EVERY platform, and that is the whole design. The port's Windows
