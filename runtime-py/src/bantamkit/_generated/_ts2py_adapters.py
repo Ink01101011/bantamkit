@@ -2067,6 +2067,11 @@ def _doc_xml_as_port_reads(data):
         table = _doc_expat_table(module)
         if table is None:
             raise DocXmlEncodingError(f"unknown encoding: {declared}")
+        try:
+            if _codecs.lookup(declared).name == _codecs.lookup(module).name:
+                return None
+        except LookupError:
+            pass
         text = _codecs.charmap_decode(body, "strict", table)[0]
         if "\ufffd" in text:
             raise UnicodeDecodeError(module, body, 0, 1, "no character for this byte")

@@ -1315,7 +1315,8 @@ function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0, 
     }
   }
   // Every other name is decoded before expat on the reference (`_doc_xml_as_port_reads`), which
-  // then reads UTF-8 characters: one rule on both packages (#316 J103-AY, J103-AR M3).
+  // then reads UTF-8 characters, except a byte map expat converts itself (below): one rule on
+  // both packages (#316 J103-AY, J103-AR M3).
   width.converted = false;
   width.unit = 0;
   const name = encoding.replace(/_/g, '-');
@@ -1346,6 +1347,10 @@ function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0, 
     if (unit === 0xfffd) throw new XmlParseError('not well-formed (invalid token)');
     out[i] = unit;
   }
+  // Expat converts such a document itself on the reference (pyexpat builds the same map from the
+  // codec), one byte per character: its default-handler chunks apply (J103-A4, U6 (e)).
+  width.converted = true;
+  width.unit = 1;
   return UTF16LE.decode(out);
 }
 

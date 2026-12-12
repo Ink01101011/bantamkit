@@ -303,6 +303,13 @@ _XML = [
     b"<a>&d;</a>", b'<a b="&d;"/>', b"<!DOCTYPE a [<!ENTITY e \"x'>]><a>&e;</a>",
     b"<!DOCTYPE a [<!ENTITY e 'x\">]><a/>", b'<!DOCTYPE a [<!ENTITY e "x]><a/>',
     b'<!DOCTYPE a SYSTEM "x><a/>',
+    # J103-AY: a byte map expat converts itself keeps its 1,024-byte default-handler chunks (an
+    # `&` at 1,024 bytes into an entity literal), as before M3's routing.
+    *(_CHUNK_KOI8 := [
+        b'<?xml version="1.0" encoding="%s"?><!DOCTYPE a [<!ENTITY d "x"><!ENTITY e "' % label
+        + b"y" * 1023 + b'&d;">]><a>&e;</a>'
+        for label in (b"koi8-r", b"iso-8859-5", b"cp437")
+    ]),
     b'<w:d xmlns:w="urn:w"><w:p><w:t>hi</w:t></w:p></w:d>', b"<a>caf\xc3\xa9</a>", b"<a><b></a>",
     b"", b"<a>&#x41;&#66;</a>", b"<r><![CDATA[x<y]]></r>",
     # J98-2, the G8 XML rulings (DX1-DX7), both sides alike since: expat's comment rule, the
@@ -1034,3 +1041,14 @@ def test_an_optional_member_forgives_every_error_the_hand_written_reader_forgave
     `(ET.ParseError, KeyError, OSError, RuntimeError, zipfile.BadZipFile, zlib.error)`."""
     assert A.doc_is_unreadable_optional(error) is True
     assert A.doc_is_unreadable_optional(ValueError("x")) is False
+
+
+def test_a_byte_map_expat_converts_keeps_its_chunked_literals() -> None:
+    """J103-AY: the documents M3's first routing moved on both sides at once (252 of A4's calls):
+    expat converts a byte map itself, so an `&` 1,024 bytes into a literal is refused as before."""
+    from bantamkit._generated._ts2py_adapters import DocXmlParseError, doc_parse_xml
+
+    for body in _CHUNK_KOI8:
+        with pytest.raises(DocXmlParseError) as caught:
+            doc_parse_xml(body)
+        assert str(caught.value).startswith('undefined entity &d;"'), str(caught.value)

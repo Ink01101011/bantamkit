@@ -2506,9 +2506,13 @@ entry 168; the owner may overturn any):
    them), a map expat rejects (the EBCDIC pages, `cp864`, `mac_arabic`, `mac_farsi`), `utf-7`,
    UTF-16 / UTF-32 under a name that is not expat's own, `mbcs` / `oem`, and a WHATWG-only label.
 
-The Python half now decodes every name of rules 2-3 itself and hands expat characters, so such a
-document reaches expat as UTF-8 on both (the port's `XmlWidth`: `unit` 0, not `converted`), and
-expat's 1,024-byte chunk check (J103-A4, U6 (e)) applies only to expat's own names. Measured on
+The Python half decodes the names of rule 2 and the UTF-8 aliases itself and hands expat
+characters (the port's `XmlWidth`: `unit` 0, not `converted`); a byte map of rule 3 that the
+running CPython resolves to the same codec is left to pyexpat, which builds the same map, so
+expat converts it as before and its 1,024-byte default-handler chunks (J103-A4, U6 (e)) still
+apply on both (`converted`, `unit` 1). A first cut decoded those too and moved 252 of A4's
+206,327 seam calls on both sides at once (an `&` 1,024 bytes into a literal, refused before,
+read after); `test_a_byte_map_expat_converts_keeps_its_chunked_literals` holds the old answer. Measured on
 c9255c8a over 2,004 workbooks (`j103-ay/m3`: 668 labels, three bodies): 1,301 answers differed, 645
 escaped on Python and 1,156 on Node; none differs or escapes now. Residue, pinned UNRULED (job E2):
 the GB18030 and EUC-KR tables still read some sequences apart (`j103ay-xml-decl-*-residue.xlsx`;

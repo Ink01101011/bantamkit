@@ -2483,6 +2483,15 @@ def _doc_xml_as_port_reads(data):
         table = _doc_expat_table(module)
         if table is None:
             raise DocXmlEncodingError(f"unknown encoding: {declared}")
+        # A byte map pyexpat would build itself from the same codec: let it, so expat converts the
+        # document as it always did (its 1,024-byte default-handler chunks, J103-A4 U6 (e), stay;
+        # the port sets `converted`). Only a name the running CPython resolves elsewhere, or not
+        # at all, is decoded here through the 3.12 map (J103-AY).
+        try:
+            if _codecs.lookup(declared).name == _codecs.lookup(module).name:
+                return None
+        except LookupError:
+            pass
         # `charmap_decode` over the 256-character map: one C pass (J103-AY perf; `str.translate`
         # of the Latin-1 text through a dict took twice the time of the whole read before).
         text = _codecs.charmap_decode(body, "strict", table)[0]
