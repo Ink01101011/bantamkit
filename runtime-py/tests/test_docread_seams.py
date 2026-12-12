@@ -298,6 +298,11 @@ _UU_BODIES = [
 ]
 _XML = [
     b"<a/>", b'<a x="1" y="2"><b>t</b>tail<c/></a>', b"<?xml version='1.0'?><r>&lt;&amp;</r>",
+    # J103-AY (J103-AR m3): an undefined entity, in text and in an attribute, and an entity
+    # literal whose quote is never closed: expat's words on both sides.
+    b"<a>&d;</a>", b'<a b="&d;"/>', b"<!DOCTYPE a [<!ENTITY e \"x'>]><a>&e;</a>",
+    b"<!DOCTYPE a [<!ENTITY e 'x\">]><a/>", b'<!DOCTYPE a [<!ENTITY e "x]><a/>',
+    b'<!DOCTYPE a SYSTEM "x><a/>',
     b'<w:d xmlns:w="urn:w"><w:p><w:t>hi</w:t></w:p></w:d>', b"<a>caf\xc3\xa9</a>", b"<a><b></a>",
     b"", b"<a>&#x41;&#66;</a>", b"<r><![CDATA[x<y]]></r>",
     # J98-2, the G8 XML rulings (DX1-DX7), both sides alike since: expat's comment rule, the

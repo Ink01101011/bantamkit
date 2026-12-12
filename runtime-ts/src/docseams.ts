@@ -1381,7 +1381,8 @@ function refValue(body: string, entities: EntityMap, resolve: (name: string) => 
     const known = XML_ENTITIES.get(body);
     if (known !== undefined) return known;
     if (!/^[A-Za-z_:][-.:A-Za-z0-9_]*$/.test(body)) throw new XmlParseError('not well-formed (invalid token)');
-    if (!entities.has(body)) throw new XmlParseError(`undefined entity: &${body};`);
+    // Expat's words, without the reference (J103-AY, J103-AR m3; U5's pattern).
+    if (!entities.has(body)) throw new XmlParseError('undefined entity');
     return resolve(body);
   }
   if (!isXmlChar(cp)) throw new XmlParseError('reference to invalid character number');
@@ -1415,8 +1416,8 @@ function xmlUnescape(text: string, entities: EntityMap = NO_ENTITIES, resolve: (
 }
 
 const NO_ENTITIES: EntityMap = new Map();
-function undefinedEntity(name: string): string {
-  throw new XmlParseError(`undefined entity: &${name};`);
+function undefinedEntity(_name: string): string {
+  throw new XmlParseError('undefined entity');
 }
 
 /**
@@ -1498,7 +1499,8 @@ function parseDoctype(
   const skipQuoted = (): void => {
     const q = src[i] as string;
     const close = src.indexOf(q, i + 1);
-    if (close < 0) throw new XmlParseError('unterminated declaration');
+    // A literal that runs to the end of the input: expat's `unclosed token` (J103-AY, J103-AR m3).
+    if (close < 0) throw new XmlParseError('unclosed token');
     if (inSubset && literal !== null) literal(i, close);
     i = close + 1;
   };
@@ -1558,7 +1560,7 @@ function parseDoctype(
       if (src[i] === '"' || src[i] === "'") {
         const q = src[i] as string;
         const close = src.indexOf(q, i + 1);
-        if (close < 0) throw new XmlParseError('unterminated declaration');
+        if (close < 0) throw new XmlParseError('unclosed token');
         // Expat stores an entity value (its references checked) before the default handler
         // sees it: a value it refuses there is refused as before, not by the chunk (U6 (e)).
         if (literal !== null && entityValueStorable(src.slice(i + 1, close))) literal(i, close);

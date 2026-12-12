@@ -1304,6 +1304,12 @@ Node v26.13.0, with the same input:
     a NaN or infinite `iterations`, a NaN `perFile` and a `damping` that leaves a rank NaN or
     infinite throw the Python package's `TypeError` sentence where it answered (coercing the
     value, running no rounds or ranking a file at NaN).
+48. **The XML seam's undefined-entity and unclosed-literal words are expat's** (#316, J103-AY,
+    J103-AR m3). `parseXml` of `<a>&d;</a>` (or the reference in an attribute) throws
+    `undefined entity`, where it said `undefined entity: &d;`; an entity or other declaration
+    literal whose quote is never closed throws `unclosed token`, where it said `unterminated
+    declaration`. Not visible through `extract`, which words both as the file's `not well-formed
+    XML` sentence on both packages.
 
 60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
     J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that
