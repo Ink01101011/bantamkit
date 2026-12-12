@@ -192,6 +192,16 @@ export function patternNotRegexSentence(pattern: string, message: string): strin
   return `pattern ${JSON.stringify(pattern)} is not a regular expression: ${message}`;
 }
 
+/**
+ * What the engine raises, when it reaches it, for a reference keyword that is not a string: draft 4's
+ * metaschema has no `$ref`, so the check lets `{"$ref": 3}` through and the lookup refuses it then
+ * (J103-DX, review finding F4 (iii): Python raised `AttributeError` out of `referencing`). `kind` is
+ * the value's shape (`int`, `float`, `bool`, `null`, `list`, `dict`).
+ */
+export function refNotStringSentence(keyword: string, kind: string): string {
+  return `${keyword} must be a string, got ${kind}`;
+}
+
 /** The sentence both runtimes answer for a JSON pointer `#<pointer>` that reaches nothing. */
 export function pointerToNowhereSentence(pointer: string): string {
   return `the reference ${JSON.stringify(`#${pointer}`)} points at nothing in this schema`;

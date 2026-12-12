@@ -84,6 +84,7 @@ import {
   patternNotRegexSentence,
   pointerToNowhereSentence,
   prepareSchema,
+  refNotStringSentence,
   pyEqual,
   requirePyValue,
   subschemas,
@@ -1109,8 +1110,9 @@ function resolveRef(ref: string, ctx: Ctx): PyValue {
 }
 
 const refValue = (keyword: string, value: PyValue): string => {
-  // `lookup(3)` → `urljoin("", 3)` → TypeError. Both raise.
-  if (value.t !== 'str') throw new PyJsonSchemaUnsupported(`${keyword} must be a string, got ${value.t}`);
+  // Reached only under draft 4 (the check refuses it eagerly from draft 6); the Python engine's
+  // `$ref` raises the same sentence (`contract.py`, `_draft4_ref`; J103-DX, F4 (iii)).
+  if (value.t !== 'str') throw new PyJsonSchemaUnsupported(refNotStringSentence(keyword, value.t));
   return value.v;
 };
 

@@ -17,6 +17,7 @@ from re import _constants as _sre
 from re import _parser as _sre_parse
 
 import jsonschema
+from jsonschema import _keywords as _jsonschema_keywords
 from jsonschema.exceptions import _WrappedReferencingError
 from referencing.exceptions import NoSuchAnchor, PointerToNowhere
 
@@ -148,8 +149,23 @@ def schema_error(output: str, schema: dict) -> str | None:
         raise error.python_error from None
 
 
+# The shape names the Node port gives a JSON value (`PyValue.t`).
+_KIND = {bool: "bool", int: "int", float: "float", type(None): "null", list: "list", dict: "dict"}
+
+
+def _draft4_ref(validator, ref, instance, schema):  # type: ignore[no-untyped-def]
+    """Draft 4's `$ref`, with the one refusal the Node port raises for a reference that is not a
+    string (`schemacheck.ref_not_string_sentence`). Draft 4's metaschema has no `$ref`, so the
+    schema check lets `{"$ref": 3}` through and the lookup meets it lazily: `referencing` raised
+    `AttributeError: 'int' object has no attribute 'startswith'` until J103-DX (F4 (iii))."""
+    if not isinstance(ref, str):
+        kind = _KIND.get(type(ref), type(ref).__name__)
+        raise PyJsonSchemaUnsupported(_schemacheck.ref_not_string_sentence("$ref", kind))
+    return _jsonschema_keywords.ref(validator, ref, instance, schema)
+
+
 _VALIDATORS = {
-    4: jsonschema.Draft4Validator,
+    4: jsonschema.validators.extend(jsonschema.Draft4Validator, {"$ref": _draft4_ref}),
     6: jsonschema.Draft6Validator,
     7: jsonschema.Draft7Validator,
     2019: jsonschema.Draft201909Validator,
@@ -385,6 +401,13 @@ class _BoundedRe:
         clock = _PATTERN_CLOCK.get()
         if clock is None or flags or not isinstance(pattern, str) or not isinstance(string, str):
             return _stdlib312.re_search(pattern, string, flags)
+        # J103-DX (F4 (iii)): a `patternProperties` key `re` refuses reaches the search only under
+        # draft 4 (its metaschema asserts no `format: regex` there); it is the schema check's
+        # sentence, as Node's `compilePyPattern` raises it, not a raw `re.error`.
+        message = _re_pattern_error(pattern)
+        if message is not None:
+            sentence = _schemacheck.pattern_not_regex_sentence(pattern, message)
+            raise PyJsonSchemaUnsupported(sentence)
         remaining = PATTERN_BUDGET_MS / 1000 - clock[0]
         if remaining <= 0:
             raise _PatternRefusal(_schemacheck.pattern_budget_sentence(pattern))

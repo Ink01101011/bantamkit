@@ -1026,7 +1026,9 @@ export async function run(ctx) {
   const gatedEngine = [];
   // Named, not inferred from Python's answer: a row the check stopped refusing would otherwise leave
   // the word cases unnoticed (the red proof at the base found exactly that).
-  const ENGINE_LAZY = new Set(['$ref is an int, under draft 4']);
+  // J103-DX (F4 (iii)): empty since the Python engine's draft-4 `$ref` raises the port's sentence
+  // (`refNotStringSentence`) where `referencing` raised `AttributeError`; kept for a later row.
+  const ENGINE_LAZY = new Set([]);
   for (const [nm, text, refuses, answers] of GATED) {
     const py = pyGated[gi++];
     const node = nodeGated(gatedSchema(refuses, text));
@@ -1069,6 +1071,42 @@ export async function run(ctx) {
     expected: gatedBits.python,
     actual: gatedBits.node,
   });
+
+  // J103-DX (review finding F4 (iii)): what draft 4 lets through the check and the engine meets
+  // LAZILY, when an instance reaches it: a `$ref` that is not a string (no `$ref` in draft 4's
+  // metaschema) and a `patternProperties` key `re` refuses (no `format: regex` there before draft
+  // 6). Python raised `AttributeError` out of `referencing` and a raw `re.error`; both now raise
+  // Node's sentence, and a key no property meets or a `$ref` no instance reaches still answers.
+  const D4 = '{"$schema": "http://json-schema.org/draft-04/schema#", ';
+  const LAZY = [
+    ['$ref is an int', `${D4}"$ref": 3}`, '{"a": 1}'],
+    ['$ref is null', `${D4}"$ref": null}`, '{}'],
+    ['$ref is a float', `${D4}"$ref": 1.5}`, '[]'],
+    ['$ref is a list', `${D4}"$ref": ["#"]}`, '1'],
+    ['$ref is an object', `${D4}"$ref": {"a": 1}}`, '"x"'],
+    ['$ref is a boolean', `${D4}"$ref": true}`, 'null'],
+    ['$ref is an int under properties, reached', `${D4}"properties": {"a": {"$ref": 3}}}`, '{"a": 1}'],
+    ['$ref is an int under properties, not reached', `${D4}"properties": {"a": {"$ref": 3}}}`, '{"b": 1}'],
+    ['$ref is an int under an unused definitions', `${D4}"definitions": {"x": {"$ref": 3}}}`, '{}'],
+    ['patternProperties key does not compile, a property meets it', `${D4}"patternProperties": {"[a-": {}}}`, '{"a": 1}'],
+    ['patternProperties key does not compile, no property', `${D4}"patternProperties": {"[a-": {}}}`, '{}'],
+    ['patternProperties key does not compile, through additionalProperties', `${D4}"patternProperties": {"(": {}}, "additionalProperties": false}`, '{"b": 1}'],
+    ['patternProperties: a good key first, then a bad one', `${D4}"patternProperties": {"^b": {"type": "string"}, "a)": {}}}`, '{"b": 1}'],
+  ];
+  const pyLazy = ctx.runPython(REF, {
+    op: 'schema_error',
+    cases: LAZY.map(([, schema, output]) => ({ schema: b64(schema), output: b64(output) })),
+  }).results;
+  for (let i = 0; i < LAZY.length; i += 1) {
+    const [nm, schema, output] = LAZY[i];
+    let node;
+    try {
+      node = nodeAnswer(contract.schemaError(output, pyjson.parseJson(schema)));
+    } catch (e) {
+      node = `${e.name}: ${e.message}`;
+    }
+    cases.push({ name: `check_schema/lazy under draft 4: ${nm} (J103-DX, F4 (iii))`, kind: 'string', expected: answer(pyLazy[i]), actual: node });
+  }
 
   // AMENDED (job65 J65-7, #131). Until this job this was `ruling: a Python-only regex in a
   // branch that never fires`: `checkSchema` compiled `pattern` as a JS RegExp, so `(?P<x>a)` —

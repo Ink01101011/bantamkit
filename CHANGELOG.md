@@ -841,6 +841,17 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     be a non-negative integer, got -1` and now says `title must be a string, got int`. The refusal
     bit is unchanged on Python; `shift work`'s accounting schema check is unchanged (it refused
     these already). A breaking change for `except jsonschema.SchemaError` around `schema_error`.
+231. **A draft-4 schema's lazy `$ref` that is not a string, or `patternProperties` key `re`
+    refuses, raises `PyJsonSchemaUnsupported` with the npm package's sentence** (#316 G11, J103-DX,
+    review finding F4 (iii)). Draft 4's metaschema types neither, so both reach the engine only
+    when an instance does. `schema_error('{"a": 1}', {"$schema": ".../draft-04/schema#", "$ref":
+    3})` raised `AttributeError: 'int' object has no attribute 'startswith'` out of `referencing`,
+    and now raises `PyJsonSchemaUnsupported: jsonschema seam: $ref must be a string, got int`
+    (`null`, `float`, `bool`, `list`, `dict` likewise); `{"patternProperties": {"[a-": {}}}` under
+    draft 4 met by a property raised `re.error: unterminated character set at position 0`, and now
+    raises `PyJsonSchemaUnsupported: jsonschema seam: pattern "[a-" is not a regular expression:
+    unterminated character set`. A `$ref` no instance reaches and a key no property meets still
+    answer as before.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well

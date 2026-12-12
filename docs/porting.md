@@ -6869,3 +6869,20 @@ Enforced by 21 `check_schema/<shape> (F18: one sentence since J103-D6)` rows and
 `check_schema/gated: ...` rows of `--suite validate`. Red proof over 49af07b2: 35 failures (20 word
 cases, 13 gated word cases, the two bit cases). CHANGELOG *Changed (Python)* 230, migration row
 230; *Changed (npm)* 106.
+
+**F4 (iii): what draft 4 lets through and the engine meets lazily.** Was: `{"$ref": 3}` and a
+`patternProperties` key `re` cannot compile pass draft 4's schema check (its metaschema has no
+`$ref` and no `format: regex` on those keys), and when an instance reached them Node raised
+`PyJsonSchemaUnsupported` (`refValue`, `compilePyPattern`) while Python raised
+`AttributeError: 'int' object has no attribute 'startswith'` (from `referencing`) and a raw
+`re.error` (3 of J103-D6's swept `schema_error` calls; `validate.mjs` `ENGINE_LAZY` named the
+first). Python moved: the draft-4 validator's `$ref` is `contract.py`'s `_draft4_ref`, which raises
+`schemacheck.refNotStringSentence` (the sentence, now written once, that Node's `refValue` raises)
+before delegating to `jsonschema`'s `ref`; and `_BoundedRe.search` checks the pattern with
+`_re_pattern_error` before the search and raises `patternNotRegexSentence`, as Node's
+`compilePyPattern` does. Both stay lazy on both runtimes: an unreached `$ref` or an unmet key still
+answers (a decision: refusing them eagerly would move answers on both runtimes for schemas that
+validate today). Node's answers did not move. `ENGINE_LAZY` is empty. Enforced by 13
+`check_schema/lazy under draft 4: ...` rows of `--suite validate` and the gated row's words. Red
+proof over 49af07b2: 11 failures (the 10 reached rows and the gated word case). CHANGELOG *Changed
+(Python)* 231, migration row 231.
