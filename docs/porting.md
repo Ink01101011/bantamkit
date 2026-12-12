@@ -5811,7 +5811,7 @@ or runtime helper is new; eight adapter rows and five `[[rebound]]` rows are (`t
   `update/a final release orders above its pre-releases, on both sides, against this file` (nine
   pairs as literals), the updatecheck arms `available/prerelease-installed*`,
   `ahead/release-over-its-prerelease*`, `current/prerelease-two-spellings`; migration row 166,
-  CHANGELOG Python 166, npm 300. Anything else (`.dev1`, `.post1`, `1.0.0-0`) orders by the dotted
+  CHANGELOG Python 166, npm 41 (was 300; J103-AX). Anything else (`.dev1`, `.post1`, `1.0.0-0`) orders by the dotted
   rule as before.
 - *The shim.* `bantamkit/updatecheck.py` keeps every public name of the hand-written module (31,
   counted with `vars()` at e2aabb5f, `test_every_public_name_of_the_hand_written_module_is_still_there`),

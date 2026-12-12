@@ -1180,6 +1180,11 @@ Node v26.13.0, with the same input:
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
     said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with
     an uncaught `Error`. The OS text after the colon is each package's own (D14).
+41. **A final release orders above its pre-releases** (#316, J103-A5; Python entry 166; numbered
+    outside job A's full 60-74 range in the free 41-49, J103-AX). `compareVersions` orders `-alpha.N`
+    < `-beta.N` < `-rc.N` < the release, and PEP 440's `aN` / `bN` / `rcN` the same; the update line,
+    `--update` and the `npx`-cache kept-install guard read it. On 2d1ad9e4 `compareVersions("1.0.0-rc.1",
+    "1.0.0")` was `1` (now `-1`) and `compareVersions("0.31.0", "0.31.0rc1")` `-1` (now `1`).
 
 60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
     J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that
@@ -1288,11 +1293,6 @@ Node v26.13.0, with the same input:
     separator is dropped, as `PurePath` drops it, so `files: ['a.py/']` stats `a.py` and counts its
     size under `unknown-language`, the Python package's answer. On e02a96dd it was stat'ed as
     `a.py/` (`ENOTDIR`, size 0).
-300. **A final release orders above its pre-releases** (#316, J103-A5; Python entry 166; numbered
-    outside job A's full 60-74 range by the orchestrator's leave). `compareVersions` orders `-alpha.N`
-    < `-beta.N` < `-rc.N` < the release, and PEP 440's `aN` / `bN` / `rcN` the same; the update line,
-    `--update` and the `npx`-cache kept-install guard read it. On 2d1ad9e4 `compareVersions("1.0.0-rc.1",
-    "1.0.0")` was `1` (now `-1`) and `compareVersions("0.31.0", "0.31.0rc1")` `-1` (now `1`).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three
