@@ -40,6 +40,7 @@ def main() -> None:
         "codec_aliases": _entries(charsets.CODEC_ALIASES),
         "single_byte_tables": _entries(charsets.SINGLE_BYTE_TABLES),
         "multi_byte_singles": _entries(charsets.MULTI_BYTE_SINGLES),
+        "xml_expat_codecs": list(charsets.XML_EXPAT_CODECS),
         "html5_entities": [list(pair) for pair in _js_m_entries(htmlentities.HTML5_ENTITIES)],
         "product": {
             "modules": sorted(_codecs312.CODEC_MODULES_312),

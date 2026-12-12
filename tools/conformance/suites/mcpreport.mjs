@@ -218,6 +218,22 @@ function fixture(scratch) {
     event(10, 'memory_save', 'saved') + event(20, 'memory_save\n', 'saved'),
   );
 
+  // M6 (#316 J103-AY): a host line and an event line nested past `PARSE_JSON_DEPTH` (512) are
+  // lines no parser can use, on both sides, beside one call and one event that match. Until
+  // J103-AY the reference stopped at CPython's recursion limit and the port read on.
+  const deepNest = (n) => '['.repeat(n) + ']'.repeat(n);
+  const deepHost = (n, offset) =>
+    `{"debug":"Calling MCP tool: memory_recall","timestamp":"${at(offset)}","sessionId":"${SESSION_A}","x":${deepNest(n)}}\n`;
+  const deepEvent = (n, offset) => `{"v":1,"ts":"${at(offset)}","tool":"memory_recall","outcome":"answered","detail":{"x":${deepNest(n)}}}\n`;
+  write(
+    join(root, 'deep', 'hostlogs', '-slug', HOST_LOG_DIRNAME, 'a.jsonl'),
+    okCall('memory_save', SESSION_A, 0, 51) + deepHost(510, 5000) + deepHost(511, 6000) + deepHost(600, 7000) + deepHost(5000, 7500) + deepHost(20000, 8000),
+  );
+  write(
+    join(root, 'deep', 'store', 'events', 'mcp.jsonl'),
+    event(10, 'memory_save', 'saved') + deepEvent(509, 5001) + deepEvent(510, 6001) + deepEvent(600, 7001) + deepEvent(5000, 7501) + deepEvent(20000, 8001),
+  );
+
   // An empty store: the directory is there, the event log is not.
   mkdirSync(join(root, 'empty-store'), { recursive: true });
   mkdirSync(join(root, 'cwd'), { recursive: true });
@@ -380,6 +396,12 @@ export async function run(ctx) {
       label: 'newline-tool',
       argv: ['--mcp-report', '--store', bed('newline-tool').store],
       env: { BANTAMKIT_HOST_LOG_ROOT: join(root, 'no-such-root'), BANTAMKIT_EVENT_LOG: 'on' },
+    },
+    {
+      // M6 (#316 J103-AY): lines nested past 512 are unusable lines on both sides.
+      label: 'deep-lines',
+      argv: ['--mcp-report', '--store', bed('deep').store],
+      env: { BANTAMKIT_HOST_LOG_ROOT: bed('deep').host, BANTAMKIT_EVENT_LOG: 'on' },
     },
     {
       // One session of 130,000 calls (#130), generated at run time by `busyFixture`.

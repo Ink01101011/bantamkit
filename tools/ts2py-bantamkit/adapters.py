@@ -1,6 +1,7 @@
 # ts2py adapters: hand-written Python for the imports and Node globals ts2py does not compile.
 # Every name here is declared in tools/ts2py-bantamkit/ts2py.toml with the reason it is faithful,
 # and RULES.md (Adapters) records how each was measured. Nothing else may be imported this way.
+import codecs as _codecs
 import datetime as _datetime
 import errno as _errno
 import fnmatch as _fnmatch
@@ -126,6 +127,7 @@ __all__ = [
     "doc_html_head",
     "doc_html_rows",
     "doc_is_damaged_member",
+    "doc_is_mime_header_unparsable",
     "doc_is_os_error",
     "doc_is_unreadable_optional",
     "doc_mime_leaves",
@@ -215,7 +217,6 @@ __all__ = [
     "py_float_repr",
     "py_is_dir",
     "py_join",
-    "py_join_keeping_trailing_sep",
     "py_lexists",
     "py_list",
     "py_log",
@@ -1635,13 +1636,6 @@ def py_join(*parts):
     return str(_pathlib.PurePath(*parts))
 
 
-def py_join_keeping_trailing_sep(directory, name):
-    """`pyJoinKeepingTrailingSep` (runtime-ts/src/memory/pyfs.ts): `py_join`, the repo map's
-    `files` join (J98-3, #316 G8). The Node half keeps a trailing separator `PurePath` drops; this
-    half is Python's answer, unchanged (UNRULED, `--suite repomap`)."""
-    return py_join(directory, name)
-
-
 def py_parent(path):
     """`pyParent` (runtime-ts/src/memory/pyfs.ts): `str(PurePath(path).parent)`."""
     return str(_pathlib.PurePath(path).parent)
@@ -1990,6 +1984,9 @@ DocXmlEncodingError = _doc_error_class("LookupError", (LookupError,), "LookupErr
 DocZlibError = _doc_error_class("error", (_zlib.error,), "error")
 # `ZipFile.read`'s KeyError for a member it does not hold (a `RangeError` on Node).
 DocZipKeyError = _doc_error_class("KeyError", (KeyError,), "RangeError")
+# J103-A4 (J102-A U6 (c)): the `IndexError` `email`'s header parser lets out of the walk, restated
+# so a compiled `catch` sees it (`_js_catch` hands back only a JS error); still an `IndexError`.
+DocMimeHeaderIndexError = _doc_error_class("IndexError", (IndexError,), "IndexError")
 DocZipMethodUnsupported = _doc_error_class(
     "ZipMethodUnsupported", (RuntimeError,), "DocumentReadError"
 )
@@ -2052,6 +2049,7 @@ def _doc_zip_file(source):
 # exception is their `__context__`): what `doc_refusal_from` chains a refusal to (J96-X).
 _DOC_RESTATED = (
     DocBadZipFile,
+    DocMimeHeaderIndexError,
     DocXmlParseError,
     DocZlibError,
     DocZipKeyError,
@@ -2281,20 +2279,23 @@ def doc_mime_leaves(raw, *_):
     import email
     import email.policy
 
-    message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
     out = []
-    for part in message.walk():
-        if part.get_content_maintype() == "multipart":
-            continue
-        leaf = _DocMimeLeaf(
-            maintype=part.get_content_maintype(),
-            subtype=part.get_content_subtype(),
-            type=part.get_content_type(),
-            payload=part.get_payload(decode=True),
-            charset=part.get_content_charset(),
-        )
-        leaf.part = part
-        out.append(leaf)
+    try:
+        message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
+        for part in message.walk():
+            if part.get_content_maintype() == "multipart":
+                continue
+            leaf = _DocMimeLeaf(
+                maintype=part.get_content_maintype(),
+                subtype=part.get_content_subtype(),
+                type=part.get_content_type(),
+                payload=part.get_payload(decode=True),
+                charset=part.get_content_charset(),
+            )
+            leaf.part = part
+            out.append(leaf)
+    except IndexError as error:
+        raise DocMimeHeaderIndexError(str(error)) from None
     return out
 
 
@@ -2409,9 +2410,9 @@ def doc_decode_uu(encoded, *_):
 # 0x80, 0xA0, 0xFD-0xFF and maps 0x1A, 0x1C, 0x7F to U+001C, U+007F, U+001A (ICU's table);
 # windows-874 is cp874 that reads the bytes it leaves undefined (0x81-0x84, 0x86-0x90, 0x98-0x9F) as the code
 # points of the same value (0x85 and 0x91-0x97 keep their cp874 characters). A UTF-7
-# declaration answers the port's `LookupError` (it has no UTF-7 decoder). EUC-JP, GBK and Big5
-# would need tables the tree does not have (ICU's extensions, GB18030-2022's remapping, ICU's
-# Big5): they stay as expat answers them, pinned UNRULED (docs/porting.md, J98-2).
+# declaration is refused, as every name neither package reads (J103-AY). EUC-JP, GBK and Big5
+# (J103-A4) and GB18030 and EUC-KR (J103-AY) are routed the same way below; the sequences their
+# tables still read apart are job E's (docs/porting.md, J98-2).
 _DOC_XML_DECL = _re.compile(
     rb"<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*([\"'])[A-Za-z0-9._-]*\1"
     rb"(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*([\"'])([A-Za-z][A-Za-z0-9._-]*)\2)?"
@@ -2421,8 +2422,33 @@ _DOC_SHIFT_JIS_LABELS = frozenset(
     {"shift-jis", "sjis", "x-sjis", "csshiftjis", "ms932", "windows-31j"}
 )
 _DOC_WINDOWS_874_LABELS = frozenset({"windows-874", "dos-874", "iso885911"})
-_DOC_UTF7_LABELS = frozenset({"utf-7", "utf7", "u7", "unicode-1-1-utf-7", "csunicode11utf7"})
 _DOC_SJIS_SWAP = {0x1A: 0x1C, 0x1C: 0x7F, 0x7F: 0x1A}
+# J103-A4 (#316, J102-A U1; G8 DX5, ruled "Node" on 2026-12-10): the labels Node's `TextDecoder`
+# reads as EUC-JP, GBK or Big5 (after `_` -> `-`), decoded here before expat as the port decodes
+# them, through the CPython codec nearest Node's table (measured over every one- and two-byte
+# sequence, the 0x8F three-byte row of EUC-JP and the 0x81-0x84 four-byte rows: `euc_jp` 15,418
+# sequences apart, `gb18030` 229, `cp950` 15,510, each the fewest of its candidates). The
+# sequences still apart are table work, job E's; until J103-A4 pyexpat raised "multi-byte
+# encodings are not supported" (or had no codec for the name).
+_DOC_CJK_CODECS = {
+    **dict.fromkeys(("cseucpkdfmtjapanese", "euc-jp", "x-euc-jp"), "euc_jp"),
+    **dict.fromkeys(
+        ("chinese", "csgb2312", "csiso58gb231280", "gb2312", "gbk", "iso-ir-58", "x-gbk"),
+        "gb18030",
+    ),
+    **dict.fromkeys(("big5", "big5-hkscs", "cn-big5", "csbig5", "x-x-big5"), "cp950"),
+    # J103-AY (J103-AR M3): the GB18030 and EUC-KR labels, routed the same way (`euc_kr` is the
+    # nearer of `euc_kr` and `cp949` to Node's table, 8,831 of 66,048 one- and two-byte sequences
+    # apart against 15,343); what is still apart is job E2's tables.
+    "gb18030": "gb18030",
+    **dict.fromkeys(
+        (
+            "cseuckr", "csksc56011987", "euc-kr", "iso-ir-149", "korean", "ks-c-5601-1987",
+            "ks-c-5601-1989", "ksc5601", "ksc-5601", "windows-949",
+        ),
+        "euc_kr",
+    ),
+}
 
 
 def _doc_decode_shift_jis(data):
@@ -2442,8 +2468,22 @@ def _doc_windows_874_table():
     )
 
 
+#: The names expat reads a document in itself (compared without case, as written).
+_DOC_EXPAT_NAMES = frozenset({"utf-8", "us-ascii", "iso-8859-1", "utf-16", "utf-16le", "utf-16be"})
+
+
 def _doc_xml_as_port_reads(data):
-    """The characters of `data` when its declaration names a DX5 / DX6 label, else None."""
+    """The characters of `data` when its declaration names an encoding expat does not read itself,
+    decoded as the port decodes them; `None` when expat reads it (no declaration, a UTF-16 byte
+    order, or one of expat's own names).
+
+    J103-AY (#316, J103-AR M3): pyexpat's unknown-encoding handler answered any other name, from
+    the running CPython's registry (3.13 and 3.14 know names 3.12 does not), and it raised
+    `ValueError("multi-byte encodings are not supported")` or `LookupError` out of `extract`.
+    Now, after the DX5 / DX6 labels, the frozen 3.12 registry (`stdlib312.codec_module`, what the
+    port's `pyCodecModule` reads) names the codec: UTF-8 under any of its names is strict UTF-8, a
+    byte map expat accepts (`XML_EXPAT_CODECS`, generated) is read through its map, and every other
+    name is `DocXmlEncodingError`, which the reader words as one refusal."""
     body = data[3:] if data[:3] == b"\xef\xbb\xbf" else data
     if body[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<"):
         return None
@@ -2453,19 +2493,54 @@ def _doc_xml_as_port_reads(data):
     if match is None or match.group(3) is None:
         return None
     declared = match.group(3).decode("ascii").lower()
+    if declared in _DOC_EXPAT_NAMES:
+        return None
     name = declared.replace("_", "-")
-    if name in _DOC_UTF7_LABELS:
-        raise DocXmlEncodingError(f"unknown encoding: {declared}")
     try:
         if name in _DOC_SHIFT_JIS_LABELS:
             return _doc_decode_shift_jis(body)
+        if name in _DOC_CJK_CODECS:
+            return body.decode(_DOC_CJK_CODECS[name])
         if name in _DOC_WINDOWS_874_LABELS:
             import codecs
 
             return codecs.charmap_decode(body, "strict", _doc_windows_874_table())[0]
+        module = _stdlib312().codec_module(declared)
+        if module in ("utf_8", "utf_8_sig"):
+            return body.decode("utf-8")
+        table = _doc_expat_table(module)
+        if table is None:
+            raise DocXmlEncodingError(f"unknown encoding: {declared}")
+        # A byte map pyexpat would build itself from the same codec: let it, so expat converts the
+        # document as it always did (its 1,024-byte default-handler chunks, J103-A4 U6 (e), stay;
+        # the port sets `converted`). Only a name the running CPython resolves elsewhere, or not
+        # at all, is decoded here through the 3.12 map (J103-AY).
+        try:
+            if _codecs.lookup(declared).name == _codecs.lookup(module).name:
+                return None
+        except LookupError:
+            pass
+        # `charmap_decode` over the 256-character map: one C pass (J103-AY perf; `str.translate`
+        # of the Latin-1 text through a dict took twice the time of the whole read before).
+        text = _codecs.charmap_decode(body, "strict", table)[0]
+        if "\ufffd" in text:
+            raise UnicodeDecodeError(module, body, 0, 1, "no character for this byte")
+        return text
     except UnicodeDecodeError:
         raise DocXmlParseError("not well-formed (invalid token)") from None
-    return None
+
+
+@_functools.cache
+def _doc_expat_table(module):
+    """The 256-character map of a module pyexpat reads a document in, byte `i` at index `i` (a
+    `charmap_decode` table: U+FFFD where the byte has no character); `None` for any other module
+    (or none)."""
+    from .charsets import SINGLE_BYTE_TABLES, XML_EXPAT_CODECS
+
+    if module is None or module not in XML_EXPAT_CODECS:
+        return None
+    row = SINGLE_BYTE_TABLES[module]
+    return (row.get("low") or "".join(map(chr, range(128)))) + row["high"]
 
 
 def doc_parse_xml(data, *_):
@@ -2593,26 +2668,21 @@ def _node_posix_join(*parts):
 
 
 def doc_rels_member_of(member, *_):
-    # G8, `.rels` of a `.` / `..` member name: ruled "Node" by the owner on 2026-12-10 (J98-2).
-    # A member whose name carries a `.` or `..` segment has its relationships looked up where
-    # `docseams.ts` looks, `posix.join(posix.dirname(m), '_rels', posix.basename(m) + '.rels')`
-    # (Node's path functions, ported above), so `xl/./worksheets/sheet1.xml` reads
-    # `xl/worksheets/_rels/sheet1.xml.rels` as the npm package does. Every other member keeps
-    # `posixpath.join`'s answer: a doubled `/` or a trailing `/` without such a segment differs
-    # between the two too, and that was not ruled (reported, J98-2).
-    import posixpath
-
-    if any(segment in (".", "..") for segment in member.split("/")):
-        return _node_posix_join(
-            _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
-        )
-    return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
+    # One member-path rule on both runtimes: `docseams.ts`'s `posix.join(posix.dirname(m), '_rels',
+    # posix.basename(m) + '.rels')`, Node's path functions (ported above). G8 ruled the `.` / `..`
+    # segments "Node" on 2026-12-10 (J98-2); J103-A4 (J102-A U6 (d)) extends it to a doubled `/`
+    # and a trailing `/`, where `posixpath.join` answered until then (`xl//worksheets/sheet1.xml`:
+    # `xl//worksheets/_rels/sheet1.xml.rels`; `xl/worksheets/sheet1.xml/`:
+    # `xl/worksheets/sheet1.xml/_rels/.rels`).
+    return _node_posix_join(
+        _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
+    )
 
 
 def doc_posix_dirname(member, *_):
-    import posixpath
-
-    return posixpath.dirname(member)
+    # J103-A4 (J102-A U6 (d)): Node's `posix.dirname`, the one member-path rule `doc_rels_member_of`
+    # follows; `posixpath.dirname` until then (apart for a trailing or a doubled `/`).
+    return _node_posix_dirname(member)
 
 
 def doc_file_size(path, *_):
@@ -2639,9 +2709,26 @@ def doc_is_damaged_member(error, *_):
     return isinstance(error, (_zipfile.BadZipFile, _zlib.error))
 
 
+def doc_is_mime_header_unparsable(error, *_):
+    # J103-A4 (J102-A U6 (c)): the `IndexError` `email`'s header parser lets out of
+    # `doc_mime_leaves` (an empty RFC 2231 value, a parameter name ending `*` with nothing after it),
+    # which `extractMhtml` restates as the reader's refusal.
+    return isinstance(error, IndexError)
+
+
 def doc_is_unreadable_optional(error, *_):
+    # J103-AY (J103-AR M3): `DocXmlEncodingError` (a `LookupError`) too, as the port's list has it.
     return isinstance(
-        error, (_ET.ParseError, KeyError, OSError, RuntimeError, _zipfile.BadZipFile, _zlib.error)
+        error,
+        (
+            _ET.ParseError,
+            DocXmlEncodingError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            _zipfile.BadZipFile,
+            _zlib.error,
+        ),
     )
 
 
@@ -2891,6 +2978,10 @@ def __getattr__(name):
         # J93-4: a subclass of the reference's class and of `_JsError`, so a compiled `catch` holds
         # it and a Python caller it escapes to still sees `bantamkit.assets.AssetNotFound`.
         value = _lazy_asset_not_found()
+    elif name == "_PARSE_JSON_DEPTH":
+        # #316 J103-AX: the name the adapter module's readers held the depth under, now the
+        # generated `jsondepth` module's `PARSE_JSON_DEPTH` (read by tests of the adapter module).
+        value = _parse_json_depth()
     elif name == "CANDIDATE_DIMENSIONS":
         from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
 
@@ -3428,13 +3519,20 @@ def _tagged_general(value):
     return out[0]
 
 
-#: J89-5e: the deepest nesting `parse_json` reads, counted as `JSON.parse` nests (each array or
-#: object one level, the outermost included: `[]` is 1, `[[]]` is 2). CPython's own limit is not
-#: one number: 3.11's C scanner is bounded by `sys.getrecursionlimit()` less the caller's frames
-#: (991 at the top level, 978 on the MCP and hook paths, measured), 3.12 and 3.13 read to ~9,994
-#: and 3.14 has no fixed limit. A fixed depth below all of them keeps Python's answer off the
-#: CPython version and its recursion limit (ruled: docs/porting.md, the J89-5d/J89-5e row).
-_PARSE_JSON_DEPTH = 512
+def _parse_json_depth():
+    """J89-5e: the deepest nesting `parse_json` reads, counted as `JSON.parse` nests (each array or
+    object one level, the outermost included: `[]` is 1, `[[]]` is 2). CPython's own limit is not
+    one number: 3.11's C scanner is bounded by `sys.getrecursionlimit()` less the caller's frames
+    (991 at the top level, 978 on the MCP and hook paths, measured), 3.12 and 3.13 read to ~9,994
+    and 3.14 has no fixed limit. A fixed depth below all of them keeps Python's answer off the
+    CPython version and its recursion limit (ruled: docs/porting.md, the J89-5d/J89-5e row).
+
+    It is `PARSE_JSON_DEPTH` of the generated `jsondepth` module (#316 J103-AX, J103-AR M5: spelled
+    once, in `runtime-ts/src/jsondepth.ts`; Node's `parseJson` stops at the same opener), read
+    here when a text is parsed so the adapter module imports no generated module when it loads."""
+    from .jsondepth import PARSE_JSON_DEPTH
+
+    return PARSE_JSON_DEPTH
 
 # A JSON string (an unterminated one runs to the end, as `json.loads` would refuse it there) or
 # one bracket: what `_json_too_deep` steps over to count nesting.
@@ -3443,10 +3541,11 @@ _JSON_NESTING = _re.compile(r'"(?:[^"\\]+|\\.)*"?|[\[\]{}]', _re.DOTALL)
 
 def _json_too_deep(text):
     """True when `json.loads(text)`, reading without a depth limit, would open an array or object
-    `_PARSE_JSON_DEPTH + 1` deep: the text is well-formed up to that opener, which is where a
-    recursive descent with `_PARSE_JSON_DEPTH` levels of stack stops. A text that is malformed
+    `_parse_json_depth() + 1` deep: the text is well-formed up to that opener, which is where a
+    recursive descent with `_parse_json_depth()` levels of stack stops. A text that is malformed
     before it is not too deep; `json.loads` refuses it with its own message. Never recurses."""
-    if text.count("[") + text.count("{") <= _PARSE_JSON_DEPTH:
+    limit = _parse_json_depth()
+    if text.count("[") + text.count("{") <= limit:
         return False
     depth = 0
     for match in _JSON_NESTING.finditer(text):
@@ -3455,7 +3554,7 @@ def _json_too_deep(text):
             continue
         if token in "[{":
             depth += 1
-            if depth > _PARSE_JSON_DEPTH:
+            if depth > limit:
                 cut = match.start()
                 break
         else:
@@ -3482,7 +3581,7 @@ def parse_json(text, *_):
     tagged `PyValue` the TypeScript returns; a malformed text is `PyJSONDecodeError` with CPython's
     message, so a compiled `catch` sees it.
 
-    A text nested past `_PARSE_JSON_DEPTH` (512) is the RangeError `Maximum call stack size
+    A text nested past `PARSE_JSON_DEPTH` (512, `jsondepth.ts`) is the RangeError `Maximum call stack size
     exceeded`, which is what `parseJson`, a recursive descent, throws past its stack: a compiled
     `catch` sees it as it sees Node's (J89-5d, ruled: a crash is a bug; J89-5e, ruled: the depth is
     Python's own, so the answer does not move with the CPython version or its recursion limit).
@@ -4753,17 +4852,6 @@ def hook_same_store(store, profile, *_):
     return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
 
 
-def hook_cut_out(text, n, *_):
-    """`cutOut` (runtime-ts/src/hookio.ts): the first `n` code points (job62 row 7)."""
-    return text[: int(n)]
-
-
-def hook_prompt_chars(prompt, *_):
-    """`promptChars` (runtime-ts/src/hookio.ts): `len(prompt)`, code points (the ruled
-    `promptFingerprint.chars` row; J95-7B)."""
-    return len(prompt)
-
-
 def process_cwd(*_):
     """`process.cwd()`: `os.getcwd()`, the reference's `current_cwd`; a deleted directory raises
     CPython's FileNotFoundError, which a compiled `catch` sees as Node's ENOENT."""
@@ -5746,7 +5834,8 @@ def vc_compare_keys(left, right, *_):
 # J97-2 (#316 G9): the update check's seams (`runtime-ts/src/updateseams.ts`, not compiled).
 # The hand-written `bantamkit/updatecheck.py`'s own calls, with U1-U4 (J97-1) as the owner ruled
 # them on 2026-12-10 (J97-L): NaN / Infinity unreadable (U1 as Node), one whitespace set (U2 as
-# Node, U3 as Python), and no raise: a record nested past `_UC_DEPTH_LIMIT` is unreadable (U4).
+# Node, U3 as Python), and no raise (U4): since #316 J103-A3 a record nested past `PARSE_JSON_DEPTH`
+# is unreadable, decided by the generated `loadRecord` before this seam's parse.
 
 #: `RECORD_KEY`: the record key this runtime reads (ruled, J57-5); Node reads `npm`.
 UC_RECORD_KEY = "pypi"
@@ -5766,38 +5855,6 @@ def uc_read_record_text(path, *_):
     return [True, text]
 
 
-#: `RECORD_DEPTH_LIMIT`: the deepest nesting a record may have (U4); CPython 3.12's `json` reads
-#: 9,997 levels and raises `RecursionError` at 9,998.
-_UC_DEPTH_LIMIT = 9997
-
-
-def _uc_nested_deeper_than(text, limit):
-    """Whether `text` nests arrays and objects deeper than `limit` (`nestedDeeperThan`). The
-    bracket count answers most texts in C; only a text with more brackets than `limit` is walked."""
-    if text.count("[") + text.count("{") <= limit:
-        return False
-    depth = 0
-    in_string = False
-    escaped = False
-    for c in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif c == "\\":
-                escaped = True
-            elif c == '"':
-                in_string = False
-        elif c == '"':
-            in_string = True
-        elif c == "[" or c == "{":
-            depth += 1
-            if depth > limit:
-                return True
-        elif c == "]" or c == "}":
-            depth -= 1
-    return False
-
-
 def _uc_no_constant(name):
     raise ValueError(f"{name} is not JSON")
 
@@ -5805,10 +5862,10 @@ def _uc_no_constant(name):
 def uc_parse_record_text(text, *_):
     """`parseRecordText(text)` -> `[parsed, value]`: the hand-written `load_record`'s parse,
     `stdlib312.json_loads(text)`, with `NaN`, `Infinity` and `-Infinity` refused (U1, as
-    `JSON.parse`), and `[False, None]` for a text nested deeper than `_UC_DEPTH_LIMIT` or one
-    the parser raises `ValueError` or `RecursionError` on (U4: neither runtime raises)."""
-    if type(text) is str and _uc_nested_deeper_than(text, _UC_DEPTH_LIMIT):
-        return [False, None]
+    `JSON.parse`), and `[False, None]` for a text the parser raises `ValueError` or
+    `RecursionError` on (U4: neither runtime raises). The depth is the generated `loadRecord`'s
+    (`PARSE_JSON_DEPTH`, #316 J103-A3), checked before this is called; `RecursionError` stays
+    caught as the backstop."""
     try:
         return [True, _stdlib312().json_loads(text, parse_constant=_uc_no_constant)]
     except (ValueError, RecursionError):
@@ -6119,6 +6176,15 @@ def hi_own_command(*_):
 def hi_own_hook_command(*_):
     """`ownHookCommand(options)`: the hand-written `_own_hook_command()`."""
     return _hostinstall()._own_hook_command()
+
+
+def hi_older_commands(*_):
+    """`olderCommands(options)`: the hand-written `_older_commands()`, as `{command, args}` items:
+    the commands an older release of this package wrote for the launcher running now (#316
+    J103-A5; from a virtual environment, the base interpreter `this_command()` named until J97-L).
+    Node's is empty."""
+    older = _hostinstall()._older_commands()
+    return [{"command": command, "args": list(args)} for command, args in older]
 
 
 def hi_hook_line(command, args, *_):

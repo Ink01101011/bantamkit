@@ -148,6 +148,9 @@ MODULES = {
     # `bantamkit/selfupdate.py`; `selfupdateseams.ts` is adapter rows and the async shell
     # `selfupdate.ts` is not compiled).
     "selfupdatecore.py": TS / "selfupdatecore.ts",
+    # #316 J103-AX (J103-AR M5), the same call: the one JSON depth and its prescan, an adapter row
+    # with a hand-written Python twin until then.
+    "jsondepth.py": TS / "jsondepth.ts",
 }
 # The two support modules ts2py writes from copies it embeds; and the hand-written package file.
 SUPPORT = {"_ts2py_runtime.py", "_ts2py_adapters.py"}
@@ -187,7 +190,7 @@ REGENERATE = (
     "runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts runtime-ts/src/repomap.ts "
     "runtime-ts/src/docerror.ts runtime-ts/src/docread.ts "
     "runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts "
-    "runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts "
+    "runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts runtime-ts/src/jsondepth.ts "
     "--out-dir runtime-py/src/bantamkit/_generated --runtime-module ._ts2py_runtime\n"
     f"  {_CARGO} --emit-runtime runtime-py/src/bantamkit/_generated/_ts2py_runtime.py\n"
     f"  {_CARGO} --emit-adapters runtime-py/src/bantamkit/_generated/_ts2py_adapters.py\n"
@@ -340,7 +343,7 @@ _G1_G4 = [
         "replynative", "touch/summary", "touch/repo", "touch/bashturn", "touch/graph",
         "touch/recallfile", "hooknative", "hookadapter", "htmlentities", "charsets",
         "repomap", "docerror", "docread", "versioncmp", "updatecheck", "mcpreport",
-        "hostinstall", "selfupdatecore",
+        "hostinstall", "selfupdatecore", "jsondepth",
     )
 ]
 

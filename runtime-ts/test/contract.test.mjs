@@ -493,3 +493,18 @@ test('a local $ref and unevaluated* now ANSWER; a schema that is not one still r
 test('bestMatch on an empty error list is null, as best_match returns None', () => {
   assert.equal(pyjsonschema.bestMatch([]), null);
 });
+
+// M6 (#316 J103-AY): an answer nested past `PARSE_JSON_DEPTH` (512) is refused before it is
+// parsed, in one sentence on both runtimes; until J103-AY this side threw RangeError past ~1,600
+// and the reference raised RecursionError past CPython's limit. 512 levels are still read.
+test('an answer nested past 512 is refused in one sentence by extractJson and schemaError (M6)', () => {
+  const sentence = 'output is nested too deeply (more than 512 levels), so this refuses to read it';
+  for (const depth of [513, 1600, 20000]) {
+    const deep = '['.repeat(depth) + ']'.repeat(depth);
+    assert.throws(() => contract.extractJson(`here: ${deep}`), (e) => e.constructor.name === 'PyValueError' && e.message === sentence, `${depth}`);
+    assert.equal(contract.schemaError(deep, js({ type: 'array' })), `output was not parseable JSON: ${sentence}`);
+  }
+  const ok = '['.repeat(512) + ']'.repeat(512);
+  assert.notEqual(contract.extractJson(ok), undefined);
+  assert.equal(contract.schemaError(ok, js({ type: 'array' })), null);
+});

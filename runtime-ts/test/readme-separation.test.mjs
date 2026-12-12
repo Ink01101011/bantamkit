@@ -57,7 +57,8 @@ const PYTHON_PACKAGE_COMMANDS = [
 const NODE_PACKAGE_COMMANDS = [
   [/\bnpx\b/, 'npx'],
   [/\bnpm\s+(i|install|ci|exec)\b/, 'npm install/ci/exec'],
-  [/\bbantamkit-memory\b/, 'the Node operator CLI bantamkit-memory'],
+  // `bantamkit-memory` WAS here as the Node operator CLI. Since J103-A1 the Python package
+  // installs the same console script, so it is a command of BOTH pages and forbids neither.
   [/\bdist\/cli\.js\b/, 'dist/cli.js'],
 ];
 

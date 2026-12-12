@@ -8,6 +8,7 @@ from pathlib import Path
 from bantamkit.client import BantamError, Tool
 
 from . import stdlib312 as _stdlib312
+from ._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than, nested_too_deeply
 
 
 class AssetNotFound(BantamError):
@@ -64,7 +65,12 @@ def load_tool_asset(name: str) -> dict:
     path = _asset_path("tool", name, ".json")
     if not _stdlib312.path_exists(path):
         raise AssetNotFound(f"tool asset not found: {path}")
-    return _stdlib312.json_loads(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    # #316 J103-AY: past the generated `PARSE_JSON_DEPTH` a manifest is refused as text that is
+    # not JSON is, in `nested_too_deeply`'s sentence (`assets.ts` throws it as `SyntaxError`).
+    if nested_deeper_than(text, PARSE_JSON_DEPTH):
+        raise ValueError(nested_too_deeply(f"tool asset {path}"))
+    return _stdlib312.json_loads(text)
 
 
 def load_tool(name: str) -> Tool:

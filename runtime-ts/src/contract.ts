@@ -34,9 +34,10 @@ import { join } from 'node:path';
 import { assetsRoot, AssetNotFound } from './assets.js';
 import { BantamError } from './errors.js';
 import { pyStrip } from './memory/factfile.js';
+import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { pyReadText } from './memory/pyfs.js';
 import { resolveImplicitTag } from './memory/pyyaml.js';
-import { fromJs, parseJson, PyValueError, rawDecode, reprValue, type PyValue } from './pyjson.js';
+import { fromJs, parseJsonHostDepth, PyValueError, rawDecode, reprValue, type PyValue } from './pyjson.js';
 import { absolutePath, clipText, PyJsonSchemaRefusal, validate, type PyValidationError } from './pyjsonschema.js';
 
 /**
@@ -653,6 +654,9 @@ export function extractJson(text: string): PyValue {
   } else {
     start = Math.min(startBrace, startBracket);
   }
+  // #316 J103-AY (J103-AR M6): a value nested past `PARSE_JSON_DEPTH` is refused before the
+  // decoder recurses, as a `ValueError` in `nestedTooDeeply`'s sentence on both runtimes.
+  if (nestedDeeperThan(body.slice(start), PARSE_JSON_DEPTH)) throw new PyValueError(nestedTooDeeply('output'));
   return rawDecode(body.slice(start))[0];
 }
 
@@ -678,7 +682,11 @@ export function schemaError(output: string, schema: PyValue | unknown): string |
     // #152: a whole-text JSON document of any type first — `"x"`, `1.0` and `null` are JSON
     // texts — and only then the object/array search `extract_json` does (`json.loads` then
     // `extract_json` on the reference).
-    data = parseJson(unfenced(output));
+    // #316 J103-AY (J103-AR M6): a text nested past `PARSE_JSON_DEPTH` is not read whole;
+    // `extractJson` then refuses it in `nestedTooDeeply`'s sentence, the parse error's detail.
+    const text = unfenced(output);
+    if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) throw new PyValueError(nestedTooDeeply('output'));
+    data = parseJsonHostDepth(text);
   } catch (whole) {
     if (!isValueError(whole)) throw whole;
     try {

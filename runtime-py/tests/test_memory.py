@@ -1435,7 +1435,7 @@ def test_an_unlistable_archive_is_not_an_empty_archive(tmp_path, monkeypatch, ca
     assert memory_main(["archived", "--store", str(store.root)]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"python -m bantamkit.memory: {e.value}\n"
+    assert captured.err == f"bantamkit-memory: {e.value}\n"
     assert "Traceback" not in captured.err
 
     # Breaking `archive/` must not break the store: a recall is still answerable.
@@ -1832,7 +1832,7 @@ def test_a_recall_pinned_before_the_store_broke_answers_but_never_dates_it(
 
 
 # ---------------------------------------------------------------------------
-# The operator entry point (`python -m bantamkit.memory`).
+# The operator entry point (`bantamkit-memory`; `python -m bantamkit.memory` runs the same `main`).
 #
 # `docs/memory.md` holds a deliberate position: `lint`, `compact`, `archived`
 # and `restore` are NOT agent tools, because lifecycle is an operator decision.
@@ -2134,7 +2134,7 @@ def test_a_store_that_cannot_be_read_is_a_sentence_not_a_stack_trace(
     assert memory_main([command, "--store", str(store.root)]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"python -m bantamkit.memory: {e.value}\n"
+    assert captured.err == f"bantamkit-memory: {e.value}\n"
     assert captured.err.count("\n") == 1, "one line, whatever the sentence grows into"
     assert str(denied) in captured.err, "the operator is told WHICH directory"
     assert "Traceback" not in captured.err and "store.py" not in captured.err
@@ -2172,7 +2172,7 @@ def test_the_unreadable_store_sentence_is_what_a_real_process_prints(tmp_path):
     )
     assert proc.returncode == 1
     assert proc.stdout == ""
-    assert proc.stderr.startswith("python -m bantamkit.memory: memory store is unreadable: ")
+    assert proc.stderr.startswith("bantamkit-memory: memory store is unreadable: ")
     assert proc.stderr.endswith("\n") and proc.stderr.count("\n") == 1
     assert "Traceback" not in proc.stderr
     assert "store.py" not in proc.stderr and str(src) not in proc.stderr

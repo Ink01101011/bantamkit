@@ -1566,7 +1566,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: cannot write <H>/.cursor/mcp.json: EEXIST: file already exists, mkdir '<H>/.cursor'\n",
+   "stderr": "error: cannot write <H>/.cursor/mcp.json: [Errno 17] File exists: '<H>/.cursor'\n",
    "files": {
     ".cursor": "file 644 4 3b9c358f36f0a31b"
    },
@@ -1588,7 +1588,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: cannot read <H>/.cursor/mcp.json: EACCES: permission denied, stat '<H>/.cursor/mcp.json'\n",
+   "stderr": "error: cannot read <H>/.cursor/mcp.json: [Errno 13] Permission denied: '<H>/.cursor/mcp.json'\n",
    "files": {
     ".cursor": "dir 0 unreadable"
    },
@@ -1611,7 +1611,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: cannot read <H>/.cursor/mcp.json: EISDIR: illegal operation on a directory, read\n",
+   "stderr": "error: cannot read <H>/.cursor/mcp.json: [Errno 21] Is a directory: '<H>/.cursor/mcp.json'\n",
    "files": {
     ".cursor": "dir 755",
     ".cursor/mcp.json": "dir 755"
@@ -1661,7 +1661,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: cannot back up <H>/.cursor/mcp.json: EACCES: permission denied, copyfile '<H>/.cursor/mcp.json' -> '<H>/.cursor/mcp.json.backup-<DATE>'\n",
+   "stderr": "error: cannot back up <H>/.cursor/mcp.json: [Errno 13] Permission denied: '<H>/.cursor/mcp.json.backup-<DATE>'\n",
    "files": {
     ".cursor": "dir 555",
     ".cursor/mcp.json": "file 644 19 372a7f8c1e988f58"
@@ -1969,7 +1969,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: cannot read <H>/.cursor/mcp.json: EACCES: permission denied, open '<H>/.cursor/mcp.json'\n",
+   "stderr": "error: cannot read <H>/.cursor/mcp.json: [Errno 13] Permission denied: '<H>/.cursor/mcp.json'\n",
    "files": {
     ".cursor": "dir 755",
     ".cursor/mcp.json": "file 0 17 9af59d8ed7bea49e"
@@ -2443,7 +2443,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: cannot read <H>/.claude/settings.json: EISDIR: illegal operation on a directory, read\n",
+   "stderr": "error: cannot read <H>/.claude/settings.json: [Errno 21] Is a directory: '<H>/.claude/settings.json'\n",
    "files": {
     ".claude": "dir 755",
     ".claude/settings.json": "dir 755"
@@ -2493,7 +2493,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "bantamkit would add 7 hook entries to <H>/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <CMD> --hook\n  backup : <H>/.claude/settings.json.backup-<DATE>\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\nerror: cannot back up <H>/.claude/settings.json: EACCES: permission denied, copyfile '<H>/.claude/settings.json' -> '<H>/.claude/settings.json.backup-<DATE>'\n",
+   "stderr": "bantamkit would add 7 hook entries to <H>/.claude/settings.json\n  events : SessionStart PreToolUse PostToolUse UserPromptSubmit PreCompact PostCompact Stop\n  command: <CMD> --hook\n  backup : <H>/.claude/settings.json.backup-<DATE>\nExisting hooks are left byte-for-byte; only bantamkit's own entries are replaced.\nerror: cannot back up <H>/.claude/settings.json: [Errno 13] Permission denied: '<H>/.claude/settings.json.backup-<DATE>'\n",
    "files": {
     ".claude": "dir 555",
     ".claude/settings.json": "file 644 14 2caa02c09946ea19"
@@ -2971,7 +2971,7 @@
    "exit": 1,
    "signal": null,
    "stdout": "",
-   "stderr": "error: cannot read <H>/.claude/settings.json: EISDIR: illegal operation on a directory, read\n",
+   "stderr": "error: cannot read <H>/.claude/settings.json: [Errno 21] Is a directory: '<H>/.claude/settings.json'\n",
    "files": {
     ".claude": "dir 755",
     ".claude/settings.json": "dir 755"
@@ -3099,6 +3099,16 @@
    "message": "unknown host 'a\u0000b'; choose one of: claude, claude-desktop, copilot, cursor"
   }
  },
+ "install::install(\"claude\", \"/x\", null)": {
+  "py": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
+  }
+ },
  "install::install(\"cursor\", \"/w\\u001f\", [])": {
   "py": {
    "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /w\u001f\n  backup : <H>/.cursor/mcp.json.backup-<DATE>.2"
@@ -3107,12 +3117,42 @@
    "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /w\u001f\n  backup : <H>/.cursor/mcp.json.backup-<DATE>.2"
   }
  },
+ "install::install(\"cursor\", \"/x\", \"ab\")": {
+  "py": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
+  }
+ },
  "install::install(\"cursor\", \"/x\", [\"a\\u001c\"])": {
   "py": {
    "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /x a\u001c"
   },
   "node": {
    "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /x a\u001c"
+  }
+ },
+ "install::install(\"cursor\", \"/x\", null)": {
+  "py": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
+  }
+ },
+ "install::install(\"cursor\", \"/x\", {\"a\":1})": {
+  "py": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
   }
  },
  "install::install(\"cursor\", \"/y\", [\"a\"])": {
@@ -3131,14 +3171,24 @@
    "ok": "installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n  command: /z a\n  backup : <H>/.cursor/mcp.json.backup-<DATE>.1"
   }
  },
- "install::install(\"cursor\", null, null)": {
+ "install::install(\"cursor\", null, [])": {
   "py": {
    "threw": "TypeError",
-   "message": "'NoneType' object is not iterable"
+   "message": "install takes the command as a string and its args as a list"
   },
   "node": {
    "threw": "TypeError",
-   "message": "args is not iterable"
+   "message": "install takes the command as a string and its args as a list"
+  }
+ },
+ "install::install(\"cursor\", null, null)": {
+  "py": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
+  },
+  "node": {
+   "threw": "TypeError",
+   "message": "install takes the command as a string and its args as a list"
   }
  },
  "install::install(\"it's\", \"/x\", [])": {
@@ -3149,6 +3199,16 @@
   "node": {
    "threw": "InstallError",
    "message": "unknown host 'it's'; choose one of: claude, claude-desktop, copilot, cursor"
+  }
+ },
+ "install::install(\"nope\", null, null)": {
+  "py": {
+   "threw": "InstallError",
+   "message": "unknown host 'nope'; choose one of: claude, claude-desktop, copilot, cursor"
+  },
+  "node": {
+   "threw": "InstallError",
+   "message": "unknown host 'nope'; choose one of: claude, claude-desktop, copilot, cursor"
   }
  },
  "install::this_command() from the harness interpreter": {
@@ -3717,18 +3777,18 @@
  },
  "updatecheck::compareVersions(\"0.31.0\", \"0.31.0rc1\")": {
   "py": {
-   "ok": -1
+   "ok": 1
   },
   "node": {
-   "ok": -1
+   "ok": 1
   }
  },
  "updatecheck::compareVersions(\"0.31.0-rc.1\", \"0.31.0\")": {
   "py": {
-   "ok": 1
+   "ok": -1
   },
   "node": {
-   "ok": 1
+   "ok": -1
   }
  },
  "updatecheck::compareVersions(\"0.9.0\", \"0.10.0\")": {
@@ -3967,6 +4027,44 @@
   "node": {
    "threw": "UpdateRefused",
    "message": "the update command exited 0 but did not install ﻿0.41.0: <CMD>\nbantamkit-mcp now reports 0.41.0, not ﻿0.41.0; the tree the command names did not take the update.\nthe command printed:\nok"
+  }
+ },
+ "updatecheck::update/index nested 100000 levels": {
+  "py": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  },
+  "node": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  }
+ },
+ "updatecheck::update/index nested 512 levels": {
+  "py": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\nok\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  },
+  "node": {
+   "ok": "bantamkit-mcp 0.40.0 is installed; the package index has 0.41.0.\nupdating from the package index: <CMD>\nthe command printed:\nok\nupdated bantamkit-mcp from 0.40.0 to 0.41.0.\nrestart the server: a running bantamkit-mcp keeps serving the code it loaded at startup, so bantamkit_status will report 0.40.0 until the host reconnects."
+  }
+ },
+ "updatecheck::update/index nested 513 levels": {
+  "py": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  },
+  "node": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  }
+ },
+ "updatecheck::update/index nested 9996 levels": {
+  "py": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
+  },
+  "node": {
+   "threw": "UpdateRefused",
+   "message": "the package index answered, but not with a version for bantamkit-mcp: the response is not JSON; nothing was changed."
   }
  },
  "updatecheck::updateStatus/Infinity beside the entries/npm/0.40.1": {
@@ -4924,34 +5022,62 @@
  "updatecheck::updateStatus/nested 5,000 levels/npm/0.40.1": {
   "py": {
    "ok": [
-    "available",
-    "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
+    "unreadable",
+    "update: the update record could not be read."
    ]
   },
   "node": {
    "ok": [
-    "available",
-    "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
+    "unreadable",
+    "update: the update record could not be read."
    ]
   }
  },
  "updatecheck::updateStatus/nested 5,000 levels/npm/0.41.0": {
   "py": {
    "ok": [
-    "current",
-    "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+    "unreadable",
+    "update: the update record could not be read."
    ]
   },
   "node": {
    "ok": [
-    "current",
-    "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+    "unreadable",
+    "update: the update record could not be read."
    ]
   }
  },
  "updatecheck::updateStatus/nested 5,000 levels/pypi/0.40.1": {
   "py": {
    "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 5,000 levels/pypi/0.41.0": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 512 levels/npm/0.40.1": {
+  "py": {
+   "ok": [
     "available",
     "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
    ]
@@ -4963,7 +5089,7 @@
    ]
   }
  },
- "updatecheck::updateStatus/nested 5,000 levels/pypi/0.41.0": {
+ "updatecheck::updateStatus/nested 512 levels/npm/0.41.0": {
   "py": {
    "ok": [
     "current",
@@ -4974,6 +5100,90 @@
    "ok": [
     "current",
     "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 512 levels/pypi/0.40.1": {
+  "py": {
+   "ok": [
+    "available",
+    "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
+   ]
+  },
+  "node": {
+   "ok": [
+    "available",
+    "update: bantamkit-mcp 0.40.1 is running; the package index has 0.41.0 — run `CMD`, then reconnect the host."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 512 levels/pypi/0.41.0": {
+  "py": {
+   "ok": [
+    "current",
+    "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+   ]
+  },
+  "node": {
+   "ok": [
+    "current",
+    "update: bantamkit-mcp 0.41.0 is current as of 2026-11-01."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 513 levels/npm/0.40.1": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 513 levels/npm/0.41.0": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 513 levels/pypi/0.40.1": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  }
+ },
+ "updatecheck::updateStatus/nested 513 levels/pypi/0.41.0": {
+  "py": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
+   ]
+  },
+  "node": {
+   "ok": [
+    "unreadable",
+    "update: the update record could not be read."
    ]
   }
  },

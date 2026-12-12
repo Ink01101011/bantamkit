@@ -719,13 +719,6 @@ why = "Python is the reference: `pyJoin` is `PurePath(*parts)` (its doc comment)
 
 [[adapter]]
 module = "runtime-ts/src/memory/pyfs.ts"
-name = "pyJoinKeepingTrailingSep"
-py_name = "py_join_keeping_trailing_sep"
-kind = "function"
-why = "J98-3 (#316 G8): the repo map's `files` join. Python is the reference for `..` and an absolute entry (owner ruling of 2026-12-10, the repomap path calls), so the Python half is `py_join` (`str(PurePath(directory, name))`) under its own name; the Node half keeps a trailing separator `PurePath` drops, the one difference, UNRULED and pinned (`--suite repomap`, `files-entry-with-a-trailing-slash`)."
-
-[[adapter]]
-module = "runtime-ts/src/memory/pyfs.ts"
 name = "pyParent"
 py_name = "py_parent"
 kind = "function"
@@ -1160,7 +1153,7 @@ module = "runtime-ts/src/pyjson.ts"
 name = "parseJson"
 py_name = "parse_json"
 kind = "function"
-why = "Python is the reference: `parseJson` is `json.loads` (its doc comment; pyjson.ts is the port of CPython's json module). The adapter is `json.loads`, its value answered as the tagged `PyValue` the TypeScript returns (`{t, v}`: an int as a BigInt, a dict as a Map in the dict's order, a repeated key at its first position with its last value, as both keep it), and a refusal is `PyJSONDecodeError` with CPython's message so a compiled `catch` sees it. The hand-written queries module read every sidecar with exactly this `json.loads` (`--suite recall-queries` reads malformed, BOM-led and non-int-`v` sidecars on both sides)."
+why = "Python is the reference: `parseJson` is `json.loads` (its doc comment; pyjson.ts is the port of CPython's json module). The adapter is `json.loads`, its value answered as the tagged `PyValue` the TypeScript returns (`{t, v}`: an int as a BigInt, a dict as a Map in the dict's order, a repeated key at its first position with its last value, as both keep it), and a refusal is `PyJSONDecodeError` with CPython's message so a compiled `catch` sees it. The hand-written queries module read every sidecar with exactly this `json.loads` (`--suite recall-queries` reads malformed, BOM-led and non-int-`v` sidecars on both sides). Past `PARSE_JSON_DEPTH` (512, J89-5e; read from the generated `jsondepth` module since #316 J103-AX) the adapter throws the RangeError Node throws past its stack; since #316 J103-A3 (F11) Node's `parseJson` throws it at the same 513th opener (`PARSE_JSON_DEPTH`, `jsondepth.ts`), so the two agree at every depth."
 
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"
@@ -1480,20 +1473,6 @@ kind = "function"
 why = "J95-7: SessionStart's \"the project store is the profile store\", a realpath of both, compared: `os.path.realpath` here, the J74-4 port (`nativeRealpath`) on Node, so a project store that is a link to the profile store is one store on both. Owner ruling G7-1 of 2026-12-10, landed in J98-1: Node moved (it compared `path.resolve` of both and exported the profile into the host's native memory, J95-F); a compared case, `--suite hooks` `J95-1 same-store/project-store-a-link-to-the-profile-store`. An adapter because `hookio.ts` is not compiled. J95-X: each path reaches `realpath` as the OS receives it (`_os_text`), so a cwd holding a lone surrogate does not raise here (F1)."
 
 [[adapter]]
-module = "runtime-ts/src/hookio.ts"
-name = "cutOut"
-py_name = "hook_cut_out"
-kind = "function"
-why = "J95-7: the auto-compact report's cut, `text[:n]` (code points) on the reference and `text.slice(0, n)` (UTF-16 units) on Node: the ruled job62 row 7 (`--suite hooks` `row7`), kept until a ruling repairs it in both."
-
-[[adapter]]
-module = "runtime-ts/src/hookio.ts"
-name = "promptChars"
-py_name = "hook_prompt_chars"
-kind = "function"
-why = "J95-7B: the prompt fingerprint's `chars`, `len(prompt)` (code points) on the reference and `prompt.length` (UTF-16 units) on Node: the ruled `promptFingerprint.chars` row (`--suite hooks` `prompt-fingerprint`), row 7's class, kept until a ruling repairs it in both."
-
-[[adapter]]
 module = "runtime-ts/src/hookmessage.ts"
 name = "message"
 py_name = "hook_message"
@@ -1664,12 +1643,14 @@ py_name = "py_os_error_at"
 kind = "function"
 why = "Python is the reference: `pyOSErrorAt` ports `shiftwork.py`'s `_at`, `str(OSError(e.errno, e.strerror, path))` (its doc comment; `PyOSError`'s message is `OSError.__str__`); the adapter is `_at`'s body."
 
+
+
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"
 name = "parseJsonHostDepth"
 py_name = "parse_json_host_depth"
 kind = "function"
-why = "Python is the reference: `parseJsonHostDepth` is `parseJson`, `json.loads`, read to the host's own depth (its doc comment): `shiftwork.py` read the checkpoint and every ledger line with `json.loads` itself, bounded only by CPython, and the J93-2 ruling for a checkpoint past both limits is that each side raises its own class (`ruled/checkpoint-nested-20000-deep`). The adapter is that `json.loads`, answered tagged as the `parseJson` row's, a malformed text `PyJSONDecodeError`; unlike that row it does not stop at 512 (J89-5e), so no answer of either side moves."
+why = "Python is the reference: `parseJsonHostDepth` is `parseJson`, `json.loads`, read to the host's own depth (its doc comment): `shiftwork.py` read the checkpoint and every ledger line with `json.loads` itself, bounded only by CPython, and the J93-2 ruling for a checkpoint past both limits is that each side raises its own class (`ruled/checkpoint-nested-20000-deep`). The adapter is that `json.loads`, answered tagged as the `parseJson` row's, a malformed text `PyJSONDecodeError`; unlike that row it does not stop at 512 (J89-5e), so no answer of either side moves. Since #316 J103-A3 the checkpoint is refused past `PARSE_JSON_DEPTH` before this reads it, by the generated `nestedDeeperThan` prescan, so only a ledger line reads to the host's depth."
 
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"
@@ -2105,14 +2086,14 @@ module = "runtime-ts/src/docseams.ts"
 name = "relsMemberOf"
 py_name = "doc_rels_member_of"
 kind = "function"
-why = "Python is the reference: `posixpath.join(posixpath.dirname(member), '_rels', posixpath.basename(member) + '.rels')`, the hand-written `_rel_targets` expression, which does not normalise (Node's `posix.join` does); for a member named with a `.` / `..` segment Node's answer, ported (G8, ruled Node 2026-12-10, J98-2)."
+why = "Node is the reference (one member-path rule): `posix.join(posix.dirname(member), '_rels', posix.basename(member) + '.rels')`, Node's path functions ported statement for statement. G8 ruled a `.` / `..` segment Node on 2026-12-10 (J98-2); J103-A4 (J102-A U6 (d)) extends it to a doubled `/` and a trailing `/`, where the hand-written `posixpath.join` answer stood until then."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
 name = "posixDirname"
 py_name = "doc_posix_dirname"
 kind = "function"
-why = "Python is the reference: `posixpath.dirname(member)`."
+why = "Node is the reference (one member-path rule, J103-A4, J102-A U6 (d)): `posix.dirname(member)`, Node's path function ported statement for statement, as `relsMemberOf`; `posixpath.dirname` answered until then, apart only for a member named with a trailing or a doubled `/`."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -2148,6 +2129,13 @@ name = "isDamagedMember"
 py_name = "doc_is_damaged_member"
 kind = "function"
 why = "Python is the reference: `except (zipfile.BadZipFile, zlib.error)` of the hand-written `_read`: the `BadZipFile` / `ZlibError` the `ZipReader` adapter restates them as."
+
+[[adapter]]
+module = "runtime-ts/src/docseams.ts"
+name = "isMimeHeaderUnparsable"
+py_name = "doc_is_mime_header_unparsable"
+kind = "function"
+why = "J103-A4 (#316, J102-A U6 (c)): Python is the reference: the `IndexError` `email`'s header parser (`policy.default`) lets out of `message_from_bytes` and the walk, `isinstance(err, IndexError)`; the Node half is the port's `HvIndexError` at the same two statements. `extractMhtml` restates it as the reader's refusal on both."
 
 [[adapter]]
 module = "runtime-ts/src/docseams.ts"
@@ -2259,7 +2247,7 @@ module = "runtime-ts/src/updateseams.ts"
 name = "parseRecordText"
 py_name = "uc_parse_record_text"
 kind = "function"
-why = "The parse of the hand-written `load_record`, `stdlib312.json_loads(text)`, `[True, value]`, as the owner ruled U1 and U4 on 2026-12-10 (J97-L): `NaN` / `Infinity` refused through `parse_constant` (U1 as Node's `JSON.parse`), and `[False, None]` for a `ValueError`, a `RecursionError` and a text nested deeper than 9,997 levels (U4: neither raises; Node checks the same depth after `JSON.parse`). `--suite updatecheck`."
+why = "The parse of the hand-written `load_record`, `stdlib312.json_loads(text)`, `[True, value]`, as the owner ruled U1 and U4 on 2026-12-10 (J97-L): `NaN` / `Infinity` refused through `parse_constant` (U1 as Node's `JSON.parse`), and `[False, None]` for a `ValueError` and a `RecursionError` (U4: neither raises). The depth (9,997 here and after `JSON.parse` on Node until #316 J103-A3) is now the generated `loadRecord`'s, `PARSE_JSON_DEPTH` before this is called. `--suite updatecheck`."
 
 [[adapter]]
 module = "runtime-ts/src/updateseams.ts"
@@ -2451,6 +2439,13 @@ name = "ownHookCommand"
 py_name = "hi_own_hook_command"
 kind = "function"
 why = "Ruled per runtime, as `ownCommand`: the hand-written `_own_hook_command()` read at call time (`hook_command(*this_command())`, `None` on any exception); Node's is `null` on an `npx` cache. `--suite hooks` (the stripped-marker cases)."
+
+[[adapter]]
+module = "runtime-ts/src/hostinstallseams.ts"
+name = "olderCommands"
+py_name = "hi_older_commands"
+kind = "function"
+why = "Each runtime's own history (#316 J103-A5): the commands an older release of THIS runtime wrote for the launcher running now, which the generated `install` replaces without `--force`. Python: the hand-written `_older_commands()`, from a virtual environment the base interpreter `this_command()` resolved its link to until J97-L (`str(Path(sys.executable).resolve())`, args `-m bantamkit.mcpserver`) when that base interpreter cannot import bantamkit (`_base_can_import`, one bounded `-E` probe, #316 J103-AX: when it can, the entry is the one this release writes from it and works), `[]` elsewhere, when the probe gives no answer and on any exception. Node: `[]`, since no older npm release wrote another command for the same launcher (`npx -y bantamkit-mcp` before v0.34.0 had other args). `--suite install` (the older-venv-entry cases, a real scratch venv)."
 
 [[adapter]]
 module = "runtime-ts/src/hostinstallseams.ts"

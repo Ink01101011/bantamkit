@@ -26,19 +26,14 @@ export type Part = readonly [number, bigint, string];
 /**
  * A dotted version as something orderable, deterministically, without claiming PEP 440.
  *
- * THE REFERENCE'S RULE, REPRODUCED EXACTLY, INCLUDING THE PART THAT IS WRONG. Split on `.`; a
- * component that is all digits sorts as a NUMBER, anything else sorts as a STRING after every
- * number in that position. So `0.9.0 < 0.10.0` — the thing a plain string compare gets wrong,
- * and the reason this exists — and `0.31.0 < 0.31.0rc1`, which is WRONG BY SEMVER AND BY PEP
- * 440 and is kept anyway.
+ * Split on `.`; a component that is all digits sorts as a NUMBER, anything else sorts as a
+ * STRING after every number in that position. So `0.9.0 < 0.10.0` — the thing a plain string
+ * compare gets wrong, and the reason this exists.
  *
- * A CORRECT COMPARISON HERE WOULD BE A DIVERGENCE, NOT AN IMPROVEMENT. `_version_key`'s
- * docstring in the reference gives the reason: bantamkit has never published a prerelease to
- * either registry, and implementing PEP 440 there in order to reproduce it here would be a
- * second, larger thing to keep byte-identical in service of a case neither index can currently
- * return. What matters is that both runtimes are wrong in the SAME direction, which a
- * conformance case can pin and a reader can check. If a prerelease is ever published, this is
- * the function to fix — in both runtimes, in one job.
+ * A PRE-RELEASE IS NOT READ HERE. Until #316 J103-A5 this was the whole order, so `0.31.0 <
+ * 0.31.0rc1` (wrong by semver and by PEP 440, and the same wrong on both runtimes);
+ * `versioncmp.ts` (compiled) now cuts a pre-release off before either key is built and orders
+ * it after the release parts, so this rule only ever sees dotted release parts and phase ranks.
  *
  * A number is ASCII digits only (`[0-9]+`, V2 / V3 ruled as Node) and is read exactly
  * (`BigInt`, V1 ruled as Python), so `9007199254740993` is above `9007199254740992`.

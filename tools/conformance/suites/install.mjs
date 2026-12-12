@@ -98,7 +98,7 @@ function pythonCheckout(root) {
  * ABSENCE is the evidence. `npx: true` adds the `_npx` marker npm writes into the cache
  * project's own `package.json`, which is a record and not a directory name.
  */
-function nodeInstalled(project, { entry = null, npx = false } = {}) {
+function nodeInstalled(project, { entry = null, npx = false, spec = null, manifest = true } = {}) {
   const packageRoot = join(project, 'node_modules', 'bantamkit-mcp');
   writeJson(join(packageRoot, 'package.json'), { name: 'bantamkit-mcp', version: '0.25.0' });
   const running = join(packageRoot, 'dist', 'mcp', 'identity.js');
@@ -111,12 +111,18 @@ function nodeInstalled(project, { entry = null, npx = false } = {}) {
       packages: { 'node_modules/bantamkit-mcp': entry },
     });
   }
-  writeJson(
-    join(project, 'package.json'),
-    npx
-      ? { dependencies: { 'bantamkit-mcp': 'file:../x.tgz' }, _npx: { packages: ['./x.tgz'] } }
-      : { name: 'proj', version: '1.0.0' },
-  );
+  // `spec`: what the project asked npm for (J103-AY, F21 D2). `manifest: false`: no project
+  // `package.json` at all, the `npm install -g` shape (npm -g writes none; J103-AR (3a)).
+  if (manifest) {
+    writeJson(
+      join(project, 'package.json'),
+      npx
+        ? { dependencies: { 'bantamkit-mcp': 'file:../x.tgz' }, _npx: { packages: ['./x.tgz'] } }
+        : spec !== null
+          ? { name: 'proj', version: '1.0.0', dependencies: { 'bantamkit-mcp': spec } }
+          : { name: 'proj', version: '1.0.0' },
+    );
+  }
   return { running, entry: null };
 }
 
@@ -231,15 +237,30 @@ function buildScenarios(root) {
     nd('git-origin', { entry: { version: '0.25.0', resolved: gitOrigin } }),
   );
 
-  // ------------------------------------------------------- the three deliberate divergences
-
-  // D2: an `http(s)` origin. The reference refuses it; on the port the registry IS an https
-  // URL, so the same record is `registry`.
+  // D2 (#316 J103-AY, on J103-AR (3a)): an explicit http(s) archive URL. pip records it in
+  // `direct_url.json`; npm writes the same https `resolved` for a registry install, but the
+  // project's own `package.json` keeps the spec it was handed, the URL. Both refuse alike.
   const httpOrigin = 'https://registry.npmjs.org/bantamkit-mcp/-/bantamkit-mcp-0.25.0.tgz';
   add(
     'http-origin',
     py('http-origin', { directUrl: { url: httpOrigin, archive_info: {} } }),
-    nd('http-origin', { entry: { version: '0.25.0', resolved: httpOrigin } }),
+    nd('http-origin', { entry: { version: '0.25.0', resolved: httpOrigin }, spec: httpOrigin }),
+  );
+  // ... and the same https `resolved` under a version range is a registry install on both.
+  add(
+    'registry-range',
+    py('registry-range'),
+    nd('registry-range', { entry: { version: '0.25.0', resolved: httpOrigin }, spec: '^0.25.0' }),
+  );
+
+  // ------------------------------------------------------- the deliberate divergences
+
+  // D2 under `npm install -g`: no project manifest records the spec (npm -g writes none), so
+  // the port cannot tell a URL install from a registry one and answers `registry`.
+  add(
+    'http-origin-global',
+    py('http-origin-global', { directUrl: { url: httpOrigin, archive_info: {} } }),
+    nd('http-origin-global', { entry: { version: '0.25.0', resolved: httpOrigin }, manifest: false }),
   );
 
   // D1: an `npx` cache filled from a tarball that is gone. Shape is the ENVIRONMENT and the
@@ -255,8 +276,9 @@ function buildScenarios(root) {
     }),
   );
 
-  // D3: no `package.json` anywhere above the running file. The reference does not need one
-  // and falls through to `checkout`; the port cannot identify the package at all and refuses.
+  // D3 (#316 J103-AY, on J103-AR (3b)): no `package.json` anywhere above the running file.
+  // Node runs such a build and no installer put it there: `checkout` on both, as a tree on
+  // `sys.path` no installer RECORD lists is on the reference.
   add('unowned-file', pythonCheckout(join(root, 'py', 'unowned-file')), nodeUnowned(join(root, 'node', 'unowned-file')));
 
   return { scenarios, origins: { liveArchive, liveTree, goneArchive, underAFile, denied, behindADeniedDirectory } };
@@ -344,6 +366,9 @@ export async function run(ctx) {
     'linked',
     'checkout',
     'git-origin',
+    'http-origin',
+    'registry-range',
+    'unowned-file',
   ];
   for (const id of AGREE) {
     const [py, nd] = pair(id);
@@ -353,7 +378,7 @@ export async function run(ctx) {
     // themselves are compared — ruled, and then unruled on the halves the ruling does not
     // license — in the divergence block below. Every other field of every other scenario
     // reaches this comparison as the runtime produced it.
-    const compared = (answer) => (id === 'registry' ? { ...answer, source_reason: '<compared in the D4 block>' } : answer);
+    const compared = (answer) => (id === 'registry' || id === 'registry-range' ? { ...answer, source_reason: '<compared in the D4 block>' } : answer);
     cases.push({
       name: `install: ${id} — the same shape, origin, reason and condition on both sides`,
       kind: 'json',
@@ -461,10 +486,11 @@ export async function run(ctx) {
   //
   // Two cases, and the split is deliberate. The differential covers every scenario the two
   // runtimes are supposed to answer the same way about — including `git-origin`, where both
-  // refuse — and it is NOT narrowed around the ruled pair: `http-origin` and `unowned-file`
-  // are held out because they are the divergence itself, and they are pinned per side just
-  // below, against a literal, where a differential could never see them at all.
-  const RULED_REFUSALS = new Set(['http-origin', 'unowned-file']);
+  // refuse — and it is NOT narrowed around the ruled pair: `http-origin-global` is held out
+  // because it is the divergence itself, and it is pinned per side just below, against a
+  // literal, where a differential could never see it at all. (`http-origin` and `unowned-file`
+  // were held out until #316 J103-AY made them answer alike.)
+  const RULED_REFUSALS = new Set(['http-origin-global']);
   const refusalBits = (answers) =>
     Object.fromEntries(scenarios.filter((s) => !RULED_REFUSALS.has(s.id)).map((s) => [s.id, answers[s.id].refused === true]));
   cases.push({
@@ -477,17 +503,18 @@ export async function run(ctx) {
     'git-origin': answers['git-origin'].refused,
     'http-origin': answers['http-origin'].refused,
     'unowned-file': answers['unowned-file'].refused,
+    'http-origin-global': answers['http-origin-global'].refused,
   });
   cases.push({
     name: 'install: the three refusal bits against a literal — the reference',
     kind: 'json',
-    expected: { 'git-origin': true, 'http-origin': true, 'unowned-file': false },
+    expected: { 'git-origin': true, 'http-origin': true, 'unowned-file': false, 'http-origin-global': true },
     actual: bitsOf(pyAnswers),
   });
   cases.push({
     name: 'install: the three refusal bits against a literal — the port',
     kind: 'json',
-    expected: { 'git-origin': true, 'http-origin': false, 'unowned-file': true },
+    expected: { 'git-origin': true, 'http-origin': true, 'unowned-file': false, 'http-origin-global': false },
     actual: bitsOf(nodeAnswers),
   });
 
@@ -527,36 +554,22 @@ export async function run(ctx) {
     },
   });
 
-  // D2 — an http(s) origin: a refusal on one side, a shape on the other.
+  // D2 under `npm install -g` — a refusal on one side, a shape on the other.
   cases.push({
-    name: 'install: an http(s) origin is refused by the reference and is `registry` on the port',
+    name: 'install: an http(s) origin under npm install -g is refused by the reference and is `registry` on the port',
     kind: 'string',
-    expected: pyAnswers['http-origin'].refusal,
-    actual: nodeAnswers['http-origin'].shape,
+    expected: pyAnswers['http-origin-global'].refusal,
+    actual: nodeAnswers['http-origin-global'].shape,
     ruling:
-      'RULED DIFFERENT, and carried in `docs/porting.md`. PEP 610 records an http archive as ' +
-      'a direct URL that is not a path, and the reference will not round it to a word. On the ' +
-      'port the npm registry IS an https URL, and telling a published tarball URL from the ' +
-      'configured index would mean knowing which index was configured — a guess. Either way ' +
-      'the origin is REMOTE, so it can never be the dangling-local-path defect this surface ' +
-      'exists for, and both routes out are a reinstall from a name or from that same URL. ' +
-      'The refusal BIT is compared unruled above, because this case would stay green if the ' +
-      'reference stopped refusing and started answering some other word.',
-  });
-
-  // D3 — no `package.json` above the running file.
-  cases.push({
-    name: 'install: a running file no package.json owns is `checkout` on the reference and refused by the port',
-    kind: 'string',
-    expected: pyAnswers['unowned-file'].shape,
-    actual: nodeAnswers['unowned-file'].refusal,
-    ruling:
-      'RULED DIFFERENT, and carried in `docs/porting.md`. The reference identifies the package ' +
-      'from the DISTRIBUTIONS on `sys.path` and needs no manifest beside the running file, so ' +
-      'the absence of any installer record is positive evidence of a checkout. The port has no ' +
-      'equivalent index: without a `package.json` above the running file it cannot name the ' +
-      'package at all, and a `checkout` answered there would be a guess about which package ' +
-      'this even is. The refusal BIT is compared unruled above.',
+      'FORCED (platform: what each installer writes down), narrowed by #316 J103-AY on J103-AR (3a) ' +
+      'and carried in `docs/porting.md`. pip writes a PEP 610 `direct_url.json` ONLY for an install ' +
+      'that did not come from an index, so an https URL there is an explicit archive URL, which the ' +
+      'reference refuses. npm writes the same https `resolved` URL for a registry install and for an ' +
+      'explicit tarball URL; in a project the project\'s own `package.json` keeps the spec it was ' +
+      'handed, and the port reads it and refuses alike (`http-origin`, compared unruled above). ' +
+      '`npm install -g` writes no root manifest (measured, npm 11.6.2), so there the spec is ' +
+      'recorded nowhere and the port answers `registry` rather than guess which index was ' +
+      'configured. Either way the origin is REMOTE, never the dangling-local-path defect.',
   });
 
   // D4 — the `registry` reason, one clause apart.
@@ -971,6 +984,13 @@ export async function run(ctx) {
     )}`,
   );
 
+  // #316 J103-A5: an entry an older release wrote from a virtual environment.
+  {
+    const older = olderVenvEntryCases(ctx, join(ctx.scratch, 'install-older-venv'));
+    cases.push(...older.cases);
+    notes.push(...older.notes);
+  }
+
   // J97-1 (#316 G9 prep): the user paths no case above compared, and the pinned divergences.
   {
     const j97 = await j97Suite(ctx, 'install');
@@ -978,4 +998,99 @@ export async function run(ctx) {
     notes.push(...j97.notes);
   }
   return { cases, notes };
+}
+
+/**
+ * #316 J103-A5: `--install cursor` over an entry an OLDER RELEASE wrote for the same launcher.
+ *
+ * Until J97-L the Python package, run as `python -m bantamkit.mcpserver` from a virtual
+ * environment, recorded the base interpreter the venv's `python` links to (`Path(sys.executable)
+ * .resolve()`, since #88), which cannot import bantamkit. A plain `--install` from the same venv
+ * then refused that entry ("different settings ... --force"). It is replaced now, with one line
+ * saying so; which commands an older release wrote is each runtime's own (`olderCommands`, an
+ * adapter row: the venv's base interpreter on Python, none on Node, whose `npx -y bantamkit-mcp`
+ * of v0.29-v0.33 had other args). The decision is generated, so an entry that is NOT an older
+ * release's, here another interpreter, is refused by both with one sentence.
+ *
+ * A REAL scratch venv (`-m venv --without-pip` from the harness interpreter's base, its
+ * site-packages reached through a `.pth`), a scratch HOME per run; never a real host config.
+ */
+function olderVenvEntryCases(ctx, root) {
+  const notes = [];
+  const base = spawnSync(ctx.python, ['-c', 'import sys, sysconfig; print(sys._base_executable); print(sysconfig.get_paths()["purelib"])'], { encoding: 'utf8' });
+  const [basePython, deps] = base.stdout.trim().split('\n');
+  const venv = join(root, 'venv');
+  const made = spawnSync(basePython, ['-m', 'venv', '--without-pip', venv], { encoding: 'utf8', timeout: 120_000 });
+  if (made.status !== 0) throw new Error(`install: could not make a scratch venv: ${made.stderr}`);
+  const python = join(venv, 'bin', 'python');
+  const site = spawnSync(python, ['-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], { encoding: 'utf8' }).stdout.trim();
+  writeFileSync(join(site, 'zz-deps.pth'), `${deps}\n`);
+  const real = spawnSync(python, ['-c', 'import os, sys; print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim();
+  const cliJs = join(ctx.runtimeTs, 'dist', 'cli.js');
+  const run = (side, home) => {
+    const env = { PATH: '/usr/bin:/bin', HOME: home, USERPROFILE: home, PYTHONPATH: join(ctx.repoRoot, 'runtime-py', 'src'), PYTHONDONTWRITEBYTECODE: '1', LANG: 'en_US.UTF-8' };
+    const [exe, argv] = side === 'py' ? [python, ['-B', '-m', 'bantamkit.mcpserver']] : [process.execPath, [cliJs]];
+    const r = spawnSync(exe, [...argv, '--install', 'cursor'], { cwd: home, env, encoding: 'utf8', timeout: 120_000 });
+    return { exit: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  const seeded = (command) => `${JSON.stringify({ mcpServers: { bantamkit: { command, args: ['-m', 'bantamkit.mcpserver'] } } })}\n`;
+  const observe = (label, side, command) => {
+    const home = join(root, label, side);
+    mkdirSync(join(home, '.cursor'), { recursive: true });
+    const file = join(home, '.cursor', 'mcp.json');
+    writeFileSync(file, seeded(command));
+    const r = run(side, home);
+    const mask = (t) => t.split(home).join('<H>').split(real).join('<BASE>').split(venv).join('<VENV>')
+      .split(`${process.execPath} ${cliJs}`).join('<NODE-CMD>').split(JSON.stringify(process.execPath).slice(1, -1)).join('<NODE>')
+      .split(JSON.stringify(cliJs).slice(1, -1)).join('<CLI>').replace(/\d{4}-\d{2}-\d{2}/g, '<DATE>');
+    return { exit: r.exit, stdout: mask(r.stdout), stderr: mask(r.stderr), file: mask(readFileSync(file, 'utf8')), unchanged: readFileSync(file, 'utf8') === seeded(command) };
+  };
+  const pyOlder = observe('older', 'py', real);
+  const pyOther = observe('other', 'py', '/usr/bin/python3');
+  const nodeOther = observe('other', 'node', '/usr/bin/python3');
+  const seams = spawnSync(process.execPath, ['--input-type=module', '-e', `import(${JSON.stringify(pathToFileURL(join(ctx.runtimeTs, 'dist', 'hostinstallseams.js')).href)}).then((m) => process.stdout.write(JSON.stringify(m.olderCommands())))`], { encoding: 'utf8' });
+  const pyOlderCommands = spawnSync(python, ['-B', '-c', 'import json; from bantamkit import hostinstall as h; print(json.dumps(h._older_commands()))'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', PYTHONPATH: join(ctx.repoRoot, 'runtime-py', 'src') } });
+  notes.push(`older venv entry: a real scratch venv at ${venv} whose python resolves to ${real}`);
+  const refusal = (r) => r.stderr.split('\n').filter((l) => !l.startsWith('  proposed:')).join('\n');
+  return {
+    notes,
+    cases: [
+      {
+        name: 'install: an entry an older Python release wrote from this venv is replaced without --force (the reference, a real venv)',
+        kind: 'json',
+        expected: {
+          exit: 0,
+          stderr: '',
+          stdout:
+            'installed bantamkit into cursor\n  file   : <H>/.cursor/mcp.json\n  key    : mcpServers\n' +
+            '  command: <VENV>/bin/python -m bantamkit.mcpserver\n' +
+            '  upgrade: replaced the entry an older bantamkit wrote here, which ran <BASE>\n' +
+            '  backup : <H>/.cursor/mcp.json.backup-<DATE>\n',
+          file: `${JSON.stringify({ mcpServers: { bantamkit: { command: '<VENV>/bin/python', args: ['-m', 'bantamkit.mcpserver'] } } }, null, 2)}\n`,
+        },
+        actual: { exit: pyOlder.exit, stderr: pyOlder.stderr, stdout: pyOlder.stdout, file: pyOlder.file },
+      },
+      {
+        name: 'install: the commands an older release of each runtime wrote for this launcher, against this file',
+        kind: 'json',
+        expected: { python: [['<BASE>', ['-m', 'bantamkit.mcpserver']]], node: [] },
+        actual: {
+          python: JSON.parse(pyOlderCommands.stdout || 'null')?.map(([c, a]) => [c === real ? '<BASE>' : c, a]) ?? pyOlderCommands.stderr,
+          node: JSON.parse(seams.stdout || 'null') ?? seams.stderr,
+        },
+      },
+      {
+        name: 'install: an entry naming another interpreter is still refused, the file untouched',
+        kind: 'json',
+        expected: { exit: pyOther.exit, stdout: pyOther.stdout, refusal: refusal(pyOther), unchanged: pyOther.unchanged },
+        actual: { exit: nodeOther.exit, stdout: nodeOther.stdout, refusal: refusal(nodeOther), unchanged: nodeOther.unchanged },
+      },
+      {
+        name: 'install: an entry naming another interpreter is still refused — the bit, against this file',
+        kind: 'json',
+        expected: { python: { exit: 1, unchanged: true }, node: { exit: 1, unchanged: true } },
+        actual: { python: { exit: pyOther.exit, unchanged: pyOther.unchanged }, node: { exit: nodeOther.exit, unchanged: nodeOther.unchanged } },
+      },
+    ],
+  };
 }

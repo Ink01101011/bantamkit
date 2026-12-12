@@ -31,7 +31,7 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { posix } from 'node:path';
 import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
 
-import { CODEC_ALIASES, CODEC_MODULES, MULTI_BYTE_SINGLES, SINGLE_BYTE_TABLES } from './charsets.js';
+import { CODEC_ALIASES, CODEC_MODULES, MULTI_BYTE_SINGLES, SINGLE_BYTE_TABLES, XML_EXPAT_CODECS } from './charsets.js';
 import { DocumentReadError } from './docerror.js';
 import { columnIndex, type Document } from './docread.js';
 import { HTML5_ENTITIES } from './htmlentities.js';
@@ -146,8 +146,11 @@ function digitValue(ch: string): number {
  * string '١٢'". `_` between digit groups, a sign, and Unicode whitespace around are `int()`'s
  * too. A decimal string past 4300 digits is `ValueError` since CPython 3.11 (the cap
  * `mcpserver._ArgMetadata` documents), and is `null` here rather than `Infinity`.
+ *
+ * Past 2**53 the value is a `bigint`, exact, as `int()` is (J103-A4, J102-A U5); a number until
+ * then, rounded (`'9' * 30` read `1e+30`), so two keys past 2**53 could meet on Node only.
  */
-export function pyInt(text: string): number | null {
+export function pyInt(text: string): number | bigint | null {
   const m = PY_INT.exec(text);
   if (!m) return null;
   const digits = (m[2] as string).replace(/_/g, '');
@@ -155,6 +158,10 @@ export function pyInt(text: string): number | null {
   let ascii = '';
   for (const ch of digits) ascii += digitValue(ch);
   const n = Number(ascii);
+  if (!Number.isSafeInteger(n)) {
+    const big = BigInt(ascii);
+    return m[1] === '-' ? -big : big;
+  }
   return m[1] === '-' ? -n : n;
 }
 
@@ -689,6 +696,16 @@ export class ZipNameNotUtf8 extends Error {
 }
 
 
+/**
+ * `ZipFile.getinfo`'s `KeyError` for a member the archive does not hold, as a `RangeError` whose
+ * message is the KeyError's `str` (J103-A4, J102-A U5): `repr` of the sentence, so it is quoted
+ * (`"There is no item named 'nope' in the archive"`), as the Python half restates it. Until
+ * J103-A4 Node's sentence was bare.
+ */
+function missingItem(name: string): RangeError {
+  return new RangeError(pyRepr(`There is no item named ${pyRepr(name)} in the archive`));
+}
+
 /** `zipfile.ZipFile` read-only: the central directory, and `read(name)` with a CRC check. */
 export class ZipReader {
   private readonly byName = new Map<string, ZipEntry>();
@@ -826,14 +843,14 @@ export class ZipReader {
   /** `getinfo(name).file_size`: what the central directory DECLARES, before any inflate. */
   declaredSize(name: string): number {
     const entry = this.byName.get(name);
-    if (entry === undefined) throw new RangeError(`There is no item named ${pyRepr(name)} in the archive`);
+    if (entry === undefined) throw missingItem(name);
     return entry.fileSize;
   }
 
   /** `ZipFile.read(name)`; a missing member is a `KeyError` — here `RangeError`, see `readMember`. */
   read(name: string): Buffer {
     const entry = this.byName.get(name);
-    if (entry === undefined) throw new RangeError(`There is no item named ${pyRepr(name)} in the archive`);
+    if (entry === undefined) throw missingItem(name);
     const at = entry.headerOffset + this.concat;
     const data = this.data;
     // `ZipFile.open` seeks to `header_offset`, and a NEGATIVE offset — an EOCD whose
@@ -1020,6 +1037,9 @@ export function isDamagedMember(err: unknown): err is Error {
 export function isUnreadableOptional(err: unknown): boolean {
   return (
     err instanceof XmlParseError ||
+    // J103-AY (J103-AR M3): an optional part in an encoding this reader does not read costs what
+    // a broken one costs (an omission or a date format), on both packages.
+    err instanceof XmlEncodingError ||
     err instanceof RangeError ||
     isOsError(err) ||
     err instanceof ZipMemberUnreadable ||
@@ -1106,9 +1126,10 @@ function isXmlChar(cp: number): boolean {
 }
 
 /**
- * A declared encoding expat has no decoder for. `LookupError("unknown encoding: x")` on the
- * reference — NOT an `ET.ParseError`, so `_parse` does not word it and it escapes to the
- * wire as a raised exception; the same class of thing here, deliberately not `XmlParseError`.
+ * A declared encoding this reader does not read (`unknown encoding: <label>`, the label lower
+ * case). Not an `XmlParseError`: `parsePart` words it as its own refusal, naming the label, and an
+ * optional part costs what a broken one costs (J103-AY, J103-AR M3; until then it escaped from
+ * `extract` as a bare `LookupError` here and a `LookupError` or `ValueError` on the reference).
  */
 export class XmlEncodingError extends Error {
   constructor(encoding: string) {
@@ -1116,12 +1137,6 @@ export class XmlEncodingError extends Error {
     this.name = 'LookupError';
   }
 }
-
-// `cp1252` bytes 0x80–0x9F, 0 where the codec has no character (0x81, 0x8D, 0x8F, 0x90, 0x9D).
-const CP1252_HIGH = [
-  0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
-  0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178,
-];
 
 /**
  * How the bytes of an XML part map onto the characters `decodeXmlSource` answers, for expat's
@@ -1132,6 +1147,47 @@ const CP1252_HIGH = [
 interface XmlWidth {
   unit: number;
   bom: number;
+  /**
+   * Whether expat converts the document to its internal UTF-8 as it reads (J103-A4, J102-A U6
+   * (e)): any encoding but its own `UTF-8` and `US-ASCII` (UTF-16, ISO-8859-1, and every name
+   * it hands Python's unknown-encoding handler, `utf8` and `ascii` included); a label the Python
+   * half decodes itself (`PORT_DECODED_XML_LABELS`) reaches expat as UTF-8.
+   */
+  converted: boolean;
+}
+
+/**
+ * Expat's default-handler chunk (J103-A4, J102-A U6 (e)), for a document expat converts
+ * (`XmlWidth.converted`): a markup-declaration literal of the internal subset that no handler
+ * takes (an entity value, general or parameter, a duplicate one too; an `ATTLIST` default; an
+ * `ENTITY` / `NOTATION` system literal; not the `DOCTYPE`'s own) is handed to `_elementtree`'s
+ * default handler in pieces of at most 1,024 bytes of whole UTF-8 characters, from its opening
+ * quote, and a piece of two bytes or more that starts with `&` is taken for an entity reference
+ * and refused "undefined entity" with the piece's first 100 bytes. `literal` is the literal's
+ * text with its quotes, as the document spells it (a CR of a CRLF counted). Measured against
+ * expat 2.6.3 / CPython 3.12.13: refused at `&` 1,024 and 2,048 bytes into the literal.
+ */
+function expatChunkCheck(literal: string): void {
+  const pieces: [number, number][] = [];
+  let from = 0;
+  let size = 0;
+  let k = 0;
+  for (const ch of literal) {
+    const len = utf8Length(ch);
+    if (size + len > 1024) {
+      pieces.push([from, k]);
+      from = k;
+      size = 0;
+    }
+    size += len;
+    k += ch.length;
+  }
+  pieces.push([from, k]);
+  for (const [lo, hi] of pieces) {
+    if (literal[lo] !== '&' || utf8Length(literal.slice(lo, hi)) < 2) continue;
+    const head = Buffer.from(literal.slice(lo, hi), 'utf8').subarray(0, 100).toString('utf8');
+    throw new XmlParseError(`undefined entity ${head}`);
+  }
 }
 
 /**
@@ -1147,19 +1203,46 @@ const AMPLIFICATION_FACTOR = 100;
  * The declared encodings (lower case, `_` as `-`) whose bytes the Python half decodes as this
  * port's `TextDecoder` does before expat sees them (G8 DX5 / DX6, ruled "Node" by the owner on
  * 2026-12-10, landed in J98-2; `_doc_xml_as_port_reads` in adapters.py): Shift_JIS and
- * windows-874. Until J98-2 the reference refused the first ("multi-byte encodings are not
+ * windows-874, and since J103-A4 (J102-A U1) EUC-JP, GBK and Big5. Until J98-2 the reference refused the first ("multi-byte encodings are not
  * supported") and had no codec for the second before CPython 3.14.
  */
-const PORT_DECODED_XML_LABELS = new Set([
-  'shift-jis',
-  'sjis',
-  'x-sjis',
-  'csshiftjis',
-  'ms932',
-  'windows-31j',
-  'windows-874',
-  'dos-874',
-  'iso885911',
+const PORT_DECODED_XML_LABELS: ReadonlyMap<string, string> = new Map([
+  ['shift-jis', 'shift-jis'],
+  ['sjis', 'sjis'],
+  ['x-sjis', 'x-sjis'],
+  ['csshiftjis', 'csshiftjis'],
+  ['ms932', 'ms932'],
+  ['windows-31j', 'windows-31j'],
+  ['windows-874', 'windows-874'],
+  ['dos-874', 'dos-874'],
+  ['iso885911', 'iso885911'],
+  // J103-A4 (J102-A U1, the rest of G8 DX5): the labels this port's `TextDecoder` reads as EUC-JP,
+  // GBK or Big5, which the Python half decodes through `euc_jp` / `gb18030` / `cp950`
+  // (`_DOC_CJK_CODECS`); the sequences those tables still read apart are job E's.
+  ['cseucpkdfmtjapanese', 'cseucpkdfmtjapanese'],
+  ['euc-jp', 'euc-jp'],
+  ['x-euc-jp', 'x-euc-jp'],
+  ['chinese', 'chinese'],
+  ['csgb2312', 'csgb2312'],
+  ['csiso58gb231280', 'csiso58gb231280'],
+  ['gb2312', 'gb2312'],
+  ['gbk', 'gbk'],
+  ['iso-ir-58', 'iso-ir-58'],
+  ['x-gbk', 'x-gbk'],
+  ['big5', 'big5'],
+  ['big5-hkscs', 'big5-hkscs'],
+  ['cn-big5', 'cn-big5'],
+  ['csbig5', 'csbig5'],
+  ['x-x-big5', 'x-x-big5'],
+  // J103-AY (J103-AR M3, the same routing extended): the labels this port's `TextDecoder` reads as
+  // GB18030 or EUC-KR, after `_` -> `-` (so `ks_c_5601-1987`, which `TextDecoder` knows only with
+  // its underscores, is named here), decoded on the Python half through `gb18030` / `euc_kr`
+  // (`_DOC_CJK_CODECS`; `euc_kr` is the nearer of `euc_kr` and `cp949`, 8,831 of 66,048 one- and
+  // two-byte sequences apart against 15,343). The sequences still apart are job E2's tables.
+  ['gb18030', 'gb18030'],
+  ...['cseuckr', 'csksc56011987', 'euc-kr', 'iso-ir-149', 'korean', 'ks-c-5601-1987', 'ks-c-5601-1989', 'ksc5601', 'ksc-5601', 'windows-949'].map(
+    (label): [string, string] => [label, 'euc-kr'],
+  ),
 ]);
 
 // `<?xml version="1.0" encoding="..." standalone="..."?>` — the three in that order, or
@@ -1184,10 +1267,11 @@ const XML_DECL =
  * Every other name goes to `TextDecoder`, which has the single-byte codecs CPython has
  * (windows-125x, iso-8859-x, koi8) but not utf-7 — the docs/porting.md utf-7 row.
  */
-function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0 }): string {
+function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0, converted: false }): string {
   let bytes = data;
   width.unit = 1;
   width.bom = 0;
+  width.converted = true;
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     bytes = bytes.subarray(3);
     width.bom = 3;
@@ -1213,57 +1297,86 @@ function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0 }
     if (!m) throw new XmlParseError('XML declaration not well-formed');
     encoding = m[3] === undefined ? null : m[3].toLowerCase();
   }
-  const name = (encoding ?? 'utf-8').replace(/_/g, '-');
-  if (['utf-8', 'utf8'].includes(name)) {
-    width.unit = 0;
-    const scan = utf8Scan(bytes, true);
-    if (scan.invalidAt >= 0) throw new XmlParseError('not well-formed (invalid token)');
-    return decodeUtf8(bytes);
-  }
-  if (['iso-8859-1', 'iso8859-1', 'latin-1', 'latin1', 'l1', '8859', 'cp819'].includes(name)) {
-    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
-  }
-  if (['us-ascii', 'ascii', 'us', '646', 'ansi-x3.4-1968'].includes(name)) {
+  // EXPAT'S OWN NAMES (case-insensitive, as written): read by expat itself on the reference.
+  if (encoding === null || encoding === 'utf-8') return strictUtf8(bytes, width, false);
+  if (encoding === 'us-ascii') {
+    width.converted = false;
     for (const b of bytes) if (b >= 0x80) throw new XmlParseError('not well-formed (invalid token)');
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
   }
-  if (['utf-16', 'utf16'].includes(name)) {
+  if (encoding === 'iso-8859-1') return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
+  if (encoding === 'utf-16' || encoding === 'utf-16le' || encoding === 'utf-16be') {
     width.unit = 2;
-    // No BOM: expat assumes the little-endian order (measured on the reference).
-    return new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true }).decode(bytes);
-  }
-  if (['windows-1252', 'cp1252', '1252'].includes(name)) {
-    // Node's `TextDecoder('windows-1252')` takes a latin1 fast path and answers U+0093 for
-    // 0x93 (measured, job43 G2); CPython's `cp1252` answers U+201C, and expat sees the codec's
-    // answer. The 0x80–0x9F row is spelled out; a byte the codec has no character for is
-    // what expat refuses (measured: 0x81, 0x8D, 0x8F, 0x90, 0x9D are "not well-formed").
-    let out = '';
-    for (const b of bytes) {
-      if (b < 0x80 || b >= 0xa0) out += String.fromCharCode(b);
-      else {
-        const ch = CP1252_HIGH[b - 0x80] as number;
-        if (ch === 0) throw new XmlParseError('not well-formed (invalid token)');
-        out += String.fromCharCode(ch);
-      }
+    // No BOM: expat assumes the little-endian order for `UTF-16` (measured on the reference).
+    try {
+      return new TextDecoder(encoding === 'utf-16be' ? 'utf-16be' : 'utf-16le', { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      throw new XmlParseError('not well-formed (invalid token)');
     }
-    return out;
   }
-  let decoder: { decode(input: Uint8Array): string; encoding: string };
-  try {
-    decoder = new TextDecoder(name, { fatal: true, ignoreBOM: true });
-  } catch {
-    throw new XmlEncodingError(encoding as string);
+  // Every other name is decoded before expat on the reference (`_doc_xml_as_port_reads`), which
+  // then reads UTF-8 characters, except a byte map expat converts itself (below): one rule on
+  // both packages (#316 J103-AY, J103-AR M3).
+  width.converted = false;
+  width.unit = 0;
+  const name = encoding.replace(/_/g, '-');
+  // G8 DX5 / DX6 (ruled "Node"): the labels read as this port's `TextDecoder` reads them.
+  const port = PORT_DECODED_XML_LABELS.get(name);
+  if (port !== undefined) {
+    try {
+      return new TextDecoder(port, { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      throw new XmlParseError('not well-formed (invalid token)');
+    }
   }
-  // Expat's direct bytes: a UTF-16 code unit is 2; a Shift_JIS / windows-874 label the Python
-  // half decodes as this port does (G8 DX5 / DX6, `PORT_DECODED_XML_LABELS`) reaches expat as
-  // UTF-8; any other label is a single-byte codec there (a multi-byte one is refused before).
-  if (decoder.encoding === 'utf-16le' || decoder.encoding === 'utf-16be') width.unit = 2;
-  else if (decoder.encoding === 'utf-8' || PORT_DECODED_XML_LABELS.has(name)) width.unit = 0;
-  try {
-    return decoder.decode(bytes);
-  } catch {
-    throw new XmlParseError('not well-formed (invalid token)');
+  // Otherwise CPython 3.12's registry names the codec (`pyCodecModule`, the frozen one the
+  // reference resolves through too), and pyexpat's rule decides: a byte map expat accepts is read
+  // through that map (a byte it has no character for is not well-formed), UTF-8 under any of its
+  // names is UTF-8, and everything else (a name no codec answers to, a multi-byte, stateful or
+  // transform codec, a map expat refuses) is one refusal, `XmlEncodingError`.
+  const module = pyCodecModule(encoding);
+  if (module === 'utf_8' || module === 'utf_8_sig') return strictUtf8(bytes, width, false);
+  const table = module === null || !XML_EXPAT_CODECS.has(module) ? undefined : lookup(SINGLE_BYTE_TABLES, module);
+  if (table === undefined) throw new XmlEncodingError(encoding);
+  const units = expatMapUnits(module as string, (table.low ?? ASCII_LOW) + table.high);
+  // One code unit per byte through a typed table, then one decode (J103-AY perf: a string built
+  // a character at a time took as long again as the whole read).
+  const out = new Uint16Array(bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) {
+    const unit = units[bytes[i] as number] as number;
+    if (unit === 0xfffd) throw new XmlParseError('not well-formed (invalid token)');
+    out[i] = unit;
   }
+  // Expat converts such a document itself on the reference (pyexpat builds the same map from the
+  // codec), one byte per character: its default-handler chunks apply (J103-A4, U6 (e)).
+  width.converted = true;
+  width.unit = 1;
+  return UTF16LE.decode(out);
+}
+
+const UTF16LE = new TextDecoder('utf-16le');
+const EXPAT_MAP_UNITS = new Map<string, Uint16Array>();
+
+/** A byte map as 256 UTF-16 code units, once per module (every single-byte table is in the BMP). */
+function expatMapUnits(module: string, map: string): Uint16Array {
+  let units = EXPAT_MAP_UNITS.get(module);
+  if (units === undefined) {
+    if (map.length !== 256) throw new Error(`charsets: ${module} is not a 256-character map`);
+    units = Uint16Array.from({ length: 256 }, (_, i) => map.charCodeAt(i));
+    EXPAT_MAP_UNITS.set(module, units);
+  }
+  return units;
+}
+
+const ASCII_LOW = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i)).join('');
+
+/** UTF-8, strictly: a byte sequence that is not UTF-8 is not well-formed. */
+function strictUtf8(bytes: Uint8Array, width: XmlWidth, converted: boolean): string {
+  width.unit = 0;
+  width.converted = converted;
+  const scan = utf8Scan(bytes, true);
+  if (scan.invalidAt >= 0) throw new XmlParseError('not well-formed (invalid token)');
+  return decodeUtf8(bytes);
 }
 
 // Every character of the decoded document must be an XML 1.0 `Char`: `\x01`, `\x0c` and
@@ -1289,7 +1402,8 @@ function refValue(body: string, entities: EntityMap, resolve: (name: string) => 
     const known = XML_ENTITIES.get(body);
     if (known !== undefined) return known;
     if (!/^[A-Za-z_:][-.:A-Za-z0-9_]*$/.test(body)) throw new XmlParseError('not well-formed (invalid token)');
-    if (!entities.has(body)) throw new XmlParseError(`undefined entity: &${body};`);
+    // Expat's words, without the reference (J103-AY, J103-AR m3; U5's pattern).
+    if (!entities.has(body)) throw new XmlParseError('undefined entity');
     return resolve(body);
   }
   if (!isXmlChar(cp)) throw new XmlParseError('reference to invalid character number');
@@ -1323,8 +1437,8 @@ function xmlUnescape(text: string, entities: EntityMap = NO_ENTITIES, resolve: (
 }
 
 const NO_ENTITIES: EntityMap = new Map();
-function undefinedEntity(name: string): string {
-  throw new XmlParseError(`undefined entity: &${name};`);
+function undefinedEntity(_name: string): string {
+  throw new XmlParseError('undefined entity');
 }
 
 /**
@@ -1354,6 +1468,17 @@ function reservedPiTarget(text: string, at: number): boolean {
 }
 
 /**
+ * Expat's words for a reserved target `reservedPiTarget` refuses (J103-A4, J102-A U5): `xml` in
+ * lower case is a misplaced declaration, "XML or text declaration not at start of entity", or
+ * after the root element "junk after document element"; any other case (`XML`, `Xml`) is "not
+ * well-formed (invalid token)" wherever it stands. Until J103-A4 the port said the first for all.
+ */
+function reservedPiMessage(text: string, at: number, epilog: boolean): string {
+  if (text.slice(at + 2, at + 5) !== 'xml') return 'not well-formed (invalid token)';
+  return epilog ? 'junk after document element' : 'XML or text declaration not at start of entity';
+}
+
+/**
  * The internal subset of a `<!DOCTYPE ... [ ... ]>`: its `<!ENTITY name "value">`
  * declarations, and where the declaration ends.
  *
@@ -1366,14 +1491,38 @@ function reservedPiTarget(text: string, at: number): boolean {
  * inside the subset are skipped, so an `<!ENTITY>` inside a comment declares nothing.
  * Measured against `ET.fromstring` on fourteen subset shapes (job43 G2).
  */
-function parseDoctype(src: string, at: number): { end: number; entities: EntityMap } {
+/** Whether an entity value's `&` references are all well-formed and it holds no `%`. */
+function entityValueStorable(value: string): boolean {
+  if (value.includes('%')) return false;
+  let k = 0;
+  for (;;) {
+    const amp = value.indexOf('&', k);
+    if (amp < 0) return true;
+    const semi = value.indexOf(';', amp + 1);
+    if (semi < 0) return false;
+    const body = value.slice(amp + 1, semi);
+    if (!/^#x[0-9a-fA-F]+$|^#[0-9]+$|^[A-Za-z_:][-.:A-Za-z0-9_]*$/.test(body)) return false;
+    k = semi + 1;
+  }
+}
+
+function parseDoctype(
+  src: string,
+  at: number,
+  literal: ((open: number, close: number) => void) | null = null,
+): { end: number; entities: EntityMap } {
   const entities: EntityMap = new Map();
   const n = src.length;
   let i = at + 2;
+  // `inSubset`: a literal of a markup declaration, which `literal` sees (U6 (e)); the
+  // `DOCTYPE`'s own external identifier is not one.
+  let inSubset = false;
   const skipQuoted = (): void => {
     const q = src[i] as string;
     const close = src.indexOf(q, i + 1);
-    if (close < 0) throw new XmlParseError('unterminated declaration');
+    // A literal that runs to the end of the input: expat's `unclosed token` (J103-AY, J103-AR m3).
+    if (close < 0) throw new XmlParseError('unclosed token');
+    if (inSubset && literal !== null) literal(i, close);
     i = close + 1;
   };
   // The prolog of the declaration: up to `[` or `>`, honouring quoted external identifiers.
@@ -1387,6 +1536,7 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
   if (i >= n) throw new XmlParseError('unterminated declaration');
   if (src[i] === '>') return { end: i + 1, entities };
   i += 1;
+  inSubset = true;
   for (;;) {
     while (i < n && ' \t\n'.includes(src[i] as string)) i += 1;
     if (i >= n) throw new XmlParseError('unterminated declaration');
@@ -1398,7 +1548,7 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
     if (src.startsWith('<?', i)) {
       const j = src.indexOf('?>', i + 2);
       if (j < 0) throw new XmlParseError('unterminated processing instruction');
-      if (reservedPiTarget(src, i)) throw new XmlParseError('XML or text declaration not at start of entity');
+      if (reservedPiTarget(src, i)) throw new XmlParseError(reservedPiMessage(src, i, false));
       i = j + 2;
       continue;
     }
@@ -1431,7 +1581,10 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
       if (src[i] === '"' || src[i] === "'") {
         const q = src[i] as string;
         const close = src.indexOf(q, i + 1);
-        if (close < 0) throw new XmlParseError('unterminated declaration');
+        if (close < 0) throw new XmlParseError('unclosed token');
+        // Expat stores an entity value (its references checked) before the default handler
+        // sees it: a value it refuses there is refused as before, not by the chunk (U6 (e)).
+        if (literal !== null && entityValueStorable(src.slice(i + 1, close))) literal(i, close);
         if (!parameter) {
           name = m[0];
           value = src.slice(i + 1, close);
@@ -1492,7 +1645,7 @@ function parseDoctype(src: string, at: number): { end: number; entities: EntityM
  * expanded is "recursive entity reference". Measured against `ET.fromstring` (job43 G2).
  */
 export function parseXml(data: Uint8Array): XmlElement {
-  const width: XmlWidth = { unit: 0, bom: 0 };
+  const width: XmlWidth = { unit: 0, bom: 0, converted: false };
   const decoded = decodeXmlSource(data, width);
   const src = decoded.replace(/\r\n?/g, '\n');
   if (NOT_XML_CHAR.test(src)) throw new XmlParseError('not well-formed (invalid token)');
@@ -1513,6 +1666,21 @@ export function parseXml(data: Uint8Array): XmlElement {
       else out += 1;
     }
   }
+  // U6 (e): a literal's text as the document spells it, a removed CR put back (`src` position
+  // `p` is `decoded` position `p` plus the CRs removed at or before it).
+  const decodedAt = (pos: number): number => {
+    let lo = 0;
+    let hi = removedCr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((removedCr[mid] as number) <= pos) lo = mid + 1;
+      else hi = mid;
+    }
+    return pos + lo;
+  };
+  const chunkCheck = width.converted
+    ? (open: number, close: number): void => expatChunkCheck(decoded.slice(decodedAt(open), decodedAt(close) + 1))
+    : null;
   let directPos = 0;
   let directBytes = 0;
   let crSeen = 0;
@@ -1658,7 +1826,7 @@ export function parseXml(data: Uint8Array): XmlElement {
         // already. The target in any other case (`<?XML x?>`), at the start too, and any of
         // them in an entity's text, is refused as well (DX4, `reservedPiTarget`).
         if (reservedPiTarget(text, i) && (i !== 0 || inEntity || !text.startsWith('<?xml', i))) {
-          fail('XML or text declaration not at start of entity');
+          fail(reservedPiMessage(text, i, !inEntity && root !== undefined && stack.length === 0));
         }
         i = j + 2;
         continue;
@@ -1668,7 +1836,7 @@ export function parseXml(data: Uint8Array): XmlElement {
           fail('not well-formed (invalid token)');
         }
         doctypeSeen = true;
-        const doctype = parseDoctype(text, i);
+        const doctype = parseDoctype(text, i, inEntity ? null : chunkCheck);
         entities = doctype.entities;
         i = doctype.end;
         continue;
@@ -2128,6 +2296,8 @@ export function htmlRows(markup: string): string[] {
 
 interface MimePart {
   headers: [string, string][];
+  /** The `Content-Type` as `policy.default` renders it (`renderedContentType`), once read. */
+  rendered?: string;
   /** The body bytes, as a latin1 string (one char per byte), when this part is a leaf. */
   body: string | null;
   children: MimePart[];
@@ -2166,42 +2336,28 @@ function parseParam(s: string): string[] {
   return plist;
 }
 
-function unquoteValue(value: string): string {
-  if (value.length > 1) {
-    if (value.startsWith('"') && value.endsWith('"')) {
-      return value.slice(1, -1).replace(/\\\\/g, '\\').replace(/\\"/g, '"');
-    }
-    if (value.startsWith('<') && value.endsWith('>')) return value.slice(1, -1);
-  }
-  return value;
+/**
+ * The `Content-Type` header as `policy.default` hands it to `Message`'s readers: parsed and
+ * rendered (`renderedContentType`), or `undefined` when the part has none. Kept on the part once
+ * rendered; a header that cannot be parsed raises here every time it is read, as it does there.
+ */
+function renderedHeader(part: MimePart): string | undefined {
+  if (part.rendered !== undefined) return part.rendered;
+  const raw = header(part, 'content-type');
+  if (raw === undefined) return undefined;
+  part.rendered = renderedContentType(raw);
+  return part.rendered;
 }
 
-function getParam(part: MimePart, name: string): string | undefined {
-  const value = header(part, 'content-type');
-  if (value === undefined) return undefined;
-  return getParamOf(value, name);
-}
-
-/** `get_param(name)` over a `Content-Type` value: compat32's `_parseparam` and `_unquotevalue`. */
-function getParamOf(value: string, name: string): string | undefined {
-  for (const p of parseParam(value)) {
-    let key: string;
-    let val: string;
-    const eq = p.indexOf('=');
-    if (eq >= 0) {
-      key = pyStrip(p.slice(0, eq));
-      val = pyStrip(p.slice(eq + 1));
-    } else {
-      key = pyStrip(p);
-      val = '';
-    }
-    if (key.toLowerCase() === name.toLowerCase()) return unquoteValue(val);
-  }
-  return undefined;
-}
-
+/**
+ * `get_content_type()` (J103-A4, J102-A U6 (a)): the RENDERED header's text before its first `;`,
+ * stripped and lower-cased, as `policy.default` reads it. Until J103-A4 this split the raw header,
+ * so a type whose header the policy renders differently (an encoded word, 8-bit bytes, a comment
+ * or quote the parser moves) answered another type than the reference, and a header the parser
+ * cannot parse (`x*="utf-8''"` on a multipart) raised on Python only.
+ */
 function contentType(part: MimePart): string {
-  const value = header(part, 'content-type');
+  const value = renderedHeader(part);
   if (value === undefined) return part.defaultType;
   const ctype = pyStrip(value.split(';')[0] as string).toLowerCase();
   if (ctype.split('/').length - 1 !== 1) return 'text/plain';
@@ -2260,12 +2416,25 @@ const HV_EXTENDED_ATTRIBUTE_ENDS = HV_TSPECIALS + "*'" + HV_WSP;
 // `str.lstrip()`: Python's whitespace (an escaped byte, U+DC80-U+DCFF, is not).
 const HV_PY_SPACE = new RegExp(`^${PY_WS_CLASS}+`);
 
-/** The `IndexError` `Value.stripped_value` raises on an empty value (`self[0]`). */
+/**
+ * The `IndexError` `email`'s header parser lets out: `Value.stripped_value` on an empty value
+ * (`self[0]`, `list index out of range`) and `get_parameter` on a name that ends `*` with nothing
+ * after it (`value[0]`, `string index out of range`).
+ */
 class HvIndexError extends Error {
-  constructor() {
-    super('list index out of range');
+  constructor(message = 'list index out of range') {
+    super(message);
     this.name = 'IndexError';
   }
+}
+
+/**
+ * Whether `err` is the `IndexError` `email`'s header parser lets out of `mimeLeaves` (J103-A4, U6
+ * (c)), which `extractMhtml` restates as the reader's refusal. The Python half is
+ * `isinstance(err, IndexError)` over `email.message_from_bytes`' walk.
+ */
+export function isMimeHeaderUnparsable(err: unknown): boolean {
+  return err instanceof HvIndexError;
 }
 
 const term = (text: string, type: string, ws: HvTerm['ws'] = 'v'): HvTerm => ({ t: 'term', type, text, ws });
@@ -2318,7 +2487,10 @@ function hvStripped(tok: HvTok): string | undefined {
     // `charset*="utf-8''"`: an empty value, and `self[0]` raises out of `email`'s parse.
     if (tok.items.length === 0) throw new HvIndexError();
     let first = tok.items[0] as HvTok;
-    if (first.type === 'cfws') first = tok.items[1] as HvTok;
+    if (first.type === 'cfws') {
+      if (tok.items.length < 2) throw new HvIndexError();
+      first = tok.items[1] as HvTok;
+    }
     if (first.type.endsWith('quoted-string') || first.type.endsWith('attribute') || first.type.endsWith('extended-attribute')) {
       return hvStripped(first);
     }
@@ -2746,6 +2918,8 @@ function hvParameter(value: string): [HvList, string] {
       param.extended = true;
     }
   }
+  // `value[0]` of an empty string: `charset*` with nothing after it (J103-A4, U6 (c)).
+  if (!value) throw new HvIndexError('string index out of range');
   if (value[0] !== '=') throw new HeaderParseError("Parameter not followed by '='");
   param.items.push(term('=', 'parameter-separator'));
   value = value.slice(1);
@@ -3174,8 +3348,8 @@ function policyParam(value: string, name: string): PolicyParam | undefined {
 
 function contentCharset(part: MimePart): string | undefined {
   // G8 DC6: `get_content_charset` over the header as `policy.default` renders it.
-  const raw = header(part, 'content-type');
-  const found = raw === undefined ? undefined : policyParam(renderedContentType(raw), 'charset');
+  const rendered = renderedHeader(part);
+  const found = rendered === undefined ? undefined : policyParam(rendered, 'charset');
   let charset: string | undefined;
   if (Array.isArray(found)) {
     // `str(value.encode('raw-unicode-escape'), charset or 'us-ascii')`, the value on failure.
@@ -3189,6 +3363,39 @@ function contentCharset(part: MimePart): string | undefined {
   // eslint-disable-next-line no-control-regex
   if (/[^\x00-\x7f]/.test(charset)) return undefined;
   return charset.toLowerCase();
+}
+
+/** `bytes(text, 'raw-unicode-escape')`: a character below U+0100 its byte, any other `\\uXXXX` / `\\UXXXXXXXX`. */
+function rawUnicodeEscape(text: string): Buffer {
+  let out = '';
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) as number;
+    if (cp < 0x100) out += ch;
+    else if (cp < 0x10000) out += `\\u${cp.toString(16).padStart(4, '0')}`;
+    else out += `\\U${cp.toString(16).padStart(8, '0')}`;
+  }
+  return Buffer.from(out, 'latin1');
+}
+
+/**
+ * `get_boundary()` (J103-A4, J102-A U6 (b)): `get_param('boundary')` over the RENDERED header (G8
+ * DC6's `policyParam`), then `utils.collapse_rfc2231_value` (an RFC 2231 value decoded through its
+ * charset with replacement, `us-ascii` when it names none, the text unquoted when the charset is
+ * unknown; any other value unquoted once more) and `rstrip()`. Until J103-A4 this was compat32's
+ * `get_param` over the raw header, so `boundary=b (c)` was `b (c)` and `boundary*=utf-8''b` none.
+ */
+function boundaryOf(part: MimePart): string | undefined {
+  const rendered = renderedHeader(part);
+  if (rendered === undefined) return undefined;
+  const found = policyParam(rendered, 'boundary');
+  if (found === undefined) return undefined;
+  let collapsed: string;
+  if (Array.isArray(found)) {
+    const [charset, , text] = found;
+    const label = charset ?? 'us-ascii';
+    collapsed = pyCodecModule(label) === null ? pyUnquote(text) : decodeCharset(rawUnicodeEscape(text), label);
+  } else collapsed = pyUnquote(found);
+  return pyRstrip(collapsed);
 }
 
 /** `binascii.a2b_qp(data, header=False)`, i.e. `quopri.decodestring`. */
@@ -3410,13 +3617,13 @@ function parseMessage(lines: string[], defaultType: string): MimePart {
     return part;
   }
   if (maintype === 'multipart') {
-    const boundary = getParam(part, 'boundary');
+    const boundary = boundaryOf(part);
     if (boundary === undefined) {
       part.body = body.join('');
       return part;
     }
     const childDefault = contentType(part) === 'multipart/digest' ? 'message/rfc822' : 'text/plain';
-    const boundaryRe = new RegExp(`^(--${escapeRegex(pyRstrip(boundary))})(--)?([ \\t]*)(\\r\\n|\\r|\\n)?$`);
+    const boundaryRe = new RegExp(`^(--${escapeRegex(boundary)})(--)?([ \\t]*)(\\r\\n|\\r|\\n)?$`);
     let k = 0;
     let sawBoundary = false;
     while (k < body.length) {
@@ -3486,7 +3693,13 @@ export function htmlHead(stripped: string): boolean {
   return HTML_HEAD.test(sliceChars(stripped, 2048));
 }
 
-/** `posixpath.join(posixpath.dirname(member), '_rels', posixpath.basename(member) + '.rels')`. */
+/**
+ * Where a member's own relationships live: `posix.join(posix.dirname(m), '_rels', posix.basename(m) +
+ * '.rels')`, Node's path functions, on both runtimes. One member-path rule: the owner ruled the `.`
+ * / `..` segments "Node" on 2026-12-10 (G8, J98-2), and J103-A4 (J102-A U6 (d)) extends it to a
+ * doubled `/` (folded) and a trailing `/` (skipped), where the Python half read `posixpath`'s answer
+ * until then (`xl//worksheets/sheet1.xml`: `xl//worksheets/_rels/sheet1.xml.rels` there).
+ */
 export function relsMemberOf(member: string): string {
   return posix.join(posix.dirname(member), '_rels', posix.basename(member) + '.rels');
 }
@@ -3516,7 +3729,13 @@ export function normJoin(base: string, target: string): string {
   return out || '.';
 }
 
-/** `posixpath.dirname(member)`. */
+/**
+ * A member's directory, the base its relative relationship targets resolve against: Node's
+ * `posix.dirname`, on both runtimes (J103-A4, J102-A U6 (d): the one member-path rule
+ * `relsMemberOf` follows). The Python half read `posixpath.dirname` until then, which differs
+ * only for a member named with a trailing `/` (`xl/worksheets/sheet1.xml/`: the member itself
+ * there, `xl/worksheets` here) or a doubled `/`.
+ */
 export function posixDirname(member: string): string {
   return posix.dirname(member);
 }
@@ -3651,7 +3870,9 @@ export function readPythonOnly(path: string, kind: string): Document | null {
 const SHEET_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}';
 
 /** `seq[index]` for a Python list: a negative index counts from the end (a copy of `docread.ts`'s). */
-function pyIndex<T>(list: readonly T[], index: number): T | undefined {
+function pyIndex<T>(list: readonly T[], index: number | bigint): T | undefined {
+  // A `bigint` (`pyInt` past 2**53) is out of every list's range, either end.
+  if (typeof index === 'bigint') return undefined;
   const i = index < 0 ? list.length + index : index;
   return i >= 0 && i < list.length ? list[i] : undefined;
 }

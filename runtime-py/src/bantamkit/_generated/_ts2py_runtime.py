@@ -555,9 +555,7 @@ def _js_re_exec(pattern, text):
     match = pattern.search(text)
     if match is None:
         return None
-    out = _JsMatchArray(
-        _JS_UNDEFINED if group is None else group for group in [match.group(0), *match.groups()]
-    )
+    out = _JsMatchArray((match.group(0), *match.groups(_JS_UNDEFINED)))
     out.index = match.start()
     out.input = text
     return out

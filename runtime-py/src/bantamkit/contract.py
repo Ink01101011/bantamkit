@@ -26,6 +26,7 @@ from bantamkit.client import BantamError, Message
 from bantamkit.textutil import truncate
 
 from . import stdlib312 as _stdlib312
+from ._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than, nested_too_deeply
 
 REQUIRED_KEYS = (
     "schema_instruction",
@@ -144,6 +145,10 @@ def extract_json(text: str) -> dict | list:
         start = start_brace
     else:
         start = min(start_brace, start_bracket)
+    # #316 J103-AY (J103-AR M6): past the generated `PARSE_JSON_DEPTH`, refused before the decoder
+    # recurses, in the sentence `contract.ts` raises too.
+    if nested_deeper_than(text[start:], PARSE_JSON_DEPTH):
+        raise ValueError(nested_too_deeply("output"))
     obj, _ = _stdlib312.json_raw_decode(json.JSONDecoder(), text[start:])
     return obj
 
@@ -497,7 +502,11 @@ def schema_error(output: str, schema: dict) -> str | None:
     try:
         # #152: a whole-text JSON document of any type first — `"x"`, `1.0` and `null` are
         # JSON texts — and only then the object/array search `extract_json` does.
-        data = _stdlib312.json_loads(_unfenced(output))
+        text = _unfenced(output)
+        # #316 J103-AY: not read whole past `PARSE_JSON_DEPTH`; `extract_json` refuses it.
+        if nested_deeper_than(text, PARSE_JSON_DEPTH):
+            raise ValueError(nested_too_deeply("output"))
+        data = _stdlib312.json_loads(text)
     except ValueError:
         try:
             data = extract_json(output)

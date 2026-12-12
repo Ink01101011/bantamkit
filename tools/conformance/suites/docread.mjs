@@ -47,7 +47,7 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { j96Brief, j96Files, j96Pages, j96Pins, j96Record, UNRULED_J96, UNRULED_J96P } from '../lib/reader_j96.mjs';
+import { j96Brief, j96Files, j96Pages, j96Pins, j96Record, UNRULED_J96, UNRULED_J96P, UNRULED_J103, UNRULED_J103AY } from '../lib/reader_j96.mjs';
 
 export const name = 'docread';
 export const summary = 'the reader: sniff, rows, omissions and refusals over the same files, and the pdf/doc/rtf rulings';
@@ -1674,11 +1674,11 @@ export async function run(ctx) {
   const j96Pinned = j96Pins();
   j96Ruled.forEach((n) => {
     const i = j96All.indexOf(n);
-    const { id, side, unit } = j96.ruled[n];
+    const { id, side, unit, by = 'G8' } = j96.ruled[n];
     cases.push({ name: `ruled ${id} (${side}): ${n}: both runtimes answer alike`, kind: 'json', expected: j96Py[i], actual: j96Node[i] });
     for (const [label, observed] of [['reference', j96Brief(j96Py[i])], ['port', j96Brief(j96Node[i])]]) {
       cases.push({
-        name: `${n}: the ${label} answers as ruled (G8 ${id}, ${side}; ${unit} pin)`,
+        name: `${n}: the ${label} answers as ruled (${by} ${id}, ${side}; ${unit} pin)`,
         kind: 'json',
         expected: j96Pinned[n]?.pin ?? '<no pin recorded>',
         actual: observed,
@@ -1687,7 +1687,7 @@ export async function run(ctx) {
   });
   j96Names.forEach((n, i) => {
     const unit = j96.unruled[n].unit;
-    const prefix = unit === 'J96-P' ? UNRULED_J96P : UNRULED_J96;
+    const prefix = unit === 'J96-P' ? UNRULED_J96P : unit === 'J103-A4' ? UNRULED_J103 : unit === 'J103-AY' ? UNRULED_J103AY : UNRULED_J96;
     cases.push({ name: `ruling: ${n}`, kind: 'json', expected: j96Py[i], actual: j96Node[i], ruling: prefix + j96.unruled[n].why });
     for (const side of ['python', 'node']) {
       cases.push({
@@ -1699,9 +1699,13 @@ export async function run(ctx) {
     }
   });
   const j96pCount = j96Names.filter((n) => j96.unruled[n].unit === 'J96-P').length;
-  notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length - j96pCount} UNRULED DIVERGENCE files pinned per side`);
+  const j103Count = j96Names.filter((n) => j96.unruled[n].unit === 'J103-A4').length;
+  notes.push(`J96-1: ${Object.keys(j96.agree).length} agreeing shapes folded into the fixtures, ${j96Names.length - j96pCount - j103Count} UNRULED DIVERGENCE files pinned per side`);
+  notes.push(`J103-A4: ${j103Count} UNRULED DIVERGENCE files pinned per side (J102-A U1: the EUC-JP, GBK and Big5 table residue, job E)`);
   notes.push(`J96-P: ${j96pCount} UNRULED DIVERGENCE files pinned per side (the .rels path of a member named with . segments, ruled Node by the owner on 2026-12-10 and agreeing since J98-2)`);
-  notes.push(`J98-2: ${j96Ruled.length} files the owner ruled on 2026-12-10 (G8), compared side to side and held to one literal each`);
+  const j103Ruled = j96Ruled.filter((n) => j96.ruled[n].unit === 'J103-A4').length;
+  notes.push(`J98-2: ${j96Ruled.length - j103Ruled} files the owner ruled on 2026-12-10 (G8), compared side to side and held to one literal each`);
+  notes.push(`J103-A4: ${j103Ruled} files of J102-A U6 landed (ruling Q10), compared side to side and held to one literal each`);
 
   notes.push(
     `${names.length} files: ${readBoth} read on both sides, ${refusedBoth} refused on both, ${ruled} ruled ` +

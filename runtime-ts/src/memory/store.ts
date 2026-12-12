@@ -24,7 +24,8 @@
  * `archived` and `lint` remain operator-only, as `docs/memory.md` rules.
  *
  * What the trace could not see is the OTHER surface. `runtime-py` gives the operator that
- * decision at `python -m bantamkit.memory`; `runtime-ts` gave them nothing, so an operator
+ * decision at its memory CLI (then `python -m bantamkit.memory`, `bantamkit-memory` on both
+ * runtimes since J103-A1); `runtime-ts` gave them nothing, so an operator
  * who ran `npx bantamkit-mcp` and nothing else could not compact, could not lint, and could
  * not restore an archived fact. A position that hands lifecycle to an operator and ships
  * half its runtimes without a lever is not a position. `memory/cli.ts` is that lever and
@@ -1287,10 +1288,27 @@ export class MemoryStore {
     keywords: readonly string[] = [],
     outcome: string | null = null,
     status: string | null = null,
-    dupExempt: readonly string[] = [],
   ): SaveResult {
-    // `dupExempt` is `merge`'s and nobody else's: the facts a merge consumes are still live
-    // while it saves, and they cannot be what the new fact duplicates (J73-6).
+    return this.saveExempt(type, name, description, body, links, keywords, outcome, status, []);
+  }
+
+  /**
+   * `save`, with the names the duplicate check passes over: `merge`'s and nobody else's, so it
+   * is private (#316 J103-A3, J102-C row 7: Python's is the keyword-only `_dup_exempt`, and the
+   * Python shim reaches this through the same private name). The facts a merge consumes are still
+   * live while it saves, and they cannot be what the new fact duplicates (J73-6).
+   */
+  private saveExempt(
+    type: string,
+    name: string,
+    description: string,
+    body: string,
+    links: readonly string[],
+    keywords: readonly string[],
+    outcome: string | null,
+    status: string | null,
+    dupExempt: readonly string[],
+  ): SaveResult {
     this.ensureDirs();
     if (!(VALID_TYPES as readonly string[]).includes(type)) {
       throw new MemoryValidationError(
@@ -1714,7 +1732,7 @@ export class MemoryStore {
     }
     linkedFrom.sort(cmpCodepoint);
     if (apply) {
-      const saved = this.save(type, name, description, fullBody, links, [], outcome, status, distinct);
+      const saved = this.saveExempt(type, name, description, fullBody, links, [], outcome, status, distinct);
       if (saved.status === 'duplicate') {
         // a fact landed between the check above and the save
         throw new MemoryValidationError(

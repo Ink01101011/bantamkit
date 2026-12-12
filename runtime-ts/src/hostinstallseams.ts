@@ -16,12 +16,14 @@
  *   `_read_config`, as the owner ruled on 2026-12-10 (J97-L): a file that is not UTF-8 refused on
  *   both (D2, D3), empty only when it holds nothing but what both `trim()` and `strip()` take (D4
  *   as Python, D5 as Node), the bytes as read (D7 as Node), a presence that cannot be told refused
- *   as unreadable (D11) and a file nested deeper than `DEPTH_LIMIT` refused (D12);
+ *   as unreadable (D11) and a file nested deeper than `HOST_FILE_DEPTH` (`jsondepth.ts`) refused (D12);
  * - `writeConfig`: the mkdir, the temp file, the carried mode, the indent and the text, the
  *   rename -> `_write_config` (D8 as Python: no re-indent inside a string after U+2028; D13: a
- *   parent that cannot be made refused as a write that fails; D14 ruled different);
+ *   parent that cannot be made refused as a write that fails; D14: the OS text is CPython's
+ *   `str(OSError)` on both since J103-A2, `pyOSErrorMessage` here; it was ruled different);
  * - `backupTarget`, `backup`: the dated name and the copy -> `_backup_target` / `_backup`
- *   (`shutil.copy2`; D14's OS sentences); `pathExists`: `existsSync` -> `stdlib312.path_exists`
+ *   (`shutil.copy2`; D14's OS sentences, CPython's on both since J103-A2); `pathExists`:
+ *   `existsSync` -> `stdlib312.path_exists`
  *   (D11: 3.12 re-raises EACCES);
  * - `claudeAdd`: `claude mcp add` and the line the report prints -> `_install_via_claude_cli`
  *   (`shutil.which`, `subprocess.run`; D10: a `claude` that cannot be run for want of the right is
@@ -30,6 +32,9 @@
  *   runs, and this install's own -> `this_command`, `hook_command`, `_own_hook_command`. Ruled
  *   different (docs/porting.md, "--install's recorded command"): each runtime names its own
  *   launcher, and only Node has a kept install (`thisCommand` below, the `npx`-cache arm);
+ * - `olderCommands`: the commands an older release of THIS runtime wrote for the launcher that is
+ *   running now (#316 J103-A5) -> `_older_commands` (a virtual environment's base interpreter,
+ *   which `this_command` named until J97-L); none on Node (below, with its history);
  * - `quoted`: a name in a refusal between single quotes, as given (ruled as Node 2026-12-10; the
  *   hand-written `repr` until J97-L);
  * - `commandLine`: the report's `command:` line, trimmed at the end of JavaScript's `\s` (D15,
@@ -46,15 +51,18 @@
  *   `_read_config` with the four exception classes `has_bantamkit_hooks` caught.
  *
  * D1-D5 and D7-D15 are J97-1's and J97-4's, ruled by the owner on 2026-12-10 and landed by J97-L
- * (`tools/conformance/lib/g9_j97.pins.json`; D14, the OS text, stays each runtime's own).
+ * (`tools/conformance/lib/g9_j97.pins.json`). D14, the OS text, was ruled each runtime's own; the
+ * 2026-12-11 definition superseded that and J103-A2 made it CPython's `str(OSError)` on both.
  */
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -68,10 +76,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { type CommandOptions, ENTRY, type Host, InstallError, type PyDict } from './hostinstall.js';
+import { HOST_FILE_DEPTH, nestedDeeperThan } from './jsondepth.js';
 import { currentInstall, Undetermined } from './mcp/identity.js';
+import { asPyOSError, pyOSErrorMessage } from './memory/pyfs.js';
 import { bantamkitDirFor, ensureBantamkitGitignore } from './memory/store.js';
 import { compareVersions, keptCli, keptManifest, keptPrefix, PACKAGE, runInstaller, shlexJoin } from './npminstall.js';
-import { dumpJson, fromJs, parseJson, PyJSONDecodeError, type PyValue } from './pyjson.js';
+import { dumpJson, fromJs, parseJsonHostDepth, PyJSONDecodeError, type PyValue } from './pyjson.js';
 
 const pyDict = (entries?: Iterable<readonly [string, PyValue]>): PyDict => ({ t: 'dict', v: new Map(entries) });
 
@@ -204,7 +214,7 @@ function present(path: string): boolean {
     if (typeof err.errno !== 'number' || ['ENOENT', 'ENOTDIR', 'EBADF', 'ELOOP'].includes(err.code ?? '')) {
       return false;
     }
-    throw new InstallError(`cannot read ${path}: ${err.message}`);
+    throw new InstallError(`cannot read ${path}: ${pyOSErrorMessage(err, path)}`);
   }
 }
 
@@ -221,37 +231,9 @@ function bothTrimmed(text: string): string {
   return text.slice(start, end);
 }
 
-/**
- * The deepest a host file may nest, the top-level object counted (D12, ruled 2026-12-10, J97-L):
- * what CPython 3.12 read and wrote from the command line before the ruling. One level deeper is
- * refused on both runtimes before either parser recurses.
- */
-const DEPTH_LIMIT = 988;
-
+/** A host file nested deeper than `HOST_FILE_DEPTH` (`jsondepth.ts`, D12): the refusal. */
 function tooDeep(path: string): InstallError {
-  return new InstallError(`${path} is nested too deeply (more than ${DEPTH_LIMIT} levels), so this refuses to touch it`);
-}
-
-function nestedDeeperThan(text: string, limit: number): boolean {
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (c === 0x5c) escaped = true;
-      else if (c === 0x22) inString = false;
-    } else if (c === 0x22) {
-      inString = true;
-    } else if (c === 0x5b || c === 0x7b) {
-      depth += 1;
-      if (depth > limit) return true;
-    } else if (c === 0x5d || c === 0x7d) {
-      depth -= 1;
-    }
-  }
-  return false;
+  return new InstallError(`${path} is nested too deeply (more than ${HOST_FILE_DEPTH} levels), so this refuses to touch it`);
 }
 
 export function readConfig(path: string, member?: string, within?: string): PyDict {
@@ -262,7 +244,7 @@ export function readConfig(path: string, member?: string, within?: string): PyDi
   try {
     bytes = readFileSync(path);
   } catch (e) {
-    throw new InstallError(`cannot read ${path}: ${(e as Error).message}`);
+    throw new InstallError(`cannot read ${path}: ${pyOSErrorMessage(e, path)}`);
   }
   let text: string;
   try {
@@ -271,10 +253,10 @@ export function readConfig(path: string, member?: string, within?: string): PyDi
     throw new InstallError(`${path} is not UTF-8, so this refuses to touch it`);
   }
   if (bothTrimmed(text) === '') return pyDict();
-  if (nestedDeeperThan(text, DEPTH_LIMIT)) throw tooDeep(path);
+  if (nestedDeeperThan(text, HOST_FILE_DEPTH)) throw tooDeep(path);
   let loaded: PyValue;
   try {
-    loaded = parseJson(text);
+    loaded = parseJsonHostDepth(text);
   } catch (e) {
     if (e instanceof RangeError) throw tooDeep(path);
     if (!(e instanceof PyJSONDecodeError)) throw e;
@@ -342,7 +324,7 @@ export function writeConfig(path: string, data: PyValue): void {
     target = writeTarget(path);
     if (target !== path) mkdirSync(dirname(target), { recursive: true });
   } catch (e) {
-    throw new InstallError(`cannot write ${path}: ${(e as Error).message}`);
+    throw new InstallError(`cannot write ${path}: ${pyOSErrorMessage(e, path)}`);
   }
   const tmp = `${target}.bantamkit-tmp`;
   // The mode of the file being replaced, carried onto its replacement. A host config holds
@@ -356,7 +338,7 @@ export function writeConfig(path: string, data: PyValue): void {
     renameSync(tmp, target);
   } catch (e) {
     rmSync(tmp, { force: true });
-    throw new InstallError(`cannot write ${path}: ${(e as Error).message}`);
+    throw new InstallError(`cannot write ${path}: ${pyOSErrorMessage(e, tmp)}`);
   }
 }
 
@@ -477,9 +459,28 @@ export function backup(path: string): string | null {
   try {
     copyFileSync(path, target);
   } catch (e) {
-    throw new InstallError(`cannot back up ${path}: ${(e as Error).message}`);
+    throw new InstallError(`cannot back up ${path}: ${copyErrorText(e, path, target)}`);
   }
   return target;
+}
+
+/**
+ * `str(OSError)` of the copy that failed, as `shutil.copy2` raises it (J103-A2; D14's OS text,
+ * ruled different until then): libuv's `copyfile` names both files, CPython's copy opens the source
+ * and then creates the copy, and its error names the one file the failing `open` was given. So the
+ * source is opened first here, and a copy that fails after that names the copy.
+ */
+function copyErrorText(e: unknown, source: string, target: string): string {
+  try {
+    closeSync(openSync(source, 'r'));
+  } catch (opened) {
+    return pyOSErrorMessage(opened, source);
+  }
+  const err = e as NodeJS.ErrnoException;
+  if (typeof err?.errno === 'number' && typeof err.code === 'string' && typeof err.syscall === 'string') {
+    return asPyOSError({ code: err.code, errno: err.errno }, target).message;
+  }
+  return pyOSErrorMessage(e);
 }
 
 /** `existsSync`, where the reference asks `stdlib312.path_exists`. */
@@ -576,9 +577,17 @@ export function ownCommand(options: CommandOptions = {}): { command: string; arg
     shape = (options.shape ?? ((): string => currentInstall().shape))();
   } catch (e) {
     if (!(e instanceof Undetermined)) throw e;
-    throw new InstallError(
-      `--install could not tell how this install was made, so it will not guess which copy a host should launch: ${e.message}`,
-    );
+    // AN ORIGIN THIS BUILD CANNOT READ (a git or tarball URL) IS NOT A REFUSAL OUTSIDE AN `npx`
+    // CACHE (#316 J103-AY, J103-AR (3e)): every shape but `ephemeral` launches this process's own
+    // `cli.js`, which needs no origin, so the entry is written as the reference writes one from a
+    // git install (`this_command()` asks no shape). Inside an `npx` cache the kept install it
+    // would make is a registry build, not this one, so it still refuses (J103-AR (3c)).
+    if (!e.inNpxCache) shape = 'checkout';
+    else {
+      throw new InstallError(
+        `--install could not tell how this install was made, so it will not guess which copy a host should launch: ${e.message}`,
+      );
+    }
   }
   const node = process.execPath;
   if (shape !== 'ephemeral') {
@@ -626,6 +635,37 @@ export function ownCommand(options: CommandOptions = {}): { command: string; arg
   if (code !== 0) throw new InstallError(`${refused}: ${lastLine(output)}`);
   if (!existsSync(cli)) throw new InstallError(`${refused} but left no ${cli}`);
   return { command: node, args: [cli] };
+}
+
+/** A command an older release of this runtime wrote into a host for the launcher running now. */
+export interface OlderCommand {
+  readonly command: string;
+  readonly args: string[];
+}
+
+/**
+ * The commands an OLDER RELEASE OF THIS RUNTIME wrote for the launcher that is running now, which
+ * `install` replaces without `--force` (#316 J103-A5). Each one is an entry this process's own
+ * launcher would have written before a fix changed the spelling, so it is ours and stale, never
+ * somebody else's. Hook entries need none of this: every command the Python package ever wrote
+ * for a hook names `bantamkit` and ends in ` --hook`, so `isLegacyOurs` already claims one without
+ * its marker (measured from a scratch venv on the starting SHA: seven entries, not eight).
+ *
+ * NONE ON NODE, AND THAT IS READ OFF THE HISTORY (`git log -L` over `thisCommand`):
+ *
+ *   - v0.29.0 to v0.33.x wrote `npx -y bantamkit-mcp` (73758e58). Its ARGS differ from every entry
+ *     written since, so it is not the same launcher's entry with another command: it is still the
+ *     ordinary "different settings" refusal;
+ *   - v0.34.0 (24c0e76a, J51-4) on wrote `<process.execPath> <dist/cli.js>`, the kept install's
+ *     `cli.js` on an `npx` cache (J51-9a), and that is what this release writes for the same
+ *     launcher. A different node binary or a moved `cli.js` is another launcher, not an older
+ *     spelling of this one.
+ *
+ * The Python half is `_older_commands()`: from a virtual environment, the base interpreter
+ * `this_command()` resolved the venv's link to until J97-L, with the same args.
+ */
+export function olderCommands(_options: CommandOptions = {}): OlderCommand[] {
+  return [];
 }
 
 /** The one command all seven hook entries run: `shlexJoin([command, ...args, '--hook'])`. */

@@ -105,7 +105,7 @@ export interface ParserSpec {
  * `argparse.ArgumentParser.error`: the usage block, one sentence, stderr, exit 2.
  *
  * `spec` is WHOSE usage block, and it is not decoration. A sub-parser reports its own prog
- * and its own usage (`python -m bantamkit.memory status: error: …`) while an unrecognized
+ * and its own usage (`bantamkit-memory status: error: …`) while an unrecognized
  * argument that a sub-parser handed back reports the TOP parser's — measured, both.
  */
 export class ArgvError extends Error {
@@ -485,7 +485,7 @@ export function formatUsage(spec: ParserSpec, width: number, prefix = 'usage: ')
     if (prefix.length + prog.length <= 0.75 * textWidth) {
       // Short prog: the first optional follows it, and every continuation lines up under it.
       // The positionals then start their OWN run at the same indent — which is why
-      // `{status,…} ...` lands on a line of its own under `python -m bantamkit.memory [-h]`
+      // `{status,…} ...` lands on a line of its own under `bantamkit-memory [-h]`
       // instead of being packed onto it.
       const indent = ' '.repeat(prefix.length + prog.length + 1);
       if (optParts.length > 0) {

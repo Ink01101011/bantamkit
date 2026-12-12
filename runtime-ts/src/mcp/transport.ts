@@ -58,7 +58,8 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 
 import { PY_LINESEP } from '../memory/pyfs.js';
-import { parseJson } from '../pyjson.js';
+import { nestedDeeperThan, PARSE_JSON_DEPTH } from '../jsondepth.js';
+import { parseJsonHostDepth } from '../pyjson.js';
 
 type Readable = NodeJS.ReadableStream;
 type Writable = NodeJS.WritableStream;
@@ -93,7 +94,7 @@ function clientIdText(line: string, id: unknown): string | undefined {
   if (typeof id === 'string') return JSON.stringify(id);
   if (typeof id !== 'number') return undefined;
   try {
-    const frame = parseJson(line);
+    const frame = parseJsonHostDepth(line);
     const value = frame.t === 'dict' ? frame.v.get('id') : undefined;
     return value?.t === 'int' ? value.v.toString() : undefined;
   } catch {
@@ -231,6 +232,13 @@ export class RawStdioTransport implements Transport {
       const line = this.buffer.toString('utf8', 0, at).replace(/\r$/, '');
       this.buffer = this.buffer.subarray(at + 1);
       if (line.trim() === '') continue;
+      // #316 J103-AY (J103-AR M6): a line nested past `PARSE_JSON_DEPTH` is not read, on both
+      // runtimes: `-32700`, as a line that is not JSON (`mcpstdio._is_strict_json` refuses it too,
+      // where `json.loads` recursed to CPython's limit and its RecursionError ended the server).
+      if (nestedDeeperThan(line, PARSE_JSON_DEPTH)) {
+        this.refuse(PARSE_ERROR_FRAME);
+        continue;
+      }
       let parsed: unknown;
       try {
         parsed = JSON.parse(line);
@@ -242,7 +250,16 @@ export class RawStdioTransport implements Transport {
       // reference's SDK cannot read such a frame at all; `mcpstdio.py` answers it `-32600`
       // (the standard library CAN read it). The one exception is job65/#160's: a `tools/call`
       // carrying one in its arguments is refused BY NAME, which the server does here too.
-      if (LONE_ESCAPE.test(line) && holdsLoneSurrogate(parsed) && !refusedByName(line, parsed)) {
+      const lone = LONE_ESCAPE.test(line) && holdsLoneSurrogate(parsed);
+      const byName = lone && refusedByName(line, parsed);
+      if (lone && !byName) {
+        this.refuse(INVALID_REQUEST_FRAME);
+        continue;
+      }
+      // #316 J103-AY (J103-AR M6): the reference's SDK reads a frame with pydantic-core's parser,
+      // which refuses a value inside more than `SDK_READER_DEPTH` containers; `mcpstdio.py` then
+      // answers the JSON it could not read `-32600`. Measured, not forced: before, this read it.
+      if (!byName && sdkReaderRefuses(line)) {
         this.refuse(INVALID_REQUEST_FRAME);
         continue;
       }
@@ -309,6 +326,42 @@ export class RawStdioTransport implements Transport {
     const token = named === undefined ? undefined : this.newest.get(named);
     if (token !== undefined) note.params.requestId = token;
   }
+}
+
+/**
+ * The containers pydantic-core's JSON parser (jiter, `recursion_limit` 200 in pydantic-core
+ * 2.x) lets a value sit inside: a frame with a value inside 201 is refused "recursion limit
+ * exceeded" before the reference's SDK sees it (#316 J103-AY, measured on pydantic-core 2.50.5:
+ * 201 nested `[]` are read and 202 refused; 200 nested `[1]` read and 201 refused; objects alike).
+ */
+const SDK_READER_DEPTH = 200;
+
+/**
+ * Whether pydantic-core's parser refuses `line`, a text `JSON.parse` read: some value sits inside
+ * more than `SDK_READER_DEPTH` containers, that is, a container at that depth or deeper is not
+ * empty. Brackets inside strings are not counted.
+ */
+function sdkReaderRefuses(line: string): boolean {
+  if (line.split('[').length + line.split('{').length - 2 <= SDK_READER_DEPTH) return false;
+  let level = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line.charCodeAt(i);
+    if (c === 0x22) {
+      for (i += 1; i < line.length; i += 1) {
+        const d = line.charCodeAt(i);
+        if (d === 0x5c) i += 1;
+        else if (d === 0x22) break;
+      }
+    } else if (c === 0x5b || c === 0x7b) {
+      level += 1;
+      if (level > SDK_READER_DEPTH) {
+        let j = i + 1;
+        while (j < line.length && (line[j] === ' ' || line[j] === '\t' || line[j] === '\n' || line[j] === '\r')) j += 1;
+        if (line.charCodeAt(j) !== (c === 0x5b ? 0x5d : 0x7d)) return true;
+      }
+    } else if (c === 0x5d || c === 0x7d) level -= 1;
+  }
+  return false;
 }
 
 /** Only a line spelling a surrogate escape can hold a lone surrogate (`mcpstdio._ESCAPE`). */

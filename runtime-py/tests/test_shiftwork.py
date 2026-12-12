@@ -193,6 +193,40 @@ def test_clock_in_errors_on_unparseable_checkpoint(tmp_path):
     assert "not parseable as JSON" in r["reason"]
 
 
+_TOO_DEEP = "checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+
+
+@pytest.mark.parametrize("depth", [513, 1000, 9998, 20_000, 200_000])
+@pytest.mark.parametrize("shape", ["lists", "objects"])
+def test_a_checkpoint_nested_past_the_one_limit_is_refused_in_one_sentence(
+    tmp_path, example, depth, shape
+):
+    """F11 (#316 J103-A3): a checkpoint nested more than 512 levels is refused before it is parsed,
+    in one sentence, by clock_in, clock_out and status alike; Node answers the same. Until J103-A3
+    the answer was the interpreter's (RecursionError on 3.11-3.13 past its budget, 3.14 read it
+    and the schema refused) and Node's RangeError."""
+    inner = depth - 1  # the checkpoint object itself is one level
+    nest = "[" * inner + "]" * inner if shape == "lists" else '{"a":' * inner + "1" + "}" * inner
+    path = write_checkpoint(tmp_path, '{"x":' + nest + "," + json.dumps(example)[1:])
+    before = path.read_bytes()
+    assert ops.clock_in(str(path)) == {"result": "error", "reason": _TOO_DEEP}
+    assert ops.status(str(path)) == {"result": "error", "reason": _TOO_DEEP}
+    out = ops.clock_out(str(path), "U1", "done", {}, {"by": "x", "unit": "U1", "note": "n"}, {})
+    assert out == {"result": "error", "reason": _TOO_DEEP}
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("shape", ["lists", "objects"])
+def test_a_checkpoint_nested_512_levels_is_parsed(tmp_path, example, shape):
+    """F11's boundary (#316 J103-A3): 512 levels are read (the schema answers), 513 are not."""
+    inner = 511
+    nest = "[" * inner + "]" * inner if shape == "lists" else '{"a":' * inner + "1" + "}" * inner
+    path = write_checkpoint(tmp_path, '{"x":' + nest + "," + json.dumps(example)[1:])
+    r = ops.clock_in(str(path))
+    assert r["result"] == "error" and r["reason"] != _TOO_DEEP
+    assert "checkpoint invalid" in r["reason"]
+
+
 def test_clock_in_errors_on_schema_invalid_checkpoint(tmp_path, example):
     example["version"] = 2
     r = ops.clock_in(str(write_checkpoint(tmp_path, example)))
@@ -595,6 +629,53 @@ def test_briefed_reader_skips_lines_it_cannot_parse(tmp_path, example):
     assert r["result"] == "ok"
     last = Path(str(path) + ".log.jsonl").read_text(encoding="utf-8").splitlines()[-1]
     assert json.loads(last)["briefed"] is True
+
+
+@pytest.mark.parametrize("depth", [600, 20_000])
+def test_a_ledger_line_nested_past_512_is_skipped_like_junk(tmp_path, example, depth):
+    """M6 (#316 J103-AY): a ledger line nested past `PARSE_JSON_DEPTH` is not read, like a line
+    that is not JSON: a deep line after the brief does not stop it counting, and a deep brief
+    line is no brief. Until J103-AY the 20,000-deep line raised RecursionError out of clock_out
+    while Node read it, and a 600-deep brief line counted on both. Node answers the same."""
+    nest = "[" * (depth - 1) + "]" * (depth - 1)
+    path = write_checkpoint(tmp_path, example)
+    log = Path(str(path) + ".log.jsonl")
+    ops.clock_in(str(path))
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write('{"x":' + nest + "}\n")
+    r = ops.clock_out(str(path), "U3", "done", {}, {"unit": "U3", "outcome": "done"}, ACCOUNTING)
+    assert r["result"] == "ok"
+    assert json.loads(log.read_text(encoding="utf-8").splitlines()[-1])["briefed"] is True
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write('{"event": "brief", "unit": "U4", "x": ' + nest + "}\n")
+    r = ops.clock_out(str(path), "U4", "done", {}, {"unit": "U4", "outcome": "done"}, ACCOUNTING)
+    assert r["result"] == "ok"
+    assert json.loads(log.read_text(encoding="utf-8").splitlines()[-1])["briefed"] is False
+
+
+@pytest.mark.parametrize("depth", [513, 100_000])
+def test_a_tool_asset_nested_past_512_gives_the_unreadable_shape_refusal(
+    tmp_path, example, monkeypatch, depth
+):
+    """M6 (#316 J103-AY, driver: one answer on both): a `shiftwork_clock_out` manifest nested
+    past 512 is refused before it is parsed, so clock-out gives the existing refusal for a shape
+    it cannot read. Until J103-AY the 100,000-deep one raised RecursionError out of clock_out
+    (`_accounting_schema`) while Node read it and gave this refusal."""
+    pack = tmp_path / "pack"
+    shutil.copytree(assets_root(), pack)
+    tool = pack / "tools" / "shiftwork_clock_out.json"
+    text = tool.read_text(encoding="utf-8")
+    tool.write_text(
+        '{"zz": ' + "[" * (depth - 1) + "]" * (depth - 1) + ", " + text.lstrip()[1:],
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BANTAMKIT_ASSETS", str(pack))
+    path = write_checkpoint(tmp_path, example)
+    r = ops.clock_out(str(path), "U3", "done", {}, {"unit": "U3", "outcome": "done"}, ACCOUNTING)
+    assert r["result"] == "error"
+    assert r["reason"].startswith(
+        "cannot clock out: the shiftwork_clock_out tool asset cannot be read"
+    )
 
 
 def test_clock_in_unwritable_log_as_a_directory_still_returns_the_brief(tmp_path, example):

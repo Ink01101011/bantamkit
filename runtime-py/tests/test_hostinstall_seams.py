@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import random
+import shutil
 import sys
 import threading
 from pathlib import Path
@@ -29,13 +30,21 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def test_args_that_are_no_iterable_raise_cpythons_sentence(home: Path) -> None:
-    """`list(args)`, as the hand-written `entry_for` began (the spread says `Value after * must be
-    an iterable, not NoneType`); Node answers `args is not iterable`. Ruled different 2026-12-10
-    (J97-L): Python's sentence stays (`--suite install`, `install("cursor", null, null)`)."""
-    with pytest.raises(TypeError) as raised:
-        M.install("cursor", "/b", None)  # type: ignore[arg-type]
-    assert str(raised.value) == "'NoneType' object is not iterable"
+def test_a_command_or_args_of_the_wrong_type_raise_one_sentence(home: Path) -> None:
+    """J103-A2 (F8): a command that is not a string or args that are not a list raise `TypeError`
+    with `ARGS_REFUSAL` on both runtimes (`--suite install`, the `install(...)` direct calls),
+    after the host check and before anything is read or written. It was each runtime's own until
+    then (`'NoneType' object is not iterable` from `list(args)` here, `args is not iterable` on
+    Node; ruled different 2026-12-10, superseded by the 2026-12-11 definition), and a string or a
+    tuple of args installed here."""
+    for command, args in (("/b", None), (None, []), ("/b", "ab"), ("/b", ("a",)), ("/b", {"a": 1})):
+        with pytest.raises(TypeError) as raised:
+            M.install("cursor", command, args)  # type: ignore[arg-type]
+        assert type(raised.value) is TypeError
+        assert str(raised.value) == "install takes the command as a string and its args as a list"
+    assert not (home / ".cursor").exists()
+    with pytest.raises(M.InstallError):
+        M.install("nope", None, None)  # type: ignore[arg-type]
     assert M.entry_for("copilot", "c", ("a",)) == {"type": "stdio", "command": "c", "args": ["a"]}
 
 
@@ -501,6 +510,191 @@ def test_this_command_from_a_venv_names_the_venv_interpreter(
     assert M.this_command() == (str(base.resolve()), ["-m", "bantamkit.mcpserver"])
 
 
+def _fake_venv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
+    """A venv interpreter that is a link to a base one, as `this_command` reads it (J97-L). The
+    base is an empty file, so the import probe is answered here: it cannot import bantamkit (the
+    stale case); a test that wants the other answers sets `_base_can_import` itself."""
+    base = tmp_path / "base" / "python3"
+    base.parent.mkdir()
+    base.write_text("", encoding="utf-8")
+    link = tmp_path / "venv" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(base)
+    monkeypatch.setattr(sys, "argv", ["-m"])
+    monkeypatch.setattr(sys, "executable", str(link))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    monkeypatch.setattr(M, "_base_can_import", lambda _base: False)
+    return base, link
+
+
+def test_the_older_command_from_a_venv_is_the_base_interpreter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#316 J103-A5: what `this_command` wrote from a venv until J97-L, and nothing elsewhere."""
+    base, _link = _fake_venv(monkeypatch, tmp_path)
+    assert M._older_commands() == [(str(base.resolve()), ["-m", "bantamkit.mcpserver"])]
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "base"))
+    assert M._older_commands() == []
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    script = tmp_path / "venv" / "bin" / "bantamkit-mcp"
+    script.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    assert M._older_commands() == []
+    # J103-AX (J103-AR M1): a base interpreter that can import bantamkit wrote a working entry,
+    # and a probe with no answer is no older command either.
+    monkeypatch.setattr(sys, "argv", ["-m"])
+    for answer in (True, None):
+        monkeypatch.setattr(M, "_base_can_import", lambda _base, answer=answer: answer)
+        assert M._older_commands() == []
+
+
+@pytest.mark.parametrize("host", ["cursor", "copilot", "claude-desktop"])
+def test_an_entry_an_older_release_wrote_from_this_venv_is_replaced(
+    home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str
+) -> None:
+    """#316 J103-A5: the entry differs from this run's only in naming the base interpreter, so it
+    is ours and stale: replaced without `--force`, with one line saying so. Any other command, or
+    the base interpreter with other args, is refused as before."""
+    import os
+
+    base, link = _fake_venv(monkeypatch, tmp_path)
+    args = ["-m", "bantamkit.mcpserver"]
+    path = M.host_config_path(host)
+    key = M.config_key(host)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    older = M.entry_for(host, str(base.resolve()), args)
+    path.write_text(json.dumps({key: {"bantamkit": older}}), encoding="utf-8")
+    report = M.install(host, os.path.abspath(link), args)
+    assert (
+        "  upgrade: replaced the entry an older bantamkit wrote here, which ran "
+        + str(base.resolve())
+    ) in report.splitlines()
+    assert json.loads(path.read_text(encoding="utf-8"))[key]["bantamkit"] == M.entry_for(
+        host, os.path.abspath(link), args
+    )
+    # J103-AX (J103-AR m5): `--force` only lifts the refusal; over the stale entry the report still
+    # says what was replaced, in the same line (docs/install.md).
+    path.write_text(json.dumps({key: {"bantamkit": older}}), encoding="utf-8")
+    forced = M.install(host, os.path.abspath(link), args, True)
+    assert (
+        "  upgrade: replaced the entry an older bantamkit wrote here, which ran "
+        + str(base.resolve())
+    ) in forced.splitlines()
+    stale = str(base.resolve())
+    others = (M.entry_for(host, "/usr/bin/python3", args), M.entry_for(host, stale, []))
+    for other in others:
+        path.write_text(json.dumps({key: {"bantamkit": other}}), encoding="utf-8")
+        with pytest.raises(M.InstallError, match="different settings"):
+            M.install(host, os.path.abspath(link), args)
+    # J103-AX (J103-AR M1): the same bytes, when the base interpreter can import bantamkit, are the
+    # entry this release writes from it (or a person wrote): refused as any other entry is.
+    monkeypatch.setattr(M, "_base_can_import", lambda _base: True)
+    seeded = json.dumps({key: {"bantamkit": older}})
+    path.write_text(seeded, encoding="utf-8")
+    with pytest.raises(M.InstallError, match="different settings"):
+        M.install(host, os.path.abspath(link), args)
+    assert path.read_text(encoding="utf-8") == seeded
+
+
+def _user_site(base: str, home: Path) -> Path:
+    """The user site-packages `base` reads under `home` (asked of `base` itself, `-E`)."""
+    import subprocess
+
+    done = subprocess.run(
+        [base, "-E", "-c", "import site; print(site.getusersitepackages())"],
+        env={"HOME": str(home), "USERPROFILE": str(home), "PATH": "/usr/bin:/bin"},
+        check=True, capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )
+    site = Path(done.stdout.strip())
+    assert site.is_relative_to(home), site
+    return site
+
+
+def test_the_base_probe_answers_from_the_interpreters_own_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#316 J103-AX (J103-AR M1): `_base_can_import` runs the real base interpreter once, bounded,
+    under a scratch HOME. Not found: `False`, even with `PYTHONPATH` naming this package's source
+    and the working directory holding a `bantamkit` (a host passes neither). Found in the user's
+    site-packages under that HOME (an empty package: `find_spec` reads none of it): `True`. No
+    interpreter, or one that exits otherwise: `None`."""
+    base = getattr(sys, "_base_executable", sys.executable)
+    home = tmp_path / "home"
+    home.mkdir()
+    cwd = tmp_path / "cwd"
+    (cwd / "bantamkit").mkdir(parents=True)
+    (cwd / "bantamkit" / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("PYTHONPATH", str(Path(M.__file__).resolve().parent.parent))
+    monkeypatch.chdir(cwd)
+    assert M._base_can_import(base) is False
+    package = _user_site(base, home) / "bantamkit"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    assert M._base_can_import(base) is True
+    assert M._base_can_import(str(tmp_path / "no-such-python")) is None
+    false = shutil.which("false")
+    if false is not None:
+        assert M._base_can_import(false) is None
+
+
+def test_a_real_venv_migrates_the_entry_its_base_interpreter_wrote(tmp_path: Path) -> None:
+    """#316 J103-A5, end to end: a real scratch venv (no pip; this test's own site-packages through
+    a `.pth`), a scratch HOME, `python -m bantamkit.mcpserver --install cursor`. The entry 5dd8f340
+    wrote from that venv (the resolved base interpreter, J97-L's defect) is replaced with no
+    `--force`; an entry naming any other interpreter is still refused, and the file kept."""
+    import os
+    import subprocess
+    import sysconfig
+
+    venv = tmp_path / "venv"
+    subprocess.run(
+        [getattr(sys, "_base_executable", sys.executable), "-m", "venv", "--without-pip", venv],
+        check=True,
+        timeout=120,
+    )
+    python = venv / "bin" / "python"
+    site = subprocess.run(
+        [str(python), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+        check=True, capture_output=True, text=True, encoding="utf-8", timeout=60,
+    ).stdout.strip()
+    Path(site, "zz-deps.pth").write_text(sysconfig.get_paths()["purelib"] + "\n", encoding="utf-8")
+    src = str(Path(M.__file__).resolve().parent.parent)
+    real = os.path.realpath(python)
+    assert real != str(python)
+    # J103-AX (J103-AR M1): the third run's base interpreter can import bantamkit (a user-site
+    # package under that run's HOME), so the entry it names works and is refused as any other.
+    runs = ((real, 0, False), ("/usr/bin/python3", 1, False), (real, 1, True))
+    for command, want, user_site in runs:
+        home = tmp_path / f"home-{want}-{user_site}"
+        (home / ".cursor").mkdir(parents=True)
+        if user_site:
+            package = _user_site(real, home) / "bantamkit"
+            package.mkdir(parents=True)
+            (package / "__init__.py").write_text("", encoding="utf-8")
+        cfg = home / ".cursor" / "mcp.json"
+        older = {"command": command, "args": ["-m", "bantamkit.mcpserver"]}
+        seeded = json.dumps({"mcpServers": {"bantamkit": older}})
+        cfg.write_text(seeded, encoding="utf-8")
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "USERPROFILE": str(home)}
+        env["PYTHONPATH"] = src
+        done = subprocess.run(
+            [str(python), "-B", "-m", "bantamkit.mcpserver", "--install", "cursor"],
+            cwd=home, env=env, capture_output=True, text=True, encoding="utf-8", timeout=120,
+        )
+        assert done.returncode == want, done.stderr
+        if want == 0:
+            line = f"  upgrade: replaced the entry an older bantamkit wrote here, which ran {real}"
+            assert line in done.stdout.splitlines()
+            entry = json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["bantamkit"]
+            assert entry == {"command": str(python), "args": ["-m", "bantamkit.mcpserver"]}
+        else:
+            assert "different settings" in done.stderr
+            assert cfg.read_text(encoding="utf-8") == seeded
+
+
 def _walk_deeper_than(text: str, limit: int) -> bool:
     """The character walk `_nested_deeper_than` was until J97-X: the reference it is held to."""
     depth = 0
@@ -522,6 +716,20 @@ def _walk_deeper_than(text: str, limit: int) -> bool:
         elif char in "]}":
             depth -= 1
     return False
+
+
+def test_the_depth_scan_and_limit_are_the_compiled_jsondepth_ones() -> None:
+    """#316 J103-AY: one source for the host-file prescan on both runtimes. The hand-written twin
+    of the Node walk (and its own 988) gave way to `jsondepth.ts`'s `nestedDeeperThan` and
+    `HOST_FILE_DEPTH`, compiled; `hostinstallseams.ts` imports the same two."""
+    from bantamkit._generated import jsondepth
+
+    assert M._nested_deeper_than is jsondepth.nested_deeper_than
+    assert M._DEPTH_LIMIT == jsondepth.HOST_FILE_DEPTH == 988
+    seams = Path(__file__).resolve().parents[2] / "runtime-ts" / "src" / "hostinstallseams.ts"
+    source = seams.read_text(encoding="utf-8")
+    assert "import { HOST_FILE_DEPTH, nestedDeeperThan } from './jsondepth.js';" in source
+    assert "function nestedDeeperThan" not in source and "DEPTH_LIMIT = " not in source
 
 
 def test_the_depth_scan_answers_what_the_character_walk_answered() -> None:

@@ -293,6 +293,14 @@ function runNode(store, request) {
         const [query, stamp] = call.args;
         const out = mem.recallOutcome(unb64(query), null, 0.0, stamp);
         results.push({ reply: b64(out.reply), status: out.status, repaired: mem.repaired });
+      } else if (call.op === 'memory_recall_bare') {
+        // C8 (#316 J103-A3): `Memory.recall()` with no argument at all, as an untyped caller
+        // writes it. Until J103-A3 the query had no default and this reached `pyStrip(undefined)`.
+        const mem = new request.component.Memory(request.root, {
+          ...(request.index_budget === null ? {} : { indexBudget: request.index_budget }),
+          ...(request.k === null ? {} : { k: request.k }),
+        });
+        results.push({ hits: mem.recall().length });
       } else {
         throw new Error(`unknown call op ${call.op}`);
       }
@@ -889,6 +897,16 @@ function scenarios(ctx, real) {
  * move HOME — without this, every such call here would write the operator's real home. The
  * reference children inherit it (`runPython` spreads `process.env`).
  */
+/** J103-AR m1's five, and CPython 3.12's words for them on macOS (`os.strerror`, measured). */
+const M1_NAMES = ['EDQUOT', 'EXDEV', 'ETXTBSY', 'EBUSY', 'EAGAIN'];
+const M1_LITERAL = (path) => [
+  `[Errno 69] Disc quota exceeded: '${path}'`,
+  `[Errno 18] Cross-device link: '${path}'`,
+  `[Errno 26] Text file busy: '${path}'`,
+  `[Errno 16] Resource busy: '${path}'`,
+  `[Errno 35] Resource temporarily unavailable: '${path}'`,
+];
+
 export async function run(ctx) {
   const was = [process.env.HOME, process.env.USERPROFILE];
   const home = join(ctx.scratch, 'store-home');
@@ -1227,6 +1245,11 @@ async function runIn(ctx, home) {
       save('project', 'empty-kw', 'keywords given but empty', 'b', [], []),
     ]);
     cases.push({ name: '#199 keywords: save, lookup, stamping recall, memory_save — answers, side to side', kind: 'json', expected: a.py, actual: a.nd });
+    // C8 (#316 J103-A3): `Memory.recall()` with no argument is the query's `null` default on both:
+    // the one MemoryValidationError sentence, on a store with facts in it.
+    const bare = runBoth({}, [save('project', 'one-fact', 'a fact to find', 'body'), { op: 'memory_recall_bare', args: [] }]);
+    cases.push({ name: 'C8 Memory.recall() with no argument — answers, side to side', kind: 'json', expected: bare.py, actual: bare.nd });
+    cases.push({ name: 'C8 LITERAL: Memory.recall() with no argument is the needs-a-query refusal', kind: 'json', expected: { type: 'MemoryValidationError', message: 'memory_recall needs a query or a file.' }, actual: bare.nd[1]?.error ? { type: bare.nd[1].error.type, message: unb64(bare.nd[1].error.message) } : bare.nd[1] });
     cases.push({ name: '#199 keywords: save, lookup, stamping recall, memory_save — tree, side to side', kind: 'bytes', expected: manifest(a.roots.py), actual: manifest(a.roots.node) });
     // #199 D5: the stamping recall no longer rewrites the file (WAS `last_recalled: '${TODAY}'`
     // here, and the case name said "kept by the stamp"); its use is a ledger line, below.
@@ -2339,6 +2362,55 @@ async function runIn(ctx, home) {
       missing: strerror.missing,
     },
   });
+
+  // J103-AY (J103-AR m1): every errno this CPython names, raised by `open()` as libuv reports it
+  // (`<CODE>: <description>, open '<p>'`), against CPython's `str(OSError)` and class. On macOS
+  // every name compares; elsewhere the names the port's tables carry for that platform, and for
+  // the rest only that the code is not printed twice (glibc's wordings are unmeasured here).
+  {
+    const path = '/no/such/dir/f.txt';
+    const ref = ctx.runPython(REF, { op: 'oserrors', path }).errors;
+    const known = (name) => process.platform === 'darwin' || pyfs.STRERROR_NAMES.includes(name);
+    const nodeSide = {};
+    const pySide = {};
+    for (const [name, [number, cls, text]] of Object.entries(ref)) {
+      const libuv = Object.assign(new Error(`${name}: some description, open '${path}'`), {
+        errno: -number,
+        code: name,
+        syscall: 'open',
+        path,
+      });
+      const e = pyfs.asPyOSError(libuv);
+      const got = [e.errno, e.name, pyfs.pyOSErrorMessage(libuv)];
+      if (known(name)) {
+        nodeSide[name] = got;
+        pySide[name] = [number, cls, text];
+      } else {
+        nodeSide[name] = !got[2].includes(`${name}: ${name}`) && !got[2].includes(`${name}: some`);
+        pySide[name] = true;
+      }
+    }
+    cases.push({
+      name: 'str(OSError) and its class for every errno CPython names, raised by open()',
+      kind: 'json',
+      expected: pySide,
+      actual: nodeSide,
+    });
+    cases.push(
+      {
+        name: 'str(OSError) for EDQUOT, EXDEV, ETXTBSY, EBUSY, EAGAIN against a literal (macOS) — the reference',
+        kind: 'json',
+        expected: process.platform === 'darwin' ? M1_LITERAL(path) : null,
+        actual: process.platform === 'darwin' ? M1_NAMES.map((n) => ref[n]?.[2] ?? null) : null,
+      },
+      {
+        name: 'str(OSError) for EDQUOT, EXDEV, ETXTBSY, EBUSY, EAGAIN against a literal (macOS) — the port',
+        kind: 'json',
+        expected: process.platform === 'darwin' ? M1_LITERAL(path) : null,
+        actual: process.platform === 'darwin' ? M1_NAMES.map((n) => (n in ref ? nodeSide[n]?.[2] : null)) : null,
+      },
+    );
+  }
 
   // The utf-8 decoder's message, over the corpus its rules were derived from.
   const seqs = [];

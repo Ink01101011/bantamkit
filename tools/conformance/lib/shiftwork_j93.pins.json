@@ -681,16 +681,6 @@
    "error: unit B reviews A, which was dropped; remove it from reviews or restore it"
   ]
  ],
- "ruled/checkpoint-nested-20000-deep": [
-  [
-   0,
-   {
-    "<=3.13": "RAISE RecursionError",
-    ">=3.14": "error: checkpoint invalid: JSON does not match schema at 'root': [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[…(39800 more) is not of type 'object'"
-   },
-   "RAISE RangeError"
-  ]
- ],
  "settled/agreements-a-list-of-a-number": [
   [
    0,
@@ -2109,6 +2099,48 @@
   [
    0,
    "error: follow-up F1 names brief briefs/there/, which is not a file"
+  ]
+ ],
+ "settled/checkpoint-nested-20000-deep": [
+  [
+   0,
+   "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+  ],
+  [
+   1,
+   "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+  ],
+  [
+   2,
+   "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+  ]
+ ],
+ "settled/checkpoint-nested-513-deep-lists": [
+  [
+   0,
+   "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+  ],
+  [
+   1,
+   "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+  ],
+  [
+   2,
+   "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+  ]
+ ],
+ "settled/checkpoint-nested-513-deep-objects": [
+  [
+   0,
+   "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+  ],
+  [
+   1,
+   "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
+  ],
+  [
+   2,
+   "error: checkpoint is nested too deeply (more than 512 levels), so this refuses to read it"
   ]
  ],
  "j101/draft-working-directory-checkpoint-dot": [

@@ -163,10 +163,11 @@ const DIVERGENT = new Map([
 ]);
 
 // Both sides RAISE, in the same words: the reference's `_read`/`_parse` catch only what they
-// word, and an XML declaration naming no codec (`LookupError`) escapes on both. A corrupt
-// deflate stream (`zlib.error`) and a stream that ends early (`BadZipFile` off the CRC) were
-// here until review round 3; `_read` now words both as the damaged-member sentence.
-const RAISED = new Map([['bogus-encoding.docx', 'LookupError']]);
+// word. A corrupt deflate stream (`zlib.error`) and a stream that ends early (`BadZipFile` off
+// the CRC) were here until review round 3; `_read` now words both as the damaged-member
+// sentence. An XML declaration naming no codec (`bogus-encoding.docx`, `LookupError`) was here
+// until #316 J103-AY (J103-AR M3): both now refuse it in one sentence naming the label.
+const RAISED = new Map();
 
 test('every fixture the reference reads or refuses gets the same bytes from the port', () => {
   assert.equal(expected.size, Object.keys(paths).length, 'one Python line per fixture');

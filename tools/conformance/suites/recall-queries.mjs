@@ -713,7 +713,8 @@ export async function run(ctx) {
   // `JSON.parse` nests (the sidecar's own three objects included), and past that throws the
   // RangeError node throws past its stack, which the compiled `catch` sees. So past 512 and past
   // node's stack both answer as no sidecar (AGREEING cases below), and between 512 and node's cold
-  // limit node reads and python does not: RULED different at 513, the first depth past python's.
+  // limit node read and python did not: RULED different at 513 until #316 J103-A3 (F11), which made
+  // node's `parseJson` stop at the same 512 (`PARSE_JSON_DEPTH`), so 513 is now AGREEING too.
   // At 512 both read (AGREEING): the boundary is pinned from both sides, on every CPython.
   {
     const DEEP = [8500, 20000, 100000];
@@ -755,23 +756,17 @@ export async function run(ctx) {
       cases.push({ name: `sidecar/nested: J89-5e read of a sidecar nested ${LIMIT} deep in ${shape} (python's limit) — python against node`, kind: 'json', expected: pr[k], actual: nr[k] });
       cases.push(...literalCases(view(pr[k]), view(nr[k]), `sidecar/nested: LITERAL J89-5e a sidecar nested ${LIMIT} deep in ${shape} reads its well-formed entries`, [['a', ['ok']]]));
     }
+    // F11 (#316 J103-A3): Node's `parseJson` reads at most the same 512 (`PARSE_JSON_DEPTH`), so
+    // the J89-5d/5e ruling at 513 is closed: both read the sidecar as malformed, on every CPython.
     cases.push({
-      name: `ruling: sidecar/nested — read of a sidecar nested ${LIMIT + 1} deep (between python's limit of ${LIMIT} and node's stack)`,
+      name: `sidecar/nested: F11 read of a sidecar nested ${LIMIT + 1} deep (past the one fixed limit of ${LIMIT}) — python against node`,
       kind: 'json',
       expected: { lists: view(pr[pastA]), objects: view(pr[pastO]) },
       actual: { lists: view(nr[pastA]), objects: view(nr[pastO]) },
-      ruling:
-        'J89-5d and J89-5e, the orchestrator: python\'s parse_json reads at most 512 deep, a limit ' +
-        'of its own, because json.loads\'s moves with the CPython version (3.11: the recursion ' +
-        'limit less the caller\'s frames, 978 on the MCP path; 3.12 and 3.13: ~9,994; 3.14: none). ' +
-        'Node\'s parseJson is a recursive descent whose limit is its stack (1,562 cold, 6,902 ' +
-        'optimised, measured on macOS arm64, Node 26), an implementation limit and not a contract. ' +
-        'Between the two, node reads the sidecar\'s well-formed entries and python reads it as ' +
-        'malformed. Past node\'s stack the two agree (the cases above). docs/porting.md, divergence table.',
     });
     cases.push(
       { name: `sidecar/nested: LITERAL J89-5e python reads a sidecar nested ${LIMIT + 1} deep as no sidecar`, kind: 'json', expected: { lists: [], objects: [] }, actual: { lists: view(pr[pastA]), objects: view(pr[pastO]) } },
-      { name: `sidecar/nested: LITERAL J89-5e node reads a sidecar nested ${LIMIT + 1} deep`, kind: 'json', expected: { lists: [['a', ['ok']]], objects: [['a', ['ok']]] }, actual: { lists: view(nr[pastA]), objects: view(nr[pastO]) } },
+      { name: `sidecar/nested: LITERAL F11 node reads a sidecar nested ${LIMIT + 1} deep as no sidecar`, kind: 'json', expected: { lists: [], objects: [] }, actual: { lists: view(nr[pastA]), objects: view(nr[pastO]) } },
     );
 
     // Every caller on the path, past both limits: coverage, the missing list and a write over a

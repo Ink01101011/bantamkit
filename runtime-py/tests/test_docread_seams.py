@@ -76,6 +76,8 @@ const tree = (root) => {
 };
 const shape = (v) => {
   if (v instanceof Uint8Array) return { b: Buffer.from(v).toString('base64') };
+  // J103-A4: `pyInt` past 2**53 is a bigint, written as the exact integer `json.loads` reads.
+  if (typeof v === 'bigint') return JSON.rawJSON(v.toString());
   if (v instanceof Map) return { map: [...v.entries()].map(([k, x]) => [k, shape(x)]) };
   if (v instanceof s.XmlElement) return tree(v);
   if (Array.isArray(v)) return v.map(shape);
@@ -173,14 +175,6 @@ def _raised(error: BaseException) -> dict:
 _SAME_CLASS = {("BinasciiError", "Error"), ("BinasciiError", "ValueError")}
 
 
-def _quoted_key_error(n_cls: str, n_msg: str, p_cls: str, p_msg: str) -> bool:
-    """`ZipReader.read` / `declaredSize` of a missing member: the Python half restates
-    `zipfile`'s `KeyError` as a `RangeError` from the KeyError's `str`, which wraps the sentence in
-    double quotes; Node's sentence is bare. Unobservable in the reader, which asks `has` before a
-    read and catches only the class (`isUnreadableOptional`); held to exactly this difference."""
-    return n_cls == p_cls == "RangeError" and p_msg == f'"{n_msg}"'
-
-
 def _same(node, python) -> bool:
     if node == python:
         return True
@@ -189,8 +183,6 @@ def _same(node, python) -> bool:
     if set(node) != {"raised"} or set(python) != {"raised"}:
         return False
     (n_cls, n_msg), (p_cls, p_msg) = node["raised"], python["raised"]
-    if _quoted_key_error(n_cls, n_msg, p_cls, p_msg):
-        return True
     return (n_cls, p_cls) in _SAME_CLASS and n_msg == p_msg
 
 
@@ -281,7 +273,12 @@ _WS = [
     "a b", " a  b ", "a\tb\nc\x0bd\x0ce\rf", "a\x1cb\x1dc\x1ed\x1fe", "a\x85b", "a b c",
     "a　b", "a​b", "a b", "a\r\nb\n\rc", "line\n", "\n\n", "a\x1c\x1d",
 ]
-_INTS = ["0", "007", "-1", "--1", "+1", " 1", "1 ", "1_0", "١٢", "x", "", "-", "1" * 4301, "9" * 30]
+_INTS = [
+    "0", "007", "-1", "--1", "+1", " 1", "1 ", "1_0", "١٢", "x", "", "-", "1" * 4301, "9" * 30,
+    # J103-A4 (U5): either side of 2**53, both signs, and the 4,300-digit cap.
+    "9007199254740991", "9007199254740992", "9007199254740993", "-9007199254740993",
+    "18446744073709551616", "1" * 4300, "-" + "9" * 4300,
+]
 _HEADS = [
     "<!DOCTYPE html>", "<!doctype\nhtml>", "<html>", "<HTML lang=en>", "<htmlx>", "<head>",
     "<body>", "<bodyx", "x" * 3000 + "<html>", "<p>no</p>", "<html_>", "<htmlé>",
@@ -301,6 +298,18 @@ _UU_BODIES = [
 ]
 _XML = [
     b"<a/>", b'<a x="1" y="2"><b>t</b>tail<c/></a>', b"<?xml version='1.0'?><r>&lt;&amp;</r>",
+    # J103-AY (J103-AR m3): an undefined entity, in text and in an attribute, and an entity
+    # literal whose quote is never closed: expat's words on both sides.
+    b"<a>&d;</a>", b'<a b="&d;"/>', b"<!DOCTYPE a [<!ENTITY e \"x'>]><a>&e;</a>",
+    b"<!DOCTYPE a [<!ENTITY e 'x\">]><a/>", b'<!DOCTYPE a [<!ENTITY e "x]><a/>',
+    b'<!DOCTYPE a SYSTEM "x><a/>',
+    # J103-AY: a byte map expat converts itself keeps its 1,024-byte default-handler chunks (an
+    # `&` at 1,024 bytes into an entity literal), as before M3's routing.
+    *(_CHUNK_KOI8 := [
+        b'<?xml version="1.0" encoding="%s"?><!DOCTYPE a [<!ENTITY d "x"><!ENTITY e "' % label
+        + b"y" * 1023 + b'&d;">]><a>&e;</a>'
+        for label in (b"koi8-r", b"iso-8859-5", b"cp437")
+    ]),
     b'<w:d xmlns:w="urn:w"><w:p><w:t>hi</w:t></w:p></w:d>', b"<a>caf\xc3\xa9</a>", b"<a><b></a>",
     b"", b"<a>&#x41;&#66;</a>", b"<r><![CDATA[x<y]]></r>",
     # J98-2, the G8 XML rulings (DX1-DX7), both sides alike since: expat's comment rule, the
@@ -317,6 +326,16 @@ _XML = [
     b'<?xml version="1.0" encoding="ms932"?><a>a\x7f</a>',
     b'<?xml version="1.0" encoding="windows-874"?><a>\xe4\x81</a>',
     b'<?xml version="1.0" encoding="UTF-7"?><a/>',
+    # J103-A4 (U5): the reserved target in each case at each place expat words differently.
+    *(
+        doc % pi
+        for pi in (b"<?XML x?>", b"<?Xml?>", b"<?xml x?>", b"<?xml?>")
+        for doc in (
+            b"%s<a/>", b" %s<a/>", b"<!--c-->%s<a/>", b"<!DOCTYPE a [%s]><a/>", b"<a>%s</a>",
+            b"<a><b>x%s</b></a>", b"<a/>%s", b"<a/> %s",
+            b'<!DOCTYPE a [<!ENTITY e "%s">]><a>&e;</a>',
+        )
+    ),
 ]
 _HTML = [
     "<p>a</p><p>b</p>", "<table><tr><td>1</td><td>2</td></tr></table>", "x<br>y",
@@ -433,6 +452,16 @@ _DOCS = [
 _TEXT_FILES = ["", "a", "a\n", "a\r\n", "a\r\nb\rc\n\n", "\n", "\r", "x\n\r\n", "😀\n\x85\u2028y"]
 
 
+_M3_LABELS = [
+    "UTF-8", "ISO-8859-1", "US-ASCII", "GB18030", "EUC-KR", "ks_c_5601-1987",
+    "windows-949", "korean", "utf8", "u8", "utf_8", "utf-8-sig", "cp65001", "latin1", "koi8-r",
+    "mac-roman", "cp1252", "iso-8859-15", "tis-620", "cp037", "cp864", "mac_arabic", "cp932",
+    "cp936", "utf-32", "UTF-7", "utf16", "iso-2022-jp", "hz", "unicode_escape", "charmap",
+    "base64", "idna", "punycode", "undefined", "mbcs", "x-cp1252", "unicode11utf8", "x-made-up",
+]  # fmt: skip
+_M3_EUC_KR = frozenset({"EUC-KR", "ks_c_5601-1987", "windows-949", "korean"})
+
+
 def _cases() -> list:
     cases: list = []
     cases += [["bytesRepr", [_b(b)]] for b in _BYTES]
@@ -468,6 +497,15 @@ def _cases() -> list:
     cases += [["a2bUu", [_b(b)]] for b in _UU]
     cases += [["decodeUu", [_b(b)]] for b in _UU_BODIES]
     cases += [["parseXml", [_b(b)]] for b in _XML]
+    # J103-AY (J103-AR M3): a declared encoding answers alike under every kind of name: expat's own,
+    # the DX5 routing (GB18030, EUC-KR), UTF-8's other names, a byte map expat accepts or refuses,
+    # a multi-byte, stateful or transform codec, a WHATWG-only label and a name no codec knows.
+    # A lone 0x81 under an EUC-KR label is the table residue (job E2, pinned in `--suite docread`).
+    for label in _M3_LABELS:
+        bodies = (b"abc", b"\xe9", b"\xc3\xa9", b"\xc7\xcf", b"\x81")
+        for body in bodies[:4] if label in _M3_EUC_KR else bodies:
+            data = b'<?xml version="1.0" encoding="' + label.encode() + b'"?><a>' + body + b"</a>"
+            cases += [["parseXml", [_b(data)]]]
     # J98-X: G8 DX2 (ruled "Python": an iterative walk; Node must not overflow): each walk the
     # reader runs over a part, on a tree 30,000 elements deep.
     deep = "<x>" * 30000 + "</x>" * 30000
@@ -497,6 +535,9 @@ def _cases() -> list:
     cases += [["zip", [_b(good), "has", n]] for n in ("d/a.xml", "nope")]
     cases += [["zip", [_b(good), "declaredSize", n]] for n in ("x.bin", "nope")]
     cases += [["zip", [_b(good), "read", n]] for n in ("d/a.xml", "x.bin", "nope")]
+    # J103-A4 (U5): the KeyError's `str` quotes the sentence, whichever quote the name takes.
+    for name in ("it's", "a\"b'c", "\u00e9\\x"):
+        cases += [["zip", [_b(good), "read", name]], ["zip", [_b(good), "declaredSize", name]]]
     cases += [["zip", [_b(stored), "read", "s.txt"]], ["zip", [_b(b"not a zip"), "namelist"]]]
     # J98-2 (G8 DZ1-DZ3, ruled 2026-12-10): the local-header name check, the NUL cut and a name
     # flagged UTF-8 that is not, each on the `ZipReader` row's two halves.
@@ -529,22 +570,11 @@ def _j98_zips() -> list[tuple[bytes, list[list]]]:
 
 
 # Seam answers this probe found differing between the two halves, each kept per side by the seam
-# (no Python answer moves without a ruling) and reported UNRULED:
-KNOWN: set[str] = {
-    # `pyInt` past 2**53: Node's number is a float, Python's `int()` exact. Unobservable in the
-    # reader: every use (`numFmtId`, a style index, a shared-string index, a part key) is a
-    # lookup both sides miss at that size, and none is printed.
-    "pyInt('999999999999999999999999999999',): node 1e+30 python 999999999999999999999999999999",
-    # J98-X, seen once the probe compared a raise's sentence: `<?XML x?>` (G8 DX4's reserved target
-    # in another case) is refused by both halves as an `XmlParseError`, in expat's words on Python
-    # and the port's own on Node. Unobservable in the reader: `parsePart` words the refusal with
-    # no parser phrase, on purpose (docread.ts), and every other caller only catches the class.
-    "parseXml({'b': 'PD9YTUwgeD8+PGEvPg=='},): node {'raised': ['XmlParseError', 'XML or text "
-    "declaration not at start of entity']} python {'raised': ['XmlParseError', 'not well-formed "
-    "(invalid token)']}",
-    # (Until J98-2 also `relsMemberOf` of a member named with `.` / `..` segments, found by
-    # J96-4: ruled "Node" by the owner on 2026-12-10, both halves answer alike since.)
-}
+# (no Python answer moves without a ruling) and reported UNRULED. None since J103-A4 (J102-A U5):
+# `pyInt` past 2**53 is exact on Node too (a bigint), Node refuses a reserved `<?XML?>` target in
+# expat's words, and a missing zip member's message is the KeyError's quoted `str` on both
+# (until then `_quoted_key_error` excused exactly that).
+KNOWN: set[str] = set()
 
 
 def test_every_seam_answers_the_same_on_both_sides():
@@ -1011,3 +1041,14 @@ def test_an_optional_member_forgives_every_error_the_hand_written_reader_forgave
     `(ET.ParseError, KeyError, OSError, RuntimeError, zipfile.BadZipFile, zlib.error)`."""
     assert A.doc_is_unreadable_optional(error) is True
     assert A.doc_is_unreadable_optional(ValueError("x")) is False
+
+
+def test_a_byte_map_expat_converts_keeps_its_chunked_literals() -> None:
+    """J103-AY: the documents M3's first routing moved on both sides at once (252 of A4's calls):
+    expat converts a byte map itself, so an `&` 1,024 bytes into a literal is refused as before."""
+    from bantamkit._generated._ts2py_adapters import DocXmlParseError, doc_parse_xml
+
+    for body in _CHUNK_KOI8:
+        with pytest.raises(DocXmlParseError) as caught:
+            doc_parse_xml(body)
+        assert str(caught.value).startswith('undefined entity &d;"'), str(caught.value)

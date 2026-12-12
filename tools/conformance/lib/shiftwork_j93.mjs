@@ -446,7 +446,8 @@ for (const [label, target, files] of [
  *         holding NUL is `not a file`; a follow-up depends_on or touches that is a string is
  *         refused by the schema, never iterated as characters; agreements whose adopt is not a
  *         list of strings, or whose retire is not a list, are refused by name.
- *   10    the 20,000-deep checkpoint stays different, as a documented ruling (docs/porting.md).
+ *   10    the 20,000-deep checkpoint: a documented ruling until #316 J103-A3 (F11), now refused on
+ *         both before either parser recurses, past the one fixed depth (`PARSE_JSON_DEPTH`, 512).
  *   11-14, 16  a NUL or a lone surrogate in a checkpoint path, a relay probe, a drafted brief's
  *         text or a drafted path: a refusal sentence, never an exception, never a U+FFFD name.
  *   15    the ledger keeps `1.0`, `[1, 2.0]` and integers past 2**53 on Node, as Python reads them.
@@ -460,9 +461,6 @@ for (const [label, target, files] of [
  * cap, a follow-up depends_on or touches item that is not a string, a relay probe holding a NUL or
  * a lone surrogate added at clock_out), at the end of the block, red against ebe23bbb.
  */
-/** The ruling that keeps group 10 different; the row is in docs/porting.md. */
-export const NESTED_RULING =
-  '#316 G5 (J93-2) a checkpoint nested past both parsers\' limits: Python raises RecursionError, Node RangeError (host- and version-dependent; docs/porting.md)';
 const settled = (name, spec) => add({ name: `settled/${name}`, agree: true, ...spec });
 const out1 = (over = {}) => OUT('N1', 'done', over);
 {
@@ -513,13 +511,21 @@ const out1 = (over = {}) => OUT('N1', 'done', over);
     settled(`agreements-${k}`, { files: ckpt(baseDoc()), calls: [out1({ agreements: J(v) }), ST()] });
   }
 
-  // group 10: a checkpoint that nests 20,000 arrays -- RULED, not settled (docs/porting.md)
-  add({
-    name: 'ruled/checkpoint-nested-20000-deep',
-    ruled: NESTED_RULING,
-    files: { 'checkpoint.json': Buffer.from(`${'['.repeat(20000)}${']'.repeat(20000)}`).toString('base64') },
-    calls: [ST()],
-  });
+  // group 10: a checkpoint nested past the one fixed depth (#316 J103-A3, F11; RULED different
+  // until then: Python raised RecursionError, or read it on 3.14, and Node RangeError). Past 512
+  // levels, the top-level value counted, every tool refuses it in one sentence before either
+  // parser recurses; at 512 it is read and the schema answers. Lists and objects, 513 and 20,000.
+  const deepList = (n) => `${'['.repeat(n)}${']'.repeat(n)}`;
+  const deepObj = (n) => `${'{"k":'.repeat(n - 1)}{}${'}'.repeat(n - 1)}`;
+  for (const [label, text] of [
+    ['checkpoint-nested-20000-deep', deepList(20000)],
+    ['checkpoint-nested-513-deep-lists', deepList(513)],
+    ['checkpoint-nested-513-deep-objects', deepObj(513)],
+    ['checkpoint-nested-512-deep-lists', deepList(512)],
+    ['checkpoint-nested-512-deep-objects', deepObj(512)],
+  ]) {
+    settled(label, { files: { 'checkpoint.json': b64(text) }, calls: [ST(), IN(), out1()] });
+  }
 
   // group 11: a path no filesystem call accepts, on every tool that takes one
   const every = [ST(), PL(), IN(), out1()];

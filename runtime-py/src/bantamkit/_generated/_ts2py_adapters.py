@@ -2,6 +2,7 @@
 # Every name here is declared in tools/ts2py-bantamkit/ts2py.toml with the reason it is faithful,
 # and RULES.md (Adapters) records how each was measured. Nothing else may be imported this way.
 # Shipped form (J90-P2): comments are in tools/ts2py/python/ts2py/ and tools/ts2py-bantamkit/.
+import codecs as _codecs
 import datetime as _datetime
 import errno as _errno
 import fnmatch as _fnmatch
@@ -110,6 +111,7 @@ __all__ = [
     "doc_html_head",
     "doc_html_rows",
     "doc_is_damaged_member",
+    "doc_is_mime_header_unparsable",
     "doc_is_os_error",
     "doc_is_unreadable_optional",
     "doc_mime_leaves",
@@ -199,7 +201,6 @@ __all__ = [
     "py_float_repr",
     "py_is_dir",
     "py_join",
-    "py_join_keeping_trailing_sep",
     "py_lexists",
     "py_list",
     "py_log",
@@ -1356,10 +1357,6 @@ def py_join(*parts):
     return str(_pathlib.PurePath(*parts))
 
 
-def py_join_keeping_trailing_sep(directory, name):
-    return py_join(directory, name)
-
-
 def py_parent(path):
     return str(_pathlib.PurePath(path).parent)
 
@@ -1632,6 +1629,7 @@ DocXmlParseError = _doc_error_class("ParseError", (_ET.ParseError,), "XmlParseEr
 DocXmlEncodingError = _doc_error_class("LookupError", (LookupError,), "LookupError")
 DocZlibError = _doc_error_class("error", (_zlib.error,), "error")
 DocZipKeyError = _doc_error_class("KeyError", (KeyError,), "RangeError")
+DocMimeHeaderIndexError = _doc_error_class("IndexError", (IndexError,), "IndexError")
 DocZipMethodUnsupported = _doc_error_class(
     "ZipMethodUnsupported", (RuntimeError,), "DocumentReadError"
 )
@@ -1685,6 +1683,7 @@ def _doc_zip_file(source):
 
 _DOC_RESTATED = (
     DocBadZipFile,
+    DocMimeHeaderIndexError,
     DocXmlParseError,
     DocZlibError,
     DocZipKeyError,
@@ -1897,20 +1896,23 @@ def doc_mime_leaves(raw, *_):
     import email
     import email.policy
 
-    message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
     out = []
-    for part in message.walk():
-        if part.get_content_maintype() == "multipart":
-            continue
-        leaf = _DocMimeLeaf(
-            maintype=part.get_content_maintype(),
-            subtype=part.get_content_subtype(),
-            type=part.get_content_type(),
-            payload=part.get_payload(decode=True),
-            charset=part.get_content_charset(),
-        )
-        leaf.part = part
-        out.append(leaf)
+    try:
+        message = email.message_from_bytes(bytes(raw), policy=email.policy.default)
+        for part in message.walk():
+            if part.get_content_maintype() == "multipart":
+                continue
+            leaf = _DocMimeLeaf(
+                maintype=part.get_content_maintype(),
+                subtype=part.get_content_subtype(),
+                type=part.get_content_type(),
+                payload=part.get_payload(decode=True),
+                charset=part.get_content_charset(),
+            )
+            leaf.part = part
+            out.append(leaf)
+    except IndexError as error:
+        raise DocMimeHeaderIndexError(str(error)) from None
     return out
 
 
@@ -2018,8 +2020,23 @@ _DOC_SHIFT_JIS_LABELS = frozenset(
     {"shift-jis", "sjis", "x-sjis", "csshiftjis", "ms932", "windows-31j"}
 )
 _DOC_WINDOWS_874_LABELS = frozenset({"windows-874", "dos-874", "iso885911"})
-_DOC_UTF7_LABELS = frozenset({"utf-7", "utf7", "u7", "unicode-1-1-utf-7", "csunicode11utf7"})
 _DOC_SJIS_SWAP = {0x1A: 0x1C, 0x1C: 0x7F, 0x7F: 0x1A}
+_DOC_CJK_CODECS = {
+    **dict.fromkeys(("cseucpkdfmtjapanese", "euc-jp", "x-euc-jp"), "euc_jp"),
+    **dict.fromkeys(
+        ("chinese", "csgb2312", "csiso58gb231280", "gb2312", "gbk", "iso-ir-58", "x-gbk"),
+        "gb18030",
+    ),
+    **dict.fromkeys(("big5", "big5-hkscs", "cn-big5", "csbig5", "x-x-big5"), "cp950"),
+    "gb18030": "gb18030",
+    **dict.fromkeys(
+        (
+            "cseuckr", "csksc56011987", "euc-kr", "iso-ir-149", "korean", "ks-c-5601-1987",
+            "ks-c-5601-1989", "ksc5601", "ksc-5601", "windows-949",
+        ),
+        "euc_kr",
+    ),
+}
 
 
 def _doc_decode_shift_jis(data):
@@ -2039,6 +2056,9 @@ def _doc_windows_874_table():
     )
 
 
+_DOC_EXPAT_NAMES = frozenset({"utf-8", "us-ascii", "iso-8859-1", "utf-16", "utf-16le", "utf-16be"})
+
+
 def _doc_xml_as_port_reads(data):
     body = data[3:] if data[:3] == b"\xef\xbb\xbf" else data
     if body[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<"):
@@ -2049,19 +2069,45 @@ def _doc_xml_as_port_reads(data):
     if match is None or match.group(3) is None:
         return None
     declared = match.group(3).decode("ascii").lower()
+    if declared in _DOC_EXPAT_NAMES:
+        return None
     name = declared.replace("_", "-")
-    if name in _DOC_UTF7_LABELS:
-        raise DocXmlEncodingError(f"unknown encoding: {declared}")
     try:
         if name in _DOC_SHIFT_JIS_LABELS:
             return _doc_decode_shift_jis(body)
+        if name in _DOC_CJK_CODECS:
+            return body.decode(_DOC_CJK_CODECS[name])
         if name in _DOC_WINDOWS_874_LABELS:
             import codecs
 
             return codecs.charmap_decode(body, "strict", _doc_windows_874_table())[0]
+        module = _stdlib312().codec_module(declared)
+        if module in ("utf_8", "utf_8_sig"):
+            return body.decode("utf-8")
+        table = _doc_expat_table(module)
+        if table is None:
+            raise DocXmlEncodingError(f"unknown encoding: {declared}")
+        try:
+            if _codecs.lookup(declared).name == _codecs.lookup(module).name:
+                return None
+        except LookupError:
+            pass
+        text = _codecs.charmap_decode(body, "strict", table)[0]
+        if "\ufffd" in text:
+            raise UnicodeDecodeError(module, body, 0, 1, "no character for this byte")
+        return text
     except UnicodeDecodeError:
         raise DocXmlParseError("not well-formed (invalid token)") from None
-    return None
+
+
+@_functools.cache
+def _doc_expat_table(module):
+    from .charsets import SINGLE_BYTE_TABLES, XML_EXPAT_CODECS
+
+    if module is None or module not in XML_EXPAT_CODECS:
+        return None
+    row = SINGLE_BYTE_TABLES[module]
+    return (row.get("low") or "".join(map(chr, range(128)))) + row["high"]
 
 
 def doc_parse_xml(data, *_):
@@ -2184,19 +2230,13 @@ def _node_posix_join(*parts):
 
 
 def doc_rels_member_of(member, *_):
-    import posixpath
-
-    if any(segment in (".", "..") for segment in member.split("/")):
-        return _node_posix_join(
-            _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
-        )
-    return posixpath.join(posixpath.dirname(member), "_rels", posixpath.basename(member) + ".rels")
+    return _node_posix_join(
+        _node_posix_dirname(member), "_rels", _node_posix_basename(member) + ".rels"
+    )
 
 
 def doc_posix_dirname(member, *_):
-    import posixpath
-
-    return posixpath.dirname(member)
+    return _node_posix_dirname(member)
 
 
 def doc_file_size(path, *_):
@@ -2223,9 +2263,22 @@ def doc_is_damaged_member(error, *_):
     return isinstance(error, (_zipfile.BadZipFile, _zlib.error))
 
 
+def doc_is_mime_header_unparsable(error, *_):
+    return isinstance(error, IndexError)
+
+
 def doc_is_unreadable_optional(error, *_):
     return isinstance(
-        error, (_ET.ParseError, KeyError, OSError, RuntimeError, _zipfile.BadZipFile, _zlib.error)
+        error,
+        (
+            _ET.ParseError,
+            DocXmlEncodingError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            _zipfile.BadZipFile,
+            _zlib.error,
+        ),
     )
 
 
@@ -2455,6 +2508,8 @@ def __getattr__(name):
         from .factfile import FactParseError as value
     elif name == "AssetNotFound":
         value = _lazy_asset_not_found()
+    elif name == "_PARSE_JSON_DEPTH":
+        value = _parse_json_depth()
     elif name == "CANDIDATE_DIMENSIONS":
         from ..experiment import CANDIDATE_DIMENSIONS as _dimensions
 
@@ -2872,13 +2927,17 @@ def _tagged_general(value):
     return out[0]
 
 
-_PARSE_JSON_DEPTH = 512
+def _parse_json_depth():
+    from .jsondepth import PARSE_JSON_DEPTH
+
+    return PARSE_JSON_DEPTH
 
 _JSON_NESTING = _re.compile(r'"(?:[^"\\]+|\\.)*"?|[\[\]{}]', _re.DOTALL)
 
 
 def _json_too_deep(text):
-    if text.count("[") + text.count("{") <= _PARSE_JSON_DEPTH:
+    limit = _parse_json_depth()
+    if text.count("[") + text.count("{") <= limit:
         return False
     depth = 0
     for match in _JSON_NESTING.finditer(text):
@@ -2887,7 +2946,7 @@ def _json_too_deep(text):
             continue
         if token in "[{":
             depth += 1
-            if depth > _PARSE_JSON_DEPTH:
+            if depth > limit:
                 cut = match.start()
                 break
         else:
@@ -3949,14 +4008,6 @@ def hook_same_store(store, profile, *_):
     return _os.path.realpath(_os_text(store)) == _os.path.realpath(_os_text(profile))
 
 
-def hook_cut_out(text, n, *_):
-    return text[: int(n)]
-
-
-def hook_prompt_chars(prompt, *_):
-    return len(prompt)
-
-
 def process_cwd(*_):
     return _os.getcwd()
 
@@ -4733,41 +4784,11 @@ def uc_read_record_text(path, *_):
     return [True, text]
 
 
-_UC_DEPTH_LIMIT = 9997
-
-
-def _uc_nested_deeper_than(text, limit):
-    if text.count("[") + text.count("{") <= limit:
-        return False
-    depth = 0
-    in_string = False
-    escaped = False
-    for c in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif c == "\\":
-                escaped = True
-            elif c == '"':
-                in_string = False
-        elif c == '"':
-            in_string = True
-        elif c == "[" or c == "{":
-            depth += 1
-            if depth > limit:
-                return True
-        elif c == "]" or c == "}":
-            depth -= 1
-    return False
-
-
 def _uc_no_constant(name):
     raise ValueError(f"{name} is not JSON")
 
 
 def uc_parse_record_text(text, *_):
-    if type(text) is str and _uc_nested_deeper_than(text, _UC_DEPTH_LIMIT):
-        return [False, None]
     try:
         return [True, _stdlib312().json_loads(text, parse_constant=_uc_no_constant)]
     except (ValueError, RecursionError):
@@ -4998,6 +5019,11 @@ def hi_own_command(*_):
 
 def hi_own_hook_command(*_):
     return _hostinstall()._own_hook_command()
+
+
+def hi_older_commands(*_):
+    older = _hostinstall()._older_commands()
+    return [{"command": command, "args": list(args)} for command, args in older]
 
 
 def hi_hook_line(command, args, *_):

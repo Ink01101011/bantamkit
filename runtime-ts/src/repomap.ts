@@ -113,7 +113,7 @@
  */
 import { readdirSync, statSync } from 'node:fs';
 
-import { pyJoin, pyJoinKeepingTrailingSep, pyReadText } from './memory/pyfs.js';
+import { pyJoin, pyReadText } from './memory/pyfs.js';
 import { cmpCodepoint } from './pysem.js';
 
 // --- pinned constants -------------------------------------------------------------
@@ -633,7 +633,8 @@ function namesIn(lines: readonly string[]): Set<string> {
  * `link/..` lexically, so a root or a `files` entry through a link and back up named a directory
  * that is not there. Labels are never the joined path: a walk label is the prefix and the name, a
  * `files` label the entry as given.
- * A `files` entry's trailing separator is kept on Node (`pyJoinKeepingTrailingSep`): unruled.
+ * A `files` entry's trailing separator is dropped, as `PurePath` drops it (J103-A4, J102-A U2): `a.py/`
+ * stats `a.py`; until then Node kept it (`ENOTDIR`, size 0).
  */
 export function walkSources(root: string): string[] {
   const found: string[] = [];
@@ -697,7 +698,7 @@ function scanTree(root: string, candidates: readonly string[]): Scanned {
   try {
     for (const rel of candidates) {
       const language = languageOf(rel);
-      const full = pyJoinKeepingTrailingSep(root, rel);
+      const full = pyJoin(root, rel);
       let size = 0;
       try {
         size = statSync(full).size;
@@ -1123,6 +1124,46 @@ function isFraction(value: unknown): value is number {
 }
 
 /**
+ * An option value that is not a number at all, refused in one sentence on both runtimes (#316
+ * J103-AY, J103-AR m4): `budget='3'`, `damping=[]`, `iterations={}`. v0.40.0's Python raised
+ * whatever operator first met it (`'>' not supported between instances of 'int' and 'str'`,
+ * `can't multiply sequence by non-int of type 'float'`), an accident of the expression, and Node
+ * coerced it and answered. Raised at the point the Python raised, so a call that never reaches
+ * the value (a tree with no source) answers as before on both.
+ */
+export function notANumberRefusal(name: string, value: unknown): string {
+  return `${name} must be a number; got ${optionLabel(value)}`;
+}
+
+/** A damping that left a rank NaN or infinite (J103-AY, J103-AR m4): the sentence both refuse it with. */
+export function nonFiniteRankRefusal(damping: unknown): string {
+  return `damping must keep every rank finite; got ${damping}`;
+}
+
+/** How a refused option value is named in the sentence: a string quoted, a container by kind. */
+function optionLabel(value: unknown): string {
+  if (typeof value === 'string') return `'${value}'`;
+  if (Array.isArray(value)) return 'a list';
+  if (typeof value === 'object' && value !== null) return 'a mapping';
+  return String(value);
+}
+
+/** A number, or a boolean (an `int` in Python, coerced by Node): every other value is refused. */
+function isNumeric(value: unknown): boolean {
+  return typeof value === 'number' || typeof value === 'boolean';
+}
+
+/**
+ * An integral number as a whole count, so `2.0` runs 2 rounds on both runtimes (#316 J103-AY,
+ * J103-AR m4): JavaScript has no `2.0` apart from `2`, so the Node package cannot refuse it as
+ * v0.40.0's Python did (`'float' object cannot be interpreted as an integer`), and the Python
+ * package reads it as Node must. Anything else is handed on as it was.
+ */
+function wholeCount(value: number): number {
+  return typeof value === 'number' && Number.isInteger(value) ? Math.trunc(value) : value;
+}
+
+/**
  * Scan `root`, rank its files against `focus`, and render a listing within `budget`.
  *
  * `focus` is the current unit's files, relative to `root` and POSIX-separated; a focus entry
@@ -1152,7 +1193,17 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
   if (nodes.length > 0 && isFraction(iterations)) {
     throw new TypeError(nonIntegerRefusal('iterations', iterations));
   }
-  const scores = pagerank(nodes, edges, focusPaths, damping, iterations);
+  // J103-AY (J103-AR m4), at the same point: a value that is not a number, and a NaN or an
+  // infinite count of rounds (v0.40.0's Python: `range()`'s TypeError; Node ran 0 rounds).
+  if (nodes.length > 0) {
+    if (!isNumeric(iterations)) throw new TypeError(notANumberRefusal('iterations', iterations));
+    if (typeof iterations === 'number' && !Number.isFinite(iterations)) {
+      throw new TypeError(nonIntegerRefusal('iterations', iterations));
+    }
+    // Only where a round runs, as `damping * dangling` met it there.
+    if (iterations > 0 && !isNumeric(damping)) throw new TypeError(notANumberRefusal('damping', damping));
+  }
+  const scores = pagerank(nodes, edges, focusPaths, damping, wholeCount(iterations));
   const focusSet = new Set(focusPaths);
 
   const ranked: RankedFile[] = [];
@@ -1168,12 +1219,21 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
     }
     const definitions = scanned.definitions.get(path)!;
     if (definitions.length === 0) continue;
+    // J103-AY (J103-AR m4): a damping that left a rank NaN or infinite (NaN, the infinities,
+    // `1e300`), where v0.40.0's Python raised `cannot convert float NaN to integer` and Node
+    // ranked the file at NaN.
+    if (!Number.isFinite(score)) {
+      throw new TypeError(nonFiniteRankRefusal(damping));
+    }
+    // ... and a per-file cap that is not a number, or NaN, where its Python compared or sliced.
+    if (!isNumeric(perFile)) throw new TypeError(notANumberRefusal('per_file', perFile));
+    if (Number.isNaN(perFile)) throw new TypeError(nonIntegerRefusal('per_file', perFile));
     // Refused where a file's definitions would be cut (`selectDefinitions`' own test): there
     // v0.40.0's Python raised the slice's TypeError and Node's `slice` truncated the limit.
     if (isFraction(perFile) && perFile > 0 && definitions.length > perFile) {
       throw new TypeError(nonIntegerRefusal('per_file', perFile));
     }
-    const shown = selectDefinitions(definitions, references, perFile);
+    const shown = selectDefinitions(definitions, references, wholeCount(perFile));
     capped += definitions.length - shown.length;
     ranked.push({
       path,
@@ -1192,6 +1252,8 @@ export function repoMap(root: string, options: RepoMapOptions = {}): RepoMap {
     a.rankUnits !== b.rankUnits ? b.rankUnits - a.rankUnits : cmpCodepoint(a.path, b.path),
   );
 
+  // J103-AY (J103-AR m4): a budget that is not a number, where its Python first compared it.
+  if (ranked.length > 0 && !isNumeric(budget)) throw new TypeError(notANumberRefusal('budget', budget));
   const out: Rendered = render(ranked, budget);
 
   const omissions = [...scanned.omissions];

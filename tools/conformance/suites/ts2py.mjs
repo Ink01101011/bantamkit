@@ -224,6 +224,9 @@ const G1_SOURCES = [
   // #316 G9 (J97-5): the self-update decision (`selfupdateseams.ts` is not compiled; the async
   // shell `selfupdate.ts` is hand-written; `bantamkit/selfupdate.py` is the shim).
   'runtime-ts/src/selfupdatecore.ts',
+  // #316 J103-AX (J103-AR M5): the one JSON depth and its prescan (an adapter row with a
+  // hand-written Python twin until then).
+  'runtime-ts/src/jsondepth.ts',
 ];
 const CARGO_RUN = 'cargo run --release --manifest-path tools/ts2py/Cargo.toml -- --config tools/ts2py-bantamkit/ts2py.toml';
 const REGENERATE =

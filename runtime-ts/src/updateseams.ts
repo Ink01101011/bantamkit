@@ -24,8 +24,10 @@
  * holding NaN / Infinity is unreadable), U2 as Node and U3 as Python (`trimText` strips only the
  * whitespace both `trim()` and `str.strip()` strip: not U+001C-001F or U+0085, which only Python
  * stripped, and not U+FEFF, which only JS trimmed), U4 neither raises (a record nested deeper than
- * `RECORD_DEPTH_LIMIT` is unreadable on both; Python raised `RecursionError` past CPython's limit,
- * Node read any depth). Pinned by `--suite updatecheck` (J97-1's specs, now agreeing).
+ * the limit is unreadable on both; Python raised `RecursionError` past CPython's limit, Node read
+ * any depth). Pinned by `--suite updatecheck` (J97-1's specs, now agreeing). Since #316 J103-A3 the
+ * depth is not this seam's: the generated `loadRecord` refuses a record nested deeper than
+ * `PARSE_JSON_DEPTH` (512) before it calls `parseRecordText` (U7).
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -78,45 +80,15 @@ export function readRecordText(path: string): [boolean, string | null] {
 }
 
 /**
- * The deepest nesting of arrays and objects a record may have (U4, ruled 2026-12-10: neither
- * runtime raises; a record nested past the limit is unreadable on both). It is the depth CPython
- * 3.12's `json` reads before it raises `RecursionError` (measured: 9,997 levels read, 9,998
- * raise), so no record the reference read before is refused now; `JSON.parse` has no such limit
- * and read 200,000 levels.
- */
-const RECORD_DEPTH_LIMIT = 9997;
-
-/** Whether `text` (JSON that parsed) nests arrays and objects deeper than `limit`. */
-function nestedDeeperThan(text: string, limit: number): boolean {
-  let depth = 0;
-  let inString = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
-    if (inString) {
-      if (c === 0x5c) i += 1;
-      else if (c === 0x22) inString = false;
-    } else if (c === 0x22) inString = true;
-    else if (c === 0x5b || c === 0x7b) {
-      depth += 1;
-      if (depth > limit) return true;
-    } else if (c === 0x5d || c === 0x7d) depth -= 1;
-  }
-  return false;
-}
-
-/**
- * `[true, value]` for text that is JSON, `[false, null]` for text that is not, or that nests
- * deeper than `RECORD_DEPTH_LIMIT` (U4).
+ * `[true, value]` for text that is JSON, `[false, null]` for text that is not. The depth is the
+ * generated `loadRecord`'s (`PARSE_JSON_DEPTH`, #316 J103-A3), checked before this is called.
  */
 export function parseRecordText(text: string): [boolean, unknown] {
-  let value: unknown;
   try {
-    value = JSON.parse(text);
+    return [true, JSON.parse(text)];
   } catch {
     return [false, null];
   }
-  if (nestedDeeperThan(text, RECORD_DEPTH_LIMIT)) return [false, null];
-  return [true, value];
 }
 
 /**

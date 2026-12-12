@@ -8,6 +8,12 @@ the changes 1.0.0 makes for Python users.
 
 ## [Unreleased] — 1.0.0
 
+### Added (Python)
+
+- **A `bantamkit-memory` console script** (#316, J103-A1): `pip install bantamkit` puts the memory
+  store's operator CLI on `PATH` beside `bantamkit-mcp`, under the same name the npm package's
+  second `bin` has. It is `python -m bantamkit.memory`, which still works (entries 150-154).
+
 ### Changed (Python)
 
 Since 0.40.1, the last release, most of the Python package's core is generated from the same TypeScript the npm
@@ -20,7 +26,15 @@ entry 13 is a ruled difference where the npm package answers otherwise. Entries 
 owner's rulings of 2026-12-10 on the update check, the MCP report and the host installer: each says
 whether the new answer is the npm package's, a sentence both packages now write, or Python's answer
 that the npm package moved to (*Changed (npm)*). Entry 109 is a Python bug fixed, and entry 110 is the
-release driver's decision on the recursion limit (Python only). Each "before" answer was
+release driver's decision on the recursion limit (Python only). Entries 150-154 move the memory
+CLI's name, and the sentences that name it, to the npm package's `bantamkit-memory` (J103-A1).
+Entry 155 is one sentence both packages now raise for `install` arguments of the wrong type
+(J103-A2), and entry 156 the restore command the two memory tools name (J103-A2, both packages).
+Entries 157-159 are one fixed JSON depth, 512 levels, on both packages and every CPython (J103-A3),
+and entry 160 is a security fix: an API key no HTTP header can carry is refused without being
+quoted (J103-A3, both packages). Entries 161-164 land J102-A's leftovers in the document reader and
+the repo map (J103-A4): one refusal both packages raise (161), and the npm package's answer for a
+member path, three CJK declarations and a NUL walk (162-164). Each "before" answer was
 measured on the released 0.40.0 source and each "after" answer on this tree, with the same
 input. 0.40.1 changed only the host install (`hostinstall`) and the version number from 0.40.0
 and gives the same "before" answers, so below "0.40" names both releases. The 1.0.0 Python migration note,
@@ -715,6 +729,202 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     `--install-hooks` and `--remove-hooks` refuse a host file nested 987-988 levels deep as nested
     too deeply (entry 106), where it died with a `RecursionError` traceback.
 
+150. **The memory CLI calls itself `bantamkit-memory`** (#316, J103-A1; under the owner's 1.0.0
+    definition of 2026-12-11 the old name was a packaging choice, not a difference the platform
+    forces). Its help and usage line read `usage: bantamkit-memory [-h] …` (`usage: bantamkit-memory
+    status [-h] …` under a command), where 0.40 printed `usage: python -m bantamkit.memory [-h] …`;
+    a usage line long enough to wrap now wraps where the npm package's does (at `COLUMNS=80` the
+    continuation lines are indented 24 columns, not 34). Before/after: `python -m bantamkit.memory -h`
+    at `COLUMNS=80`. `python -m bantamkit.memory` still runs, and prints the new name. The answer is
+    the npm package's.
+151. **Every memory CLI error names `bantamkit-memory`** (#316, J103-A1). A usage error reads
+    `bantamkit-memory status: error: argument --budget: must be >= 1` (`status --budget 0`), where
+    0.40 printed `python -m bantamkit.memory status: error: …`, and a store the CLI cannot read
+    reads `bantamkit-memory: memory store is unreadable: …` (`status` over a `facts/` at mode 000),
+    where 0.40 printed `python -m bantamkit.memory: …`. Exit codes do not change. The answer is the
+    npm package's.
+152. **`lint` over budget suggests `bantamkit-memory compact`** (#316, J103-A1):
+    `  try: bantamkit-memory compact --store <dir> --budget 100` (`lint --budget 100` over a
+    258-byte index), where 0.40 printed `  try: python -m bantamkit.memory compact …`. The answer is
+    the npm package's.
+153. **`compact` says `restore one with: bantamkit-memory restore <name> --store <dir>`**
+    (#316, J103-A1; `compact --budget 200` over the same store), where 0.40 printed
+    `restore one with: python -m bantamkit.memory restore …`. The answer is the npm package's.
+154. **The full-index warning names `bantamkit-memory compact`** (#316, J103-A1). In
+    `bantamkit_status`, the status prompt and the footer a degraded server adds to a tool reply,
+    the `index-budget-low` sentence ends `` archive or shorten facts with `bantamkit-memory
+    compact`. `` (`--index-budget 51` after one 46-byte save), where 0.40 ended it
+    `` … with `python -m bantamkit.memory compact`. ``. The command now exists in a Python install
+    (*Added (Python)*). The answer is the npm package's.
+155. **`hostinstall.install` refuses a command that is not a string or args that are not a list**
+    (#316, J103-A2; the owner's ruling of 2026-12-10 that kept each package's own sentence is
+    superseded by the 1.0.0 definition). It raises `TypeError: install takes the command as a
+    string and its args as a list`, after the unknown-host check and before anything is read,
+    written or run. Measured on 9f6d2e04 (not on the 0.40 source, whose hand-written `entry_for`
+    began with the same `list(args)`; read, not run): `install("cursor", "/x", None)` raised `TypeError: 'NoneType' object
+    is not iterable`, `install("cursor", "/x", "ab")` installed the args `["a", "b"]`,
+    `install("cursor", "/x", ("a",))` installed `["a"]`, `install("cursor", None, [])` wrote
+    `"command": null` (the report said `command: None`) and `install("claude", "/x", None)` ran
+    `claude` (with no `claude` on PATH: refused as not on PATH). A list of args is installed as
+    before. The sentence
+    is new on both packages (*Changed (npm)*, entry 65).
+156. **`memory_compact` and `memory_dream` name one restore command** (#316, J103-A2; the release
+    driver's decision under the owner's 1.0.0 definition). In `tools/list` their descriptions say
+    `` `bantamkit-memory restore <name>` on the store `` (`memory_compact`) and `` … on the profile
+    store `` (`memory_dream`), where they named both commands: `` `bantamkit-memory restore <name>`
+    (Node) or `python -m bantamkit.memory restore <name>` (Python) `` (`memory_compact`) and
+    `` `bantamkit-memory restore <name>` or `python -m bantamkit.memory restore <name>` ``
+    (`memory_dream`). `bantamkit-memory` is on `PATH` in a Python install now (*Added (Python)*).
+    The two descriptions are 63 and 47 bytes shorter, and the `tools/list` answer line is 61,499
+    bytes where it was 61,609 (measured through `bantamkit-mcp` on 9f6d2e04 and on this tree, in a
+    scratch HOME). The npm package's descriptions moved
+    the same way (*Changed (npm)*, entry 66).
+157. **A checkpoint nested more than 512 levels is refused in one sentence** (#316, J103-A3, F11;
+    the 1.0.0 definition closes J93-2's ruling that each side raised its own class). `status`,
+    `clock_in`, `clock_out` and the plan answer `error: checkpoint is nested too deeply (more than
+    512 levels), so this refuses to read it` before the file is parsed, and write nothing. Measured
+    on ebd8ae65 (the branch base, not the 0.40 source; its `shiftwork.py` read with the same
+    `json.loads`), with `x` nested beside a valid checkpoint: CPython 3.12 answered the schema's
+    `checkpoint invalid: … ('x' was unexpected)` up to 9,996 levels and raised `RecursionError` at
+    20,000; 3.11 raised `RecursionError` from 1,000; 3.13 raised it at 20,000; 3.14 read any depth
+    and the schema refused (J93-RF; not re-measured here: no offline `rpds` wheel for 3.14). 512 levels are still read on every version. The sentence is new on both
+    packages (*Changed (npm)*, entry 70).
+158. **An update record nested more than 512 levels is unreadable** (#316, J103-A3, U7; was 9,997,
+    U4 / entry 97). `update_status` and the session header answer `unreadable` for a record nested
+    513 to 9,997 levels, which ebd8ae65 read on 3.12, 3.13 and 3.14 (3.11 read it only below about
+    1,000). Node answers the same (*Changed (npm)*, entry 71).
+159. **A package-index answer to `--update` nested more than 512 levels is refused as not JSON**
+    (#316, J103-A3, U7 / D16): `the package index answered, but not with a version for
+    bantamkit-mcp: the response is not JSON; nothing was changed.`, before the parse. On ebd8ae65 a
+    pip report nested 513 to 9,997 levels deep was read (`0.41.0`) on the pure 3.12 build, refused
+    as not JSON from about 9,995 levels on the compiled one (D16 as `docs/porting.md` records it,
+    now closed: both builds answer the same) and from about 1,000 on 3.11, and parsed at any depth
+    on 3.14 (a bare list 100,000 deep was `not a version`, not `not JSON`).
+160. **Security fix: an API key no HTTP header can carry is refused, and never quoted** (#316,
+    J103-A3, L11). `OpenAICompatible.chat` raises `BantamError: invalid API key: it must be
+    non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was
+    sent` before the first attempt, for an empty key, a key ending in a space or a tab, and a key
+    holding any other character outside printable ASCII. On ebd8ae65 (3.12) a key holding a line
+    feed, a carriage return or a NUL, or ending in a space or a tab, raised a `TransportError`
+    whose message quoted the whole key (`Illegal header value b'Bearer <key>'`), so a key that
+    reached a log through an error message leaked; an empty key raised the same error with
+    `b'Bearer '`; a key holding a non-ASCII character raised `UnicodeEncodeError`; a key holding
+    DEL or U+001F was sent. A key with an inner space or tab, or a leading space, is sent as before.
+    The npm package refuses the same keys with the same sentence (*Changed (npm)*, entry 72).
+161. **A MIME message whose header the parser cannot parse is refused in one sentence** (#316,
+    J103-A4, J102-A U6 (c)). `extract` of a `.mht` / `.eml` whose `Content-Type` holds an empty
+    RFC 2231 value (`charset*="utf-8''"`, `x*="utf-8''"`) or a parameter name ending `*` with
+    nothing after it (`text/plain; charset*`) raises `DocumentReadError: <name> is a MIME message
+    but one of its headers cannot be parsed, so this reader cannot read it`, chained to the
+    parser's `IndexError`. On e02a96dd (the branch base; the 0.40 source read the message with the
+    same `email.message_from_bytes(..., policy=email.policy.default)`, read, not run) the bare
+    `IndexError: list index out of range` / `string index out of range` escaped `extract`. The npm
+    package raises the same sentence (*Changed (npm)*, entry 73).
+162. **A member named with a doubled or a trailing `/` finds its relationships as the npm package
+    does** (#316, J103-A4, J102-A U6 (d); G8's `.rels` ruling of 2026-12-10, "Node", extended to
+    one member-path rule). The `.rels` file of a part and the directory its relative targets
+    resolve against are Node's `posix.join` / `dirname` / `basename`: a sheet stored as
+    `xl//worksheets/sheet1.xml` reads `xl/worksheets/_rels/sheet1.xml.rels`, and one stored as
+    `xl/worksheets/sheet1.xml/` reads the same file and resolves `../media/image1.png` to
+    `xl/media/image1.png`, so its image is counted on the part (`omissions` gains the part's
+    `media` entry). On e02a96dd the first read `xl//worksheets/_rels/sheet1.xml.rels` and the second
+    `xl/worksheets/sheet1.xml/_rels/.rels` (`posixpath`), and neither counted the image on the part.
+163. **An XML part declaring EUC-JP, GBK or Big5 is read** (#316, J103-A4, J102-A U1; the rest of
+    G8 DX5, ruled "Node" on 2026-12-10). A workbook, sheet or document part whose declaration names
+    a label the npm package reads as EUC-JP (`EUC-JP`, `x-euc-jp`, `cseucpkdfmtjapanese`), GBK
+    (`GBK`, `gb2312`, `x-gbk`, `chinese`, `csgb2312`, `csiso58gb231280`, `iso-ir-58`) or Big5 (`Big5`,
+    `big5-hkscs`, `cn-big5`, `csbig5`, `x-x-big5`) is decoded through `euc_jp`, `gb18030` or
+    `cp950` before expat and read (`日本`, `中文`). On e02a96dd pyexpat raised `ValueError:
+    multi-byte encodings are not supported` (or, for a name CPython has no codec for, refused it),
+    which escaped `extract`. Where the CPython codec and the npm package's decoder read a byte
+    sequence differently (15,418 sequences for EUC-JP, 229 for GBK, 15,510 for Big5, measured over
+    every one- and two-byte sequence and the multi-byte rows) the two packages still differ; that
+    table is not part of this change.
+164. **`walk_sources` over a root holding a NUL is an empty walk** (#316, J103-A4, J102-A U3; G8's
+    NUL ruling of 2026-12-10, "Node", extended from `repo_map` to a direct call). On e02a96dd
+    `walk_sources("a/\x00b")` raised `ValueError: scandir: embedded null character in path`;
+    `repo_map` over the same root already answered an empty map.
+165. **`--install` from a virtual environment replaces the entry an older release wrote there,
+    without `--force`** (#316, J103-A5). Until J97-L (row 109) `python -m bantamkit.mcpserver
+    --install <host>` from a venv recorded the base interpreter the venv's `python` links to. A host
+    file holding exactly that entry (the base interpreter, `-m bantamkit.mcpserver`) is now replaced
+    by a plain `--install`, which adds the line `  upgrade: replaced the entry an older bantamkit
+    wrote here, which ran <base interpreter>` (and takes the backup as before). On 2d1ad9e4 it
+    refused with `already has a bantamkit entry with different settings … re-run with --force`
+    (exit 1), measured from a real scratch venv. Any other entry, the same base interpreter with
+    other args included, is still refused, and so is that very entry when the base interpreter can
+    import bantamkit itself (J103-AX): a `pip install --user bantamkit` run outside the venv writes
+    exactly those bytes and they work, so one bounded probe of that interpreter (`-E`, the user's
+    and its own site-packages, 5 s; no answer counts as "can") decides whether the entry is stale.
+    `--force` over the stale entry replaces it as before and prints the same `upgrade:` line.
+    Hook entries needed nothing: their command always names
+    `bantamkit` and ends in ` --hook`, so `--install-hooks` already replaced them (measured: seven
+    entries, not eight).
+166. **A final release orders above its pre-releases** (#316, J103-A5; PEP 440 and semver). The
+    update check, `--update` and `--install`'s kept-install guard compare `aN` < `bN` < `rcN` < the
+    release, in PyPI's (`1.0.0rc1`) and npm's (`1.0.0-rc.1`) spelling, and the two spellings of one
+    pre-release are equal; `rc10` is above `rc9`. On 2d1ad9e4 `compare_versions("0.31.0",
+    "0.31.0rc1")` was `-1` (now `1`), `compare_versions("1.0.0-rc.1", "1.0.0")` `1` (now `-1`),
+    `compare_versions("1.0.0rc9", "1.0.0rc10")` `1` (now `-1`), so a 0.36.0 user with `0.36.0rc1`
+    in the update record was told an update is `available` (now `ahead`).
+167. **Every JSON a host, a model or a tool pack hands in is read to 512 levels and no deeper**
+    (#316, J103-AY, J103-AR M6; the limit and the sentence family of entry 157). Past 512 levels
+    nothing is parsed, and the answer is the same on the npm package:
+    - an MCP frame is answered `-32700 Parse error` (CPython 3.12 read it to about 9,990 levels and
+      then the server died with `RecursionError`, so every later frame went unanswered);
+    - a tool argument spelled as a JSON string stays that string, and the argument check names it
+      a string (it was unwrapped to the interpreter's limit);
+    - `chat()` raises `BantamError: chat response is nested too deeply (more than 512 levels), so
+      this refuses to read it` (it read to the limit and then raised `RecursionError`);
+    - `extract_json` raises `ValueError: output is nested too deeply (more than 512 levels), so
+      this refuses to read it`, and `schema_error` answers `output was not parseable JSON: ` and
+      that sentence;
+    - a `--mcp-report` host-log line or event line is counted unparsable (entry 99), from 513
+      levels where it was from the interpreter's limit;
+    - a shiftwork ledger line is skipped like a line that is not JSON, so a brief line nested
+      past 512 is no brief (`briefed: false`) and a deep line no longer raises out of
+      `clock_out`;
+    - a tool asset (`tools/*.json`) is refused, so a `shiftwork_clock_out` manifest nested past
+      512 gives clock-out's refusal `cannot clock out: the shiftwork_clock_out tool asset cannot be
+      read as the accounting line's shape, so it allows no accounting line` where 100,000 levels
+      raised `RecursionError` out of `clock_out` (driver decision, J103-AY).
+    Measured on c9255c8a over 12,144 calls (depths 1-20,000, cold and warm): 1,401 answers
+    differed between the two packages; none does now.
+168. **Every encoding an XML part declares has one answer, and none escapes `extract`** (#316,
+    J103-AY, J103-AR M3; driver decisions the owner may overturn). An `.xlsx` / `.docx` part whose
+    declaration names an encoding the reader does not read is refused as `<file> is a zip but its
+    <member> declares the encoding <label>, which this reader does not read` (an optional
+    relationships or styles part is skipped, as a broken one is); `ValueError: multi-byte
+    encodings are not supported`, `LookupError: unknown encoding: <label>`, `UnicodeError` and the
+    rest no longer escape. Which names are read no longer depends on the CPython version (3.13 and
+    3.14 know names 3.12 does not): the frozen 3.12 registry names the codec, and
+    - GB18030 and every EUC-KR label (`euc-kr`, `korean`, `ks_c_5601-1987`, `windows-949`, ...)
+      are read as the npm package reads them (`gb18030` / `euc_kr`; G8 DX5's routing);
+    - UTF-8 under any of CPython's names (`utf8`, `u8`, `utf_8`, `cp65001`, `utf-8-sig`, ...) is
+      UTF-8 (it was read one byte at a time, so `é` was not well-formed);
+    - a single-byte codec expat accepts (`koi8_r`, `mac_roman`, `cp437`, ...) is read through
+      its map as before;
+    - every other name is refused: a multi-byte codec (`cp932`, `utf-32`, `utf16`, ...), a
+      stateful or transform codec (`iso-2022-jp`, `hz`, `unicode_escape`, `charmap`, ...; these
+      were read through a one-call map of the 256 bytes), a map expat rejects (the EBCDIC pages,
+      `cp864`, `mac_arabic`, `mac_farsi`; "not well-formed XML" before), `utf-7`, `mbcs`/`oem`
+      and a name no codec answers to.
+    Measured on c9255c8a over 2,004 workbooks (668 labels, three bodies): the two packages
+    answered 1,301 differently and 645 answers escaped `extract` here; none does now.
+169. **`repo_map` refuses an ill-typed option in one sentence** (#316, J103-AY, J103-AR m4; a
+    driver decision the owner may overturn). A `budget`, `damping`, `iterations` or `per_file`
+    that is not a number is `TypeError: <name> must be a number; got '3'` (`a list`, `a
+    mapping`); a NaN or infinite `iterations` and a NaN `per_file` are `<name> must be an integer;
+    got NaN`; a `damping` that leaves a rank NaN or infinite (NaN, the infinities, `1e300`) is
+    `damping must keep every rank finite; got <value>`. Each is raised where v0.40.0 raised
+    whatever operator first met the value (`'>' not supported between instances of 'int' and
+    'str'`, `can't multiply sequence by non-int of type 'float'`, `ValueError: cannot convert
+    float NaN to integer`), so a tree with nothing to rank still answers. An integral float
+    (`iterations=2.0`, `per_file=2.0`) is the whole count, where it raised `'float' object cannot
+    be interpreted as an integer`: the npm package cannot tell `2.0` from `2`. Measured over A4's
+    703 calls: 80 answered differently (83 counted then; 3 were the sweep writing `-Infinity` as
+    `null`); none does now.
+
 Entries 180-193 land the owner's ruling R5 of 2026-12-11 (#316, J103-B1): the Python package reads
 and writes fact files with the fact-file codec alone, as the npm package does, and no longer falls
 back to PyYAML where the codec refuses. Each new answer is the npm package's (a Python-only value
@@ -1138,7 +1348,11 @@ G8 DZ1-DZ4 of 2026-12-10, #316 G8, J98-2); entry 21 is its XML parser (owner rul
 and DX7 of 2026-12-10, J98-2); entry 22 is its MIME `charset` parameter (owner ruling G8 DC6 of
 2026-12-10, J98-2); entry 23 is the repo map's paths (owner ruling G8 of 2026-12-10, the repomap
 path calls, J98-3), entry 24 its non-integer options (the repomap non-integer calls, J98-3); entries from 30 are the install group (owner rulings of
-2026-12-10, #316 G9, J97-L). Each was measured on the 0.40.0 source and on this tree,
+2026-12-10, #316 G9, J97-L). Entries from 60 move the npm package to the Python package's answer, or
+to one sentence both now give, under the owner's 1.0.0 definition of 2026-12-11 (#316, J103-A2,
+J103-A3; entries 67-72 were measured on ebd8ae65, the branch base; entries 73-74, J103-A4, on
+e02a96dd).
+Each was measured on the 0.40.0 source and on this tree,
 Node v26.13.0, with the same input:
 
 1. **A follow-up `brief_path` through `..` is resolved by the OS, not folded as text.**
@@ -1340,6 +1554,179 @@ Node v26.13.0, with the same input:
     (owner ruling of 2026-12-10, #316 G9 D11 / D13): `cannot read <path>: EACCES ...` (`--remove-hooks`
     said no hooks were installed) and `cannot write <path>: EEXIST ...` (exit 1); both died with
     an uncaught `Error`. The OS text after the colon is each package's own (D14).
+41. **A final release orders above its pre-releases** (#316, J103-A5; Python entry 166; numbered
+    outside job A's full 60-74 range in the free 41-49, J103-AX). `compareVersions` orders `-alpha.N`
+    < `-beta.N` < `-rc.N` < the release, and PEP 440's `aN` / `bN` / `rcN` the same; the update line,
+    `--update` and the `npx`-cache kept-install guard read it. On 2d1ad9e4 `compareVersions("1.0.0-rc.1",
+    "1.0.0")` was `1` (now `-1`) and `compareVersions("0.31.0", "0.31.0rc1")` `-1` (now `1`).
+42. **Every JSON a host, a model or a tool pack hands in is read to 512 levels and no deeper**
+    (#316, J103-AY, J103-AR M6; Python entry 167). Past 512 levels nothing is parsed, with the
+    Python package's answer: an MCP frame is `-32700 Parse error`; a tool argument spelled as a JSON
+    string stays that string; `chat()` throws `BantamError: chat response is nested too deeply (more
+    than 512 levels), so this refuses to read it` (it read to the stack and threw `RangeError` from
+    about 1,600 levels); `extractJson` throws `ValueError: output is nested too deeply (more than
+    512 levels), so this refuses to read it` and `schemaError` answers `output was not parseable
+    JSON: ` and that sentence; a `--mcp-report` line is counted unparsable; a shiftwork ledger line
+    is skipped, so a deep brief line is no brief; a tool asset is refused, so a deep
+    `shiftwork_clock_out` manifest gives clock-out's unreadable-shape refusal. And a frame the
+    Python SDK's reader cannot read (a value inside more than 200 containers, pydantic-core's
+    limit) is answered `-32600 Invalid Request` as it is there; the port read such a frame.
+43. **Every encoding an XML part declares has one answer, and none escapes `extract`** (#316,
+    J103-AY, J103-AR M3; Python entry 168). A declared name is resolved through CPython 3.12's
+    registry, as the Python package resolves it, not through `TextDecoder`'s WHATWG labels: a
+    single-byte codec is read through CPython's map (`koi8-r`, `iso-8859-9`, `tis-620` and the
+    other labels the two registries share now read as the Python package reads them; `cp437`,
+    `mac-roman` and every CPython-only name are read, where they threw `LookupError`); UTF-8
+    under any of CPython's names is UTF-8; the GB18030 and EUC-KR labels are read as before
+    (`ks_c_5601-1987` is read now; it threw); every other name is refused as `<file> is a zip but
+    its <member> declares the encoding <label>, which this reader does not read`, where it threw
+    `LookupError`: a WHATWG-only label CPython does not know (`x-cp1252`, `unicode11utf8`,
+    `iso-8859-8-i`, ...), `iso-2022-jp`, `utf-16` under a name that is not expat's own (`utf16`)
+    and the multi-byte names no WHATWG label shares. An optional relationships or styles part in
+    such an encoding is skipped, as a broken one is.
+44. **The install shape and `--install` answer as the Python package does where npm records
+    the same evidence** (#316, J103-AY on J103-AR's F21 probes (3a), (3b), (3e); no Python
+    answer moves). An https `resolved` origin whose project asked for it by URL
+    (`"bantamkit-mcp": "https://…/x.tgz"` in its `package.json`) is refused in the reference's
+    sentence (`this install records its origin as <url>, which is neither a package index nor a
+    path on this machine, …`), where it was `registry`; a version range, or no spec, stays
+    `registry`, and so does an `npm install -g` from a URL, which records no spec anywhere (the
+    one ruling left). A build with no `package.json` above it is `checkout`, where it was refused.
+    `--install <host>` from an install whose origin cannot be read (a git URL) writes this build's
+    own `<node> <dist/cli.js>` outside an `npx` cache, as the reference writes its own command
+    from a git install, where it refused with `--install could not tell how this install was
+    made`; inside an `npx` cache it still refuses.
+45. **The CLI of a build with no `package.json` beside it no longer dies with an uncaught
+    `ENOENT`** (#316, J103-AY, J103-AR m2). `--install` needs the version only for an `npx`
+    cache's kept install and no longer asks for it; a run that needs it (the server,
+    `--update`) is refused in one sentence, exit 1, as the CLI's other refusals are:
+    `bantamkit-mcp cannot tell its own version: there is no package.json at <path>, which every
+    install and checkout of this package has`. It printed Node's stack. The Python package reads
+    its version from its own source and cannot reach this state.
+46. **An OS error the errno table did not carry reads as CPython's on macOS, and the code is
+    no longer printed twice** (#316, J103-AY, J103-AR m1). Every errno CPython 3.12 names on macOS
+    is in the table now (86 added, generated from `errno.errorcode` and `os.strerror` on macOS 27:
+    `EDQUOT`, `EXDEV`, `ETXTBSY`, `EBUSY`, `EAGAIN` and the rest), so an `--install` write on a
+    full quota prints `[Errno 69] Disc quota exceeded: '<p>'` as the Python package does, where it
+    printed `[Errno 69] EDQUOT: EDQUOT: disk quota exceeded, open '<p>': '<p>'`; `ECONNRESET`,
+    `ETIMEDOUT` and five more name CPython's `OSError` subclass. Elsewhere (Linux, unmeasured here)
+    an errno outside the table prints libuv's description once, without the code and call.
+47. **`repoMap` refuses an ill-typed option in one sentence** (#316, J103-AY, J103-AR m4; Python
+    entry 169). An option that is not a number (`budget: '3'`, `damping: []`, `iterations: {}`),
+    a NaN or infinite `iterations`, a NaN `perFile` and a `damping` that leaves a rank NaN or
+    infinite throw the Python package's `TypeError` sentence where it answered (coercing the
+    value, running no rounds or ranking a file at NaN).
+48. **The XML seam's undefined-entity and unclosed-literal words are expat's** (#316, J103-AY,
+    J103-AR m3). `parseXml` of `<a>&d;</a>` (or the reference in an attribute) throws
+    `undefined entity`, where it said `undefined entity: &d;`; an entity or other declaration
+    literal whose quote is never closed throws `unclosed token`, where it said `unterminated
+    declaration`. Not visible through `extract`, which words both as the file's `not well-formed
+    XML` sentence on both packages.
+
+60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
+    J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that
+    compacts puts the first 600 code points of the compact report into `additionalContext`, and
+    the hook log's `out` holds the first 400, as the Python package does: every astral character
+    before the cut cost one character. Over a project directory named with eight emoji (16 facts,
+    `--index-budget 300`): `additionalContext` 659 code points before, 667 now; `out` 392 before,
+    400 now.
+61. **The hook log's prompt fingerprint counts code points** (#316, J103-A2): `chars` in the
+    `UserPromptSubmit` record is `[...prompt].length`, as the Python package's `len(prompt)`, not
+    `prompt.length`. A 62-code-point prompt holding three emoji: 65 before, 62 now; `sha256` and
+    `bytes` do not change.
+62. **The hook log's `nativeError` is CPython's OS sentence** (#316, J103-A2; job62's ruled
+    difference superseded). A `SessionStart` export into a directory that is not there
+    (`CLAUDE_COWORK_MEMORY_PATH_OVERRIDE`) logs `[Errno 2] No such file or directory: '<dir>/alpha.md'`,
+    as the Python package does, where it logged `ENOENT: no such file or directory, open
+    '<dir>/alpha.md'`. Every hook log line that holds a caught file-system error (`warn`, `error`,
+    `reason`) is spelled the same way.
+63. **A hook cwd holding a NUL logs CPython's `ValueError`** (#316, J103-A2; the owner's G7-2
+    ruling of 2026-12-10 superseded). `SessionStart` warns `lstat: embedded null character in
+    path` (twice), `UserPromptSubmit` logs `ValueError: lstat: embedded null character in path`
+    and `Stop` dream-skips with that text, as the Python package does; they logged `[Errno 0]
+    ERR_INVALID_ARG_VALUE: The argument 'path' must be a string, Uint8Array, or URL without null
+    bytes. Received '…'` (on `UserPromptSubmit` as an `OSError`). The exported `pyResolve` raises
+    that `ValueError` for a path holding a NUL (`stat: …` when a symlink loop comes first), where
+    it answered the path.
+64. **`--install`, `--install-hooks` and `--remove-hooks` give CPython's OS text in a refusal**
+    (#316, J103-A2; the owner's D14 ruling of 2026-12-10 superseded). After `cannot read <path>: `,
+    `cannot write <path>: ` and `cannot back up <path>: ` the text is the Python package's:
+    `[Errno 13] Permission denied: '<path>'` for a host file at mode 000 (it was `EACCES:
+    permission denied, open '<path>'`), and for a directory that cannot be searched (`…, stat
+    '<path>'`); `[Errno 21] Is a directory: '<path>'` for a host file that is a directory (`EISDIR:
+    illegal operation on a directory, read`); `[Errno 17] File exists: '<dir>'` for a parent that
+    is a file (`EEXIST: file already exists, mkdir '<dir>'`); `[Errno 13] Permission denied:
+    '<path>.backup-<date>'` for a read-only directory, naming the backup only (`EACCES: permission
+    denied, copyfile '<path>' -> '<path>.backup-<date>'`).
+65. **`install` refuses a command that is not a string or args that are not a list** (#316,
+    J103-A2): `TypeError: install takes the command as a string and its args as a list`, the
+    sentence the Python package now raises too (*Changed (Python)*, entry 155), after the
+    unknown-host check. `install("cursor", "/x", null)` threw `TypeError: args is not iterable`,
+    `install("cursor", "/x", "ab")` `TypeError: args.join is not a function`, `install("cursor",
+    null, [])` wrote `"command": null`, and `install("claude", "/x", null)` threw `args is not
+    iterable`.
+66. **`memory_compact` and `memory_dream` name one restore command** (#316, J103-A2): their
+    `tools/list` descriptions name only `` `bantamkit-memory restore <name>` ``, and no longer
+    `` `python -m bantamkit.memory restore <name>` `` beside it (the descriptions are shared with
+    the Python package, *Changed (Python)*, entry 156). The `tools/list` answer line is 61,499
+    bytes where it was 61,609, and the vendored `assets/` 307,464 bytes where they were 307,574.
+67. **`Memory.recall()` with no argument refuses as a missing query** (#316, J103-A3, C8): the
+    query defaults to `null`, so an untyped JavaScript caller's `recall()` throws
+    `MemoryValidationError: memory_recall needs a query or a file.`, the Python package's answer
+    to `recall()`. On ebd8ae65 it threw `TypeError: Cannot read properties of undefined (reading
+    'replace')`.
+68. **Test seams leave the public signatures** (#316, J103-A3, C7; types only, but one). The
+    declared `MemoryOptions` no longer has `today` or `now`, `ClockOptions` (`clockIn`,
+    `clockOut`) no longer has `now` or `lockWaitMs`, and `MemoryStore.save` no longer takes a
+    ninth `dupExempt` parameter, as the Python package's public signatures never had them. An
+    untyped caller that still passes `today` / `now` to `Memory` or `now` / `lockWaitMs` to the
+    clock calls is answered as before. **A ninth argument to `MemoryStore.save` is now ignored:**
+    a save that named the fact it duplicates there was `saved` on ebd8ae65 and is now
+    `duplicate` (`similar` names that fact), as the Python package's public `save` answers.
+69. **Nested JSON past 512 levels reads as the Python package reads it** (#316, J103-A3, F11):
+    `parseJson` stops at the 513th opener with the RangeError it threw past its stack (about 1,562
+    levels cold). So a queries sidecar nested 513 levels or more is read as malformed (no queries;
+    it was read up to the stack), as are the hook's previous-prompt transcript line, a retention
+    line and the skill catalogue's state file at that depth. The hand-written readers (the LLM
+    client, `schemaError`, the host installer, the MCP report and the MCP server's argument and
+    message reads) keep reading to the stack.
+70. **A checkpoint nested more than 512 levels is refused in one sentence** (#316, J103-A3, F11):
+    `checkpoint is nested too deeply (more than 512 levels), so this refuses to read it`, the
+    sentence the Python package now answers too (*Changed (Python)*, entry 157). On ebd8ae65 a
+    checkpoint nested 2,000 levels was read (and the schema answered) and one nested 9,996 or
+    20,000 levels threw `RangeError: Maximum call stack size exceeded`.
+71. **An update record or a package-index answer nested more than 512 levels is refused** (#316,
+    J103-A3, U7): the record is `unreadable` (it was read up to 9,997 levels) and `--update`
+    refuses the index's answer as not JSON (an npm answer nested 513 levels or more was read on
+    ebd8ae65, `0.41.0`, at any depth up to 100,000 measured). The Python package answers the same
+    (*Changed (Python)*, entries 158 and 159).
+72. **Security fix: an API key no HTTP header can carry is refused** (#316, J103-A3, L11):
+    `chat` throws `BantamError: invalid API key: it must be non-empty printable ASCII (tabs
+    allowed) that does not end in a space or tab; nothing was sent` before the first attempt, the
+    Python package's sentence (*Changed (Python)*, entry 160). On ebd8ae65 an empty key was sent as
+    `Bearer`, a key ending in a space or a tab was sent without it, a Latin-1 key was sent in
+    Latin-1, and a key holding a line feed, a carriage return, a NUL, DEL, U+001F or a character
+    past U+00FF threw `TypeError: Invalid character in header content ["authorization"]`.
+73. **The document reader's MIME and XML edges answer as the Python package's** (#316, J103-A4,
+    J102-A U5 and U6 (a), (b), (c), (e); measured on e02a96dd, the branch base). A `.mht` / `.eml`
+    part's type is read off its `Content-Type` as CPython's `email` (`policy.default`) renders it,
+    so an RFC 2047 encoded word (`text/=?utf-8?q?plain?=`) is `text/plain` and read, and UTF-8 bytes
+    after the type are decoded (`text/plainé`, where they were `text/plainÃ©`); the multipart
+    boundary is that header's `boundary` parameter with comments dropped and RFC 2231 decoded
+    (`boundary=b (c)` is `b`, `boundary*=utf-8''b` is `b`), so the parts are read where the file was
+    refused as carrying no text. A header the parser cannot parse raises `DocumentReadError: <name>
+    is a MIME message but one of its headers cannot be parsed, so this reader cannot read it`
+    (*Changed (Python)*, entry 161), where a multipart's own such header was read and a `charset`
+    one threw `IndexError`. In an XML part expat converts to UTF-8 as it reads (UTF-16, ISO-8859-1,
+    windows-1252 and any label but `UTF-8` and `US-ASCII`), a markup-declaration literal whose byte
+    1,024 (or 2,048, …) is `&` is refused as not well-formed, as expat's default handler refuses
+    it. And the reader's seams: `pyInt` is exact past 2**53 (a BigInt), a `<?XML?>` processing
+    instruction is refused in expat's words for its case and place, and a missing zip member's
+    message is quoted as `KeyError`'s.
+74. **A repo map `files` entry ending in `/` is read as the file** (#316, J103-A4, J102-A U2): the
+    separator is dropped, as `PurePath` drops it, so `files: ['a.py/']` stats `a.py` and counts its
+    size under `unknown-language`, the Python package's answer. On e02a96dd it was stat'ed as
+    `a.py/` (`ENOTDIR`, size 0).
 
 50. **A checkpoint path of `''`, `.` or `./` takes no lock** (#351 item 7, J101-1). Entries 50
     to 56 are the Python package's entries 120 to 126, the same change on the same input. `clockOut`
