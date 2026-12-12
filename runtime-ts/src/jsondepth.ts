@@ -18,6 +18,15 @@
 export const PARSE_JSON_DEPTH = 512;
 
 /**
+ * The deepest a host config file may nest (containers, the top-level object counted): one deeper
+ * is refused on both runtimes before either parser recurses (D12, ruled 2026-12-10). 988 is what
+ * CPython 3.12 read and wrote from the command line at the default recursion limit before that
+ * ruling (J97-L). One constant for both runtimes since #316 J103-AY, read through
+ * `nestedDeeperThan` below, where each had its own copy and its own walk.
+ */
+export const HOST_FILE_DEPTH = 988;
+
+/**
  * The refusal for a document nested deeper than `PARSE_JSON_DEPTH` levels, `what` naming what was
  * being read (#316 J103-AY, J103-AR M6): one sentence family for every reader that refuses such a
  * document, the checkpoint's (`shiftwork.CHECKPOINT_TOO_DEEP`, J103-A3) included.

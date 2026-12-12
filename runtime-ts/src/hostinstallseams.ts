@@ -16,7 +16,7 @@
  *   `_read_config`, as the owner ruled on 2026-12-10 (J97-L): a file that is not UTF-8 refused on
  *   both (D2, D3), empty only when it holds nothing but what both `trim()` and `strip()` take (D4
  *   as Python, D5 as Node), the bytes as read (D7 as Node), a presence that cannot be told refused
- *   as unreadable (D11) and a file nested deeper than `DEPTH_LIMIT` refused (D12);
+ *   as unreadable (D11) and a file nested deeper than `HOST_FILE_DEPTH` (`jsondepth.ts`) refused (D12);
  * - `writeConfig`: the mkdir, the temp file, the carried mode, the indent and the text, the
  *   rename -> `_write_config` (D8 as Python: no re-indent inside a string after U+2028; D13: a
  *   parent that cannot be made refused as a write that fails; D14: the OS text is CPython's
@@ -76,6 +76,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { type CommandOptions, ENTRY, type Host, InstallError, type PyDict } from './hostinstall.js';
+import { HOST_FILE_DEPTH, nestedDeeperThan } from './jsondepth.js';
 import { currentInstall, Undetermined } from './mcp/identity.js';
 import { asPyOSError, pyOSErrorMessage } from './memory/pyfs.js';
 import { bantamkitDirFor, ensureBantamkitGitignore } from './memory/store.js';
@@ -230,37 +231,9 @@ function bothTrimmed(text: string): string {
   return text.slice(start, end);
 }
 
-/**
- * The deepest a host file may nest, the top-level object counted (D12, ruled 2026-12-10, J97-L):
- * what CPython 3.12 read and wrote from the command line before the ruling. One level deeper is
- * refused on both runtimes before either parser recurses.
- */
-const DEPTH_LIMIT = 988;
-
+/** A host file nested deeper than `HOST_FILE_DEPTH` (`jsondepth.ts`, D12): the refusal. */
 function tooDeep(path: string): InstallError {
-  return new InstallError(`${path} is nested too deeply (more than ${DEPTH_LIMIT} levels), so this refuses to touch it`);
-}
-
-function nestedDeeperThan(text: string, limit: number): boolean {
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (c === 0x5c) escaped = true;
-      else if (c === 0x22) inString = false;
-    } else if (c === 0x22) {
-      inString = true;
-    } else if (c === 0x5b || c === 0x7b) {
-      depth += 1;
-      if (depth > limit) return true;
-    } else if (c === 0x5d || c === 0x7d) {
-      depth -= 1;
-    }
-  }
-  return false;
+  return new InstallError(`${path} is nested too deeply (more than ${HOST_FILE_DEPTH} levels), so this refuses to touch it`);
 }
 
 export function readConfig(path: string, member?: string, within?: string): PyDict {
@@ -280,7 +253,7 @@ export function readConfig(path: string, member?: string, within?: string): PyDi
     throw new InstallError(`${path} is not UTF-8, so this refuses to touch it`);
   }
   if (bothTrimmed(text) === '') return pyDict();
-  if (nestedDeeperThan(text, DEPTH_LIMIT)) throw tooDeep(path);
+  if (nestedDeeperThan(text, HOST_FILE_DEPTH)) throw tooDeep(path);
   let loaded: PyValue;
   try {
     loaded = parseJsonHostDepth(text);

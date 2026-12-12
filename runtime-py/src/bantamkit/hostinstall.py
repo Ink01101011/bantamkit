@@ -65,15 +65,14 @@ import shlex
 import shutil
 import subprocess
 import sys
-from array import array as _array
 from collections.abc import Callable
 from datetime import date
-from itertools import accumulate as _accumulate
 from pathlib import Path
 from typing import Any as _Any
 
 from . import stdlib312 as _stdlib312
 from ._generated import hostinstall as _g
+from ._generated import jsondepth as _jsondepth
 from ._generated._ts2py_runtime import _JsBigInt, _JsMap, _JsTypeError
 
 # J97-X (S2): the generated module's names as first imported, kept on it. `_resync` sets a name a
@@ -172,11 +171,9 @@ _BOTH_SPACE = (
 )
 
 #: The deepest a host file may nest (containers, the top-level object counted): one deeper is
-#: refused on both runtimes (D12, ruled 2026-12-10). 988 is what CPython 3.12 read and wrote from
-#: the command line at the default recursion limit before the ruling (`--install cursor` and the
-#: hook flags, J97-L), so no file Python wrote then is refused now but a nesting inside the
-#: bantamkit entry or under `hooks` for `--remove-hooks`, written to 992.
-_DEPTH_LIMIT = 988
+#: refused on both runtimes (D12, ruled 2026-12-10). `jsondepth.ts`'s `HOST_FILE_DEPTH`, compiled,
+#: since #316 J103-AY (it was a second copy here).
+_DEPTH_LIMIT = _jsondepth.HOST_FILE_DEPTH
 
 
 def _too_deep(path: object) -> InstallError:
@@ -186,36 +183,11 @@ def _too_deep(path: object) -> InstallError:
     )
 
 
-#: The bytes `_nested_deeper_than` reads: a quote and the four brackets (every other byte goes), the
-#: four brackets, and each bracket's step (+1 opens, -1, as a signed byte, closes).
-_NOT_SYNTAX = bytes(range(256)).translate(None, b'"[]{}')
-_NOT_BRACKET = bytes(range(256)).translate(None, b"[]{}")
-_STEP = bytes.maketrans(b"[{]}", b"\x01\x01\xff\xff")
-#: A JSON string, from its quote to its closing quote or the end of the text.
-_JSON_STRING = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?', re.DOTALL)
-
-
-def _nested_deeper_than(text: str, limit: int) -> bool:
-    """Whether the JSON text opens more than `limit` arrays and objects at once, strings skipped.
-    Read off the text, so both runtimes answer it before either parser recurses.
-
-    Each step is one C-level pass (J97-X, perf; the walk it replaced was a Python loop over every
-    character, 28 ms for a 764 KB config): a text with an escaped quote loses its strings to one
-    regex; the bytes are cut to the quotes and brackets; `""` is dropped (an empty string, or the
-    end of one string and the start of the next: no bracket changes side), which leaves a quote
-    only around a string holding a bracket; what is inside those goes; and the depth is the
-    running sum of the bracket steps. Fuzzed against the character walk (J97-X)."""
-    if '\\"' in text:
-        text = _JSON_STRING.sub("", text)
-    syntax = text.encode("utf-8", "surrogatepass").translate(None, _NOT_SYNTAX)
-    if syntax.count(b"[") + syntax.count(b"{") <= limit:
-        return False
-    syntax = syntax.replace(b'""', b"")
-    if b'"' in syntax:
-        syntax = b"".join(syntax.split(b'"')[::2])
-        if syntax.count(b"[") + syntax.count(b"{") <= limit:
-            return False
-    return max(_accumulate(_array("b", syntax.translate(_STEP, _NOT_BRACKET)))) > limit
+#: Whether a JSON text nests deeper than `limit`, strings skipped, read off the text before any
+#: parser recurses: `jsondepth.ts`'s `nestedDeeperThan`, compiled, since #316 J103-AY. This was a
+#: hand-written twin of the Node walk (J97-X, three C-level passes); one source now, on both
+#: runtimes and the checkpoint, update-record and index readers alike.
+_nested_deeper_than = _jsondepth.nested_deeper_than
 
 
 def _read_config(path: Path) -> dict:

@@ -718,6 +718,20 @@ def _walk_deeper_than(text: str, limit: int) -> bool:
     return False
 
 
+def test_the_depth_scan_and_limit_are_the_compiled_jsondepth_ones() -> None:
+    """#316 J103-AY: one source for the host-file prescan on both runtimes. The hand-written twin
+    of the Node walk (and its own 988) gave way to `jsondepth.ts`'s `nestedDeeperThan` and
+    `HOST_FILE_DEPTH`, compiled; `hostinstallseams.ts` imports the same two."""
+    from bantamkit._generated import jsondepth
+
+    assert M._nested_deeper_than is jsondepth.nested_deeper_than
+    assert M._DEPTH_LIMIT == jsondepth.HOST_FILE_DEPTH == 988
+    seams = Path(__file__).resolve().parents[2] / "runtime-ts" / "src" / "hostinstallseams.ts"
+    source = seams.read_text(encoding="utf-8")
+    assert "import { HOST_FILE_DEPTH, nestedDeeperThan } from './jsondepth.js';" in source
+    assert "function nestedDeeperThan" not in source and "DEPTH_LIMIT = " not in source
+
+
 def test_the_depth_scan_answers_what_the_character_walk_answered() -> None:
     """J97-X (perf): the C-level scan (one regex for a text with an escaped quote, then byte
     translations and a running sum) answers every text as the character walk did: 20,000 seeded
