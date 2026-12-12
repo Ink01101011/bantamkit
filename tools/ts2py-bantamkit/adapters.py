@@ -1,6 +1,7 @@
 # ts2py adapters: hand-written Python for the imports and Node globals ts2py does not compile.
 # Every name here is declared in tools/ts2py-bantamkit/ts2py.toml with the reason it is faithful,
 # and RULES.md (Adapters) records how each was measured. Nothing else may be imported this way.
+import codecs as _codecs
 import datetime as _datetime
 import errno as _errno
 import fnmatch as _fnmatch
@@ -2482,7 +2483,9 @@ def _doc_xml_as_port_reads(data):
         table = _doc_expat_table(module)
         if table is None:
             raise DocXmlEncodingError(f"unknown encoding: {declared}")
-        text = body.decode("latin-1").translate(table)
+        # `charmap_decode` over the 256-character map: one C pass (J103-AY perf; `str.translate`
+        # of the Latin-1 text through a dict took twice the time of the whole read before).
+        text = _codecs.charmap_decode(body, "strict", table)[0]
         if "\ufffd" in text:
             raise UnicodeDecodeError(module, body, 0, 1, "no character for this byte")
         return text
@@ -2492,15 +2495,15 @@ def _doc_xml_as_port_reads(data):
 
 @_functools.cache
 def _doc_expat_table(module):
-    """The 256-character map of a module pyexpat reads a document in, as a `str.translate` table
-    over the bytes read as Latin-1; `None` for any other module (or none)."""
+    """The 256-character map of a module pyexpat reads a document in, byte `i` at index `i` (a
+    `charmap_decode` table: U+FFFD where the byte has no character); `None` for any other module
+    (or none)."""
     from .charsets import SINGLE_BYTE_TABLES, XML_EXPAT_CODECS
 
     if module is None or module not in XML_EXPAT_CODECS:
         return None
     row = SINGLE_BYTE_TABLES[module]
-    chars = (row.get("low") or "".join(map(chr, range(128)))) + row["high"]
-    return {i: ch for i, ch in enumerate(chars) if ord(ch) != i}
+    return (row.get("low") or "".join(map(chr, range(128)))) + row["high"]
 
 
 def doc_parse_xml(data, *_):

@@ -2,6 +2,7 @@
 # Every name here is declared in tools/ts2py-bantamkit/ts2py.toml with the reason it is faithful,
 # and RULES.md (Adapters) records how each was measured. Nothing else may be imported this way.
 # Shipped form (J90-P2): comments are in tools/ts2py/python/ts2py/ and tools/ts2py-bantamkit/.
+import codecs as _codecs
 import datetime as _datetime
 import errno as _errno
 import fnmatch as _fnmatch
@@ -2066,7 +2067,7 @@ def _doc_xml_as_port_reads(data):
         table = _doc_expat_table(module)
         if table is None:
             raise DocXmlEncodingError(f"unknown encoding: {declared}")
-        text = body.decode("latin-1").translate(table)
+        text = _codecs.charmap_decode(body, "strict", table)[0]
         if "\ufffd" in text:
             raise UnicodeDecodeError(module, body, 0, 1, "no character for this byte")
         return text
@@ -2081,8 +2082,7 @@ def _doc_expat_table(module):
     if module is None or module not in XML_EXPAT_CODECS:
         return None
     row = SINGLE_BYTE_TABLES[module]
-    chars = (row.get("low") or "".join(map(chr, range(128)))) + row["high"]
-    return {i: ch for i, ch in enumerate(chars) if ord(ch) != i}
+    return (row.get("low") or "".join(map(chr, range(128)))) + row["high"]
 
 
 def doc_parse_xml(data, *_):

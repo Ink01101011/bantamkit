@@ -1337,14 +1337,30 @@ function decodeXmlSource(data: Uint8Array, width: XmlWidth = { unit: 0, bom: 0, 
   if (module === 'utf_8' || module === 'utf_8_sig') return strictUtf8(bytes, width, false);
   const table = module === null || !XML_EXPAT_CODECS.has(module) ? undefined : lookup(SINGLE_BYTE_TABLES, module);
   if (table === undefined) throw new XmlEncodingError(encoding);
-  const map = (table.low ?? ASCII_LOW) + table.high;
-  let out = '';
-  for (const b of bytes) {
-    const ch = map[b] as string;
-    if (ch === '\ufffd') throw new XmlParseError('not well-formed (invalid token)');
-    out += ch;
+  const units = expatMapUnits(module as string, (table.low ?? ASCII_LOW) + table.high);
+  // One code unit per byte through a typed table, then one decode (J103-AY perf: a string built
+  // a character at a time took as long again as the whole read).
+  const out = new Uint16Array(bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) {
+    const unit = units[bytes[i] as number] as number;
+    if (unit === 0xfffd) throw new XmlParseError('not well-formed (invalid token)');
+    out[i] = unit;
   }
-  return out;
+  return UTF16LE.decode(out);
+}
+
+const UTF16LE = new TextDecoder('utf-16le');
+const EXPAT_MAP_UNITS = new Map<string, Uint16Array>();
+
+/** A byte map as 256 UTF-16 code units, once per module (every single-byte table is in the BMP). */
+function expatMapUnits(module: string, map: string): Uint16Array {
+  let units = EXPAT_MAP_UNITS.get(module);
+  if (units === undefined) {
+    if (map.length !== 256) throw new Error(`charsets: ${module} is not a 256-character map`);
+    units = Uint16Array.from({ length: 256 }, (_, i) => map.charCodeAt(i));
+    EXPAT_MAP_UNITS.set(module, units);
+  }
+  return units;
 }
 
 const ASCII_LOW = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i)).join('');
