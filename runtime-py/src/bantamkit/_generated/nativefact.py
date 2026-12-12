@@ -33,7 +33,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _js_typeof,
     _JsError,
 )
-from ._ts2py_adapters import BantamError, parse_frontmatter, py_read_text, py_split, py_strip, PyOSError, PyUnicodeDecodeError
+from ._ts2py_adapters import parse_frontmatter, py_read_text, py_split, py_strip, PyOSError, PyUnicodeDecodeError
+from .errors import BantamError
 
 __all__ = ["parse_native"]
 

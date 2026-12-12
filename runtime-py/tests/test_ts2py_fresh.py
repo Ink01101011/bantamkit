@@ -134,6 +134,9 @@ MODULES = {
     # its refusal class, a module of its own so `docseams.ts` can raise it without a cycle.
     "docerror.py": TS / "docerror.ts",
     "docread.py": TS / "docread.ts",
+    # #316 J103-U4, the same call: the error base (`bantamkit/client.py` re-exports `BantamError`;
+    # its `[[python_args]]` row keeps CPython's construction).
+    "errors.py": TS / "errors.ts",
     # #316 G9 (J97-2), the same call: the version compare and the update check (its shim is
     # `bantamkit/updatecheck.py`; `versionseams.ts` and `updateseams.ts` are adapter rows).
     "versioncmp.py": TS / "versioncmp.ts",
@@ -205,7 +208,7 @@ REGENERATE = (
     "runtime-ts/src/touch/graph.ts runtime-ts/src/touch/recallfile.ts "
     "runtime-ts/src/hooknative.ts runtime-ts/src/hookadapter.ts "
     "runtime-ts/src/htmlentities.ts runtime-ts/src/charsets.ts runtime-ts/src/repomap.ts "
-    "runtime-ts/src/docerror.ts runtime-ts/src/docread.ts "
+    "runtime-ts/src/errors.ts runtime-ts/src/docerror.ts runtime-ts/src/docread.ts "
     "runtime-ts/src/versioncmp.ts runtime-ts/src/updatecheck.ts runtime-ts/src/mcpreport.ts "
     "runtime-ts/src/hostinstall.ts runtime-ts/src/selfupdatecore.ts runtime-ts/src/jsondepth.ts "
     "runtime-ts/src/experiment.ts runtime-ts/src/assets.ts runtime-ts/src/contractdoc.ts "
@@ -361,7 +364,7 @@ _G1_G4 = [
         "skillproposecore", "statusline", "touch/log", "touch/context", "touch/refs",
         "replynative", "touch/summary", "touch/repo", "touch/bashturn", "touch/graph",
         "touch/recallfile", "hooknative", "hookadapter", "htmlentities", "charsets",
-        "repomap", "docerror", "docread", "versioncmp", "updatecheck", "mcpreport",
+        "repomap", "errors", "docerror", "docread", "versioncmp", "updatecheck", "mcpreport",
         "hostinstall", "selfupdatecore", "jsondepth", "experiment", "assets", "contractdoc",
         "contractrender", "schemacheck", "contract",
     )

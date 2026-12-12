@@ -291,6 +291,8 @@ fn j89_4a_store_compiles_with_the_committed_modules() {
         "runtime-ts/src/assets.ts",
         // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
         "runtime-ts/src/jsondepth.ts",
+        // J103-U4: `BantamError` is the compiled `errors` module's class.
+        "runtime-ts/src/errors.ts",
     ];
     let sources: Vec<String> = paths
         .iter()
@@ -871,6 +873,8 @@ fn j89_6_component_compiles_with_the_g3_call() {
         "runtime-ts/src/assets.ts",
         // J103-DM: `assets` imports the compiled JSON depth (J103-AY's tool-asset refusal).
         "runtime-ts/src/jsondepth.ts",
+        // J103-U4: `BantamError` is the compiled `errors` module's class.
+        "runtime-ts/src/errors.ts",
     ];
     let sources: Vec<String> = paths
         .iter()

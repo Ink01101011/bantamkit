@@ -10,6 +10,7 @@ from typing import Protocol
 import httpx
 
 from . import stdlib312 as _stdlib312
+from ._generated.errors import BantamError
 from ._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than, nested_too_deeply
 
 BODY_SNIPPET = 200
@@ -22,10 +23,6 @@ API_KEY_REFUSAL = (
     "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in "
     "a space or tab; nothing was sent"
 )
-
-
-class BantamError(Exception):
-    """Base for all bantamkit errors."""
 
 
 class TransportError(BantamError):

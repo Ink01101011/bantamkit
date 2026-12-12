@@ -69,10 +69,11 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import BantamError, buffer_byte_length, cmp_codepoint, format_fixed3, homedir, path_resolve, py_home, py_is_dir, py_join, py_lower, py_name, py_parent, py_realpath, py_resolve, py_strip, PyOSError, PyUnicodeDecodeError
+from ._ts2py_adapters import buffer_byte_length, cmp_codepoint, format_fixed3, homedir, path_resolve, py_home, py_is_dir, py_join, py_lower, py_name, py_parent, py_realpath, py_resolve, py_strip, PyOSError, PyUnicodeDecodeError
 from .assets import load_skill
 from .context import via_enabled, via_label, via_pick
 from .dream import SUPERSEDED_HEADING, dream
+from .errors import BantamError
 from .layers import MEMORY_DIR_ENV, PROJECT_STORE, count_facts, load_grants, resolve_project_store
 from .native import NATIVE_LAYER, NativeStore
 from .queries import BODY_EXCERPT, LIST_LIMIT, WRITE_FAILED, check_queries, fact_sha, layer_terms, read_sidecar, sidecar_path, SidecarWriteError, write_entries

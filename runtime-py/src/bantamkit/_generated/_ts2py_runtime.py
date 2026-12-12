@@ -2211,6 +2211,29 @@ _JS_ERROR_CLASS: type = _JsError
 
 
 @_mypyc_attr(native_class=False)
+class _JsPyArgsError(_JsError):
+
+    def __init__(self, *args):
+        Exception.__init__(self, *args)
+        if args:
+            first = args[0]
+            try:
+                message = _js_str(first)
+            except TypeError:
+                message = str(first)
+            self.message = message
+
+    def __str__(self):
+        return Exception.__str__(self)
+
+
+def _js_new_target_name(obj):
+    cls = type(obj)
+    name = cls.__dict__.get("_js_name")
+    return name if isinstance(name, str) else cls.__name__
+
+
+@_mypyc_attr(native_class=False)
 class _JsTypeError(_JsError, TypeError):
     _js_name = "TypeError"
     name = "TypeError"

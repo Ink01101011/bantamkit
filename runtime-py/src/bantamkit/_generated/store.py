@@ -102,7 +102,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsTypeError,
     _mypyc_attr,
 )
-from ._ts2py_adapters import VALID_OUTCOMES, as_py_os_error, BantamError, buffer_byte_length, cmp_codepoint, extra_of, format_fact, homedir, lifecycle_of, matches_md, parse_frontmatter, path_basename, process_env, py_exists, py_is_dir, py_join, py_lexists, py_list, py_mkdir_parents, py_mtime_date, py_name, py_os_error_strerror, py_os_error_text, py_parent, py_parents, py_read_text, py_replace, py_scandir_names, py_scandir_probe, py_search_word, py_strip, py_suffix, py_truthy, py_unlink, py_write_text, py_write_text_atomic, PyOSError, PyScalar, PyUnicodeDecodeError, sorted_path_names, split_fact_text, stat_sync, today_local
+from ._ts2py_adapters import VALID_OUTCOMES, as_py_os_error, buffer_byte_length, cmp_codepoint, extra_of, format_fact, homedir, lifecycle_of, matches_md, parse_frontmatter, path_basename, process_env, py_exists, py_is_dir, py_join, py_lexists, py_list, py_mkdir_parents, py_mtime_date, py_name, py_os_error_strerror, py_os_error_text, py_parent, py_parents, py_read_text, py_replace, py_scandir_names, py_scandir_probe, py_search_word, py_strip, py_suffix, py_truthy, py_unlink, py_write_text, py_write_text_atomic, PyOSError, PyScalar, PyUnicodeDecodeError, sorted_path_names, split_fact_text, stat_sync, today_local
+from .errors import BantamError
 from .retrieval import BM25F, FIELD_BOOST, GATE_RATIO, doc_terms, length_of, query_terms, rank_columns, stale, tokenize_v2, weight_of
 from .usage import parse_ts, seed_ts, store_id, UsageLedger
 

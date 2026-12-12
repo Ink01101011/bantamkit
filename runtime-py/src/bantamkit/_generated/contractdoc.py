@@ -52,8 +52,9 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsMap,
     _mypyc_attr,
 )
-from ._ts2py_adapters import BantamError, py_exists, py_join, py_read_text, resolve_implicit_tag
+from ._ts2py_adapters import py_exists, py_join, py_read_text, resolve_implicit_tag
 from .assets import AssetNotFound, assets_root
+from .errors import BantamError
 
 __all__ = ["ContractParseError", "REQUIRED_KEYS", "document_lines", "load_contract", "parse_contract_document", "read_root_entry", "read_scalar"]
 

@@ -211,6 +211,8 @@ const G1_SOURCES = [
   // `bantamkit/docread.py` is its shim).
   'runtime-ts/src/docerror.ts',
   'runtime-ts/src/docread.ts',
+  // #316 J103-U4: the error base (`bantamkit/client.py` re-exports its `BantamError`).
+  'runtime-ts/src/errors.ts',
   // #316 G9 (J97-2): the version compare and the update check (`versionseams.ts` and
   // `updateseams.ts` are not compiled; `bantamkit/updatecheck.py` is the shim).
   'runtime-ts/src/versioncmp.ts',

@@ -66,7 +66,8 @@ from ._ts2py_runtime import (  # noqa: F401
     _JsSet,
     _mypyc_attr,
 )
-from ._ts2py_adapters import BantamError, buffer_byte_length, cmp_codepoint, path_basename, path_dirname, path_join, py_ends_with_alpha, py_has_alnum, py_starts_with_alpha, py_starts_with_space, py_strip, read_file_sync, readdir_sync, realpath_sync, repr_value, stat_sync, TextDecoder
+from ._ts2py_adapters import buffer_byte_length, cmp_codepoint, path_basename, path_dirname, path_join, py_ends_with_alpha, py_has_alnum, py_starts_with_alpha, py_starts_with_space, py_strip, read_file_sync, readdir_sync, realpath_sync, repr_value, stat_sync, TextDecoder
+from .errors import BantamError
 
 __all__ = ["Audit", "BAD_NO_BLOCK", "BAD_NO_DESCRIPTION", "BAD_UNTERMINATED", "CHECK_FAMILIES", "FINDING_ORDER", "Finding", "KIND_FRONTMATTER", "KIND_NAME_MISMATCH", "KIND_NEVER_INVOKED", "KIND_OVER_BUDGET", "KIND_SHARED_PHRASE", "OMISSION_ORDER", "OMIT_DUPLICATE", "OMIT_NOT_ENABLED", "OMIT_STALE_VERSION", "OMIT_UNPARSED", "OMIT_UNREADABLE", "Omission", "SEVERITY", "SKILL_FILE", "SkillAuditError", "audit", "audit_roots", "phrases", "scan", "scan_roots", "unwrap_scalar"]
 

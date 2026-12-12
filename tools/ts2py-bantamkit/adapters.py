@@ -18,7 +18,6 @@ import secrets as _secrets
 import stat as _stat
 import sys as _sys
 import time as _time
-import typing as _typing
 import unicodedata as _unicodedata
 import zlib as _zlib
 
@@ -90,20 +89,11 @@ def _stdlib312():
         _STDLIB312 = module
     return _STDLIB312
 
-# J90-P7 (#316 G4): mypyc reads this module (it is never compiled) to know the base of a compiled
-# `class E extends BantamError`. A base it cannot see is `Any`, and mypyc then builds the class on
-# `object` alone, silently; this declaration, which only a type checker reads, names the class
-# `__getattr__` builds.
-if _typing.TYPE_CHECKING:
 
-    class BantamError(_JsError):
-        pass
-
-
-# `BantamError` (and J89-4a's `PyScalar`, `VALID_OUTCOMES`; J90-2 retired the lock's and the hot
-# index's constants, now compiled)
-# are provided lazily by `__getattr__` below and are not listed, so a star import does not build
-# them (and import `bantamkit.client` / `storage.lock` / the codec / the hot index).
+# J89-4a's `PyScalar` and `VALID_OUTCOMES` (J90-2 retired the lock's and the hot index's constants,
+# now compiled; J103-U4 the `BantamError` hybrid, now the compiled `errors` module's class) are
+# provided lazily by `__getattr__` below and are not listed, so a star import does not build them
+# (and import the codec / the factfile module).
 __all__ = [
     "DocBadZipFile",
     "DocXmlElement",
@@ -1899,37 +1889,6 @@ def create_hash(algorithm, *_):
     return Hash(algorithm)
 
 
-def _lazy_bantam_error():
-    # `bantamkit.client.BantamError` is the reference; it is imported only when a generated module
-    # first asks for this name, so modules that never use it do not pay for `bantamkit.client`.
-    try:
-        from ..client import BantamError as python_base
-    except ImportError:
-        # Outside the bantamkit package (ts2py's own tests): the JS face alone.
-        bases = (_JsError,)
-    else:
-        bases = (_JsError, python_base)
-
-    def __init__(self, message=_JS_UNDEFINED, *_):
-        _JsError.__init__(self, message)
-        # `this.name = new.target.name`: the constructing class's own JS name, as an own property.
-        self.name = type(self)._js_name
-
-    return type(
-        "BantamError",
-        bases,
-        {
-            "__doc__": "`BantamError` (runtime-ts/src/errors.ts): bantamkit.client.BantamError, "
-            "the base it mirrors, with JS's Error face; `name` is the constructing class's name.",
-            "__module__": __name__,
-            "_js_name": "BantamError",
-            "_js_own": frozenset(),
-            "_js_own_methods": frozenset(),
-            "__init__": __init__,
-        },
-    )
-
-
 # --------------------------------------------------------------------------------------------
 # J96-4 (#316 G8): docread's seams (runtime-ts/src/docseams.ts, not compiled). Every function
 # here is the hand-written reader's own code (`bantamkit/docread.py`, imported on first use) or
@@ -2950,11 +2909,6 @@ def doc_read_python_only(path, kind, *_):
 
 
 def __getattr__(name):
-    # PEP 562: `BantamError` is built on first import (`from ._ts2py_adapters import BantamError`).
-    if name == "BantamError":
-        cls = _lazy_bantam_error()
-        globals()["BantamError"] = cls
-        return cls
     # J89-4a: the compiled codec's class and constant, and the hot index's constant.
     if name == "PyScalar":
         from .pyyaml import PyScalar as value
