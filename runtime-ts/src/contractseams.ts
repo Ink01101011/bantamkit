@@ -96,9 +96,11 @@ const isDict = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Error);
 
 /**
- * A JS value as CPython reads the JSON text `JSON.stringify` writes for it: an integral number under
- * 1e21 an `int` (its digits, as `String()` writes them), any other number a `float`; NaN and the
- * infinities stay CPython's floats (`nan`, `inf`) rather than JSON's `null`.
+ * A JS value as a Python value: an integral number under 1e21 an `int` holding the number's EXACT
+ * value (`BigInt(v)`: 2**60 is `1152921504606846976`, not the `1152921504606847000` `String()` and
+ * `JSON.stringify` write, so this is not CPython reading `JSON.stringify`'s text), any other number
+ * a `float`; NaN and the infinities stay CPython's floats (`nan`, `inf`) rather than JSON's `null`.
+ * (J103-DX, review finding F7: the comment said "its digits, as `String()` writes them".)
  */
 function lift(v: unknown): PyValue {
   if (typeof v === 'number') {
