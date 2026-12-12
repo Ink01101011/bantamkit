@@ -10,6 +10,7 @@ from typing import Protocol
 import httpx
 
 from . import stdlib312 as _stdlib312
+from ._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than, nested_too_deeply
 
 BODY_SNIPPET = 200
 
@@ -289,6 +290,10 @@ class OpenAICompatible:
                     # Non-retryable. Covers 1xx/3xx too: redirects are not followed, so
                     # anything but 2xx would otherwise reach _parse as non-JSON.
                     raise APIError(r.status_code, r.text)
+                # #316 J103-AY (J103-AR M6): past the generated `PARSE_JSON_DEPTH` the answer is
+                # refused before `json.loads` recurses, in the sentence `client.ts` raises too.
+                if nested_deeper_than(r.text, PARSE_JSON_DEPTH):
+                    raise BantamError(nested_too_deeply("chat response"))
                 return self._parse(r.json())
             except (httpx.TransportError, TransportError) as e:
                 last_err = e

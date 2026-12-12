@@ -40,6 +40,7 @@ from bantamkit import (
     updatecheck,
     workplan,
 )
+from bantamkit._generated.jsondepth import PARSE_JSON_DEPTH, nested_deeper_than
 from bantamkit.assets import AssetNotFound, assets_root, load_skill, load_tool_asset
 from bantamkit.client import BantamError
 from bantamkit.contract import (
@@ -1228,6 +1229,10 @@ class _ArgMetadata(FuncMetadata):  # type: ignore[misc,valid-type]
             return data
         out = data.copy()
         for key, value in data.items():
+            # #316 J103-AY (J103-AR M6): a string nested past the generated `PARSE_JSON_DEPTH` stays
+            # the string, as one that is not JSON does (`pyargs.preParseJson` on Node).
+            if isinstance(value, str) and nested_deeper_than(value, PARSE_JSON_DEPTH):
+                continue
             try:
                 out[key] = super().pre_parse_json({key: value})[key]
             except ValueError:

@@ -9,6 +9,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { BantamError } from './errors.js';
+import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { pyReadText } from './memory/pyfs.js';
 
 export class AssetNotFound extends BantamError {}
@@ -110,7 +111,13 @@ export function loadToolAsset(name: string): Record<string, unknown> {
   if (!existsSync(path)) {
     throw new AssetNotFound(`tool asset not found: ${path}`);
   }
-  return JSON.parse(readTextUniversal(path)) as Record<string, unknown>;
+  const text = readTextUniversal(path);
+  // #316 J103-AY (J103-AX's deep-pack finding, the M6 family): a manifest nested past
+  // `PARSE_JSON_DEPTH` is refused as text that is not JSON is (`SyntaxError`, the class
+  // `JSON.parse` throws), with `nestedTooDeeply`'s sentence on both runtimes. Before, this read
+  // it (`JSON.parse` has no depth limit) and the reference's `json.loads` raised RecursionError.
+  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) throw new SyntaxError(nestedTooDeeply(`tool asset ${path}`));
+  return JSON.parse(text) as Record<string, unknown>;
 }
 
 /**

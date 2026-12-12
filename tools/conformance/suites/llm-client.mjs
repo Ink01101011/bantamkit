@@ -75,6 +75,8 @@ const answers = {
   mallong: () => [200, '{"choices": [{"finish_reason": "stop"}], "id": "' + 'i'.repeat(300) + '"}'],
   mallist: () => [200, '[]'],
   malmsgstr: () => [200, '{"choices": [{"message": "hi"}]}'],
+  // M6 (#316 J103-AY): an answer nested N deep in all (the outer object counted), N from the path.
+  deep: (body, n, rest) => [200, '{"choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}], "x": ' + '['.repeat(Number(rest[1]) - 1) + ']'.repeat(Number(rest[1]) - 1) + '}'],
   slow: () => 'slow',
   hangup: () => 'hangup',
 };
@@ -96,7 +98,7 @@ const server = createServer((req, res) => {
       contentLength: req.headers['content-length'] ?? null,
       body: body.toString('base64'),
     }) + '\\n');
-    const answer = (answers[scenario] ?? (() => [599, 'unknown scenario']))(body.toString('utf8'), n);
+    const answer = (answers[scenario] ?? (() => [599, 'unknown scenario']))(body.toString('utf8'), n, rest);
     if (answer === 'hangup') { req.socket.destroy(); return; }
     if (answer === 'slow') { pending.push(res); return; }
     const [status, text, headers = {}] = answer;
@@ -142,6 +144,9 @@ const L11_KEYS = [
 const L11_SENTENCE =
   'invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent';
 
+/** `jsondepth.nestedTooDeeply('chat response')`, spelled here so a sentence both change together is red. */
+const M6_SENTENCE = 'chat response is nested too deeply (more than 512 levels), so this refuses to read it';
+
 /**
  * Every case. `scenario` picks the stub's answer; the rest are the client's inputs, spelled
  * once and handed to both runtimes.
@@ -183,6 +188,10 @@ const CASES = [
   // refused before the first attempt, in one sentence that names no character of it.
   ...L11_KEYS.map(([what, apiKey]) => ({ id: `L11: an API key ${what}`, scenario: 'ok', messages: U('x'), apiKey, l11: true })),
   { id: 'L11: an API key with an inner space and tab is sent as it is', scenario: 'ok', messages: U('x'), apiKey: 'sk a\tb' },
+  // M6 (#316 J103-AY, J103-AR M6): an answer nested past `PARSE_JSON_DEPTH` (512) is refused before
+  // it is parsed, in one sentence on both; until J103-AY Node threw RangeError past ~1,600 and the
+  // reference read to CPython's limit (~9,990 on 3.12) and then raised RecursionError.
+  ...[2, 511, 512, 513, 1600, 5000, 9995, 20000].map((d) => ({ id: `M6: an answer nested ${d} deep`, scenario: 'deep', trailing: `/${d}`, messages: U('x'), maxRetries: 1, deep: d })),
   // The two ruled ones: the library's own failure text.
   { id: 'a refused connection', scenario: 'refused', messages: U('x'), maxRetries: 2, refused: true },
   { id: 'the peer hangs up', scenario: 'hangup', messages: U('x'), maxRetries: 2 },
@@ -401,6 +410,15 @@ export async function run(ctx) {
     },
   );
 
+  // M6: past 512 both refuse in `nestedTooDeeply`'s sentence; at 512 and under both read the answer.
+  const deep = CASES.map((c, i) => [c, i]).filter(([c]) => c.deep !== undefined);
+  const deepView = (o) => (o.calls[0].error ? { cls: o.calls[0].error.cls, msg: msg(o) } : { content: o.calls[0].ok.content });
+  literal(
+    'M6: an answer nested past 512 levels is refused in one sentence; 512 and under are read',
+    deep.map(([c]) => (c.deep > 512 ? { cls: 'BantamError', msg: M6_SENTENCE } : { content: 'ok' })),
+    deep.map(([, i]) => deepView(py[i])),
+    deep.map(([, i]) => deepView(node[i])),
+  );
   notes.push('one stub process serves both runtimes; every request is read back off its log, not reported by a runtime');
   return { cases, notes };
 }

@@ -2460,6 +2460,25 @@ Pinned: `--suite recall-queries` (the F11 sidecar cases at 512 and 513), `--suit
 F11 tests in `test/shiftwork.test.mjs` and `runtime-py/tests/test_shiftwork.py`, and the U7 tests
 in `test/updatecheck.test.mjs`, `test_updatecheck.py` and `test_selfupdate_seams.py`.
 
+**J103-AY (J103-AR M6): the readers A3 left at the host's depth.** The hand-written readers above
+that kept `parseJsonHostDepth` (and their Python twins, which kept `json.loads`) now check
+`nestedDeeperThan(text, PARSE_JSON_DEPTH)` before they parse, and refuse in one sentence built by
+`jsondepth.nestedTooDeeply(what)` (`<what> is nested too deeply (more than 512 levels), so this
+refuses to read it`; the checkpoint's `CHECKPOINT_TOO_DEEP` is `nestedTooDeeply('checkpoint')`):
+the MCP transport (`-32700`, the frame is not read), a tool argument spelled as a JSON string (it
+stays a string), the LLM client (`chat response`), `extractJson` / `schemaError` (`output`), the
+MCP report's host and event lines (unparsable), the shiftwork ledger (skipped like junk) and the
+tool assets (`tool asset <path>`; clock-out then gives its unreadable-shape refusal, a driver
+decision). And the port's transport answers `-32600` for a frame the reference's SDK cannot read
+because pydantic-core's parser refuses a value inside more than 200 containers (measured on
+pydantic-core 2.50.5: 201 nested `[]` read, 202 refused; 200 nested `[1]` read, 201 refused;
+`SDK_READER_DEPTH` in `mcp/transport.ts`); the port read such frames, and the reference's
+`refusal_for` already answered them `-32600`. Measured on c9255c8a over 12,144 calls (depths
+1-20,000 cold and warm, the pure build and Node; `j103-ay/m6`): 1,401 differed, 0 now; the wire
+probe over the same depths: only `initialize`'s ruled key order differs. `parseJsonHostDepth` itself
+is unchanged and still parses for these readers once the check has passed; `hostinstallseams.ts`
+keeps D12's 988.
+
 ### Lowercase and digits on every supported CPython (#316 G3, J89-7)
 
 J89-R found two things that moved with the interpreter's Unicode table.

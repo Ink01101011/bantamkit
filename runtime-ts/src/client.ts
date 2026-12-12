@@ -33,6 +33,7 @@ import { request as httpsRequest } from 'node:https';
 
 import { BantamError } from './errors.js';
 import { pyRepr } from './pysem.js';
+import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { PyJSONDecodeError, type PyValue, dumpJson, fromJs, parseJsonHostDepth, reprValue, toJs } from './pyjson.js';
 
 export { BantamError };
@@ -293,6 +294,11 @@ function parseResponse(raw: Buffer): Response {
   // `json.loads(bytes)` detects a UTF-8 BOM and decodes with `utf-8-sig`.
   const hasBom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
   const text = (hasBom ? raw.subarray(3) : raw).toString('utf8');
+  // #316 J103-AY (J103-AR M6): an answer nested past `PARSE_JSON_DEPTH` is refused before it is
+  // parsed, in `nestedTooDeeply`'s sentence on both runtimes. Before, Node threw RangeError past
+  // its stack (~1,600 levels) and Python read to CPython's limit (~9,990 on 3.12) and then raised
+  // RecursionError out of `chat`.
+  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) throw new BantamError(nestedTooDeeply('chat response'));
   let data: PyValue;
   try {
     data = parseJsonHostDepth(text);

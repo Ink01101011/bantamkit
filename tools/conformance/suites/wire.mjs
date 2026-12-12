@@ -146,6 +146,34 @@ const HANGUP_GRACE_MS = 20_000;
 /** job66/J66-3: how long a `burst` waits for its frames before moving on (`wire_ref.py` too). */
 const BURST_WAIT_MS = 10_000;
 /**
+ * M6 (#316 J103-AY, J103-AR M6): `[line, answer]` for each frame of the `m6-depth` session, the
+ * answer as `id:code` (`id:result` for a result, `id:tool-error` for a tool's error). The
+ * reference's SDK reads a frame with pydantic-core's parser, which refuses a value inside more than
+ * 200 containers; it then answers JSON it could not read `-32600`, and the port does the same since
+ * J103-AY (it read such a frame before). Past `PARSE_JSON_DEPTH` (512) a line is not read on either
+ * side: `-32700` (the reference's `json.loads` recursed to CPython's limit and ended the server near
+ * 9,990). A tool argument STRING nested past 512 stays the string on both (Node kept it past its
+ * stack and the reference unwrapped it to CPython's limit), so the validation error names a string.
+ */
+const M6_NEST = (n) => '['.repeat(n) + ']'.repeat(n);
+const M6_DEPTH_LINES = [
+  // `params._meta.x` nested n inside the three objects of the frame: n + 3 containers in all
+  // (the innermost `[]` of n = 198 sits at level 201 and is empty, which pydantic-core still reads)
+  ...[[197, 'result'], [198, 'result'], [199, -32600], [509, -32600], [510, -32700], [9995, -32700], [20000, -32700]].map(
+    ([n, code], i) => [`{"jsonrpc":"2.0","id":${300 + i},"method":"ping","params":{"_meta":{"x":${M6_NEST(n)}}}}`, code === 'result' ? `${300 + i}:result` : `null:${code}`],
+  ),
+  // a bare nest: 201 `[]` deep is JSON the SDK reads (not a message), 202 is JSON it cannot read
+  [M6_NEST(201), 'null:-32600'],
+  [M6_NEST(202), 'null:-32600'],
+  [M6_NEST(600), 'null:-32700'],
+  // a tool argument nested in the frame (three objects around it) and one spelled as a string
+  [`{"jsonrpc":"2.0","id":320,"method":"tools/call","params":{"name":"memory_recall","arguments":{"query":${M6_NEST(196)}}}}`, '320:tool-error'],
+  [`{"jsonrpc":"2.0","id":321,"method":"tools/call","params":{"name":"memory_recall","arguments":{"query":${M6_NEST(197)}}}}`, '321:tool-error'],
+  [`{"jsonrpc":"2.0","id":322,"method":"tools/call","params":{"name":"memory_recall","arguments":{"query":${M6_NEST(199)}}}}`, 'null:-32600'],
+  ...[511, 512, 513, 9995].map((n, i) => [JSON.stringify({ jsonrpc: '2.0', id: 330 + i, method: 'tools/call', params: { name: 'memory_recall', arguments: { query: 'x', k: M6_NEST(n) } } }), `${330 + i}:tool-error`]),
+];
+
+/**
  * job66/J66-3 (#148): `[line, code]` for each malformed frame of the `j66-3-malformed` session.
  * Every one of these the SDKs used to DROP with no answer at all. Each is now answered `-32700`
  * (not JSON; `NaN` is not JSON) or `-32600` (JSON, not a message), with `id: null`.
@@ -887,6 +915,9 @@ export async function run(ctx) {
     '{"jsonrpc":"2.0","id":11,"method":"ping","params":null}',
     rpc(12, 'ping'),
   ], { compareInBlock: true });
+  // M6 (#316 J103-AY, J103-AR M6): frames and tool arguments nested deep. Each line is its own
+  // burst of one answer, so the session is lock-step and an answer with `id: null` is waited for.
+  add('m6-depth', [INIT(), INITIALIZED, ...M6_DEPTH_LINES.map(([line]) => burst(1, [line])), rpc(99, 'ping')], { compareInBlock: true });
   // #148: an integer id past 2^53 is answered, and echoed EXACTLY — including on the path
   // where the port splices an exact result in. Compared by the per-id loop as raw bytes too.
   add('j66-3-bigid', [
@@ -1850,6 +1881,20 @@ export async function run(ctx) {
       });
     }
 
+    // M6: side to side, the whole frames; then each side's ids and codes against the literal, and
+    // the validation error of a string argument past 512 (it names a string, not a list).
+    const m6 = results.get('m6-depth');
+    cases.push({ name: 'm6: frames and tool arguments nested deep, every answer in order — side to side', kind: 'json', expected: after(m6.python), actual: after(m6.node) });
+    const m6View = (frame) => {
+      const f = JSON.parse(frame);
+      return `${f.id}:${f.error ? f.error.code : f.result?.isError ? 'tool-error' : 'result'}`;
+    };
+    const m6Kinds = (side) => after(side).map(m6View);
+    for (const [label, key] of [['the reference', 'python'], ['the port', 'node']]) {
+      cases.push({ name: `m6: ${label} answers each deep frame as the depth rule says (literal)`, kind: 'json', expected: [...M6_DEPTH_LINES.map(([, a]) => a), '99:result'], actual: m6Kinds(m6[key]) });
+      const k = after(m6[key]).map((f) => JSON.parse(f)).filter((f) => f.id >= 330 && f.id <= 333).map((f) => /input_type=(\w+)/.exec(f.result.content[0].text)?.[1]);
+      cases.push({ name: `m6: ${label} keeps a string argument nested past 512 a string (literal)`, kind: 'json', expected: ['list', 'list', 'str', 'str'], actual: k });
+    }
     const bigid = results.get('j66-3-bigid');
     const bigidExpected = ['123456789012345678901234567890', '-9007199254740993', '9007199254740993', '"req-é"'];
     for (const [label, key] of [['the reference', 'python'], ['the port', 'node']]) {

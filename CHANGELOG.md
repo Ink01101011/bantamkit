@@ -867,6 +867,29 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     "0.31.0rc1")` was `-1` (now `1`), `compare_versions("1.0.0-rc.1", "1.0.0")` `1` (now `-1`),
     `compare_versions("1.0.0rc9", "1.0.0rc10")` `1` (now `-1`), so a 0.36.0 user with `0.36.0rc1`
     in the update record was told an update is `available` (now `ahead`).
+167. **Every JSON a host, a model or a tool pack hands in is read to 512 levels and no deeper**
+    (#316, J103-AY, J103-AR M6; the limit and the sentence family of entry 157). Past 512 levels
+    nothing is parsed, and the answer is the same on the npm package:
+    - an MCP frame is answered `-32700 Parse error` (CPython 3.12 read it to about 9,990 levels and
+      then the server died with `RecursionError`, so every later frame went unanswered);
+    - a tool argument spelled as a JSON string stays that string, and the argument check names it
+      a string (it was unwrapped to the interpreter's limit);
+    - `chat()` raises `BantamError: chat response is nested too deeply (more than 512 levels), so
+      this refuses to read it` (it read to the limit and then raised `RecursionError`);
+    - `extract_json` raises `ValueError: output is nested too deeply (more than 512 levels), so
+      this refuses to read it`, and `schema_error` answers `output was not parseable JSON: ` and
+      that sentence;
+    - a `--mcp-report` host-log line or event line is counted unparsable (entry 99), from 513
+      levels where it was from the interpreter's limit;
+    - a shiftwork ledger line is skipped like a line that is not JSON, so a brief line nested
+      past 512 is no brief (`briefed: false`) and a deep line no longer raises out of
+      `clock_out`;
+    - a tool asset (`tools/*.json`) is refused, so a `shiftwork_clock_out` manifest nested past
+      512 gives clock-out's refusal `cannot clock out: the shiftwork_clock_out tool asset cannot be
+      read as the accounting line's shape, so it allows no accounting line` where 100,000 levels
+      raised `RecursionError` out of `clock_out` (driver decision, J103-AY).
+    Measured on c9255c8a over 12,144 calls (depths 1-20,000, cold and warm): 1,401 answers
+    differed between the two packages; none does now.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
@@ -1190,6 +1213,18 @@ Node v26.13.0, with the same input:
     < `-beta.N` < `-rc.N` < the release, and PEP 440's `aN` / `bN` / `rcN` the same; the update line,
     `--update` and the `npx`-cache kept-install guard read it. On 2d1ad9e4 `compareVersions("1.0.0-rc.1",
     "1.0.0")` was `1` (now `-1`) and `compareVersions("0.31.0", "0.31.0rc1")` `-1` (now `1`).
+42. **Every JSON a host, a model or a tool pack hands in is read to 512 levels and no deeper**
+    (#316, J103-AY, J103-AR M6; Python entry 167). Past 512 levels nothing is parsed, with the
+    Python package's answer: an MCP frame is `-32700 Parse error`; a tool argument spelled as a JSON
+    string stays that string; `chat()` throws `BantamError: chat response is nested too deeply (more
+    than 512 levels), so this refuses to read it` (it read to the stack and threw `RangeError` from
+    about 1,600 levels); `extractJson` throws `ValueError: output is nested too deeply (more than
+    512 levels), so this refuses to read it` and `schemaError` answers `output was not parseable
+    JSON: ` and that sentence; a `--mcp-report` line is counted unparsable; a shiftwork ledger line
+    is skipped, so a deep brief line is no brief; a tool asset is refused, so a deep
+    `shiftwork_clock_out` manifest gives clock-out's unreadable-shape refusal. And a frame the
+    Python SDK's reader cannot read (a value inside more than 200 containers, pydantic-core's
+    limit) is answered `-32600 Invalid Request` as it is there; the port read such a frame.
 
 60. **The hook's auto-compact report is cut at 600 code points, not 600 UTF-16 units** (#316,
     J103-A2; `docs/porting.md` job62 row 7, a defect). `PostToolUse` after a `memory_save` that

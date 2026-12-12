@@ -1895,6 +1895,15 @@ function writeBrokenAccountingPacks(scratch) {
       m.parameters.properties.accounting.anyOf = [{ type: 'null' }];
       writeFileSync(join(pack, 'tools', 'shiftwork_clock_out.json'), JSON.stringify(m), 'utf8');
     }],
+    // M6 (#316 J103-AY, J103-AR M6): the shipped manifest with one member nested past
+    // `PARSE_JSON_DEPTH` (512) in all, the object itself counted. Refused before it is parsed on
+    // both sides, so the shape is unreadable; until J103-AY the 100,000-deep one raised
+    // RecursionError out of the reference's clock-out while the port read it.
+    ...[513, 100_000].map((depth) => [`manifest-nested-${depth}-deep`, (pack) => {
+      const text = JSON.stringify(manifest());
+      const deep = `${'['.repeat(depth - 1)}${']'.repeat(depth - 1)}`;
+      writeFileSync(join(pack, 'tools', 'shiftwork_clock_out.json'), `{"zz_deep": ${deep}, ${text.slice(1)}`, 'utf8');
+    }]),
   ];
   return shapes.map(([label, breakIt]) => {
     const pack = join(scratch, 'broken-accounting', label);

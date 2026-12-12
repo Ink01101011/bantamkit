@@ -631,6 +631,53 @@ def test_briefed_reader_skips_lines_it_cannot_parse(tmp_path, example):
     assert json.loads(last)["briefed"] is True
 
 
+@pytest.mark.parametrize("depth", [600, 20_000])
+def test_a_ledger_line_nested_past_512_is_skipped_like_junk(tmp_path, example, depth):
+    """M6 (#316 J103-AY): a ledger line nested past `PARSE_JSON_DEPTH` is not read, like a line
+    that is not JSON: a deep line after the brief does not stop it counting, and a deep brief
+    line is no brief. Until J103-AY the 20,000-deep line raised RecursionError out of clock_out
+    while Node read it, and a 600-deep brief line counted on both. Node answers the same."""
+    nest = "[" * (depth - 1) + "]" * (depth - 1)
+    path = write_checkpoint(tmp_path, example)
+    log = Path(str(path) + ".log.jsonl")
+    ops.clock_in(str(path))
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write('{"x":' + nest + "}\n")
+    r = ops.clock_out(str(path), "U3", "done", {}, {"unit": "U3", "outcome": "done"}, ACCOUNTING)
+    assert r["result"] == "ok"
+    assert json.loads(log.read_text(encoding="utf-8").splitlines()[-1])["briefed"] is True
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write('{"event": "brief", "unit": "U4", "x": ' + nest + "}\n")
+    r = ops.clock_out(str(path), "U4", "done", {}, {"unit": "U4", "outcome": "done"}, ACCOUNTING)
+    assert r["result"] == "ok"
+    assert json.loads(log.read_text(encoding="utf-8").splitlines()[-1])["briefed"] is False
+
+
+@pytest.mark.parametrize("depth", [513, 100_000])
+def test_a_tool_asset_nested_past_512_gives_the_unreadable_shape_refusal(
+    tmp_path, example, monkeypatch, depth
+):
+    """M6 (#316 J103-AY, driver: one answer on both): a `shiftwork_clock_out` manifest nested
+    past 512 is refused before it is parsed, so clock-out gives the existing refusal for a shape
+    it cannot read. Until J103-AY the 100,000-deep one raised RecursionError out of clock_out
+    (`_accounting_schema`) while Node read it and gave this refusal."""
+    pack = tmp_path / "pack"
+    shutil.copytree(assets_root(), pack)
+    tool = pack / "tools" / "shiftwork_clock_out.json"
+    text = tool.read_text(encoding="utf-8")
+    tool.write_text(
+        '{"zz": ' + "[" * (depth - 1) + "]" * (depth - 1) + ", " + text.lstrip()[1:],
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BANTAMKIT_ASSETS", str(pack))
+    path = write_checkpoint(tmp_path, example)
+    r = ops.clock_out(str(path), "U3", "done", {}, {"unit": "U3", "outcome": "done"}, ACCOUNTING)
+    assert r["result"] == "error"
+    assert r["reason"].startswith(
+        "cannot clock out: the shiftwork_clock_out tool asset cannot be read"
+    )
+
+
 def test_clock_in_unwritable_log_as_a_directory_still_returns_the_brief(tmp_path, example):
     """Portable arm (a directory where the file belongs raises on every platform): the
     record is lost, the brief is not, and the later clock-out's own log refusal is

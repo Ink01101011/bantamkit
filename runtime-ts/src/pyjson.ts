@@ -690,7 +690,11 @@ function parseWhole(s: string): PyValue {
  * this reads it (J103-A3), and a ledger line reads to the host's depth on both sides. Since #316
  * J103-A3 it is also the read of every hand-written module whose Python half calls `json.loads`
  * itself (`client`, `contract`, the MCP transport and argument model, `hostinstallseams`,
- * `mcpreportseams`), so the 512 of `parseJson` moved none of their answers.
+ * `mcpreportseams`), so the 512 of `parseJson` moved none of their answers. Since #316 J103-AY
+ * (J103-AR M6) every one of those callers refuses a text nested past `PARSE_JSON_DEPTH` before it
+ * calls this (`nestedDeeperThan`, each in its own words: `nestedTooDeeply`, a skipped line, a
+ * string kept, `-32700`), so no caller reads to either host's depth; `hostinstallseams` keeps its
+ * own ruled limit (D12, 988).
  */
 export function parseJsonHostDepth(s: string): PyValue {
   return parseWhole(s);

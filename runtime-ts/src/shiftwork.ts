@@ -107,7 +107,7 @@ import {
   pyWriteBytesExclusive,
   pyWriteTextExclusive,
 } from './memory/pyfs.js';
-import { nestedDeeperThan, PARSE_JSON_DEPTH } from './jsondepth.js';
+import { nestedDeeperThan, nestedTooDeeply, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { dumpJson, fromJs, parseJsonHostDepth, PyJSONDecodeError, toJs, type PyValue } from './pyjson.js';
 import { budget, refusal, type BudgetView, type Dimension } from './jobbudget.js';
 import { checkSchema, PyJsonSchemaUnsupported } from './pyjsonschema.js';
@@ -174,9 +174,9 @@ export const SCHEMA_NAME = 'shiftwork-checkpoint';
  * The refusal for a checkpoint nested deeper than `PARSE_JSON_DEPTH` (512) levels, the top-level
  * object counted (#316 J103-A3): 512 is below every CPython's own JSON budget on every path
  * (3.11's is about 978 on the MCP path), so the answer is one on every version, both builds and
- * both runtimes.
+ * both runtimes. The sentence is `nestedTooDeeply`'s, the family every depth refusal uses (J103-AY).
  */
-export const CHECKPOINT_TOO_DEEP = `checkpoint is nested too deeply (more than ${PARSE_JSON_DEPTH} levels), so this refuses to read it`;
+export const CHECKPOINT_TOO_DEEP = nestedTooDeeply('checkpoint');
 
 /** The accounting line's shape lives on the TOOL asset, not in a second copy here (F5). */
 const TOOL_ASSET = 'shiftwork_clock_out';
@@ -465,6 +465,9 @@ function briefed(log: string, unitId: string): boolean {
   let flag = false;
   let beforeLastAccounting = false;
   for (const line of content.split(SPLITLINES)) {
+    // A line nested past `PARSE_JSON_DEPTH` is skipped as a line that is not JSON is (#316
+    // J103-AY, J103-AR M6): before, Node threw past its stack (~1,600) and Python past CPython's.
+    if (nestedDeeperThan(line, PARSE_JSON_DEPTH)) continue;
     let record: PyValue;
     try {
       record = parseJsonHostDepth(line);
@@ -613,6 +616,8 @@ function ledger(log: string): PyValue[] {
   }
   const lines: PyValue[] = [];
   for (const line of content.split(SPLITLINES)) {
+    // Past `PARSE_JSON_DEPTH`, skipped as a line that is not JSON is (#316 J103-AY, `briefed`).
+    if (nestedDeeperThan(line, PARSE_JSON_DEPTH)) continue;
     try {
       lines.push(parseJsonHostDepth(line));
     } catch (e) {

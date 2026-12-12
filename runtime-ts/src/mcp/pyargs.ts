@@ -27,6 +27,7 @@
  *     becomes head-25-bytes + `...` + tail-24-bytes, each end floored to a character
  *     boundary. Thirty Thai characters are 34 repr CHARACTERS and are still truncated.
  */
+import { nestedDeeperThan, PARSE_JSON_DEPTH } from '../jsondepth.js';
 import { parseJsonHostDepth, reprValue, type PyValue } from '../pyjson.js';
 
 /** What a parameter accepts. `optional` is `| None = None` in the signature. */
@@ -608,6 +609,10 @@ export function preParseJson(model: ArgModel, args: PyValue): PyValue {
     const spec = byName.get(key);
     if (spec === undefined || value.t !== 'str') continue;
     if (spec.kind === 'str' && !spec.optional) continue;
+    // #316 J103-AY (J103-AR M6): a string nested past `PARSE_JSON_DEPTH` stays the string, as a
+    // string that is not JSON does, on both runtimes (`mcpserver._ArgMetadata.pre_parse_json`).
+    // Before, Node kept it past its stack (~1,600) and Python unwrapped it to CPython's limit.
+    if (nestedDeeperThan(value.v, PARSE_JSON_DEPTH)) continue;
     let parsed: PyValue;
     try {
       parsed = parseJsonHostDepth(value.v);

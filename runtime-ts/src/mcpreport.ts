@@ -63,6 +63,7 @@ import {
   sortedBy,
   timestampMs,
 } from './mcpreportseams.js';
+import { nestedDeeperThan, PARSE_JSON_DEPTH } from './jsondepth.js';
 import { pyStrip } from './memory/factfile.js';
 import { discoverProjectStore } from './memory/layers.js';
 import {
@@ -197,6 +198,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function parseHostLine(line: string): HostRecord | null {
   const text = pyStrip(line);
   if (text === '') return null;
+  // #316 J103-AY (J103-AR M6): a line nested past `PARSE_JSON_DEPTH` is unparseable here, on both
+  // runtimes; before, Node read to its stack (~1,600) and Python to CPython's (~9,990 on 3.12).
+  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) return null;
   const record = loadsOrNull(text);
   if (!isRecord(record)) return null;
   const stamp = record['timestamp'];
@@ -568,6 +572,8 @@ export interface EventScan {
 export function parseEventLine(line: string): Event | null {
   const text = pyStrip(line);
   if (text === '') return null;
+  // Past `PARSE_JSON_DEPTH`, unparseable (#316 J103-AY, `parseHostLine`).
+  if (nestedDeeperThan(text, PARSE_JSON_DEPTH)) return null;
   const record = loadsOrNull(text);
   if (!isRecord(record)) return null;
   const tool = clean(record['tool'], TOOL_TOKEN);

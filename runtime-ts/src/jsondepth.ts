@@ -18,6 +18,15 @@
 export const PARSE_JSON_DEPTH = 512;
 
 /**
+ * The refusal for a document nested deeper than `PARSE_JSON_DEPTH` levels, `what` naming what was
+ * being read (#316 J103-AY, J103-AR M6): one sentence family for every reader that refuses such a
+ * document, the checkpoint's (`shiftwork.CHECKPOINT_TOO_DEEP`, J103-A3) included.
+ */
+export function nestedTooDeeply(what: string): string {
+  return `${what} is nested too deeply (more than ${PARSE_JSON_DEPTH} levels), so this refuses to read it`;
+}
+
+/**
  * A JSON string, from its quote to its closing quote or the end of the text (a backslash takes the
  * code unit after it), or a run of code units that are neither a quote nor a bracket: what
  * `nestedDeeperThan` drops to leave the brackets outside the strings.

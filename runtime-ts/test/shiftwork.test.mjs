@@ -1571,6 +1571,45 @@ test('the briefed reader skips lines it cannot parse or that do not name the uni
   rmSync(root, { recursive: true, force: true });
 });
 
+// M6 (#316 J103-AY): a ledger line nested past `PARSE_JSON_DEPTH` is skipped like junk on both
+// sides; a deep brief line is no brief. Until J103-AY the reference raised RecursionError on the
+// 20,000-deep line while this side read it, and a 600-deep brief line counted on both.
+test('a ledger line nested past 512 is skipped like junk, and a deep brief line is no brief (M6)', () => {
+  for (const depth of [600, 20000]) {
+    const nest = '['.repeat(depth - 1) + ']'.repeat(depth - 1);
+    const root = fresh();
+    const path = writeCheckpoint(root);
+    clockIn(path, null, { now: 1 });
+    appendFileSync(`${path}.log.jsonl`, `{"x":${nest}}\n`, 'utf8');
+    assert.equal(js(clockOut(path, 'N1', 'done', {}, OK_ENTRY, { tokens: 1, duration_ms: 1 }, { now: 2 })).result, 'ok');
+    assert.equal(logLine(path).briefed, true, `${depth}`);
+    appendFileSync(`${path}.log.jsonl`, `{"event": "brief", "unit": "N2", "x": ${nest}}\n`, 'utf8');
+    const n2 = js(clockOut(path, 'N2', 'done', {}, { unit: 'N2', outcome: 'done' }, { tokens: 1, duration_ms: 1 }, { now: 3 }));
+    assert.equal(n2.result, 'ok');
+    assert.equal(logLine(path).briefed, false, `${depth}`);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// M6 (#316 J103-AY, driver: one answer on both): a tool asset nested past 512 is refused before
+// it is parsed, so clock-out gives the existing unreadable-shape refusal; the reference raised
+// RecursionError on the 100,000-deep one until J103-AY.
+test('a shiftwork_clock_out asset nested past 512 gives the unreadable-shape refusal (M6)', () => {
+  for (const depth of [513, 100000]) {
+    const root = fresh();
+    const pack = join(root, 'pack');
+    cpSync(assetsRoot(), pack, { recursive: true });
+    const tool = join(pack, 'tools', 'shiftwork_clock_out.json');
+    const text = readFileSync(tool, 'utf8').trimStart();
+    writeFileSync(tool, `{"zz": ${'['.repeat(depth - 1)}${']'.repeat(depth - 1)}, ${text.slice(1)}`, 'utf8');
+    const path = writeCheckpoint(root);
+    const answer = withAssets(pack, () => js(clockOut(path, 'N1', 'done', {}, OK_ENTRY, { tokens: 1, duration_ms: 1 }, { now: 1 })));
+    assert.equal(answer.result, 'error');
+    assert.ok(answer.reason.startsWith('cannot clock out: the shiftwork_clock_out tool asset cannot be read'), answer.reason);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a ledger that does not DECODE is not swallowed — `except OSError` is narrow on both sides', () => {
   const root = fresh();
   const path = writeCheckpoint(root);
