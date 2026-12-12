@@ -1625,7 +1625,7 @@ module = "runtime-ts/src/pyjson.ts"
 name = "parseJsonPlainHostDepth"
 py_name = "parse_json_plain_host_depth"
 kind = "function"
-why = "Python is the reference: `parseJsonPlainHostDepth(s)` is `plainValue(parseJsonHostDepth(s))` (its doc comment), and `parseJsonHostDepth` is `json.loads` read to the host's own depth (the row above). `plainValue` of what `json.loads` built, tagged, is that value again, container for container and in the same order, but for an int past 2**53, which it keeps as the BigInt. So the adapter is that `json.loads`, with `parse_json_host_depth`'s refusals: as it stands when the text holds no run of 16 ASCII digits (an int token of 15 digits or fewer is below 2**53), else with a `parse_int` of `int` that keeps an int outside +-2**53 as a `_JsBigInt`. The tagged tree is never built (J103-D7: the generated `plain` over it was 0.8 ms of `load_schema`'s 0.9 on the shipped checkpoint schema). J103-D3's sweep (4,061 calls: every shipped asset, 300 JSON bodies) answers the same before and after on both runtimes."
+why = "Python is the reference: `parseJsonPlainHostDepth(s)` is `plainValue(parseJsonHostDepth(s))` (its doc comment), and `parseJsonHostDepth` is `json.loads` read to the host's own depth (the row above). `plainValue` of what `json.loads` built, tagged, is that value again, container for container and in the same order, but for an int past 2**53, which it keeps as the BigInt. So the adapter is that `json.loads`, with `parse_json_host_depth`'s refusals: as it stands when the text holds no run of 16 ASCII digits (an int token of 15 digits or fewer is below 2**53), else with a `parse_int` of `int` that keeps an int outside +-2**53 as a `_JsBigInt`. The tagged tree is never built (J103-D7: the generated `plain` over it was 0.8 ms of `load_schema`'s 0.9 on the shipped checkpoint schema). J103-D3's sweep (4,061 calls: every shipped asset, 300 JSON bodies) answers the same before and after on both runtimes. J103-DX (F3): an int token past 4,300 digits is `json.loads`'s builtin `ValueError` on both (the Node half applies CPython's limit at that token)."
 
 [[adapter]]
 module = "runtime-ts/src/pyjson.ts"
@@ -2746,7 +2746,7 @@ module = "runtime-ts/src/pyjson.ts"
 name = "rawDecode"
 py_name = "raw_decode"
 kind = "function"
-why = "Python is the reference: `rawDecode(s)` is `json.JSONDecoder().raw_decode(s)` (its doc comment; `extract_json`'s call, `stdlib312.json_raw_decode`), answered as `[PyValue, end]` with the value tagged as `parse_json` tags it; a malformed text is `PyJSONDecodeError` carrying CPython's error (`python_error`), any other `ValueError` (an int past 4,300 digits) the builtin, as `json` raises it. `--suite validate` (`extract_json`, `raw_decode`)."
+why = "Python is the reference: `rawDecode(s)` is `json.JSONDecoder().raw_decode(s)` (its doc comment; `extract_json`'s call, `stdlib312.json_raw_decode`), answered as `[PyValue, end]` with the value tagged as `parse_json` tags it; a malformed text is `PyJSONDecodeError` carrying CPython's error (`python_error`), any other `ValueError` (an int token past 4,300 digits) the builtin, as `json` raises it, and since J103-DX (F3) Node's half raises it at that token too (`PyBuiltinValueError`, CPython's sentence). `--suite validate` (`extract_json`, `raw_decode`)."
 
 [[adapter]]
 module = "runtime-ts/src/contractseams.ts"
@@ -2760,7 +2760,7 @@ module = "runtime-ts/src/contractseams.ts"
 name = "pyJsonLoads"
 py_name = "cr_json_loads"
 kind = "function"
-why = "Python is the reference: `json.loads(text)` as `schema_error` read a model's whole output (`stdlib312.json_loads`, CPython's own depth), as a `JsonDocument`; a malformed text is `PyJSONDecodeError` carrying CPython's error, any other `ValueError` (an int past 4,300 digits; FORCED: a JS BigInt has no limit) `PyBuiltinValueError` carrying it. The Node half is `{tagged: parseJson(text)}`. J103-D7: a `JsonDocument` is held for the engine alone (no compiled code reads into it), so the Python half is the value `json.loads` built, the engine's own input, where until J103-D7 it was that value tagged, which the `schemaFailure` row untagged again (5 ms of J103-D6's 40 ms `validate-large`). `--suite validate`."
+why = "Python is the reference: `json.loads(text)` as `schema_error` read a model's whole output (`stdlib312.json_loads`, CPython's own depth), as a `JsonDocument`; a malformed text is `PyJSONDecodeError` carrying CPython's error, any other `ValueError` (an int token past 4,300 digits) `PyBuiltinValueError` carrying it; since J103-DX (F3) Node raises that `ValueError` at that token too, in CPython's sentence. The Node half is `{tagged: parseJsonIntLimited(text)}`. J103-D7: a `JsonDocument` is held for the engine alone (no compiled code reads into it), so the Python half is the value `json.loads` built, the engine's own input, where until J103-D7 it was that value tagged, which the `schemaFailure` row untagged again (5 ms of J103-D6's 40 ms `validate-large`). `--suite validate`."
 
 [[adapter]]
 module = "runtime-ts/src/contractseams.ts"

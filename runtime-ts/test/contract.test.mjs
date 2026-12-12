@@ -615,3 +615,14 @@ test('schema_error and the schema check are written once (J103-D6, F18, C10)', (
   // A fence followed by U+FEFF: the body is the text between the fences, stripped as `str.strip()` strips.
   assert.equal(contract.schemaError('```json﻿"x"```', {}), 'output was not parseable JSON: no JSON object found in output');
 });
+
+test('an int token past 4,300 digits is CPython\'s ValueError at that token (J103-DX, F3)', () => {
+  const big = '1'.repeat(5000);
+  const limit = 'Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit';
+  assert.throws(() => contract.extractJson(`{"a": ${big}}`), (e) => e.name === 'ValueError' && e.message === limit);
+  assert.equal(contract.schemaError(`{"a": ${big}}`, { type: 'object' }), `output was not parseable JSON: ${limit}`);
+  assert.equal(contract.schemaError(big, {}), 'output was not parseable JSON: no JSON object found in output');
+  // 4,300 digits read; a float of any width is a float
+  assert.equal(contract.schemaError(`{"a": ${'1'.repeat(4300)}}`, { type: 'object' }), null);
+  assert.equal(contract.schemaError(`[${big}.5]`, {}), null);
+});

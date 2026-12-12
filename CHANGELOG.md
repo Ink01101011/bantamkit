@@ -1264,6 +1264,21 @@ Node v26.13.0, with the same input:
     value, ...` (before J103-D4 it read `{a: 'v\rb: w'}`) and now answers `{a: 'v', b: 'w'}`, the
     mapping `yaml.safe_load` reads. `loadContract`'s answers do not move; the Python package does
     not publish the reader (`load_contract` reads as before).
+105. **An int token past 4,300 digits is refused as CPython's `json` refuses it** (#316 G11,
+    J103-DX, review finding F3; CPython's default `sys.int_max_str_digits`, which `json.loads` and
+    `raw_decode` apply at the token). The package read such an int as a BigInt where the Python
+    package raised `ValueError`. `extractJson('{"a": <5,000 digits>}')` returned the object and
+    now throws `ValueError: Exceeds the limit (4300 digits) for integer string conversion: value
+    has 5000 digits; use sys.set_int_max_str_digits() to increase the limit`;
+    `schemaError('{"a": <5,000 digits>}', {type: 'object'})` answered `null` and now `output was
+    not parseable JSON: Exceeds the limit (4300 digits) ...`; `schemaError(<5,000 digits>, {})`
+    answered `null` and now `output was not parseable JSON: no JSON object found in output`;
+    `schemaError('[<5,000 digits>]', {type: 'array', items: {type: 'string'}})` answered `JSON
+    does not match schema at '0': 1111…` and now the `Exceeds the limit` sentence; `loadToolAsset`,
+    `loadTool` and `loadSchema` over an asset holding such an int returned it as a BigInt and now
+    throw that `ValueError`; `rawDecode` the same. 4,300 digits are read as before, a number with a
+    fraction or an exponent is a float as before, and a malformed text before the int keeps its
+    `Expecting ...` sentence. The other readers of `pyjson` keep reading such an int (not moved).
 
 Not listed: changes that never reached a release. Some answers broke inside the 1.0.0 branch and
 were fixed before any release, for example the hot index's held-head `ino`, three

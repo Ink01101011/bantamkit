@@ -362,6 +362,54 @@ export class PyValueError extends Error {
   }
 }
 
+/**
+ * CPython's builtin `ValueError`, as `contract.ts` raises and catches it (#316 G11, J103-D6, C10):
+ * `extract_json`'s `no JSON object found in output`, and (J103-DX, F3) the one CPython's decoder
+ * raises for an int token past `sys.int_max_str_digits`. An `[[adapter]]` error-class row of
+ * `contractseams` (which re-exports it) whose Python half IS the builtin `ValueError`; here a
+ * `PyValueError` (npm's class, so `instanceof PyValueError` still holds) whose `name` is the
+ * builtin's, `ValueError`. Defined here so the decoder below can raise it.
+ */
+export class PyBuiltinValueError extends PyValueError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ValueError';
+  }
+}
+
+/**
+ * CPython's default `sys.int_max_str_digits` (3.11+): `json.loads` / `raw_decode` refuse an int token
+ * of more digits with a builtin `ValueError`, at that token (J103-DX, F3; `mcp/pyargs.ts` and
+ * `docseams.ts` apply the same number). Not forced: a port applies the rule or drops it, and the
+ * Python package cannot drop it (an int that wide has no `str()` / `repr()` either, and a library
+ * must not move the process-wide limit), so the decoders that stand for CPython's apply it:
+ * `rawDecode`, `parseJsonPlainHostDepth` and `parseJsonIntLimited`. The other readers of this
+ * module keep reading such an int (their own rows; not moved here). A process that sets
+ * `PYTHONINTMAXSTRDIGITS` or calls `sys.set_int_max_str_digits` moves Python's limit, not this one.
+ */
+const PY_INT_MAX_STR_DIGITS = 4300;
+/** The limit the scanner applies now: 0 for none (every reader but the three above). */
+let intDigitLimit = 0;
+
+/** `read()` with the scanner refusing an int token past CPython's default limit, as `json` does. */
+function withIntDigitLimit<T>(read: () => T): T {
+  const was = intDigitLimit;
+  intDigitLimit = PY_INT_MAX_STR_DIGITS;
+  try {
+    return read();
+  } finally {
+    intDigitLimit = was;
+  }
+}
+
+/** CPython's `ValueError` for an int token of `digits` digits past the limit (`Objects/longobject.c`). */
+function intDigitsRefusal(digits: number): PyBuiltinValueError {
+  return new PyBuiltinValueError(
+    `Exceeds the limit (${PY_INT_MAX_STR_DIGITS} digits) for integer string conversion: value has ` +
+      `${digits} digits; use sys.set_int_max_str_digits() to increase the limit`,
+  );
+}
+
 const WS = ' \t\n\r';
 /**
  * `nextchar in _ws` where `nextchar` came from `s[end:end+1]`.
@@ -482,6 +530,10 @@ function scanOnce(s: string, idx: number): [PyValue, number] {
     if (frac || exp) {
       return [{ t: 'float', v: Number(`${integer}${frac ?? ''}${exp ?? ''}`) }, NUMBER_RE.lastIndex];
     }
+    if (intDigitLimit > 0) {
+      const digits = integer.length - (integer.startsWith('-') ? 1 : 0);
+      if (digits > intDigitLimit) throw intDigitsRefusal(digits);
+    }
     return [{ t: 'int', v: BigInt(integer) }, NUMBER_RE.lastIndex];
   }
   if (nextchar === 'N' && s.slice(idx, idx + 3) === 'NaN') return [{ t: 'float', v: NaN }, idx + 3];
@@ -585,11 +637,12 @@ function scanArray(s: string, start: number): [PyValue, number] {
  * `JSONDecoder().raw_decode(s, idx)` — decode ONE value and return it with the offset just
  * past it. Trailing text is not an error here; that is the whole reason `extract_json` uses
  * this and not `json.loads`. Note there is no leading-whitespace skip: `raw_decode` has
- * none either, and `extract_json` always enters on a `{` or a `[`.
+ * none either, and `extract_json` always enters on a `{` or a `[`. An int token past 4,300 digits is
+ * CPython's `ValueError` at that token (J103-DX, F3), as `raw_decode` raises it.
  */
 export function rawDecode(s: string, idx = 0): [PyValue, number] {
   try {
-    const [value, end] = scanOnce(s, idx);
+    const [value, end] = withIntDigitLimit(() => scanOnce(s, idx));
     // Python's `end` counts CODEPOINTS. Converting here rather than threading a codepoint
     // index through the scanner keeps the hot path on UTF-16 slices, which is what the
     // regexes want, and pays one linear pass only on success.
@@ -636,8 +689,18 @@ export function parseJsonHostDepth(s: string): PyValue {
 }
 
 /**
+ * `json.loads(s)` with CPython's int-digit limit (J103-DX, F3): `parseJson`, an int token past 4,300
+ * digits refused at that token with CPython's `ValueError` (`PyBuiltinValueError`). `schema_error`'s
+ * whole-text read (`contractseams.pyJsonLoads`) reads through it.
+ */
+export function parseJsonIntLimited(s: string): PyValue {
+  return withIntDigitLimit(() => parseJson(s));
+}
+
+/**
  * `json.loads(s)` as plain data, read to the host's own depth (#316 G11, J103-D7):
- * `plainValue(parseJsonHostDepth(s))`. Its refusals are `parseJsonHostDepth`'s. The generated
+ * `plainValue(parseJsonHostDepth(s))`. Its refusals are `parseJsonHostDepth`'s, and an int token
+ * past 4,300 digits is CPython's `ValueError` (J103-DX, F3: `json.loads` refuses it). The generated
  * Python answers it with one adapter call, `json.loads` itself (an int past 2**53 a BigInt), which
  * never builds the tagged tree. Node reads with `JSON.parse` where that cannot answer otherwise:
  * a text holding no run of 16 digits (so no int token is past 2**53: 15 digits are below it) and
@@ -658,7 +721,7 @@ export function parseJsonPlainHostDepth(s: string): unknown {
     }
     if (read && nestedWithin(value, PLAIN_DEPTH)) return value;
   }
-  return plainValue(parseJsonHostDepth(s));
+  return plainValue(withIntDigitLimit(() => parseJsonHostDepth(s)));
 }
 
 const SIXTEEN_DIGITS = /[0-9]{16}/;

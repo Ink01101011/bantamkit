@@ -153,7 +153,7 @@ export function extractJsonSource(text: string): string {
 export function schemaError(output: string, schema: PyValue | unknown): string | null {
   // `except ValueError`: `json.JSONDecodeError` IS a `ValueError` (`PyJSONDecodeError` here), which
   // is how CPython's decoder text reaches the model; so is the `ValueError` `extract_json` raises
-  // and the one CPython's int parse raises past 4,300 digits (Python only: a JS BigInt has no limit).
+  // and the one CPython's int parse raises past 4,300 digits (`PyBuiltinValueError` on both since J103-DX).
   const isValueError = (e: unknown): boolean => e instanceof PyJSONDecodeError || e instanceof PyBuiltinValueError;
   // J103-D7: the document is held for the engine alone (`JsonDocument`), never read here.
   let data: JsonDocument;

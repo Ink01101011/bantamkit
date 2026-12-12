@@ -20,7 +20,7 @@
  * exception class name (`KeyError`, `TypeError`, `ValueError`, `IndexError`, `AttributeError`,
  * `OverflowError`) and its sentence.
  */
-import { dumpJson, fromJs, parseJson, PyValueError, reprValue, type PyValue } from './pyjson.js';
+import { dumpJson, fromJs, parseJsonIntLimited, reprValue, type PyValue } from './pyjson.js';
 import { schemaFailure, type SchemaFailure } from './pyjsonschema.js';
 import type { Draft } from './schemacheck.js';
 import { pyRepr, pyStrip } from './pysem.js';
@@ -34,18 +34,11 @@ class PyBuiltinError extends Error {
 }
 
 /**
- * CPython's builtin `ValueError`, as `contract.ts` raises and catches it (#316 G11, J103-D6, C10):
- * `extract_json`'s `no JSON object found in output`. An `[[adapter]]` error-class row whose Python
- * half IS the builtin `ValueError` (so `except ValueError` holds it, and the compiled `catch` holds
- * every `ValueError` CPython's JSON decoder raises); here a `PyValueError` (npm's class, so
- * `instanceof PyValueError` still holds) whose `name` is the builtin's, `ValueError`.
+ * CPython's builtin `ValueError` (#316 G11, J103-D6, C10): `pyjson.ts` defines it (J103-DX: its
+ * decoder raises it for an int token past CPython's digit limit); the `[[adapter]]` error-class row
+ * names it here, whose Python half IS the builtin `ValueError`.
  */
-export class PyBuiltinValueError extends PyValueError {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ValueError';
-  }
-}
+export { PyBuiltinValueError } from './pyjson.js';
 
 /**
  * A JSON document as `json.loads` built it, held for the schema engine alone (#316 G11, J103-D7):
@@ -60,12 +53,13 @@ export interface JsonDocument {
 
 /**
  * `json.loads(text)` as `schema_error` reads a model's whole output (J103-D6), as a `JsonDocument`
- * (J103-D7): `parseJson` here; on Python the builtin, read to CPython's own depth, a malformed text
- * `PyJSONDecodeError`, any other `ValueError` it raises (an int past 4,300 digits: a JS BigInt has
- * no such limit, FORCED) `PyBuiltinValueError`, so the compiled `except ValueError` holds both.
+ * (J103-D7): `parseJsonIntLimited` here; on Python the builtin, read to CPython's own depth. A
+ * malformed text is `PyJSONDecodeError`, and the other `ValueError` it raises, an int token past
+ * 4,300 digits, `PyBuiltinValueError` with CPython's sentence on both runtimes (J103-DX, F3: not
+ * forced; Node applies CPython's limit at the token), so the compiled `except ValueError` holds both.
  */
 export function pyJsonLoads(text: string): JsonDocument {
-  return { tagged: parseJson(text) };
+  return { tagged: parseJsonIntLimited(text) };
 }
 
 /** A decoded value as a `JsonDocument` (J103-D7): `extract_json`'s, for the engine; Python untags it. */

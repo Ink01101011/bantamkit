@@ -206,6 +206,10 @@ function packs(root, repoRoot) {
     'tools/float2.json': '2.0',
     'tools/inf.json': '{"name": "n", "description": "d", "parameters": {"maximum": Infinity, "minimum": -Infinity}}',
     'tools/edge.json': '{"name": "n", "description": "d", "parameters": {"a": 9007199254740992, "b": -9007199254740993, "c": 18446744073709551616}}',
+    // J103-DX (F3): an int token past CPython's 4,300-digit limit is `json.loads`'s builtin `ValueError`.
+    'tools/digits.json': `{"name": "n", "description": "d", "parameters": {"maximum": ${'1'.repeat(4301)}}}`,
+    'tools/digits4300.json': `{"name": "n", "description": "d", "parameters": {"maximum": ${'1'.repeat(4300)}}}`,
+    'schemas/digits.json': `{"maximum": -${'1'.repeat(5000)}}`,
     'schemas/plain.json': tool({ type: 'object', required: ['a'] }),
     'schemas/notutf8.json': Buffer.from('{"title": "caf\xe9"}', 'latin1'),
     'schemas/trailing.json': '{"a": 1} x',
@@ -383,6 +387,23 @@ function directSpecs(dirs) {
     add(`extract_json/${n}`, 'extract_json', [t]);
     add(`schema_error/${n}`, 'schema_error', [t, { type: 'object' }]);
   }
+  // J103-DX (F3): an int token past 4,300 digits (CPython's default `sys.int_max_str_digits`) is the
+  // builtin `ValueError` `json` raises at that token, on both runtimes (Node read it as a BigInt).
+  {
+    const big = '1'.repeat(5000);
+    for (const [n, t, schema] of [
+      ['a bare 5,000-digit int', big, {}], ['an object holding one', `{"a": ${big}}`, { type: 'object' }],
+      ['a negative one', `{"a": -${big}}`, {}], ['one in a list of strings', `[${big}]`, { type: 'array', items: { type: 'string' } }],
+      ['4,301 digits', `[${'9'.repeat(4301)}]`, {}], ['4,300 digits (control)', `[${'9'.repeat(4300)}]`, {}],
+      ['one before a syntax error', `{"a": ${big}, "b": }`, {}], ['one after a syntax error', `{"b": , "a": ${big}}`, {}],
+      ['one with a fraction (a float, control)', `[${big}.5]`, {}], ['one in prose', `see {"a": ${big}} here`, {}],
+      ['one in a fence', `\`\`\`json\n[${big}]\n\`\`\``, {}],
+    ]) {
+      // (`extract_json` over a malformed text raises the decoder's error, whose class name is F4's.)
+      if (n !== 'one after a syntax error') add(`extract_json/int digits: ${n}`, 'extract_json', [t]);
+      add(`schema_error/int digits: ${n}`, 'schema_error', [t, schema]);
+    }
+  }
   // ---- assets
   for (const [n, v] of [['a relative path', 'rel/pack'], ['doubled and trailing slashes', '/x//y/'], ['a trailing /.', '/x/y/.'], ['a ..', '/x/y/../z'], ['a tilde', '~/pack'], ['a space', ' '], ['a trailing space', '/x/y ']]) {
     add(`assets_root/BANTAMKIT_ASSETS ${n}`, 'assets_root', [], `raw:${v}`, true);
@@ -397,11 +418,11 @@ function directSpecs(dirs) {
     add(`load_schema/absent, BANTAMKIT_ASSETS ${n}`, 'load_schema', ['absent'], `raw:${v}`, true);
     add(`load_contract/default, BANTAMKIT_ASSETS ${n}`, 'load_contract', [], `raw:${v}`, true);
   }
-  for (const name of ['plain', 'nameless', 'list', 'nan', 'bigint', 'float', 'bom', 'broken', 'dupe', 'proto', 'surrogate', 'deep', 'crlf', 'isdir', 'absent', 'noparams', 'str', 'null', 'float2', 'inf', 'edge']) {
+  for (const name of ['plain', 'nameless', 'list', 'nan', 'bigint', 'float', 'bom', 'broken', 'dupe', 'proto', 'surrogate', 'deep', 'crlf', 'isdir', 'absent', 'noparams', 'str', 'null', 'float2', 'inf', 'edge', 'digits', 'digits4300']) {
     add(`load_tool_asset/${name}`, 'load_tool_asset', [name], 'loaders', name === 'isdir');
     add(`load_tool/${name}`, 'load_tool', [name], 'loaders', name === 'isdir');
   }
-  for (const name of ['plain', 'notutf8', 'trailing', 'empty', 'absent']) add(`load_schema/${name}`, 'load_schema', [name], 'loaders');
+  for (const name of ['plain', 'notutf8', 'trailing', 'empty', 'absent', 'digits']) add(`load_schema/${name}`, 'load_schema', [name], 'loaders');
   // J103-D3 (A1, Q3b): the root's VALUE is enforced above (`str(path)` on Python); its TYPE is ruled
   // a language difference: `pathlib.Path` on Python, a string on Node (JS has no path type).
   specs.push({ name: 'assets_root/the return type', fn: 'assets_root_type', args: [], pack: 'loaders', posix: true, ruled: J103_D3_PATH_TYPE });

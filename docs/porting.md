@@ -6752,7 +6752,8 @@ pairs; unchanged from the base). Recursion past the stack (`{"$ref": "#"}`): `Re
 `RangeError` (8). A draft-4 `patternProperties` key `re` cannot compile, searched lazily: Python
 `re.error`, Node the port's sentence (1). `JSONDecodeError` / `PyJSONDecodeError` from
 `extract_json` (60; the class name of a malformed text, A3's family). An int past 4,300 digits:
-Python's `ValueError` is answered as unparseable, Node reads it (FORCED, as before).
+Python's `ValueError` is answered as unparseable, Node reads it (labelled FORCED here; not forced,
+and since J103-DX (F3) one answer: Node refuses it as CPython does).
 
 ### J103-D7: the G11 perf residue (no answer moves)
 
@@ -6820,3 +6821,25 @@ pickle). Enforced by `test_experimentation.py``::test_rank_errors_pickle_as_the_
 `::test_load_tool_raises_as_data_name_does` (now with the round trip); red proof over 49af07b2: 10
 failed. CHANGELOG *Changed (Python)* 220 and 221 extended (one sentence each); migration rows 220,
 221.
+
+**F3: CPython's 4,300-digit int limit, one answer.** Was: an int token past 4,300 digits was the
+builtin `ValueError` on Python (`json.loads` / `raw_decode` apply `sys.int_max_str_digits` at the
+token) and a BigInt on Node, labelled FORCED ("a JS BigInt has no limit"). Not forced: the limit is
+a conversion rule a port applies or drops. The driver's direction: J89-5d's (Python reads past the
+limit, as the dream's counts do) where it applies; it does not apply here, because a JSON value
+that wide has no `str()` / `repr()` / `json.dumps` on Python either (each raises the same
+`ValueError`), so the value could not reach `extract_json`'s caller or a schema sentence without
+moving the process-wide limit, which a library must not do. So Node moved: `pyjson.ts`'s scanner
+refuses such a token, at the token, with CPython's sentence (`PyBuiltinValueError`, now defined in
+`pyjson.ts` and re-exported by `contractseams.ts`), in the three decoders that stand for CPython's
+on these paths: `rawDecode` (`extractJson`), `parseJsonIntLimited` (`schemaError`'s whole-text read,
+the `pyJsonLoads` row's Node half) and `parseJsonPlainHostDepth` (the asset loaders). Every other
+reader of `pyjson` keeps reading such an int (not a row here). New sentence: none (CPython's own,
+`Exceeds the limit (4300 digits) for integer string conversion: value has N digits; use
+sys.set_int_max_str_digits() to increase the limit`). Still apart, PLATFORM: a process that sets
+`PYTHONINTMAXSTRDIGITS` or calls `sys.set_int_max_str_digits` moves Python's limit; Node's stays at
+CPython's default. Enforced by 18 `--suite validate` specs (`extract_json/int digits: ...`,
+`schema_error/int digits: ...`, `load_tool_asset/digits`, `load_tool/digits`, `load_schema/digits`
+and their 4,300-digit controls; a differential case and a literal per side) and
+`runtime-ts/test/contract.test.mjs`. Red proof over 49af07b2: 36 failures (18 differential, 18 Node
+literals); the npm test 1 failure. CHANGELOG *Changed (npm)* 105; no Python answer moved.
