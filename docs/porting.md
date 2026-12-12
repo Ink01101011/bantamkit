@@ -4862,6 +4862,13 @@ Support for `async` in ts2py is after 1.0.0. What stays hand-written:
 > *UM1-1* to *UM1-4*). No bantamkit function has a row yet: only the vendored runtime changed in
 > `_generated/` (it gained `_js_run_sync`).
 
+> **J103-UM2 (2026-12-13), the mixed sync/async mode, part 2.** Inside a kept function the forms
+> that run work at once are real concurrency, ordered as Node orders them: eager tasks,
+> `Promise.all` / `allSettled` / `race`, `.then` / `.catch` / `.finally`, async arrows, `for await`
+> (`tools/ts2py/SUBSET.md`, *Concurrent forms in kept functions*; RULES.md, *UM2-1* to *UM2-6*). In
+> an erased function they stay refused, with a hint naming the rows to add. Still no bantamkit row:
+> only `_ts2py_runtime.py` changed in `_generated/`.
+
 | Module | Node, not compiled (`runtime-ts/src`) | Python, hand-written in the shim |
 |---|---|---|
 | `skilldraft` | `Drafter`, `Unreachable`, `SamplingDrafter`, `EndpointDrafter`, `HostAgentDrafter`, `defaultChain`, `draft`, `improve` | `Unreachable`, the three drafters, `default_chain`, `draft`, `improve`: synchronous, each walk Node's walk over the generated pieces |
@@ -7915,4 +7922,37 @@ and no migration or CHANGELOG number was used: the five regenerate commands chan
 `_ts2py_runtime.py` (`_js_run_sync`, `_js_run_sync_cancel`). Left for J103-UM2: the concurrent
 forms inside kept functions (eager tasks, `Promise.all` / `allSettled` / `race`, `.then`, async
 arrows, `for await`); J103-UM3 / job O: the MCP path.
+
+### J103-UM2: the mixed sync/async mode, part 2 (no answer moves)
+
+WAS (J103-UM1): a kept function is `async def`, but every form that runs work at once (an
+unawaited async call, `Promise.*`, `.then`, async arrows, `for await`) is refused in it as in an
+erased function.
+
+RULED (owner, 2026-12-12, mixed mode 6): the sequential lowering of `Promise.all` is not built;
+inside kept functions the concurrent forms are real concurrency; in erased functions they stay
+refused.
+
+NOW (J103-UM2; RULES.md *UM2-1* to *UM2-6*; SUBSET.md *Concurrent forms in kept functions*): a
+kept call held, combined or chained is an eager task; the kept functions that run work at once (or
+share a task with one that does) await for real, one loop turn per JS job; the combinators, the
+chain methods, async arrows (a `const`, a handler, a combinator's `.map` callback) and `for await`
+lower to runtime helpers that take Node's turns. 13 new compile-time sentences, 1 new run-time
+refusal; the concurrent forms' refusals in erased functions now carry the hint. `_js_run_sync`
+now drains the tasks a kept call left running before it answers. Proven on
+`tools/ts2py/tests/fixtures/async_concurrent/` (11 scenarios beside a ticker of 60 turns and with
+none: Node, pure Python and a mypyc build log the same effects in the same order). No bantamkit
+row, so no answer moved and no migration or CHANGELOG number was used: the regenerate commands
+change only `_ts2py_runtime.py`.
+
+Not the MCP sampling path: `mcp/server.ts:1311` and `:1327` are async arrows inside the sync
+exported `buildServer`, handed to the MCP SDK (`setRequestHandler`) and to the erased
+`renderSkillPropose`, which awaits the sampler from sync code. A crossing's private loop cannot
+run `server.createMessage`, which needs the server's own loop and session; Python bridges it today
+with anyio threads (`mcpserver.py`). Job O keeps that registration and sampler per runtime, or asks
+the owner for a host-callback crossing (J103-UM2 report).
+
+Residual, by design (SUBSET.md): a timer that falls due while microtask work still runs wakes
+earlier in Python (asyncio has no microtask queue of its own); at the crossing the leftover tasks
+end before the sync caller continues (on Node after it resumes).
 

@@ -777,6 +777,11 @@ and the same exception escapes on both sides. Nothing in the subset can create o
 | `for await` | `for await` |
 | `await` at module level | `await outside an async function` |
 
+J103-UM2: in an async function that is erased or a boundary, the `Promise`, `promise method`,
+`async arrow function` and `for await` sentences end with a hint, `; to run work at once, give <f>
+and the async functions it starts async_kept rows` (`<f>` the function), before the snippet: in a
+kept function those forms are real concurrency (*Concurrent forms in kept functions*, below).
+
 **Residual, by design (not a difference the subset can close).** On Node other code may run at an
 `await` (an event, or another request the MCP server is serving concurrently); Python's synchronous
 code cannot interleave. Within one call chain the order is the same; across concurrent callers
@@ -843,10 +848,69 @@ own errors):
 | host file: a row with no why; a function named twice (kept or boundary, not both); a boundary row on an adapter; a kept row on an adapter that is not a `promise = true` function, or whose Python is not a top-level `async def` | `async_kept <name> of <module>: no why`, `...: declared twice (a function is kept or a boundary, not both)`, `...: an adapter cannot be a boundary`, `...: its adapter row needs kind function and promise = true`, `...: the adapter module defines no top-level async def <py_name>(...)` |
 
 A row whose module is not compiled in the call is not checked by that call (a host compiles its
-modules in several calls, as for `[[rebound]]`). The concurrent forms (`Promise.all` and the rest of
-the table above) stay refused in kept functions too until J103-UM2; the sequential lowering of
-`Promise.all` under erasure is not built (mixed mode 6). The first real use is job O's MCP handlers
-(mixed mode 5); `tests/async_mixed.rs` proves the mode on a fixture.
+modules in several calls, as for `[[rebound]]`). The sequential lowering of `Promise.all` under
+erasure is not built (mixed mode 6): in an erased function the concurrent forms stay refused (with
+the hint above). The first real use is job O's MCP handlers (mixed mode 5);
+`tests/async_mixed.rs` proves the mode on a fixture.
+
+### Concurrent forms in kept functions (J103-UM2)
+
+Inside a kept function the forms that run work at once are real concurrency, ordered as Node
+orders them: a JS promise is an `asyncio.Future`, and each JS microtask job is one loop callback,
+so the generated Python takes the loop turns Node takes microtask turns, form by form
+(`tests/j103_um2.rs` compares every effect, turn by turn, with Node: pure Python and a mypyc
+build).
+
+| TypeScript, in a kept function | Python |
+|---|---|
+| a kept call held, combined or chained (not awaited at once): `const p = k()`, `[k(1), k(2)]` | `_js_start(k())`: an eager task, run up to its first `await` at the call, as JS runs it |
+| `await e` in a kept function that runs work at once, or shares a task with one that does (below) | `(await _js_await(e))`: one loop turn after `e` settles, at once when it is not a promise |
+| `Promise.all([...])`, `Promise.allSettled([...])` over an array literal or the `.map` of one with an inline arrow | `_js_promise_all([...])`, `_js_promise_all_settled([...])`: values in order, or the first rejection in time (the other members run on; a later rejection is observed, so never reported); `allSettled` answers `{status, value}` / `{status, reason}` objects |
+| `Promise.race([...])` over a non-empty array literal | `_js_promise_race([...])`: the first member to settle |
+| `p.then(f)`, `p.then(f, g)`, `p.catch(g)`, `p.finally(h)` with inline arrow handlers (sync or async) | `_js_then(p, f, g)`, `_js_finally(p, h)`: each handler in a job after `p` settles; a promise a handler answers adopted a job later (NewPromiseResolveThenableJob); `finally` built from `then` as the spec builds it; a throw in a handler rejects |
+| `const f = async (...) => ...`; an async arrow as a handler or a combinator's `.map` callback | a nested `async def` (a handler or callback is started through `lambda *_js_a: _js_start(...)`) |
+| `for await (const x of [...])`, `for await (const x of call())` | `async with _JsForAwait(...) as it:` over a list (each member awaited: two jobs after it settles, two at the end, one to close it early) or an async iterator (one job after each `next()` settles; an early exit by `break`, `return` or a throw in the body awaits its `aclose`, as JS calls `return`; a rejecting `next()` does not close it) |
+| a value `for await` cannot iterate | V8's TypeError: `Cannot read properties of null (reading 'Symbol(Symbol.asyncIterator)')`, `f(...) is not a function or its return value is not async iterable`; at run time, outside the subset: a string, a Map, a Set or a generator (JS iterates them synchronously) |
+
+**Which kept functions await for real.** A kept function that uses one of the forms above runs work
+at once, and so does every kept function joined to it by a kept call, either way (a closure over
+the kept-call edges, `Assume::concurrent`). Each `await` in those is `_js_await`, one real turn;
+the other kept functions keep UM1's emission. In them the `await` of an erased async function that
+itself awaits would run to its end before any other task moves (Node interleaves its awaits), so
+it is refused; an erased async function that never awaits runs to its end at the call on both
+runtimes and is allowed.
+
+**`_js_run_sync` drains.** The crossing answers after every task the kept call left running (a
+member of a rejected `Promise.all`, a `race` loser) has run to its end; interrupted
+(`KeyboardInterrupt`), every task is cancelled and no thread is left.
+
+Refused, one sentence each (`unsupported <construct>: <snippet>`):
+
+| Refused (in a kept function) | Sentence |
+|---|---|
+| `await` of an erased async function that awaits, of a boundary, of an imported async function or of a non-kept promise adapter, in a kept function that runs work at once | `await of an erased async call in a kept function that runs work at once (Python finishes it before any other task moves, Node interleaves its awaits: give it an async_kept row)` |
+| `await` where the lowering writes a lambda (`&&`, `\|\|`, `??`), in such a function | `await inside &&, \|\| or ?? in a kept function that runs work at once (await it in its own statement)` |
+| a promise (a combinator, a chain) dropped, or anywhere but awaited, combined, chained or held in a `const` (a kept call so placed keeps UM1's `call of a kept async function ...` sentence) | `promise that is not awaited, combined, chained or held in a const (Node reports a rejection nobody observes, Python does not)` |
+| a promise `const` read anywhere but where it is awaited, combined or chained | `promise held in a const read anywhere but where it is awaited, combined or chained` |
+| a promise `const` not observed in its own block before an `await`, `return`, `throw`, `break`, `continue` or the function's end | `promise held in a const and not awaited, combined or chained in its own block before the function waits or leaves (...): a rejection there would go unobserved` |
+| `Promise.any` | `Promise.any (AggregateError is not in the subset)` |
+| `Promise.race` over anything but a non-empty array literal (`Promise.race([])` never settles) | `Promise.race over anything but a non-empty array literal (an empty one never settles)` |
+| `Promise.all` / `allSettled` over anything else | `Promise.all over anything but an array literal or the .map of one with an inline arrow` |
+| `.then` with more than two arguments (`.catch` / `.finally` more than one) | `promise method .then with 3 arguments` |
+| a handler that is not an inline arrow | `promise method .then handler that is not an inline arrow` |
+| an async arrow anywhere else (passed to a function, returned, a field) | `async arrow function anywhere but a const, a promise handler or the .map callback of a combinator in a kept function` |
+| `for await (let x ...)`, a pattern | `for await over anything but a const name` |
+| `for await` over anything but an array literal or a call | `for await over anything but an array literal or a call` |
+
+`Promise.resolve` / `Promise.reject`, `new Promise` and an async arrow outside a kept function stay
+refused by R1's sentences.
+
+**Residual, by design.** (1) Node runs every microtask before any timer; asyncio has no such split,
+so a timer (an adapter's `setTimeout`) that falls due while microtask work is still running wakes
+earlier in Python than in Node. (2) At the crossing, the tasks a kept call left running end before
+the sync caller continues; on Node they end after the caller resumes. (3) A synchronous throw
+between a promise `const` and the statement that observes it leaves that promise unobserved.
+None can be refused at compile time.
 
 ## Refused (not exhaustive: anything unlisted above is refused)
 
