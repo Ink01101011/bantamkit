@@ -1569,7 +1569,7 @@ export async function run(ctx) {
     ];
     const pyR = runPy(ctx, reads(side('py'))).map(lines);
     const nodeR = runNode(reads(side('node'))).map(lines);
-    const normSide = (rows, label) => rows.map((r) => ({ ...r, stdout: r.stdout.split(`<BED>/${label}/`).join('<SIDE>/'), stderr: substitute(r.stderr).split(`<BED>/${label}/`).join('<SIDE>/') }));
+    const normSide = (rows, label) => rows.map((r) => ({ ...r, stdout: r.stdout.split(`<BED>/${label}/`).join('<SIDE>/'), stderr: r.stderr.split(`<BED>/${label}/`).join('<SIDE>/') }));
     const after = (label) => existsSync(join(bed, label, 'absent'));
     const rName = 'reads of a store that is not there make no directory (J103-DX)';
     cases.push({
@@ -1592,14 +1592,14 @@ export async function run(ctx) {
       { argv: ['status', '--store', '/'], cwd, env: envFor(null) },
       ...(rootWritable ? [] : [{ argv: ['compact', '--store', '/'], cwd, env: envFor(null) }]),
     ];
-    const pyRoot = runPy(ctx, rootSteps).map((r) => ({ exit: r.exit, stdout: dec(r.stdout), stderr: substitute(dec(r.stderr)) }));
+    const pyRoot = runPy(ctx, rootSteps).map((r) => ({ exit: r.exit, stdout: dec(r.stdout), stderr: dec(r.stderr) })); // raw: one program name since J103-A1 (J103-DM)
     const nodeRoot = runNode(rootSteps).map((r) => ({ exit: r.exit, stdout: dec(r.stdout), stderr: dec(r.stderr) }));
     const oName = 'a store at the filesystem root: a read answers, a write is one sentence (J103-DX)';
     cases.push({ name: oName, kind: 'json', expected: pyRoot, actual: nodeRoot });
     if (rootWritable) {
       notes.push(`${oName}: the compact step is withheld, / is writable by this user and the step would create /facts`);
     } else {
-      const prefix = `${NODE_PROG}: memory store is not writable: /: `;
+      const prefix = `${PROG}: memory store is not writable: /: `;
       cases.push({
         name: `LITERAL: ${oName} (both)`,
         kind: 'json',
