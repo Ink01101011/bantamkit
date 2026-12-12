@@ -932,8 +932,10 @@ const FAMILIES = {
     'a response: gzipped']],
   L4: ['llm-client', '`usage` counts past 2**53: Python keeps the exact int, Node rounds to a double; recommended: Python', [
     'a response: bigint']],
-  L5: ['llm-client', 'a response nested 100,000 levels: both crash, Python RecursionError, Node RangeError; recommended: neither: one "nested too deeply" refusal (G9 D12)', [
-    'a response: deep']],
+  // L5 (a response nested 100,000 levels: Python RecursionError, Node RangeError) is enforced since
+  // J103-DM: J103-AY's `chat response is nested too deeply (more than 512 levels), so this refuses
+  // to read it` (`BantamError`) on both runtimes, measured after the merge. The client itself is
+  // job G's (J103-G1 / G2).
   L6: ['llm-client', 'an error body in a declared charset (latin-1, UTF-16): Python decodes with the charset, Node always as UTF-8 (U+FFFD, NULs); recommended: Python', [
     'a response: e500latin1', 'a response: e404latin1', 'a response: e404utf16']],
   L7: ['llm-client', 'the request header set: httpx adds Accept, Accept-Encoding: gzip, deflate, User-Agent python-httpx and keep-alive; Node sends Connection: close and none of those; the endpoint sees it; recommended: ruled-different (each HTTP library\'s defaults)', [
@@ -944,8 +946,10 @@ const FAMILIES = {
     'a base URL holding a backslash']],
   L10: ['llm-client', 'credentials in the base URL: Python sends `Authorization: Basic <user:password>` (replacing the Bearer key), Node sends `Bearer <key>` and drops them; the skill drafter sends no key, so BANTAMKIT_LLM_URL is where a user would put them; recommended: Python', [
     'a user and password in the base URL', 'a user alone in the base URL']],
-  L11: ['llm-client', 'an API key that is not a valid header value (a trailing newline, non-ASCII, empty, padded): Python raises UnicodeEncodeError or retries and raises TransportError quoting the key ("Illegal header value b\'Bearer sk-...\'"), Node sends it (Latin-1, empty, trimmed) or throws TypeError at once; recommended: neither: refuse before sending, one BantamError that does NOT quote the key', [
-    'a key ending in a newline', 'a key holding a Latin-1 letter', 'a key holding Thai', 'an empty key', 'a key with spaces at both ends']],
+  // L11 (an API key no header can carry: Python quoted it in a TransportError or raised
+  // UnicodeEncodeError, Node sent it or threw TypeError) is enforced since J103-DM: J103-A3's
+  // security fix refuses it before sending, in one `BantamError` that quotes no character of the
+  // key, on both runtimes (its own cases: `L11:` in `suites/llm-client.mjs`).
   L12: ['llm-client', 'a zero timeout: Python fails every attempt (no time to connect), Node reads 0 as no timeout and answers; recommended: Python (0 is no time)', [
     'a zero timeout']],
   L13: ['llm-client', 'HTTP_PROXY / http_proxy / ALL_PROXY: httpx (trust_env) sends through the proxy, Node ignores them (also with NODE_USE_ENV_PROXY=1, the client passes `agent: false`); a user behind a proxy, or with a proxy and a local endpoint not in NO_PROXY, would see one runtime reach the endpoint and the other not; recommended: Python (honour the standard variables and NO_PROXY), the owner to confirm', [

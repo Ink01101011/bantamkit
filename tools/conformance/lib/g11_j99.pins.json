@@ -632,15 +632,15 @@
  "llm-client::a key ending in a newline": {
   "py": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 3 attempts: Illegal header value b'Bearer sk-abc\\n'"
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "threw": "TypeError",
-    "message": "Invalid character in header content [\"Authorization\"]"
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
    "requests": []
   }
@@ -648,15 +648,15 @@
  "llm-client::a key holding Thai": {
   "py": {
    "answer": {
-    "threw": "UnicodeEncodeError",
-    "message": "'ascii' codec can't encode characters in position 10-12: ordinal not in range(128)"
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "threw": "TypeError",
-    "message": "Invalid character in header content [\"Authorization\"]"
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
    "requests": []
   }
@@ -664,34 +664,17 @@
  "llm-client::a key holding a Latin-1 letter": {
   "py": {
    "answer": {
-    "threw": "UnicodeEncodeError",
-    "message": "'ascii' codec can't encode character '\\xe9' in position 10: ordinal not in range(128)"
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "ok": {
-     "role": "assistant",
-     "content": "drafted",
-     "promptTokens": 12,
-     "completionTokens": 3,
-     "finishReason": "stop",
-     "verdict": "UNCHECKED",
-     "memo": false
-    }
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
-   "requests": [
-    {
-     "viaProxy": false,
-     "method": "POST",
-     "path": "/ok/<k>/chat/completions",
-     "authorization": "Bearer sk-é",
-     "contentType": "application/json",
-     "contentLength": "56",
-     "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
-    }
-   ]
+   "requests": []
   }
  },
  "llm-client::a key holding a tab": {
@@ -747,34 +730,17 @@
  "llm-client::a key with spaces at both ends": {
   "py": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 3 attempts: Illegal header value b'Bearer  sk '"
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "ok": {
-     "role": "assistant",
-     "content": "drafted",
-     "promptTokens": 12,
-     "completionTokens": 3,
-     "finishReason": "stop",
-     "verdict": "UNCHECKED",
-     "memo": false
-    }
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
-   "requests": [
-    {
-     "viaProxy": false,
-     "method": "POST",
-     "path": "/ok/<k>/chat/completions",
-     "authorization": "Bearer  sk",
-     "contentType": "application/json",
-     "contentLength": "56",
-     "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
-    }
-   ]
+   "requests": []
   }
  },
  "llm-client::a negative attempt count": {
@@ -1046,8 +1012,8 @@
  "llm-client::a response: deep": {
   "py": {
    "answer": {
-    "threw": "RecursionError",
-    "message": "maximum recursion depth exceeded while decoding a JSON array from a unicode string"
+    "threw": "BantamError",
+    "message": "chat response is nested too deeply (more than 512 levels), so this refuses to read it"
    },
    "requests": [
     {
@@ -1063,8 +1029,8 @@
   },
   "node": {
    "answer": {
-    "threw": "RangeError",
-    "message": "Maximum call stack size exceeded"
+    "threw": "BantamError",
+    "message": "chat response is nested too deeply (more than 512 levels), so this refuses to read it"
    },
    "requests": [
     {
@@ -2367,34 +2333,17 @@
  "llm-client::an empty key": {
   "py": {
    "answer": {
-    "threw": "TransportError",
-    "message": "chat failed after 3 attempts: Illegal header value b'Bearer '"
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
    "requests": []
   },
   "node": {
    "answer": {
-    "ok": {
-     "role": "assistant",
-     "content": "drafted",
-     "promptTokens": 12,
-     "completionTokens": 3,
-     "finishReason": "stop",
-     "verdict": "UNCHECKED",
-     "memo": false
-    }
+    "threw": "BantamError",
+    "message": "invalid API key: it must be non-empty printable ASCII (tabs allowed) that does not end in a space or tab; nothing was sent"
    },
-   "requests": [
-    {
-     "viaProxy": false,
-     "method": "POST",
-     "path": "/ok/<k>/chat/completions",
-     "authorization": "Bearer",
-     "contentType": "application/json",
-     "contentLength": "56",
-     "body": "eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoieCJ9XX0="
-    }
-   ]
+   "requests": []
   }
  },
  "llm-client::an empty response_format": {
