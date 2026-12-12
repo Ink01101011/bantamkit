@@ -145,7 +145,6 @@ fn refused(cases: &[(&[(&str, &str)], &str)]) {
     );
 }
 
-
 const SHOW: &str = r#"function show(v: unknown): string {
   if (typeof v === 'number') return Object.is(v, -0) ? 'num:-0' : `num:${String(v)}`;
   if (typeof v === 'string') return `str:${JSON.stringify(v)}`;

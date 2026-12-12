@@ -9388,10 +9388,8 @@ impl<'s> Lowerer<'s> {
                 .and_then(|path| self.ctx.adapters.import(path, imported))
             {
                 Some(adapter) => {
-                    let class = !matches!(
-                        adapter.kind,
-                        AdapterKind::Function | AdapterKind::Constant
-                    );
+                    let class =
+                        !matches!(adapter.kind, AdapterKind::Function | AdapterKind::Constant);
                     let (py, entry) =
                         renamed_py(imported, local, adapter.py_name.to_string(), class);
                     self.claim(local, &py, s.span);
