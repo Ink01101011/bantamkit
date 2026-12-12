@@ -592,6 +592,16 @@ fn dict_read(object: &Py, key: &str) -> Option<Py> {
     })
 }
 
+/// J103-UM1: `await` of a kept function where the caller is neither kept nor a boundary.
+const KEPT_IN_ERASED_REFUSAL: &str = "await of a kept async function in an erased function (give the caller an async_kept or an async_boundary row)";
+
+/// J103-UM1: a kept function called but not awaited (held, returned, or called from sync code).
+const KEPT_UNAWAITED_REFUSAL: &str = "call of a kept async function anywhere but as the operand of await in a kept or boundary function";
+
+/// J103-UM1: `await` of a kept function where the lowering writes a lambda (`&&`, `||`, `??`).
+const KEPT_IN_LAMBDA_REFUSAL: &str =
+    "await of a kept async function inside &&, || or ?? (await it in its own statement)";
+
 /// J103-C1: the refusal of `Promise` (a construction, a static call, the name as a value).
 const PROMISE_REFUSAL: &str = "Promise (each async call is awaited where it is made)";
 
@@ -863,6 +873,24 @@ pub struct ModuleCtx {
     /// directly or not (by name), declares the method async: an instance typed by that class may
     /// be one whose method answers a Promise.
     pub async_overrides: HashSet<(String, String)>,
+    /// J103-UM1: this module's top-level functions an `[[async_kept]]` row names (`async def`).
+    pub kept_fns: HashSet<String>,
+    /// J103-UM1: this module's top-level functions an `[[async_boundary]]` row names.
+    pub boundary_fns: HashSet<String>,
+    /// J103-UM1: the adapter functions an `[[async_kept]]` row names, as (module, name).
+    pub kept_adapters: HashSet<(String, String)>,
+}
+
+/// J103-UM1: how the function body being lowered treats an `await` of a kept function.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum AsyncMode {
+    /// Erased (R1): `await` of a kept function is refused.
+    #[default]
+    Erased,
+    /// `async def`: `await` of a kept function stays `await`.
+    Kept,
+    /// Erased, and `await` of a kept function is `_js_run_sync(...)`.
+    Boundary,
 }
 
 /// A class being lowered: its members as JS spells them.
@@ -1012,6 +1040,14 @@ pub struct Lowerer<'s> {
     async_locals: HashSet<String>,
     /// J103-C1: the call that is the operand of the `await` being lowered.
     awaited_call: Option<Span>,
+    /// J103-UM1: the names (module functions and imported adapters) a call of which runs a kept
+    /// function: an `async def` in Python, a coroutine until awaited.
+    kept_callees: HashSet<String>,
+    /// J103-UM1: the mode `function_body` gives the next module function it lowers.
+    next_mode: AsyncMode,
+    /// J103-UM1: the innermost module function in a mode other than `Erased`: its mode, its
+    /// depth in `rets`, the lambdas open when it began, and the kept awaits / crossings counted.
+    async_fn: Option<(AsyncMode, usize, usize, usize)>,
     /// J103-CX: the names and members, by span, that may be read though they are Promise-callable
     /// (`allow_async_read`): tested against `null` / `undefined` or for truth, or handed to a
     /// binding, member or parameter itself annotated Promise-callable.
@@ -1284,6 +1320,9 @@ impl<'s> Lowerer<'s> {
             async_fns: HashSet::new(),
             async_locals: HashSet::new(),
             awaited_call: None,
+            kept_callees: HashSet::new(),
+            next_mode: AsyncMode::Erased,
+            async_fn: None,
             async_read_ok: HashSet::new(),
             frozen_objects: HashSet::new(),
             plain_objects: HashSet::new(),
@@ -2144,6 +2183,14 @@ impl<'s> Lowerer<'s> {
                         if f.r#async {
                             self.async_fns.insert(id.name.to_string());
                         }
+                        // J103-UM1: a kept function is an `async def` with one body, untyped (a
+                        // guarded entry would have to await its typed twin).
+                        if f.r#async && self.ctx.kept_fns.contains(id.name.as_str()) {
+                            self.kept_callees.insert(id.name.to_string());
+                            if let Some(sig) = self.sigs.get_mut(id.name.as_str()) {
+                                sig.params.iter_mut().for_each(|p| *p = None);
+                            }
+                        }
                     }
                 }
                 Declaration::VariableDeclaration(v) => {
@@ -2449,6 +2496,16 @@ impl<'s> Lowerer<'s> {
     /// untyped one (SUBSET.md, Types).
     fn module_function(&mut self, src: &str, source: FnSource<'_, '_>, out: &mut Vec<String>) {
         let sig = self.sigs[src].clone();
+        // J103-UM1: the mode its row gives it (`ModuleCtx::kept_fns`, `boundary_fns`).
+        let async_fn = matches!(source, FnSource::Decl(f) if f.r#async);
+        let mode = if async_fn && self.ctx.kept_fns.contains(src) {
+            AsyncMode::Kept
+        } else if async_fn && self.ctx.boundary_fns.contains(src) {
+            AsyncMode::Boundary
+        } else {
+            AsyncMode::Erased
+        };
+        self.next_mode = mode;
         let ret = |typed: bool| Key::Ret {
             name: src.to_string(),
             typed,
@@ -2471,6 +2528,7 @@ impl<'s> Lowerer<'s> {
             self.typed = false;
             let guard = (sig.typed_py.as_str(), sig.params.as_slice());
             let mut untyped = Vec::new();
+            self.next_mode = mode;
             self.function_body(&sig.py, source, &[], Some(guard), ret(false), &mut untyped);
             // J90-P2: when the guarded entry's own body is the typed body line for line (the
             // annotations proved nothing the lowering used), one body serves both names: the
@@ -2561,7 +2619,18 @@ impl<'s> Lowerer<'s> {
         self.push_scope(locals, owner);
         self.rets.push(Some(ret.clone()));
         self.bind_params(params, facts);
-        out.push(format!("def {name}({}):", join_params(&names)));
+        // J103-UM1: a kept function is an `async def`; a boundary stays a `def`.
+        let mode = std::mem::take(&mut self.next_mode);
+        let saved_async_fn = self.async_fn;
+        if mode != AsyncMode::Erased {
+            self.async_fn = Some((mode, self.rets.len(), self.lambda_caps.len(), 0));
+        }
+        let def = if mode == AsyncMode::Kept {
+            "async def"
+        } else {
+            "def"
+        };
+        out.push(format!("{def} {name}({}):", join_params(&names)));
         let def_at = out.len();
         self.global_writes.push(BTreeSet::new());
         if let Some((typed, admitted)) = guard {
@@ -2615,6 +2684,28 @@ impl<'s> Lowerer<'s> {
             let names: Vec<String> = writes.iter().map(|n| self.globals[n].clone()).collect();
             out.insert(def_at, format!("    global {}", names.join(", ")));
         }
+        // J103-UM1: a row is held to what the body does: a kept function awaits a kept function
+        // (UM2: or runs work at once), a boundary crosses into one.
+        if mode != AsyncMode::Erased
+            && let (Some((_, _, _, 0)), FnSource::Decl(f)) = (self.async_fn, source)
+        {
+            match mode {
+                AsyncMode::Kept => {
+                    self.refuse(
+                        f.span,
+                        "async_kept row for a function that needs no event loop",
+                    );
+                }
+                AsyncMode::Boundary => {
+                    self.refuse(
+                        f.span,
+                        "async_boundary row for a function that awaits no kept function",
+                    );
+                }
+                AsyncMode::Erased => {}
+            }
+        }
+        self.async_fn = saved_async_fn;
         self.rets.pop();
         self.pop_scope();
         self.in_generator = saved_generator;
@@ -6238,12 +6329,34 @@ impl<'s> Lowerer<'s> {
                     return self.refuse(a.span, "await outside an async function");
                 }
                 let saved = self.awaited_call.take();
+                let mut kept = false;
                 if let Expression::CallExpression(c) = strip(&a.argument) {
                     self.awaited_call = Some(c.span);
+                    kept = self.is_kept_callee(&c.callee);
                 }
                 let value = self.expr(&a.argument);
                 self.awaited_call = saved;
-                value
+                if !kept {
+                    return value;
+                }
+                // J103-UM1: the call answers a coroutine. A kept function awaits it; a boundary
+                // runs it to its end (`_js_run_sync`); any other function may not reach it.
+                let depth = self.rets.len();
+                let lambdas = self.lambda_caps.len();
+                match &mut self.async_fn {
+                    Some((AsyncMode::Kept, at, open, n)) if *at == depth => {
+                        if lambdas > *open {
+                            return self.refuse(a.span, KEPT_IN_LAMBDA_REFUSAL);
+                        }
+                        *n += 1;
+                        Py::atom(format!("(await {})", value.code))
+                    }
+                    Some((AsyncMode::Boundary, at, _, n)) if *at == depth => {
+                        *n += 1;
+                        Py::atom(format!("_js_run_sync({})", value.code))
+                    }
+                    _ => self.refuse(a.span, KEPT_IN_ERASED_REFUSAL),
+                }
             }
             Expression::YieldExpression(y) => self.refuse(y.span, "yield"),
             Expression::ClassExpression(c) => self.refuse(c.span, "class"),
@@ -7652,6 +7765,30 @@ impl<'s> Lowerer<'s> {
         }
     }
 
+    /// J103-UM1: calling `callee` runs a kept function: a name of `kept_callees` not shadowed, or
+    /// a kept adapter of a namespace-imported module.
+    fn is_kept_callee(&self, callee: &Expression<'_>) -> bool {
+        match strip(callee) {
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                !self.is_scoped(name) && self.kept_callees.contains(name)
+            }
+            Expression::StaticMemberExpression(m) => {
+                if let Expression::Identifier(ns) = strip(&m.object)
+                    && !self.is_scoped(ns.name.as_str())
+                    && let Some(module) = self.namespaces.get(ns.name.as_str())
+                {
+                    return self
+                        .ctx
+                        .kept_adapters
+                        .contains(&(module.clone(), m.property.name.to_string()));
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn call(&mut self, c: &CallExpression<'_>) -> Py {
         // J87: the call is a whole expression statement (its value is discarded).
         let as_statement = std::mem::take(&mut self.statement_call);
@@ -7680,6 +7817,10 @@ impl<'s> Lowerer<'s> {
         }
         // J103-C1: an async call is the operand of `await`, nowhere else.
         if self.awaited_call != Some(c.span) && self.is_async_callee(&c.callee) {
+            // J103-UM1: a kept function's call held, returned or made from sync code.
+            if self.is_kept_callee(&c.callee) {
+                return self.refuse(c.span, KEPT_UNAWAITED_REFUSAL);
+            }
             return self.refuse(c.span, "async call anywhere but as the operand of await");
         }
         if let Expression::Identifier(id) = strip(&c.callee)
@@ -9412,6 +9553,15 @@ impl<'s> Lowerer<'s> {
                             if adapter.promise {
                                 self.async_fns.insert(local.to_string());
                             }
+                            // J103-UM1: an adapter an `[[async_kept]]` row names is an `async def`.
+                            if let Some(path) = resolved.as_deref()
+                                && self
+                                    .ctx
+                                    .kept_adapters
+                                    .contains(&(path.to_string(), imported.to_string()))
+                            {
+                                self.kept_callees.insert(local.to_string());
+                            }
                             if adapter.contract == Some(Contract::CompareCodepoints) {
                                 self.codepoint_fns.insert(local.to_string());
                             }
@@ -10710,6 +10860,48 @@ pub fn generator_names(program: &Program<'_>) -> HashSet<String> {
             && let Some(id) = &f.id
         {
             out.insert(id.name.to_string());
+        }
+    }
+    out
+}
+
+/// J103-UM1: a top-level function declaration of a module, for the `[[async_kept]]` /
+/// `[[async_boundary]]` row checks (`lib.rs`, `check_async_rows`).
+pub struct TopFunction {
+    pub span: Span,
+    pub is_async: bool,
+    /// `export function`, or named in an `export { ... }` list.
+    pub exported: bool,
+}
+
+/// J103-UM1: the module's top-level function declarations, by source name.
+pub fn top_functions(program: &Program<'_>) -> HashMap<String, TopFunction> {
+    let mut listed: HashSet<String> = HashSet::new();
+    for stmt in &program.body {
+        if let Statement::ExportNamedDeclaration(e) = stmt {
+            for specifier in &e.specifiers {
+                listed.insert(specifier.local.name().to_string());
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for stmt in &program.body {
+        let (decl, exported) = match stmt {
+            Statement::ExportDeclaration(e) => (Some(&e.declaration), true),
+            _ => (stmt.as_declaration(), false),
+        };
+        if let Some(Declaration::FunctionDeclaration(f)) = decl
+            && f.body.is_some()
+            && let Some(id) = &f.id
+        {
+            out.insert(
+                id.name.to_string(),
+                TopFunction {
+                    span: f.span,
+                    is_async: f.r#async,
+                    exported: exported || listed.contains(id.name.as_str()),
+                },
+            );
         }
     }
     out

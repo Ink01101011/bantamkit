@@ -171,6 +171,8 @@ pub fn compile_modules(
     }
     // J103-CX (review F2): an adapter row's `promise` is held to its TypeScript export.
     check_promise_rows(&options.host, &mut errors);
+    // J103-UM1: each `[[async_kept]]` / `[[async_boundary]]` row held to its module's function.
+    let async_rows = check_async_rows(sources, &programs, &options.host, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -186,6 +188,18 @@ pub fn compile_modules(
     };
     ctx.class_methods
         .extend(options.host.adapters.class_methods().map(str::to_string));
+    // J103-UM1: the adapter functions kept async.
+    for row in &options.host.async_kept {
+        if options
+            .host
+            .adapters
+            .import(&row.module, &row.name)
+            .is_some()
+        {
+            ctx.kept_adapters
+                .insert((row.module.clone(), row.name.clone()));
+        }
+    }
     // J103-CX: every adapter class's methods, an imported class's too, are sync.
     for row in &options.host.adapters.rows {
         if let adapters::AdapterKind::Class(m) | adapters::AdapterKind::ImportedClass(m) = &row.kind
@@ -400,6 +414,11 @@ pub fn compile_modules(
                 .filter(|r| display_path.ends_with(r.module.as_str()))
                 .map(|r| r.name.clone())
                 .collect();
+            // J103-UM1: the functions of this module kept async or crossing into one.
+            if let Some((kept, boundary)) = async_rows.get(*display_path) {
+                module_ctx.kept_fns = kept.clone();
+                module_ctx.boundary_fns = boundary.clone();
+            }
             // J103-U4: the classes of this module a `[[python_args]]` row names.
             module_ctx.python_args = options
                 .host
@@ -767,6 +786,66 @@ fn check_promise_rows(host: &Host, errors: &mut Vec<String>) {
             ));
         }
     }
+}
+
+/// J103-UM1 (owner ruling 2026-12-12, mixed mode 1 and 2): each `[[async_kept]]` /
+/// `[[async_boundary]]` row whose module is compiled in this call (its display path ends with the
+/// row's `module`; a row naming an adapter is `host.rs`'s) names a top-level function of it that
+/// is `async` in TypeScript; a kept one is not exported (no Python public name becomes async).
+/// Answers, per module, the kept and the boundary function names. A row whose module is not in
+/// the call is not checked here (a host compiles its modules in several calls, as for
+/// `[[rebound]]`).
+type AsyncRows = HashMap<String, (HashSet<String>, HashSet<String>)>;
+
+fn check_async_rows(
+    sources: &[(&str, &str)],
+    programs: &[oxc_ast::ast::Program<'_>],
+    host: &Host,
+    errors: &mut Vec<String>,
+) -> AsyncRows {
+    let mut out: AsyncRows = HashMap::new();
+    let rows = host
+        .async_kept
+        .iter()
+        .map(|r| (true, r))
+        .chain(host.async_boundary.iter().map(|r| (false, r)))
+        .filter(|(_, r)| host.adapters.import(&r.module, &r.name).is_none());
+    for (kept, row) in rows {
+        let table = if kept { "async_kept" } else { "async_boundary" };
+        for ((display_path, source), program) in sources.iter().zip(programs) {
+            if !display_path.ends_with(row.module.as_str()) {
+                continue;
+            }
+            let functions = lower::top_functions(program);
+            let Some(f) = functions.get(&row.name) else {
+                errors.push(format!(
+                    "{display_path}:1:1: unsupported {table} row naming no top-level function of the module: {}",
+                    row.name
+                ));
+                continue;
+            };
+            let construct = if !f.is_async {
+                format!("{table} row for a function that is not async in TypeScript")
+            } else if kept && f.exported {
+                "async_kept row for an exported function (no Python public name becomes async)"
+                    .to_string()
+            } else {
+                let entry = out.entry(display_path.to_string()).or_default();
+                if kept {
+                    entry.0.insert(row.name.clone());
+                } else {
+                    entry.1.insert(row.name.clone());
+                }
+                continue;
+            };
+            let (line, col) = line_col(source, f.span.start);
+            errors.push(format!(
+                "{display_path}:{line}:{col}: unsupported {construct}: {}",
+                snippet(source, f.span)
+            ));
+        }
+    }
+    out
 }
 
 /// 1-based line and column (in characters) of a byte offset.

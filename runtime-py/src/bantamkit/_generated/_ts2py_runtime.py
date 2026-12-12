@@ -4291,3 +4291,67 @@ def _js_lifted(value):
     if kind is _JsBigInt:
         return value.value
     raise TypeError(f"ts2py: dumpJsValue of a {kind.__name__} is outside the subset")
+
+
+def _js_run_sync(coro):
+    import asyncio
+
+    running = True
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        running = False
+    if not running:
+        with asyncio.Runner() as runner:
+            runner.get_loop().set_task_factory(asyncio.eager_task_factory)
+            return runner.run(coro)
+    import contextvars
+    import threading
+
+    loops = []
+    box = []
+    done = threading.Event()
+
+    def work():
+        try:
+            with asyncio.Runner() as runner:
+                loop = runner.get_loop()
+                loop.set_task_factory(asyncio.eager_task_factory)
+                loops.append(loop)
+                box.append((True, runner.run(coro)))
+        except BaseException as error:  # noqa: BLE001 -- handed to the caller as itself
+            box.append((False, error))
+        finally:
+            done.set()
+
+    worker = threading.Thread(
+        target=contextvars.copy_context().run, args=(work,), name="ts2py-run-sync"
+    )
+    worker.start()
+    try:
+        done.wait()
+    except BaseException:
+        if loops:
+            try:
+                loops[0].call_soon_threadsafe(_js_run_sync_cancel, loops[0])
+            except RuntimeError:
+                pass
+        while not done.is_set():
+            try:
+                done.wait()
+            except BaseException:  # noqa: BLE001 -- the first one leaves below
+                continue
+        worker.join()
+        raise
+    worker.join()
+    ok, value = box[0]
+    if ok:
+        return value
+    raise value
+
+
+def _js_run_sync_cancel(loop):
+    import asyncio
+
+    for task in asyncio.all_tasks(loop):
+        task.cancel()

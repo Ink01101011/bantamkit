@@ -28,6 +28,16 @@
 //! name = "AppError"                    # JS's `message` / `name` for compiled code
 //! doc = "Base for all app errors."     # optional: the class's Python docstring
 //! why = "Python is the reference: ..."
+//!
+//! [[async_kept]]                       # J103-UM1: a top-level `async function` (not exported) or a
+//! module = "src/app.ts"                # `promise = true` adapter function whose Python is
+//! name = "sample"                      # `async def`: kept async (`async def`, `await` kept)
+//! why = "its TS runs work at once: ..."
+//!
+//! [[async_boundary]]                   # J103-UM1: a top-level `async function`, erased, whose
+//! module = "src/app.ts"                # `await` of a kept function is `_js_run_sync(...)`
+//! name = "render"
+//! why = "the sync API's entry into the kept path"
 //! ```
 //!
 //! Without a file the host is empty: no adapter, so every import of a module that is not compiled
@@ -76,6 +86,19 @@ pub struct PythonArgs {
     pub why: String,
 }
 
+/// J103-UM1 (owner ruling 2026-12-12, mixed mode 1): an `[[async_kept]]` or `[[async_boundary]]`
+/// row. A kept function is `async def` in Python and its `await` of a kept function stays `await`;
+/// a boundary function stays erased (a `def`) and reaches a kept function only through
+/// `_js_run_sync` (SUBSET.md, *Async functions*). The compiler checks each row against the
+/// TypeScript (`lib.rs`, `check_async_rows`; `lower.rs`, the colouring checks).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AsyncRow {
+    /// The end of the module's display path (`src/app.ts`), or an adapter row's `module`.
+    pub module: String,
+    pub name: String,
+    pub why: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Host {
     pub generator: String,
@@ -85,6 +108,10 @@ pub struct Host {
     pub adapters: AdapterTable,
     pub rebound: Vec<Rebound>,
     pub python_args: Vec<PythonArgs>,
+    /// J103-UM1: the functions kept async (`[[async_kept]]`).
+    pub async_kept: Vec<AsyncRow>,
+    /// J103-UM1: the erased functions that cross into a kept one (`[[async_boundary]]`).
+    pub async_boundary: Vec<AsyncRow>,
 }
 
 impl Default for Host {
@@ -96,6 +123,8 @@ impl Default for Host {
             adapters: AdapterTable::default(),
             rebound: Vec::new(),
             python_args: Vec::new(),
+            async_kept: Vec::new(),
+            async_boundary: Vec::new(),
         }
     }
 }
@@ -112,6 +141,18 @@ struct FileHost {
     adapter: Vec<FileAdapter>,
     #[serde(default)]
     python_args: Vec<FilePythonArgs>,
+    #[serde(default)]
+    async_kept: Vec<FileAsyncRow>,
+    #[serde(default)]
+    async_boundary: Vec<FileAsyncRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileAsyncRow {
+    module: String,
+    name: String,
+    why: String,
 }
 
 #[derive(Deserialize)]
@@ -256,7 +297,69 @@ impl Host {
         if !host.adapters.rows.is_empty() && host.adapter_source.is_none() {
             return Err("adapter rows need an adapter_source".to_string());
         }
+        host.async_rows(file.async_kept, file.async_boundary)?;
         Ok(host)
+    }
+
+    /// J103-UM1: read the `[[async_kept]]` and `[[async_boundary]]` rows. Each says why; a function
+    /// is named once; a row naming an adapter needs a `promise = true` function row whose Python
+    /// (the adapter module) is an `async def`, and only a kept row may name one.
+    fn async_rows(
+        &mut self,
+        kept: Vec<FileAsyncRow>,
+        boundary: Vec<FileAsyncRow>,
+    ) -> Result<(), String> {
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        for (table, rows) in [("async_kept", kept), ("async_boundary", boundary)] {
+            for r in rows {
+                let label = format!("{table} {} of {}", r.name, r.module);
+                if r.why.trim().is_empty() {
+                    return Err(format!("{label}: no why"));
+                }
+                if !seen.insert((r.module.clone(), r.name.clone())) {
+                    return Err(format!(
+                        "{label}: declared twice (a function is kept or a boundary, not both)"
+                    ));
+                }
+                if let Some(a) = self.adapters.import(&r.module, &r.name) {
+                    if table == "async_boundary" {
+                        return Err(format!("{label}: an adapter cannot be a boundary"));
+                    }
+                    if a.kind != AdapterKind::Function || !a.promise {
+                        return Err(format!(
+                            "{label}: its adapter row needs kind function and promise = true"
+                        ));
+                    }
+                    let def = format!("async def {}(", a.py_name);
+                    let source = self.adapter_source.as_deref().unwrap_or("");
+                    if !source.lines().any(|l| l.starts_with(&def)) {
+                        return Err(format!(
+                            "{label}: the adapter module defines no top-level {def}...)"
+                        ));
+                    }
+                }
+                let row = AsyncRow {
+                    module: r.module,
+                    name: r.name,
+                    why: r.why,
+                };
+                if table == "async_kept" {
+                    self.async_kept.push(row);
+                } else {
+                    self.async_boundary.push(row);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// J103-UM1: whether an `[[async_kept]]` row names the adapter `name` of `module`.
+    pub fn kept_adapter(&self, module: Option<&str>, name: &str) -> bool {
+        module.is_some_and(|m| {
+            self.async_kept
+                .iter()
+                .any(|r| r.module == m && r.name == name)
+        })
     }
 
     /// The adapter module's text, importing the runtime from `runtime_module`.

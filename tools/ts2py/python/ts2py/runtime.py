@@ -5144,3 +5144,83 @@ def _js_lifted(value):
     if kind is _JsBigInt:
         return value.value
     raise TypeError(f"ts2py: dumpJsValue of a {kind.__name__} is outside the subset")
+
+
+# J103-UM1 (owner ruling 2026-12-12, mixed mode 3): the one crossing from erased (sync) code into a
+# kept function (`async def`), written only where a host `[[async_boundary]]` row names the caller.
+# `asyncio`, `threading` and `contextvars` are imported at the crossing: a module that never crosses
+# pays nothing at import.
+def _js_run_sync(coro):
+    """J103-UM1: run the coroutine of a kept function to its end and answer its value; its
+    exception leaves as itself. With no event loop running in this thread: `asyncio.Runner`, the
+    eager task factory installed (JS runs an async function up to its first `await` at the call).
+    With one running (a kept function reached this boundary through erased code): a private loop
+    on a worker thread, this thread blocked until it settles (`asyncio.run` inside a running loop
+    raises `RuntimeError`). The coroutine sees the caller's context variables (a copy), in both.
+    Interrupted while blocked (`KeyboardInterrupt`), it cancels the coroutine's tasks and waits
+    for the worker before the interruption leaves, so no thread outlives the call."""
+    import asyncio
+
+    running = True
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        running = False
+    # Outside the `except`: an exception of the coroutine gets no `__context__` from the probe.
+    if not running:
+        with asyncio.Runner() as runner:
+            runner.get_loop().set_task_factory(asyncio.eager_task_factory)
+            return runner.run(coro)
+    import contextvars
+    import threading
+
+    loops = []
+    box = []
+    # The caller waits on `done`, not on `join()`: CPython 3.12's `join()` interrupted by a
+    # signal marks a thread that still runs as stopped (`_wait_for_tstate_lock`).
+    done = threading.Event()
+
+    def work():
+        try:
+            with asyncio.Runner() as runner:
+                loop = runner.get_loop()
+                loop.set_task_factory(asyncio.eager_task_factory)
+                loops.append(loop)
+                box.append((True, runner.run(coro)))
+        except BaseException as error:  # noqa: BLE001 -- handed to the caller as itself
+            box.append((False, error))
+        finally:
+            done.set()
+
+    worker = threading.Thread(
+        target=contextvars.copy_context().run, args=(work,), name="ts2py-run-sync"
+    )
+    worker.start()
+    try:
+        done.wait()
+    except BaseException:
+        if loops:
+            try:
+                loops[0].call_soon_threadsafe(_js_run_sync_cancel, loops[0])
+            except RuntimeError:
+                pass
+        while not done.is_set():
+            try:
+                done.wait()
+            except BaseException:  # noqa: BLE001 -- the first one leaves below
+                continue
+        worker.join()
+        raise
+    worker.join()
+    ok, value = box[0]
+    if ok:
+        return value
+    raise value
+
+
+def _js_run_sync_cancel(loop):
+    """J103-UM1: cancel every task of `_js_run_sync`'s worker loop (called on that loop)."""
+    import asyncio
+
+    for task in asyncio.all_tasks(loop):
+        task.cancel()
