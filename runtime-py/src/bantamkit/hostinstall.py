@@ -621,6 +621,38 @@ def this_command() -> tuple[str, list[str]]:
     return str(_stdlib312.path_resolve(Path(sys.executable))), ["-m", "bantamkit.mcpserver"]
 
 
+#: What `_base_can_import` runs in the base interpreter: whether `bantamkit` is FOUND on the path
+#: that interpreter starts with (its own and the user's site-packages; `-E` drops `PYTHONPATH`
+#: and the other `PYTHON*` variables, which a host does not pass). `find_spec` of a top-level name
+#: reads no module of it and runs none; the working directory (`''`, first on a `-c` path) is
+#: dropped, so where `--install` runs from cannot answer. Exit 0: found; 3: not found.
+_BASE_IMPORT_PROBE = (
+    "import importlib.util, sys; del sys.path[0]; "
+    "sys.exit(0 if importlib.util.find_spec('bantamkit') is not None else 3)"
+)
+
+#: Seconds the probe may take before it counts as no answer (the child is killed).
+_BASE_PROBE_TIMEOUT = 5
+
+
+def _base_can_import(base: str) -> bool | None:
+    """Whether the interpreter `base` can import bantamkit: `True`, `False`, or `None` when the
+    probe gave no answer (it could not start, timed out, or exited otherwise). #316 J103-AX
+    (J103-AR M1): one bounded run, `-E -B`, nothing read from stdin and nothing printed."""
+    try:
+        done = subprocess.run(
+            [base, "-E", "-B", "-c", _BASE_IMPORT_PROBE],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=_BASE_PROBE_TIMEOUT,
+            check=False,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return {0: True, 3: False}.get(done.returncode)
+
+
 def _older_commands() -> list[tuple[str, list[str]]]:
     """The commands an older release of this package wrote for the launcher running now.
 
@@ -631,6 +663,14 @@ def _older_commands() -> list[tuple[str, list[str]]]:
     its command names `bantamkit` and ends in ` --hook`, `_is_legacy_ours`). Empty outside a
     virtual environment, when the console script is what runs (its command never changed), and
     when the two spellings are one string. An observation: any failure is no older command.
+
+    ONLY THE STALE ENTRY (#316 J103-AX, J103-AR M1). The same bytes are what THIS release writes
+    from that base interpreter when it can import bantamkit itself (`pip install --user`, run
+    outside the venv: `this_command()`'s last branch), and what a person may write by hand. That
+    entry works, so it is not an older release's: when the base interpreter can import bantamkit
+    (`_base_can_import`, one bounded probe, run only when a differing entry is there) or the probe
+    gives no answer, there is no older command and the entry refuses without `--force` as any
+    other does.
     """
     try:
         argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
@@ -644,6 +684,8 @@ def _older_commands() -> list[tuple[str, list[str]]]:
             return []
         base = str(_stdlib312.path_resolve(Path(sys.executable)))
         if base == os.path.abspath(sys.executable):
+            return []
+        if _base_can_import(base) is not False:
             return []
         return [(base, ["-m", "bantamkit.mcpserver"])]
     except Exception:  # noqa: BLE001 - an observation; see the docstring

@@ -852,7 +852,11 @@ both runtimes give now (the user root alone), and the owner accepted that answer
     wrote here, which ran <base interpreter>` (and takes the backup as before). On 2d1ad9e4 it
     refused with `already has a bantamkit entry with different settings … re-run with --force`
     (exit 1), measured from a real scratch venv. Any other entry, the same base interpreter with
-    other args included, is still refused. Hook entries needed nothing: their command always names
+    other args included, is still refused, and so is that very entry when the base interpreter can
+    import bantamkit itself (J103-AX): a `pip install --user bantamkit` run outside the venv writes
+    exactly those bytes and they work, so one bounded probe of that interpreter (`-E`, the user's
+    and its own site-packages, 5 s; no answer counts as "can") decides whether the entry is stale.
+    Hook entries needed nothing: their command always names
     `bantamkit` and ends in ` --hook`, so `--install-hooks` already replaced them (measured: seven
     entries, not eight).
 166. **A final release orders above its pre-releases** (#316, J103-A5; PEP 440 and semver). The
