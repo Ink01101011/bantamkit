@@ -602,6 +602,32 @@ const KEPT_UNAWAITED_REFUSAL: &str = "call of a kept async function anywhere but
 const KEPT_IN_LAMBDA_REFUSAL: &str =
     "await of a kept async function inside &&, || or ?? (await it in its own statement)";
 
+/// J103-UM2: `await` of an erased async call where every `await` is a real one.
+const CONCURRENT_ERASED_AWAIT_REFUSAL: &str = "await of an erased async call in a kept function that runs work at once (Python finishes it before any other task moves, Node interleaves its awaits: give it an async_kept row)";
+
+/// J103-UM2: `await` where the lowering writes a lambda, in a kept function that runs work at once.
+const CONCURRENT_IN_LAMBDA_REFUSAL: &str = "await inside &&, || or ?? in a kept function that runs work at once (await it in its own statement)";
+
+/// J103-UM2: a promise (a combinator, a `.then` chain) that nothing observes.
+const PROMISE_UNOBSERVED_REFUSAL: &str = "promise that is not awaited, combined, chained or held in a const (Node reports a rejection nobody observes, Python does not)";
+
+/// J103-UM2: a promise held in a `const` read where it is not observed.
+const PROMISE_LOCAL_READ_REFUSAL: &str =
+    "promise held in a const read anywhere but where it is awaited, combined or chained";
+
+/// J103-UM2: a promise held in a `const` that something could leave or wait before observing.
+const PROMISE_LOCAL_LATE_REFUSAL: &str = "promise held in a const and not awaited, combined or chained in its own block before the function waits or leaves (an await, return, throw, break or continue, or its end): a rejection there would go unobserved";
+
+/// J103-UM2: `Promise.any`.
+const PROMISE_ANY_REFUSAL: &str = "Promise.any (AggregateError is not in the subset)";
+
+/// J103-UM2: `Promise.race` that could never settle, or over members the compiler cannot count.
+const PROMISE_RACE_REFUSAL: &str =
+    "Promise.race over anything but a non-empty array literal (an empty one never settles)";
+
+/// J103-UM2: an async arrow in a kept function where it is not a const, a handler or a callback.
+const KEPT_ASYNC_ARROW_REFUSAL: &str = "async arrow function anywhere but a const, a promise handler or the .map callback of a combinator in a kept function";
+
 /// J103-C1: the refusal of `Promise` (a construction, a static call, the name as a value).
 const PROMISE_REFUSAL: &str = "Promise (each async call is awaited where it is made)";
 
@@ -1048,6 +1074,23 @@ pub struct Lowerer<'s> {
     /// J103-UM1: the innermost module function in a mode other than `Erased`: its mode, its
     /// depth in `rets`, the lambdas open when it began, and the kept awaits / crossings counted.
     async_fn: Option<(AsyncMode, usize, usize, usize)>,
+    /// J103-UM2: the innermost kept body runs work at once (`Assume::concurrent`, or an async
+    /// arrow): every `await` in it is a real one, one loop turn as in JS (`_js_await`).
+    async_concurrent: bool,
+    /// J103-UM2: the module function being lowered (source name, `async`), for the observations
+    /// of the concurrency fixpoint and the refusals' hint.
+    cur_fn: Option<(String, bool)>,
+    /// J103-UM2: expressions (by span) in a place that observes a promise: the operand of `await`,
+    /// a member of a combinator's array, the receiver of `.then` / `.catch` / `.finally`, a
+    /// handler's expression body, the initializer of a `const`.
+    promise_slots: HashSet<Span>,
+    /// J103-UM2: the kept function's `const` locals bound to a promise.
+    promise_locals: HashSet<String>,
+    /// J103-UM2: promise locals not yet observed in the block that declares them (name, indent,
+    /// declaration).
+    unconsumed: Vec<(String, usize, Span)>,
+    /// J103-UM2: the kept function's `const f = async (...) => ...` locals (`async def`).
+    kept_locals: HashSet<String>,
     /// J103-CX: the names and members, by span, that may be read though they are Promise-callable
     /// (`allow_async_read`): tested against `null` / `undefined` or for truth, or handed to a
     /// binding, member or parameter itself annotated Promise-callable.
@@ -1323,6 +1366,12 @@ impl<'s> Lowerer<'s> {
             kept_callees: HashSet::new(),
             next_mode: AsyncMode::Erased,
             async_fn: None,
+            async_concurrent: false,
+            cur_fn: None,
+            promise_slots: HashSet::new(),
+            promise_locals: HashSet::new(),
+            unconsumed: Vec::new(),
+            kept_locals: HashSet::new(),
             async_read_ok: HashSet::new(),
             frozen_objects: HashSet::new(),
             plain_objects: HashSet::new(),
@@ -2495,6 +2544,22 @@ impl<'s> Lowerer<'s> {
     /// under the function's own name that checks the arguments and runs the typed body or the
     /// untyped one (SUBSET.md, Types).
     fn module_function(&mut self, src: &str, source: FnSource<'_, '_>, out: &mut Vec<String>) {
+        // J103-UM2: the function whose observations and hints its body gives.
+        let async_fn = matches!(source, FnSource::Decl(f) if f.r#async);
+        let saved_fn = self.cur_fn.replace((src.to_string(), async_fn));
+        self.promise_locals.clear();
+        self.unconsumed.clear();
+        self.kept_locals.clear();
+        self.module_function_inner(src, source, out);
+        self.cur_fn = saved_fn;
+    }
+
+    fn module_function_inner(
+        &mut self,
+        src: &str,
+        source: FnSource<'_, '_>,
+        out: &mut Vec<String>,
+    ) {
         let sig = self.sigs[src].clone();
         // J103-UM1: the mode its row gives it (`ModuleCtx::kept_fns`, `boundary_fns`).
         let async_fn = matches!(source, FnSource::Decl(f) if f.r#async);
@@ -2622,9 +2687,16 @@ impl<'s> Lowerer<'s> {
         // J103-UM1: a kept function is an `async def`; a boundary stays a `def`.
         let mode = std::mem::take(&mut self.next_mode);
         let saved_async_fn = self.async_fn;
+        let saved_concurrent = self.async_concurrent;
         if mode != AsyncMode::Erased {
             self.async_fn = Some((mode, self.rets.len(), self.lambda_caps.len(), 0));
         }
+        // J103-UM2: a kept function the fixpoint found running work at once (`Assume::concurrent`).
+        self.async_concurrent = mode == AsyncMode::Kept
+            && self
+                .cur_fn
+                .as_ref()
+                .is_some_and(|(f, _)| self.assume.concurrent.contains(f));
         let def = if mode == AsyncMode::Kept {
             "async def"
         } else {
@@ -2705,7 +2777,12 @@ impl<'s> Lowerer<'s> {
                 AsyncMode::Erased => {}
             }
         }
+        // J103-UM2: a promise held in a const and never observed.
+        if mode == AsyncMode::Kept {
+            self.unobserved_at_end();
+        }
         self.async_fn = saved_async_fn;
+        self.async_concurrent = saved_concurrent;
         self.rets.pop();
         self.pop_scope();
         self.in_generator = saved_generator;
@@ -3409,10 +3486,12 @@ impl<'s> Lowerer<'s> {
                     self.seal_next(arg, Seal::Return);
                     let value = self.expr(arg);
                     self.observe_return(value.fact());
+                    self.unobserved_before(r.span);
                     out.push(format!("{p}return {}", value.code));
                 }
                 None => {
                     self.observe_return(Fact::default());
+                    self.unobserved_before(r.span);
                     out.push(format!("{p}return _JS_UNDEFINED"));
                 }
             },
@@ -3570,10 +3649,12 @@ impl<'s> Lowerer<'s> {
                     .find(|(name, _)| name == id.name.as_str())
                     .map(|(_, tmp)| tmp.clone())
                     .expect("matched above");
+                self.unobserved_before(t.span);
                 out.push(format!("{p}raise {caught}"));
             }
             Statement::ThrowStatement(t) => {
                 let value = self.expr(&t.argument);
+                self.unobserved_before(t.span);
                 if self.is_error_construction(&t.argument) {
                     out.push(format!("{p}raise {}", value.code));
                 } else {
@@ -3588,6 +3669,7 @@ impl<'s> Lowerer<'s> {
                 } else if self.breaks.last() == Some(&BreakTarget::Switch) {
                     self.refuse(b.span, "break that does not end its switch case");
                 } else {
+                    self.unobserved_before(b.span);
                     out.push(format!("{p}break"));
                 }
             }
@@ -3595,6 +3677,7 @@ impl<'s> Lowerer<'s> {
                 if c.label.is_some() {
                     self.refuse(c.span, "labelled continue");
                 } else {
+                    self.unobserved_before(c.span);
                     out.push(format!("{p}continue"));
                 }
             }
@@ -4991,10 +5074,31 @@ impl<'s> Lowerer<'s> {
             {
                 self.fresh_arrays.insert(key);
             }
+            // J103-UM2: a kept function's `const p = <promise>`: the promise held (an eager
+            // task), observed later in its block.
+            if v.kind == VariableDeclarationKind::Const
+                && self.in_kept()
+                && let Some(init) = &d.init
+                && self.is_promise_expr(init)
+            {
+                self.note_concurrent();
+                self.promise_slots.insert(strip(init).span());
+                let value = self.expr(init);
+                self.bind_decl(id.name.as_str(), Fact::default());
+                out.push(format!("{p}{name} = {}", value.code));
+                self.promise_locals.insert(id.name.to_string());
+                self.unconsumed.push((id.name.to_string(), indent, d.span));
+                continue;
+            }
             // J86: `const f = (...) => ...` inside a function is a nested `def` (a closure).
             if let (Some(Expression::ArrowFunctionExpression(a)), VariableDeclarationKind::Const) =
                 (&d.init, v.kind)
             {
+                // J103-UM2: in a kept function, an async arrow is an `async def` its calls start.
+                if a.r#async && self.in_kept() {
+                    self.note_concurrent();
+                    self.kept_locals.insert(id.name.to_string());
+                }
                 // J91-3 (#341): the nested function's scope is `a.span.start` (`nested_def`).
                 if let Some(key) = self.var_key(id.name.as_str()) {
                     self.observed.closures.insert(a.span.start, key);
@@ -5279,7 +5383,13 @@ impl<'s> Lowerer<'s> {
     fn for_of(&mut self, f: &ForOfStatement<'_>, indent: usize, out: &mut Vec<String>) {
         let p = pad(indent);
         if f.r#await {
-            self.refuse(f.span, "for await");
+            let depth = self.rets.len();
+            if matches!(self.async_fn, Some((AsyncMode::Kept, at, _, _)) if at == depth) {
+                self.for_await(f, indent, out);
+            } else {
+                let construct = self.keep_hint("for await");
+                self.refuse(f.span, construct);
+            }
             return;
         }
         let ForStatementLeft::VariableDeclaration(v) = &f.left else {
@@ -5451,6 +5561,75 @@ impl<'s> Lowerer<'s> {
         }
         self.breaks.push(BreakTarget::Loop);
         self.body(&f.body, indent + 1, out);
+        self.breaks.pop();
+    }
+
+    /// J103-UM2: `for await (const x of it)` in a kept function: `_JsForAwait` over an array
+    /// literal (its members observed) or a call's answer (a list, or an async iterator), each step
+    /// awaited as JS awaits it, and an iterator left early (break, return, a throw in the body)
+    /// closed by the `async with` it is entered by (`__aexit__`: no `await` in an `except` or a
+    /// `finally`, which mypyc 2.4.1 compiles losing the exception being handled).
+    fn for_await(&mut self, f: &ForOfStatement<'_>, indent: usize, out: &mut Vec<String>) {
+        let p = pad(indent);
+        self.note_concurrent();
+        let ForStatementLeft::VariableDeclaration(v) = &f.left else {
+            self.refuse(f.left.span(), "for await over anything but a const name");
+            return;
+        };
+        let id = match (v.kind, v.declarations.as_slice()) {
+            (VariableDeclarationKind::Const, [d]) => match &d.id {
+                BindingPattern::BindingIdentifier(id) => id,
+                _ => {
+                    self.refuse(v.span, "for await over anything but a const name");
+                    return;
+                }
+            },
+            _ => {
+                self.refuse(v.span, "for await over anything but a const name");
+                return;
+            }
+        };
+        // The call's name as V8 prints it in its TypeError (`f(...)`), None for an array literal.
+        let call = match strip(&f.right) {
+            Expression::ArrayExpression(array) => {
+                for element in &array.elements {
+                    if let Some(e) = element.as_expression() {
+                        self.promise_slots.insert(strip(e).span());
+                    }
+                }
+                "None".to_string()
+            }
+            Expression::CallExpression(c) => {
+                py_str(&format!("{}(...)", self.text(c.callee.span())))
+            }
+            other => {
+                self.refuse(
+                    other.span(),
+                    "for await over anything but an array literal or a call",
+                );
+                return;
+            }
+        };
+        let right = self.expr(&f.right);
+        self.unobserved_before(f.span);
+        let n = self.tmp;
+        self.tmp += 1;
+        let it = format!("_js_l{n}");
+        let name = py_name(id.name.as_str(), false, false);
+        self.bind(id.name.as_str(), Fact::default());
+        if let Some(key) = self.var_key(id.name.as_str()) {
+            self.consts.insert(key);
+        }
+        out.push(format!(
+            "{p}async with _JsForAwait({}, {call}) as {it}:",
+            right.code
+        ));
+        out.push(format!("{p}    while True:"));
+        out.push(format!("{p}        {name} = await {it}.next()"));
+        out.push(format!("{p}        if {name} is _JS_DONE:"));
+        out.push(format!("{p}            break"));
+        self.breaks.push(BreakTarget::Loop);
+        self.body(&f.body, indent + 2, out);
         self.breaks.pop();
     }
 
@@ -5830,6 +6009,17 @@ impl<'s> Lowerer<'s> {
             Expression::TemplateLiteral(t) => self.template(t),
             Expression::Identifier(id) => {
                 let name = id.name.as_str();
+                // J103-UM2: a kept function's async arrow is only ever called; its promise held in
+                // a const is read only where it is observed.
+                if self.is_scoped(name) && self.kept_locals.contains(name) {
+                    return self.refuse(id.span, "async function used as a value (it may only be called, as the operand of await)");
+                }
+                if self.is_scoped(name) && self.promise_locals.contains(name) {
+                    if !self.promise_slots.contains(&id.span) {
+                        return self.refuse(id.span, PROMISE_LOCAL_READ_REFUSAL);
+                    }
+                    self.consume_local(name);
+                }
                 // J103-C1: an async function (or a Promise adapter) is only ever called, so every
                 // call of it is seen and awaited; `Promise` itself is not in the subset.
                 if !self.is_scoped(name) && self.async_fns.contains(name) {
@@ -6328,11 +6518,29 @@ impl<'s> Lowerer<'s> {
                 if self.rets.is_empty() {
                     return self.refuse(a.span, "await outside an async function");
                 }
+                // J103-UM2: the async functions whose body awaits (an erased one runs its awaits
+                // at once in Python), observed only where a kept function could wait on one.
+                if !self.ctx.kept_fns.is_empty()
+                    && let Some((f, _)) = &self.cur_fn
+                {
+                    self.observed.awaiting.insert(f.clone());
+                }
+                let depth = self.rets.len();
+                if matches!(self.async_fn, Some((AsyncMode::Kept, at, _, _)) if at == depth) {
+                    // The operand is where a kept function observes a promise.
+                    self.promise_slots.insert(strip(&a.argument).span());
+                    if self.async_concurrent {
+                        return self.concurrent_await(a);
+                    }
+                }
                 let saved = self.awaited_call.take();
                 let mut kept = false;
                 if let Expression::CallExpression(c) = strip(&a.argument) {
                     self.awaited_call = Some(c.span);
                     kept = self.is_kept_callee(&c.callee);
+                    if kept {
+                        self.note_kept_edge(&c.callee);
+                    }
                 }
                 let value = self.expr(&a.argument);
                 self.awaited_call = saved;
@@ -7198,7 +7406,17 @@ impl<'s> Lowerer<'s> {
     /// the iterator as a declaration's pattern is.
     fn callback(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
         if a.r#async {
-            return self.refuse(a.span, ASYNC_ARROW_REFUSAL);
+            // J103-UM2: a kept function's async arrow handed to a combinator's `.map` or as a
+            // promise handler.
+            if self.in_kept() && self.promise_slots.contains(&a.span) {
+                return self.async_callback(a);
+            }
+            let construct = if self.in_kept() {
+                KEPT_ASYNC_ARROW_REFUSAL.to_string()
+            } else {
+                self.keep_hint(ASYNC_ARROW_REFUSAL)
+            };
+            return self.refuse(a.span, construct);
         }
         let body = match &a.body {
             // J88-2: a block body is a loose nested `def` before the statement (`hoisted_arrow`).
@@ -7736,6 +7954,10 @@ impl<'s> Lowerer<'s> {
                 if self.async_locals.contains(name) {
                     return true;
                 }
+                // J103-UM2: an async arrow a kept function holds in a const.
+                if self.kept_locals.contains(name) && self.is_scoped(name) {
+                    return true;
+                }
                 if self.is_scoped(name) {
                     return false;
                 }
@@ -7771,6 +7993,10 @@ impl<'s> Lowerer<'s> {
         match strip(callee) {
             Expression::Identifier(id) => {
                 let name = id.name.as_str();
+                // J103-UM2: an async arrow a kept function holds in a const.
+                if self.kept_locals.contains(name) && self.is_scoped(name) {
+                    return true;
+                }
                 !self.is_scoped(name) && self.kept_callees.contains(name)
             }
             Expression::StaticMemberExpression(m) => {
@@ -7787,6 +8013,297 @@ impl<'s> Lowerer<'s> {
             }
             _ => false,
         }
+    }
+
+    /// J103-UM2: lexically inside a kept function (its body, or a callback nested in it).
+    fn in_kept(&self) -> bool {
+        matches!(self.async_fn, Some((AsyncMode::Kept, ..)))
+    }
+
+    /// J103-UM2: the body being lowered uses a concurrent form: observed for the fixpoint, and it
+    /// needs an event loop.
+    fn note_concurrent(&mut self) {
+        if let Some((f, _)) = &self.cur_fn {
+            self.observed.concurrent.insert(f.clone());
+        }
+        if let Some((_, _, _, n)) = &mut self.async_fn {
+            *n += 1;
+        }
+    }
+
+    /// J103-UM2: the module function being lowered calls the module's kept function `callee`.
+    fn note_kept_edge(&mut self, callee: &Expression<'_>) {
+        if let Expression::Identifier(id) = strip(callee)
+            && !self.is_scoped(id.name.as_str())
+            && self.ctx.kept_fns.contains(id.name.as_str())
+            && let Some((f, _)) = &self.cur_fn
+        {
+            self.observed
+                .kept_edges
+                .insert((f.clone(), id.name.to_string()));
+        }
+    }
+
+    /// J103-UM2: a concurrent form refused in an async function with no kept row names the row
+    /// that would run it at once.
+    fn keep_hint(&self, base: &str) -> String {
+        match (&self.cur_fn, self.async_fn) {
+            (Some((f, true)), None | Some((AsyncMode::Boundary, ..))) => format!(
+                "{base}; to run work at once, give {f} and the async functions it starts async_kept rows"
+            ),
+            _ => base.to_string(),
+        }
+    }
+
+    /// J103-UM2: `e` answers a promise in a kept function: a kept call, a promise held in a
+    /// `const`, `Promise.all` / `allSettled` / `race` / `any`, or a `.then` / `.catch` /
+    /// `.finally` chain on one.
+    fn is_promise_expr(&self, e: &Expression<'_>) -> bool {
+        match strip(e) {
+            Expression::CallExpression(c) => {
+                if self.is_kept_callee(&c.callee) {
+                    return true;
+                }
+                let Expression::StaticMemberExpression(m) = strip(&c.callee) else {
+                    return false;
+                };
+                let name = m.property.name.as_str();
+                if matches!(strip(&m.object), Expression::Identifier(id) if id.name == "Promise" && !self.is_local("Promise"))
+                {
+                    return matches!(name, "all" | "allSettled" | "race" | "any");
+                }
+                matches!(name, "then" | "catch" | "finally") && self.is_promise_expr(&m.object)
+            }
+            Expression::Identifier(id) => {
+                self.promise_locals.contains(id.name.as_str()) && self.is_scoped(id.name.as_str())
+            }
+            _ => false,
+        }
+    }
+
+    /// J103-UM2: calling `callee` runs an erased async function of this module whose body holds
+    /// no `await` (nor a crossing): it settles at the call on Node as in Python.
+    fn erased_quiet(&self, callee: &Expression<'_>) -> bool {
+        let Expression::Identifier(id) = strip(callee) else {
+            return false;
+        };
+        let name = id.name.as_str();
+        !self.is_scoped(name)
+            && self.sigs.contains_key(name)
+            && !self.ctx.boundary_fns.contains(name)
+            && !self.assume.awaiting.contains(name)
+    }
+
+    /// J103-UM2: `await e` in a kept function that runs work at once: `(await _js_await(e))`, one
+    /// loop turn after `e` settles as in JS; a kept call awaited at once is started first.
+    fn concurrent_await(&mut self, a: &AwaitExpression<'_>) -> Py {
+        let open = match self.async_fn {
+            Some((_, _, open, _)) => open,
+            None => 0,
+        };
+        if self.lambda_caps.len() > open {
+            return self.refuse(a.span, CONCURRENT_IN_LAMBDA_REFUSAL);
+        }
+        let operand = strip(&a.argument);
+        let mut kept = false;
+        if let Expression::CallExpression(c) = operand
+            && self.is_async_callee(&c.callee)
+        {
+            kept = self.is_kept_callee(&c.callee);
+            if !kept && !self.erased_quiet(&c.callee) {
+                return self.refuse(a.span, CONCURRENT_ERASED_AWAIT_REFUSAL);
+            }
+        }
+        let saved = self.awaited_call.take();
+        if let Expression::CallExpression(c) = operand {
+            self.awaited_call = Some(c.span);
+            if kept {
+                self.note_kept_edge(&c.callee);
+            }
+        }
+        let value = self.expr(&a.argument);
+        self.awaited_call = saved;
+        self.unobserved_before(a.span);
+        if let Some((_, _, _, n)) = &mut self.async_fn {
+            *n += 1;
+        }
+        let code = if kept {
+            format!("_js_start({})", value.code)
+        } else {
+            value.code
+        };
+        Py::atom(format!("(await _js_await({code}))"))
+    }
+
+    /// J103-UM2: the function waits or leaves at `span`: every promise held in a const must have
+    /// been observed in its own block by now.
+    fn unobserved_before(&mut self, span: Span) {
+        if !self.unconsumed.is_empty() {
+            self.unconsumed.clear();
+            self.refuse(span, PROMISE_LOCAL_LATE_REFUSAL);
+        }
+    }
+
+    /// J103-UM2: a promise held in a const observed here: it counts only in the block that
+    /// declares it and outside any lambda (a branch, a loop or a handler may not run).
+    fn consume_local(&mut self, name: &str) {
+        let open = match self.async_fn {
+            Some((_, _, open, _)) => open,
+            None => 0,
+        };
+        if self.lambda_caps.len() > open {
+            return;
+        }
+        let indent = self.cur_indent;
+        self.unconsumed
+            .retain(|(n, at, _)| !(n == name && *at == indent));
+    }
+
+    /// J103-UM2: the end of a kept body: a promise held in a const and not observed.
+    fn unobserved_at_end(&mut self) {
+        if let Some((_, _, span)) = self.unconsumed.first().cloned() {
+            self.unconsumed.clear();
+            self.refuse(span, PROMISE_LOCAL_LATE_REFUSAL);
+        }
+    }
+
+    /// J103-UM2: `Promise.all` / `allSettled` / `race` (`any` refused) in a kept function, over
+    /// an array literal (its members observed) or, for `all` / `allSettled`, the `.map` of a
+    /// receiver with an inline arrow (its answers observed): `_js_promise_all(...)` and kin.
+    fn combinator(&mut self, c: &CallExpression<'_>, name: &str) -> Py {
+        self.note_concurrent();
+        if name == "any" {
+            return self.refuse(c.span, PROMISE_ANY_REFUSAL);
+        }
+        if !self.promise_slots.contains(&c.span) {
+            return self.refuse(c.span, PROMISE_UNOBSERVED_REFUSAL);
+        }
+        let helper = match name {
+            "all" => "_js_promise_all",
+            "allSettled" => "_js_promise_all_settled",
+            _ => "_js_promise_race",
+        };
+        let shape = if name == "race" {
+            PROMISE_RACE_REFUSAL.to_string()
+        } else {
+            format!(
+                "Promise.{name} over anything but an array literal or the .map of one with an inline arrow"
+            )
+        };
+        let arg = match c.arguments.as_slice() {
+            [arg] => arg.as_expression(),
+            _ => None,
+        };
+        let Some(arg) = arg else {
+            return self.refuse(c.span, shape);
+        };
+        match strip(arg) {
+            Expression::ArrayExpression(array) => {
+                if name == "race" && array.elements.is_empty() {
+                    return self.refuse(c.span, shape);
+                }
+                for element in &array.elements {
+                    if let Some(e) = element.as_expression() {
+                        self.promise_slots.insert(strip(e).span());
+                    }
+                }
+            }
+            Expression::CallExpression(map) if name != "race" => {
+                let arrow = match (strip(&map.callee), map.arguments.as_slice()) {
+                    (Expression::StaticMemberExpression(m), [only]) if m.property.name == "map" => {
+                        match only.as_expression().map(strip) {
+                            Some(Expression::ArrowFunctionExpression(a)) => Some(a),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(arrow) = arrow else {
+                    return self.refuse(c.span, shape);
+                };
+                if arrow.r#async {
+                    self.promise_slots.insert(arrow.span);
+                } else if let Some(body) = arrow.body.as_expression() {
+                    self.promise_slots.insert(strip(body).span());
+                }
+            }
+            _ => return self.refuse(c.span, shape),
+        }
+        let members = self.expr(arg);
+        Py::atom(format!("{helper}({})", members.code))
+    }
+
+    /// J103-UM2: `p.then(f, g)`, `p.catch(g)`, `p.finally(h)` on a promise of a kept function:
+    /// `_js_then(p, f, g)` / `_js_then(p, None, g)` / `_js_finally(p, h)`, each handler an inline
+    /// arrow (an async one an `async def`, started where JS calls it), `then`'s first `undefined`.
+    fn promise_method(
+        &mut self,
+        c: &CallExpression<'_>,
+        m: &StaticMemberExpression<'_>,
+        name: &str,
+    ) -> Py {
+        self.note_concurrent();
+        if !self.promise_slots.contains(&c.span) {
+            return self.refuse(c.span, PROMISE_UNOBSERVED_REFUSAL);
+        }
+        let arity = if name == "then" { 1..=2 } else { 1..=1 };
+        if !arity.contains(&c.arguments.len()) {
+            let construct = format!(
+                "promise method .{name} with {} arguments",
+                c.arguments.len()
+            );
+            return self.refuse(c.span, construct);
+        }
+        self.promise_slots.insert(strip(&m.object).span());
+        let receiver = self.expr(&m.object);
+        let mut handlers = Vec::new();
+        for (at, arg) in c.arguments.iter().enumerate() {
+            match arg.as_expression().map(strip) {
+                Some(Expression::ArrowFunctionExpression(a)) => {
+                    if a.r#async {
+                        self.promise_slots.insert(a.span);
+                    } else if let Some(body) = a.body.as_expression() {
+                        self.promise_slots.insert(strip(body).span());
+                    }
+                    handlers.push(self.callback(a).code);
+                }
+                Some(Expression::Identifier(id))
+                    if id.name == "undefined" && at == 0 && name == "then" =>
+                {
+                    handlers.push("None".to_string());
+                }
+                _ => {
+                    let construct =
+                        format!("promise method .{name} handler that is not an inline arrow");
+                    return self.refuse(arg.span(), construct);
+                }
+            }
+        }
+        let code = match (name, handlers.as_slice()) {
+            ("then", [f]) => format!("_js_then({}, {f}, None)", receiver.code),
+            ("then", [f, g]) => format!("_js_then({}, {f}, {g})", receiver.code),
+            ("catch", [g]) => format!("_js_then({}, None, {g})", receiver.code),
+            (_, [h]) => format!("_js_finally({}, {h})", receiver.code),
+            _ => unreachable!("the arity was checked"),
+        };
+        Py::atom(code)
+    }
+
+    /// J103-UM2: an async arrow a kept function hands to a combinator's `.map` or as a promise
+    /// handler: a nested `async def` before the statement, called through a lambda that starts it
+    /// at once (JS runs it to its first `await` where it is called).
+    fn async_callback(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
+        if self.in_callback > 0 || self.scopes.is_empty() {
+            return self.refuse(a.span, KEPT_ASYNC_ARROW_REFUSAL);
+        }
+        self.note_concurrent();
+        let name = format!("_js_fn{}", self.tmp);
+        self.tmp += 1;
+        let mut lines = Vec::new();
+        let indent = self.cur_indent;
+        self.nested_def_with(&name, a, indent, &mut lines, true);
+        self.pre.extend(lines);
+        Py::new(format!("lambda *_js_a: _js_start({name}(*_js_a))"), LAMBDA)
     }
 
     fn call(&mut self, c: &CallExpression<'_>) -> Py {
@@ -7817,8 +8334,18 @@ impl<'s> Lowerer<'s> {
         }
         // J103-C1: an async call is the operand of `await`, nowhere else.
         if self.awaited_call != Some(c.span) && self.is_async_callee(&c.callee) {
-            // J103-UM1: a kept function's call held, returned or made from sync code.
             if self.is_kept_callee(&c.callee) {
+                // J103-UM2: in a kept function, a kept call whose promise is combined, chained or
+                // held in a const: an eager task, started at the call as JS starts it.
+                if self.in_kept() && self.promise_slots.contains(&c.span) {
+                    self.note_concurrent();
+                    self.note_kept_edge(&c.callee);
+                    let saved = self.awaited_call.replace(c.span);
+                    let value = self.call(c);
+                    self.awaited_call = saved;
+                    return Py::atom(format!("_js_start({})", value.code));
+                }
+                // J103-UM1: a kept function's call held, returned or made from sync code.
                 return self.refuse(c.span, KEPT_UNAWAITED_REFUSAL);
             }
             return self.refuse(c.span, "async call anywhere but as the operand of await");
@@ -7832,12 +8359,26 @@ impl<'s> Lowerer<'s> {
             let name = m.property.name.as_str();
             if matches!(strip(&m.object), Expression::Identifier(id) if id.name == "Promise" && !self.is_local("Promise"))
             {
-                return self.refuse(c.span, PROMISE_REFUSAL);
+                // J103-UM2: the combinators, in a kept function.
+                if self.in_kept() && matches!(name, "all" | "allSettled" | "race" | "any") {
+                    return self.combinator(c, name);
+                }
+                let construct = self.keep_hint(PROMISE_REFUSAL);
+                return self.refuse(c.span, construct);
+            }
+            // J103-UM2: a promise of a kept function, chained.
+            if matches!(name, "then" | "catch" | "finally")
+                && self.in_kept()
+                && self.is_promise_expr(&m.object)
+            {
+                return self.promise_method(c, m, name);
             }
             if matches!(name, "then" | "catch" | "finally")
                 && !self.ctx.class_methods.contains(name)
             {
-                let construct = format!("promise method .{name} (await the async call instead)");
+                let construct = self.keep_hint(&format!(
+                    "promise method .{name} (await the async call instead)"
+                ));
                 return self.refuse(c.span, construct);
             }
         }
@@ -10206,6 +10747,15 @@ impl<'s> Lowerer<'s> {
 
     /// J88-2: an arrow used as a value: a loose nested `def` emitted before the statement.
     fn hoisted_arrow(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
+        // J103-UM2: an async arrow is a value only where `callback` takes it.
+        if a.r#async {
+            let construct = if self.in_kept() {
+                KEPT_ASYNC_ARROW_REFUSAL.to_string()
+            } else {
+                self.keep_hint(ASYNC_ARROW_REFUSAL)
+            };
+            return self.refuse(a.span, construct);
+        }
         if self.in_callback > 0 || self.scopes.is_empty() {
             return self.refuse(a.span, "arrow function outside a callback argument");
         }
@@ -10245,8 +10795,10 @@ impl<'s> Lowerer<'s> {
         out: &mut Vec<String>,
         loose: bool,
     ) -> Option<Fact> {
-        if a.r#async {
-            self.refuse(a.span, ASYNC_ARROW_REFUSAL);
+        // J103-UM2: an async arrow is an `async def` only in a kept function.
+        if a.r#async && !self.in_kept() {
+            let construct = self.keep_hint(ASYNC_ARROW_REFUSAL);
+            self.refuse(a.span, construct);
             return None;
         }
         if self.breaks.contains(&BreakTarget::Loop) {
@@ -10269,6 +10821,14 @@ impl<'s> Lowerer<'s> {
         self.push_scope(locals, a.span.start);
         self.rets.push(None);
         self.ret_facts.push((self.rets.len(), None));
+        // J103-UM2: an async arrow's body is a kept body that runs work at once, with its own
+        // promise locals.
+        let saved_async = (self.async_fn, self.async_concurrent);
+        let saved_unconsumed = std::mem::take(&mut self.unconsumed);
+        if a.r#async {
+            self.async_fn = Some((AsyncMode::Kept, self.rets.len(), self.lambda_caps.len(), 0));
+            self.async_concurrent = true;
+        }
         self.bind_params(&a.params, &[]);
         self.defs.push((self.scopes.len() - 1, BTreeSet::new()));
         let saved_breaks = std::mem::take(&mut self.breaks);
@@ -10296,6 +10856,11 @@ impl<'s> Lowerer<'s> {
                 body_out.push(format!("{}return {}", pad(indent + 1), value.code));
             }
         }
+        if a.r#async {
+            self.unobserved_at_end();
+        }
+        self.unconsumed = saved_unconsumed;
+        (self.async_fn, self.async_concurrent) = saved_async;
         // J103-U3: the meet of its returns (a body that only throws returns nothing: no fact).
         let (_, returns) = self.ret_facts.pop().expect("pushed above");
         self.breaks = saved_breaks;
@@ -10310,7 +10875,8 @@ impl<'s> Lowerer<'s> {
         } else {
             format!("{params}, *_js_extra")
         };
-        out.push(format!("{}def {name}({signature}):", pad(indent)));
+        let def = if a.r#async { "async def" } else { "def" };
+        out.push(format!("{}{def} {name}({signature}):", pad(indent)));
         if !nonlocals.is_empty() {
             let names: Vec<String> = nonlocals.iter().map(|n| py_name(n, false, false)).collect();
             out.push(format!("{}nonlocal {}", pad(indent + 1), names.join(", ")));

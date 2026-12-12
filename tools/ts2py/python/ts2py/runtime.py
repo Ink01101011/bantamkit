@@ -5170,7 +5170,7 @@ def _js_run_sync(coro):
     if not running:
         with asyncio.Runner() as runner:
             runner.get_loop().set_task_factory(asyncio.eager_task_factory)
-            return runner.run(coro)
+            return runner.run(_js_run_main(coro))
     import contextvars
     import threading
 
@@ -5186,7 +5186,7 @@ def _js_run_sync(coro):
                 loop = runner.get_loop()
                 loop.set_task_factory(asyncio.eager_task_factory)
                 loops.append(loop)
-                box.append((True, runner.run(coro)))
+                box.append((True, runner.run(_js_run_main(coro))))
         except BaseException as error:  # noqa: BLE001 -- handed to the caller as itself
             box.append((False, error))
         finally:
@@ -5224,3 +5224,326 @@ def _js_run_sync_cancel(loop):
 
     for task in asyncio.all_tasks(loop):
         task.cancel()
+
+
+async def _js_run_main(coro):
+    """J103-UM2: `_js_run_sync`'s main task: the kept call, then every task it left running (a
+    member of a `Promise.all` that rejected, the losers of a `Promise.race`) run to its end before
+    the crossing answers, as Node runs them to their end (Node after its caller resumes: the
+    caller here is synchronous). Cancelled (an interruption), it leaves at once."""
+    import asyncio
+
+    try:
+        value = await coro
+    except asyncio.CancelledError:
+        raise
+    except BaseException:
+        await _js_drain()
+        raise
+    await _js_drain()
+    return value
+
+
+async def _js_drain():
+    """J103-UM2: wait until no task but the current one is left on this loop."""
+    import asyncio
+
+    me = asyncio.current_task()
+    while True:
+        rest = [task for task in asyncio.all_tasks() if task is not me]
+        if not rest:
+            return
+        await asyncio.wait(rest)
+
+
+# J103-UM2: the concurrent forms of a kept function (SUBSET.md, *Kept async functions and
+# boundaries*). A JS promise is an `asyncio.Future`; a kept call held, combined or chained is an
+# EAGER task (JS runs an async function up to its first `await` at the call). Each JS microtask job
+# is one loop callback (`call_soon`, or a future's done callback), so a JS await resumes one loop
+# turn after what it awaits settles, as a job does after its microtask: the generated Python takes
+# the turns Node takes, form by form.
+_JS_DONE: _Final = object()
+
+
+def _js_start(coro):
+    """A kept call not awaited at once: an eager task on the running loop, whatever task factory
+    that loop has."""
+    import asyncio
+
+    return asyncio.eager_task_factory(asyncio.get_running_loop(), coro)
+
+
+def _js_promise(value):
+    """`Promise.resolve(value)` for a member of a combinator: a promise as itself, anything else a
+    promise already fulfilled with it."""
+    import asyncio
+
+    if asyncio.isfuture(value):
+        return value
+    future = asyncio.get_running_loop().create_future()
+    future.set_result(value)
+    return future
+
+
+async def _js_await(value):
+    """`await value` in a kept function that runs work at once: one loop turn after `value` settles
+    (at once when it is not a promise), then its value, or its rejection raised as itself."""
+    import asyncio
+
+    if asyncio.isfuture(value):
+        if not value.done():
+            return await value
+        await asyncio.sleep(0)
+        return value.result()
+    await asyncio.sleep(0)
+    return value
+
+
+def _js_settle_like(target, source):
+    """Settle `target` as `source` settled (a cancelled source cancels it)."""
+    if source.cancelled():
+        target.cancel()
+    elif source.exception() is not None:
+        target.set_exception(source.exception())
+    else:
+        target.set_result(source.result())
+
+
+def _js_resolve(target, value):
+    """A JS promise's resolve function: a promise (or the coroutine of an async handler, started at
+    once) is adopted one job later (NewPromiseResolveThenableJob), anything else fulfils it."""
+    import asyncio
+
+    value = _js_started(value)
+    if asyncio.isfuture(value):
+        source = value
+
+        def job():
+            source.add_done_callback(lambda done: _js_settle_like(target, done))
+
+        asyncio.get_running_loop().call_soon(job)
+    else:
+        target.set_result(value)
+
+
+def _js_started(value):
+    """An async handler's coroutine started at once; anything else as it is."""
+    import asyncio
+
+    if asyncio.iscoroutine(value):
+        return _js_start(value)
+    return value
+
+
+def _js_then(promise, on_fulfilled, on_rejected):
+    """`promise.then(on_fulfilled, on_rejected)` (`.catch(g)` is `then(None, g)`): a new promise,
+    settled by the handler's answer in a job after `promise` settles; a missing handler passes the
+    value or the rejection on; a handler that throws rejects it."""
+    import asyncio
+
+    out = asyncio.get_running_loop().create_future()
+
+    def reaction(done):
+        if done.cancelled():
+            out.cancel()
+            return
+        error = done.exception()
+        handler = on_rejected if error is not None else on_fulfilled
+        if handler is None:
+            _js_settle_like(out, done)
+            return
+        try:
+            answer = handler(error if error is not None else done.result())
+        except Exception as thrown:  # noqa: BLE001 -- a handler's throw rejects the promise
+            out.set_exception(thrown)
+            return
+        _js_resolve(out, answer)
+
+    _js_promise(promise).add_done_callback(reaction)
+    return out
+
+
+def _js_finally(promise, on_finally):
+    """`promise.finally(on_finally)`, as the spec builds it from `then`: the handler's answer is
+    awaited, then the promise settles as `promise` did (or as the handler failed)."""
+
+    def then_finally(value):
+        return _js_then(_js_promise(_js_started(on_finally())), lambda *_: value, None)
+
+    def catch_finally(error):
+        def thrower(*_):
+            raise error
+
+        return _js_then(_js_promise(_js_started(on_finally())), thrower, None)
+
+    return _js_then(promise, then_finally, catch_finally)
+
+
+def _js_combine(items, kind):
+    """`Promise.all` (`kind` "all"), `Promise.allSettled` ("settled") and `Promise.race` ("race")
+    over a list: each member observed in a job after it settles, in list order. `all` answers the
+    values in order or the first rejection in time and leaves the other members running (their
+    later rejections observed, so never reported); `settled` answers a `{status, value | reason}`
+    object per member; `race` the first member to settle."""
+    import asyncio
+
+    out = asyncio.get_running_loop().create_future()
+    members = [_js_promise(item) for item in items]
+    values = [None] * len(members)
+    left = [len(members)]
+    if not members and kind != "race":
+        out.set_result([])
+        return out
+    for at, member in enumerate(members):
+
+        def reaction(done, at=at):
+            if done.cancelled():
+                if not out.done():
+                    out.cancel()
+                return
+            error = done.exception()
+            if kind == "race":
+                if not out.done():
+                    _js_settle_like(out, done)
+                return
+            if kind == "all":
+                if error is not None:
+                    if not out.done():
+                        out.set_exception(error)
+                    return
+                values[at] = done.result()
+            elif error is not None:
+                values[at] = {"status": "rejected", "reason": error}
+            else:
+                values[at] = {"status": "fulfilled", "value": done.result()}
+            left[0] -= 1
+            if left[0] == 0 and not out.done():
+                out.set_result(values)
+
+        member.add_done_callback(reaction)
+    return out
+
+
+def _js_promise_all(items):
+    return _js_combine(items, "all")
+
+
+def _js_promise_all_settled(items):
+    return _js_combine(items, "settled")
+
+
+def _js_promise_race(items):
+    return _js_combine(items, "race")
+
+
+async def _js_anext(iterator):
+    """The coroutine of one `next()` of an async iterator (an awaitable made a task)."""
+    return await iterator.__anext__()
+
+
+async def _js_aclose(aclose):
+    """The coroutine of an async iterator's `aclose()`."""
+    return await aclose()
+
+
+@_mypyc_attr(native_class=False)
+class _JsForAwait:
+    """`for await (const x of it)`, entered by `async with`: a list through JS's async-from-sync
+    iterator (each member awaited: two jobs after it settles, two at the end, one to close it
+    early), anything else an async iterator (`__anext__`; `aclose` is JS's `return`): one job
+    after each `next()` settles, and an early exit (break, return, a throw in the body) awaits its
+    `aclose` on the way out (`__aexit__`). An iterator that ended or failed is not closed."""
+
+    def __init__(self, iterable, call):
+        """`call` names the call that answered `iterable` (`f(...)`, as V8 prints it), or is
+        None for an array literal. Null or undefined throw V8's TypeError; any other value that
+        is neither a list nor an async iterator is V8's TypeError when JS cannot iterate it, and
+        outside the subset when JS iterates it synchronously (a string, a Map, a Set, a
+        generator)."""
+        self.items = None
+        self.iterator = None
+        if isinstance(iterable, list):
+            self.items = iter(list(iterable))
+        elif hasattr(iterable, "__aiter__"):
+            self.iterator = iterable.__aiter__()
+        elif iterable is None or iterable is _JS_UNDEFINED:
+            raise _JsTypeError(
+                "Cannot read properties of "
+                + _js_str(iterable)
+                + " (reading 'Symbol(Symbol.asyncIterator)')"
+            )
+        elif isinstance(iterable, (str, _JsMap, _JsSet)) or (
+            hasattr(iterable, "__iter__") and not isinstance(iterable, dict)
+        ):
+            raise TypeError(
+                "ts2py: for await over " + type(iterable).__name__ + " is outside the subset"
+            )
+        else:
+            raise _JsTypeError(
+                str(call) + " is not a function or its return value is not async iterable"
+            )
+        self.ended = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, kind, thrown, trace):
+        await self.close(thrown)
+        return False
+
+    async def next(self):
+        import asyncio
+
+        if self.items is not None:
+            try:
+                item = next(self.items)
+            except StopIteration:
+                self.ended = True
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                return _JS_DONE
+            member = _js_promise(item)
+            if member.done():
+                await asyncio.sleep(0)
+            else:
+                try:
+                    await member
+                except BaseException:
+                    if not member.done() or member.cancelled():
+                        raise
+            await asyncio.sleep(0)
+            if member.exception() is not None:
+                self.ended = True
+            return member.result()
+        step = _js_start(_js_anext(self.iterator))
+        try:
+            return await _js_await(step)
+        except StopAsyncIteration:
+            self.ended = True
+            return _JS_DONE
+        except BaseException:
+            self.ended = True
+            raise
+
+    async def close(self, thrown):
+        """Close an iterator left early; `thrown` what the body threw, if it did (what closing
+        raises is then dropped: the body's throw leaves, as in JS). A coroutine being closed
+        (`GeneratorExit`) may not wait."""
+        import asyncio
+
+        if self.ended:
+            return
+        self.ended = True
+        if isinstance(thrown, GeneratorExit):
+            return
+        if self.items is not None:
+            await asyncio.sleep(0)
+            return
+        aclose = getattr(self.iterator, "aclose", None)
+        if aclose is None:
+            return
+        try:
+            await _js_await(_js_start(_js_aclose(aclose)))
+        except Exception:  # what closing raises: see the docstring
+            if thrown is None:
+                raise

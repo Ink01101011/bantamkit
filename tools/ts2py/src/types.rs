@@ -439,6 +439,12 @@ pub struct Assume {
     /// of `f`: such a function is sealed when `f` is only ever called, directly, from the body
     /// that declares it, so it cannot run once that body has returned.
     pub closures: BTreeMap<u32, Key>,
+    /// J103-UM2: the kept functions that run work at once or share a task with one that does:
+    /// every `await` in them is a real one, one loop turn as in JS (`lower.rs`, `concurrent`).
+    pub concurrent: BTreeSet<String>,
+    /// J103-UM2: the module's async functions whose body holds an `await` (an erased one runs its
+    /// awaits at once in Python, which a function that runs work at once may not wait on).
+    pub awaiting: BTreeSet<String>,
 }
 
 /// What one round observed, folded into the next round's assumptions.
@@ -461,6 +467,12 @@ pub struct Observed {
     pub unsealed: BTreeSet<Key>,
     pub captured: BTreeMap<Key, BTreeSet<u32>>,
     pub closures: BTreeMap<u32, Key>,
+    /// J103-UM2: the kept functions that use a concurrent form themselves.
+    pub concurrent: BTreeSet<String>,
+    /// J103-UM2: (kept function, kept function it calls), both of this module.
+    pub kept_edges: BTreeSet<(String, String)>,
+    /// J103-UM2: see `Assume`.
+    pub awaiting: BTreeSet<String>,
 }
 
 impl Observed {
@@ -527,6 +539,25 @@ impl Observed {
         }
         let mut closures = assume.closures.clone();
         closures.extend(self.closures.iter().map(|(k, v)| (*k, v.clone())));
+        // J103-UM2: a kept function that runs work at once shares its tasks with every kept
+        // function it calls or is called by (a callee runs while the caller's tasks are pending; a
+        // caller resumes while a callee's leftover tasks still run): the closure over those calls.
+        let mut concurrent = assume.concurrent.clone();
+        concurrent.extend(self.concurrent.iter().cloned());
+        loop {
+            let before = concurrent.len();
+            for (caller, callee) in &self.kept_edges {
+                if concurrent.contains(caller) || concurrent.contains(callee) {
+                    concurrent.insert(caller.clone());
+                    concurrent.insert(callee.clone());
+                }
+            }
+            if concurrent.len() == before {
+                break;
+            }
+        }
+        let mut awaiting = assume.awaiting.clone();
+        awaiting.extend(self.awaiting.iter().cloned());
         Assume {
             facts,
             wrapped,
@@ -538,6 +569,8 @@ impl Observed {
             unsealed,
             captured,
             closures,
+            concurrent,
+            awaiting,
         }
     }
 }

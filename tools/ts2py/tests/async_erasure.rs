@@ -219,7 +219,7 @@ fn refused_forms_are_named() {
         // Promise itself.
         (
             "import { work } from './lib.js';\nexport async function f(): Promise<unknown> {\n  return await Promise.all([work(1), work(2)]);\n}\n",
-            "src/main.ts:3:16: unsupported Promise (each async call is awaited where it is made): Promise.all([work(1), work(2)])",
+            "src/main.ts:3:16: unsupported Promise (each async call is awaited where it is made); to run work at once, give f and the async functions it starts async_kept rows: Promise.all([work(1), work(2)])",
         ),
         (
             "export async function f(): Promise<unknown> {\n  return await new Promise((r) => r(1));\n}\n",
@@ -232,15 +232,15 @@ fn refused_forms_are_named() {
         // The promise methods.
         (
             "import { work } from './lib.js';\nexport async function f(): Promise<unknown> {\n  return await work(1).then((v) => v + 1);\n}\n",
-            "src/main.ts:3:16: unsupported promise method .then (await the async call instead): work(1).then((v) => v + 1)",
+            "src/main.ts:3:16: unsupported promise method .then (await the async call instead); to run work at once, give f and the async functions it starts async_kept rows: work(1).then((v) => v + 1)",
         ),
         (
             "import { work } from './lib.js';\nexport async function f(): Promise<unknown> {\n  return await work(1).catch(() => 0);\n}\n",
-            "src/main.ts:3:16: unsupported promise method .catch (await the async call instead): work(1).catch(() => 0)",
+            "src/main.ts:3:16: unsupported promise method .catch (await the async call instead); to run work at once, give f and the async functions it starts async_kept rows: work(1).catch(() => 0)",
         ),
         (
             "import { work } from './lib.js';\nexport async function f(): Promise<unknown> {\n  return await work(1).finally(() => 0);\n}\n",
-            "src/main.ts:3:16: unsupported promise method .finally (await the async call instead): work(1).finally(() => 0)",
+            "src/main.ts:3:16: unsupported promise method .finally (await the async call instead); to run work at once, give f and the async functions it starts async_kept rows: work(1).finally(() => 0)",
         ),
         // A Promise-typed binding.
         (
@@ -250,7 +250,7 @@ fn refused_forms_are_named() {
         // `for await`.
         (
             "export async function f(xs: number[]): Promise<number> {\n  let t = 0;\n  for await (const x of xs) {\n    t = t + x;\n  }\n  return t;\n}\n",
-            "src/main.ts:3:3: unsupported for await: for await (const x of xs) { ...",
+            "src/main.ts:3:3: unsupported for await; to run work at once, give f and the async functions it starts async_kept rows: for await (const x of xs) { ...",
         ),
         // Async arrows: a module const, a callback, a local.
         (

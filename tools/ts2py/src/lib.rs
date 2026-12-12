@@ -694,7 +694,10 @@ fn is_identifier(name: &str) -> bool {
 pub fn runtime_names() -> Vec<&'static str> {
     let mut names = Vec::new();
     for line in RUNTIME.lines() {
-        let name = if let Some(rest) = line.strip_prefix("def ") {
+        let name = if let Some(rest) = line
+            .strip_prefix("def ")
+            .or_else(|| line.strip_prefix("async def "))
+        {
             rest.split('(').next()
         } else if let Some(rest) = line.strip_prefix("class ") {
             rest.split([':', '(']).next()
