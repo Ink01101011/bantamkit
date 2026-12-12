@@ -136,10 +136,12 @@ fn codec_compiles_and_round_trips_like_node() {
         )
         .unwrap();
     }
+    // J103-BX (J103-BR m1): `formatFact` refuses what the readers refuse, through `isArrayIndexKey`
+    // and `YamlEmitError`, so the codec imports both.
     assert!(
         modules[1]
             .code
-            .contains("from .pyyaml import construct_plain, PyScalar, safe_dump_mapping\n")
+            .contains("from .pyyaml import construct_plain, is_array_index_key, PyScalar, safe_dump_mapping, YamlEmitError\n")
     );
     assert!(
         modules[1]
@@ -171,16 +173,17 @@ for bad in ["---\nname: [a, [b]]\n---\n", "no frontmatter", "---\nname: x\ndescr
         &[&dir],
     );
     std::fs::remove_dir_all(&dir).unwrap();
+    // J103-BX: `FactParseError` carries its own name (npm 80; was the inherited `Error`).
     let expected = concat!(
         r#""---\nname: synthetic-fact\ndescription: a description long enough that PyYAML wraps it at the eightieth column,\n  with é and 😀 inside\ntype: project\ncreated: 2026-08-23\nlast_recalled: '2026-11-15'\nlinks:\n- other-fact\n- 12\nkeywords:\n- alpha\n- beta gamma\npriority: highé 😀 �\nnote: 'line one\n\n  line two\n\n  '\n---\n\nBody text.\n""#,
         "\n",
         r#""---\nname: n\ndescription: d\ntype: t\ncreated: null\nlast_recalled: null\nlinks: []\noutcome: success\nmetadata:\n  loop: success\n---\n\n\n""#,
         "\n",
-        r#""Error|a flow sequence holding a nested collection is outside this codec's language: \"[a, [b]]\"""#,
+        r#""FactParseError|a flow sequence holding a nested collection is outside this codec's language: \"[a, [b]]\"""#,
         "\n",
-        r#""Error|expected 3 parts from split('---\\n', 2), got 1""#,
+        r#""FactParseError|expected 3 parts from split('---\\n', 2), got 1""#,
         "\n",
-        r#""Error|unknown escape \\q""#,
+        r#""FactParseError|unknown escape \\q""#,
         "\n",
     );
     assert_eq!(out, expected);
