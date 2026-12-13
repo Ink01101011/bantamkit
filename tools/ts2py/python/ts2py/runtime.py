@@ -5528,8 +5528,9 @@ def _js_run_sync(coro):
     import asyncio
 
     running = True
+    host = None
     try:
-        asyncio.get_running_loop()
+        host = asyncio.get_running_loop()
     except RuntimeError:
         running = False
     # Outside the `except`: an exception of the coroutine gets no `__context__` from the probe.
@@ -5565,7 +5566,23 @@ def _js_run_sync(coro):
     )
     worker.start()
     try:
-        done.wait()
+        # J103-UX3 (review 2, minor): the kept body may wait on work only this thread's loop can
+        # do (`asyncio.run_coroutine_threadsafe(..., host)`), which cannot run until this call
+        # answers. Seen from here (`_js_run_sync_stalled`) and refused after
+        # `_JS_RUN_SYNC_STALL` seconds of it, instead of waiting for ever.
+        import time
+
+        base = len(getattr(host, "_ready", ()))
+        since = None
+        while not done.wait(0.25):
+            if loops and _js_run_sync_stalled(host, base, loops[0]):
+                now = time.monotonic()
+                if since is None:
+                    since = now
+                elif now - since >= _JS_RUN_SYNC_STALL[0]:
+                    raise TypeError(_JS_RUN_SYNC_DEADLOCK)
+            else:
+                since = None
     except BaseException:
         if loops:
             try:
@@ -5585,6 +5602,37 @@ def _js_run_sync(coro):
     if ok:
         return value
     raise value
+
+
+# J103-UX3: seconds a boundary called on a running loop's thread may stay stalled on that loop
+# before it is refused (a list: a host may set `[0]`).
+_JS_RUN_SYNC_STALL: list = [10.0]
+
+_JS_RUN_SYNC_DEADLOCK: _Final = (
+    "ts2py: a sync wrapper called on the thread of a running event loop, whose kept body waits"
+    " on work handed to that loop, is outside the subset (the loop cannot run until the wrapper"
+    " answers: call the wrapper from another thread, as asyncio.to_thread does)"
+)
+
+
+def _js_run_sync_stalled(host, base, loop):
+    """J103-UX3: the boundary's private `loop` has nothing it could do by itself (nothing ready,
+    no timer, no descriptor watched, none of its executor jobs in flight) while the blocked
+    `host` loop holds a hand-off from another thread that arrived after the block began (its
+    ready queue grew past `base`; only another thread can add to it now). Read-only on both
+    loops; a host loop that is not asyncio's own shows nothing (False)."""
+    try:
+        ready = getattr(host, "_ready", None)
+        if ready is None or len(ready) <= base:
+            return False
+        if loop._ready or loop._js_threads[0]:
+            return False
+        for handle in list(loop._scheduled):
+            if not handle._cancelled:
+                return False
+        return len(loop._selector.get_map()) <= 1
+    except Exception:  # noqa: BLE001 -- a loop read from another thread mid-change: not stalled
+        return False
 
 
 _JS_ERASED_AWAIT: _Final = (
@@ -5768,6 +5816,9 @@ def _js_jobs_first(loop):
     loop._add_callback = types.MethodType(_js_jobs_add_callback, loop)
     loop._add_callback_signalsafe = types.MethodType(_js_jobs_add_signal, loop)
     loop.call_soon_threadsafe = types.MethodType(_js_jobs_call_soon_threadsafe, loop)
+    loop.run_in_executor = types.MethodType(_js_jobs_run_in_executor, loop)
+    # J103-UX3: executor jobs of this loop in flight (`_js_run_sync_stalled`).
+    loop._js_threads = [0]
     loop._js_io_pending = set()
     # J103-UX3 (M4): what `_js_run_main` reads when the kept call settles: each combinator
     # member with its combinators, the promises a `.then` reacts to, and the rejections of
@@ -5776,6 +5827,18 @@ def _js_jobs_first(loop):
     loop._js_reacted = set()
     loop._js_rejected = []
     loop._js_jobs_first = True
+
+
+def _js_jobs_run_in_executor(loop, executor, func, *args):
+    """J103-UX3: `run_in_executor` on a boundary's loop, counted while the job runs: a loop that
+    waits on one of its own executor jobs is not stalled (`_js_run_sync_stalled`)."""
+    import asyncio
+
+    future = asyncio.BaseEventLoop.run_in_executor(loop, executor, func, *args)
+    count = loop._js_threads
+    count[0] += 1
+    future.add_done_callback(lambda _done: count.__setitem__(0, count[0] - 1))
+    return future
 
 
 def _js_jobs_call_at(loop, when, callback, *args, context=None):

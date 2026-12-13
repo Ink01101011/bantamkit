@@ -865,3 +865,83 @@ fn regex_repeats_that_stay_accepted_answer_as_node() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 // ---- end M5 ----
+
+// ---- minor: a boundary stalled on its caller's loop ----
+// A sync wrapper called on a running loop's thread runs its kept body on a worker thread and
+// blocks. A body that hands work to the blocked loop (`run_coroutine_threadsafe`) waited for
+// ever; it is now refused after `_JS_RUN_SYNC_STALL` seconds. A body waiting on its own executor
+// job, or on a timer, is not stalled, whatever else is handed to the host loop meanwhile.
+
+const STALL_DRIVER: &str = r#"import asyncio, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+from pkg import main as m, _ts2py_runtime as r
+r._JS_RUN_SYNC_STALL[0] = 0.5
+
+async def main():
+    host = asyncio.get_running_loop()
+
+    async def on_host():
+        return "from-host!"
+
+    async def needs_host(x):
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(on_host(), host))
+
+    async def own_thread(x):
+        # an unrelated thread hands the blocked host loop a callback meanwhile
+        threading.Thread(target=host.call_soon_threadsafe, args=(lambda: None,)).start()
+        await asyncio.to_thread(time.sleep, 1.2)
+        return x + "!"
+
+    async def timer(x):
+        threading.Thread(target=host.call_soon_threadsafe, args=(lambda: None,)).start()
+        await asyncio.sleep(1.2)
+        return x + "!"
+
+    for label, sampler in (("needs_host", needs_host), ("own_thread", own_thread), ("timer", timer)):
+        t0 = time.monotonic()
+        try:
+            answer = "=> " + m.ask2(sampler)
+        except TypeError as e:
+            answer = "THROW TypeError: " + str(e)
+        took = time.monotonic() - t0
+        print(label, answer, "bounded" if took < 5 else "late %.1f" % took)
+    await asyncio.sleep(0)
+    print("threads", [t.name for t in threading.enumerate()])
+
+asyncio.run(main())
+"#;
+
+const STALL_LINES: &str = "needs_host THROW TypeError: ts2py: a sync wrapper called on the thread of a running event loop, whose kept body waits on work handed to that loop, is outside the subset (the loop cannot run until the wrapper answers: call the wrapper from another thread, as asyncio.to_thread does) bounded\nown_thread => b! bounded\ntimer => b! bounded\nthreads ['MainThread']\n";
+
+fn stall_check(dir: &Path) {
+    std::fs::write(dir.join("stall.py"), STALL_DRIVER).unwrap();
+    let run = Command::new(python())
+        .arg("stall.py")
+        .arg(dir)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert_eq!(stdout(run, "python"), STALL_LINES);
+}
+
+#[test]
+fn boundary_stalled_on_its_callers_loop_is_refused_in_bounded_time() {
+    let dir = scratch("j103-ux3-stall");
+    cross_package(&dir);
+    stall_check(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn boundary_stalled_on_its_callers_loop_is_refused_in_bounded_time_compiled() {
+    let Ok(mypyc) = std::env::var("TS2PY_MYPYC") else {
+        eprintln!("TS2PY_MYPYC not set: the compiled leg is skipped");
+        return;
+    };
+    let dir = scratch("j103-ux3-stall-mypyc");
+    cross_package(&dir);
+    mypyc_build(&dir, &mypyc);
+    stall_check(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+// ---- end minor: stall ----

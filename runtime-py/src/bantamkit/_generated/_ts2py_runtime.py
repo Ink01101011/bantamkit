@@ -4578,8 +4578,9 @@ def _js_run_sync(coro):
     import asyncio
 
     running = True
+    host = None
     try:
-        asyncio.get_running_loop()
+        host = asyncio.get_running_loop()
     except RuntimeError:
         running = False
     if not running:
@@ -4612,7 +4613,19 @@ def _js_run_sync(coro):
     )
     worker.start()
     try:
-        done.wait()
+        import time
+
+        base = len(getattr(host, "_ready", ()))
+        since = None
+        while not done.wait(0.25):
+            if loops and _js_run_sync_stalled(host, base, loops[0]):
+                now = time.monotonic()
+                if since is None:
+                    since = now
+                elif now - since >= _JS_RUN_SYNC_STALL[0]:
+                    raise TypeError(_JS_RUN_SYNC_DEADLOCK)
+            else:
+                since = None
     except BaseException:
         if loops:
             try:
@@ -4631,6 +4644,30 @@ def _js_run_sync(coro):
     if ok:
         return value
     raise value
+
+
+_JS_RUN_SYNC_STALL: list = [10.0]
+
+_JS_RUN_SYNC_DEADLOCK: _Final = (
+    "ts2py: a sync wrapper called on the thread of a running event loop, whose kept body waits"
+    " on work handed to that loop, is outside the subset (the loop cannot run until the wrapper"
+    " answers: call the wrapper from another thread, as asyncio.to_thread does)"
+)
+
+
+def _js_run_sync_stalled(host, base, loop):
+    try:
+        ready = getattr(host, "_ready", None)
+        if ready is None or len(ready) <= base:
+            return False
+        if loop._ready or loop._js_threads[0]:
+            return False
+        for handle in list(loop._scheduled):
+            if not handle._cancelled:
+                return False
+        return len(loop._selector.get_map()) <= 1
+    except Exception:  # noqa: BLE001 -- a loop read from another thread mid-change: not stalled
+        return False
 
 
 _JS_ERASED_AWAIT: _Final = (
@@ -4775,11 +4812,23 @@ def _js_jobs_first(loop):
     loop._add_callback = types.MethodType(_js_jobs_add_callback, loop)
     loop._add_callback_signalsafe = types.MethodType(_js_jobs_add_signal, loop)
     loop.call_soon_threadsafe = types.MethodType(_js_jobs_call_soon_threadsafe, loop)
+    loop.run_in_executor = types.MethodType(_js_jobs_run_in_executor, loop)
+    loop._js_threads = [0]
     loop._js_io_pending = set()
     loop._js_members = {}
     loop._js_reacted = set()
     loop._js_rejected = []
     loop._js_jobs_first = True
+
+
+def _js_jobs_run_in_executor(loop, executor, func, *args):
+    import asyncio
+
+    future = asyncio.BaseEventLoop.run_in_executor(loop, executor, func, *args)
+    count = loop._js_threads
+    count[0] += 1
+    future.add_done_callback(lambda _done: count.__setitem__(0, count[0] - 1))
+    return future
 
 
 def _js_jobs_call_at(loop, when, callback, *args, context=None):
