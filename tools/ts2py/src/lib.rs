@@ -200,6 +200,13 @@ pub fn compile_modules(
                 .insert((row.module.clone(), row.name.clone()));
         }
     }
+    // J103-UM3: the registration adapters' host-callback parameters.
+    for row in &options.host.async_callback {
+        ctx.callback_adapters
+            .entry((row.module.clone(), row.name.clone()))
+            .or_default()
+            .insert(row.param);
+    }
     // J103-CX: every adapter class's methods, an imported class's too, are sync.
     for row in &options.host.adapters.rows {
         if let adapters::AdapterKind::Class(m) | adapters::AdapterKind::ImportedClass(m) = &row.kind

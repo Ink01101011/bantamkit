@@ -38,6 +38,12 @@
 //! module = "src/app.ts"                # `await` of a kept function is `_js_run_sync(...)`
 //! name = "render"
 //! why = "the sync API's entry into the kept path"
+//!
+//! [[async_callback]]                   # J103-UM3: a registration adapter (a `function` row, not
+//! module = "src/io.ts"                 # `promise = true`) whose parameter `param` (0-based) takes
+//! name = "onRequest"                   # a host callback: an async arrow or a kept function the
+//! param = 2                            # host awaits on its own loop (`async def` in Python)
+//! why = "the host awaits the handler on its own loop while it serves other requests"
 //! ```
 //!
 //! Without a file the host is empty: no adapter, so every import of a module that is not compiled
@@ -99,6 +105,20 @@ pub struct AsyncRow {
     pub why: String,
 }
 
+/// J103-UM3: an `[[async_callback]]` row: parameter `param` of the registration adapter `name` of
+/// `module` takes a host callback (SUBSET.md, *Host callbacks*): an async arrow, an async arrow a
+/// `const` holds, or a kept function, which the host awaits on its own loop. In Python it is an
+/// `async def` whose `await`s are real ones on the caller's loop (no `_js_run_sync`, no worker
+/// thread); it is no module export, so no Python public name becomes async.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CallbackRow {
+    /// The adapter row's `module`.
+    pub module: String,
+    pub name: String,
+    pub param: usize,
+    pub why: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Host {
     pub generator: String,
@@ -112,6 +132,8 @@ pub struct Host {
     pub async_kept: Vec<AsyncRow>,
     /// J103-UM1: the erased functions that cross into a kept one (`[[async_boundary]]`).
     pub async_boundary: Vec<AsyncRow>,
+    /// J103-UM3: the registration adapters' callback parameters (`[[async_callback]]`).
+    pub async_callback: Vec<CallbackRow>,
 }
 
 impl Default for Host {
@@ -125,6 +147,7 @@ impl Default for Host {
             python_args: Vec::new(),
             async_kept: Vec::new(),
             async_boundary: Vec::new(),
+            async_callback: Vec::new(),
         }
     }
 }
@@ -145,6 +168,17 @@ struct FileHost {
     async_kept: Vec<FileAsyncRow>,
     #[serde(default)]
     async_boundary: Vec<FileAsyncRow>,
+    #[serde(default)]
+    async_callback: Vec<FileCallbackRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileCallbackRow {
+    module: String,
+    name: String,
+    param: usize,
+    why: String,
 }
 
 #[derive(Deserialize)]
@@ -298,6 +332,7 @@ impl Host {
             return Err("adapter rows need an adapter_source".to_string());
         }
         host.async_rows(file.async_kept, file.async_boundary)?;
+        host.callback_rows(file.async_callback)?;
         Ok(host)
     }
 
@@ -349,6 +384,45 @@ impl Host {
                     self.async_boundary.push(row);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// J103-UM3: read the `[[async_callback]]` rows. Each says why and names a parameter of a
+    /// `function` adapter row that answers no promise (the host awaits the callback; nothing
+    /// awaits the registration), once.
+    fn callback_rows(&mut self, rows: Vec<FileCallbackRow>) -> Result<(), String> {
+        let mut seen: HashSet<(String, String, usize)> = HashSet::new();
+        for r in rows {
+            let label = format!(
+                "async_callback {} of {} (param {})",
+                r.name, r.module, r.param
+            );
+            if r.why.trim().is_empty() {
+                return Err(format!("{label}: no why"));
+            }
+            if !seen.insert((r.module.clone(), r.name.clone(), r.param)) {
+                return Err(format!("{label}: declared twice"));
+            }
+            match self.adapters.import(&r.module, &r.name) {
+                Some(a) if a.kind == AdapterKind::Function && !a.promise => {}
+                Some(a) if a.kind == AdapterKind::Function => {
+                    return Err(format!(
+                        "{label}: a registration adapter answers no promise (its row says promise = true)"
+                    ));
+                }
+                _ => {
+                    return Err(format!(
+                        "{label}: names no adapter row of kind function (a registration adapter is a function the host provides)"
+                    ));
+                }
+            }
+            self.async_callback.push(CallbackRow {
+                module: r.module,
+                name: r.name,
+                param: r.param,
+                why: r.why,
+            });
         }
         Ok(())
     }

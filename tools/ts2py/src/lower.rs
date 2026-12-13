@@ -631,6 +631,22 @@ const KEPT_ASYNC_ARROW_REFUSAL: &str = "async arrow function anywhere but a cons
 /// J103-C1: the refusal of `Promise` (a construction, a static call, the name as a value).
 const PROMISE_REFUSAL: &str = "Promise (each async call is awaited where it is made)";
 
+/// J103-UM3: an async arrow handed to a registration adapter where no `[[async_callback]]` row
+/// names the parameter.
+const HOST_CALLBACK_SLOT_REFUSAL: &str = "async arrow function handed to a registration adapter at a parameter no async_callback row names";
+
+/// J103-UM3: a host callback the lowering cannot define before its statement.
+const HOST_CALLBACK_PLACE_REFUSAL: &str = "host callback inside a callback argument or outside a function (register it in a function body)";
+
+/// J103-UM3: what an `[[async_callback]]` parameter is handed must be awaitable on the host's loop.
+const HOST_CALLBACK_VALUE_REFUSAL: &str = "host callback that is not an async arrow, an async arrow held in a const or a kept async function (the host awaits what it is handed)";
+
+/// J103-UM3: an async arrow a `const` of a non-kept function holds for a host callback.
+const HOST_ARROW_READ_REFUSAL: &str = "async arrow held for a host callback read anywhere but as a host callback, the callee of await or a Promise-callable argument of a kept call in a kept body";
+
+/// J103-UM3: a Promise-callable binding a kept function hands on: it may hold an `async def`.
+const KEPT_BINDING_ESCAPE_REFUSAL: &str = "Promise-callable binding handed on from a kept function to anything but a kept call (an erased callee would call it without awaiting the coroutine)";
+
 /// J103-C1: the refusal of an async arrow (a module `const`, a callback, a local).
 const ASYNC_ARROW_REFUSAL: &str = "async arrow function (declare an async function instead)";
 
@@ -905,6 +921,9 @@ pub struct ModuleCtx {
     pub boundary_fns: HashSet<String>,
     /// J103-UM1: the adapter functions an `[[async_kept]]` row names, as (module, name).
     pub kept_adapters: HashSet<(String, String)>,
+    /// J103-UM3: the registration adapters an `[[async_callback]]` row names, as (module, name),
+    /// and the parameters (0-based) that take a host callback.
+    pub callback_adapters: HashMap<(String, String), BTreeSet<usize>>,
 }
 
 /// J103-UM1: how the function body being lowered treats an `await` of a kept function.
@@ -1091,6 +1110,28 @@ pub struct Lowerer<'s> {
     unconsumed: Vec<(String, usize, Span)>,
     /// J103-UM2: the kept function's `const f = async (...) => ...` locals (`async def`).
     kept_locals: HashSet<String>,
+    /// J103-UM3: the imported registration adapters (local name) and their host-callback
+    /// parameters (`ModuleCtx::callback_adapters`).
+    callback_locals: HashMap<String, BTreeSet<usize>>,
+    /// J103-UM3: this module imports a registration adapter (by name or through a namespace): a
+    /// `const` of a function that is not kept may hold an async arrow for a host callback.
+    registers: bool,
+    /// J103-UM3: the arguments (by span) handed to a host-callback parameter.
+    callback_slots: HashSet<Span>,
+    /// J103-UM3: async arrows (by span) handed to a registration adapter at another parameter.
+    wrong_slots: HashSet<Span>,
+    /// J103-UM3: the next arrow `nested_def_with` lowers is an `async def` outside a kept body (a
+    /// host callback, or an async arrow held for one).
+    host_async: bool,
+    /// J103-UM3: the `const` locals of a function that is not kept holding an async arrow for a
+    /// host callback (each is also in `kept_locals`).
+    host_arrows: HashSet<String>,
+    /// J103-UM3: names (by span) handed to a Promise-callable parameter of a kept call in a kept
+    /// body: an `async def` may be handed there.
+    kept_args: HashSet<Span>,
+    /// J103-UM3: names (by span) a kept body hands to a Promise-callable parameter or member of
+    /// anything but a kept call.
+    kept_escape: HashSet<Span>,
     /// J103-CX: the names and members, by span, that may be read though they are Promise-callable
     /// (`allow_async_read`): tested against `null` / `undefined` or for truth, or handed to a
     /// binding, member or parameter itself annotated Promise-callable.
@@ -1372,6 +1413,14 @@ impl<'s> Lowerer<'s> {
             promise_locals: HashSet::new(),
             unconsumed: Vec::new(),
             kept_locals: HashSet::new(),
+            callback_locals: HashMap::new(),
+            registers: false,
+            callback_slots: HashSet::new(),
+            wrong_slots: HashSet::new(),
+            host_async: false,
+            host_arrows: HashSet::new(),
+            kept_args: HashSet::new(),
+            kept_escape: HashSet::new(),
             async_read_ok: HashSet::new(),
             frozen_objects: HashSet::new(),
             plain_objects: HashSet::new(),
@@ -1909,24 +1958,57 @@ impl<'s> Lowerer<'s> {
 
     /// J103-CX: each argument handed to a parameter of `callee` (a module-level function or class
     /// of the call) annotated Promise-callable (`ModuleCtx::promise_params`) may be read there.
-    fn allow_promise_args(&mut self, callee: &str, args: &[Argument<'_>]) {
+    /// J103-UM3: in a kept body, a name handed to a kept call (`kept`) may hold an `async def`
+    /// (`kept_args`); one handed to anything else is refused (`kept_escape`).
+    fn allow_promise_args(&mut self, callee: &str, args: &[Argument<'_>], kept: bool) {
         let Some(flags) = self.ctx.promise_params.get(callee).cloned() else {
             return;
         };
         for (arg, ok) in args.iter().zip(flags) {
             if let (true, Some(e)) = (ok, arg.as_expression()) {
                 self.allow_async_read(e);
+                if self.in_kept() {
+                    self.mark_names(e, kept);
+                }
             }
         }
     }
 
+    /// J103-UM3: the names `e` evaluates to (itself, or either branch of a conditional) go to
+    /// `kept_args` (`kept`) or `kept_escape`.
+    fn mark_names(&mut self, e: &Expression<'_>, kept: bool) {
+        match strip(e) {
+            Expression::Identifier(id) => {
+                if kept {
+                    self.kept_args.insert(id.span);
+                } else {
+                    self.kept_escape.insert(id.span);
+                }
+            }
+            Expression::ConditionalExpression(c) => {
+                self.mark_names(&c.consequent, kept);
+                self.mark_names(&c.alternate, kept);
+            }
+            _ => {}
+        }
+    }
+
     /// J103-CX: `e`, a name or a member, may be read here though it is Promise-callable.
+    /// J103-UM3: so may either branch of a conditional `e` (each is the value handed on).
     fn allow_async_read(&mut self, e: &Expression<'_>) {
         match strip(e) {
-            Expression::Identifier(id) => self.async_read_ok.insert(id.span),
-            Expression::StaticMemberExpression(m) => self.async_read_ok.insert(m.span),
-            _ => false,
-        };
+            Expression::Identifier(id) => {
+                self.async_read_ok.insert(id.span);
+            }
+            Expression::StaticMemberExpression(m) => {
+                self.async_read_ok.insert(m.span);
+            }
+            Expression::ConditionalExpression(c) => {
+                self.allow_async_read(&c.consequent);
+                self.allow_async_read(&c.alternate);
+            }
+            _ => {}
+        }
     }
 
     /// J87: the receiver's declared type proves `name` is a data field, not a method.
@@ -2550,6 +2632,7 @@ impl<'s> Lowerer<'s> {
         self.promise_locals.clear();
         self.unconsumed.clear();
         self.kept_locals.clear();
+        self.host_arrows.clear();
         self.module_function_inner(src, source, out);
         self.cur_fn = saved_fn;
     }
@@ -5098,6 +5181,12 @@ impl<'s> Lowerer<'s> {
                 if a.r#async && self.in_kept() {
                     self.note_concurrent();
                     self.kept_locals.insert(id.name.to_string());
+                } else if a.r#async && self.registers {
+                    // J103-UM3: held for a host callback: an `async def` whose reads are policed.
+                    self.kept_locals.insert(id.name.to_string());
+                    self.host_arrows.insert(id.name.to_string());
+                    self.host_async = true;
+                    self.note_host_concurrent(None);
                 }
                 // J91-3 (#341): the nested function's scope is `a.span.start` (`nested_def`).
                 if let Some(key) = self.var_key(id.name.as_str()) {
@@ -5214,6 +5303,10 @@ impl<'s> Lowerer<'s> {
         };
         if declared && a.operator == AssignmentOperator::Assign {
             self.allow_async_read(&a.right);
+            // J103-UM3: a kept body's Promise-callable binding stored in a member.
+            if self.in_kept() && matches!(&a.left, AssignmentTarget::StaticMemberExpression(_)) {
+                self.mark_names(&a.right, false);
+            }
         }
         let op = match a.operator {
             AssignmentOperator::Assign => None,
@@ -6009,6 +6102,24 @@ impl<'s> Lowerer<'s> {
             Expression::TemplateLiteral(t) => self.template(t),
             Expression::Identifier(id) => {
                 let name = id.name.as_str();
+                // J103-UM3: an async arrow held for a host callback is handed to one, or to a kept
+                // call's Promise-callable parameter in a kept body; a kept function is a value
+                // only where a host callback is.
+                if self.is_scoped(name) && self.host_arrows.contains(name) {
+                    if self.callback_slots.contains(&id.span) || self.kept_args.contains(&id.span) {
+                        return self.resolve(name, id.span);
+                    }
+                    return self.refuse(id.span, HOST_ARROW_READ_REFUSAL);
+                }
+                if !self.is_scoped(name)
+                    && self.callback_slots.contains(&id.span)
+                    && self.ctx.kept_fns.contains(name)
+                {
+                    return self.resolve(name, id.span);
+                }
+                if self.async_locals.contains(name) && self.kept_escape.contains(&id.span) {
+                    return self.refuse(id.span, KEPT_BINDING_ESCAPE_REFUSAL);
+                }
                 // J103-UM2: a kept function's async arrow is only ever called; its promise held in
                 // a const is read only where it is observed.
                 if self.is_scoped(name) && self.kept_locals.contains(name) {
@@ -6531,6 +6642,13 @@ impl<'s> Lowerer<'s> {
                     self.promise_slots.insert(strip(&a.argument).span());
                     if self.async_concurrent {
                         return self.concurrent_await(a);
+                    }
+                    // J103-UM3: the await of a call through a Promise-callable binding is a real
+                    // one (`concurrent_await`): the function runs work at once.
+                    if let Expression::CallExpression(c) = strip(&a.argument)
+                        && self.is_promise_binding(&c.callee)
+                    {
+                        self.note_concurrent();
                     }
                 }
                 let saved = self.awaited_call.take();
@@ -8106,11 +8224,13 @@ impl<'s> Lowerer<'s> {
         }
         let operand = strip(&a.argument);
         let mut kept = false;
+        let mut binding = false;
         if let Expression::CallExpression(c) = operand
             && self.is_async_callee(&c.callee)
         {
             kept = self.is_kept_callee(&c.callee);
-            if !kept && !self.erased_quiet(&c.callee) {
+            binding = !kept && self.is_promise_binding(&c.callee);
+            if !kept && !binding && !self.erased_quiet(&c.callee) {
                 return self.refuse(a.span, CONCURRENT_ERASED_AWAIT_REFUSAL);
             }
         }
@@ -8127,8 +8247,13 @@ impl<'s> Lowerer<'s> {
         if let Some((_, _, _, n)) = &mut self.async_fn {
             *n += 1;
         }
+        // J103-UM3: a Promise-callable binding may hold an `async def` (a host's, or one held for
+        // a host callback) or a sync function a boundary's caller handed in: its call is started
+        // when it answers a coroutine and awaited either way.
         let code = if kept {
             format!("_js_start({})", value.code)
+        } else if binding {
+            format!("_js_started({})", value.code)
         } else {
             value.code
         };
@@ -8306,6 +8431,101 @@ impl<'s> Lowerer<'s> {
         Py::new(format!("lambda *_js_a: _js_start({name}(*_js_a))"), LAMBDA)
     }
 
+    /// J103-UM3: the host-callback parameters of a registration adapter `callee` (an imported name,
+    /// or a member of a namespace import).
+    fn callback_params_of(&self, callee: &Expression<'_>) -> Option<BTreeSet<usize>> {
+        match strip(callee) {
+            Expression::Identifier(id) if !self.is_scoped(id.name.as_str()) => {
+                self.callback_locals.get(id.name.as_str()).cloned()
+            }
+            Expression::StaticMemberExpression(m) => {
+                let Expression::Identifier(ns) = strip(&m.object) else {
+                    return None;
+                };
+                if self.is_scoped(ns.name.as_str()) {
+                    return None;
+                }
+                let module = self.namespaces.get(ns.name.as_str())?;
+                self.ctx
+                    .callback_adapters
+                    .get(&(module.clone(), m.property.name.to_string()))
+                    .cloned()
+            }
+            _ => None,
+        }
+    }
+
+    /// J103-UM3: a registration adapter's arguments: each host-callback parameter takes an async
+    /// arrow, an async arrow a `const` holds for one, or a kept function (`callback_slots`); an
+    /// async arrow at any other parameter is refused where it is lowered (`wrong_slots`).
+    fn callback_args(&mut self, params: &BTreeSet<usize>, args: &[Argument<'_>]) {
+        for (i, arg) in args.iter().enumerate() {
+            let Some(e) = arg.as_expression() else {
+                continue;
+            };
+            let e = strip(e);
+            if params.contains(&i) {
+                let ok = match e {
+                    Expression::ArrowFunctionExpression(a) => a.r#async,
+                    Expression::Identifier(id) => {
+                        let name = id.name.as_str();
+                        if self.is_scoped(name) {
+                            self.host_arrows.contains(name)
+                        } else {
+                            self.ctx.kept_fns.contains(name)
+                        }
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    self.refuse(e.span(), HOST_CALLBACK_VALUE_REFUSAL);
+                    continue;
+                }
+                self.callback_slots.insert(e.span());
+                // A kept function the host awaits beside its other work: its awaits are real.
+                if let Expression::Identifier(id) = e
+                    && !self.is_scoped(id.name.as_str())
+                {
+                    self.note_host_concurrent(Some(id.name.to_string()));
+                }
+            } else if matches!(e, Expression::ArrowFunctionExpression(a) if a.r#async) {
+                self.wrong_slots.insert(e.span());
+            }
+        }
+    }
+
+    /// J103-UM3: an async arrow handed to a host-callback parameter: a nested `async def` before
+    /// the statement, handed over unstarted (the host calls it and awaits it on its own loop).
+    /// Its body is a kept body that runs work at once: every `await` a real one.
+    fn host_callback(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
+        if self.in_callback > 0 || self.scopes.is_empty() {
+            return self.refuse(a.span, HOST_CALLBACK_PLACE_REFUSAL);
+        }
+        self.note_host_concurrent(None);
+        let name = format!("_js_fn{}", self.tmp);
+        self.tmp += 1;
+        let mut lines = Vec::new();
+        let indent = self.cur_indent;
+        self.host_async = true;
+        self.nested_def_with(&name, a, indent, &mut lines, true);
+        self.pre.extend(lines);
+        Py::atom(name)
+    }
+
+    /// J103-UM3: what a host runs beside its other work runs work at once (`Assume::concurrent`):
+    /// the named kept function, or (for an arrow) the module function lowered, so that the kept
+    /// functions its callbacks await (`kept_edges`) are concurrent too.
+    fn note_host_concurrent(&mut self, kept: Option<String>) {
+        if let Some(f) = kept.or_else(|| self.cur_fn.as_ref().map(|(f, _)| f.clone())) {
+            self.observed.concurrent.insert(f);
+        }
+    }
+
+    /// J103-UM3: `callee` is a binding annotated Promise-callable (`async_locals`).
+    fn is_promise_binding(&self, callee: &Expression<'_>) -> bool {
+        matches!(strip(callee), Expression::Identifier(id) if self.async_locals.contains(id.name.as_str()))
+    }
+
     fn call(&mut self, c: &CallExpression<'_>) -> Py {
         // J87: the call is a whole expression statement (its value is discarded).
         let as_statement = std::mem::take(&mut self.statement_call);
@@ -8332,6 +8552,10 @@ impl<'s> Lowerer<'s> {
             args.extend(lowered.iter().map(|a| a.code.clone()));
             return Py::atom(format!("{base}.__init__({})", args.join(", ")));
         }
+        // J103-UM3: the arguments a registration adapter takes as host callbacks.
+        if let Some(params) = self.callback_params_of(&c.callee) {
+            self.callback_args(&params, &c.arguments);
+        }
         // J103-C1: an async call is the operand of `await`, nowhere else.
         if self.awaited_call != Some(c.span) && self.is_async_callee(&c.callee) {
             if self.is_kept_callee(&c.callee) {
@@ -8353,7 +8577,8 @@ impl<'s> Lowerer<'s> {
         if let Expression::Identifier(id) = strip(&c.callee)
             && !self.is_scoped(id.name.as_str())
         {
-            self.allow_promise_args(id.name.as_str(), &c.arguments);
+            let kept = self.is_kept_callee(&c.callee);
+            self.allow_promise_args(id.name.as_str(), &c.arguments, kept);
         }
         if let Expression::StaticMemberExpression(m) = strip(&c.callee) {
             let name = m.property.name.as_str();
@@ -9771,7 +9996,7 @@ impl<'s> Lowerer<'s> {
             return self.refuse(n.span, PROMISE_REFUSAL);
         }
         if !self.is_scoped(name) {
-            self.allow_promise_args(name, &n.arguments);
+            self.allow_promise_args(name, &n.arguments, false);
         }
         if name == "Float64Array" && !self.is_local(name) {
             return self.refuse(
@@ -10002,6 +10227,10 @@ impl<'s> Lowerer<'s> {
                 let local = ns.local.name.as_str();
                 self.claim(local, local, ns.span);
                 self.namespaces.insert(local.to_string(), spec.to_string());
+                // J103-UM3: a namespace of a module with a registration adapter.
+                if self.ctx.callback_adapters.keys().any(|(m, _)| m == spec) {
+                    self.registers = true;
+                }
                 continue;
             }
             let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier else {
@@ -10091,6 +10320,17 @@ impl<'s> Lowerer<'s> {
                         }
                         AdapterKind::Function => {
                             self.adapter_fns.insert(local.to_string());
+                            // J103-UM3: a registration adapter an `[[async_callback]]` row names.
+                            if let Some(path) = resolved.as_deref()
+                                && let Some(params) = self
+                                    .ctx
+                                    .callback_adapters
+                                    .get(&(path.to_string(), imported.to_string()))
+                            {
+                                self.callback_locals
+                                    .insert(local.to_string(), params.clone());
+                                self.registers = true;
+                            }
                             if adapter.promise {
                                 self.async_fns.insert(local.to_string());
                             }
@@ -10748,6 +10988,13 @@ impl<'s> Lowerer<'s> {
     /// J88-2: an arrow used as a value: a loose nested `def` emitted before the statement.
     fn hoisted_arrow(&mut self, a: &ArrowFunctionExpression<'_>) -> Py {
         // J103-UM2: an async arrow is a value only where `callback` takes it.
+        // J103-UM3: or where a registration adapter takes a host callback.
+        if a.r#async && self.callback_slots.contains(&a.span) {
+            return self.host_callback(a);
+        }
+        if a.r#async && self.wrong_slots.contains(&a.span) {
+            return self.refuse(a.span, HOST_CALLBACK_SLOT_REFUSAL);
+        }
         if a.r#async {
             let construct = if self.in_kept() {
                 KEPT_ASYNC_ARROW_REFUSAL.to_string()
@@ -10796,7 +11043,9 @@ impl<'s> Lowerer<'s> {
         loose: bool,
     ) -> Option<Fact> {
         // J103-UM2: an async arrow is an `async def` only in a kept function.
-        if a.r#async && !self.in_kept() {
+        // J103-UM3: or as a host callback, or held in a const for one.
+        let host = std::mem::take(&mut self.host_async);
+        if a.r#async && !self.in_kept() && !host {
             let construct = self.keep_hint(ASYNC_ARROW_REFUSAL);
             self.refuse(a.span, construct);
             return None;
