@@ -523,7 +523,7 @@ impl Host {
         module.is_some_and(|m| {
             self.async_kept
                 .iter()
-                .any(|r| m.ends_with(r.module.as_str()) && r.name == name)
+                .any(|r| path_ends(m, r.module.as_str()) && r.name == name)
         })
     }
 
@@ -565,4 +565,15 @@ fn class_defines_async(source: &str, class_py: &str, method: &str) -> bool {
         }
     }
     false
+}
+
+/// J103-UX3 (review 2, minor): `path` (a compiled module's display path, an adapter row's module)
+/// is the module a host row names: the same path, or one that ends with it at a path component
+/// (`src/io.ts` is `io.ts`; `src/radio.ts` is not: a bare suffix matched it).
+pub fn path_ends(path: &str, module: &str) -> bool {
+    match path.strip_suffix(module) {
+        Some("") => true,
+        Some(before) => before.ends_with('/') || module.starts_with('/'),
+        None => false,
+    }
 }

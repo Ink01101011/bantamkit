@@ -203,7 +203,7 @@ pub fn compile_modules(
             if a.kind == adapters::AdapterKind::Function
                 && a.name == row.name
                 && let Some(m) = a.module.as_deref()
-                && m.ends_with(row.module.as_str())
+                && host::path_ends(m, row.module.as_str())
             {
                 ctx.kept_adapters.insert((m.to_string(), a.name.clone()));
             }
@@ -463,7 +463,7 @@ pub fn compile_modules(
                 .host
                 .rebound
                 .iter()
-                .filter(|r| display_path.ends_with(r.module.as_str()))
+                .filter(|r| host::path_ends(display_path, r.module.as_str()))
                 .map(|r| r.name.clone())
                 .collect();
             // J103-UM1: the functions of this module kept async or crossing into one.
@@ -477,7 +477,7 @@ pub fn compile_modules(
                 .host
                 .python_args
                 .iter()
-                .filter(|r| display_path.ends_with(r.module.as_str()))
+                .filter(|r| host::path_ends(display_path, r.module.as_str()))
                 .map(|r| (r.name.clone(), r.doc.clone()))
                 .collect();
             // J87: rounds of the type-fact fixpoint (`types.rs`): each lowers the whole module
@@ -567,7 +567,7 @@ fn emit(
         .host
         .rebound
         .iter()
-        .filter(|r| display_path.ends_with(r.module.as_str()))
+        .filter(|r| host::path_ends(display_path, r.module.as_str()))
         .map(|r| r.name.as_str())
         .collect();
     let mut late_defs = String::new();
@@ -935,7 +935,7 @@ fn check_async_rows(
         let adapter = host.adapters.ending(&row.module, &row.name).is_some()
             || host.adapter_method(&row.module, &row.name).is_some();
         for ((display_path, source), program) in sources.iter().zip(programs) {
-            if !display_path.ends_with(row.module.as_str()) {
+            if !host::path_ends(display_path, row.module.as_str()) {
                 continue;
             }
             // J103-UM4: a row naming `Class.method`: an instance method of a top-level class.

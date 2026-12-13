@@ -945,3 +945,42 @@ fn boundary_stalled_on_its_callers_loop_is_refused_in_bounded_time_compiled() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 // ---- end minor: stall ----
+
+// ---- minor: a row's module matches by path component ----
+// A host row's `module` matched any display path it was a suffix of: a row for `io.ts` named
+// `src/radio.ts`'s functions too.
+
+#[test]
+fn row_module_matches_a_path_component() {
+    for (path, module, same) in [
+        ("src/io.ts", "io.ts", true),
+        ("src/io.ts", "src/io.ts", true),
+        ("io.ts", "io.ts", true),
+        ("runtime-ts/src/memory/io.ts", "memory/io.ts", true),
+        ("src/radio.ts", "io.ts", false),
+        ("src/memory/io.ts", "y/io.ts", false),
+        ("src/io.ts", "o.ts", false),
+        ("io.ts", "src/io.ts", false),
+    ] {
+        assert_eq!(ts2py::host::path_ends(path, module), same, "{path} {module}");
+    }
+    let source = "async function tune(n: number): Promise<number> {\n  return n + 1;\n}\nexport async function play(n: number): Promise<number> {\n  return await tune(n);\n}\n";
+    let rows = |module: &str| {
+        format!("[[async_kept]]\nmodule = \"{module}\"\nname = \"tune\"\nwhy = \"test\"\n")
+    };
+    // The row is another module's: `src/radio.ts` compiles as if it were not there.
+    let modules = ts2py::compile_modules(&[("src/radio.ts", source)], &cross_options(&rows("io.ts")))
+        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    assert!(modules[0].code.contains("\ndef _tune(n):\n"), "{}", modules[0].code);
+    // The row is this module's: held to its function (which needs no event loop: refused).
+    for module in ["radio.ts", "src/radio.ts"] {
+        let lines = ts2py::compile_modules(&[("src/radio.ts", source)], &cross_options(&rows(module)))
+            .map(|_| ())
+            .unwrap_err();
+        assert!(
+            lines[0].starts_with("src/radio.ts:1:1: unsupported async_kept row for a function that needs no event loop"),
+            "{lines:?}"
+        );
+    }
+}
+// ---- end minor: module ----
