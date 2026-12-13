@@ -482,3 +482,93 @@ fn erased_await_is_unguarded_where_nothing_is_kept() {
     assert!(modules[0].code.contains("    b = send(\"b\")\n"), "{}", modules[0].code);
 }
 // ---- end M2 ----
+
+// ---- M3 ----
+// `Array.from(items, mapFn)` called `mapFn(value, index)` whatever it declared: a module function
+// of one parameter raised Python's TypeError. mapFn is now a callback as `.map`'s is.
+
+const FROM_MAIN: &str = include_str!("fixtures/array_from/main.ts");
+/// What Node answers (`node` on the fixture, checked by the test).
+const FROM_NODE: &str = include_str!("fixtures/array_from/node.out");
+const FROM_CASES: &str = "[['viaFrom',[['a','b']]],['viaMap',[['a','b']]],['guarded',[['a','b']]],['f2',[['a','b']]],['f0',[['a','b']]],['f3',[['a','b']]],['fd',[['a','b']]],['a1',[['a','b']]],['a2',[['a','b']]],['a0',[['a','b']]],['ab',[['a','b']]],['st',['hé😀']],['se',[['a','b','a']]],['mp',[['a','b']]],['al',[3]]]";
+
+fn from_package(dir: &Path) {
+    let package = dir.join("pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    let options = cross_options("");
+    std::fs::write(
+        package.join("_ts2py_runtime.py"),
+        options.host.shipped(ts2py::RUNTIME),
+    )
+    .unwrap();
+    let modules = ts2py::compile_modules(&[("src/main.ts", FROM_MAIN)], &options)
+        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    std::fs::write(package.join("main.py"), &modules[0].code).unwrap();
+}
+
+fn from_check(dir: &Path) {
+    let run = Command::new(python())
+        .arg("-c")
+        .arg(format!("import json, re, sys\nsys.path.insert(0, sys.argv[1])\nfrom pkg import main as m\nfor js, args in {FROM_CASES}:\n    py = re.sub('[A-Z]', lambda c: '_' + c.group().lower(), js)\n    print(js, '=>', json.dumps(getattr(m, py)(*args), ensure_ascii=False, separators=(',', ':')))\n"))
+        .arg(dir)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert_eq!(stdout(run, "python"), FROM_NODE);
+}
+
+#[test]
+fn array_from_calls_its_map_fn_as_js_does() {
+    let dir = scratch("j103-ux3-m3");
+    from_package(&dir);
+    from_check(&dir);
+    std::fs::write(dir.join("main.ts"), FROM_MAIN).unwrap();
+    std::fs::write(
+        dir.join("run.mjs"),
+        format!("const m = await import(new URL('./main.ts', import.meta.url));\nfor (const [n, a] of {FROM_CASES}) console.log(n + ' => ' + JSON.stringify(m[n](...a)));\n"),
+    )
+    .unwrap();
+    let js = stdout(
+        Command::new("node")
+            .arg(dir.join("run.mjs"))
+            .current_dir(&dir)
+            .output()
+            .expect("Node is required to check JS semantics"),
+        "node",
+    );
+    assert_eq!(js, FROM_NODE, "Node's answer moved");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn array_from_calls_its_map_fn_as_js_does_compiled() {
+    let Ok(mypyc) = std::env::var("TS2PY_MYPYC") else {
+        eprintln!("TS2PY_MYPYC not set: the compiled leg is skipped");
+        return;
+    };
+    let dir = scratch("j103-ux3-m3-mypyc");
+    from_package(&dir);
+    mypyc_build(&dir, &mypyc);
+    from_check(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The refused twin: a mapFn the compiler cannot see the parameters of (a value).
+#[test]
+fn array_from_refuses_a_map_fn_that_is_a_value() {
+    let lines = ts2py::compile_modules(
+        &[(
+            "src/main.ts",
+            "export function f(x: string[], g: (v: string) => string): string[] {\n  return Array.from(x, g);\n}\n",
+        )],
+        &cross_options(""),
+    )
+    .map(|_| ())
+    .unwrap_err();
+    assert_eq!(
+        lines,
+        ["src/main.ts:2:24: unsupported callback that is not an inline arrow function: g"]
+    );
+}
+// ---- end M3 ----

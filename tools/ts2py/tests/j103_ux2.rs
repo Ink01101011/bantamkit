@@ -404,26 +404,13 @@ export function main(): string {
   out.push(show(Array.from({ length: n }, (_, i) => i)));
   return out.join(',');
 }
-export function not_a_function(): string {
-  try {
-    return show(Array.from([1], 5 as unknown as () => number));
-  } catch (e) {
-    return thrown(e);
-  }
-}
 "#;
 
 #[test]
 fn j103_ux2_e4_array_from_answers_as_node() {
     let module = format!("{SHOW}{E4}");
-    let (js, py) = run(&[("grid", &module)], "grid", &["not_a_function"]);
+    let (js, py) = run(&[("grid", &module)], "grid", &[]);
     same_main(&js, &py);
-    assert!(
-        py.contains(
-            "not_a_function refused ts2py: Array.from with a mapFn that is not a function is outside the subset"
-        ),
-        "{py}"
-    );
 }
 
 #[test]
@@ -442,6 +429,16 @@ fn j103_ux2_e4_twins_stay_refused() {
                 "export function f(): number[] {\n  return Array.from([1], (x) => x, null);\n}\n",
             )],
             "src/t.ts:2:10: unsupported argument count for Array.from: Array.from([1], (x) => x, null)",
+        ),
+        // J103-UX3 (M3): a mapFn that is no function was refused when called (the runtime's
+        // "Array.from with a mapFn that is not a function"); mapFn is now a callback as `.map`'s
+        // is, so a value there is refused at compile time.
+        (
+            &[(
+                "t",
+                "export function f(): number[] {\n  return Array.from([1], 5 as unknown as () => number);\n}\n",
+            )],
+            "src/t.ts:2:26: unsupported callback that is not an inline arrow function: 5",
         ),
     ]);
 }

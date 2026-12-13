@@ -10488,7 +10488,11 @@ impl<'s> Lowerer<'s> {
             }
             return returned(ret, format!("{helper}({})", codes.join(", ")));
         }
-        let Some(args) = self.args_py(&c.arguments, None, false) else {
+        // J103-UX3 (review 2, M3): `Array.from(items, mapFn)`'s mapFn is a callback as `.map`'s
+        // is: an inline arrow or a module function by name, called with as many of (value,
+        // index) as it declares (JS ignores the rest); any other value is refused, as there.
+        let callback = (object == "Array" && method == "from").then_some(1);
+        let Some(args) = self.args_py(&c.arguments, callback, false) else {
             return Py::atom("None");
         };
         // J103-U2: under a fact the argument's type proves (a `typeof x === 'number'` split,
