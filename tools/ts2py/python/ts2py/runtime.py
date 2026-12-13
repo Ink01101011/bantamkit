@@ -5185,6 +5185,7 @@ def _js_run_sync(coro):
     # Outside the `except`: an exception of the coroutine gets no `__context__` from the probe.
     if not running:
         with asyncio.Runner() as runner:
+            _js_jobs_first(runner.get_loop())
             runner.get_loop().set_task_factory(asyncio.eager_task_factory)
             return runner.run(_js_run_main(coro))
     import contextvars
@@ -5200,6 +5201,7 @@ def _js_run_sync(coro):
         try:
             with asyncio.Runner() as runner:
                 loop = runner.get_loop()
+                _js_jobs_first(loop)
                 loop.set_task_factory(asyncio.eager_task_factory)
                 loops.append(loop)
                 box.append((True, runner.run(_js_run_main(coro))))
@@ -5217,7 +5219,8 @@ def _js_run_sync(coro):
     except BaseException:
         if loops:
             try:
-                loops[0].call_soon_threadsafe(_js_run_sync_cancel, loops[0])
+                # Not a macrotask (`_js_jobs_first`): the interruption cancels at once.
+                asyncio.BaseEventLoop.call_soon_threadsafe(loops[0], _js_run_sync_cancel, loops[0])
             except RuntimeError:
                 pass
         while not done.is_set():
@@ -5243,33 +5246,139 @@ def _js_run_sync_cancel(loop):
 
 
 async def _js_run_main(coro):
-    """J103-UM2: `_js_run_sync`'s main task: the kept call, then every task it left running (a
-    member of a `Promise.all` that rejected, the losers of a `Promise.race`) run to its end before
-    the crossing answers, as Node runs them to their end (Node after its caller resumes: the
-    caller here is synchronous). Cancelled (an interruption), it leaves at once."""
+    """J103-UM2: `_js_run_sync`'s main task: the kept call. J103-UX (F3, UM2 residual 2): a task
+    the call left running when it settles (a member of a `Promise.all` that rejected, the loser of
+    a `Promise.race`) is outside the subset: Node runs it on after its caller resumes, which a
+    synchronous caller cannot let happen; it is cancelled and the crossing refuses
+    (`_js_left_running`). Cancelled (an interruption), it leaves at once."""
     import asyncio
 
     try:
         value = await coro
     except asyncio.CancelledError:
         raise
-    except BaseException:
-        await _js_drain()
+    except BaseException as error:
+        await _js_left_running(error)
         raise
-    await _js_drain()
+    await _js_left_running(None)
     return value
 
 
-async def _js_drain():
-    """J103-UM2: wait until no task but the current one is left on this loop."""
+_JS_LEFT_RUNNING: _Final = (
+    "ts2py: a kept call that leaves work running when its boundary answers is outside the subset"
+    " (Node runs that work on after the caller resumes; a synchronous caller cannot)"
+)
+
+
+async def _js_left_running(error):
+    """J103-UX (F3): cancel every task but the current one left on this loop and wait for each to
+    end; when there was one, refuse (`_JS_LEFT_RUNNING`), unless the call already raised a
+    refusal of its own (`error`), which then leaves as itself."""
     import asyncio
 
     me = asyncio.current_task()
-    while True:
-        rest = [task for task in asyncio.all_tasks() if task is not me]
-        if not rest:
+    rest = [task for task in asyncio.all_tasks() if task is not me]
+    if not rest:
+        return
+    for task in rest:
+        task.cancel()
+    await asyncio.wait(rest)
+    for task in rest:
+        if not task.cancelled():
+            task.exception()
+    if isinstance(error, TypeError) and str(error).startswith("ts2py: "):
+        return
+    raise TypeError(_JS_LEFT_RUNNING)
+
+
+@_mypyc_attr(native_class=False)
+class _JsMacrotask:
+    """J103-UX (F3, UM2 residual 1): a timer's or an I/O event's callback on a loop that runs JS
+    jobs first (`_js_jobs_first`): it runs only when no JS job (any other ready callback: a task's
+    step, a future's done callback) is ready, else it waits behind them, as Node runs every
+    microtask before a timer or an I/O callback, and the jobs a timer makes before the next.
+    `pending` (an I/O event's): the loop's set of reader/writer handles already waiting, so a
+    descriptor that stays ready while its callback waits is not queued again at every poll."""
+
+    def __init__(self, loop, callback, args, handle, pending=None):
+        self.loop = loop
+        self.callback = callback
+        self.args = args
+        self.handle = handle
+        self.pending = pending
+
+    def __call__(self):
+        if self.handle is not None and self.handle.cancelled():
+            if self.pending is not None:
+                self.pending.discard(self.handle)
             return
-        await asyncio.wait(rest)
+        for ready in self.loop._ready:
+            if not ready.cancelled() and not isinstance(ready._callback, _JsMacrotask):
+                self.loop.call_soon(self)
+                return
+        if self.pending is not None:
+            self.pending.discard(self.handle)
+        self.callback(*self.args)
+
+
+_JS_FOREIGN_LOOP: _Final = (
+    "ts2py: a kept body on an event loop that is not asyncio's own (a BaseEventLoop) is outside"
+    " the subset (its timers and I/O callbacks cannot be made to wait for JS jobs, as on Node)"
+)
+
+
+def _js_jobs_first(loop):
+    """J103-UX (F3, UM2 residual 1): make `loop` run JS jobs first, once: every timer it schedules
+    (`call_at`, which `call_later` and `asyncio.sleep` reach), every I/O event it reads
+    (`_add_callback`) and every callback another thread hands it (`call_soon_threadsafe`: an
+    executor's answer) runs through `_JsMacrotask`, as Node runs every microtask before a timer or
+    an I/O callback. The boundary's own loop gets it when it is made; a host's loop (a host
+    callback, J103-UM3) at the first kept step on it. A loop that is not a `BaseEventLoop` is
+    refused: it cannot be told."""
+    if getattr(loop, "_js_jobs_first", False):
+        return
+    import asyncio
+    import types
+
+    if not isinstance(loop, asyncio.BaseEventLoop):
+        raise TypeError(_JS_FOREIGN_LOOP)
+    loop.call_at = types.MethodType(_js_jobs_call_at, loop)
+    loop._add_callback = types.MethodType(_js_jobs_add_callback, loop)
+    loop.call_soon_threadsafe = types.MethodType(_js_jobs_call_soon_threadsafe, loop)
+    loop._js_io_pending = set()
+    loop._js_jobs_first = True
+
+
+def _js_jobs_call_at(loop, when, callback, *args, context=None):
+    import asyncio
+
+    fire = _JsMacrotask(loop, callback, args, None)
+    handle = asyncio.BaseEventLoop.call_at(loop, when, fire, context=context)
+    fire.handle = handle
+    return handle
+
+
+def _js_jobs_call_soon_threadsafe(loop, callback, *args, context=None):
+    """A callback another thread hands the loop (an executor's answer, as Node's threadpool
+    completes an fs call): a macrotask too."""
+    import asyncio
+
+    fire = _JsMacrotask(loop, callback, args, None)
+    handle = asyncio.BaseEventLoop.call_soon_threadsafe(loop, fire, context=context)
+    fire.handle = handle
+    return handle
+
+
+def _js_jobs_add_callback(loop, handle):
+    import asyncio
+
+    if handle.cancelled():
+        return
+    pending = loop._js_io_pending
+    if handle in pending:
+        return
+    pending.add(handle)
+    loop._ready.append(asyncio.Handle(_JsMacrotask(loop, handle._run, (), handle, pending), (), loop))
 
 
 # J103-UM2: the concurrent forms of a kept function (SUBSET.md, *Kept async functions and
@@ -5286,7 +5395,9 @@ def _js_start(coro):
     that loop has."""
     import asyncio
 
-    return asyncio.eager_task_factory(asyncio.get_running_loop(), coro)
+    loop = asyncio.get_running_loop()
+    _js_jobs_first(loop)
+    return asyncio.eager_task_factory(loop, coro)
 
 
 def _js_promise(value):
@@ -5309,6 +5420,7 @@ async def _js_await(value):
     J103-UX F1) is started first: it is the promise JS's call would have answered."""
     import asyncio
 
+    _js_jobs_first(asyncio.get_running_loop())
     value = _js_started(value)
     if asyncio.isfuture(value):
         if not value.done():
@@ -5317,6 +5429,39 @@ async def _js_await(value):
         return value.result()
     await asyncio.sleep(0)
     return value
+
+
+_JS_UNOBSERVED: _Final = (
+    "ts2py: a throw that leaves a promise held in a const unobserved (pending or rejected) is"
+    " outside the subset (Node reports a rejection nobody observes and exits)"
+)
+
+
+def _js_seen(live, promise):
+    """J103-UX (F3, UM2 residual 3): a promise `const` observed: out of its block's live list."""
+    for at, held in enumerate(live):
+        if held is promise:
+            del live[at]
+            break
+    return promise
+
+
+def _js_unobserved(live):
+    """J103-UX (F3): a throw leaves a block of a kept body while `live` holds promises it never
+    observed. One fulfilled is harmless (Node answers the same); one pending or rejected is
+    refused: on Node its rejection would go unhandled and end the process."""
+    for promise in live:
+        if promise.done() and not promise.cancelled() and promise.exception() is None:
+            continue
+        for held in live:
+            held.add_done_callback(_js_retrieve)
+        raise TypeError(_JS_UNOBSERVED)
+
+
+def _js_retrieve(done):
+    """Mark a refused promise's rejection as seen (the refusal reported it)."""
+    if not done.cancelled():
+        done.exception()
 
 
 def _js_settle_like(target, source):

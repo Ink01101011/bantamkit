@@ -53,16 +53,26 @@ gc.collect()
 print("loop path equal", looped == plain, len(plain))
 print("left behind", threads(), reports)
 
-# 2. A member a rejected Promise.all leaves running is run to its end before the crossing answers
-#    (Node runs it to its end after its caller resumes).
-print("leftover", m.run("leftover", 0), m.log_line())
+# 2. A member a rejected Promise.all leaves running past the crossing: Node runs it to its end
+#    after its caller resumes, which a synchronous caller cannot; J103-UX (F3) cancels it and
+#    refuses (it was drained before the crossing answered, a silent difference).
+def leftover():
+    try:
+        return "returned", m.run("leftover", 0)
+    except TypeError as e:
+        assert str(e).startswith("ts2py: a kept call that leaves work running"), e
+        return "refused", type(e).__name__
+
+
+gc.collect()
+print("leftover", *leftover(), m.log_line(), threads(), reports)
 
 
 async def leftover_in_loop():
-    return m.run("leftover", 0), m.log_line()
+    return leftover()
 
 
-print("leftover in loop", asyncio.run(leftover_in_loop()), threads())
+print("leftover in loop", *asyncio.run(leftover_in_loop()), m.log_line(), threads())
 
 
 # 3. KeyboardInterrupt while a Promise.all waits on members that never settle: every member is

@@ -913,9 +913,15 @@ itself awaits would run to its end before any other task moves (Node interleaves
 it is refused; an erased async function that never awaits runs to its end at the call on both
 runtimes and is allowed.
 
-**`_js_run_sync` drains.** The crossing answers after every task the kept call left running (a
-member of a rejected `Promise.all`, a `race` loser) has run to its end; interrupted
-(`KeyboardInterrupt`), every task is cancelled and no thread is left.
+**`_js_run_sync` refuses what it would leave running.** WAS (J103-UM2): the crossing drained, so
+a task the kept call left running (a member of a rejected `Promise.all`, a `race` loser) ran to its
+end before the sync caller continued, where Node runs it after the caller resumes: a silent
+difference (J103-UX review F3). NOW (J103-UX): when the kept call answers or throws with another
+task still running on its loop, every such task is cancelled and the crossing raises
+`TypeError("ts2py: a kept call that leaves work running when its boundary answers is outside the
+subset (Node runs that work on after the caller resumes; a synchronous caller cannot)")`; a
+`ts2py:` refusal one of those tasks raised wins. Interrupted (`KeyboardInterrupt`), every task is
+cancelled and no thread is left.
 
 **Cost per form** (J103-UM2, `tests/fixtures/async_concurrent/` scenarios, ms per call, 200 calls
 each, load 4-7; each Python figure includes one `_js_run_sync` crossing of about 0.1 ms; the
@@ -956,12 +962,25 @@ Refused, one sentence each (`unsupported <construct>: <snippet>`):
 refused by R1's sentences (an async arrow outside a kept function is accepted only as a host
 callback or held in a `const` for one: *Host callbacks*).
 
-**Residual, by design.** (1) Node runs every microtask before any timer; asyncio has no such split,
-so a timer (an adapter's `setTimeout`) that falls due while microtask work is still running wakes
-earlier in Python than in Node. (2) At the crossing, the tasks a kept call left running end before
-the sync caller continues; on Node they end after the caller resumes. (3) A synchronous throw
-between a promise `const` and the statement that observes it leaves that promise unobserved.
-None can be refused at compile time.
+**The three J103-UM2 residuals, closed (J103-UX, review F3).** Each was an accepted program that
+answered differently from Node; each now answers as Node or is refused at run time.
+(1) *A timer racing microtask work.* The loop a kept body runs on runs JS jobs first
+(`_js_jobs_first`, applied to a boundary's loop when it is made and to a host's loop at the first
+kept step on it): every timer it schedules (`call_at`, which `call_later` and `asyncio.sleep`
+reach), every I/O event it reads (`_add_callback`) and every callback another thread hands it
+(`call_soon_threadsafe`, an executor's answer) is a `_JsMacrotask` that waits while any other
+callback (a JS job: a task step, a future's callback) is ready, as Node runs every microtask before
+a timer, an I/O callback or a threadpool answer. A loop that is not a `BaseEventLoop` (uvloop) is
+refused (`ts2py: a kept body on an event loop that is not asyncio's own ...`). (2) *Work left
+running at the crossing*: refused, above. (3) *A throw between a promise `const` and the statement
+that observes it.* A kept block that holds a promise in a `const` is emitted inside
+`try: ... except Exception: _js_unobserved(_js_liveN); raise`; the `const` joins the block's live
+list and each observation (`_js_seen`) takes it out. On a throw, a promise still in the list that
+is pending or rejected raises `TypeError("ts2py: a throw that leaves a promise held in a const
+unobserved (pending or rejected) is outside the subset (Node reports a rejection nobody observes
+and exits)")`; a fulfilled one is dropped silently, as on Node. Proven on
+`tests/fixtures/async_residuals/` (`tests/j103_ux.rs`: 9 scenarios at a boundary, Node exit codes
+pinned, and one on a host's loop; pure and mypyc).
 
 ### Host callbacks (J103-UM3)
 

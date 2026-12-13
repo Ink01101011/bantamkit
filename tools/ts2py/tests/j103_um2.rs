@@ -280,8 +280,8 @@ fn checks_hold_on_python_alone() {
 /// What `checks.py` prints, on the pure and on the compiled build.
 const CHECKS: &str = "loop path equal True 11
 left behind ['MainThread'] []
-leftover returned s-1,e-1,s2,left neg -1 true,e2
-leftover in loop ('returned', 's-1,e-1,s2,left neg -1 true,e2') ['MainThread']
+leftover refused TypeError s-1,e-1,s2,left neg -1 true ['MainThread'] []
+leftover in loop refused TypeError s-1,e-1,s2,left neg -1 true ['MainThread']
 interrupt no loop ('KeyboardInterrupt', True, 's1,e1') ['MainThread']
 interrupt in loop ('KeyboardInterrupt', True, 's1,e1') ['MainThread']
 events ['cancelled a', 'cancelled a', 'cancelled b', 'cancelled b', 'hang a', 'hang a', 'hang b', 'hang b'] []
@@ -331,19 +331,21 @@ fn grid_answers_like_node_compiled() {
 /// The emitted forms: an eager task where a kept call is held, combined or chained; the
 /// combinators, `.then` / `.catch` / `.finally`, an async arrow (`async def`, started through a
 /// lambda where it is a handler or a `.map` callback), `for await`; every `await` a real one.
+/// J103-UX (F3): a block holding a promise `const` now sits in a `try` that checks its live list
+/// (`_js_live0`), so its lines are indented one level more and an observation reads `_js_seen`.
 #[test]
 fn concurrent_emission() {
     let code = the_module();
     for line in [
-        "    p1 = _js_start(_leaf(1, 2))",
-        "    all_ = (await _js_await(_js_promise_all_settled([p1, p2, p3])))",
+        "        p1 = _js_start(_leaf(1, 2))",
+        "        all_ = (await _js_await(_js_promise_all_settled([_js_seen(_js_live0, p1), _js_seen(_js_live0, p2), _js_seen(_js_live0, p3)])))",
         "        (await _js_await(None))",
         "    (await _js_await(_js_start(_leaf(9, 8))))",
-        "    held = _js_then(_js_start(_leaf(8, 2)), lambda x, *_: _js_add(x, 1), None)",
-        "    async def twice(x, *_js_extra):",
-        "    p = _js_start(twice(2))",
-        "    all_ = (await _js_await(_js_promise_all(_js_m_map([3, 4], lambda *_js_a: _js_start(_js_fn10(*_js_a))))))",
-        "    z = (await _js_await(_js_then(_js_start(_leaf(-6, 0)), None, lambda e, *_: \"caught \" + _why(e))))",
+        "        held = _js_then(_js_start(_leaf(8, 2)), lambda x, *_: _js_add(x, 1), None)",
+        "        async def twice(x, *_js_extra):",
+        "        p = _js_start(twice(2))",
+        "        all_ = (await _js_await(_js_promise_all(_js_m_map([3, 4], lambda *_js_a: _js_start(_js_fn10(*_js_a))))))",
+        "        z = (await _js_await(_js_then(_js_start(_leaf(-6, 0)), None, lambda e, *_: \"caught \" + _why(e))))",
         "    a = (await _js_await(_js_promise_race([_js_start(_leaf(1, 2)), 5, _js_start(_leaf(-2, 0))])))",
         "    async with _JsForAwait([_js_start(_leaf(1, 2)), 7, _js_start(_leaf(2, 0))], None) as _js_l13:",
         "            v = await _js_l13.next()",

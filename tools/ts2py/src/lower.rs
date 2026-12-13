@@ -1137,6 +1137,12 @@ pub struct Lowerer<'s> {
     unconsumed: Vec<(String, usize, Span)>,
     /// J103-UM2: the kept function's `const f = async (...) => ...` locals (`async def`).
     kept_locals: HashSet<String>,
+    /// J103-UX (F3, UM2 residual 3): the live-promise lists of the blocks being lowered (a block
+    /// of a kept body that holds a promise in a `const`), innermost last; each promise local's
+    /// list; and the next list's number.
+    live_lists: Vec<String>,
+    live_of: HashMap<String, String>,
+    live_count: usize,
     /// J103-UM3: the imported registration adapters (local name) and their host-callback
     /// parameters (`ModuleCtx::callback_adapters`).
     callback_locals: HashMap<String, BTreeSet<usize>>,
@@ -1447,6 +1453,9 @@ impl<'s> Lowerer<'s> {
             promise_locals: HashSet::new(),
             unconsumed: Vec::new(),
             kept_locals: HashSet::new(),
+            live_lists: Vec::new(),
+            live_of: HashMap::new(),
+            live_count: 0,
             callback_locals: HashMap::new(),
             registers: false,
             callback_slots: HashSet::new(),
@@ -3421,6 +3430,81 @@ impl<'s> Lowerer<'s> {
     // ---------------------------------------------------------------- statements
 
     fn block(&mut self, stmts: &[Statement<'_>], indent: usize, out: &mut Vec<String>) {
+        // J103-UX (F3, UM2 residual 3): a block of a kept body that holds a promise in a `const`
+        // keeps the promises not yet observed in a list (`_js_liveN`; an observation takes its
+        // promise out, `_js_seen`), and a throw that leaves the block runs `_js_unobserved`, which
+        // refuses when one is pending or rejected: Node would report its rejection as unhandled
+        // and exit, Python would never see it.
+        if self.in_kept() && self.block_holds_promise(stmts) {
+            let list = format!("_js_live{}", self.live_count);
+            self.live_count += 1;
+            out.push(format!("{}{list} = []", pad(indent)));
+            out.push(format!("{}try:", pad(indent)));
+            self.live_lists.push(list.clone());
+            self.block_body(stmts, indent + 1, out);
+            self.live_lists.pop();
+            out.push(format!("{}except Exception:", pad(indent)));
+            out.push(format!("{}_js_unobserved({list})", pad(indent + 1)));
+            out.push(format!("{}raise", pad(indent + 1)));
+            return;
+        }
+        self.block_body(stmts, indent, out);
+    }
+
+    /// J103-UX (F3): a top-level `const` of `stmts` bound to a promise (`is_promise_expr`, plus
+    /// what the block itself makes one before it: a promise `const` read as an alias, the call
+    /// of an async arrow it holds in a `const`, a chain on either).
+    fn block_holds_promise(&self, stmts: &[Statement<'_>]) -> bool {
+        let mut arrows: HashSet<&str> = HashSet::new();
+        let mut promises: HashSet<&str> = HashSet::new();
+        let mut found = false;
+        for s in stmts {
+            let Statement::VariableDeclaration(v) = s else {
+                continue;
+            };
+            if v.kind != VariableDeclarationKind::Const {
+                continue;
+            }
+            for d in &v.declarations {
+                let (BindingPattern::BindingIdentifier(id), Some(init)) = (&d.id, &d.init) else {
+                    continue;
+                };
+                if let Expression::ArrowFunctionExpression(a) = strip(init)
+                    && a.r#async
+                {
+                    arrows.insert(id.name.as_str());
+                } else if self.promise_init(init, &arrows, &promises) {
+                    promises.insert(id.name.as_str());
+                    found = true;
+                }
+            }
+        }
+        found
+    }
+
+    fn promise_init(
+        &self,
+        e: &Expression<'_>,
+        arrows: &HashSet<&str>,
+        promises: &HashSet<&str>,
+    ) -> bool {
+        match strip(e) {
+            Expression::Identifier(id) if promises.contains(id.name.as_str()) => true,
+            Expression::CallExpression(c) => match strip(&c.callee) {
+                Expression::Identifier(id) if arrows.contains(id.name.as_str()) => true,
+                Expression::StaticMemberExpression(m)
+                    if matches!(m.property.name.as_str(), "then" | "catch" | "finally")
+                        && self.promise_init(&m.object, arrows, promises) =>
+                {
+                    true
+                }
+                _ => self.is_promise_expr(e),
+            },
+            _ => self.is_promise_expr(e),
+        }
+    }
+
+    fn block_body(&mut self, stmts: &[Statement<'_>], indent: usize, out: &mut Vec<String>) {
         let mark = self.narrow.len();
         for (at, s) in stmts.iter().enumerate() {
             // J103-U2: `if (typeof x !== 'number') <leaves>` and the rest of the block: the rest
@@ -5211,6 +5295,11 @@ impl<'s> Lowerer<'s> {
                 let value = self.expr(init);
                 self.bind_decl(id.name.as_str(), Fact::default());
                 out.push(format!("{p}{name} = {}", value.code));
+                // J103-UX (F3): held in its block's live list until it is observed.
+                if let Some(list) = self.live_lists.last().cloned() {
+                    out.push(format!("{p}{list}.append({name})"));
+                    self.live_of.insert(id.name.to_string(), list);
+                }
                 self.promise_locals.insert(id.name.to_string());
                 self.unconsumed.push((id.name.to_string(), indent, d.span));
                 continue;
@@ -6172,6 +6261,11 @@ impl<'s> Lowerer<'s> {
                         return self.refuse(id.span, PROMISE_LOCAL_READ_REFUSAL);
                     }
                     self.consume_local(name);
+                    // J103-UX (F3): observed here, so out of its block's live list.
+                    if let Some(list) = self.live_of.get(name).cloned() {
+                        let held = self.resolve(name, id.span);
+                        return Py::atom(format!("_js_seen({list}, {})", held.code));
+                    }
                 }
                 // J103-C1: an async function (or a Promise adapter) is only ever called, so every
                 // call of it is seen and awaited; `Promise` itself is not in the subset.

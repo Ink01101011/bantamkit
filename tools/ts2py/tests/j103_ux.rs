@@ -405,3 +405,425 @@ fn held_member_escapes_are_refused_or_equal_compiled() {
     std::fs::remove_dir_all(&dir).unwrap();
     check(&py, &py_err, &js);
 }
+
+// F3 (major): the three residuals J103-UM2 documented, each an accepted program answering
+// differently. `fixtures/async_residuals/main.ts` runs each on Node (one process per scenario, so
+// Node's exit on an unhandled rejection is seen) and on the generated Python, against the UM2
+// fixture's host (`fixtures/async_residuals/io.ts`: a timer, an I/O event, a threadpool call).
+// (1) a timer due while microtask work runs: the boundary's loop runs JS jobs first: equal.
+// (2) a task left running past the boundary: refused (`_JS_LEFT_RUNNING`).
+// (3) a throw leaving a promise `const` unobserved: refused when it is pending or rejected
+//     (Node exits 1 on its rejection), equal when it is fulfilled.
+
+const RESIDUALS: &str = include_str!("fixtures/async_residuals/main.ts");
+const RESIDUAL_IO: &str = include_str!("fixtures/async_residuals/io.ts");
+
+const RESIDUAL_ROWS: &str = r#"adapter_source = "adapters.py"
+[[adapter]]
+module = "src/io.ts"
+name = "wait"
+py_name = "wait"
+kind = "function"
+promise = true
+why = "test: a kept adapter that settles after a real timer"
+[[adapter]]
+module = "src/io.ts"
+name = "readOne"
+py_name = "read_one"
+kind = "function"
+promise = true
+why = "test: a kept adapter that settles after an I/O event"
+[[adapter]]
+module = "src/io.ts"
+name = "fromThread"
+py_name = "from_thread"
+kind = "function"
+promise = true
+why = "test: a kept adapter that settles after a threadpool call"
+[[async_kept]]
+module = "src/io.ts"
+name = "wait"
+why = "test: an async def adapter"
+[[async_kept]]
+module = "src/io.ts"
+name = "readOne"
+why = "test: an async def adapter"
+[[async_kept]]
+module = "src/io.ts"
+name = "fromThread"
+why = "test: an async def adapter"
+"#;
+
+const RESIDUAL_KEPT: [&str; 12] = [
+    "leaf",
+    "kept",
+    "unobserved",
+    "inside",
+    "spin",
+    "timedLeaf",
+    "racer",
+    "timedLog",
+    "twoTimers",
+    "readLeaf",
+    "threadLeaf",
+    "ioRacer",
+];
+
+const RESIDUAL_BOUNDARY: [&str; 6] = ["outer", "outer2", "outer3", "outer4", "outer5", "outer6"];
+
+fn residual_options() -> ts2py::Options {
+    let mut text = RESIDUAL_ROWS.to_string();
+    for name in RESIDUAL_KEPT {
+        text.push_str(&format!(
+            "[[async_kept]]\nmodule = \"src/main.ts\"\nname = \"{name}\"\nwhy = \"test\"\n"
+        ));
+    }
+    for name in RESIDUAL_BOUNDARY {
+        text.push_str(&format!(
+            "[[async_boundary]]\nmodule = \"src/main.ts\"\nname = \"{name}\"\nwhy = \"test\"\n"
+        ));
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/async_residuals");
+    let host = ts2py::host::Host::parse(&text, &dir)
+        .unwrap_or_else(|e| panic!("the test host parses: {e}"));
+    ts2py::Options {
+        runtime_module: Some("._ts2py_runtime".to_string()),
+        host: Arc::new(host),
+        ..ts2py::Options::default()
+    }
+}
+
+fn residual_module() -> String {
+    let modules = ts2py::compile_modules(&[("src/main.ts", RESIDUALS)], &residual_options())
+        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    modules[0].code.clone()
+}
+
+fn residual_package(dir: &Path) {
+    let package = dir.join("pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    let options = residual_options();
+    std::fs::write(
+        package.join("_ts2py_runtime.py"),
+        options.host.shipped(ts2py::RUNTIME),
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("_ts2py_adapters.py"),
+        options.host.adapters_module("._ts2py_runtime").unwrap(),
+    )
+    .unwrap();
+    std::fs::write(package.join("main.py"), residual_module()).unwrap();
+}
+
+/// Each scenario: its label, the exported function (Python spelling second) and its arguments.
+const CASES: [(&str, &str, &str, &str); 9] = [
+    ("leftover", "leftover", "leftover", ""),
+    (
+        "observed",
+        "unobservedRun",
+        "unobserved_run",
+        "false, -7, 1",
+    ),
+    ("pending", "unobservedRun", "unobserved_run", "true, -7, 1"),
+    ("fulfilled", "unobservedRun", "unobserved_run", "true, 7, 0"),
+    ("rejected", "unobservedRun", "unobserved_run", "true, -8, 0"),
+    ("inside", "insideRun", "inside_run", ""),
+    ("timer", "timerRun", "timer_run", ""),
+    ("twoTimers", "twoTimersRun", "two_timers_run", ""),
+    ("io", "ioRun", "io_run", ""),
+];
+
+/// Node: each scenario's answer, and the process's exit code (1 after an unhandled rejection).
+const RESIDUAL_NODE: &str = r#"leftover => "s-1,e-1,s2,after caught,main caught" | exit 0
+observed => "caught neg -7 | s-7,e-7" | exit 0
+pending => "caught sync | s-7,e-7" | exit 1
+fulfilled => "caught sync | s7,e7" | exit 0
+rejected => "caught sync | s-8,e-8" | exit 1
+inside => "caught sync | s-9,e-9,s3,e3" | exit 1
+timer => "8999994 | s?,woke" | exit 0
+twoTimers => "a,b,59997 | s?,woke a,after a,then a,woke b,after b,then b" | exit 0
+io => "8999994 8999994 | s?,read,s?,thread" | exit 0
+"#;
+
+const LEFT: &str = "THROW TypeError: ts2py: a kept call that leaves work running when its boundary answers is outside the subset (Node runs that work on after the caller resumes; a synchronous caller cannot)";
+const UNOBSERVED: &str = "THROW TypeError: ts2py: a throw that leaves a promise held in a const unobserved (pending or rejected) is outside the subset (Node reports a rejection nobody observes and exits)";
+
+/// Python: Node's answer, or the refusal where Node answers and then exits 1 (or runs work on
+/// past the boundary).
+fn residual_python() -> String {
+    let mut out = String::new();
+    for (line, (label, ..)) in RESIDUAL_NODE.lines().zip(CASES) {
+        let answer = line.rsplit_once(" | exit ").unwrap().0;
+        let refused = match label {
+            "leftover" => Some(LEFT),
+            "pending" | "rejected" | "inside" => Some(UNOBSERVED),
+            _ => None,
+        };
+        match refused {
+            Some(r) => out.push_str(&format!("{label} {r}\n")),
+            None => out.push_str(&format!("{answer}\n")),
+        }
+    }
+    out
+}
+
+fn residual_py_driver() -> String {
+    let calls: Vec<String> = CASES
+        .iter()
+        .map(|(label, _, py, args)| {
+            let args = args.replace("false", "False").replace("true", "True");
+            let comma = if args.is_empty() { "" } else { "," };
+            format!("('{label}', m.{py}, ({args}{comma}))")
+        })
+        .collect();
+    format!(
+        "import json, sys, warnings\nwarnings.simplefilter('always')\nsys.path.insert(0, sys.argv[1])\nfrom pkg import main as m\nfor label, f, args in [{}]:\n    try:\n        print(label, '=> ' + json.dumps(f(*args)))\n    except Exception as e:\n        print(label, 'THROW ' + type(e).__name__ + ': ' + str(e))\n",
+        calls.join(", ")
+    )
+}
+
+fn residual_node(dir: &Path) -> String {
+    let node_dir = dir.join("node");
+    std::fs::create_dir_all(&node_dir).unwrap();
+    std::fs::write(
+        node_dir.join("main.ts"),
+        RESIDUALS.replace("'./io.js'", "'./io.ts'"),
+    )
+    .unwrap();
+    std::fs::write(node_dir.join("io.ts"), RESIDUAL_IO).unwrap();
+    let mut out = String::new();
+    for (label, js, _, args) in CASES {
+        let script = format!(
+            "const m = await import(new URL('./main.ts', import.meta.url));\nconsole.log('{label} => ' + JSON.stringify(await m.{js}({args})));\n"
+        );
+        std::fs::write(node_dir.join("run.mjs"), script).unwrap();
+        let run = Command::new("node")
+            .arg(node_dir.join("run.mjs"))
+            .current_dir(&node_dir)
+            .output()
+            .expect("Node is required to check JS semantics");
+        let line = String::from_utf8(run.stdout).unwrap();
+        out.push_str(&format!(
+            "{} | exit {}\n",
+            line.trim_end(),
+            run.status.code().unwrap_or(-1)
+        ));
+    }
+    out
+}
+
+/// `twoTimers`' spin logs `spun` at a turn that depends on nothing timed; the line is compared
+/// with it masked (`s?`): Node's `spun` falls before both timers.
+fn mask_spun(text: &str) -> String {
+    text.replace("spun,", "s?,")
+}
+
+fn residual_check(dir: &Path) {
+    let out = Command::new(python())
+        .arg("-c")
+        .arg(residual_py_driver())
+        .arg(dir)
+        .current_dir(dir)
+        .output()
+        .expect("TS2PY_PYTHON must name a working Python interpreter");
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    let py = stdout(out, "python");
+    let js = residual_node(dir);
+    assert_eq!(mask_spun(&js), RESIDUAL_NODE, "Node's answer moved");
+    assert_eq!(mask_spun(&py), residual_python());
+    assert!(!err.contains("never retrieved"), "{err}");
+    assert!(!err.contains("never awaited"), "{err}");
+}
+
+#[test]
+fn async_residuals_answer_as_node_or_refuse() {
+    let dir = scratch("j103-ux-f3");
+    residual_package(&dir);
+    residual_check(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The emitted guard: a block holding a promise `const` keeps a live list and checks it when a
+/// throw leaves; the observation takes the promise out.
+#[test]
+fn unobserved_guard_emission() {
+    let code = residual_module();
+    if std::env::var("J103_UX_DUMP").is_ok() {
+        println!("{code}");
+    }
+    for line in [
+        "    _js_live0 = []",
+        "    try:",
+        "        p = _js_start(_leaf(x, n))",
+        "        _js_live0.append(p)",
+        "        v = (await _js_await(_js_seen(_js_live0, p)))",
+        "    except Exception:",
+        "        _js_unobserved(_js_live0)",
+        "        raise",
+    ] {
+        assert!(code.lines().any(|l| l == line), "missing `{line}`:\n{code}");
+    }
+}
+
+/// With `TS2PY_MYPYC` set: the same on a mypyc build of the runtime and the module.
+#[test]
+fn async_residuals_answer_as_node_or_refuse_compiled() {
+    let Ok(mypyc) = std::env::var("TS2PY_MYPYC") else {
+        eprintln!("TS2PY_MYPYC not set: the compiled leg is skipped");
+        return;
+    };
+    let dir = scratch("j103-ux-f3-mypyc");
+    residual_package(&dir);
+    std::fs::write(
+        dir.join("mypy.ini"),
+        "[mypy]\nignore_missing_imports = True\nfollow_imports = silent\n",
+    )
+    .unwrap();
+    let build = Command::new(&mypyc)
+        .args(["pkg/_ts2py_runtime.py", "pkg/main.py"])
+        .current_dir(&dir)
+        .output()
+        .expect("mypyc");
+    assert!(
+        build.status.success(),
+        "mypyc failed:\n{}{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    residual_check(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// F3 (1) on a host's own loop (a host callback, J103-UM3): `fixtures/async_residuals/host.ts`.
+
+const HOST_MAIN: &str = include_str!("fixtures/async_residuals/host.ts");
+const HOST_IO: &str = include_str!("fixtures/async_residuals/hostio.ts");
+
+const HOST_ROWS: &str = r#"adapter_source = "hostadapters.py"
+[[adapter]]
+module = "src/hostio.ts"
+name = "onRequest"
+py_name = "on_request"
+kind = "function"
+why = "test: the host's registration adapter"
+[[adapter]]
+module = "src/hostio.ts"
+name = "wait"
+py_name = "wait"
+kind = "function"
+promise = true
+why = "test: a kept adapter that settles after a real timer"
+[[async_kept]]
+module = "src/hostio.ts"
+name = "wait"
+why = "test: an async def adapter"
+[[async_callback]]
+module = "src/hostio.ts"
+name = "onRequest"
+param = 2
+why = "test: the host awaits the handler on its own loop"
+[[async_kept]]
+module = "src/host.ts"
+name = "spin"
+why = "test"
+[[async_kept]]
+module = "src/host.ts"
+name = "timedLeaf"
+why = "test"
+[[async_kept]]
+module = "src/host.ts"
+name = "racer"
+why = "test"
+"#;
+
+fn host_options() -> ts2py::Options {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/async_residuals");
+    let host = ts2py::host::Host::parse(HOST_ROWS, &dir)
+        .unwrap_or_else(|e| panic!("the test host parses: {e}"));
+    ts2py::Options {
+        runtime_module: Some("._ts2py_runtime".to_string()),
+        host: Arc::new(host),
+        ..ts2py::Options::default()
+    }
+}
+
+/// What Node logs: the spin (microtask work) ends before the timer's continuation.
+const HOST_NODE: &str = "host request race, spun, woke, host answer race: race 8999994\n";
+
+#[test]
+fn host_loop_runs_jobs_first() {
+    let dir = scratch("j103-ux-f3-host");
+    let package = dir.join("pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    let options = host_options();
+    std::fs::write(
+        package.join("_ts2py_runtime.py"),
+        options.host.shipped(ts2py::RUNTIME),
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("_ts2py_adapters.py"),
+        options.host.adapters_module("._ts2py_runtime").unwrap(),
+    )
+    .unwrap();
+    let modules = ts2py::compile_modules(&[("src/host.ts", HOST_MAIN)], &options)
+        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    std::fs::write(package.join("host.py"), &modules[0].code).unwrap();
+    let out = Command::new(python())
+        .arg("-c")
+        .arg("import asyncio, sys\nsys.path.insert(0, sys.argv[1])\nfrom pkg import host as m, _ts2py_adapters as a\nh = a.make_host(m.note)\nm.build_server(h)\nasyncio.run(a.serve(h, 'race'))\nprint(m.log_line())\n")
+        .arg(&dir)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let py = stdout(out, "python");
+    let node_dir = dir.join("node");
+    std::fs::create_dir_all(&node_dir).unwrap();
+    std::fs::write(
+        node_dir.join("host.ts"),
+        HOST_MAIN.replace("'./hostio.js'", "'./hostio.ts'"),
+    )
+    .unwrap();
+    std::fs::write(node_dir.join("hostio.ts"), HOST_IO).unwrap();
+    std::fs::write(
+        node_dir.join("run.mjs"),
+        "const m = await import(new URL('./host.ts', import.meta.url));\nconst io = await import(new URL('./hostio.ts', import.meta.url));\nconst h = io.makeHost((s) => m.note(s));\nm.buildServer(h);\nawait io.serve(h, 'race');\nconsole.log(m.logLine());\n",
+    )
+    .unwrap();
+    let js = stdout(
+        Command::new("node")
+            .arg(node_dir.join("run.mjs"))
+            .current_dir(&node_dir)
+            .output()
+            .unwrap(),
+        "node",
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(js, HOST_NODE, "Node's answer moved");
+    assert_eq!(py, js);
+}
+
+/// A descriptor that stays ready while its callback waits behind JS jobs is queued once, not at
+/// every poll (a pending set per loop): the loop's ready queue stays short.
+#[test]
+fn io_event_waits_queued_once() {
+    let dir = scratch("j103-ux-f3-io-once");
+    std::fs::create_dir_all(dir.join("pkg")).unwrap();
+    std::fs::write(dir.join("pkg/__init__.py"), "").unwrap();
+    std::fs::write(dir.join("pkg/_ts2py_runtime.py"), ts2py::RUNTIME).unwrap();
+    let out = Command::new(python())
+        .arg("-c")
+        .arg(
+            "import asyncio, socket, sys\nsys.path.insert(0, sys.argv[1])\nfrom pkg import _ts2py_runtime as r\nasync def main():\n    loop = asyncio.get_running_loop()\n    a, b = socket.socketpair()\n    calls = []\n    def ready():\n        calls.append(1)\n        loop.remove_reader(b)\n    loop.add_reader(b, ready)\n    a.send(b'x')\n    most = 0\n    for _ in range(400):\n        await asyncio.sleep(0)\n        most = max(most, len(loop._ready))\n    await asyncio.sleep(0.01)\n    a.close()\n    b.close()\n    print(len(calls), most)\nwith asyncio.Runner() as runner:\n    r._js_jobs_first(runner.get_loop())\n    runner.run(main())\n",
+        )
+        .arg(&dir)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let got = stdout(out, "python");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(got, "1 1\n");
+}

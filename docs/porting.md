@@ -7974,6 +7974,11 @@ Residual, by design (SUBSET.md): a timer that falls due while microtask work sti
 earlier in Python (asyncio has no microtask queue of its own); at the crossing the leftover tasks
 end before the sync caller continues (on Node after it resumes).
 
+AMENDED (J103-UX, review F3; RULES.md *UX-2*): none of the three is left. The loop a kept body runs
+on runs JS jobs first (timers, I/O events and thread-handed callbacks wait behind ready jobs); work
+left running at a crossing, and a promise `const` a throw leaves pending or rejected, are refused
+at run time. No bantamkit row uses these forms, so no answer moved.
+
 ### J103-UM3: host callbacks, the mixed mode's first use on a fixture (no answer moves)
 
 WAS (J103-UM2): the compiler could not take the two real concurrent sites, async arrows
