@@ -17,9 +17,9 @@ import threading
 import time
 
 sys.path.insert(0, sys.argv[1])
-from pkg import _ts2py_adapters as a  # noqa: E402
-from pkg import _ts2py_runtime as r  # noqa: E402
-from pkg import main as m  # noqa: E402
+from pkg import _ts2py_adapters as a
+from pkg import _ts2py_runtime as r
+from pkg import main as m
 
 
 def shadows(loop):
