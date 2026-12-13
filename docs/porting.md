@@ -4914,6 +4914,13 @@ Support for `async` in ts2py is after 1.0.0. What stays hand-written:
 > class had no `__init__`, and since migration row 631 every instance holds `message` and `name`,
 > which a Python `__init__` must write (0.107 us at the least, measured).
 
+> **J103-UX2 (2026-12-13), `rank` (row c).** `Object.hasOwn(x, 'k')` of a name and `re.test(s)` of
+> a proven string name are read inline for a plain object and an ASCII string (RULES.md, *UX2-8*).
+> `rank` of 100 entries: pure 0.125 -> 0.114 ms (target 0.099, not met), compiled 0.069 -> 0.068 ms
+> (target 0.066, not met). The remaining time is the per-entry helper calls the TypeScript's own
+> steps lower to (`subscriptable`, `scoreValue`, `|| 0`, `sign *`, the two-key sort); RULES.md
+> lists each with its measured share.
+
 | Module | Node, not compiled (`runtime-ts/src`) | Python, hand-written in the shim |
 |---|---|---|
 | `skilldraft` | `Drafter`, `Unreachable`, `SamplingDrafter`, `EndpointDrafter`, `HostAgentDrafter`, `defaultChain`, `draft`, `improve` | `Unreachable`, the three drafters, `default_chain`, `draft`, `improve`: synchronous, each walk Node's walk over the generated pieces |
