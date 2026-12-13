@@ -491,7 +491,10 @@ const REFUSALS: &[Case] = &[
         "export class E {\n  async go(): Promise<number> {\n    return await pause(1);\n  }\n}\n",
         &["E.go"],
         &[],
-        "src/main.ts:15:3: unsupported async_kept row for a public method of an exported class (no Python public name becomes async: keep the body in a private kept method and call it from a boundary method): async go(): Promise<number> { ...",
+        // J103-UM5 (owner ruling 2026-12-13): a public method of an exported class may be kept
+        // when its row says what the public name is (`public`); this row says nothing, so it
+        // stays refused, with UM5's sentence (`tests/j103_um5.rs` holds the accepted twin).
+        "src/main.ts:15:3: unsupported async_kept row for a public method of an exported class with no public field (no Python public name becomes async: public = \"boundary\" keeps the name as a sync def over the private kept body, public = \"none\" emits no public name): async go(): Promise<number> { ...",
     ),
     (
         "class Q {\n  async go(): Promise<number> {\n    return 1;\n  }\n}\n",

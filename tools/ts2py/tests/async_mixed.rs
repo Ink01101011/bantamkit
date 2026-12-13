@@ -314,6 +314,10 @@ fn kept_and_boundary_emission() {
 /// Without a row nothing changes: the same module with no `[[async_kept]]` / `[[async_boundary]]`
 /// row for its own functions is refused where it awaits a kept adapter, and with neither the
 /// adapters' kept rows it compiles by erasure alone (no `async def`, no `_js_run_sync`).
+/// J103-UM5: by erasure alone means over SYNC adapters. The fixture's adapters are `async def`s,
+/// and a host file that gives one no `[[async_kept]]` row is refused (an erased call would hold its
+/// coroutine and never await it; before UM5 that host parsed and this test compiled over it), so
+/// the erasure leg runs over the same adapter module with each `async def` a `def`.
 #[test]
 fn without_rows_erasure_is_unchanged() {
     let lines = refused(MAIN, &[], &[]);
@@ -322,7 +326,22 @@ fn without_rows_erasure_is_unchanged() {
         "{}",
         lines.join("\n")
     );
-    let host = ts2py::host::Host::parse(ADAPTERS, &fixtures()).unwrap();
+    assert_eq!(
+        ts2py::host::Host::parse(ADAPTERS, &fixtures())
+            .err()
+            .as_deref(),
+        Some(
+            "adapter pause of src/io.ts: the adapter module defines async def pause(...) and no async_kept row names it (an erased call would drop its coroutine: give it the row, or for a kept export compiled in another call the exporter's row)"
+        )
+    );
+    let dir = scratch("async-mixed-sync-adapters");
+    let source = std::fs::read_to_string(fixtures().join("adapters.py"))
+        .unwrap()
+        .replace("\nasync def ", "\ndef ");
+    std::fs::write(dir.join("adapters.py"), source).unwrap();
+    let host = ts2py::host::Host::parse(ADAPTERS, &dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let host = host.unwrap();
     let options = ts2py::Options {
         runtime_module: Some("._ts2py_runtime".to_string()),
         host: Arc::new(host),
@@ -398,17 +417,20 @@ fn refused_shapes_are_named() {
             "src/main.ts:8:1: unsupported async_boundary row for a function that is not async in TypeScript: function g(): number { ...".to_string(),
         ),
         // A kept function that would be a Python public name (exported, or in an export list).
+        // J103-UM5 (owner ruling 2026-12-13): an exported function may be kept when its row says
+        // what the public name is (`public`); these rows say nothing, so both stay refused, each
+        // with UM5's sentence (`tests/j103_um5.rs` holds the accepted twins).
         (
             "export async function g(): Promise<string> {\n  return await k();\n}\n",
             &["k", "g"],
             &[],
-            "src/main.ts:5:8: unsupported async_kept row for an exported function (no Python public name becomes async): async function g(): Promise<string> { ...".to_string(),
+            "src/main.ts:5:8: unsupported async_kept row for an exported function with no public field (no Python public name becomes async: public = \"boundary\" keeps the name as a sync def over the private kept body, public = \"none\" emits no public name): async function g(): Promise<string> { ...".to_string(),
         ),
         (
             "export { k };\n",
             &["k"],
             &[],
-            "src/main.ts:2:1: unsupported async_kept row for an exported function (no Python public name becomes async): async function k(): Promise<string> { ...".to_string(),
+            "src/main.ts:2:1: unsupported async_kept row for a function or a class exported through an export list (export it where it is declared): async function k(): Promise<string> { ...".to_string(),
         ),
         // A kept row on a function that needs no event loop.
         (

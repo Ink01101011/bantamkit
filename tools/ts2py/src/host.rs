@@ -29,9 +29,13 @@
 //! doc = "Base for all app errors."     # optional: the class's Python docstring
 //! why = "Python is the reference: ..."
 //!
-//! [[async_kept]]                       # J103-UM1: a top-level `async function` (not exported) or a
-//! module = "src/app.ts"                # `promise = true` adapter function whose Python is
-//! name = "sample"                      # `async def`: kept async (`async def`, `await` kept)
+//! [[async_kept]]                       # J103-UM1: a top-level `async function`, a method
+//! module = "src/app.ts"                # (`Class.method`), or a `promise = true` adapter function
+//! name = "sample"                      # whose Python is `async def`: kept async (`async def`,
+//! # public = "boundary"                # `await` kept). J103-UM5: an EXPORTED function, or a public
+//! #                                    # method of an exported class, says what its Python public
+//! #                                    # name is: "boundary" (a sync `def` crossing into the private
+//! #                                    # kept body `_js_kept_<name>`) or "none" (no public name)
 //! why = "its TS runs work at once: ..."
 //!
 //! [[async_boundary]]                   # J103-UM1: a top-level `async function`, erased, whose
@@ -99,10 +103,24 @@ pub struct PythonArgs {
 /// TypeScript (`lib.rs`, `check_async_rows`; `lower.rs`, the colouring checks).
 #[derive(Clone, Debug, PartialEq)]
 pub struct AsyncRow {
-    /// The end of the module's display path (`src/app.ts`), or an adapter row's `module`.
+    /// The end of the module's display path (`src/app.ts`); an adapter row whose `module` ends so
+    /// is the same function seen from a compile call that does not hold the module (J103-UM5).
     pub module: String,
     pub name: String,
+    /// J103-UM5 (owner ruling 2026-12-13): an `[[async_kept]]` row's `public` field.
+    pub public: Option<Public>,
     pub why: String,
+}
+
+/// J103-UM5 (owner ruling 2026-12-13): what the Python PUBLIC name of a kept export is. The kept
+/// body itself is private (`_js_kept_<name>`): no Python public name is async.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Public {
+    /// `public = "boundary"`: the public name is a sync `def` that crosses into the private kept
+    /// body through `_js_run_sync`, generated beside it.
+    Boundary,
+    /// `public = "none"`: no public name is emitted.
+    None,
 }
 
 /// J103-UM3: an `[[async_callback]]` row: parameter `param` of the registration adapter `name` of
@@ -186,6 +204,7 @@ struct FileCallbackRow {
 struct FileAsyncRow {
     module: String,
     name: String,
+    public: Option<String>,
     why: String,
 }
 
@@ -356,10 +375,29 @@ impl Host {
                         "{label}: declared twice (a function is kept or a boundary, not both)"
                     ));
                 }
+                // J103-UM5: `public` is an `[[async_kept]]` row's, one of two words.
+                let public = match (table, r.public.as_deref()) {
+                    (_, None) => None,
+                    ("async_kept", Some("boundary")) => Some(Public::Boundary),
+                    ("async_kept", Some("none")) => Some(Public::None),
+                    ("async_kept", Some(other)) => {
+                        return Err(format!(
+                            "{label}: public must be \"boundary\" or \"none\", not \"{other}\""
+                        ));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{label}: public is a field of async_kept rows (a boundary is the public sync name itself)"
+                        ));
+                    }
+                };
                 // J103-UM4: `Class.method` of an adapter class row: kept only, a method the row
-                // lists, an `async def` inside the class in the adapter module.
+                // lists, an `async def` inside the class in the adapter module. J103-UM5: with
+                // `public`, the class is a compiled one seen from another compile call: its kept
+                // body is the generated `_js_kept_<method>`, which the adapter module's text need
+                // not spell.
                 if let Some((class, method)) = r.name.split_once('.')
-                    && let Some(a) = self.adapters.import(&r.module, class)
+                    && let Some(a) = self.adapters.ending(&r.module, class)
                     && let AdapterKind::Class(methods) | AdapterKind::ImportedClass(methods) =
                         &a.kind
                 {
@@ -372,14 +410,14 @@ impl Host {
                         ));
                     }
                     let source = self.adapter_source.as_deref().unwrap_or("");
-                    if !class_defines_async(source, &a.py_name, method) {
+                    if public.is_none() && !class_defines_async(source, &a.py_name, method) {
                         return Err(format!(
                             "{label}: the adapter module's class {} defines no async def {method}(...)",
                             a.py_name
                         ));
                     }
                 }
-                if let Some(a) = self.adapters.import(&r.module, &r.name) {
+                if let Some(a) = self.adapters.ending(&r.module, &r.name) {
                     if table == "async_boundary" {
                         return Err(format!("{label}: an adapter cannot be a boundary"));
                     }
@@ -388,17 +426,18 @@ impl Host {
                             "{label}: its adapter row needs kind function and promise = true"
                         ));
                     }
-                    let def = format!("async def {}(", a.py_name);
                     let source = self.adapter_source.as_deref().unwrap_or("");
-                    if !source.lines().any(|l| l.starts_with(&def)) {
+                    if !defines_async(source, &a.py_name) {
                         return Err(format!(
-                            "{label}: the adapter module defines no top-level {def}...)"
+                            "{label}: the adapter module defines no top-level async def {}(...)",
+                            a.py_name
                         ));
                     }
                 }
                 let row = AsyncRow {
                     module: r.module,
                     name: r.name,
+                    public,
                     why: r.why,
                 };
                 if table == "async_kept" {
@@ -406,6 +445,24 @@ impl Host {
                 } else {
                     self.async_boundary.push(row);
                 }
+            }
+        }
+        // J103-UM5: a function adapter whose Python is an `async def` answers a coroutine: only a
+        // kept row makes compiled code await it. Without one (the exporter's row out of sight of
+        // this host file, say) an erased call would drop the coroutine: refused, not guessed.
+        let source = self.adapter_source.as_deref().unwrap_or("");
+        for a in &self.adapters.rows {
+            let Some(module) = a.module.as_deref() else {
+                continue;
+            };
+            if a.kind == AdapterKind::Function
+                && defines_async(source, &a.py_name)
+                && !self.kept_adapter(Some(module), &a.name)
+            {
+                return Err(format!(
+                    "adapter {} of {module}: the adapter module defines async def {}(...) and no async_kept row names it (an erased call would drop its coroutine: give it the row, or for a kept export compiled in another call the exporter's row)",
+                    a.name, a.py_name
+                ));
             }
         }
         Ok(())
@@ -450,23 +507,23 @@ impl Host {
         Ok(())
     }
 
-    /// J103-UM4: whether `name` (`Class.method`) names a method of an adapter class row of
-    /// `module`.
-    pub fn adapter_method(&self, module: &str, name: &str) -> bool {
-        name.split_once('.').is_some_and(|(class, method)| {
-            self.adapters.import(module, class).is_some_and(|a| {
-                matches!(&a.kind, AdapterKind::Class(m) | AdapterKind::ImportedClass(m)
+    /// J103-UM4: the adapter class row a row naming `name` (`Class.method`) of `module` names,
+    /// when that row lists the method (J103-UM5: its module ends with `module`).
+    pub fn adapter_method(&self, module: &str, name: &str) -> Option<Adapter> {
+        let (class, method) = name.split_once('.')?;
+        self.adapters.ending(module, class).filter(|a| {
+            matches!(&a.kind, AdapterKind::Class(m) | AdapterKind::ImportedClass(m)
                     if m.iter().any(|x| x == method))
-            })
         })
     }
 
-    /// J103-UM1: whether an `[[async_kept]]` row names the adapter `name` of `module`.
+    /// J103-UM1: whether an `[[async_kept]]` row names the adapter `name` of `module` (J103-UM5:
+    /// `module` ends with the row's, as a compiled module's display path does).
     pub fn kept_adapter(&self, module: Option<&str>, name: &str) -> bool {
         module.is_some_and(|m| {
             self.async_kept
                 .iter()
-                .any(|r| r.module == m && r.name == name)
+                .any(|r| m.ends_with(r.module.as_str()) && r.name == name)
         })
     }
 
@@ -481,6 +538,12 @@ impl Host {
     pub fn shipped(&self, text: &str) -> String {
         crate::shipped(text, &self.shipped_note)
     }
+}
+
+/// J103-UM1: the adapter module `source` defines a top-level `async def <py_name>(`.
+fn defines_async(source: &str, py_name: &str) -> bool {
+    let def = format!("async def {py_name}(");
+    source.lines().any(|l| l.starts_with(&def))
 }
 
 /// J103-UM4: the adapter module `source` defines `async def <method>(` in the body of the

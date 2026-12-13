@@ -595,6 +595,24 @@ fn dict_read(object: &Py, key: &str) -> Option<Py> {
 /// J103-UM1: `await` of a kept function where the caller is neither kept nor a boundary.
 const KEPT_IN_ERASED_REFUSAL: &str = "await of a kept async function in an erased function (give the caller an async_kept or an async_boundary row)";
 
+/// J103-UM5: the same, for a kept export of another compiled module: UM1's sentence, naming it.
+fn kept_import_in_erased(module: &str) -> String {
+    format!(
+        "await of a kept async function of {module} in an erased function (give the caller an async_kept or an async_boundary row)"
+    )
+}
+
+/// J103-UM5: a kept export re-exported: the module that awaits it must import it from the module
+/// its row names, where the compiler sees the row.
+const KEPT_RE_EXPORT_REFUSAL: &str = "re-export of a kept async function (a module that awaits it imports it from the module that declares it)";
+
+/// J103-UM5: the private Python name of a kept body whose TypeScript name is public: `py` is the
+/// name the function or method would have had. ONE convention for functions and methods (J103-UM4
+/// uses it for `private` methods).
+pub fn kept_py_name(py: &str) -> String {
+    format!("_js_kept_{py}")
+}
+
 /// J103-UM1: a kept function called but not awaited (held, returned, or called from sync code).
 const KEPT_UNAWAITED_REFUSAL: &str = "call of a kept async function anywhere but as the operand of await in a kept or boundary function";
 
@@ -810,6 +828,10 @@ pub struct ModuleExports {
     /// importing one must await every call of it, as this module must (SUBSET.md, *Async
     /// functions*).
     pub asyncs: HashSet<String>,
+    /// J103-UM5 (owner ruling 2026-12-13): the module's EXPORTED functions an `[[async_kept]]` row
+    /// names, by source name -> the private Python name of the kept body (`kept_py_name`). A
+    /// module importing one imports that name and awaits it for real.
+    pub kept: HashMap<String, String>,
     /// J103-U5: each name the module binds to a class (its own, or imported from a compiled
     /// module or a class adapter row), by key (`class_keys`).
     pub class_keys: BTreeMap<String, String>,
@@ -941,6 +963,13 @@ pub struct ModuleCtx {
     /// J103-UM4: the kept methods declared `private`: `_js_kept_<name>` in Python, so no Python
     /// public name becomes async (mixed mode 2).
     pub private_kept: HashSet<(String, String)>,
+    /// J103-UM5: this module's exported kept functions, by source name: whether a sync wrapper
+    /// keeps the Python public name (`public = "boundary"`) or no public name is emitted
+    /// (`public = "none"`). The kept body is `_js_kept_<name>` either way.
+    pub kept_public: HashMap<String, bool>,
+    /// J103-UM5: the kept PUBLIC methods of exported classes of the call, as (class key, method),
+    /// with the same flag: `_js_kept_<name>` in Python, called through `_js_invoke_kept`.
+    pub public_kept: HashMap<(String, String), bool>,
     /// J103-UM4: held fields, by name: the class keys whose constructor stores a parameter
     /// annotated Promise-callable there, for its kept methods to await.
     pub held_fields: HashMap<String, HashSet<String>>,
@@ -1126,6 +1155,9 @@ pub struct Lowerer<'s> {
     /// J103-UM1: the names (module functions and imported adapters) a call of which runs a kept
     /// function: an `async def` in Python, a coroutine until awaited.
     kept_callees: HashSet<String>,
+    /// J103-UM5: the kept exports of other compiled modules imported here: local name -> the
+    /// module's display path.
+    kept_imports: HashMap<String, String>,
     /// J103-UM1: the mode `function_body` gives the next module function it lowers.
     next_mode: AsyncMode,
     /// J103-UM1: the innermost module function in a mode other than `Erased`: its mode, its
@@ -1458,6 +1490,7 @@ impl<'s> Lowerer<'s> {
             cur_class: None,
             in_kept_method: false,
             kept_callees: HashSet::new(),
+            kept_imports: HashMap::new(),
             next_mode: AsyncMode::Erased,
             async_fn: None,
             async_concurrent: false,
@@ -2025,7 +2058,13 @@ impl<'s> Lowerer<'s> {
         kept: bool,
         held: Option<&BTreeSet<usize>>,
     ) {
-        let Some(flags) = self.ctx.promise_params.get(callee).cloned() else {
+        // J103-UM5: an import bound under another name (`import { render as r }`) is the
+        // function its module declares.
+        let declared = self
+            .imported_from
+            .get(callee)
+            .map_or(callee, |(_, name)| name.as_str());
+        let Some(flags) = self.ctx.promise_params.get(declared).cloned() else {
             return;
         };
         for (at, (arg, ok)) in args.iter().zip(flags).enumerate() {
@@ -2367,7 +2406,24 @@ impl<'s> Lowerer<'s> {
                 }
                 Declaration::FunctionDeclaration(f) => {
                     if let Some(id) = &f.id {
-                        self.declare_global(id.name.as_str(), exported, id.span);
+                        // J103-UM5: an exported kept function is bound to its private kept body;
+                        // the public name is a sync wrapper (`public = "boundary"`) or absent.
+                        if let (true, Some(&wrapper)) =
+                            (f.r#async, self.ctx.kept_public.get(id.name.as_str()))
+                        {
+                            let name = id.name.as_str();
+                            let public = py_name(name, true, false);
+                            let kept = kept_py_name(&public);
+                            self.claim(name, &kept, id.span);
+                            if wrapper {
+                                let owner = format!("{name} (its public sync name)");
+                                self.claim(&owner, &public, id.span);
+                                self.exports.push(public);
+                            }
+                            self.globals.insert(name.to_string(), kept);
+                        } else {
+                            self.declare_global(id.name.as_str(), exported, id.span);
+                        }
                         let public = exported || listed.contains(id.name.as_str());
                         self.add_sig(id.name.as_str(), public, &f.params, id.span);
                         // J89-4a: a generator has one body, untyped (a guarded entry would have
@@ -2728,7 +2784,20 @@ impl<'s> Lowerer<'s> {
         };
         if !sig.typed() {
             self.typed = false;
+            let def_at = out.len();
             self.function_body(&sig.py, source, &[], None, ret(false), out);
+            // J103-UM5: an exported kept function runs work at once (another module's kept body
+            // or a host may await it beside other work, as a kept method), and its public name,
+            // when its row keeps one, is a sync `def` crossing into the kept body.
+            if mode == AsyncMode::Kept
+                && let Some(&wrapper) = self.ctx.kept_public.get(src)
+            {
+                self.observed.concurrent.insert(src.to_string());
+                if wrapper {
+                    let public = py_name(src, true, false);
+                    out.extend(sync_wrapper(&out[def_at], &sig.py, &public, ""));
+                }
+            }
             return;
         }
         let wrapped = self.is_wrapped(src);
@@ -6856,7 +6925,22 @@ impl<'s> Lowerer<'s> {
                         *n += 1;
                         Py::atom(format!("_js_run_sync({})", value.code))
                     }
-                    _ => self.refuse(a.span, KEPT_IN_ERASED_REFUSAL),
+                    _ => {
+                        // J103-UM5: a kept export of another module is named by its module.
+                        let from = match strip(&a.argument) {
+                            Expression::CallExpression(c) => match strip(&c.callee) {
+                                Expression::Identifier(id) if !self.is_scoped(id.name.as_str()) => {
+                                    self.kept_imports.get(id.name.as_str()).cloned()
+                                }
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        match from {
+                            Some(module) => self.refuse(a.span, kept_import_in_erased(&module)),
+                            None => self.refuse(a.span, KEPT_IN_ERASED_REFUSAL),
+                        }
+                    }
                 }
             }
             Expression::YieldExpression(y) => self.refuse(y.span, "yield"),
@@ -8495,12 +8579,23 @@ impl<'s> Lowerer<'s> {
                 if self
                     .ctx
                     .private_kept
-                    .contains(&(key.clone(), name.to_string())) =>
+                    .contains(&(key.clone(), name.to_string()))
+                    || self
+                        .ctx
+                        .public_kept
+                        .contains_key(&(key.clone(), name.to_string())) =>
             {
-                format!("_js_kept_{name}")
+                kept_py_name(name)
             }
             _ => name.to_string(),
         }
+    }
+
+    /// J103-UM5: some class of the call emits its kept method `name` under the private name
+    /// (a public method of an exported class): a kept call of `.name` goes through
+    /// `_js_invoke_kept`, which finds the body under either name on the receiver's class.
+    fn kept_by_private_name(&self, name: &str) -> bool {
+        self.ctx.public_kept.keys().any(|(_, n)| n == name)
     }
 
     /// J103-UM4: the class key (`<module>#<Class>`) of a class name in scope here.
@@ -8537,6 +8632,16 @@ impl<'s> Lowerer<'s> {
         // J103-UM4: a kept method runs work at once (`in_kept_method`), so does a kept body that
         // awaits one.
         if matches!(strip(callee), Expression::StaticMemberExpression(_)) && self.in_kept() {
+            self.note_concurrent();
+            return;
+        }
+        // J103-UM5: a kept export of another module runs work at once (as a kept method), so
+        // does a kept body that awaits one.
+        if let Expression::Identifier(id) = strip(callee)
+            && !self.is_scoped(id.name.as_str())
+            && self.kept_imports.contains_key(id.name.as_str())
+            && self.in_kept()
+        {
             self.note_concurrent();
             return;
         }
@@ -9205,6 +9310,21 @@ impl<'s> Lowerer<'s> {
                     let Some(args) = self.args(&c.arguments, None, false) else {
                         return Py::atom("None");
                     };
+                    // J103-UM5: a kept public method of an exported class (a subclass may keep
+                    // its own under either name): the receiver's class decides at the call.
+                    if self.kept_by_private_name(method)
+                        && self.cur_class.as_ref().is_some_and(|key| {
+                            !self
+                                .ctx
+                                .private_kept
+                                .contains(&(key.clone(), method.to_string()))
+                        })
+                        && self.is_kept_callee(&c.callee)
+                    {
+                        let mut all = vec!["self".to_string(), py_str(method)];
+                        all.extend(args);
+                        return Py::atom(format!("_js_invoke_kept({})", all.join(", ")));
+                    }
                     let py = self.method_py(method);
                     return Py::atom(format!("self.{py}({})", args.join(", ")));
                 }
@@ -9340,7 +9460,15 @@ impl<'s> Lowerer<'s> {
                         };
                         let mut all = vec![receiver.code, py_str(method)];
                         all.extend(args);
-                        return Py::atom(format!("_js_invoke({})", all.join(", ")));
+                        // J103-UM5: a kept call some class answers under its private name.
+                        let helper = if self.kept_by_private_name(method)
+                            && self.is_kept_callee(&c.callee)
+                        {
+                            "_js_invoke_kept"
+                        } else {
+                            "_js_invoke"
+                        };
+                        return Py::atom(format!("{helper}({})", all.join(", ")));
                     }
                     let construct = format!("builtin method .{method}");
                     return self.refuse(c.span, construct);
@@ -10691,11 +10819,25 @@ impl<'s> Lowerer<'s> {
                     self.refuse(s.span, construct);
                     continue;
                 };
-                let (py, entry) = renamed_py(imported, local, py, is_class);
+                // J103-UM5: a kept export is imported under its private name (the kept body):
+                // awaited for real from a kept body, crossed into from a boundary.
+                let kept = module.kept.get(imported).cloned();
+                let (py, entry) = match &kept {
+                    Some(k) if imported == local => (k.clone(), k.clone()),
+                    Some(k) => {
+                        let alias = kept_py_name(&py_name(local, true, false));
+                        (alias.clone(), format!("{k} as {alias}"))
+                    }
+                    None => renamed_py(imported, local, py, is_class),
+                };
                 self.claim(local, &py, s.span);
                 if let Some(path) = &resolved {
                     self.imported_from
                         .insert(local.to_string(), (path.clone(), imported.to_string()));
+                    if kept.is_some() {
+                        self.kept_callees.insert(local.to_string());
+                        self.kept_imports.insert(local.to_string(), path.clone());
+                    }
                 }
                 let cyclic = resolved
                     .as_ref()
@@ -10894,6 +11036,10 @@ impl<'s> Lowerer<'s> {
                     self.refuse(specifier.span, construct);
                     continue;
                 };
+                if module.kept.contains_key(local) {
+                    self.refuse(specifier.span, KEPT_RE_EXPORT_REFUSAL);
+                    continue;
+                }
                 let cyclic = resolved
                     .as_ref()
                     .is_some_and(|path| self.ctx.cyclic_imports.contains(path));
@@ -10939,6 +11085,11 @@ impl<'s> Lowerer<'s> {
             let local = specifier.local.name();
             if specifier.exported.name() != local {
                 self.refuse(specifier.span, "renamed export");
+                continue;
+            }
+            // J103-UM5: an imported kept export listed here would publish its private kept body.
+            if self.kept_imports.contains_key(local.as_str()) {
+                self.refuse(specifier.span, KEPT_RE_EXPORT_REFUSAL);
                 continue;
             }
             match self.globals.get(local.as_str()) {
@@ -11391,6 +11542,7 @@ impl<'s> Lowerer<'s> {
                 "    {def} {py}({}){returns}:",
                 signature.join(", ")
             ));
+            let method_def_at = out.len() - 1;
             self.param_defaults(&f.params, 2, out);
             self.hoist_params(&f.params, 2, out);
             self.block(statements, 2, out);
@@ -11410,6 +11562,12 @@ impl<'s> Lowerer<'s> {
             }
             if mode == AsyncMode::Kept {
                 self.unobserved_at_end();
+            }
+            // J103-UM5: the public name of a kept public method of an exported class, when its
+            // row keeps one: a sync `def` crossing into the private kept body.
+            if mode == AsyncMode::Kept && self.ctx.public_kept.get(&row) == Some(&true) {
+                let wrapper = sync_wrapper(&out[method_def_at], &py, &key, "    ");
+                out.extend(wrapper.into_iter().skip(1));
             }
             (self.async_fn, self.async_concurrent, self.in_kept_method) = saved_async;
             self.cur_fn = saved_fn;
@@ -12239,6 +12397,8 @@ pub struct TopFunction {
     pub is_async: bool,
     /// `export function`, or named in an `export { ... }` list.
     pub exported: bool,
+    /// J103-UM5: exported only through an `export { ... }` list.
+    pub listed: bool,
 }
 
 /// J103-UM1: the module's top-level function declarations, by source name.
@@ -12267,11 +12427,43 @@ pub fn top_functions(program: &Program<'_>) -> HashMap<String, TopFunction> {
                     span: f.span,
                     is_async: f.r#async,
                     exported: exported || listed.contains(id.name.as_str()),
+                    listed: !exported && listed.contains(id.name.as_str()),
                 },
             );
         }
     }
     out
+}
+
+/// J103-UM5: the sync `def` that keeps a kept export's public name: `def_line` is the kept body's
+/// `async def` line (`<indent>async def <kept>(<params>):`), `public` the name, and the lines
+/// answered follow the kept body (two blank lines first; a method's caller skips one). A method
+/// (`indent` four spaces) reaches its kept body through `self`.
+fn sync_wrapper(def_line: &str, kept: &str, public: &str, indent: &str) -> Vec<String> {
+    let open = def_line.find('(').map_or(0, |i| i + 1);
+    let close = def_line.rfind("):").unwrap_or(def_line.len());
+    let params = &def_line[open..close];
+    let method = !indent.is_empty();
+    let bare: Vec<&str> = params
+        .split(", ")
+        .filter(|p| !p.is_empty())
+        .map(|p| p.split('=').next().unwrap_or(p))
+        .skip(usize::from(method))
+        .collect();
+    let target = if method {
+        format!("self.{kept}")
+    } else {
+        kept.to_string()
+    };
+    vec![
+        String::new(),
+        String::new(),
+        format!("{indent}def {public}({params}):"),
+        format!(
+            "{indent}    return _js_run_sync({target}({}))",
+            bare.join(", ")
+        ),
+    ]
 }
 
 /// J103-UM4: a builtin (an array's, a string's, a Map's, ...) declares a method `name`, so a call
@@ -12291,6 +12483,8 @@ pub struct TopMethod {
     pub private: bool,
     /// Its class is `export class`, or named in an `export { ... }` list.
     pub class_exported: bool,
+    /// J103-UM5: its class is exported only through an `export { ... }` list.
+    pub class_listed: bool,
 }
 
 /// J103-UM4: the methods of the module's top-level classes, by `Class.method`.
@@ -12331,6 +12525,7 @@ pub fn top_methods(program: &Program<'_>) -> HashMap<String, TopMethod> {
                         .accessibility
                         .is_some_and(|a| a != TSAccessibility::Public),
                     class_exported,
+                    class_listed: !exported && class_exported,
                 },
             );
         }

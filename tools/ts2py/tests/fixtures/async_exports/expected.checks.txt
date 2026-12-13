@@ -1,0 +1,11 @@
+host loop [(True, 'MainThread')]
+cancel ('cancelled', True, []) registered propose, registered status, registered tick, host request c1, render approve notes, sampling ask notes, sample notes, createMessage draft one skill | notes, render end notes
+error ('FixtureError', 'unknown prompt bad', True, None) registered propose, registered status, registered tick
+error ('_JsTypeError', 'action must be a string', True, None) registered propose, registered status, registered tick
+async public names 0 [] ['_js_kept_render', '_js_kept_status', 'render'] ['_js_kept_count', '_js_kept_draft', '_js_kept_improve', 'draft', 'improve'] ['_js_kept_ask', 'ask'] []
+wrappers [True, True, True, True, True, True, True] [True, True, True, True, True, True, True] [True, True, True, True, True, True, True] [True, True, True, True, True, True, True] installed n by sampling: async n
+wrapper errors [('Boom', 'x', True, True), ('Boom', 'x', True, True), ('Unreachable', 'the client did not declare sampling', False, True), ('Unreachable', 'the client did not declare sampling', False, True), ('_JsTypeError', 'action must be a string', False, True), ('_JsTypeError', 'action must be a string', False, True), ('Boom', 'x', True, True), ('Boom', 'x', True, True)]
+wrapper errors in loop [('Boom', 'x', True, True), ('Boom', 'x', True, True), ('Unreachable', 'the client did not declare sampling', False, True), ('Unreachable', 'the client did not declare sampling', False, True), ('_JsTypeError', 'action must be a string', False, True), ('_JsTypeError', 'action must be a string', False, True), ('Boom', 'x', True, True), ('Boom', 'x', True, True)]
+wrapper in host callback (('installed n by sampling: sync n', 'MainThread'), ['MainThread']) render approve n, sampling ask n, draft logged sampling, render end n
+python subclasses fake n kept fake n kept fake u ('TypeError', 'ts2py: .ask() on Duck is outside the subset') draft logged sampling, draft logged sampling
+left behind ['MainThread'] [] []

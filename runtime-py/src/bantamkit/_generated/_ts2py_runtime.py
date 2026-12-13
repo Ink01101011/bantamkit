@@ -2271,6 +2271,34 @@ def _js_invoke(receiver, name, *args):
     raise _js_outside(name, receiver)
 
 
+def _js_invoke_kept(receiver, name, *args):
+    if isinstance(receiver, _JS_OBJECT_CLASS) and name in _js_class_names(
+        type(receiver), "_js_own_methods"
+    ):
+        kept = "_js_kept_" + name
+        method = name
+        for cls in type(receiver).__mro__:
+            names = cls.__dict__
+            if kept in names:
+                method = kept
+                break
+            if name in names:
+                break
+        answer = getattr(receiver, method)(*args)
+        import asyncio
+
+        if asyncio.iscoroutine(answer):
+            return answer
+        return _js_kept_value(answer)
+    if receiver is None or receiver is _JS_UNDEFINED:
+        raise TypeError(f"Cannot read properties of {_js_str(receiver)} (reading '{name}')")
+    raise _js_outside(name, receiver)
+
+
+async def _js_kept_value(value):
+    return value
+
+
 def _js_dispatch(receiver, name, builtin, *args):
     if type(receiver) is list:
         return builtin(receiver, *args)

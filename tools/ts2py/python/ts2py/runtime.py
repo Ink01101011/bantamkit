@@ -2727,6 +2727,41 @@ def _js_invoke(receiver, name, *args):
     raise _js_outside(name, receiver)
 
 
+def _js_invoke_kept(receiver, name, *args):
+    """J103-UM5: `receiver.name(...args)` for a kept method some compiled class answers under its
+    private name (`_js_kept_<name>`: a public method of an exported class, whose Python public
+    name is a sync wrapper or absent). The class nearest the receiver's own that defines either
+    name answers: with its private kept body, else with its method under the public name (a class
+    whose kept method keeps its name, or a hand-written override). The answer is always a
+    coroutine: what a sync override answers is wrapped, as JS awaits a value that is no promise."""
+    if isinstance(receiver, _JS_OBJECT_CLASS) and name in _js_class_names(
+        type(receiver), "_js_own_methods"
+    ):
+        kept = "_js_kept_" + name
+        method = name
+        for cls in type(receiver).__mro__:
+            names = cls.__dict__
+            if kept in names:
+                method = kept
+                break
+            if name in names:
+                break
+        answer = getattr(receiver, method)(*args)
+        import asyncio
+
+        if asyncio.iscoroutine(answer):
+            return answer
+        return _js_kept_value(answer)
+    if receiver is None or receiver is _JS_UNDEFINED:
+        raise TypeError(f"Cannot read properties of {_js_str(receiver)} (reading '{name}')")
+    raise _js_outside(name, receiver)
+
+
+async def _js_kept_value(value):
+    """J103-UM5: the coroutine of a kept method's answer that was no coroutine."""
+    return value
+
+
 def _js_dispatch(receiver, name, builtin, *args):
     """`receiver.name(...args)` where a compiled class and a builtin both declare `name`: an
     instance of such a class runs its own method, anything else the builtin, as JS's lookup

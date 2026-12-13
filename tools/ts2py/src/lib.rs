@@ -195,22 +195,25 @@ pub fn compile_modules(
     };
     ctx.class_methods
         .extend(options.host.adapters.class_methods().map(str::to_string));
-    // J103-UM1: the adapter functions kept async.
+    // J103-UM1: the adapter functions kept async. J103-UM5: an adapter whose module ends with the
+    // row's is the row's function seen from a call that does not compile its module.
     for row in &options.host.async_kept {
-        if options
-            .host
-            .adapters
-            .import(&row.module, &row.name)
-            .is_some()
-        {
-            ctx.kept_adapters
-                .insert((row.module.clone(), row.name.clone()));
+        for a in &options.host.adapters.rows {
+            if a.kind == adapters::AdapterKind::Function
+                && a.name == row.name
+                && let Some(m) = a.module.as_deref()
+                && m.ends_with(row.module.as_str())
+            {
+                ctx.kept_adapters.insert((m.to_string(), a.name.clone()));
+            }
         }
     }
     // J103-UM4: the kept and boundary methods, and the kept ones declared `private`.
     ctx.kept_methods = method_rows.kept;
     ctx.boundary_methods = method_rows.boundary;
     ctx.private_kept = method_rows.private;
+    // J103-UM5: the kept public methods of exported classes (their body is `_js_kept_<name>`).
+    ctx.public_kept = method_rows.public;
     // J103-UM3: the registration adapters' host-callback parameters.
     for row in &options.host.async_callback {
         ctx.callback_adapters
@@ -238,6 +241,19 @@ pub fn compile_modules(
         }
         stems.push(stem.clone());
         let (names, methods, private) = lower::scan_module(program);
+        // J103-UM5: the exported functions kept async, each under its private Python name.
+        let kept_exports: HashMap<String, String> = async_rows
+            .get(*display_path)
+            .map(|rows| {
+                rows.public
+                    .keys()
+                    .filter_map(|name| {
+                        let (py, _) = names.get(name)?;
+                        Some((name.clone(), lower::kept_py_name(py)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         // J103-U5 (row 4): the exported classes' method names, by module, for the reads.
         exported_methods.insert(display_path.to_string(), methods.clone());
         ctx.class_methods.extend(methods);
@@ -254,6 +270,7 @@ pub fn compile_modules(
                 rets: HashMap::new(),
                 error_classes: HashSet::new(),
                 asyncs: lower::async_names(program),
+                kept: kept_exports,
                 class_keys: Default::default(),
                 fn_decls: HashMap::new(),
             },
@@ -449,9 +466,10 @@ pub fn compile_modules(
                 .map(|r| r.name.clone())
                 .collect();
             // J103-UM1: the functions of this module kept async or crossing into one.
-            if let Some((kept, boundary)) = async_rows.get(*display_path) {
-                module_ctx.kept_fns = kept.clone();
-                module_ctx.boundary_fns = boundary.clone();
+            if let Some(rows) = async_rows.get(*display_path) {
+                module_ctx.kept_fns = rows.kept.clone();
+                module_ctx.boundary_fns = rows.boundary.clone();
+                module_ctx.kept_public = rows.public.clone();
             }
             // J103-U4: the classes of this module a `[[python_args]]` row names.
             module_ctx.python_args = options
@@ -827,22 +845,42 @@ fn check_promise_rows(host: &Host, errors: &mut Vec<String>) {
 
 /// J103-UM1 (owner ruling 2026-12-12, mixed mode 1 and 2): each `[[async_kept]]` /
 /// `[[async_boundary]]` row whose module is compiled in this call (its display path ends with the
-/// row's `module`; a row naming an adapter is `host.rs`'s) names a top-level function of it that
-/// is `async` in TypeScript; a kept one is not exported (no Python public name becomes async).
-/// Answers, per module, the kept and the boundary function names. A row whose module is not in
-/// the call is not checked here (a host compiles its modules in several calls, as for
-/// `[[rebound]]`).
-type AsyncRows = HashMap<String, (HashSet<String>, HashSet<String>)>;
+/// row's `module`) names a top-level function of it that is `async` in TypeScript. J103-UM5 (owner
+/// ruling 2026-12-13): a kept one may be exported, and then its row says what the Python public
+/// name is (`public`): the kept body is private either way, so no Python public name becomes
+/// async. Answers, per module, the kept and the boundary function names. A row whose module is
+/// not in the call is not checked here (a host compiles its modules in several calls, as for
+/// `[[rebound]]`): there the function reaches compiled code as an adapter row, which `host.rs`
+/// holds to the same row.
+type AsyncRows = HashMap<String, ModuleRows>;
+
+/// J103-UM1: one module's kept and boundary functions; J103-UM5: its exported kept functions,
+/// each with whether a sync wrapper keeps its Python public name (`public = "boundary"`).
+#[derive(Default)]
+struct ModuleRows {
+    kept: HashSet<String>,
+    boundary: HashSet<String>,
+    public: HashMap<String, bool>,
+}
 
 /// J103-UM4: the method rows of `[[async_kept]]` / `[[async_boundary]]`, each as (class key
 /// `<module>#<Class>`, method): kept (a compiled class's or an adapter class's), boundary, and
-/// the kept ones declared `private`.
+/// the kept ones declared `private`. J103-UM5: the kept public methods of exported classes, each
+/// with whether a sync wrapper keeps its Python public name.
 #[derive(Default)]
 struct MethodRows {
     kept: HashSet<(String, String)>,
     boundary: HashSet<(String, String)>,
     private: HashSet<(String, String)>,
+    public: HashMap<(String, String), bool>,
 }
+
+/// J103-UM5: the refusals of a `public` field that is missing or has nothing to decide.
+const KEPT_EXPORT_NO_PUBLIC: &str = "async_kept row for an exported function with no public field (no Python public name becomes async: public = \"boundary\" keeps the name as a sync def over the private kept body, public = \"none\" emits no public name)";
+const KEPT_METHOD_NO_PUBLIC: &str = "async_kept row for a public method of an exported class with no public field (no Python public name becomes async: public = \"boundary\" keeps the name as a sync def over the private kept body, public = \"none\" emits no public name)";
+const KEPT_PRIVATE_PUBLIC: &str = "async_kept row with a public field for a function that is not exported (it has no Python public name)";
+const KEPT_PRIVATE_METHOD_PUBLIC: &str = "async_kept row with a public field for a method that is private or whose class is not exported (it has no Python public name)";
+const KEPT_LISTED_EXPORT: &str = "async_kept row for a function or a class exported through an export list (export it where it is declared)";
 
 fn check_async_rows(
     sources: &[(&str, &str)],
@@ -851,28 +889,37 @@ fn check_async_rows(
     methods: &mut MethodRows,
     errors: &mut Vec<String>,
 ) -> AsyncRows {
+    use host::Public;
     let mut out: AsyncRows = HashMap::new();
-    // J103-UM4: an adapter class's kept method (checked by `host.rs`).
+    // J103-UM4: an adapter class's kept method (checked by `host.rs`), keyed by the adapter
+    // row's own module. J103-UM5: with `public`, a compiled class seen from another call.
     for row in &host.async_kept {
-        if host.adapter_method(&row.module, &row.name)
+        if let Some(a) = host.adapter_method(&row.module, &row.name)
             && let Some((class, method)) = row.name.split_once('.')
         {
-            methods
-                .kept
-                .insert((format!("{}#{class}", row.module), method.to_string()));
+            let key = (
+                format!("{}#{class}", a.module.as_deref().unwrap_or("")),
+                method.to_string(),
+            );
+            if let Some(public) = row.public {
+                methods
+                    .public
+                    .insert(key.clone(), public == Public::Boundary);
+            }
+            methods.kept.insert(key);
         }
     }
     let rows = host
         .async_kept
         .iter()
         .map(|r| (true, r))
-        .chain(host.async_boundary.iter().map(|r| (false, r)))
-        .filter(|(_, r)| {
-            host.adapters.import(&r.module, &r.name).is_none()
-                && !host.adapter_method(&r.module, &r.name)
-        });
+        .chain(host.async_boundary.iter().map(|r| (false, r)));
     for (kept, row) in rows {
         let table = if kept { "async_kept" } else { "async_boundary" };
+        // The row names an adapter too: a module of the call that does not declare the name is
+        // not the row's (the adapter's module is the one compiled elsewhere).
+        let adapter = host.adapters.ending(&row.module, &row.name).is_some()
+            || host.adapter_method(&row.module, &row.name).is_some();
         for ((display_path, source), program) in sources.iter().zip(programs) {
             if !display_path.ends_with(row.module.as_str()) {
                 continue;
@@ -881,12 +928,15 @@ fn check_async_rows(
             if let Some((class, method)) = row.name.split_once('.') {
                 let found = lower::top_methods(program);
                 let Some(m) = found.get(&row.name) else {
-                    errors.push(format!(
-                        "{display_path}:1:1: unsupported {table} row naming no method of a top-level class of the module: {}",
-                        row.name
-                    ));
+                    if !adapter {
+                        errors.push(format!(
+                            "{display_path}:1:1: unsupported {table} row naming no method of a top-level class of the module: {}",
+                            row.name
+                        ));
+                    }
                     continue;
                 };
+                let public_method = m.class_exported && !m.private;
                 let construct = if !m.instance {
                     format!(
                         "{table} row for a static method, an accessor or a constructor (rows name instance methods)"
@@ -895,13 +945,22 @@ fn check_async_rows(
                     format!("{table} row for a method that is not async in TypeScript")
                 } else if kept && lower::is_builtin_method(method) {
                     "async_kept row for a method whose name a builtin method shares (a call on a receiver the compiler cannot type may be either: rename it)".to_string()
-                } else if kept && m.class_exported && !m.private {
-                    "async_kept row for a public method of an exported class (no Python public name becomes async: keep the body in a private kept method and call it from a boundary method)".to_string()
+                } else if kept && public_method && m.class_listed {
+                    KEPT_LISTED_EXPORT.to_string()
+                } else if kept && public_method && row.public.is_none() {
+                    KEPT_METHOD_NO_PUBLIC.to_string()
+                } else if kept && !public_method && row.public.is_some() {
+                    KEPT_PRIVATE_METHOD_PUBLIC.to_string()
                 } else {
                     let key = (format!("{display_path}#{class}"), method.to_string());
                     if kept {
                         if m.private {
                             methods.private.insert(key.clone());
+                        }
+                        if let Some(public) = row.public {
+                            methods
+                                .public
+                                .insert(key.clone(), public == Public::Boundary);
                         }
                         methods.kept.insert(key);
                     } else {
@@ -918,23 +977,33 @@ fn check_async_rows(
             }
             let functions = lower::top_functions(program);
             let Some(f) = functions.get(&row.name) else {
-                errors.push(format!(
-                    "{display_path}:1:1: unsupported {table} row naming no top-level function of the module: {}",
-                    row.name
-                ));
+                if !adapter {
+                    errors.push(format!(
+                        "{display_path}:1:1: unsupported {table} row naming no top-level function of the module: {}",
+                        row.name
+                    ));
+                }
                 continue;
             };
             let construct = if !f.is_async {
                 format!("{table} row for a function that is not async in TypeScript")
-            } else if kept && f.exported {
-                "async_kept row for an exported function (no Python public name becomes async)"
-                    .to_string()
+            } else if kept && f.listed {
+                KEPT_LISTED_EXPORT.to_string()
+            } else if kept && f.exported && row.public.is_none() {
+                KEPT_EXPORT_NO_PUBLIC.to_string()
+            } else if kept && !f.exported && row.public.is_some() {
+                KEPT_PRIVATE_PUBLIC.to_string()
             } else {
                 let entry = out.entry(display_path.to_string()).or_default();
                 if kept {
-                    entry.0.insert(row.name.clone());
+                    entry.kept.insert(row.name.clone());
+                    if let Some(public) = row.public {
+                        entry
+                            .public
+                            .insert(row.name.clone(), public == Public::Boundary);
+                    }
                 } else {
-                    entry.1.insert(row.name.clone());
+                    entry.boundary.insert(row.name.clone());
                 }
                 continue;
             };
