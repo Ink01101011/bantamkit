@@ -1049,10 +1049,9 @@ own errors):
 
 Not in the subset: a registration METHOD (`server.setRequestHandler(...)`; rows name adapter
 functions, so a host puts its SDK's registration and loop-bound calls behind function adapters of
-an uncompiled module); kept methods (an `async` method awaited from a kept body stays erased, so
-a chain that crosses one, such as a drafter's `ask` over an interface, cannot be kept); a
-Promise-callable a kept body stores in an object. A registration through a `node:` namespace
-import (`sdk.onRequest(...)`) is accepted like an imported name.
+an uncompiled module). A registration through a `node:` namespace import (`sdk.onRequest(...)`)
+is accepted like an imported name. Kept methods, and a Promise-callable a kept body hands to a
+constructor, are J103-UM4's (*Kept methods*, below).
 
 **Residual, by design.** (1) How a host starts a handler is the host's: Node's SDK calls it at once
 (it runs to its first `await` where the request arrives); an asyncio or anyio host usually starts
@@ -1062,6 +1061,123 @@ a handler (`CancelledError` crosses the kept chain; `catch` does not take it, `f
 Node cannot cancel a running async function, so there is nothing to compare. (3) mypyc 2.4.1's
 compiled coroutines warn that the (type, exc, tb) signature of `throw()` is deprecated when a
 cancellation passes through them (a `DeprecationWarning`, not a change in what runs).
+
+### Kept methods (J103-UM4)
+
+A row may name an instance method, `Class.method`: an `async` method of a top-level class of the
+module, or of an adapter class row (below). A kept method is an `async def` whose every `await` is
+a real one (`(await _js_await(...))`, UM2's model: a kept method always counts as running work at
+once); a boundary method is a `def` whose `await` of a kept function or method is
+`_js_run_sync(...)`, as a boundary function's.
+
+```toml
+[[async_kept]]
+module = "src/draft.ts"
+name = "SamplingLink.askNow"     # Class.method
+why = "awaits the sampler it holds, on the host's loop"
+
+[[async_boundary]]
+module = "src/draft.ts"
+name = "SamplingDrafter.ask"     # the exported class's public method stays a sync def
+why = "the sync API's entry into the kept link"
+```
+
+**No Python public name becomes async** (owner ruling 2026-12-12, mixed mode 2). A kept row is
+accepted on a method of a class that is not exported, or on a method the class declares
+`private` (the repo's convention: `client.ts`'s `private post`), whose Python name is then
+`_js_kept_<name>` (a leading underscore, so not public, and not a name TypeScript code can
+spell). A public method of an exported class is refused; the shape that works is a private kept
+method holding the body and the public method a boundary that awaits it:
+
+```ts
+export class Counter {
+  async run(turns: number): Promise<number> {      // [[async_boundary]] Counter.run: def run(...)
+    return await this.spin(turns);                  //   return _js_run_sync(self._js_kept_spin(turns))
+  }
+  private async spin(turns: number): Promise<number> { ... }   // [[async_kept]] Counter.spin
+}
+```
+
+**Which class answers a call.** A call `x.m(...)` is a kept call when every implementation of `m`
+that may answer it is kept, and plain when none is:
+
+- on `this`: the class being lowered and its subclasses in the compile set;
+- on a receiver whose declared type is one or more nominal classes (a class with a `private` or
+  `#` member: TypeScript matches it by name, J103-U5): those classes and their subclasses;
+- on any other receiver (an interface, a union, an object type, anything undeclared): every class
+  of the call that declares `m` (TypeScript is structural: any of them may be the receiver),
+  except one that declares it `private`, plus every adapter class row that lists `m`.
+
+Each such class answers with its own `m` or the nearest base's. When some are kept and others are
+not, the call is refused: the receiver's class decides at run time whether Python would get a
+coroutine or a value. A kept method's caller follows UM1's colouring: only a kept or boundary body
+may await it, and a kept body awaits it as a task started at the call (`_js_start`), as JS runs an
+async method to its first `await` at the call.
+
+**A subclass hand-written in Python** is invisible to the compiler: the rule above sees only the
+compile set and the host file. A porter who subclasses a compiled class in Python, or implements
+one of its interfaces there, and passes the object into compiled code must make the override match
+the method's mode: an `async def` when the method is kept (every class of the call keeps it), a
+`def` otherwise; and, for a hand-written class the compiled code calls through an interface, declare
+it as an adapter class row listing the method, with an `[[async_kept]]` row `Class.method` when it
+is an `async def`, so the dispatch counts it.
+
+**Adapter class methods.** `[[async_kept]] name = "Client.complete"` on an adapter class row (kind
+`class` or `imported-class`) needs the row to list the method and the adapter module's class to
+define `async def complete(`; an adapter cannot be a boundary.
+
+**A Promise-callable held by a constructor.** A kept body (a kept function or method, or a host
+callback) may hand a Promise-callable binding to the constructor of a class that stores it,
+`this.f = p` at the top level of the constructor (`p` a parameter typed as a function answering a
+`Promise`), when the class has a kept method. The field `f` is then *held*: it may be read only as
+`this.f` inside that class's kept methods, where `await this.f(...)` is
+`(await _js_await(_js_started(self.f(...))))` as for a binding (UM3-4). Any other read of a field
+of that name in the call (outside the kept methods, on another receiver, in a sync method) is
+refused: there it would be called without awaiting the coroutine. Declare the field and assign it:
+a TypeScript parameter property (`constructor(readonly send: Sampler)`) is not lowered as a field
+(`this.send for a member the class does not declare`).
+
+Proven on `tests/fixtures/async_methods/` (`tests/j103_um4.rs`), shaped like the MCP
+prompt-sampling chain: a registration adapter -> a host callback -> the kept `render`, which hands
+the sampler to `new SamplingLink(sampler)` -> the walk's call through the `Asker` interface,
+`d.askNow(...)` -> the kept method awaiting the held sampler, which awaits the host's
+`createMessage` on the host's loop. Beside it: a second link whose kept method awaits an adapter
+class's kept method; a non-answering link ending the walk; an `Error` subclass overriding an
+erased base method with a kept one (nominal receiver); an exported class whose public method is a
+boundary over a link; an exported class with a private kept method and a public boundary method.
+Node, pure Python and a mypyc build log the same lines over 10 host scenarios and 3 sync-API
+lines. Python alone (`checks.py`): the sampler ran on the host's loop in its thread, through the
+interface call and directly; the host cancelling a handler mid-await through the method and the
+interface call ends it cancelled with nothing left; an error a kept method raises and one an
+adapter class's kept method raises cross as themselves (class and `instanceof`); no public name of
+the module and no public method of an exported class is a coroutine function; the boundary methods
+work with no loop running and inside one; no thread, asyncio report or never-awaited coroutine
+left. Under mypyc the classes stay `native_class=False` (every class ts2py emits is; it emits no
+trait), and a kept method compiles to a compiled coroutine method (`askNow__SamplingLink_obj`).
+
+Refused, one sentence each:
+
+| Refused | Sentence |
+|---|---|
+| a call whose possible receivers' classes keep `m` and do not | `call of async method .<m> that some classes keep and others do not (any of them may be the receiver here: give every implementation an async_kept row, or none)` |
+| the same where an adapter class answers with no kept row | `call of method .<m> that an adapter class answers with no async_kept row while another class keeps it (its Python method is a def: give it the row, and an async def in the adapter module)` |
+| a held field read anywhere but `this.f` in the holder's kept methods | `member holding a Promise-callable binding for a class's kept methods read anywhere but in those kept methods (elsewhere it would be called without awaiting the coroutine)` |
+| a row naming no method of a top-level class of the module | `async_kept row naming no method of a top-level class of the module: <Class.m>` (`async_boundary ...`) |
+| a row on a static method, an accessor or a constructor | `async_kept row for a static method, an accessor or a constructor (rows name instance methods)` |
+| a row on a method that is not `async` | `async_kept row for a method that is not async in TypeScript` |
+| a kept row on a method whose name a builtin method shares (`get`, `map`, ...) | `async_kept row for a method whose name a builtin method shares (a call on a receiver the compiler cannot type may be either: rename it)` |
+| a kept row on a public method of an exported class | `async_kept row for a public method of an exported class (no Python public name becomes async: keep the body in a private kept method and call it from a boundary method)` |
+| a kept method that awaits nothing kept; a boundary method that crosses into nothing | `async_kept row for a method that needs no event loop`, `async_boundary row for a method that awaits no kept function or method` |
+| host file: a boundary row on an adapter class method; a kept row on a method the class row does not list, or that the adapter module's class does not define as `async def` | `async_boundary <Class.m> of <module>: an adapter cannot be a boundary`, `...: its adapter class row lists no method <m>`, `...: the adapter module's class <Py> defines no async def <m>(...)` |
+
+A kept method read as a value (`const t = this.f`, `x.m` not called) is R1's `async member read as
+a value`; awaiting one from an erased function is UM1's sentence.
+
+**Not in the subset.** A kept function or method of another module: a kept function cannot be
+exported (mixed mode 2), and an exported class's kept method is private, so a kept chain stays in
+one module; across modules a call reaches an exported (erased or boundary) function, which a kept
+body may not await (UM2's sentence). A kept static method, accessor or constructor. A held field
+assigned anywhere but the constructor's top level from a parameter.
 
 ## Refused (not exhaustive: anything unlisted above is refused)
 
