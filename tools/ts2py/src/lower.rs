@@ -758,6 +758,8 @@ const STATIC_CALLS: &[(&str, &str, &str, usize, usize, Ret)] = &[
         Ret::Bool,
     ),
     ("Object", "is", "_js_object_is", 2, 2, Ret::Bool),
+    // J103-UX2 (e4, audit B2e): `Array.from(items, mapFn?)`.
+    ("Array", "from", "_js_array_from", 1, 2, Ret::Any),
     // `Number.parseInt` is the global `parseInt` itself (the same function object in JS).
     ("Number", "parseInt", "_js_parse_int", 1, 2, Ret::Num),
     ("Math", "fround", "_js_fround", 1, 1, Ret::Num),
@@ -919,6 +921,9 @@ pub struct ModuleCtx {
     /// directly or not (by name), declares the method async: an instance typed by that class may
     /// be one whose method answers a Promise.
     pub async_overrides: HashSet<(String, String)>,
+    /// J103-UX2 (e5): each function adapter row's declared return type, read from its TypeScript
+    /// module when that file can be read (`lib.rs`, `class_registry`), as (module, name).
+    pub adapter_fn_decls: HashMap<(String, String), DeclTy>,
     /// J103-UM1: this module's top-level functions an `[[async_kept]]` row names (`async def`).
     pub kept_fns: HashSet<String>,
     /// J103-UM1: this module's top-level functions an `[[async_boundary]]` row names.
@@ -1008,6 +1013,9 @@ pub struct Lowerer<'s> {
     error_classes: HashSet<String>,
     /// J87-3: source names of adapter functions, which may be passed as a `.sort` comparator.
     adapter_fns: HashSet<String>,
+    /// J103-UX2 (e5): the imported adapter functions whose TypeScript declares a return type
+    /// (`ModuleCtx::adapter_fn_decls`), by local name.
+    adapter_decls: HashMap<String, DeclTy>,
     /// J90-P2 (#337): source names of adapter functions whose row promises
     /// `Contract::CompareCodepoints`.
     codepoint_fns: HashSet<String>,
@@ -1399,6 +1407,7 @@ impl<'s> Lowerer<'s> {
             globals: HashMap::new(),
             error_classes: HashSet::new(),
             adapter_fns: HashSet::new(),
+            adapter_decls: HashMap::new(),
             codepoint_fns: HashSet::new(),
             hash_fns: HashSet::new(),
             catch_params: Vec::new(),
@@ -2178,6 +2187,10 @@ impl<'s> Lowerer<'s> {
                             .get(module)
                             .filter(|m| m.names.contains_key(exported))
                             .and_then(|m| m.fn_decls.get(exported)),
+                        // J103-UX2 (e5): an adapter function's declared return type.
+                        None if self.adapter_decls.contains_key(name) => {
+                            self.adapter_decls.get(name)
+                        }
                         None => self
                             .ctx
                             .modules
@@ -7530,6 +7543,16 @@ impl<'s> Lowerer<'s> {
                 if !matches!(strip(&u.argument), Expression::NumericLiteral(n) if n.value != 0.0) {
                     let value = self.expr(&u.argument);
                     let optimistic = value.top;
+                    // J103-UX2 (e6): the negation of a proven BigInt is a fresh BigInt (`-1n`), so
+                    // a bitwise operator with it takes the BigInt helper (`big_bitwise`).
+                    if value.is_bigint && !optimistic {
+                        return Py {
+                            is_big: true,
+                            is_bigint: true,
+                            pure: value.pure,
+                            ..Py::atom(format!("_js_neg({})", value.code))
+                        };
+                    }
                     let negated = Py {
                         is_num: value.is_num,
                         is_double: true,
@@ -10702,6 +10725,15 @@ impl<'s> Lowerer<'s> {
                         }
                         AdapterKind::Function => {
                             self.adapter_fns.insert(local.to_string());
+                            // J103-UX2 (e5): its answer carries the TypeScript return type.
+                            if let Some(path) = resolved.as_deref()
+                                && let Some(d) = self
+                                    .ctx
+                                    .adapter_fn_decls
+                                    .get(&(path.to_string(), imported.to_string()))
+                            {
+                                self.adapter_decls.insert(local.to_string(), d.clone());
+                            }
                             // J103-UM3: a registration adapter an `[[async_callback]]` row names.
                             if let Some(path) = resolved.as_deref()
                                 && let Some(params) = self

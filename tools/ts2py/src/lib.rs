@@ -1063,6 +1063,44 @@ fn class_registry(
             m.fn_decls = decls_of;
         }
     }
+    // J103-UX2 (e5): each function adapter row's return type, from its TypeScript module when the
+    // module is not compiled in this call and its file can be read (as `check_promise_rows`
+    // reads it). A read of that answer lowers to `_js_get`, which refuses at run time a method of
+    // whatever the hand-written Python answered (J103-U5 row 3's net).
+    let mut fn_modules: Vec<&str> = Vec::new();
+    for row in &adapters.rows {
+        if let Some(m) = row.module.as_deref()
+            && row.kind == adapters::AdapterKind::Function
+            && m.ends_with(".ts")
+            && !ctx.modules.contains_key(m)
+            && !fn_modules.contains(&m)
+        {
+            fn_modules.push(m);
+        }
+    }
+    for module in fn_modules {
+        let Ok(source) = std::fs::read_to_string(module) else {
+            continue;
+        };
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, &source, SourceType::ts()).parse();
+        if parsed.fatal_error {
+            continue;
+        }
+        let decls = types::TypeDecls::read(&parsed.program);
+        let keys = lower::class_keys(&parsed.program, module, &ctx.modules, adapters);
+        let found = lower::fn_decls(&parsed.program, &decls, &keys, &infos);
+        for row in &adapters.rows {
+            if row.module.as_deref() == Some(module)
+                && row.kind == adapters::AdapterKind::Function
+                && !row.promise
+                && let Some(d) = found.get(&row.name)
+            {
+                ctx.adapter_fn_decls
+                    .insert((module.to_string(), row.name.clone()), d.clone());
+            }
+        }
+    }
     ctx.class_infos = infos;
     ctx.async_overrides = overrides;
 }

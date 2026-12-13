@@ -333,6 +333,9 @@ def _js_to_number(value):
     """ToNumber, for a value already through ToPrimitive (`_js_to_primitive`)."""
     if _js_is_number(value):
         return _js_num(value)
+    if isinstance(value, _JsBigInt):
+        # J103-UX2 (e3): ToNumber of a BigInt throws (ECMA-262 7.1.4), as `+x` does.
+        raise _JsTypeError("Cannot convert a BigInt value to a number")
     if value is _JS_UNDEFINED:
         return _js_math.nan
     if value is None:
@@ -1357,11 +1360,11 @@ def _js_m_push(receiver, *items):
 def _js_slice_bound(value, length, default):
     if value is _JS_UNDEFINED:
         return default
-    if value != value:
-        return 0
-    if value in (_js_math.inf, -_js_math.inf):
-        return length if value > 0 else 0
-    value = int(value)
+    if type(value) is not int:
+        # J103-UX2 (e3): ToIntegerOrInfinity (`null` is 0, a string its number, a BigInt throws).
+        value = _js_to_integer(value)
+        if value in (_js_math.inf, -_js_math.inf):
+            return length if value > 0 else 0
     if value < 0:
         return max(length + value, 0)
     return min(value, length)
@@ -1915,7 +1918,15 @@ def _js_m_replace(receiver, pattern, replacement):
         )
     units = _js_code_units(text)
     if isinstance(pattern, _JsGlobalRegExp):
-        return _js_from_units(pattern.pattern.sub(lambda _m: replacement, units))
+        # J103-UX2 (e2): the matches `lastIndex` steps to, not `sub`'s (`_js_global_matches`).
+        pieces = []
+        last = 0
+        for match in _js_global_matches(pattern.pattern, units):
+            pieces.append(units[last : match.start()])
+            pieces.append(replacement)
+            last = match.end()
+        pieces.append(units[last:])
+        return _js_from_units("".join(pieces))
     if isinstance(pattern, _js_re.Pattern):
         return _js_from_units(pattern.sub(lambda _m: replacement, units, count=1))
     needle = _js_code_units(_js_str(pattern))
@@ -2352,9 +2363,59 @@ def _js_int_to_radix(value, radix):
     return ("-" if negative else "") + "".join(reversed(out))
 
 
+def _js_double_to_radix(value, radix):
+    """`x.toString(radix)` for a finite double in a radix other than 10: V8's
+    `DoubleToRadixCString` (src/numbers/conversions.cc), step for step on doubles. Fraction digits
+    are written while the rest is at least half the gap to the next double (`delta`, scaled with
+    each digit), the last one rounded half to even with a carry back through the written digits
+    (into the integer part when every digit carries); integer digits come from `fmod` and an exact
+    division, after one `0` for each division by the radix that leaves the integer at or past
+    2**53 (V8 writes no digit it cannot represent)."""
+    negative = value < 0
+    if negative:
+        value = -value
+    integer = float(_js_math.floor(value))
+    fraction = value - integer
+    delta = max(0.5 * (_js_math.nextafter(value, _js_math.inf) - value), 5e-324)
+    digits = []
+    if fraction >= delta:
+        while True:
+            fraction *= radix
+            delta *= radix
+            digit = int(fraction)
+            digits.append(digit)
+            fraction -= digit
+            if (fraction > 0.5 or (fraction == 0.5 and digit & 1)) and fraction + delta > 1:
+                while True:
+                    if not digits:
+                        integer += 1
+                        break
+                    last = digits.pop() + 1
+                    if last < radix:
+                        digits.append(last)
+                        break
+                break
+            if not fraction >= delta:
+                break
+    head = []
+    while integer / radix >= 9007199254740992.0:
+        integer /= radix
+        head.append("0")
+    while True:
+        remainder = _js_math.fmod(integer, radix)
+        head.append(_JS_DIGITS[int(remainder)])
+        integer = (integer - remainder) / radix
+        if not integer > 0:
+            break
+    text = ("-" if negative else "") + "".join(reversed(head))
+    if digits:
+        text += "." + "".join(_JS_DIGITS[d] for d in digits)
+    return text
+
+
 def _js_m_toString(receiver, radix=_JS_UNDEFINED):
     """`x.toString(radix?)`: a class instance's own `toString`, `Error.prototype.toString`, a number
-    or BigInt in a radix 2..36 (a number with a fraction only in radix 10), a string as itself."""
+    or BigInt in a radix 2..36, a string as itself."""
     if isinstance(receiver, _JS_OBJECT_CLASS):
         return _js_object_to_string(receiver)
     if isinstance(receiver, _JS_BYTES):
@@ -2370,16 +2431,11 @@ def _js_m_toString(receiver, radix=_JS_UNDEFINED):
         value = _js_num(receiver)
         if value != value or value in (_js_math.inf, -_js_math.inf):
             return _js_num_str(value)
-        if value != int(value):
-            raise TypeError("ts2py: .toString(radix) of a fraction is outside the subset")
-        # J103-U6 (B1c): past 2**53 V8 writes the low digits of a radix that is not a power of
-        # two as zeros (its digits are those of the double's nearest neighbours, not exact).
-        if abs(value) > 2**53 and base not in (2, 4, 8, 16, 32):
-            raise TypeError(
-                "ts2py: .toString(radix) of an integer past 2^53 in this radix"
-                " is outside the subset"
-            )
-        return _js_int_to_radix(int(value), int(base))
+        # J103-UX2 (e1): an integer up to 2**53 has exact digits in every radix; anything else
+        # (a fraction, or past 2**53) is V8's own digit algorithm (`_js_double_to_radix`).
+        if type(value) is int and -(2**53) <= value <= 2**53:
+            return _js_int_to_radix(value, int(base))
+        return _js_double_to_radix(float(value), int(base))
     if isinstance(receiver, (str, bool, list)) or receiver is None or isinstance(receiver, dict):
         if receiver is None:
             raise TypeError("Cannot read properties of null (reading 'toString')")
@@ -3656,9 +3712,9 @@ def _js_bnot(value):
 
 # J103-U6 (B4): an operator with a proven BigInt operand. Two BigInts answer exactly (Python's ints
 # are two's complement of unbounded width, as BigInt's bitwise operators define them); a BigInt and
-# anything else throw JS's TypeError (`_js_bigint_operands`). A shift that would build a BigInt
-# wider than 2**20 bits is refused (V8 throws RangeError past its own, larger, limit).
-_JS_BIG_SHIFT_MAX: _Final = 1 << 20
+# anything else throw JS's TypeError (`_js_bigint_operands`). J103-UX2 (e6): a shift whose answer
+# is wider than V8's `BigInt::kMaxLengthBits` (2**30 bits of magnitude) throws V8's RangeError.
+_JS_BIG_MAX_BITS: _Final = 1 << 30
 
 
 def _js_big_and(left, right):
@@ -3679,8 +3735,8 @@ def _js_big_xor(left, right):
 def _js_big_shift(value, count):
     """`value * 2**count` floored (BigInt's `<<`; `>>` is a negated count)."""
     if count >= 0:
-        if value and count > _JS_BIG_SHIFT_MAX:
-            raise TypeError("ts2py: a BigInt shift past 2**20 bits is outside the subset")
+        if value and abs(value).bit_length() + count > _JS_BIG_MAX_BITS:
+            raise _JsRangeError("Maximum BigInt size exceeded")
         return _JsBigInt(value << count)
     if -count > value.bit_length() + 1:
         return _JsBigInt(-1 if value < 0 else 0)
@@ -3718,6 +3774,49 @@ def _js_number_arg(value):
     if isinstance(value, _JsBigInt):
         raise _JsTypeError("Cannot convert a BigInt value to a number")
     return _js_to_number(value)
+
+
+def _js_array_from(items, map_fn=_JS_UNDEFINED):
+    """`Array.from(items, mapFn?)` (J103-UX2, audit B2e): an array, a string (by code point), a
+    `Set` or a `Map` (its `[key, value]` entries) is iterated as `for ... of` iterates it; a plain
+    object is array-like (ToLength of its `length`, then each index key read, a missing one
+    `undefined`; past 2**32 - 1 elements V8's RangeError); a number, boolean or BigInt has no
+    length (`[]`). `mapFn(value, index)` maps each element as it is read. `null` / `undefined`
+    throw JS's TypeError; a mapFn that is not a function, and any other value, are outside the
+    subset."""
+    if map_fn is not _JS_UNDEFINED and not callable(map_fn):
+        raise TypeError(
+            "ts2py: Array.from with a mapFn that is not a function is outside the subset"
+        )
+    if items is None or items is _JS_UNDEFINED:
+        shown = "undefined" if items is _JS_UNDEFINED else "object null"
+        raise _JsTypeError(
+            f"{shown} is not iterable (cannot read property Symbol(Symbol.iterator))"
+        )
+    out = []
+    if type(items) is list:
+        index = 0
+        while index < len(items):
+            value = items[index]
+            out.append(value if map_fn is _JS_UNDEFINED else map_fn(value, index))
+            index += 1
+        return out
+    if isinstance(items, (str, _JsSet, _JsMap)):
+        for index, value in enumerate(items):
+            out.append(value if map_fn is _JS_UNDEFINED else map_fn(value, index))
+        return out
+    if isinstance(items, (bool, int, float, _JsBigInt)):
+        return out
+    if type(items) is not dict:
+        raise TypeError(f"ts2py: Array.from of a {type(items).__name__} is outside the subset")
+    length = _js_to_integer(_js_get(items, "length"))
+    length = int(min(max(length, 0), 2**53 - 1))
+    if length > 2**32 - 1:
+        raise _JsRangeError("Invalid array length")
+    for index in range(length):
+        value = _js_get(items, str(index))
+        out.append(value if map_fn is _JS_UNDEFINED else map_fn(value, index))
+    return out
 
 
 def _js_from_char_code(*codes):
@@ -3809,14 +3908,8 @@ def _js_m_matchAll(receiver, pattern):
         raise TypeError(
             "ts2py: .matchAll() of anything but a g regex literal is outside the subset"
         )
-    units = _js_code_units(text)
-    compiled = pattern.pattern
     found = []
-    at = 0
-    while at <= len(units):
-        match = compiled.search(units, at)
-        if match is None:
-            break
+    for match in _js_global_matches(pattern.pattern, _js_code_units(text)):
         out = _JsMatchArray(
             _JS_UNDEFINED if group is None else _js_from_units(group)
             for group in [match.group(0), *match.groups()]
@@ -3824,6 +3917,21 @@ def _js_m_matchAll(receiver, pattern):
         out.index = match.start()
         out.input = text
         found.append(out)
+    return found
+
+
+def _js_global_matches(compiled, units):
+    """The matches a `g` regex takes over `units` (UTF-16 code units), as `match`, `matchAll` and
+    `replace` step `lastIndex`: each search starts where the last match ended, one unit further
+    after an empty one (`AdvanceStringIndex`, no `u` flag). Python's `finditer` and `sub` instead
+    try a longer match at an empty match's own position (`'a'.match(/|a/g)` is `["", ""]`)."""
+    found = []
+    at = 0
+    while at <= len(units):
+        match = compiled.search(units, at)
+        if match is None:
+            break
+        found.append(match)
         at = match.end() + 1 if match.end() == match.start() else match.end()
     return found
 
@@ -4268,12 +4376,12 @@ def _js_m_charCodeAt(receiver, position=_JS_UNDEFINED):
 
 def _js_m_match(receiver, pattern):
     """`s.match(re)` for a regex literal: with `g`, every match's text over the UTF-16 code units
-    (an empty match advances one unit, as `RegExpBuiltinExec` and Python's `finditer` both do),
-    or `null` when there is none; without `g`, what `re.exec(s)` answers."""
+    (`_js_global_matches`: an empty match advances one unit), or `null` when there is none;
+    without `g`, what `re.exec(s)` answers."""
     text = _js_string_receiver("match", receiver)
     if isinstance(pattern, _JsGlobalRegExp):
         units = _js_code_units(text)
-        found = [_js_from_units(m.group(0)) for m in pattern.pattern.finditer(units)]
+        found = [_js_from_units(m.group(0)) for m in _js_global_matches(pattern.pattern, units)]
         return found if found else None
     if isinstance(pattern, _js_re.Pattern):
         return _js_m_exec(pattern, text)

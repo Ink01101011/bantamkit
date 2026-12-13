@@ -250,8 +250,9 @@ fn j103_u6_b1a_twins_stay_refused() {
 // ------------------------------------------------------------------- B1b / B1c: join() and toString(radix)
 
 /// Both were accepted before this unit; pinned here over their grids. `toString(radix)`: a radix
-/// outside 2..36 throws V8's sentence; a fraction, and an integer past 2**53 in a radix that is not
-/// a power of two (V8 writes zeros for its low digits), are refused at run time.
+/// outside 2..36 throws V8's sentence. J103-UX2 (e1): a fraction, and an integer past 2**53 in a
+/// radix that is not a power of two (V8 writes zeros for its low digits), were refused at run time
+/// here; they now answer V8's digits (`tests/j103_ux2.rs` e1 grids them over every radix).
 const B1BC: &str = r#"
 function radix(n: number, r: number): string {
   try {
@@ -266,7 +267,6 @@ export function main(): string {
   out.push(show([].join()));
   for (const n of [0, 255, -255, 35, 4294967296, 9007199254740991, 9007199254740993, 1e21, NaN, Infinity, -0]) {
     for (const r of [2, 8, 10, 16, 32, 36, 1, 37, 0, 2.9, NaN, -0]) {
-      if (Math.abs(n) > 9007199254740992 && r !== 2 && r !== 8 && r !== 16 && r !== 32 && r !== 10 && r !== 1 && r !== 37 && r !== 0) continue;
       out.push(radix(n, r));
     }
   }
@@ -285,16 +285,8 @@ fn j103_u6_b1bc_join_and_radix_answer_as_node() {
     let module = format!("{SHOW}{VALUES}{B1BC}");
     let (js, py) = run(&[("grid", &module)], "grid", &["fraction", "past_safe"]);
     same_main(&js, &py);
-    assert!(
-        py.contains("fraction refused ts2py: .toString(radix) of a fraction is outside the subset"),
-        "{py}"
-    );
-    assert!(
-        py.contains(
-            "past_safe refused ts2py: .toString(radix) of an integer past 2^53 in this radix is outside the subset"
-        ),
-        "{py}"
-    );
+    assert!(py.contains("fraction answered 10.1"), "{py}");
+    assert!(py.contains("past_safe answered 5v1j4f4ds7c000"), "{py}");
 }
 
 // ------------------------------------------------------------------- B2: builtin functions
@@ -355,6 +347,8 @@ fn j103_u6_b2_builtin_functions_answer_as_node() {
 
 #[test]
 fn j103_u6_b2_twins_stay_refused() {
+    // J103-UX2 (e4): `Array.from(xs)` was the last twin here and now compiles
+    // (`tests/j103_ux2.rs` e4); the twin moved to the typed-array `.from`, which stays refused.
     refused(&[
         (
             &[(
@@ -380,9 +374,9 @@ fn j103_u6_b2_twins_stay_refused() {
         (
             &[(
                 "t",
-                "export function f(xs: number[]): unknown {\n  return Array.from(xs);\n}\n",
+                "export function f(xs: number[]): unknown {\n  return Uint16Array.from(xs);\n}\n",
             )],
-            "src/t.ts:2:10: unsupported builtin call Array.from: Array.from(xs)",
+            "src/t.ts:2:10: unsupported builtin call Uint16Array.from: Uint16Array.from(xs)",
         ),
     ]);
 }
