@@ -827,3 +827,122 @@ fn io_event_waits_queued_once() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(got, "1 1\n");
 }
+
+// F4: a property JS answers on a function or a regular expression.
+
+const PROPS: &str = "function foo(a: number, b: number): number {\n  return a + b;\n}\nfunction readOf(x: unknown, k: string): string {\n  const r = x as Record<string, unknown>;\n  return String(r[k]);\n}\nexport function fnName(): string {\n  return readOf(foo, 'name');\n}\nexport function fnLength(): string {\n  return readOf(foo, 'length');\n}\nexport function arrowName(): string {\n  const g = (s: string): string => s;\n  return readOf(g, 'name');\n}\nexport function fnOther(): string {\n  return readOf(foo, 'zzz');\n}\nexport function directName(): string {\n  return foo.name;\n}\nexport function directLength(): number {\n  return foo.length;\n}\nexport function reSource(): string {\n  return readOf(/ab/g, 'source');\n}\nexport function reFlags(): string {\n  return readOf(/ab/g, 'flags');\n}\nexport function reGlobal(): string {\n  return readOf(/ab/g, 'global');\n}\nexport function reOther(): string {\n  return readOf(/ab/g, 'zzz');\n}\nexport function reDirect(): string {\n  const r = /ab/g;\n  return r.source + r.flags + String(r.global);\n}\nexport function mapSize(): string {\n  return readOf(new Map([['a', 1]]), 'size');\n}\nexport function numProp(): string {\n  return readOf(5, 'x') + readOf(true, 'y');\n}\n";
+
+/// Each case: the exported function (Node), its Python name, and Python's answer where it does
+/// not answer as Node.
+const PROP_CASES: [(&str, &str, Option<&str>); 13] = [
+    ("fnName", "fn_name", Some(FN_NAME)),
+    ("fnLength", "fn_length", Some(FN_LENGTH)),
+    ("arrowName", "arrow_name", Some(FN_NAME)),
+    ("fnOther", "fn_other", None),
+    ("directName", "direct_name", Some(FN_NAME)),
+    ("directLength", "direct_length", Some(FN_LENGTH)),
+    ("reSource", "re_source", Some(RE_SOURCE)),
+    (
+        "reFlags",
+        "re_flags",
+        Some(
+            "THROW TypeError: ts2py: reading 'flags' of a regular expression is outside the subset",
+        ),
+    ),
+    (
+        "reGlobal",
+        "re_global",
+        Some(
+            "THROW TypeError: ts2py: reading 'global' of a regular expression is outside the subset",
+        ),
+    ),
+    ("reOther", "re_other", None),
+    ("reDirect", "re_direct", Some(RE_SOURCE)),
+    ("mapSize", "map_size", None),
+    ("numProp", "num_prop", None),
+];
+const FN_NAME: &str = "THROW TypeError: ts2py: reading 'name' of a function is outside the subset";
+const FN_LENGTH: &str =
+    "THROW TypeError: ts2py: reading 'length' of a function is outside the subset";
+const RE_SOURCE: &str =
+    "THROW TypeError: ts2py: reading 'source' of a regular expression is outside the subset";
+
+const PROP_NODE: &str = r#"fnName => "foo"
+fnLength => "2"
+arrowName => "g"
+fnOther => "undefined"
+directName => "foo"
+directLength => 2
+reSource => "ab"
+reFlags => "g"
+reGlobal => "true"
+reOther => "undefined"
+reDirect => "abgtrue"
+mapSize => "1"
+numProp => "undefinedundefined"
+"#;
+
+#[test]
+fn function_and_regexp_properties_answer_as_node_or_refuse() {
+    let dir = scratch("j103-ux-f4");
+    let package = dir.join("pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    std::fs::write(package.join("_ts2py_runtime.py"), ts2py::RUNTIME).unwrap();
+    let options = ts2py::Options {
+        runtime_module: Some("._ts2py_runtime".to_string()),
+        ..ts2py::Options::default()
+    };
+    let modules = ts2py::compile_modules(&[("src/props.ts", PROPS)], &options)
+        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    std::fs::write(package.join("props.py"), &modules[0].code).unwrap();
+    let calls: Vec<String> = PROP_CASES
+        .iter()
+        .map(|(js, py, _)| format!("({js:?}, {py:?})"))
+        .collect();
+    let out = Command::new(python())
+        .arg("-c")
+        .arg(format!(
+            "import json, sys\nsys.path.insert(0, sys.argv[1])\nfrom pkg import props as m\nfor js, py in [{}]:\n    try:\n        print(js, '=>', json.dumps(getattr(m, py)()))\n    except Exception as e:\n        print(js, 'THROW', type(e).__name__ + ':', e)\n",
+            calls.join(", ")
+        ))
+        .arg(&dir)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let py = stdout(out, "python");
+    let node_dir = dir.join("node");
+    std::fs::create_dir_all(&node_dir).unwrap();
+    std::fs::write(node_dir.join("props.ts"), PROPS).unwrap();
+    let names: Vec<String> = PROP_CASES
+        .iter()
+        .map(|(js, _, _)| format!("{js:?}"))
+        .collect();
+    std::fs::write(
+        node_dir.join("run.mjs"),
+        format!(
+            "const m = await import(new URL('./props.ts', import.meta.url));\nfor (const k of [{}]) console.log(k, '=>', JSON.stringify(m[k]()));\n",
+            names.join(", ")
+        ),
+    )
+    .unwrap();
+    let js = stdout(
+        Command::new("node")
+            .arg(node_dir.join("run.mjs"))
+            .current_dir(&node_dir)
+            .output()
+            .unwrap(),
+        "node",
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(js, PROP_NODE, "Node's answer moved");
+    let expected: String = PROP_NODE
+        .lines()
+        .zip(PROP_CASES.iter())
+        .map(|(line, (js, _, refused))| match refused {
+            Some(r) => format!("{js} {r}\n"),
+            None => format!("{line}\n"),
+        })
+        .collect();
+    assert_eq!(py, expected);
+}

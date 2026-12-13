@@ -466,9 +466,35 @@ def _js_get(obj, key):
         return _js_object_get(obj, key if isinstance(key, str) else _js_str(key))
     if isinstance(key, str) and key in _js_methods_of(obj):
         raise _js_method_value(key)
+    if isinstance(key, str):
+        if isinstance(obj, (_js_re.Pattern, _JsGlobalRegExp)):
+            if key in _JS_REGEXP_PROPS:
+                raise TypeError(f"ts2py: reading {key!r} of a regular expression is outside the subset")
+        elif callable(obj) and key in _JS_FUNCTION_PROPS:
+            raise TypeError(f"ts2py: reading {key!r} of a function is outside the subset")
     if not _js_is_subset_leaf(obj):
         raise _js_python_object(obj, f"reading {_js_str(key)!r} of")
     return _JS_UNDEFINED
+
+
+_JS_FUNCTION_PROPS: _Final = frozenset(
+    {"name", "length", "prototype", "caller", "arguments", "call", "apply", "bind"}
+)
+_JS_REGEXP_PROPS: _Final = frozenset(
+    {
+        "source",
+        "flags",
+        "global",
+        "ignoreCase",
+        "multiline",
+        "sticky",
+        "unicode",
+        "unicodeSets",
+        "dotAll",
+        "hasIndices",
+        "lastIndex",
+    }
+)
 
 
 def _js_put(obj, key, value):
