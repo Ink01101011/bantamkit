@@ -4904,6 +4904,16 @@ Support for `async` in ts2py is after 1.0.0. What stays hand-written:
 > of the 69 `g` regexes of the generated modules can match the empty string, and the D2-D6 sweeps
 > are equal.
 
+> **J103-UX2 (2026-12-13), `BantamError` construction (row d).** The generated constructor of a
+> `[[python_args]]` class starts with a one-frame path for a plain construction of a compiled
+> class or of a hand-written subclass that defines neither `name` nor `message` (RULES.md,
+> *UX2-7*; SUBSET.md, *A `[[python_args]]` class*). No field of the public surface moves (J103-U4's
+> 2,952-field table, the 51-call error-face sweep and J103-UX's 11-shape `name` / `message` table
+> are byte-equal). Pure Python: `BantamError('m')` 0.496 -> 0.169 us, raise and catch 0.571 ->
+> 0.223 us, `TransportError('m')` 0.664 -> 0.299 us. It does not return to v0.40's 0.039 us: that
+> class had no `__init__`, and since migration row 631 every instance holds `message` and `name`,
+> which a Python `__init__` must write (0.107 us at the least, measured).
+
 | Module | Node, not compiled (`runtime-ts/src`) | Python, hand-written in the shim |
 |---|---|---|
 | `skilldraft` | `Drafter`, `Unreachable`, `SamplingDrafter`, `EndpointDrafter`, `HostAgentDrafter`, `defaultChain`, `draft`, `improve` | `Unreachable`, the three drafters, `default_chain`, `draft`, `improve`: synchronous, each walk Node's walk over the generated pieces |

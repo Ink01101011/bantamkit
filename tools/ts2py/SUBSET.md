@@ -631,7 +631,7 @@ compiled subclasses inherit the construction. J103-UX (review F2): in its own co
 `this.k = v` is `_js_init_own(self, "k", v)`, and `_JsPyArgsError` sets `message` the same way:
 neither is set where a Python subclass defines the attribute itself (on the instance before
 `super().__init__`, as a class attribute or a property, `_js_user_defines`), so such a subclass's
-`name` and `message` are its own, as they were on the v0.40 `Exception` base. The row's `doc` becomes the class's `__doc__` (`_js_class_doc`, after the class statement, so mypyc's filler does not replace it). bantamkit's `BantamError` is the one such class.
+`name` and `message` are its own, as they were on the v0.40 `Exception` base. J103-UX2 (row d): a constructor whose body only writes `this.k = new.target.name` or `this.k = '<string>'` (and a class with no declared field) starts with a one-frame path for a plain construction: when the instance has no attribute yet, its `args` are the call's, and its class is a compiled one (`_JS_PY_ARGS_NAMES`, filled when the class is made) or a hand-written subclass none of whose own classes defines a key written there (`_js_py_args_plain`, read from the classes' live `__dict__`), `message` and each `k` go straight into `__dict__` in the general steps' order; anything else (an attribute set before `super().__init__`, other arguments to `super().__init__`, a second `__init__` call, a subclass's own `name` / `message`) takes the general steps, which follow unchanged. The row's `doc` becomes the class's `__doc__` (`_js_class_doc`, after the class statement, so mypyc's filler does not replace it). bantamkit's `BantamError` is the one such class.
 
 ## Modules and the adapter seam (J86)
 
