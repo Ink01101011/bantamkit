@@ -628,6 +628,12 @@ fn emit(
         }
     };
     let mut bound_imports: Vec<&str> = Vec::new();
+    // J103-UX3 (B1): a module that defines an `async def` (a kept function, method or arrow)
+    // names itself to the runtime, which then tells a kept coroutine from a host's on a host's
+    // event loop (`_js_is_kept`).
+    let keeps = body.starts_with("async def ")
+        || body.contains("\nasync def ")
+        || body.contains("    async def ");
 
     let mut out = String::new();
     let generator = &options.host.generator;
@@ -654,7 +660,11 @@ fn emit(
                 .any(|n| rebound.contains(&imported_name(n)));
             let used: Vec<&str> = runtime_names()
                 .into_iter()
-                .filter(|n| uses(body, n) || (*n == "_JsAny" && imported_rebound))
+                .filter(|n| {
+                    uses(body, n)
+                        || (*n == "_JsAny" && imported_rebound)
+                        || (*n == "_js_kept_module" && keeps)
+                })
                 .collect();
             if !used.is_empty() {
                 out.push_str(&format!("from {module} import (  # noqa: F401\n"));
@@ -703,6 +713,9 @@ fn emit(
             .join(", "),
     );
     out.push_str("]\n\n\n");
+    if keeps {
+        out.push_str("_js_kept_module(__name__)\n\n\n");
+    }
     out.push_str(body);
     // J90-2: the imports of an import cycle, after every name of this module is bound (so the
     // cycle imports in either order); the body reads them only when a function runs.

@@ -1,6 +1,6 @@
 // J103-UX (F3, UM2 residual 1 on a host's loop): a host callback whose kept chain races a timer
-// against microtask work. Node finishes the work first; the host's asyncio loop is made to run JS
-// jobs first at the first kept step on it.
+// against microtask work. Node finishes the work first; on the host's asyncio loop (never changed,
+// J103-UX3) the kept step that waited on the timer resumes only once no kept JS job is ready.
 import { onRequest, wait } from './hostio.js';
 import type { FixtureHost, Req } from './hostio.js';
 

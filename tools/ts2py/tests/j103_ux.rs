@@ -752,6 +752,8 @@ fn host_options() -> ts2py::Options {
 /// What Node logs: the spin (microtask work) ends before the timer's continuation.
 const HOST_NODE: &str = "host request race, spun, woke, host answer race: race 8999994\n";
 
+/// J103-UX3 (B1): the host's loop is no longer made to run JS jobs first (the test's name is
+/// J103-UX's); the kept side waits for its own jobs instead (`tests/j103_ux3.rs`).
 #[test]
 fn host_loop_runs_jobs_first() {
     let dir = scratch("j103-ux-f3-host");

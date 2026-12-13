@@ -5468,7 +5468,7 @@ def _js_run_sync(coro):
     if not running:
         with asyncio.Runner() as runner:
             _js_jobs_first(runner.get_loop())
-            runner.get_loop().set_task_factory(asyncio.eager_task_factory)
+            runner.get_loop().set_task_factory(_js_eager_factory())
             return runner.run(_js_run_main(coro))
     import contextvars
     import threading
@@ -5484,7 +5484,7 @@ def _js_run_sync(coro):
             with asyncio.Runner() as runner:
                 loop = runner.get_loop()
                 _js_jobs_first(loop)
-                loop.set_task_factory(asyncio.eager_task_factory)
+                loop.set_task_factory(_js_eager_factory())
                 loops.append(loop)
                 box.append((True, runner.run(_js_run_main(coro))))
         except BaseException as error:  # noqa: BLE001 -- handed to the caller as itself
@@ -5580,14 +5580,17 @@ class _JsMacrotask:
     step, a future's done callback) is ready, else it waits behind them, as Node runs every
     microtask before a timer or an I/O callback, and the jobs a timer makes before the next.
     `pending` (an I/O event's): the loop's set of reader/writer handles already waiting, so a
-    descriptor that stays ready while its callback waits is not queued again at every poll."""
+    descriptor that stays ready while its callback waits is not queued again at every poll.
+    `context` (J103-UX3): the context the caller gave the timer or the hand-off; a callback that
+    waits is queued again in that same context, not in a copy of it."""
 
-    def __init__(self, loop, callback, args, handle, pending=None):
+    def __init__(self, loop, callback, args, handle, pending=None, context=None):
         self.loop = loop
         self.callback = callback
         self.args = args
         self.handle = handle
         self.pending = pending
+        self.context = context
 
     def __call__(self):
         if self.handle is not None and self.handle.cancelled():
@@ -5596,7 +5599,7 @@ class _JsMacrotask:
             return
         for ready in self.loop._ready:
             if not ready.cancelled() and not isinstance(ready._callback, _JsMacrotask):
-                self.loop.call_soon(self)
+                self.loop.call_soon(self, context=self.context)
                 return
         if self.pending is not None:
             self.pending.discard(self.handle)
@@ -5605,27 +5608,26 @@ class _JsMacrotask:
 
 _JS_FOREIGN_LOOP: _Final = (
     "ts2py: a kept body on an event loop that is not asyncio's own (a BaseEventLoop) is outside"
-    " the subset (its timers and I/O callbacks cannot be made to wait for JS jobs, as on Node)"
+    " the subset (the turns its tasks take are not known to be asyncio's, so JS job order is not"
+    " known to hold on it)"
 )
 
 
 def _js_jobs_first(loop):
     """J103-UX (F3, UM2 residual 1): make `loop` run JS jobs first, once: every timer it schedules
     (`call_at`, which `call_later` and `asyncio.sleep` reach), every I/O event it reads
-    (`_add_callback`) and every callback another thread hands it (`call_soon_threadsafe`: an
-    executor's answer) runs through `_JsMacrotask`, as Node runs every microtask before a timer or
-    an I/O callback. The boundary's own loop gets it when it is made; a host's loop (a host
-    callback, J103-UM3) at the first kept step on it. A loop that is not a `BaseEventLoop` is
-    refused: it cannot be told."""
+    (`_add_callback`), every signal it takes (`_add_callback_signalsafe`) and every callback
+    another thread hands it (`call_soon_threadsafe`: an executor's answer) runs through
+    `_JsMacrotask`, as Node runs every microtask before a timer or an I/O callback. J103-UX3
+    (B1): ONLY a loop `_js_run_sync` made gets it, when it is made: nothing else runs on that
+    loop, so nothing else can be starved by it. A host's loop is never touched (`_js_host`)."""
     if getattr(loop, "_js_jobs_first", False):
         return
-    import asyncio
     import types
 
-    if not isinstance(loop, asyncio.BaseEventLoop):
-        raise TypeError(_JS_FOREIGN_LOOP)
     loop.call_at = types.MethodType(_js_jobs_call_at, loop)
     loop._add_callback = types.MethodType(_js_jobs_add_callback, loop)
+    loop._add_callback_signalsafe = types.MethodType(_js_jobs_add_signal, loop)
     loop.call_soon_threadsafe = types.MethodType(_js_jobs_call_soon_threadsafe, loop)
     loop._js_io_pending = set()
     loop._js_jobs_first = True
@@ -5634,7 +5636,7 @@ def _js_jobs_first(loop):
 def _js_jobs_call_at(loop, when, callback, *args, context=None):
     import asyncio
 
-    fire = _JsMacrotask(loop, callback, args, None)
+    fire = _JsMacrotask(loop, callback, args, None, None, context)
     handle = asyncio.BaseEventLoop.call_at(loop, when, fire, context=context)
     fire.handle = handle
     return handle
@@ -5645,10 +5647,22 @@ def _js_jobs_call_soon_threadsafe(loop, callback, *args, context=None):
     completes an fs call): a macrotask too."""
     import asyncio
 
-    fire = _JsMacrotask(loop, callback, args, None)
+    fire = _JsMacrotask(loop, callback, args, None, None, context)
     handle = asyncio.BaseEventLoop.call_soon_threadsafe(loop, fire, context=context)
     fire.handle = handle
     return handle
+
+
+def _js_jobs_add_signal(loop, handle):
+    """J103-UX3 (B1): a signal's handler is a macrotask of its own each time the signal arrives
+    (no pending set: two deliveries are two calls), and the loop is woken as asyncio wakes it."""
+    import asyncio
+
+    if handle.cancelled():
+        return
+    fire = _JsMacrotask(loop, handle._run, (), handle)
+    loop._ready.append(asyncio.Handle(fire, (), loop))
+    loop._write_to_self()
 
 
 def _js_jobs_add_callback(loop, handle):
@@ -5673,14 +5687,293 @@ def _js_jobs_add_callback(loop, handle):
 _JS_DONE: _Final = object()
 
 
-def _js_start(coro):
-    """A kept call not awaited at once: an eager task on the running loop, whatever task factory
-    that loop has."""
+def _js_eager_factory():
+    """The task factory that starts a coroutine at its call, as JS starts an async function."""
+    import asyncio
+
+    return asyncio.eager_task_factory
+
+
+# J103-UX3 (B1): kept work on a HOST's loop (a host callback the host awaits on its own loop,
+# J103-UM3; a kept body some host code awaits). That loop is never changed: no attribute is set on
+# it, none of its methods is replaced, none of its callbacks is wrapped, so the host's timers, I/O
+# callbacks, signals, thread hand-offs and tasks run as the host's loop runs them. What Node
+# guarantees is kept on the kept side alone: a kept step that waited on the host resumes only once
+# no kept JS job is ready, as Node runs every microtask before the macrotask that delivers a timer
+# or an I/O completion; several host completions are observed in the order the host's loop
+# delivered them. "Waited on the host": on an awaitable this runtime did not make (a host future,
+# a host's task), or on the task of a host `async def` that itself waited on a future (one that
+# only yields turns, `await asyncio.sleep(0)`, is as a JS async function that only awaits settled
+# values: its completion is a JS job). The state lives here, keyed weakly by the loop.
+_JS_HOST_LOOPS: list = []
+_JS_KEPT_MODULES: set = {__name__}
+
+
+def _js_kept_module(name):
+    """J103-UX3 (B1): a generated module that defines an `async def` names itself, so the
+    coroutine of a kept function is told from a host's (`_js_is_kept`)."""
+    _JS_KEPT_MODULES.add(name)
+    return _JS_UNDEFINED
+
+
+def _js_is_kept(coro):
+    """The coroutine of a generated kept function (its completion is a JS job), not a host's.
+    Interpreted: the module of its frame; compiled by mypyc: the module of its class."""
+    frame = getattr(coro, "cr_frame", None)
+    if frame is not None:
+        return frame.f_globals.get("__name__") in _JS_KEPT_MODULES
+    return type(coro).__module__ in _JS_KEPT_MODULES
+
+
+@_mypyc_attr(native_class=False)
+class _JsHostLoop:
+    """J103-UX3 (B1): the kept work in flight on one host loop. `jobs`: kept JS jobs queued for
+    their turn (a step that yields one turn, a reaction on a settled promise, an adoption job).
+    `waits`: what each waiting kept step or reaction waits on (a kept promise that is done has a
+    job queued). `kept`: the promises this runtime made. `driven`: the tasks of host `async def`s
+    it started, each with its `_JsDriven`. `queue`: host completions waiting to be observed, in
+    the order they arrived. `epoch`: the host awaitable whose completion was observed last
+    (several kept steps waiting on one awaitable are one completion), held weakly: the state must
+    not keep its own loop alive through a future of that loop."""
+
+    def __init__(self):
+        import weakref
+
+        self.jobs = 0
+        self.count = 0
+        self.waits = {}
+        self.kept = weakref.WeakSet()
+        self.driven = weakref.WeakKeyDictionary()
+        self.queue = []
+        self.epoch = None
+        self.weak = weakref.ref
+
+    def of_host(self, future):
+        """`future` settles as the host's loop settles it (a macrotask on Node), not as a JS
+        job."""
+        if future in self.kept:
+            return False
+        driven = self.driven.get(future)
+        if driven is not None:
+            return driven.waited
+        return True
+
+    def quiet(self):
+        if self.jobs:
+            return False
+        for promise in self.waits.values():
+            if promise.done() and not self.of_host(promise):
+                return False
+        return True
+
+    def wait(self, future):
+        self.count += 1
+        self.waits[self.count] = future
+        return self.count
+
+    def arrived(self, future):
+        """A host completion reaches a kept step: None when it may be observed now, else its
+        place in the queue."""
+        if self.same(future) or (not self.queue and self.quiet()):
+            self.observe(future)
+            return None
+        token = [future]
+        self.queue.append(token)
+        return token
+
+    def may_go(self, token):
+        if self.queue[0] is not token:
+            return False
+        if self.same(token[0]) or self.quiet():
+            del self.queue[0]
+            self.observe(token[0])
+            return True
+        return False
+
+    def same(self, future):
+        return self.epoch is not None and self.epoch() is future
+
+    def observe(self, future):
+        self.epoch = self.weak(future)
+
+    def leave(self, token):
+        for at, queued in enumerate(self.queue):
+            if queued is token:
+                del self.queue[at]
+                break
+
+
+def _js_host(loop):
+    """None on a loop `_js_run_sync` made (it runs JS jobs first by itself, `_js_jobs_first`);
+    on any other loop, a host's, the state of the kept work on it. A loop that is not asyncio's
+    own is refused."""
+    if getattr(loop, "_js_jobs_first", False):
+        return None
+    if not _JS_HOST_LOOPS:
+        import weakref
+
+        _JS_HOST_LOOPS.append(weakref.WeakKeyDictionary())
+    import asyncio
+
+    if not isinstance(loop, asyncio.BaseEventLoop):
+        raise TypeError(_JS_FOREIGN_LOOP)
+    state = _JS_HOST_LOOPS[0].get(loop)
+    if state is None:
+        state = _JsHostLoop()
+        _JS_HOST_LOOPS[0][loop] = state
+    return state
+
+
+@_mypyc_attr(native_class=False)
+class _JsDriven:
+    """J103-UX3 (B1): the coroutine of a host `async def` started on a host loop, awaited through
+    this object so that what it yields is seen: a bare yield (one loop turn) is a kept JS job
+    while it waits for its turn; a future means it waited on the host (`waited`), and its
+    completion is then a host completion. Everything else passes through untouched."""
+
+    def __init__(self, host, coro):
+        self.host = host
+        self.coro = coro
+        self.waited = False
+        self.turn = False
+
+    def __await__(self):
+        return self
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return self.send(None)
+
+    def resumed(self):
+        if self.turn:
+            self.turn = False
+            self.host.jobs -= 1
+
+    def yielded(self, value):
+        if value is None:
+            self.turn = True
+            self.host.jobs += 1
+        else:
+            self.waited = True
+        return value
+
+    def send(self, value):
+        self.resumed()
+        return self.yielded(self.coro.send(value))
+
+    def throw(self, *args):
+        self.resumed()
+        return self.yielded(self.coro.throw(*args))
+
+    def close(self):
+        self.resumed()
+        self.coro.close()
+
+
+async def _js_drive(driven):
+    return await driven
+
+
+@_mypyc_attr(native_class=False)
+class _JsWake:
+    """J103-UX3 (B1): a reaction on a pending promise, on a host loop: a kept promise's runs as
+    the job it is; a host awaitable's runs when the completion may be observed
+    (`_JsHostLoop.arrived`), else it is asked again each turn until it may."""
+
+    def __init__(self, host, key, callback):
+        self.host = host
+        self.key = key
+        self.callback = callback
+        self.done = None
+        self.token = None
+
+    def __call__(self, done=None):
+        host = self.host
+        if self.done is None:
+            self.done = done
+            del host.waits[self.key]
+            if not host.of_host(done):
+                self.callback(done)
+                return
+            self.token = host.arrived(done)
+            if self.token is None:
+                self.callback(done)
+                return
+        elif host.may_go(self.token):
+            self.callback(self.done)
+            return
+        self.done.get_loop().call_soon(self)
+
+
+def _js_react(future, callback):
+    """One JS reaction job: `callback(future)` in a turn after `future` settles. On a host loop
+    it is counted while it waits for its turn, and a host awaitable's is a host completion."""
+    host = _js_host(future.get_loop())
+    if host is None:
+        future.add_done_callback(callback)
+    elif future.done():
+        host.jobs += 1
+
+        def job(done):
+            host.jobs -= 1
+            callback(done)
+
+        future.add_done_callback(job)
+    else:
+        future.add_done_callback(_JsWake(host, host.wait(future), callback))
+
+
+def _js_soon(loop, callback):
+    """One JS job of its own: `callback()` next turn (counted on a host loop)."""
+    host = _js_host(loop)
+    if host is None:
+        loop.call_soon(callback)
+        return
+
+    def job():
+        host.jobs -= 1
+        callback()
+
+    host.jobs += 1
+    loop.call_soon(job)
+
+
+def _js_future(loop):
+    """A promise this runtime makes and settles (a kept promise)."""
+    out = loop.create_future()
+    host = _js_host(loop)
+    if host is not None:
+        host.kept.add(out)
+    return out
+
+
+def _js_task(coro, kept):
+    """An eager task on the running loop, whatever task factory that loop has. `kept`: the
+    coroutine is a generated kept function's (None: find out). On a host loop a host's coroutine
+    is driven through `_JsDriven`."""
     import asyncio
 
     loop = asyncio.get_running_loop()
-    _js_jobs_first(loop)
-    return asyncio.eager_task_factory(loop, coro)
+    host = _js_host(loop)
+    if host is None:
+        return _js_eager_factory()(loop, coro)
+    if kept is None:
+        kept = _js_is_kept(coro)
+    if kept:
+        task = _js_eager_factory()(loop, coro)
+        host.kept.add(task)
+        return task
+    driven = _JsDriven(host, coro)
+    task = _js_eager_factory()(loop, _js_drive(driven))
+    host.driven[task] = driven
+    return task
+
+
+def _js_start(coro):
+    """A kept call not awaited at once: an eager task on the running loop."""
+    return _js_task(coro, None)
 
 
 def _js_promise(value):
@@ -5703,14 +5996,56 @@ async def _js_await(value):
     J103-UX F1) is started first: it is the promise JS's call would have answered."""
     import asyncio
 
-    _js_jobs_first(asyncio.get_running_loop())
+    host = _js_host(asyncio.get_running_loop())
     value = _js_started(value)
-    if asyncio.isfuture(value):
-        if not value.done():
-            return await value
+    if host is None:
+        if asyncio.isfuture(value):
+            if not value.done():
+                return await value
+            await asyncio.sleep(0)
+            return value.result()
         await asyncio.sleep(0)
+        return value
+    # J103-UX3 (B1): on a host loop.
+    if asyncio.isfuture(value) and not value.done():
+        return await _js_host_wait(host, value)
+    host.jobs += 1
+    try:
+        await asyncio.sleep(0)
+    finally:
+        host.jobs -= 1
+    if asyncio.isfuture(value):
         return value.result()
-    await asyncio.sleep(0)
+    return value
+
+
+async def _js_host_wait(host, future):
+    """J103-UX3 (B1): a kept step waits on a pending promise, on a host loop. A kept promise:
+    the step resumes as the JS job it is. A host awaitable: once it settles, the step goes on
+    only when no kept JS job is ready, behind the host completions that arrived before it (it
+    asks again each turn; it never holds the host's loop)."""
+    import asyncio
+
+    failed = None
+    value = None
+    key = host.wait(future)
+    try:
+        value = await future
+    except Exception as error:  # noqa: BLE001 -- raised again below, once it may be observed
+        failed = error
+    finally:
+        del host.waits[key]
+    if host.of_host(future):
+        token = host.arrived(future)
+        if token is not None:
+            try:
+                while not host.may_go(token):
+                    await asyncio.sleep(0)
+            except BaseException:
+                host.leave(token)
+                raise
+    if failed is not None:
+        raise failed
     return value
 
 
@@ -5767,9 +6102,9 @@ def _js_resolve(target, value):
         source = value
 
         def job():
-            source.add_done_callback(lambda done: _js_settle_like(target, done))
+            _js_react(source, lambda done: _js_settle_like(target, done))
 
-        asyncio.get_running_loop().call_soon(job)
+        _js_soon(asyncio.get_running_loop(), job)
     else:
         target.set_result(value)
 
@@ -5789,7 +6124,7 @@ def _js_then(promise, on_fulfilled, on_rejected):
     value or the rejection on; a handler that throws rejects it."""
     import asyncio
 
-    out = asyncio.get_running_loop().create_future()
+    out = _js_future(asyncio.get_running_loop())
 
     def reaction(done):
         if done.cancelled():
@@ -5807,7 +6142,7 @@ def _js_then(promise, on_fulfilled, on_rejected):
             return
         _js_resolve(out, answer)
 
-    _js_promise(promise).add_done_callback(reaction)
+    _js_react(_js_promise(promise), reaction)
     return out
 
 
@@ -5835,7 +6170,7 @@ def _js_combine(items, kind):
     object per member; `race` the first member to settle."""
     import asyncio
 
-    out = asyncio.get_running_loop().create_future()
+    out = _js_future(asyncio.get_running_loop())
     members = [_js_promise(item) for item in items]
     values = [None] * len(members)
     left = [len(members)]
@@ -5868,7 +6203,7 @@ def _js_combine(items, kind):
             if left[0] == 0 and not out.done():
                 out.set_result(values)
 
-        member.add_done_callback(reaction)
+        _js_react(member, reaction)
     return out
 
 
@@ -5940,30 +6275,25 @@ class _JsForAwait:
         return False
 
     async def next(self):
-        import asyncio
-
         if self.items is not None:
             try:
                 item = next(self.items)
             except StopIteration:
                 self.ended = True
-                await asyncio.sleep(0)
-                await asyncio.sleep(0)
+                await _js_await(None)
+                await _js_await(None)
                 return _JS_DONE
             member = _js_promise(item)
-            if member.done():
-                await asyncio.sleep(0)
-            else:
-                try:
-                    await member
-                except BaseException:
-                    if not member.done() or member.cancelled():
-                        raise
-            await asyncio.sleep(0)
+            try:
+                await _js_await(member)
+            except BaseException:
+                if not member.done() or member.cancelled():
+                    raise
+            await _js_await(None)
             if member.exception() is not None:
                 self.ended = True
             return member.result()
-        step = _js_start(_js_anext(self.iterator))
+        step = _js_task(_js_anext(self.iterator), False)
         try:
             return await _js_await(step)
         except StopAsyncIteration:
@@ -5977,21 +6307,19 @@ class _JsForAwait:
         """Close an iterator left early; `thrown` what the body threw, if it did (what closing
         raises is then dropped: the body's throw leaves, as in JS). A coroutine being closed
         (`GeneratorExit`) may not wait."""
-        import asyncio
-
         if self.ended:
             return
         self.ended = True
         if isinstance(thrown, GeneratorExit):
             return
         if self.items is not None:
-            await asyncio.sleep(0)
+            await _js_await(None)
             return
         aclose = getattr(self.iterator, "aclose", None)
         if aclose is None:
             return
         try:
-            await _js_await(_js_start(_js_aclose(aclose)))
+            await _js_await(_js_task(_js_aclose(aclose), False))
         except Exception:  # what closing raises: see the docstring
             if thrown is None:
                 raise
