@@ -73,10 +73,12 @@ two-runtime work as above (`docs/porting.md`, *G6 as it stands*). Since J103-C1 
 2026-12-11) ts2py accepts `async` / `await` by erasure (`tools/ts2py/SUBSET.md`, *Async
 functions*); jobs G and H move `client.ts` and these halves onto it, and until they land the
 halves are still hand-written. Erasure is the default of a mixed mode (R1 as amended, owner
-2026-12-12; J103-UM1..UM4): a function or method an `[[async_kept]]` host row names is `async def`, reached
+2026-12-12; J103-UM1..UM5): a function or method an `[[async_kept]]` host row names is `async def`, reached
 from sync code only through an `[[async_boundary]]` function, and an async arrow a host's
 registration function awaits on its own loop is an `[[async_callback]]`; no Python public name
-becomes async. The hook's dispatch is generated
+becomes async: a kept export's body is `_js_kept_<name>` and its row's `public` field says whether
+the public name is a generated sync `def` (`"boundary"`) or absent (`"none"`) (owner ruling
+2026-12-13). The hook's dispatch is generated
 (`hookadapter.ts`, #316 G7); its process steps (`hookio.ts`: stdout, the compaction and dream
 children, the update probe) are adapter rows, and its stdin shells (`hookshell.ts`,
 `bantamkit/hookadapter.py`) stay hand-written in both runtimes (owner ruling Q2).

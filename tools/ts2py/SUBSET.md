@@ -720,19 +720,21 @@ return type, a `promise = true` row and a cast keep the by-name rule.
   `--runtime-module` (default `._ts2py_runtime`). Adapter classes subclass the runtime's
   `_JsObject`, so modules that use them import the runtime rather than inline it.
 
-## Async functions (J103-C1, owner ruling R1 2026-12-11; the mixed mode, J103-UM1..UM3)
+## Async functions (J103-C1, owner ruling R1 2026-12-11; the mixed mode, J103-UM1..UM5)
 
 **R1 as amended by the owner (2026-12-12, mixed mode 4): async erasure by default; a function the
 host file marks kept, because its TS runs work at once, is `async def` in Python, reached from sync
 code only through a named boundary.** The host file chooses, per function, one of the kinds below;
 the compiler checks every row against the TypeScript and never infers one (mixed mode 1). No
-Python public name becomes async (mixed mode 2): kept functions are module-private, and a host
-callback is no export.
+Python public name becomes async (mixed mode 2): a kept body is module-private, an exported one
+under the private name `_js_kept_<name>` with its public name a sync `def` or absent (owner ruling
+2026-12-13, *Kept exports*), and a host callback is no export. **The Python public name of an
+async TypeScript export is sync by ruling**: TypeScript's `await f()` is Python's `f()`.
 
 | kind | host row | TypeScript | Python | reached from | cost (measured, this machine, CPython 3.12.13, Node v26; ms) |
 |---|---|---|---|---|---|
 | erased (default) | none | `async function`, async method | `def`; `await e` is `e` | as the operand of `await`, anywhere | a plain call (0.000024 per call, pure and mypyc; Node's `await` of an async function 0.000024) |
-| kept | `[[async_kept]]` | a top-level `async function`, not exported; or a `promise = true` adapter whose Python is a top-level `async def` | `async def`; each `await` a real one | a kept function, a boundary, a host callback | per form inside a running loop (*Concurrent forms in kept functions*, the cost table) |
+| kept | `[[async_kept]]` | a top-level `async function` or an instance method (an exported function, or a public method of an exported class, with `public`: *Kept exports*); or a `promise = true` adapter whose Python is a top-level `async def` | `async def`; each `await` a real one | a kept function, a boundary, a host callback | per form inside a running loop (*Concurrent forms in kept functions*, the cost table) |
 | boundary | `[[async_boundary]]` | a top-level `async function` (may be exported: it stays a `def`) | `def`; its `await k(...)` of a kept function is `_js_run_sync(k(...))` | sync code | per crossing 0.101 with no loop running, 0.144 when a loop runs (the worker-thread path); pure and mypyc alike |
 | host callback | `[[async_callback]]`, on a registration adapter's parameter | an async arrow, an async arrow a `const` holds for one, or a kept function, handed to that parameter in a function body | a nested `async def` (or the kept function) handed over unstarted; the host awaits it on its own loop | the host only | per request 0.053-0.055 (a handler with one kept call), 0.082-0.084 (a handler that samples the client through a kept chain); Node 0.0002 / 0.0005 |
 
@@ -852,9 +854,10 @@ name = "render"
 why = "the sync entry into the kept path"
 ```
 
-- A **kept** function is a top-level `async function` of a compiled module, not exported (mixed
-  mode 2: no Python public name becomes async), or a `promise = true` adapter function whose
-  Python (the adapter module) is a top-level `async def`. A kept module function is an `async def`
+- A **kept** function is a top-level `async function` of a compiled module (an exported one
+  says what its Python public name is, mixed mode 2: no Python public name becomes async; *Kept
+  exports*, J103-UM5), or a `promise = true` adapter function whose Python (the adapter module)
+  is a top-level `async def`. A kept module function is an `async def`
   with one body (no typed twin); in it `await k(...)` of a kept function is `(await k(...))`, and
   `await e(...)` of anything else is erased as R1 says (an erased callee is called plainly, and so
   is a boundary: it then crosses on a worker thread, below), except a call through a
@@ -884,7 +887,7 @@ own errors):
 | `await` of a kept function in a kept function where the lowering writes a lambda (the right side of `&&`, `\|\|`, `??`) | `await of a kept async function inside &&, \|\| or ?? (await it in its own statement)` |
 | a kept function named but not called | R1's `async function used as a value (it may only be called, as the operand of await)` |
 | a row on a function that is not `async` in TypeScript | `async_kept row for a function that is not async in TypeScript` (`async_boundary ...`) |
-| a kept row on an exported function (`export async function`, or an `export { ... }` list) | `async_kept row for an exported function (no Python public name becomes async)` |
+| a kept row on an exported function that does not say what its public name is; one exported through an `export { ... }` list | J103-UM5's sentences (*Kept exports*) |
 | a kept row on a function that awaits no kept function | `async_kept row for a function that needs no event loop` |
 | a boundary row on a function that awaits no kept function | `async_boundary row for a function that awaits no kept function` |
 | a row naming no top-level function of its module (a module compiled in the call) | `async_kept row naming no top-level function of the module: <name>` (`async_boundary ...`) |
@@ -1115,8 +1118,10 @@ why = "the sync API's entry into the kept link"
 accepted on a method of a class that is not exported, or on a method the class declares
 `private` (the repo's convention: `client.ts`'s `private post`), whose Python name is then
 `_js_kept_<name>` (a leading underscore, so not public, and not a name TypeScript code can
-spell). A public method of an exported class is refused; the shape that works is a private kept
-method holding the body and the public method a boundary that awaits it:
+spell). A public method of an exported class is kept under the same private name when its row
+says what the public name is (`public`, J103-UM5: *Kept exports*); without `public` it is
+refused. The hand-written shape below, a private kept method holding the body and the public
+method a boundary that awaits it, is what `public = "boundary"` generates:
 
 ```ts
 export class Counter {
@@ -1206,18 +1211,146 @@ Refused, one sentence each:
 | a row on a static method, an accessor or a constructor | `async_kept row for a static method, an accessor or a constructor (rows name instance methods)` |
 | a row on a method that is not `async` | `async_kept row for a method that is not async in TypeScript` |
 | a kept row on a method whose name a builtin method shares (`get`, `map`, ...) | `async_kept row for a method whose name a builtin method shares (a call on a receiver the compiler cannot type may be either: rename it)` |
-| a kept row on a public method of an exported class | `async_kept row for a public method of an exported class (no Python public name becomes async: keep the body in a private kept method and call it from a boundary method)` |
+| a kept row on a public method of an exported class that does not say what its public name is | J103-UM5's sentence (*Kept exports*) |
 | a kept method that awaits nothing kept; a boundary method that crosses into nothing | `async_kept row for a method that needs no event loop`, `async_boundary row for a method that awaits no kept function or method` |
 | host file: a boundary row on an adapter class method; a kept row on a method the class row does not list, or that the adapter module's class does not define as `async def` | `async_boundary <Class.m> of <module>: an adapter cannot be a boundary`, `...: its adapter class row lists no method <m>`, `...: the adapter module's class <Py> defines no async def <m>(...)` |
 
 A kept method read as a value (`const t = this.f`, `x.m` not called) is R1's `async member read as
 a value`; awaiting one from an erased function is UM1's sentence.
 
-**Not in the subset.** A kept function or method of another module: a kept function cannot be
-exported (mixed mode 2), and an exported class's kept method is private, so a kept chain stays in
-one module; across modules a call reaches an exported (erased or boundary) function, which a kept
-body may not await (UM2's sentence). A kept static method, accessor or constructor. A held field
-assigned anywhere but the constructor's top level from a parameter.
+**Not in the subset.** A kept static method, accessor or constructor. A held field assigned
+anywhere but the constructor's top level from a parameter. (A kept function or method of another
+module is J103-UM5's: *Kept exports*, next.)
+
+### Kept exports (J103-UM5, owner ruling 2026-12-13)
+
+**A kept body may be exported: it lives under a private Python name, and its row says what the
+Python public name is.** An `[[async_kept]]` row may name an EXPORTED top-level `async function`,
+or a public method of an exported class, when it carries `public`:
+
+```toml
+[[async_kept]]
+module = "src/drafter.ts"
+name = "draft"                   # export async function draft(...)
+public = "boundary"              # Python: async def _js_kept_draft(...), and a sync def draft(...)
+why = "the walk awaits each drafter on the caller's loop"
+
+[[async_kept]]
+module = "src/drafter.ts"
+name = "SamplingDrafter.ask"     # a public method of an exported class
+public = "boundary"              # async def _js_kept_ask(self, ...), and a sync def ask(self, ...)
+why = "awaits the sampler it holds"
+
+[[async_kept]]
+module = "src/render.ts"
+name = "status"
+public = "none"                  # async def _js_kept_status(...) alone: Python has no `status`
+why = "only kept code awaits it"
+```
+
+- **The private name: `_js_kept_<name>`**, `<name>` the Python name the function or method would
+  have had (`renderAll` -> `_js_kept_render_all`). ONE convention for functions and methods, the
+  one J103-UM4 gave `private` kept methods. It starts with an underscore, so it is no public name
+  (never in `__all__`, skipped by `from m import *`), and with `_js_`, a prefix no TypeScript
+  identifier of the subset maps to, so it cannot collide with a compiled name and a reader sees
+  at once whose it is. The TypeScript export keeps its name on Node.
+- **`public = "boundary"`**: the compiler generates, right after the kept body, a sync `def` under
+  the public name with the same parameters (a default or an optional one is handed on as the
+  caller left it), whose body is `return _js_run_sync(_js_kept_<name>(...))`. It is the public
+  name `__all__` lists. It answers what the kept body answers and raises what it raises, the very
+  object, with no loop running and inside a running loop (`_js_run_sync`, *Kept async functions
+  and boundaries*); a Python caller's plain function or `async def` both work as a
+  Promise-callable argument.
+- **`public = "none"`**: no public name is emitted (the name is not in `__all__`); only kept code
+  of the call, and a module importing the private name by hand, reach the body.
+- **The public Python name is sync by ruling.** Python callers write `draft(...)` where
+  TypeScript writes `await draft(...)`. A caller already on an event loop that must not block it
+  awaits the private kept body from its own `async def` (as the generated host callbacks do).
+- **Across modules.** `import { draft } from './drafter.js'` of a kept export imports the private
+  name (`from .drafter import _js_kept_draft`; a renamed import, `render as renderSkillPropose`,
+  is `_js_kept_render as _js_kept_render_skill_propose`), and `await draft(...)` is a real await
+  in a kept function, a kept method or a host callback (so a host callback awaiting another
+  module's kept export runs the whole chain on the host's loop), and `_js_run_sync(...)` in a
+  boundary. A kept body that awaits an imported kept export, and every exported kept function,
+  counts as running work at once (UM2's model). An erased function awaiting one is refused with
+  UM1's sentence naming the module; a plain call is UM1's refusal; the name read as a value is
+  R1's. A kept export is imported from the module that declares it: a re-export (`export { draft
+  } from`, or an `export { draft }` list over the import) is refused, since it would publish the
+  private body.
+- **A kept public method** is called through the runtime's `_js_invoke_kept(receiver, "m", ...)`
+  from kept code whenever some class of the call keeps a method `m` under the private name: the
+  class nearest the receiver's own that defines `_js_kept_m` or `m` answers (the private body
+  first; else the method under its public name: a non-exported class's kept method, or a
+  hand-written Python subclass's override, whose plain answer is awaited as JS awaits a value
+  that is no promise). The private name is no property of the object: `o['_js_kept_m']` through
+  an untyped read is `undefined`, as on Node.
+- **Across compile calls** (a host compiles its modules in several calls). The importing call does
+  not hold the exporter's module, so the name reaches it through an adapter row (`promise = true`,
+  its Python an `async def` in the adapter module that awaits the exporter's `_js_kept_<name>`),
+  and the `[[async_kept]]` row it reads is the exporter's own: ONE host file serves every call,
+  and a kept row's `module` matches an adapter row whose `module` ends with it. **A call that
+  cannot see the row is refused, not guessed**: a function adapter whose Python is a top-level
+  `async def` and that no `[[async_kept]]` row names is a host-file error (an erased call would
+  drop its coroutine).
+
+**Cost** (this machine, CPython 3.12.13, Node v26; ms per call, best of 7, on the fixture below;
+pure / mypyc / Node's `await` of the same export):
+
+| call | wrapper, no loop running | wrapper inside a running loop (worker thread) | wrapper called from a host callback | kept body awaited on the loop | kept body as a task | Node |
+|---|---|---|---|---|---|---|
+| `SamplingDrafter.ask` (one sampler call) | 0.1231 / 0.1228 | 0.1708 / 0.1676 | 0.1689 / 0.1696 | 0.0137 / 0.0137 | 0.0408 / 0.0407 | 0.000079 |
+| `draft` (the walk, one drafter) | 0.1441 / 0.1399 | 0.1885 / 0.1888 | 0.1877 / 0.1871 | 0.0297 / 0.0290 | 0.0568 / 0.0555 | 0.000214 |
+| `render` (three kept levels) | 0.1757 / 0.1693 | 0.2202 / 0.2184 | 0.2189 / 0.2159 | 0.0605 / 0.0588 | 0.0865 / 0.0868 | 0.000383 |
+
+A wrapper costs one boundary crossing (about 0.11 ms with no loop, 0.16 ms on the worker-thread
+path) over the kept body: call it once per entry, never in a loop. Called from a host callback (an
+`async def` the host awaits) it blocks the host's loop while the chain runs on the worker's own
+loop: it answers when the chain needs nothing of the host's loop, raises `RuntimeError` (`...
+attached to a different loop`) when the chain awaits a future of the host's loop, and would wait
+for ever on work only the blocked loop can do. A host callback ts2py generates never calls a
+wrapper: it awaits the private kept body on the host's loop.
+
+Proven on `tests/fixtures/async_exports/` (`tests/j103_um5.rs`), the MCP GetPrompt chain's shape
+across its three modules: `server.ts` (registration and the handlers, host callbacks, as
+`mcp/server.ts`) -> `render.ts` (the exported kept `render`, imported as `renderSkillPropose`,
+and its kept approves, which hand the sampler to the drafters' constructors, as `skillpropose.ts`)
+-> `drafter.ts` (the `Drafter` interface, `SamplingDrafter` holding the sampler, `EndpointDrafter`
+over an adapter class's kept method, `HostAgentDrafter`, the sync `defaultChain`, the exported kept
+walks `draft` and `improve`, as `skilldraft.ts`), every export exported as the real chain exports
+it. Node, pure Python and a mypyc build log the same 20 lines: 12 host scenarios (sampling, an
+empty answer, a refusal, the endpoint fallback, both unreachable, a draft failing the gate, a
+tune, sampling not declared, list, an unknown action, an unknown prompt, three requests
+interleaved turn by turn) and 8 lines of the PUBLIC sync names called as a Python caller calls
+them where Node awaits them. Python alone (`checks.py`, 11 lines, the same on both builds): the
+sampler ran on the host's loop in its thread, three modules down; the host cancelling the handler
+mid-await ends it cancelled, `render`'s `finally` run, nothing left; errors cross the modules as
+themselves; no public name of any module and no public method of any class is a coroutine
+function (count 0), and `count` and `status` have no public name; each wrapper answers as its kept
+body, value and error (the very object, no `__context__`), with no loop and inside one, with a
+plain or an `async def` sampler; a wrapper called from a host callback; hand-written Python
+subclasses (a sync override of the public name, an `async def` override of the private body, an
+object of no compiled class refused); no thread, asyncio report or never-awaited coroutine left.
+The reviewer's escape class (J103-UR F1) is probed across the module boundary by
+`escapes_across_the_module_boundary`: 11 cases, each refused at compile time, refused at run
+time with its sentence, or answering as Node.
+
+Refused, one sentence each:
+
+| Refused | Sentence |
+|---|---|
+| a kept row on an exported function with no `public` | `async_kept row for an exported function with no public field (no Python public name becomes async: public = "boundary" keeps the name as a sync def over the private kept body, public = "none" emits no public name)` |
+| a kept row on a public method of an exported class with no `public` | `async_kept row for a public method of an exported class with no public field (no Python public name becomes async: public = "boundary" keeps the name as a sync def over the private kept body, public = "none" emits no public name)` |
+| `public` on a function that is not exported; on a `private` method or a method of a class that is not exported | `async_kept row with a public field for a function that is not exported (it has no Python public name)`, `async_kept row with a public field for a method that is private or whose class is not exported (it has no Python public name)` |
+| a kept row on a function, or a method of a class, exported through an `export { ... }` list | `async_kept row for a function or a class exported through an export list (export it where it is declared)` |
+| `await` of another module's kept export in a function with neither row | `await of a kept async function of <module> in an erased function (give the caller an async_kept or an async_boundary row)` |
+| a kept export re-exported (`export { k } from`, or `export { k }` over its import) | `re-export of a kept async function (a module that awaits it imports it from the module that declares it)` |
+| an imported kept export called but not awaited; read as a value; handed to a host as its callback | UM1's `call of a kept async function anywhere but as the operand of await in a kept or boundary function`; R1's `async function used as a value (...)`; UM3's `host callback that is not an async arrow, ...` (wrap it in an async arrow) |
+| host file: `public` not one of the two words; `public` on an `[[async_boundary]]` row; an `async def` function adapter no kept row names | `async_kept <name> of <module>: public must be "boundary" or "none", not "<word>"`, `async_boundary <name> of <module>: public is a field of async_kept rows (a boundary is the public sync name itself)`, `adapter <name> of <module>: the adapter module defines async def <py_name>(...) and no async_kept row names it (an erased call would drop its coroutine: give it the row, or for a kept export compiled in another call the exporter's row)` |
+
+**Not in the subset.** A kept export as a host callback value (hand the host an async arrow that
+awaits it). A class extending a compiled class of another module (`extends anything but an Error
+class`), so a kept method is not overridden across modules. A namespace import of a module with a
+kept export (`default or namespace import`).
 
 ## Refused (not exhaustive: anything unlisted above is refused)
 
