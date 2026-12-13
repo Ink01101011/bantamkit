@@ -710,7 +710,35 @@ array proven a list.
   `--runtime-module` (default `._ts2py_runtime`). Adapter classes subclass the runtime's
   `_JsObject`, so modules that use them import the runtime rather than inline it.
 
-## Async functions (J103-C1, owner ruling R1 2026-12-11)
+## Async functions (J103-C1, owner ruling R1 2026-12-11; the mixed mode, J103-UM1..UM3)
+
+**R1 as amended by the owner (2026-12-12, mixed mode 4): async erasure by default; a function the
+host file marks kept, because its TS runs work at once, is `async def` in Python, reached from sync
+code only through a named boundary.** The host file chooses, per function, one of the kinds below;
+the compiler checks every row against the TypeScript and never infers one (mixed mode 1). No
+Python public name becomes async (mixed mode 2): kept functions are module-private, and a host
+callback is no export.
+
+| kind | host row | TypeScript | Python | reached from | cost (measured, this machine, CPython 3.12.13, Node v26; ms) |
+|---|---|---|---|---|---|
+| erased (default) | none | `async function`, async method | `def`; `await e` is `e` | as the operand of `await`, anywhere | a plain call (0.000024 per call, pure and mypyc; Node's `await` of an async function 0.000024) |
+| kept | `[[async_kept]]` | a top-level `async function`, not exported; or a `promise = true` adapter whose Python is a top-level `async def` | `async def`; each `await` a real one | a kept function, a boundary, a host callback | per form inside a running loop (*Concurrent forms in kept functions*, the cost table) |
+| boundary | `[[async_boundary]]` | a top-level `async function` (may be exported: it stays a `def`) | `def`; its `await k(...)` of a kept function is `_js_run_sync(k(...))` | sync code | per crossing 0.101 with no loop running, 0.144 when a loop runs (the worker-thread path); pure and mypyc alike |
+| host callback | `[[async_callback]]`, on a registration adapter's parameter | an async arrow, an async arrow a `const` holds for one, or a kept function, handed to that parameter in a function body | a nested `async def` (or the kept function) handed over unstarted; the host awaits it on its own loop | the host only | per request 0.053-0.055 (a handler with one kept call), 0.082-0.084 (a handler that samples the client through a kept chain); Node 0.0002 / 0.0005 |
+
+**Choosing the kind for a site (the porting recipe).** (1) A function whose TypeScript runs one
+thing at a time is ERASED: leave it alone, and put each I/O call behind an adapter row
+(`promise = true` when the TypeScript answers a Promise). (2) A function whose TypeScript runs work
+at once (a promise held, combined or chained; `Promise.all` / `allSettled` / `race`; `.then`;
+an async arrow; `for await`) is KEPT, and so is every async function it starts or awaits that
+itself awaits (the compiler names each one missing). (3) Sync code that needs a kept function's
+answer reaches it through ONE boundary per entry point, never in a loop (a crossing costs about
+4,000 sync calls). (4) An async function a HOST calls on its own event loop (a protocol server's
+request handler, a callback the host awaits while it serves other requests) is a HOST CALLBACK:
+the host's registration function gets an `[[async_callback]]` row, and every async function the
+callback awaits that itself awaits is kept. A host's loop-bound call (one that needs that loop and
+its session, as a server's request to its client does) is a kept adapter, awaited only from kept
+code. The sequential lowering of `Promise.all` under erasure is not built (mixed mode 6).
 
 Lowered by erasure: an `async function` (module level) and an async method (instance or static)
 are plain `def`s, and `await e` is `e`. The generated Python is synchronous; I/O stays behind the
@@ -785,7 +813,8 @@ kept function those forms are real concurrency (*Concurrent forms in kept functi
 **Residual, by design (not a difference the subset can close).** On Node other code may run at an
 `await` (an event, or another request the MCP server is serving concurrently); Python's synchronous
 code cannot interleave. Within one call chain the order is the same; across concurrent callers
-on Node it is not modelled. And a Promise-answering callable that a caller OUTSIDE compiled code
+on Node it is not modelled by erased code (J103-UM3: a host callback and its kept chain model it,
+*Host callbacks* below). And a Promise-answering callable that a caller OUTSIDE compiled code
 passes in through a parameter whose annotation does not declare it so (TypeScript accepts
 `(q) => Promise<T>` where `(q) => unknown` is expected) is not seen. Compiled code itself cannot
 make or pass on such a value: every way to make one is refused above, and (J103-CX) a
@@ -818,7 +847,9 @@ why = "the sync entry into the kept path"
   Python (the adapter module) is a top-level `async def`. A kept module function is an `async def`
   with one body (no typed twin); in it `await k(...)` of a kept function is `(await k(...))`, and
   `await e(...)` of anything else is erased as R1 says (an erased callee is called plainly, and so
-  is a boundary: it then crosses on a worker thread, below).
+  is a boundary: it then crosses on a worker thread, below), except a call through a
+  Promise-callable binding, which is a real await and makes the function run work at once
+  (J103-UM3, *Host callbacks*).
 - A **boundary** is a top-level `async function` of a compiled module, erased as R1 says, in which
   each `await k(...)` of a kept function is `_js_run_sync(k(...))` (mixed mode 3: nowhere else).
 - **`_js_run_sync(coro)`** (the runtime): with no event loop running in the thread,
@@ -828,8 +859,10 @@ why = "the sync entry into the kept path"
   a running loop raises `RuntimeError`). Its value is the answer; its exception leaves as itself.
   The coroutine sees a copy of the caller's context variables. Interrupted while it waits
   (`KeyboardInterrupt`), it cancels the coroutine and waits for the worker, so no thread is left.
-  A crossing costs a fraction of a millisecond (the J103-UM1 report measures it): keep
-  boundaries at entry points, never in a loop.
+  A crossing costs 0.101 ms with no loop running and 0.144 ms on the worker-thread path, pure and
+  mypyc alike (J103-UM1, best of 7; a sync call is 0.000024 ms): keep boundaries at entry points,
+  never in a loop. A boundary may hand its caller's Promise-callable argument into the kept chain:
+  a Python caller's plain function or `async def` both work there (J103-UM3, *Host callbacks*).
 
 Refused, one sentence each (`unsupported <construct>: <snippet>`; the host-file ones are the file's
 own errors):
@@ -850,8 +883,8 @@ own errors):
 A row whose module is not compiled in the call is not checked by that call (a host compiles its
 modules in several calls, as for `[[rebound]]`). The sequential lowering of `Promise.all` under
 erasure is not built (mixed mode 6): in an erased function the concurrent forms stay refused (with
-the hint above). The first real use is job O's MCP handlers (mixed mode 5);
-`tests/async_mixed.rs` proves the mode on a fixture.
+the hint above). The first real use is job O's MCP handlers (mixed mode 5), which also need a host
+callback (*Host callbacks*, below); `tests/async_mixed.rs` proves the mode on a fixture.
 
 ### Concurrent forms in kept functions (J103-UM2)
 
@@ -884,6 +917,23 @@ runtimes and is allowed.
 member of a rejected `Promise.all`, a `race` loser) has run to its end; interrupted
 (`KeyboardInterrupt`), every task is cancelled and no thread is left.
 
+**Cost per form** (J103-UM2, `tests/fixtures/async_concurrent/` scenarios, ms per call, 200 calls
+each, load 4-7; each Python figure includes one `_js_run_sync` crossing of about 0.1 ms; the
+helpers are Python callbacks on asyncio, so mypyc gains 3-12 %):
+
+| scenario | pure | mypyc | Node |
+|---|---|---|---|
+| eager tasks | 0.217 | 0.232 | 0.006 |
+| `Promise.all`, all fulfilled | 0.288 | 0.274 | 0.002 |
+| `Promise.all`, rejections | 0.333 | 0.322 | 0.004 |
+| `allSettled` | 0.225 | 0.208 | 0.004 |
+| `race` | 0.374 | 0.360 | 0.005 |
+| `.then` / `.catch` / `.finally` chains | 0.683 | 0.656 | 0.007 |
+| async arrows | 0.402 | 0.392 | 0.004 |
+| `for await` over arrays | 0.570 | 0.504 | 0.013 |
+| `for await` over async iterators | 0.461 | 0.444 | 0.014 |
+| `for await` over what JS cannot iterate | 0.203 | 0.189 | 0.015 |
+
 Refused, one sentence each (`unsupported <construct>: <snippet>`):
 
 | Refused (in a kept function) | Sentence |
@@ -898,12 +948,13 @@ Refused, one sentence each (`unsupported <construct>: <snippet>`):
 | `Promise.all` / `allSettled` over anything else | `Promise.all over anything but an array literal or the .map of one with an inline arrow` |
 | `.then` with more than two arguments (`.catch` / `.finally` more than one) | `promise method .then with 3 arguments` |
 | a handler that is not an inline arrow | `promise method .then handler that is not an inline arrow` |
-| an async arrow anywhere else (passed to a function, returned, a field) | `async arrow function anywhere but a const, a promise handler or the .map callback of a combinator in a kept function` |
+| an async arrow anywhere else (passed to a function, returned, a field), other than a host callback (*Host callbacks*) | `async arrow function anywhere but a const, a promise handler or the .map callback of a combinator in a kept function` |
 | `for await (let x ...)`, a pattern | `for await over anything but a const name` |
 | `for await` over anything but an array literal or a call | `for await over anything but an array literal or a call` |
 
 `Promise.resolve` / `Promise.reject`, `new Promise` and an async arrow outside a kept function stay
-refused by R1's sentences.
+refused by R1's sentences (an async arrow outside a kept function is accepted only as a host
+callback or held in a `const` for one: *Host callbacks*).
 
 **Residual, by design.** (1) Node runs every microtask before any timer; asyncio has no such split,
 so a timer (an adapter's `setTimeout`) that falls due while microtask work is still running wakes
@@ -911,6 +962,106 @@ earlier in Python than in Node. (2) At the crossing, the tasks a kept call left 
 the sync caller continues; on Node they end after the caller resumes. (3) A synchronous throw
 between a promise `const` and the statement that observes it leaves that promise unobserved.
 None can be refused at compile time.
+
+### Host callbacks (J103-UM3)
+
+The third crossing, beside kept functions and boundaries: an async function the HOST calls and
+awaits on its own event loop, as a protocol server's SDK runs a request handler while it keeps
+reading and serving the connection. The host provides a registration function (an adapter row of
+kind `function`, not `promise = true`); an `[[async_callback]]` row names the parameter that takes
+the callback:
+
+```toml
+[[adapter]]
+module = "src/io.ts"
+name = "onRequest"
+py_name = "on_request"
+kind = "function"
+why = "the host's registration function"
+
+[[async_callback]]
+module = "src/io.ts"      # the registration adapter's row
+name = "onRequest"
+param = 2                 # 0-based: onRequest(host, name, handler)
+why = "the host awaits the handler on its own loop while it serves other requests"
+
+[[adapter]]               # the host's loop-bound call: a kept adapter
+module = "src/io.ts"
+name = "createMessage"
+py_name = "create_message"   # `async def create_message(...)` in the adapter module
+kind = "function"
+promise = true
+why = "a request to the client, answered on the host's own loop"
+
+[[async_kept]]
+module = "src/io.ts"
+name = "createMessage"
+why = "it needs the host's loop and session"
+```
+
+| TypeScript | Python |
+|---|---|
+| `onRequest(host, 'propose', async (req: Req) => { ... })` in a function body (sync, erased, a boundary or kept) | `async def _js_fnN(req=_JS_UNDEFINED, *_js_extra):` before the statement, then `on_request(host, "propose", _js_fnN)`: handed over unstarted; the host calls it and awaits it on its own loop |
+| `onRequest(host, 'status', status)`, `status` a kept function | `on_request(host, "status", _status)` (the one place a kept function is a value) |
+| `const sample = async (system, user) => await createMessage(host, system, user)` in a function of a module that imports a registration adapter | a nested `async def sample(...)`, read only as a host callback, the callee of `await`, or a Promise-callable argument of a kept call in a kept body |
+| inside a callback (a kept body that runs work at once): `await k(...)`, `await createMessage(...)`, `await sampler(...)` | `(await _js_await(_js_start(k(...))))`, the same for a kept adapter, `(await _js_await(_js_started(sampler(...))))`: real awaits on the caller's loop, one loop turn per JS job (UM2's model); no `_js_run_sync`, no worker thread |
+
+**The kept chain.** Every async function a callback awaits that itself awaits must be kept (UM2's
+`await of an erased async call in a kept function that runs work at once ...` names it), and so
+must every function down to the await of the loop-bound adapter: an erased function cannot await
+it (UM1's `await of a kept async function in an erased function ...`). A kept function that
+awaits a call through a Promise-callable binding (`await sampler(a, b)`, `sampler` a parameter
+typed `(a: string, b: string) => Promise<T>`) awaits it for real and runs work at once: the
+binding may hold an `async def` (the host's, or an arrow held for a callback), whose call is
+started, or a boundary caller's plain Python function, whose answer is awaited one turn. A kept
+function hands such a binding on only to a kept call (either branch of a conditional counts:
+`render(req, declared(host) ? sample : null)`); handing it to anything else (an erased function, a
+constructor) or storing it in a member is refused, since that code would call it without awaiting
+the coroutine.
+
+Proven on `tests/fixtures/async_callback/` (`tests/j103_um3.rs`): a sync exported `buildServer`
+holds `sample` (awaiting the host's `createMessage`) and registers a prompt handler that awaits the
+kept `render`, which hands `sample` to the kept `draft`, which awaits it; and a kept `status` as a
+second handler. Node, pure Python and a mypyc build log the same effects in the same order over 6
+host scenarios (a second request served to its end while the first waits on its sampling request;
+an empty answer, a refusal by the client and an error thrown by the handler crossing back to the
+host with message and class; sampling not declared; two requests interleaving turn by turn), plus a
+boundary handing a caller's sampler into a kept function. Python alone (`checks.py`): the host's
+loop-bound call ran on the host's loop in its thread; the host cancelling a handler mid-await ends
+it cancelled (a compiled `catch` does not take `CancelledError`, `finally` runs, the pending request
+is cancelled, no task left); the error the host sees is the object raised; `buildServer` answers
+at once inside a running loop; no public name is a coroutine function; no thread, asyncio report
+or never-awaited coroutine left.
+
+Refused, one sentence each (`unsupported <construct>: <snippet>`; the host-file ones are the file's
+own errors):
+
+| Refused | Sentence |
+|---|---|
+| an async arrow handed to a registration adapter at a parameter no row names | `async arrow function handed to a registration adapter at a parameter no async_callback row names` |
+| a host callback inside a callback argument (a `.map` arrow, say), where it cannot be defined before its statement | `host callback inside a callback argument or outside a function (register it in a function body)` (a module-level registration is refused as a `top-level statement`) |
+| a callback parameter handed anything else: a sync arrow, an erased async function, an alias | `host callback that is not an async arrow, an async arrow held in a const or a kept async function (the host awaits what it is handed)` |
+| an async arrow held for a callback read anywhere else (aliased, handed to an erased function) | `async arrow held for a host callback read anywhere but as a host callback, the callee of await or a Promise-callable argument of a kept call in a kept body` |
+| a kept body handing a Promise-callable binding to anything but a kept call, or storing it in a member | `Promise-callable binding handed on from a kept function to anything but a kept call (an erased callee would call it without awaiting the coroutine)` |
+| a callback awaiting an erased async function that awaits (the chain not marked kept) | UM2's `await of an erased async call in a kept function that runs work at once (... give it an async_kept row)` |
+| an erased function awaiting the loop-bound adapter | UM1's `await of a kept async function in an erased function (give the caller an async_kept or an async_boundary row)` |
+| host file: a row with no why; a parameter named twice; a row on a `promise = true` adapter; a row naming no `function` adapter row | `async_callback <name> of <module> (param <n>): no why`, `...: declared twice`, `...: a registration adapter answers no promise (its row says promise = true)`, `...: names no adapter row of kind function (a registration adapter is a function the host provides)` |
+
+Not in the subset: a registration METHOD (`server.setRequestHandler(...)`; rows name adapter
+functions, so a host puts its SDK's registration and loop-bound calls behind function adapters of
+an uncompiled module); kept methods (an `async` method awaited from a kept body stays erased, so
+a chain that crosses one, such as a drafter's `ask` over an interface, cannot be kept); a
+Promise-callable a kept body stores in an object. A registration through a `node:` namespace
+import (`sdk.onRequest(...)`) is accepted like an imported name.
+
+**Residual, by design.** (1) How a host starts a handler is the host's: Node's SDK calls it at once
+(it runs to its first `await` where the request arrives); an asyncio or anyio host usually starts
+it as a task a turn later. The fixture's Python host starts it as an eager task to compare turn by
+turn; a real SDK's order against its own work is not the compiler's. (2) A Python host can cancel
+a handler (`CancelledError` crosses the kept chain; `catch` does not take it, `finally` runs);
+Node cannot cancel a running async function, so there is nothing to compare. (3) mypyc 2.4.1's
+compiled coroutines warn that the (type, exc, tb) signature of `throw()` is deprecated when a
+cancellation passes through them (a `DeprecationWarning`, not a change in what runs).
 
 ## Refused (not exhaustive: anything unlisted above is refused)
 

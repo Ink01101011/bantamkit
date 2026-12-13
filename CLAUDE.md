@@ -72,7 +72,11 @@ two answers identical. The halves ts2py cannot compile because they `await` a dr
 two-runtime work as above (`docs/porting.md`, *G6 as it stands*). Since J103-C1 (owner ruling R1,
 2026-12-11) ts2py accepts `async` / `await` by erasure (`tools/ts2py/SUBSET.md`, *Async
 functions*); jobs G and H move `client.ts` and these halves onto it, and until they land the
-halves are still hand-written. The hook's dispatch is generated
+halves are still hand-written. Erasure is the default of a mixed mode (R1 as amended, owner
+2026-12-12; J103-UM1..UM3): a function an `[[async_kept]]` host row names is `async def`, reached
+from sync code only through an `[[async_boundary]]` function, and an async arrow a host's
+registration function awaits on its own loop is an `[[async_callback]]`; no Python public name
+becomes async. The hook's dispatch is generated
 (`hookadapter.ts`, #316 G7); its process steps (`hookio.ts`: stdout, the compaction and dream
 children, the update probe) are adapter rows, and its stdin shells (`hookshell.ts`,
 `bantamkit/hookadapter.py`) stay hand-written in both runtimes (owner ruling Q2).
