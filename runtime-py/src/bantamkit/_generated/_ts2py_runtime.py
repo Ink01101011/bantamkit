@@ -2354,14 +2354,31 @@ _JS_PY_ARGS_NAMES: dict = {}
 
 
 @_mypyc_attr(native_class=False)
+class _JsPyArgsMessage:
+
+    def __get__(self, obj, cls=None):
+        if obj is None:
+            return ""
+        args = obj.args
+        if not args:
+            return ""
+        message = _js_py_args_late(args[0])
+        obj.__dict__["message"] = message
+        return message
+
+
+@_mypyc_attr(native_class=False)
 class _JsPyArgsError(_JsError):
+
+    message = _JsPyArgsMessage()  # type: ignore[assignment]
 
     def __init__(self, *args):
         Exception.__init__(self, *args)
         if args and not _js_user_defines(self, "message"):
             first = args[0]
             message = first if type(first) is str else _js_py_args_message(first)
-            object.__setattr__(self, "message", message)
+            if message is not None:
+                object.__setattr__(self, "message", message)
 
     __str__ = Exception.__str__
 
@@ -2385,10 +2402,44 @@ def _js_py_args_plain(cls, keys):
 
 
 def _js_py_args_message(first):
+    if first is None or first is _JS_UNDEFINED or isinstance(first, (str, int, float)):
+        return _js_str(first)
+    return None
+
+
+_JS_PY_ARGS_DEPTH: _Final = 200
+
+
+def _js_py_args_late(first):
     try:
+        if isinstance(first, list):
+            return _js_py_args_join(first, [])
         return _js_str(first)
     except TypeError:
         return str(first)
+
+
+def _js_py_args_join(items, path):
+    if len(path) >= _JS_PY_ARGS_DEPTH:
+        raise RecursionError(
+            f"ts2py: String() of a list nested deeper than {_JS_PY_ARGS_DEPTH} lists"
+        )
+    for held in path:
+        if held is items:
+            return ""
+    path.append(items)
+    try:
+        parts = []
+        for item in items:
+            if _js_is_nullish(item):
+                parts.append("")
+            elif isinstance(item, list):
+                parts.append(_js_py_args_join(item, path))
+            else:
+                parts.append(_js_str(item))
+        return _js_from_units(",".join(parts))
+    finally:
+        path.pop()
 
 
 def _js_user_defines(obj, key):

@@ -11410,10 +11410,13 @@ impl<'s> Lowerer<'s> {
                     );
                     out.push("            if _js_args:".to_string());
                     out.push("                _js_m = _js_args[0]".to_string());
-                    out.push(
-                        "                _js_d[\"message\"] = _js_m if type(_js_m) is str else _js_py_args_message(_js_m)"
-                            .to_string(),
-                    );
+                    // J103-UX3 (B2): `_js_py_args_message` answers `None` for a first argument
+                    // whose `String()` would walk it or call into it: no `message` is written
+                    // (`_JsPyArgsMessage` makes it at its first read).
+                    out.push("                if type(_js_m) is not str:".to_string());
+                    out.push("                    _js_m = _js_py_args_message(_js_m)".to_string());
+                    out.push("                if _js_m is not None:".to_string());
+                    out.push("                    _js_d[\"message\"] = _js_m".to_string());
                     for (key, value) in writes {
                         out.push(format!("            _js_d[{}] = {value}", py_str(&key)));
                     }

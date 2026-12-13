@@ -156,3 +156,89 @@ def test_a_python_subclass_keeps_its_own_name_and_message(cls, name, message):
     assert getattr(e, "message", "-") == message
     assert (str(e), e.args) == ("m", ("m",))
     assert R._js_catch(e) is e and isinstance(e, B)
+
+
+# J103-UX3 (review 2, B2): construction never walks the first argument and never calls into it,
+# as CPython's (v0.40.1's `class BantamError(Exception)`) does not: a container that holds itself
+# or is 100,000 lists deep constructs (it raised RecursionError interpreted and crashed the
+# process compiled). `message` of such an argument is made when it is first read.
+def _self_holding_list():
+    held: list = []
+    held.append(held)
+    return held
+
+
+def _self_holding_dict():
+    held: dict = {}
+    held["x"] = held
+    return held
+
+
+def _deep_list(depth=100_000):
+    deep: list = []
+    for _ in range(depth):
+        deep = [deep]
+    return deep
+
+
+class _Counting:
+    calls = 0
+
+    def __str__(self):
+        type(self).calls += 1
+        return "counted"
+
+
+@pytest.mark.parametrize("cls", PLAIN, ids=lambda c: c.__name__)
+@pytest.mark.parametrize(
+    "make", [_self_holding_list, _self_holding_dict, _deep_list], ids=lambda f: f.__name__
+)
+def test_construction_does_not_walk_the_first_argument(cls, make):
+    first = make()
+    e = cls(first)
+    assert e.args == (first,) and e.args[0] is first
+    assert "message" not in vars(e)
+    with pytest.raises(B) as caught:
+        raise e
+    assert caught.value is e
+
+
+def test_construction_does_not_call_into_the_first_argument():
+    _Counting.calls = 0
+    e = B(_Counting())
+    assert _Counting.calls == 0 and "message" not in vars(e)
+    assert e.message == "counted" == R._js_get(e, "message")
+    assert _Counting.calls == 1 and vars(e)["message"] == "counted"
+
+
+@pytest.mark.parametrize(
+    ("first", "message"),
+    [
+        (_self_holding_list(), ""),  # JS: a list being joined is the empty string inside itself
+        ([1, _self_holding_list(), 2], "1,,2"),
+        ([1, [2, None, [3]], "a"], "1,2,,3,a"),
+        (_self_holding_dict(), "[object Object]"),
+        ((1, 2), "(1, 2)"),
+        (b"x", "b'x'"),
+    ],
+    ids=["holds itself", "holds one that does", "nested", "dict", "tuple", "bytes"],
+)
+def test_the_message_of_a_container_is_made_at_its_first_read(first, message):
+    e = B(first)
+    assert "message" not in vars(e)
+    assert e.message == message
+    assert vars(e)["message"] == message == R._js_get(e, "message")
+
+
+@pytest.mark.parametrize(
+    ("first", "message"), [(5, "5"), (2.5, "2.5"), (True, "true"), (None, "null")], ids=repr
+)
+def test_the_message_of_a_number_is_made_at_construction(first, message):
+    assert vars(B(first))["message"] == message
+
+
+def test_the_message_of_a_list_too_deep_to_join_is_refused_at_its_read():
+    e = B(_deep_list(1000))
+    with pytest.raises(RecursionError, match="nested deeper than 200 lists"):
+        e.message  # noqa: B018 -- the read is the test
+    assert B.message == "" and B().message == "" and "message" not in vars(B())

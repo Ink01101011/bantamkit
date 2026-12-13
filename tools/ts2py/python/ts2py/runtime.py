@@ -2829,20 +2829,45 @@ _JS_PY_ARGS_NAMES: dict = {}
 
 
 @_mypyc_attr(native_class=False)
+class _JsPyArgsMessage:
+    """J103-UX3 (B2): `message` of a `[[python_args]]` error whose instance holds none: the first
+    argument was neither a string nor a number, `None` or `undefined`, so construction left it
+    alone (`_js_py_args_message`), as CPython's does. It is made here, at the first read, and
+    kept on the instance. A class attribute that is no data descriptor: an instance's own
+    `message` (every ordinary error has one) is read without coming here."""
+
+    def __get__(self, obj, cls=None):
+        if obj is None:
+            return ""
+        args = obj.args
+        if not args:
+            return ""
+        message = _js_py_args_late(args[0])
+        obj.__dict__["message"] = message
+        return message
+
+
+@_mypyc_attr(native_class=False)
 class _JsPyArgsError(_JsError):
     """J103-U4: an `Error` a host's `[[python_args]]` row names, constructed as CPython constructs
     an exception: `__init__` takes any arguments and keeps them as `args`, so `str()`, `repr()` and
     pickling are `Exception`'s. Compiled code reads JS's face: `message` is the first argument as
     `String()` (own only when one was passed; a value JS cannot hold, which only a Python caller
-    passes, as `str()`), `name` as for every Error. Compiled subclasses inherit it."""
+    passes, as `str()`), `name` as for every Error. Compiled subclasses inherit it. J103-UX3
+    (B2): construction never walks the first argument and never calls into it; `message` of one
+    that is not a string, a number, `None` or `undefined` is made at its first read
+    (`_JsPyArgsMessage`)."""
+
+    message = _JsPyArgsMessage()  # type: ignore[assignment]
 
     def __init__(self, *args):
         Exception.__init__(self, *args)
         if args and not _js_user_defines(self, "message"):
             first = args[0]
             message = first if type(first) is str else _js_py_args_message(first)
-            # A new instance is never frozen: `_JsObject.__setattr__`'s check is not needed.
-            object.__setattr__(self, "message", message)
+            if message is not None:
+                # A new instance is never frozen: `_JsObject.__setattr__`'s check is not needed.
+                object.__setattr__(self, "message", message)
 
     __str__ = Exception.__str__
 
@@ -2873,12 +2898,55 @@ def _js_py_args_plain(cls, keys):
 
 
 def _js_py_args_message(first):
-    """A `[[python_args]]` error's `message` for a first argument that is not a `str`: JS's
-    `String()`, or `str()` for a value JS cannot hold (only a Python caller passes one)."""
+    """A `[[python_args]]` error's `message` at construction, for a first argument that is not
+    exactly a `str`: JS's `String()` of a string, a number, a bool, `None` or `undefined`, which
+    reads nothing but the value itself. J103-UX3 (B2): for anything else `None`: construction
+    does not walk a container (one that holds itself, or 100,000 lists deep, constructs as it does
+    under CPython) and does not call a `__str__`; the message is made when it is first read
+    (`_js_py_args_late`)."""
+    if first is None or first is _JS_UNDEFINED or isinstance(first, (str, int, float)):
+        return _js_str(first)
+    return None
+
+
+_JS_PY_ARGS_DEPTH: _Final = 200
+
+
+def _js_py_args_late(first):
+    """J103-UX3 (B2): the `message` of a first argument `_js_py_args_message` left alone, at its
+    first read: JS's `String()`, or `str()` for a value JS cannot hold (only a Python caller
+    passes one). A list is joined as JS joins it: one that is already being joined (it holds
+    itself) is the empty string; one nested deeper than `_JS_PY_ARGS_DEPTH` lists raises
+    `RecursionError` (JS throws a RangeError there), interpreted and compiled alike."""
     try:
+        if isinstance(first, list):
+            return _js_py_args_join(first, [])
         return _js_str(first)
     except TypeError:
         return str(first)
+
+
+def _js_py_args_join(items, path):
+    if len(path) >= _JS_PY_ARGS_DEPTH:
+        raise RecursionError(
+            f"ts2py: String() of a list nested deeper than {_JS_PY_ARGS_DEPTH} lists"
+        )
+    for held in path:
+        if held is items:
+            return ""
+    path.append(items)
+    try:
+        parts = []
+        for item in items:
+            if _js_is_nullish(item):
+                parts.append("")
+            elif isinstance(item, list):
+                parts.append(_js_py_args_join(item, path))
+            else:
+                parts.append(_js_str(item))
+        return _js_from_units(",".join(parts))
+    finally:
+        path.pop()
 
 
 def _js_user_defines(obj, key):

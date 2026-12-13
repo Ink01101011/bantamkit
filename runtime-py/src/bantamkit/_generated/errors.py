@@ -33,7 +33,10 @@ class BantamError(_JsPyArgsError):
         if _js_n is not None and not _js_d and self.args == _js_args:
             if _js_args:
                 _js_m = _js_args[0]
-                _js_d["message"] = _js_m if type(_js_m) is str else _js_py_args_message(_js_m)
+                if type(_js_m) is not str:
+                    _js_m = _js_py_args_message(_js_m)
+                if _js_m is not None:
+                    _js_d["message"] = _js_m
             _js_d["name"] = _js_n
             return
         _JsPyArgsError.__init__(self, *_js_args)
