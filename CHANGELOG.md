@@ -1332,6 +1332,15 @@ is data loss). No file that read before reads differently.
     the face is added only where it does not (J103-UX, review F2).
     `BantamError.__doc__` is unchanged (measured on 3412429d and this tree, CPython 3.12.13, the 19
     classes x 7 argument shapes).
+632. **A Python object that is not a value of the subset is refused by generated code, not read
+    as `undefined`** (#316, J103-U1; documented by J103-UX, review F5). A `tuple`,
+    `types.MappingProxyType`, `types.SimpleNamespace`, dataclass or plain instance handed straight
+    to a function of the private `bantamkit._generated` modules answered `undefined` for a
+    property read and `false` for `k in obj`; it now raises `TypeError: ts2py: reading 'a' of a
+    tuple (a Python object that is not a value of the subset) is outside the subset` (and the
+    `'k' in a <type>` twin). The public functions convert such values at the crossing, so no
+    public call is measured to reach it; measured on the reviewer's probe, 15 of 50 direct calls
+    move, every one this refusal.
 
 The codec registry and the HTML5 entity table the document reader's port uses
 (`runtime-ts/src/charsets.ts`, `htmlentities.ts`) are compiled to the Python package as well
