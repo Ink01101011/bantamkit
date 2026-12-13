@@ -2,18 +2,21 @@
 
 An adapter class that gives a CPython builtin exception JS's Error face (`PyKeyError`,
 `_PyResolveValueError`, ...) sets `__module__ = "builtins"` and a builtin `__qualname__` and
-`__name__` (J103-UX) so a traceback and `repr()` read as CPython's own class. `pickle` finds a class by those two names, so
-the default reduction is refused (`it's not the same object as builtins.ValueError`) unless the
-class reduces to the builtin it stands for. This test enumerates them instead of listing them, so
-the next such class cannot ship unpicklable; it runs pure and under the compiled gate.
+`__name__` (J103-UX) so a traceback and `repr()` read as CPython's own class. `pickle` finds a
+class by those two names, so the default reduction is refused (`it's not the same object as
+builtins.ValueError`) unless the class reduces to the builtin it stands for. This test enumerates
+them instead of listing them, so the next such class cannot ship unpicklable; it runs pure and
+under the compiled gate.
 """
 
 from __future__ import annotations
 
 import builtins
 import importlib
+import os
 import pickle
 import pkgutil
+import sys
 from collections import Counter
 
 import pytest
@@ -32,6 +35,21 @@ def _subclasses(root: type) -> set[type]:
     return seen
 
 
+_HOME = os.path.dirname(os.path.abspath(bantamkit.__file__))
+
+
+def _foreign(cls: type) -> bool:
+    """Whether `cls` is provably not bantamkit's: a function of it or of a class in its MRO was
+    defined in a file outside the package, as pytest's `Failed` inherits `OutcomeException`'s
+    (a class with no such function, or a compiled one, is kept)."""
+    for klass in cls.__mro__:
+        for value in vars(klass).values():
+            code = getattr(getattr(value, "__func__", value), "__code__", None)
+            if code is not None and not os.path.abspath(code.co_filename).startswith(_HOME):
+                return True
+    return False
+
+
 def _builtin_faced() -> list[type]:
     # Load every bantamkit module (the adapters and the runtime are imported by the generated
     # modules), then take each class a bantamkit module holds, and each subclass of the runtime's
@@ -48,6 +66,23 @@ def _builtin_faced() -> list[type]:
             # An optional extra (`mcp`) that is not installed: its classes cannot ship either.
             continue
         candidates |= {value for value in vars(module).values() if isinstance(value, type)}
+    # J103-UX (review F6): an exception class no module holds by name (made in a factory, kept only
+    # in a dict) is still a live subclass of `BaseException`; every one that is not provably
+    # foreign (held by name in a module outside bantamkit, as pytest's `Interrupted` is, or with a
+    # function defined outside bantamkit's files) is checked.
+    held_elsewhere = set()
+    for name, module in list(sys.modules.items()):
+        if name == "bantamkit" or name.startswith("bantamkit.") or module is None:
+            continue
+        try:
+            held_elsewhere |= {v for v in vars(module).values() if isinstance(v, type)}
+        except TypeError:
+            continue
+    candidates |= {
+        cls
+        for cls in _subclasses(BaseException)
+        if cls not in held_elsewhere and not _foreign(cls)
+    }
     found = {
         cls
         for cls in candidates
