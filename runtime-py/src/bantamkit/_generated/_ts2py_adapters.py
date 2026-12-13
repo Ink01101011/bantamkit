@@ -3183,7 +3183,7 @@ class _PyResolveRuntimeError(_JsError, RuntimeError):
 
 
 _PyResolveRuntimeError.__module__ = "builtins"
-_PyResolveRuntimeError.__qualname__ = "RuntimeError"
+_PyResolveRuntimeError.__name__ = _PyResolveRuntimeError.__qualname__ = "RuntimeError"
 
 
 class _PyResolveValueError(_JsError, ValueError):
@@ -3196,7 +3196,7 @@ class _PyResolveValueError(_JsError, ValueError):
 
 
 _PyResolveValueError.__module__ = "builtins"
-_PyResolveValueError.__qualname__ = "ValueError"
+_PyResolveValueError.__name__ = _PyResolveValueError.__qualname__ = "ValueError"
 
 
 class PyKeyError(_JsError, KeyError):

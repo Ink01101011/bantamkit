@@ -3865,9 +3865,10 @@ class _PyResolveRuntimeError(_JsError, RuntimeError):
 
 
 # A traceback names these as CPython's own classes (`RuntimeError: ...`, `ValueError: ...`), the
-# line v0.40.0's hook log carried for an uncaught one.
+# line v0.40.0's hook log carried for an uncaught one; `repr()` and `type(e).__name__` read
+# `__name__`, so it names the builtin too (J103-UX, review row b: `RuntimeError('m')`).
 _PyResolveRuntimeError.__module__ = "builtins"
-_PyResolveRuntimeError.__qualname__ = "RuntimeError"
+_PyResolveRuntimeError.__name__ = _PyResolveRuntimeError.__qualname__ = "RuntimeError"
 
 
 class _PyResolveValueError(_JsError, ValueError):
@@ -3885,7 +3886,7 @@ class _PyResolveValueError(_JsError, ValueError):
 
 
 _PyResolveValueError.__module__ = "builtins"
-_PyResolveValueError.__qualname__ = "ValueError"
+_PyResolveValueError.__name__ = _PyResolveValueError.__qualname__ = "ValueError"
 
 
 class PyKeyError(_JsError, KeyError):

@@ -1304,6 +1304,10 @@ is data loss). No file that read before reads differently.
     round-trips as `RuntimeError('m')` / `ValueError('m')` with the same `args` and `str()`, as
     0.40's builtin did and as entries 220 and 221's `KeyError` / `TypeError` twins already
     do (measured on 6d3e2252, CPython 3.12.13, `pickle.loads(pickle.dumps(cls('m')))`).
+    Their own `repr()` and `type(e).__name__` read the builtin too (J103-UX, review row b):
+    `_PyResolveRuntimeError("Symlink loop from ...")` -> `RuntimeError("Symlink loop from ...")`,
+    `_PyResolveValueError('lstat: embedded null character in path')` -> `ValueError(...)`, as
+    0.40's builtin read; the traceback line, `isinstance`, `except` and pickling are unchanged.
 631. **`BantamError` is generated, and every error of its family constructs as CPython does**
     (#316, J103-U4; owner ruling 2026-12-12, design B). `bantamkit.client.BantamError` is now
     `bantamkit._generated.errors.BantamError`, compiled from `runtime-ts/src/errors.ts` (its

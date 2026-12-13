@@ -1,8 +1,8 @@
 """J103-U1 (#316): every class that names a builtin as its home pickles as that builtin.
 
 An adapter class that gives a CPython builtin exception JS's Error face (`PyKeyError`,
-`_PyResolveValueError`, ...) sets `__module__ = "builtins"` and a builtin `__qualname__` so a
-traceback and `repr()` read as CPython's own class. `pickle` finds a class by those two names, so
+`_PyResolveValueError`, ...) sets `__module__ = "builtins"` and a builtin `__qualname__` and
+`__name__` (J103-UX) so a traceback and `repr()` read as CPython's own class. `pickle` finds a class by those two names, so
 the default reduction is refused (`it's not the same object as builtins.ValueError`) unless the
 class reduces to the builtin it stands for. This test enumerates them instead of listing them, so
 the next such class cannot ship unpicklable; it runs pure and under the compiled gate.
@@ -14,6 +14,7 @@ import builtins
 import importlib
 import pickle
 import pkgutil
+from collections import Counter
 
 import pytest
 
@@ -59,15 +60,11 @@ FACED = _builtin_faced()
 
 
 def test_the_adapters_builtin_faced_classes_are_found() -> None:
-    # The five measured at job U's base (J103-U-AUDIT.md section 7, gap 3); more may join.
-    names = {cls.__name__ for cls in FACED}
-    assert {
-        "_PyResolveRuntimeError",
-        "_PyResolveValueError",
-        "KeyError",
-        "TypeError",
-        "ValueError",
-    } <= names
+    # The five measured at job U's base (J103-U-AUDIT.md section 7, gap 3); more may join. Each
+    # names its builtin in `__name__` too (J103-UX), so they are counted by that name: two
+    # `ValueError`s (`PyBuiltinValueError` and `_PyResolveValueError`).
+    names = Counter(cls.__qualname__ for cls in FACED)
+    assert Counter(["RuntimeError", "ValueError", "ValueError", "KeyError", "TypeError"]) <= names
 
 
 @pytest.mark.parametrize("cls", FACED, ids=lambda cls: f"{cls.__name__}:{cls.__qualname__}")
@@ -77,7 +74,7 @@ def test_a_builtin_faced_class_pickles_as_the_builtin(cls: type) -> None:
     assert type(back) is getattr(builtins, cls.__qualname__)
     assert back.args == error.args
     assert str(back) == str(error)
-    if cls.__name__ == cls.__qualname__:
-        # `repr()` reads `__name__`; `_PyResolveRuntimeError` / `_PyResolveValueError` set only
-        # `__qualname__` (J95-X), so their own `repr()` still reads the private name.
-        assert repr(back) == repr(error)
+    # J103-UX (review row b): `repr()` reads `__name__`, which every such class sets beside
+    # `__qualname__`, so its own `repr()` reads the builtin's (`RuntimeError('m')`).
+    assert repr(back) == repr(error) == f"{cls.__qualname__}('m')"
+    assert cls.__name__ == cls.__qualname__
