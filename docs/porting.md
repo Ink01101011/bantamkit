@@ -8023,6 +8023,19 @@ on runs JS jobs first (timers, I/O events and thread-handed callbacks wait behin
 left running at a crossing, and a promise `const` a throw leaves pending or rejected, are refused
 at run time. No bantamkit row uses these forms, so no answer moved.
 
+AMENDED AGAIN (J103-UX3, review 2; RULES.md *UX3-1* to *UX3-9*). Only the loop a crossing makes runs
+JS jobs first by wrapping its callbacks; a HOST's loop (the MCP server's, any loop a host callback
+is awaited on) is never changed, and the kept side alone waits for its own jobs there (SUBSET.md *A
+host's loop*, with the four limits that remain). Mixed mode runs on Python 3.11. A crossing that
+awaits the Promise-callable it also hands to its kept chain awaits it (it used to pass the
+coroutine on). The timeout idiom `Promise.race([work(), wait(ms)])` answers as Node at a crossing
+(the timer adapter is cancelled); a promise left pending by a caught throw is refused only if it
+rejects or is still running when the crossing answers. A sync wrapper called on a running loop's
+thread whose kept body waits on that loop is refused after 10 s instead of hanging: call such a
+wrapper through `asyncio.to_thread`. For job O: nothing to change in a row; an adapter that starts
+tasks for kept code takes `_js_eager_factory` from the runtime module. No bantamkit row uses these
+forms, so no generated product module moved (only the emitted runtime and `errors.py`).
+
 ### J103-UM3: host callbacks, the mixed mode's first use on a fixture (no answer moves)
 
 WAS (J103-UM2): the compiler could not take the two real concurrent sites, async arrows

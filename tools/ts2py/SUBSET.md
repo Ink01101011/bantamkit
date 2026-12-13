@@ -243,7 +243,7 @@ One line per construct: TypeScript, its Python lowering, and the JS semantic tha
 | `s.padStart(n, f?)`, `s.padEnd(n, f?)`, `s.repeat(n)` (J86) | `_js_m_padStart`, `_js_m_padEnd`, `_js_m_repeat` | length in UTF-16 units; the filler cut to fit; a negative or infinite count is RangeError |
 | `s.toLowerCase()`, `s.toUpperCase()` (J86) | `_js_m_toLowerCase`, `_js_m_toUpperCase` | ASCII exactly; a non-ASCII string raises (CPython and V8 follow different Unicode versions); J88-2: `toLowerCase` of a non-ASCII string is `str.lower()` unless it holds one of the 55 code points whose mapping the two tables differ on, or U+03A3 (final sigma is contextual), which raise; J89-7: the 55 are mapped to Node 26.13's answer before `str.lower()`, and a U+03A3 raises only when its Final_Sigma walk (over CPython's Case_Ignorable) reaches a code point CPython has as `Cn`, or U+0295 / U+1171E, the only places the two tables classify a sigma context apart; J89-7b: nothing raises: a U+03A3 is lowered by the Final_Sigma walk itself, over Node's Case_Ignorable / Cased for the 307 code points CPython 3.11's table classifies apart (fewer on later versions) and CPython's own elsewhere, and the 55 are translated only when a precompiled class finds one |
 | `s.startsWith(p, i)`, `s.endsWith(p, e)` (J103-U6, B1a) | `_js_m_startsWith`, `_js_m_endsWith` | the position (end) ToIntegerOrInfinity (a BigInt throws JS's TypeError), clamped to [0, length] in UTF-16 units, the needle compared by unit from there (to there) |
-| `Array.from(items, mapFn?)` (J103-UX2, audit B2e) | `_js_array_from` | an array, a string (by code point), a `Set` or a `Map` iterated as for-of iterates it; a plain object as an array-like (ToLength of `length`, each index key, a missing one `undefined`; past 2**32 - 1 V8's RangeError `Invalid array length`); a number, boolean or BigInt `[]`; `mapFn(value, index)`; `null` / `undefined` throw JS's TypeError (`... is not iterable ...`); a mapFn that is not a function and any other value are outside the subset. `Uint8Array.from` / `Uint16Array.from` stay refused: a list is not a typed array as a value. The mapFn arrow is a hoisted function, so at module top level it is refused as every arrow value there |
+| `Array.from(items, mapFn?)` (J103-UX2, audit B2e) | `_js_array_from` | an array, a string (by code point), a `Set` or a `Map` iterated as for-of iterates it; a plain object as an array-like (ToLength of `length`, each index key, a missing one `undefined`; past 2**32 - 1 V8's RangeError `Invalid array length`); a number, boolean or BigInt `[]`; `mapFn` is a callback as `.map`'s is (J103-UX3, review 2 M3): an inline arrow, or a module function by name called with as many of `(value, index)` as it declares, so a one-parameter function is called with one argument, as JS binds them; any other value there (a parameter, a local, a number) is refused at compile time (`callback that is not an inline arrow function`); `null` / `undefined` items throw JS's TypeError (`... is not iterable ...`); any other value is outside the subset. A `Set` or `Map` the mapFn adds to is not visited for the added members (the for-of limit, Known limits). `Uint8Array.from` / `Uint16Array.from` stay refused: a list is not a typed array as a value. The mapFn arrow is a hoisted function, so at module top level it is refused as every arrow value there |
 | `String.fromCharCode(...codes)` (J103-U6, B2a) | `_js_from_char_code` | ToUint16 of each (ToNumber; NaN and the infinities 0, a fraction truncated, modulo 2**16), one UTF-16 unit each: a lone surrogate stays one, a lead then a trail form one astral character; a BigInt throws JS's TypeError |
 | `Number.isSafeInteger(x)`, `Object.is(a, b)` (J103-U6, B2b) | `_js_number_is_safe_integer`, `_js_object_is` | a number (never a bool or BigInt) that is an integer of magnitude at most 2**53 - 1; SameValue: `===` except that NaN is itself and -0 is not 0 |
 | `Number.parseInt(s, radix?)` (J103-U6, B2c) | `_js_parse_int` | the global `parseInt` (the same function in JS); the radix ToInt32 (NaN 0, `16.9` 16, `2**32 + 16` 16) |
@@ -975,25 +975,109 @@ Refused, one sentence each (`unsupported <construct>: <snippet>`):
 refused by R1's sentences (an async arrow outside a kept function is accepted only as a host
 callback or held in a `const` for one: *Host callbacks*).
 
-**The three J103-UM2 residuals, closed (J103-UX, review F3).** Each was an accepted program that
-answered differently from Node; each now answers as Node or is refused at run time.
-(1) *A timer racing microtask work.* The loop a kept body runs on runs JS jobs first
-(`_js_jobs_first`, applied to a boundary's loop when it is made and to a host's loop at the first
-kept step on it): every timer it schedules (`call_at`, which `call_later` and `asyncio.sleep`
-reach), every I/O event it reads (`_add_callback`) and every callback another thread hands it
-(`call_soon_threadsafe`, an executor's answer) is a `_JsMacrotask` that waits while any other
-callback (a JS job: a task step, a future's callback) is ready, as Node runs every microtask before
-a timer, an I/O callback or a threadpool answer. A loop that is not a `BaseEventLoop` (uvloop) is
-refused (`ts2py: a kept body on an event loop that is not asyncio's own ...`). (2) *Work left
-running at the crossing*: refused, above. (3) *A throw between a promise `const` and the statement
-that observes it.* A kept block that holds a promise in a `const` is emitted inside
-`try: ... except Exception: _js_unobserved(_js_liveN); raise`; the `const` joins the block's live
-list and each observation (`_js_seen`) takes it out. On a throw, a promise still in the list that
-is pending or rejected raises `TypeError("ts2py: a throw that leaves a promise held in a const
-unobserved (pending or rejected) is outside the subset (Node reports a rejection nobody observes
-and exits)")`; a fulfilled one is dropped silently, as on Node. Proven on
-`tests/fixtures/async_residuals/` (`tests/j103_ux.rs`: 9 scenarios at a boundary, Node exit codes
-pinned, and one on a host's loop; pure and mypyc).
+**The three J103-UM2 residuals, closed (J103-UX, review F3; amended by J103-UX3, review 2).** Each
+was an accepted program that answered differently from Node; each now answers as Node or is refused
+at run time.
+(1) *A timer racing microtask work.* On the loop a BOUNDARY makes (`_js_run_sync`), JS jobs run
+first (`_js_jobs_first`, applied when the loop is made): every timer it schedules (`call_at`, which
+`call_later` and `asyncio.sleep` reach), every I/O event it reads (`_add_callback`), every signal
+(`_add_callback_signalsafe`) and every callback another thread hands it (`call_soon_threadsafe`, an
+executor's answer) is a `_JsMacrotask` that waits while any other callback (a JS job: a task step, a
+future's callback) is ready, in the context its caller gave it, as Node runs every microtask before
+a timer, an I/O callback or a threadpool answer. Nothing else runs on that loop. A HOST's loop is
+never changed (*A host's loop*, below). (2) *Work left running at the crossing*: refused, except a
+host's coroutine nothing waits on any more (*What a kept call leaves behind*, below). (3) *A throw
+between a promise `const` and the statement that observes it.* A kept block that holds a promise in
+a `const` is emitted inside `try: ... except Exception: _js_unobserved(_js_liveN); raise`; the
+`const` joins the block's live list and each observation (`_js_seen`) takes it out. On a throw, a
+promise still in the list that is rejected raises `TypeError("ts2py: a throw that leaves a promise
+held in a const rejected with nobody observing it is outside the subset (Node reports a rejection
+nobody observes and exits)")`; a fulfilled one is dropped silently, as on Node; a pending one is
+watched (below). Proven on `tests/fixtures/async_residuals/` (`tests/j103_ux.rs`: 9 scenarios at a
+boundary, Node exit codes pinned, and one on a host's loop; pure and mypyc).
+
+**A host's loop (J103-UX3, review 2 B1).** J103-UX applied `_js_jobs_first` to a host's loop at the
+first kept step on it, for good: the host's own timers, readers, thread hand-offs and executor
+answers then waited behind ANY ready callback (a host task that polls with `await asyncio.sleep(0)`
+starved them for ever), `asyncio.timeout` and anyio task groups hung, two of three signals were
+dropped and a `call_later` ran outside its context. Now no attribute is set on a host's loop, none
+of its methods is replaced and none of its callbacks is wrapped: host work runs as the host's loop
+runs it, while kept work runs on it and after. What Node guarantees is kept on the kept side alone
+(`_JsHostLoop`, a state held weakly per loop): a kept step that waited on the host (on an awaitable
+this runtime did not make, or on the task of a host `async def` that itself waited on a future)
+resumes only once no kept JS job is ready, and several host completions are observed in the order
+the host's loop delivered them. A generated module that defines an `async def` names itself to the
+runtime (`_js_kept_module(__name__)`), which is how a kept coroutine is told from a host's. A loop
+that is not a `BaseEventLoop` (uvloop) is still refused: `ts2py: a kept body on an event loop that
+is not asyncio's own (a BaseEventLoop) is outside the subset (the turns its tasks take are not known
+to be asyncio's, so JS job order is not known to hold on it)`. No program is newly refused on a
+host's loop. The limits that remain, on a host's loop only:
+- Two host completions that fall due in the same turn of the host's loop are observed in the order
+  that loop ran their callbacks (asyncio's: timers by deadline then the order scheduled, then I/O),
+  which is not always Node's order for a timer against an I/O event.
+- A host adapter's own continuation (the lines of a host `async def` after its `await`) and
+  anything the host itself scheduled run when the host's loop runs them, also while kept JS jobs
+  are still ready: only the KEPT step that waits on the adapter is held back. An adapter whose
+  continuation has an effect the kept jobs read (it appends to a list they log) can show that
+  effect earlier than Node would.
+- A host awaitable settled by kept code itself (a host future a kept job resolves) is still a host
+  completion: its waiter resumes after the ready kept jobs, where Node would run it among them.
+- A host `async def` that only yields turns (`await asyncio.sleep(0)`) counts as a JS job, as a JS
+  async function that awaits a settled value; one that waited on any future counts as a host
+  completion from then on.
+Proven on `tests/fixtures/host_loop/` (`tests/j103_ux3.rs`: 7 handlers against Node line by line,
+and `checks.py`: a timer beside a `sleep(0)` poller, a pipe reader, a thread hand-off, an executor
+answer, `asyncio.timeout`, three signals and a `call_later` context, each before, during and after
+kept work; the loop's attributes; a cancelled step; the state's lifetime; pure and mypyc).
+
+**Python 3.11 (J103-UX3, review 2 M1).** Mixed mode starts a kept call at its call, for which it
+used `asyncio.eager_task_factory` (3.12+); on 3.11 a boundary raised `AttributeError`.
+`_js_eager_factory()` answers asyncio's factory from 3.12 and `_js_eager_311` on 3.11: asyncio's own
+Python task (`asyncio.tasks._PyTask`), made without the `call_soon` of its `__init__`, its first
+step run at the call as the current task and in its own context. A host adapter that starts tasks
+for kept code takes the factory from the runtime (`from __RUNTIME__ import _js_eager_factory`).
+
+**A boundary that awaits what it hands on (J103-UX3, review 2 M2).** In a host file with an
+`[[async_kept]]` row, an erased `await f(...)` where `f` is a VALUE (a Promise-callable parameter,
+a field, a local, an element, a call's answer; not a module function, an import, an adapter or a
+class's method) is emitted as `_js_cross(f(...))` in a boundary and `_js_erased(f(...))` anywhere
+else. `_js_cross` passes a plain value (the erased protocol: the caller handed a sync `def`) and
+runs a coroutine to its end by one more crossing (the caller handed an `async def`, as the kept
+chain the boundary serves needs); `_js_erased` passes a plain value and refuses a coroutine, closed
+first: `ts2py: awaiting what an async def answers in a function no host row keeps is outside the
+subset (an erased function cannot wait: name it in an [[async_kept]] row, or its caller in an
+[[async_boundary]] row)`. Before, the coroutine flowed on as the value. A host file that keeps
+nothing emits the bare call as before (no cost).
+
+**What a kept call leaves behind (J103-UX3, review 2 M4).** A task still running when the kept call
+settles is cancelled and the boundary refuses (`ts2py: a kept call that leaves work running ...`),
+with one exception: a HOST's coroutine (a timer, a read) observed only as a member of combinators
+that have all settled and with no `.then` on it. No generated code runs when such a task settles
+and its rejection is handled, so dropping it shows nothing a JS program can see: the timeout idiom
+`await Promise.race([work(), wait(ms)])` answers as Node, as does a `Promise.all` that rejects
+beside a timer. The adapter's coroutine is CANCELLED there (its `finally` runs); on Node it runs to
+its end unobserved. A promise `const` a throw leaves PENDING is watched under a boundary: fulfilled
+later it is harmless (Node answers the same), rejected before the kept call settles the boundary
+raises the rejected-promise sentence of (3), still running when the kept call settles it is work
+left running. On a host's loop no boundary reads the watch, so it is refused at the throw: `ts2py:
+a throw that leaves a promise held in a const pending with nobody observing it, on a host's event
+loop, is outside the subset (should it reject, Node reports the rejection and exits, and no
+boundary is there to refuse it then)`. Proven on `tests/fixtures/left_running/` (10 cases, one
+process each, Node's exit codes pinned; pure and mypyc).
+
+**A sync wrapper called on a running loop's thread (J103-UX3, review 2 minor).** The kept body
+runs on a worker thread and the caller blocks (above). A body that hands work to the BLOCKED loop
+(`asyncio.run_coroutine_threadsafe(..., that_loop)`) can never get it. The blocked caller looks
+every 0.25 s: when its own loop holds a hand-off from another thread that arrived after the block
+began and the private loop has nothing it could do by itself (nothing ready, no timer, no
+descriptor watched, none of its `run_in_executor` jobs in flight) for `_JS_RUN_SYNC_STALL[0]`
+seconds (10; a host may set it), the kept tasks are cancelled and the call raises `TypeError("ts2py:
+a sync wrapper called on the thread of a running event loop, whose kept body waits on work handed
+to that loop, is outside the subset (the loop cannot run until the wrapper answers: call the
+wrapper from another thread, as asyncio.to_thread does)")`. Both loops are only read. Not seen: a
+host loop that is not asyncio's own (no ready queue to read), and a body that waits on a thread it
+started by any means other than its loop's `run_in_executor` while another thread hands the host
+loop something unrelated (refused after the same bound though it would have answered).
 
 ### Host callbacks (J103-UM3)
 
@@ -1288,7 +1372,9 @@ why = "only kept code awaits it"
   not hold the exporter's module, so the name reaches it through an adapter row (`promise = true`,
   its Python an `async def` in the adapter module that awaits the exporter's `_js_kept_<name>`),
   and the `[[async_kept]]` row it reads is the exporter's own: ONE host file serves every call,
-  and a kept row's `module` matches an adapter row whose `module` ends with it. **A call that
+  and a kept row's `module` matches an adapter row whose `module` ends with it at a path
+  component (J103-UX3: `io.ts` names `src/io.ts`, not `src/radio.ts`; every row's `module` is
+  matched so, `host::path_ends`). **A call that
   cannot see the row is refused, not guessed**: a function adapter whose Python is a top-level
   `async def` and that no `[[async_kept]]` row names is a host-file error (an erased call would
   drop its coroutine).
@@ -1384,7 +1470,20 @@ differs between the engines (`\s` inside a class (J89-4a spells it out elsewhere
 anything but single-unit atoms, Annex B leniencies such as a bare `{`, `}` or `]` or an `\x`
 / `\u` without its digits, a quantified lookaround, a class escape as a range endpoint), regexes
 JS itself rejects (a range out of order in UTF-16 code units such as `[😀-😂]`, `{3,2}`, a
-quantifier with nothing to repeat, unbalanced parentheses), regexes `re` cannot compile (a
+quantifier with nothing to repeat, unbalanced parentheses), repeats the two engines run
+differently (J103-UX3, review 2 M5; in a literal and in a `new RegExp` template alike: JS gives up
+an iteration of a repeat that matched nothing once the least count is met and tries the group's next
+way to match, `re` keeps it and stops, `'abcd'.replace(/(a*|b)+/, '<>')` is `<>cd` on Node and was
+`<>bcd`; and JS clears the captures inside a repeated group at each iteration, `re` keeps them.
+Refused: a group under a quantifier that is not an exact count, which can match the empty string
+and is or holds a capture group: `regex capture group in a repeat that can match the empty string
+...`; such a group with no capture in which an empty match is tried before a longer one, that is an
+alternative that can be empty standing before one that can be more, or a lazy repeat that can take
+nothing: `regex group under a quantifier that can match the empty string before something longer
+...`; a capture group inside a group repeated more than once: `regex capture group inside a repeated
+group ...`. Still accepted, the engines agreeing: `(?:a?)*b`, `(a*){2}`, `(a)+`, `(a|b)*c`,
+`(?:x(a)?)?`, and a repeat whose only empty match comes last, `^(?: *(?:#[^\n]*)?(?:\n|$))*`),
+regexes `re` cannot compile (a
 repeat count above 65535, groups nested deeper than 64), `new RegExp` of anything but a
 template literal whose substitutions are whole `{n}` repeat counts, the class members listed
 under Classes, `enum`, `namespace`, imports that resolve to no compiled module and no adapter,
