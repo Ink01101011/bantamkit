@@ -378,8 +378,8 @@ const CROSS_PYTHON: &str = "ask async def => 1a! same\nask2 async def => b!\nlos
 
 fn cross_options(rows: &str) -> ts2py::Options {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/host_loop");
-    let host =
-        ts2py::host::Host::parse(rows, &dir).unwrap_or_else(|e| panic!("the test host parses: {e}"));
+    let host = ts2py::host::Host::parse(rows, &dir)
+        .unwrap_or_else(|e| panic!("the test host parses: {e}"));
     ts2py::Options {
         runtime_module: Some("._ts2py_runtime".to_string()),
         host: Arc::new(host),
@@ -426,7 +426,10 @@ fn boundary_awaits_the_callable_it_hands_on() {
     let dir = scratch("j103-ux3-m2");
     let code = cross_package(&dir);
     assert!(code.contains("    b = _js_cross(send(\"b\"))\n"), "{code}");
-    assert!(code.contains("    return _js_cross(send(\"b\"))\n"), "{code}");
+    assert!(
+        code.contains("    return _js_cross(send(\"b\"))\n"),
+        "{code}"
+    );
     assert!(code.contains("    b = _js_erased(send(\"b\"))\n"), "{code}");
     cross_check(&dir);
     let node_dir = dir.join("node");
@@ -479,7 +482,11 @@ fn erased_await_is_unguarded_where_nothing_is_kept() {
         &options,
     )
     .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
-    assert!(modules[0].code.contains("    b = send(\"b\")\n"), "{}", modules[0].code);
+    assert!(
+        modules[0].code.contains("    b = send(\"b\")\n"),
+        "{}",
+        modules[0].code
+    );
 }
 // ---- end M2 ----
 
@@ -768,7 +775,9 @@ const RE_SUBJECTS: &str = "['', 'a', 'aa', 'b', 'ab', 'aab', 'abc', 'xa', 'x', '
 #[test]
 fn regex_empty_iterations_and_repeated_captures_are_refused() {
     let refused = |pattern: &str, why: &str| {
-        let source = format!("export function f(s: string): string {{\n  return s.replace(/{pattern}/, '<>');\n}}\n");
+        let source = format!(
+            "export function f(s: string): string {{\n  return s.replace(/{pattern}/, '<>');\n}}\n"
+        );
         let lines = ts2py::compile_modules(&[("src/t.ts", &source)], &cross_options(""))
             .map(|_| ())
             .unwrap_err();
@@ -801,12 +810,20 @@ fn regex_empty_iterations_and_repeated_captures_are_refused() {
     ] {
         refused(pattern, RE_EMPTY);
     }
-    for pattern in ["(?:(a)|b)+", "(?:x(a)?)+", "((a)|b)*", "((a)b){2}", "(?:(a)b){1,}"] {
+    for pattern in [
+        "(?:(a)|b)+",
+        "(?:x(a)?)+",
+        "((a)|b)*",
+        "((a)b){2}",
+        "(?:(a)b){1,}",
+    ] {
         refused(pattern, RE_CAPTURE);
     }
     // `new RegExp` takes a template checked by the same grammar; a `${n}` count is exact.
     let template = |pattern: &str| {
-        let source = format!("export function f(s: string, n: number): boolean {{\n  return new RegExp(`{pattern}`).test(s);\n}}\n");
+        let source = format!(
+            "export function f(s: string, n: number): boolean {{\n  return new RegExp(`{pattern}`).test(s);\n}}\n"
+        );
         ts2py::compile_modules(&[("src/t.ts", &source)], &cross_options("")).map(|_| ())
     };
     template("(?:a*|b){${n}}").unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
@@ -962,21 +979,31 @@ fn row_module_matches_a_path_component() {
         ("src/io.ts", "o.ts", false),
         ("io.ts", "src/io.ts", false),
     ] {
-        assert_eq!(ts2py::host::path_ends(path, module), same, "{path} {module}");
+        assert_eq!(
+            ts2py::host::path_ends(path, module),
+            same,
+            "{path} {module}"
+        );
     }
     let source = "async function tune(n: number): Promise<number> {\n  return n + 1;\n}\nexport async function play(n: number): Promise<number> {\n  return await tune(n);\n}\n";
     let rows = |module: &str| {
         format!("[[async_kept]]\nmodule = \"{module}\"\nname = \"tune\"\nwhy = \"test\"\n")
     };
     // The row is another module's: `src/radio.ts` compiles as if it were not there.
-    let modules = ts2py::compile_modules(&[("src/radio.ts", source)], &cross_options(&rows("io.ts")))
-        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
-    assert!(modules[0].code.contains("\ndef _tune(n):\n"), "{}", modules[0].code);
+    let modules =
+        ts2py::compile_modules(&[("src/radio.ts", source)], &cross_options(&rows("io.ts")))
+            .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    assert!(
+        modules[0].code.contains("\ndef _tune(n):\n"),
+        "{}",
+        modules[0].code
+    );
     // The row is this module's: held to its function (which needs no event loop: refused).
     for module in ["radio.ts", "src/radio.ts"] {
-        let lines = ts2py::compile_modules(&[("src/radio.ts", source)], &cross_options(&rows(module)))
-            .map(|_| ())
-            .unwrap_err();
+        let lines =
+            ts2py::compile_modules(&[("src/radio.ts", source)], &cross_options(&rows(module)))
+                .map(|_| ())
+                .unwrap_err();
         assert!(
             lines[0].starts_with("src/radio.ts:1:1: unsupported async_kept row for a function that needs no event loop"),
             "{lines:?}"

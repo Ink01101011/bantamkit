@@ -88,7 +88,12 @@ impl AdapterTable {
     pub fn ending(&self, module: &str, name: &str) -> Option<Adapter> {
         self.rows
             .iter()
-            .find(|a| a.name == name && a.module.as_deref().is_some_and(|m| crate::host::path_ends(m, module)))
+            .find(|a| {
+                a.name == name
+                    && a.module
+                        .as_deref()
+                        .is_some_and(|m| crate::host::path_ends(m, module))
+            })
             .cloned()
     }
 
