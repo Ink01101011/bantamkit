@@ -981,7 +981,7 @@ fn row_module_matches_a_path_component() {
         ("src/io.ts", "io.ts", true),
         ("src/io.ts", "src/io.ts", true),
         ("io.ts", "io.ts", true),
-        ("runtime-ts/src/memory/io.ts", "memory/io.ts", true),
+        ("pkg/src/memory/io.ts", "memory/io.ts", true),
         ("src/radio.ts", "io.ts", false),
         ("src/memory/io.ts", "y/io.ts", false),
         ("src/io.ts", "o.ts", false),
