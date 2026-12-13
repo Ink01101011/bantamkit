@@ -1223,6 +1223,8 @@ pub struct ClassInfo {
     pub nominal: bool,
     /// The name it `extends`, if any.
     pub base: Option<String>,
+    /// J103-UM4: own methods declared `private` or `protected` (only the class calls them).
+    pub private_methods: BTreeSet<String>,
     /// Fields typed by a bare type name that may be a class (`lib.rs` resolves them: a field
     /// holding a class instance is data).
     pub ref_fields: BTreeMap<String, String>,
@@ -1270,6 +1272,11 @@ pub fn class_infos(program: &Program<'_>, decls: &TypeDecls) -> BTreeMap<String,
                     callable.insert(name.clone());
                     if m.kind != MethodDefinitionKind::Method {
                         continue;
+                    }
+                    if m.accessibility
+                        .is_some_and(|a| a != TSAccessibility::Public)
+                    {
+                        info.private_methods.insert(name.clone());
                     }
                     let promise = m.value.r#async
                         || m.value

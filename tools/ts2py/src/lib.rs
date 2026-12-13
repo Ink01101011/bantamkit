@@ -172,7 +172,14 @@ pub fn compile_modules(
     // J103-CX (review F2): an adapter row's `promise` is held to its TypeScript export.
     check_promise_rows(&options.host, &mut errors);
     // J103-UM1: each `[[async_kept]]` / `[[async_boundary]]` row held to its module's function.
-    let async_rows = check_async_rows(sources, &programs, &options.host, &mut errors);
+    let mut method_rows = MethodRows::default();
+    let async_rows = check_async_rows(
+        sources,
+        &programs,
+        &options.host,
+        &mut method_rows,
+        &mut errors,
+    );
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -200,6 +207,10 @@ pub fn compile_modules(
                 .insert((row.module.clone(), row.name.clone()));
         }
     }
+    // J103-UM4: the kept and boundary methods, and the kept ones declared `private`.
+    ctx.kept_methods = method_rows.kept;
+    ctx.boundary_methods = method_rows.boundary;
+    ctx.private_kept = method_rows.private;
     // J103-UM3: the registration adapters' host-callback parameters.
     for row in &options.host.async_callback {
         ctx.callback_adapters
@@ -265,6 +276,22 @@ pub fn compile_modules(
                 None => flags,
             };
             ctx.promise_params.insert(name, merged);
+        }
+    }
+    // J103-UM4: the fields a class with kept methods holds a Promise-callable binding in, stored
+    // by its constructor from a parameter (*held* fields), and those parameters.
+    for ((display_path, _), program) in sources.iter().zip(&programs) {
+        let promise_fns = &ctx.promise_fns;
+        for (class, field, at) in lower::held_stores(program, &|n| promise_fns.contains(n)) {
+            let key = format!("{display_path}#{class}");
+            if !ctx.kept_methods.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            ctx.held_fields
+                .entry(field)
+                .or_default()
+                .insert(key.clone());
+            ctx.holder_params.entry(key).or_default().insert(at);
         }
     }
     if !errors.is_empty() {
@@ -807,23 +834,86 @@ fn check_promise_rows(host: &Host, errors: &mut Vec<String>) {
 /// `[[rebound]]`).
 type AsyncRows = HashMap<String, (HashSet<String>, HashSet<String>)>;
 
+/// J103-UM4: the method rows of `[[async_kept]]` / `[[async_boundary]]`, each as (class key
+/// `<module>#<Class>`, method): kept (a compiled class's or an adapter class's), boundary, and
+/// the kept ones declared `private`.
+#[derive(Default)]
+struct MethodRows {
+    kept: HashSet<(String, String)>,
+    boundary: HashSet<(String, String)>,
+    private: HashSet<(String, String)>,
+}
+
 fn check_async_rows(
     sources: &[(&str, &str)],
     programs: &[oxc_ast::ast::Program<'_>],
     host: &Host,
+    methods: &mut MethodRows,
     errors: &mut Vec<String>,
 ) -> AsyncRows {
     let mut out: AsyncRows = HashMap::new();
+    // J103-UM4: an adapter class's kept method (checked by `host.rs`).
+    for row in &host.async_kept {
+        if host.adapter_method(&row.module, &row.name)
+            && let Some((class, method)) = row.name.split_once('.')
+        {
+            methods
+                .kept
+                .insert((format!("{}#{class}", row.module), method.to_string()));
+        }
+    }
     let rows = host
         .async_kept
         .iter()
         .map(|r| (true, r))
         .chain(host.async_boundary.iter().map(|r| (false, r)))
-        .filter(|(_, r)| host.adapters.import(&r.module, &r.name).is_none());
+        .filter(|(_, r)| {
+            host.adapters.import(&r.module, &r.name).is_none()
+                && !host.adapter_method(&r.module, &r.name)
+        });
     for (kept, row) in rows {
         let table = if kept { "async_kept" } else { "async_boundary" };
         for ((display_path, source), program) in sources.iter().zip(programs) {
             if !display_path.ends_with(row.module.as_str()) {
+                continue;
+            }
+            // J103-UM4: a row naming `Class.method`: an instance method of a top-level class.
+            if let Some((class, method)) = row.name.split_once('.') {
+                let found = lower::top_methods(program);
+                let Some(m) = found.get(&row.name) else {
+                    errors.push(format!(
+                        "{display_path}:1:1: unsupported {table} row naming no method of a top-level class of the module: {}",
+                        row.name
+                    ));
+                    continue;
+                };
+                let construct = if !m.instance {
+                    format!(
+                        "{table} row for a static method, an accessor or a constructor (rows name instance methods)"
+                    )
+                } else if !m.is_async {
+                    format!("{table} row for a method that is not async in TypeScript")
+                } else if kept && lower::is_builtin_method(method) {
+                    "async_kept row for a method whose name a builtin method shares (a call on a receiver the compiler cannot type may be either: rename it)".to_string()
+                } else if kept && m.class_exported && !m.private {
+                    "async_kept row for a public method of an exported class (no Python public name becomes async: keep the body in a private kept method and call it from a boundary method)".to_string()
+                } else {
+                    let key = (format!("{display_path}#{class}"), method.to_string());
+                    if kept {
+                        if m.private {
+                            methods.private.insert(key.clone());
+                        }
+                        methods.kept.insert(key);
+                    } else {
+                        methods.boundary.insert(key);
+                    }
+                    continue;
+                };
+                let (line, col) = line_col(source, m.span.start);
+                errors.push(format!(
+                    "{display_path}:{line}:{col}: unsupported {construct}: {}",
+                    snippet(source, m.span)
+                ));
                 continue;
             }
             let functions = lower::top_functions(program);

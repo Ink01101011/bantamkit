@@ -356,6 +356,29 @@ impl Host {
                         "{label}: declared twice (a function is kept or a boundary, not both)"
                     ));
                 }
+                // J103-UM4: `Class.method` of an adapter class row: kept only, a method the row
+                // lists, an `async def` inside the class in the adapter module.
+                if let Some((class, method)) = r.name.split_once('.')
+                    && let Some(a) = self.adapters.import(&r.module, class)
+                    && let AdapterKind::Class(methods) | AdapterKind::ImportedClass(methods) =
+                        &a.kind
+                {
+                    if table == "async_boundary" {
+                        return Err(format!("{label}: an adapter cannot be a boundary"));
+                    }
+                    if !methods.iter().any(|m| m == method) {
+                        return Err(format!(
+                            "{label}: its adapter class row lists no method {method}"
+                        ));
+                    }
+                    let source = self.adapter_source.as_deref().unwrap_or("");
+                    if !class_defines_async(source, &a.py_name, method) {
+                        return Err(format!(
+                            "{label}: the adapter module's class {} defines no async def {method}(...)",
+                            a.py_name
+                        ));
+                    }
+                }
                 if let Some(a) = self.adapters.import(&r.module, &r.name) {
                     if table == "async_boundary" {
                         return Err(format!("{label}: an adapter cannot be a boundary"));
@@ -427,6 +450,17 @@ impl Host {
         Ok(())
     }
 
+    /// J103-UM4: whether `name` (`Class.method`) names a method of an adapter class row of
+    /// `module`.
+    pub fn adapter_method(&self, module: &str, name: &str) -> bool {
+        name.split_once('.').is_some_and(|(class, method)| {
+            self.adapters.import(module, class).is_some_and(|a| {
+                matches!(&a.kind, AdapterKind::Class(m) | AdapterKind::ImportedClass(m)
+                    if m.iter().any(|x| x == method))
+            })
+        })
+    }
+
     /// J103-UM1: whether an `[[async_kept]]` row names the adapter `name` of `module`.
     pub fn kept_adapter(&self, module: Option<&str>, name: &str) -> bool {
         module.is_some_and(|m| {
@@ -447,4 +481,25 @@ impl Host {
     pub fn shipped(&self, text: &str) -> String {
         crate::shipped(text, &self.shipped_note)
     }
+}
+
+/// J103-UM4: the adapter module `source` defines `async def <method>(` in the body of the
+/// top-level class `class_py` (its lines indented by four spaces).
+fn class_defines_async(source: &str, class_py: &str, method: &str) -> bool {
+    let head = format!("class {class_py}");
+    let def = format!("    async def {method}(");
+    let mut inside = false;
+    for line in source.lines() {
+        if line.starts_with(&head) && line[head.len()..].starts_with(['(', ':']) {
+            inside = true;
+            continue;
+        }
+        if inside && !line.is_empty() && !line.starts_with(' ') && !line.starts_with('#') {
+            inside = false;
+        }
+        if inside && line.starts_with(&def) {
+            return true;
+        }
+    }
+    false
 }

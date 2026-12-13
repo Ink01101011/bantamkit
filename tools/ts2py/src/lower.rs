@@ -647,6 +647,10 @@ const HOST_ARROW_READ_REFUSAL: &str = "async arrow held for a host callback read
 /// J103-UM3: a Promise-callable binding a kept function hands on: it may hold an `async def`.
 const KEPT_BINDING_ESCAPE_REFUSAL: &str = "Promise-callable binding handed on from a kept function to anything but a kept call (an erased callee would call it without awaiting the coroutine)";
 
+/// J103-UM4: a held field (a Promise-callable binding a class keeps for its kept methods) read
+/// anywhere else.
+const HELD_FIELD_REFUSAL: &str = "member holding a Promise-callable binding for a class's kept methods read anywhere but in those kept methods (elsewhere it would be called without awaiting the coroutine)";
+
 /// J103-C1: the refusal of an async arrow (a module `const`, a callback, a local).
 const ASYNC_ARROW_REFUSAL: &str = "async arrow function (declare an async function instead)";
 
@@ -924,6 +928,19 @@ pub struct ModuleCtx {
     /// J103-UM3: the registration adapters an `[[async_callback]]` row names, as (module, name),
     /// and the parameters (0-based) that take a host callback.
     pub callback_adapters: HashMap<(String, String), BTreeSet<usize>>,
+    /// J103-UM4: every kept METHOD of the call, as (class key `<module>#<Class>`, method): a
+    /// compiled class's an `[[async_kept]]` row names `Class.method`, or an adapter class's.
+    pub kept_methods: HashSet<(String, String)>,
+    /// J103-UM4: the boundary methods of the call, as (class key, method).
+    pub boundary_methods: HashSet<(String, String)>,
+    /// J103-UM4: the kept methods declared `private`: `_js_kept_<name>` in Python, so no Python
+    /// public name becomes async (mixed mode 2).
+    pub private_kept: HashSet<(String, String)>,
+    /// J103-UM4: held fields, by name: the class keys whose constructor stores a parameter
+    /// annotated Promise-callable there, for its kept methods to await.
+    pub held_fields: HashMap<String, HashSet<String>>,
+    /// J103-UM4: per class key, the constructor parameters stored into a held field.
+    pub holder_params: HashMap<String, BTreeSet<usize>>,
 }
 
 /// J103-UM1: how the function body being lowered treats an `await` of a kept function.
@@ -936,6 +953,16 @@ enum AsyncMode {
     Kept,
     /// Erased, and `await` of a kept function is `_js_run_sync(...)`.
     Boundary,
+}
+
+/// J103-UM4: how a call `object.name(...)` dispatches when some class of the call keeps `name`.
+enum Dispatch {
+    /// No implementation that may answer the call is kept: an ordinary (erased) call.
+    Plain,
+    /// Every implementation that may answer the call is a kept method: an `async def`.
+    Kept,
+    /// Some are kept, some are not: refused, with this sentence.
+    Mixed(String),
 }
 
 /// A class being lowered: its members as JS spells them.
@@ -1136,6 +1163,11 @@ pub struct Lowerer<'s> {
     /// (`allow_async_read`): tested against `null` / `undefined` or for truth, or handed to a
     /// binding, member or parameter itself annotated Promise-callable.
     async_read_ok: HashSet<Span>,
+    /// J103-UM4: the key (`<module>#<Class>`) of the class whose members are being lowered.
+    cur_class: Option<String>,
+    /// J103-UM4: lowering the body of a kept method of `cur_class` (where its held fields may be
+    /// read).
+    in_kept_method: bool,
     /// J87: frozen module constants bound to an object literal (read by member only).
     frozen_objects: HashSet<String>,
     /// J94-4P: module `const`s bound to a plain object literal (`plain_object`): a `dict` in
@@ -1404,6 +1436,8 @@ impl<'s> Lowerer<'s> {
             async_fns: HashSet::new(),
             async_locals: HashSet::new(),
             awaited_call: None,
+            cur_class: None,
+            in_kept_method: false,
             kept_callees: HashSet::new(),
             next_mode: AsyncMode::Erased,
             async_fn: None,
@@ -1960,15 +1994,23 @@ impl<'s> Lowerer<'s> {
     /// of the call) annotated Promise-callable (`ModuleCtx::promise_params`) may be read there.
     /// J103-UM3: in a kept body, a name handed to a kept call (`kept`) may hold an `async def`
     /// (`kept_args`); one handed to anything else is refused (`kept_escape`).
-    fn allow_promise_args(&mut self, callee: &str, args: &[Argument<'_>], kept: bool) {
+    /// J103-UM4: `held` names the parameters of a constructor stored into a held field (a kept
+    /// method awaits it): a kept body may hand a binding there as to a kept call.
+    fn allow_promise_args(
+        &mut self,
+        callee: &str,
+        args: &[Argument<'_>],
+        kept: bool,
+        held: Option<&BTreeSet<usize>>,
+    ) {
         let Some(flags) = self.ctx.promise_params.get(callee).cloned() else {
             return;
         };
-        for (arg, ok) in args.iter().zip(flags) {
+        for (at, (arg, ok)) in args.iter().zip(flags).enumerate() {
             if let (true, Some(e)) = (ok, arg.as_expression()) {
                 self.allow_async_read(e);
                 if self.in_kept() {
-                    self.mark_names(e, kept);
+                    self.mark_names(e, kept || held.is_some_and(|h| h.contains(&at)));
                 }
             }
         }
@@ -6184,6 +6226,10 @@ impl<'s> Lowerer<'s> {
                 if m.optional {
                     return self.refuse(m.span, "optional chaining");
                 }
+                // J103-UM4: a held field is read only in its class's kept methods.
+                if let Some(refused) = self.held_read(m) {
+                    return refused;
+                }
                 // J103-U4: `new.target.name` in a constructor: the constructing class's name.
                 if let Expression::NewTarget(_) = strip(&m.object) {
                     if m.property.name == "name"
@@ -8096,10 +8142,12 @@ impl<'s> Lowerer<'s> {
                 {
                     return true;
                 }
-                self.ctx.async_members.contains(name)
+                (self.ctx.async_members.contains(name)
                     && !self.declared_sync(&m.object, name, false)
                     // J103-U5 (row 5): a receiver declared a nominal class whose `name` is sync.
-                    && !self.sync_receiver(&m.object, name)
+                    && !self.sync_receiver(&m.object, name))
+                    // J103-UM4: a kept method (an adapter class's too).
+                    || !matches!(self.method_dispatch(m), Dispatch::Plain)
             }
             _ => false,
         }
@@ -8127,10 +8175,194 @@ impl<'s> Lowerer<'s> {
                         .kept_adapters
                         .contains(&(module.clone(), m.property.name.to_string()));
                 }
-                false
+                // J103-UM4: a method every implementation of which is kept.
+                matches!(self.method_dispatch(m), Dispatch::Kept)
             }
             _ => false,
         }
+    }
+
+    /// J103-UM4: how `m(...)` dispatches. The implementations that may answer it: on `this`, the
+    /// class's own (or its base's) and its subclasses'; on a receiver TypeScript declares a
+    /// NOMINAL class (J103-U5's `sync_receiver`), those classes' and their subclasses'; on any
+    /// other receiver (an interface, a union, an alias, anything undeclared: TypeScript is
+    /// structural, so any class with such a method may stand there) every class of the call and of
+    /// the adapter rows that declares `name` as a method outside calls may reach (not `private`).
+    fn method_dispatch(&self, m: &StaticMemberExpression<'_>) -> Dispatch {
+        let name = m.property.name.as_str();
+        if !self.ctx.kept_methods.iter().any(|(_, n)| n == name) {
+            return Dispatch::Plain;
+        }
+        if let Expression::Identifier(ns) = strip(&m.object)
+            && !self.is_scoped(ns.name.as_str())
+            && self.namespaces.contains_key(ns.name.as_str())
+        {
+            return Dispatch::Plain;
+        }
+        let declares = |key: &str| {
+            self.ctx
+                .class_infos
+                .get(key)
+                .is_some_and(|i| i.async_methods.contains(name) || i.sync_methods.contains(name))
+        };
+        let mut by_name = false;
+        let roots: Vec<String> = if matches!(strip(&m.object), Expression::ThisExpression(_)) {
+            match &self.cur_class {
+                Some(key) => vec![key.clone()],
+                None => return Dispatch::Plain,
+            }
+        } else {
+            match self.decl_of(&m.object).classes {
+                Some(classes)
+                    if !classes.is_empty()
+                        && classes
+                            .iter()
+                            .all(|k| self.ctx.class_infos.get(k).is_some_and(|i| i.nominal)) =>
+                {
+                    classes.into_iter().collect()
+                }
+                _ => {
+                    by_name = true;
+                    self.ctx
+                        .class_infos
+                        .iter()
+                        .filter(|(k, i)| declares(k) && !i.private_methods.contains(name))
+                        .map(|(k, _)| k.clone())
+                        .collect()
+                }
+            }
+        };
+        // Every subclass of a root, by base name, directly or not.
+        let mut candidates: BTreeSet<String> = roots.into_iter().collect();
+        loop {
+            let before = candidates.len();
+            let names: BTreeSet<String> = candidates
+                .iter()
+                .filter_map(|k| k.rsplit('#').next().map(str::to_string))
+                .collect();
+            for (key, info) in &self.ctx.class_infos {
+                if info.base.as_ref().is_some_and(|b| names.contains(b)) {
+                    candidates.insert(key.clone());
+                }
+            }
+            if candidates.len() == before {
+                break;
+            }
+        }
+        // Each candidate answers with its own method, else its nearest base's that declares it.
+        let mut implementations: BTreeSet<String> = BTreeSet::new();
+        for key in &candidates {
+            let mut at = vec![key.clone()];
+            let mut seen: HashSet<String> = HashSet::new();
+            while let Some(k) = at.pop() {
+                if !seen.insert(k.clone()) {
+                    continue;
+                }
+                if declares(&k) {
+                    implementations.insert(k);
+                    continue;
+                }
+                if let Some(base) = self.ctx.class_infos.get(&k).and_then(|i| i.base.clone()) {
+                    at.extend(
+                        self.ctx
+                            .class_infos
+                            .keys()
+                            .filter(|o| o.rsplit('#').next() == Some(base.as_str()))
+                            .cloned(),
+                    );
+                }
+            }
+        }
+        // An adapter class row's methods count whether or not its module could be read (a kept
+        // row's class too): on a receiver of no declared type, by the names its row lists.
+        if !matches!(strip(&m.object), Expression::ThisExpression(_)) && by_name {
+            for row in &self.ctx.adapters.rows {
+                if let AdapterKind::Class(methods) | AdapterKind::ImportedClass(methods) = &row.kind
+                    && methods.iter().any(|x| x == name)
+                {
+                    implementations.insert(format!(
+                        "{}#{}",
+                        row.module.as_deref().unwrap_or(""),
+                        row.name
+                    ));
+                }
+            }
+            implementations.extend(
+                self.ctx
+                    .kept_methods
+                    .iter()
+                    .filter(|(_, n)| n == name)
+                    .map(|(k, _)| k.clone()),
+            );
+        }
+        let kept = |k: &String| {
+            self.ctx
+                .kept_methods
+                .contains(&(k.clone(), name.to_string()))
+        };
+        let others: Vec<&String> = implementations.iter().filter(|k| !kept(k)).collect();
+        if others.len() == implementations.len() {
+            return Dispatch::Plain;
+        }
+        if others.is_empty() {
+            return Dispatch::Kept;
+        }
+        let adapter = others.iter().any(|k| {
+            let module = k.rsplit_once('#').map_or("", |(m, _)| m);
+            !self.ctx.modules.contains_key(module)
+        });
+        Dispatch::Mixed(if adapter {
+            format!(
+                "call of method .{name} that an adapter class answers with no async_kept row while another class keeps it (its Python method is a def: give it the row, and an async def in the adapter module)"
+            )
+        } else {
+            format!(
+                "call of async method .{name} that some classes keep and others do not (any of them may be the receiver here: give every implementation an async_kept row, or none)"
+            )
+        })
+    }
+
+    /// J103-UM4: `m` reads a held field (`ModuleCtx::held_fields`): allowed on `this` in a kept
+    /// method of a class that holds it, refused anywhere else.
+    fn held_read(&mut self, m: &StaticMemberExpression<'_>) -> Option<Py> {
+        let holders = self.ctx.held_fields.get(m.property.name.as_str())?;
+        let ok = self.in_kept_method
+            && matches!(strip(&m.object), Expression::ThisExpression(_))
+            && self.cur_class.as_ref().is_some_and(|k| holders.contains(k));
+        if ok {
+            None
+        } else {
+            Some(self.refuse(m.span, HELD_FIELD_REFUSAL))
+        }
+    }
+
+    /// J103-UM4: the Python name of the method `name` of the class being lowered: a kept method
+    /// declared `private` is `_js_kept_<name>` (no Python public name becomes async).
+    fn method_py(&self, name: &str) -> String {
+        match &self.cur_class {
+            Some(key)
+                if self
+                    .ctx
+                    .private_kept
+                    .contains(&(key.clone(), name.to_string())) =>
+            {
+                format!("_js_kept_{name}")
+            }
+            _ => name.to_string(),
+        }
+    }
+
+    /// J103-UM4: the class key (`<module>#<Class>`) of a class name in scope here.
+    fn class_key(&self, name: &str) -> Option<String> {
+        if self.is_scoped(name) {
+            return None;
+        }
+        if let Some((module, exported)) = self.imported_from.get(name) {
+            return Some(format!("{module}#{exported}"));
+        }
+        self.classes
+            .contains_key(name)
+            .then(|| format!("{}#{name}", self.ctx.path))
     }
 
     /// J103-UM2: lexically inside a kept function (its body, or a callback nested in it).
@@ -8151,6 +8383,12 @@ impl<'s> Lowerer<'s> {
 
     /// J103-UM2: the module function being lowered calls the module's kept function `callee`.
     fn note_kept_edge(&mut self, callee: &Expression<'_>) {
+        // J103-UM4: a kept method runs work at once (`in_kept_method`), so does a kept body that
+        // awaits one.
+        if matches!(strip(callee), Expression::StaticMemberExpression(_)) && self.in_kept() {
+            self.note_concurrent();
+            return;
+        }
         if let Expression::Identifier(id) = strip(callee)
             && !self.is_scoped(id.name.as_str())
             && self.ctx.kept_fns.contains(id.name.as_str())
@@ -8523,7 +8761,20 @@ impl<'s> Lowerer<'s> {
 
     /// J103-UM3: `callee` is a binding annotated Promise-callable (`async_locals`).
     fn is_promise_binding(&self, callee: &Expression<'_>) -> bool {
-        matches!(strip(callee), Expression::Identifier(id) if self.async_locals.contains(id.name.as_str()))
+        match strip(callee) {
+            Expression::Identifier(id) => self.async_locals.contains(id.name.as_str()),
+            // J103-UM4: a held field, in a kept method of a class that holds it.
+            Expression::StaticMemberExpression(m) => {
+                self.in_kept_method
+                    && matches!(strip(&m.object), Expression::ThisExpression(_))
+                    && self
+                        .ctx
+                        .held_fields
+                        .get(m.property.name.as_str())
+                        .is_some_and(|h| self.cur_class.as_ref().is_some_and(|k| h.contains(k)))
+            }
+            _ => false,
+        }
     }
 
     fn call(&mut self, c: &CallExpression<'_>) -> Py {
@@ -8552,6 +8803,16 @@ impl<'s> Lowerer<'s> {
             args.extend(lowered.iter().map(|a| a.code.clone()));
             return Py::atom(format!("{base}.__init__({})", args.join(", ")));
         }
+        // J103-UM4: a held field called anywhere but in its class's kept methods; a method some
+        // implementations of which are kept and others not.
+        if let Expression::StaticMemberExpression(m) = strip(&c.callee) {
+            if let Some(refused) = self.held_read(m) {
+                return refused;
+            }
+            if let Dispatch::Mixed(construct) = self.method_dispatch(m) {
+                return self.refuse(c.span, construct);
+            }
+        }
         // J103-UM3: the arguments a registration adapter takes as host callbacks.
         if let Some(params) = self.callback_params_of(&c.callee) {
             self.callback_args(&params, &c.arguments);
@@ -8578,7 +8839,7 @@ impl<'s> Lowerer<'s> {
             && !self.is_scoped(id.name.as_str())
         {
             let kept = self.is_kept_callee(&c.callee);
-            self.allow_promise_args(id.name.as_str(), &c.arguments, kept);
+            self.allow_promise_args(id.name.as_str(), &c.arguments, kept, None);
         }
         if let Expression::StaticMemberExpression(m) = strip(&c.callee) {
             let name = m.property.name.as_str();
@@ -8793,7 +9054,8 @@ impl<'s> Lowerer<'s> {
                     let Some(args) = self.args(&c.arguments, None, false) else {
                         return Py::atom("None");
                     };
-                    return Py::atom(format!("self.{method}({})", args.join(", ")));
+                    let py = self.method_py(method);
+                    return Py::atom(format!("self.{py}({})", args.join(", ")));
                 }
                 // J88-2: `new Date(ms).toISOString()`.
                 if method == "toISOString"
@@ -9996,7 +10258,11 @@ impl<'s> Lowerer<'s> {
             return self.refuse(n.span, PROMISE_REFUSAL);
         }
         if !self.is_scoped(name) {
-            self.allow_promise_args(name, &n.arguments, false);
+            // J103-UM4: a class holding a parameter for its kept methods (`holder_params`).
+            let held = self
+                .class_key(name)
+                .and_then(|k| self.ctx.holder_params.get(&k).cloned());
+            self.allow_promise_args(name, &n.arguments, false, held.as_ref());
         }
         if name == "Float64Array" && !self.is_local(name) {
             return self.refuse(
@@ -10677,6 +10943,9 @@ impl<'s> Lowerer<'s> {
             ctx.methods.insert("toString".to_string());
         }
         let saved = self.class_ctx.replace(ctx);
+        // J103-UM4: the class's key, for its kept methods, its held fields and its dispatch.
+        let class_key = format!("{}#{}", self.ctx.path, id.name);
+        let saved_class = self.cur_class.replace(class_key.clone());
 
         let set = |names: &BTreeSet<String>| -> String {
             if names.is_empty() {
@@ -10840,6 +11109,33 @@ impl<'s> Lowerer<'s> {
             self.push_scope(locals, m.span.start);
             self.rets.push(None);
             self.bind_params(&f.params, &[]);
+            // J103-UM4: the mode a method row gives it. A kept method is an `async def` whose
+            // every `await` is a real one (it runs work at once: a host or a kept function may
+            // await it beside other work); a boundary method stays a `def` and crosses into a
+            // kept one through `_js_run_sync`.
+            let row = (class_key.clone(), key.clone());
+            let mode = if m.kind != MethodDefinitionKind::Method || !f.r#async {
+                AsyncMode::Erased
+            } else if self.ctx.kept_methods.contains(&row) {
+                AsyncMode::Kept
+            } else if self.ctx.boundary_methods.contains(&row) {
+                AsyncMode::Boundary
+            } else {
+                AsyncMode::Erased
+            };
+            let saved_fn = self
+                .cur_fn
+                .replace((format!("{}.{key}", id.name), f.r#async));
+            let saved_async = (self.async_fn, self.async_concurrent, self.in_kept_method);
+            self.promise_locals.clear();
+            self.unconsumed.clear();
+            self.kept_locals.clear();
+            self.host_arrows.clear();
+            if mode != AsyncMode::Erased {
+                self.async_fn = Some((mode, self.rets.len(), self.lambda_caps.len(), 0));
+            }
+            self.async_concurrent = mode == AsyncMode::Kept;
+            self.in_kept_method = mode == AsyncMode::Kept;
             out.push(String::new());
             if m.kind == MethodDefinitionKind::Get {
                 if !names.is_empty() {
@@ -10855,13 +11151,37 @@ impl<'s> Lowerer<'s> {
             } else {
                 ""
             };
-            out.push(format!("    def {key}({}){returns}:", signature.join(", ")));
+            let (def, py) = if mode == AsyncMode::Kept {
+                ("async def", self.method_py(&key))
+            } else {
+                ("def", key.clone())
+            };
+            out.push(format!(
+                "    {def} {py}({}){returns}:",
+                signature.join(", ")
+            ));
             self.param_defaults(&f.params, 2, out);
             self.hoist_params(&f.params, 2, out);
             self.block(statements, 2, out);
             if !ends_in_exit(statements) {
                 out.push("        return _JS_UNDEFINED".to_string());
             }
+            // J103-UM4: a row is held to what the body does, as a function's is.
+            if let Some((_, _, _, 0)) = self.async_fn
+                && mode != AsyncMode::Erased
+            {
+                let construct = if mode == AsyncMode::Kept {
+                    "async_kept row for a method that needs no event loop"
+                } else {
+                    "async_boundary row for a method that awaits no kept function or method"
+                };
+                self.refuse(m.span, construct);
+            }
+            if mode == AsyncMode::Kept {
+                self.unobserved_at_end();
+            }
+            (self.async_fn, self.async_concurrent, self.in_kept_method) = saved_async;
+            self.cur_fn = saved_fn;
             self.rets.pop();
             self.pop_scope();
         }
@@ -10896,6 +11216,7 @@ impl<'s> Lowerer<'s> {
         }
         drop(instance_ctx);
         self.class_ctx = saved;
+        self.cur_class = saved_class;
     }
 
     /// A class member's name, which is also its Python attribute: a plain identifier that is not a
@@ -11717,6 +12038,137 @@ pub fn top_functions(program: &Program<'_>) -> HashMap<String, TopFunction> {
                     exported: exported || listed.contains(id.name.as_str()),
                 },
             );
+        }
+    }
+    out
+}
+
+/// J103-UM4: a builtin (an array's, a string's, a Map's, ...) declares a method `name`, so a call
+/// `x.name(...)` on a receiver the compiler cannot type may be the builtin's.
+pub fn is_builtin_method(name: &str) -> bool {
+    JS_METHOD_NAMES.contains(&name) || METHODS.iter().any(|(m, ..)| *m == name)
+}
+
+/// J103-UM4: a method of a top-level class of a module, for the method rows of `[[async_kept]]` /
+/// `[[async_boundary]]` (`lib.rs`, `check_async_rows`).
+pub struct TopMethod {
+    pub span: Span,
+    pub is_async: bool,
+    /// A plain instance method (not static, not a getter, setter or constructor).
+    pub instance: bool,
+    /// Declared `private` (or `protected`): TypeScript lets only the class itself call it.
+    pub private: bool,
+    /// Its class is `export class`, or named in an `export { ... }` list.
+    pub class_exported: bool,
+}
+
+/// J103-UM4: the methods of the module's top-level classes, by `Class.method`.
+pub fn top_methods(program: &Program<'_>) -> HashMap<String, TopMethod> {
+    let mut listed: HashSet<String> = HashSet::new();
+    for stmt in &program.body {
+        if let Statement::ExportNamedDeclaration(e) = stmt {
+            for specifier in &e.specifiers {
+                listed.insert(specifier.local.name().to_string());
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for stmt in &program.body {
+        let (decl, exported) = match stmt {
+            Statement::ExportDeclaration(e) => (Some(&e.declaration), true),
+            _ => (stmt.as_declaration(), false),
+        };
+        let Some(Declaration::ClassDeclaration(c)) = decl else {
+            continue;
+        };
+        let Some(id) = &c.id else { continue };
+        let class_exported = exported || listed.contains(id.name.as_str());
+        for element in &c.body.body {
+            let ClassElement::MethodDefinition(m) = element else {
+                continue;
+            };
+            let Some(name) = property_key_name(&m.key) else {
+                continue;
+            };
+            out.insert(
+                format!("{}.{name}", id.name),
+                TopMethod {
+                    span: m.span,
+                    is_async: m.value.r#async,
+                    instance: !m.r#static && m.kind == MethodDefinitionKind::Method,
+                    private: m
+                        .accessibility
+                        .is_some_and(|a| a != TSAccessibility::Public),
+                    class_exported,
+                },
+            );
+        }
+    }
+    out
+}
+
+/// J103-UM4: the fields a top-level class's constructor stores a parameter annotated
+/// Promise-callable into, at its top level (`this.<field> = <param>;`): (class, field, the
+/// parameter's index). `lib.rs` keeps those of the classes with kept methods (*held* fields).
+pub fn held_stores(
+    program: &Program<'_>,
+    promise_fn: &dyn Fn(&str) -> bool,
+) -> Vec<(String, String, usize)> {
+    let mut out = Vec::new();
+    for stmt in &program.body {
+        let decl = match stmt {
+            Statement::ExportDeclaration(e) => Some(&e.declaration),
+            _ => stmt.as_declaration(),
+        };
+        let Some(Declaration::ClassDeclaration(c)) = decl else {
+            continue;
+        };
+        let Some(id) = &c.id else { continue };
+        for element in &c.body.body {
+            let ClassElement::MethodDefinition(m) = element else {
+                continue;
+            };
+            if m.kind != MethodDefinitionKind::Constructor {
+                continue;
+            }
+            let params: Vec<Option<&str>> = m
+                .value
+                .params
+                .items
+                .iter()
+                .map(|p| match &p.pattern {
+                    BindingPattern::BindingIdentifier(b)
+                        if p.type_annotation.as_ref().is_some_and(|a| {
+                            types::returns_promise(&a.type_annotation, promise_fn)
+                        }) =>
+                    {
+                        Some(b.name.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let statements = m.value.body.as_ref().map_or(&[][..], |b| &b.statements);
+            for s in statements {
+                let Statement::ExpressionStatement(e) = s else {
+                    continue;
+                };
+                let Expression::AssignmentExpression(a) = strip(&e.expression) else {
+                    continue;
+                };
+                let (AssignmentTarget::StaticMemberExpression(target), Expression::Identifier(v)) =
+                    (&a.left, strip(&a.right))
+                else {
+                    continue;
+                };
+                if a.operator != AssignmentOperator::Assign
+                    || !matches!(strip(&target.object), Expression::ThisExpression(_))
+                {
+                    continue;
+                }
+                if let Some(at) = params.iter().position(|p| *p == Some(v.name.as_str())) {
+                    out.push((id.name.to_string(), target.property.name.to_string(), at));
+                }
+            }
         }
     }
     out
@@ -13371,14 +13823,15 @@ fn hoist_closure_methods(lines: Vec<String>) -> Vec<String> {
         .to_string();
     // Split the class body into member chunks: each starts at a `    def` (with the decorator line
     // before it, when there is one).
+    // J103-UM4: a kept method is an `async def` member.
+    let is_def = |l: &str| l.starts_with("    def ") || l.starts_with("    async def ");
     let mut head: Vec<String> = lines[..=at].to_vec();
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut i = at + 1;
     while i < lines.len() {
         let line = &lines[i];
-        let starts = line.starts_with("    def ")
-            || (line.starts_with("    @")
-                && lines.get(i + 1).is_some_and(|n| n.starts_with("    def ")));
+        let starts = is_def(line)
+            || (line.starts_with("    @") && lines.get(i + 1).is_some_and(|n| is_def(n)));
         if starts {
             let mut chunk = vec![line.clone()];
             if line.starts_with("    @") {
@@ -13400,14 +13853,10 @@ fn hoist_closure_methods(lines: Vec<String>) -> Vec<String> {
         }
     }
     let nested = |chunk: &[String]| {
-        chunk
-            .iter()
-            .skip_while(|l| !l.starts_with("    def "))
-            .skip(1)
-            .any(|l| {
-                let t = l.trim_start();
-                t.starts_with("def ") || has_word(l, "lambda")
-            })
+        chunk.iter().skip_while(|l| !is_def(l)).skip(1).any(|l| {
+            let t = l.trim_start();
+            t.starts_with("def ") || has_word(l, "lambda")
+        })
     };
     let mut body: Vec<String> = head;
     let mut after: Vec<String> = Vec::new();
@@ -13416,12 +13865,17 @@ fn hoist_closure_methods(lines: Vec<String>) -> Vec<String> {
             body.extend(chunk);
             continue;
         }
-        let d = chunk
-            .iter()
-            .position(|l| l.starts_with("    def "))
-            .expect("a def");
+        let d = chunk.iter().position(|l| is_def(l)).expect("a def");
         let header = &chunk[d];
-        let key = header["    def ".len()..]
+        // J103-UM4: an `async def` member forwards to an `async def` function it awaits (a
+        // coroutine awaited at once runs in the caller's turn: no loop turn is added).
+        let is_async = header.starts_with("    async def ");
+        let prefix = if is_async {
+            "    async def "
+        } else {
+            "    def "
+        };
+        let key = header[prefix.len()..]
             .split('(')
             .next()
             .unwrap_or("")
@@ -13438,14 +13892,19 @@ fn hoist_closure_methods(lines: Vec<String>) -> Vec<String> {
             .collect();
         // The method: its decorator and header as written, one forwarding line.
         body.extend(chunk[..=d].iter().cloned());
-        body.push(format!("        return {fname}({})", forward.join(", ")));
+        let awaited = if is_async { "await " } else { "" };
+        body.push(format!(
+            "        return {awaited}{fname}({})",
+            forward.join(", ")
+        ));
         // The function: the same header under the new name, the body one level out.
         let trailing: Vec<&String> = chunk[d + 1..].iter().collect();
         let blank = trailing.iter().rev().take_while(|l| l.is_empty()).count();
         after.push(String::new());
         after.push(String::new());
         let returns = tail.trim_start_matches(')').trim_end_matches(':');
-        after.push(format!("def {fname}({params}){returns}:"));
+        let def = if is_async { "async def" } else { "def" };
+        after.push(format!("{def} {fname}({params}){returns}:"));
         for l in &trailing[..trailing.len() - blank] {
             after.push(if l.is_empty() {
                 String::new()
