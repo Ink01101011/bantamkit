@@ -3,6 +3,8 @@
 # settles after a real loop timer.
 import asyncio
 
+from __RUNTIME__ import _js_eager_factory
+
 
 class Host:
     def __init__(self, note):
@@ -26,5 +28,5 @@ async def wait(ms):
 async def serve(host, name):
     host.note(f"host request {name}")
     loop = asyncio.get_running_loop()
-    v = await asyncio.eager_task_factory(loop, host.handlers[name]({"name": name}))
+    v = await _js_eager_factory()(loop, host.handlers[name]({"name": name}))
     host.note(f"host answer {name}: {v}")

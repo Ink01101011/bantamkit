@@ -7,7 +7,7 @@
 import asyncio
 import threading
 
-from __RUNTIME__ import _JsError
+from __RUNTIME__ import _js_eager_factory, _JsError
 
 
 class Host:
@@ -65,7 +65,7 @@ async def _dispatch(host, handler, req, fixture):
         # settles. Awaiting the coroutine inline would resume in the same turn, so it is started
         # as an eager task (it still runs to its first `await` here) and the task awaited.
         loop = asyncio.get_running_loop()
-        v = await asyncio.eager_task_factory(loop, host.handlers[handler](req))
+        v = await _js_eager_factory()(loop, host.handlers[handler](req))
         host.note(f"host answer {req['name']}: {v}")
     except Exception as e:  # noqa: BLE001 -- the host reports every error a handler raises
         host.note(f"host error {req['name']}: {e.message} {_flag(isinstance(e, fixture))}")
@@ -73,7 +73,7 @@ async def _dispatch(host, handler, req, fixture):
 
 def dispatch(host, handler, req, fixture):
     """Start a handler where its request arrives (an eager task on the host's loop)."""
-    task = asyncio.eager_task_factory(
+    task = _js_eager_factory()(
         asyncio.get_running_loop(), _dispatch(host, handler, req, fixture)
     )
     host.tasks.append(task)

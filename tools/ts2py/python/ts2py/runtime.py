@@ -5688,10 +5688,50 @@ _JS_DONE: _Final = object()
 
 
 def _js_eager_factory():
-    """The task factory that starts a coroutine at its call, as JS starts an async function."""
+    """The task factory that starts a coroutine at its call, as JS starts an async function:
+    asyncio's own from Python 3.12, `_js_eager_311` on 3.11 (J103-UX3, M1)."""
     import asyncio
 
-    return asyncio.eager_task_factory
+    return getattr(asyncio, "eager_task_factory", _js_eager_311)
+
+
+def _js_eager_311(loop, coro, name=None, context=None):
+    """J103-UX3 (M1): `asyncio.eager_task_factory` for Python 3.11, which has none: a task whose
+    first step runs here, in the task's own context and as the current task, so it is registered
+    on what it first waits for with no loop turn in between (a plain 3.11 task takes one turn to
+    start). It is asyncio's own Python task (`asyncio.tasks._PyTask`), made without the
+    `call_soon` its `__init__` does; 3.11's `asyncio.tasks` is read by private name, which is
+    safe because that module no longer changes. With no loop running (the main coroutine of
+    `asyncio.Runner.run`) it is a plain task, as asyncio's eager factory makes one."""
+    import asyncio
+    import contextvars
+
+    if not loop.is_running():
+        return asyncio.Task(coro, loop=loop, name=name, context=context)
+    tasks = asyncio.tasks
+    task = tasks._PyTask.__new__(tasks._PyTask)
+    asyncio.futures._PyFuture.__init__(task, loop=loop)
+    if task._source_traceback:
+        del task._source_traceback[-1]
+    if not asyncio.iscoroutine(coro):
+        task._log_destroy_pending = False
+        raise TypeError(f"a coroutine was expected, got {coro!r}")
+    task._name = f"Task-{tasks._task_name_counter()}" if name is None else str(name)
+    task._num_cancels_requested = 0
+    task._must_cancel = False
+    task._fut_waiter = None
+    task._coro = coro
+    task._context = contextvars.copy_context() if context is None else context
+    tasks._register_task(task)
+    current = tasks.current_task(loop)
+    if current is not None:
+        tasks._leave_task(loop, current)
+    try:
+        task._context.run(task._Task__step)
+    finally:
+        if current is not None:
+            tasks._enter_task(loop, current)
+    return task
 
 
 # J103-UX3 (B1): kept work on a HOST's loop (a host callback the host awaits on its own loop,
