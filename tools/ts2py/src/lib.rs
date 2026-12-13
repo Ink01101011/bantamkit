@@ -191,6 +191,7 @@ pub fn compile_modules(
             .clone()
             .unwrap_or_else(|| "._ts2py_adapters".to_string()),
         adapters: Arc::new(options.host.adapters.clone()),
+        mixed: !options.host.async_kept.is_empty(),
         ..lower::ModuleCtx::default()
     };
     ctx.class_methods

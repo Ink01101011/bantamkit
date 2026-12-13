@@ -4633,6 +4633,35 @@ def _js_run_sync(coro):
     raise value
 
 
+_JS_ERASED_AWAIT: _Final = (
+    "ts2py: awaiting what an async def answers in a function no host row keeps is outside the"
+    " subset (an erased function cannot wait: name it in an [[async_kept]] row, or its caller"
+    " in an [[async_boundary]] row)"
+)
+
+_JS_CROSS_AWAITABLE: _Final = (
+    "ts2py: a boundary awaiting an awaitable that is not a coroutine (a future, a task) is"
+    " outside the subset (it belongs to an event loop the boundary does not run)"
+)
+
+
+def _js_cross(value):
+    if getattr(value, "__await__", None) is None:
+        return value
+    if getattr(value, "close", None) is None:
+        raise TypeError(_JS_CROSS_AWAITABLE)
+    return _js_run_sync(value)
+
+
+def _js_erased(value):
+    if getattr(value, "__await__", None) is None:
+        return value
+    close = getattr(value, "close", None)
+    if close is not None:
+        close()
+    raise TypeError(_JS_ERASED_AWAIT)
+
+
 def _js_run_sync_cancel(loop):
     import asyncio
 

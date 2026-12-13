@@ -313,3 +313,172 @@ fn host_loop_is_left_alone_compiled() {
     host_checks(&dir);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ---- M2 ----
+// A boundary that awaits a Promise-callable it also hands to a kept chain: the caller's
+// `async def` answered a coroutine the erased `await` passed on as the value (`'1a! diff'`, a
+// coroutine object returned, "never awaited"). In a host file that keeps functions, an erased
+// `await` of a call through a value now crosses in a boundary (`_js_cross`) and refuses anywhere
+// else (`_js_erased`).
+
+const CROSS_MAIN: &str = r#"import { pause } from './io.js';
+type Sampler = (x: string) => Promise<string>;
+async function kept(f: Sampler): Promise<string> {
+  const r = await pause(1);
+  return `${r}` + (await f('a'));
+}
+export async function ask(send: Sampler): Promise<string> {
+  const r = await kept(send);
+  const b = await send('b');
+  return b === 'b!' ? r + ' same' : r + ' diff';
+}
+export async function ask2(send: Sampler): Promise<string> {
+  const r = await kept(send);
+  if (r === '') {
+    return r;
+  }
+  return await send('b');
+}
+export async function lost(send: Sampler): Promise<string> {
+  const b = await send('b');
+  return b === 'b!' ? 'same' : 'diff';
+}
+"#;
+
+const CROSS_ROWS: &str = r#"adapter_source = "adapters.py"
+[[adapter]]
+module = "src/io.ts"
+name = "pause"
+py_name = "pause"
+kind = "function"
+promise = true
+why = "test: the host"
+[[async_kept]]
+module = "src/io.ts"
+name = "pause"
+why = "test: an async def adapter"
+[[async_kept]]
+module = "src/main.ts"
+name = "kept"
+why = "test"
+[[async_boundary]]
+module = "src/main.ts"
+name = "ask"
+why = "test"
+[[async_boundary]]
+module = "src/main.ts"
+name = "ask2"
+why = "test"
+"#;
+
+const CROSS_NODE: &str = "ask => 1a! same\nask2 => b!\nlost => same\n";
+
+/// The caller hands an `async def`, then a plain `def` (the erased protocol).
+const CROSS_PYTHON: &str = "ask async def => 1a! same\nask2 async def => b!\nlost async def THROW TypeError: ts2py: awaiting what an async def answers in a function no host row keeps is outside the subset (an erased function cannot wait: name it in an [[async_kept]] row, or its caller in an [[async_boundary]] row)\nask plain def => 1a! same\nask2 plain def => b!\nlost plain def => same\n";
+
+fn cross_options(rows: &str) -> ts2py::Options {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/host_loop");
+    let host =
+        ts2py::host::Host::parse(rows, &dir).unwrap_or_else(|e| panic!("the test host parses: {e}"));
+    ts2py::Options {
+        runtime_module: Some("._ts2py_runtime".to_string()),
+        host: Arc::new(host),
+        ..ts2py::Options::default()
+    }
+}
+
+fn cross_package(dir: &Path) -> String {
+    let package = dir.join("pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    let options = cross_options(CROSS_ROWS);
+    std::fs::write(
+        package.join("_ts2py_runtime.py"),
+        options.host.shipped(ts2py::RUNTIME),
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("_ts2py_adapters.py"),
+        options.host.adapters_module("._ts2py_runtime").unwrap(),
+    )
+    .unwrap();
+    let modules = ts2py::compile_modules(&[("src/main.ts", CROSS_MAIN)], &options)
+        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    std::fs::write(package.join("main.py"), &modules[0].code).unwrap();
+    modules[0].code.clone()
+}
+
+fn cross_check(dir: &Path) {
+    let run = Command::new(python())
+        .args(["-W", "always", "-c"])
+        .arg("import asyncio, gc, sys\nsys.path.insert(0, sys.argv[1])\nfrom pkg import main as m\nasync def smp(x):\n    await asyncio.sleep(0)\n    return f'{x}!'\ndef plain(x):\n    return f'{x}!'\nfor label, f in (('async def', smp), ('plain def', plain)):\n    for n in ('ask', 'ask2', 'lost'):\n        try:\n            print(n, label, '=>', getattr(m, n)(f))\n        except TypeError as e:\n            print(n, label, 'THROW TypeError:', e)\ngc.collect()\n")
+        .arg(dir)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert_eq!(stdout(run, "python"), CROSS_PYTHON);
+    assert!(!err.contains("never awaited"), "{err}");
+}
+
+#[test]
+fn boundary_awaits_the_callable_it_hands_on() {
+    let dir = scratch("j103-ux3-m2");
+    let code = cross_package(&dir);
+    assert!(code.contains("    b = _js_cross(send(\"b\"))\n"), "{code}");
+    assert!(code.contains("    return _js_cross(send(\"b\"))\n"), "{code}");
+    assert!(code.contains("    b = _js_erased(send(\"b\"))\n"), "{code}");
+    cross_check(&dir);
+    let node_dir = dir.join("node");
+    std::fs::create_dir_all(&node_dir).unwrap();
+    std::fs::write(
+        node_dir.join("main.ts"),
+        CROSS_MAIN.replace("'./io.js'", "'./io.ts'"),
+    )
+    .unwrap();
+    std::fs::write(node_dir.join("io.ts"), HOST_IO).unwrap();
+    std::fs::write(
+        node_dir.join("run.mjs"),
+        "const m = await import(new URL('./main.ts', import.meta.url));\nconst s = async (x) => { await null; return `${x}!`; };\nfor (const n of ['ask', 'ask2', 'lost']) console.log(n + ' => ' + (await m[n](s)));\nprocess.exit(0);\n",
+    )
+    .unwrap();
+    let js = stdout(
+        Command::new("node")
+            .arg(node_dir.join("run.mjs"))
+            .current_dir(&node_dir)
+            .output()
+            .expect("Node is required to check JS semantics"),
+        "node",
+    );
+    assert_eq!(js, CROSS_NODE);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn boundary_awaits_the_callable_it_hands_on_compiled() {
+    let Ok(mypyc) = std::env::var("TS2PY_MYPYC") else {
+        eprintln!("TS2PY_MYPYC not set: the compiled leg is skipped");
+        return;
+    };
+    let dir = scratch("j103-ux3-m2-mypyc");
+    cross_package(&dir);
+    mypyc_build(&dir, &mypyc);
+    cross_check(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A host file that keeps nothing emits the erased `await` as before: no guard, no cost.
+#[test]
+fn erased_await_is_unguarded_where_nothing_is_kept() {
+    let options = cross_options("");
+    let modules = ts2py::compile_modules(
+        &[(
+            "src/main.ts",
+            "type Sampler = (x: string) => Promise<string>;\nexport async function lost(send: Sampler): Promise<string> {\n  const b = await send('b');\n  return b;\n}\n",
+        )],
+        &options,
+    )
+    .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    assert!(modules[0].code.contains("    b = send(\"b\")\n"), "{}", modules[0].code);
+}
+// ---- end M2 ----

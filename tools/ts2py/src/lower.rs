@@ -946,6 +946,9 @@ pub struct ModuleCtx {
     /// J103-UX2 (e5): each function adapter row's declared return type, read from its TypeScript
     /// module when that file can be read (`lib.rs`, `class_registry`), as (module, name).
     pub adapter_fn_decls: HashMap<(String, String), DeclTy>,
+    /// J103-UX3 (M2): the host file has an `[[async_kept]]` row: some caller may hand an
+    /// `async def` where the TypeScript takes a Promise-callable.
+    pub mixed: bool,
     /// J103-UM1: this module's top-level functions an `[[async_kept]]` row names (`async def`).
     pub kept_fns: HashSet<String>,
     /// J103-UM1: this module's top-level functions an `[[async_boundary]]` row names.
@@ -6907,6 +6910,24 @@ impl<'s> Lowerer<'s> {
                 let value = self.expr(&a.argument);
                 self.awaited_call = saved;
                 if !kept {
+                    // J103-UX3 (M2): erased, the await of a call through a VALUE (a
+                    // Promise-callable parameter, a field, a local) is the call itself. In a host
+                    // file that keeps functions that value may be an `async def` (the one a kept
+                    // chain is handed): its coroutine is run to its end where a boundary awaits it
+                    // (`_js_cross`: the boundary's row names the crossing), and refused anywhere
+                    // else (`_js_erased`), never left un-awaited.
+                    if self.ctx.mixed
+                        && let Expression::CallExpression(c) = strip(&a.argument)
+                        && self.calls_a_value(&c.callee)
+                    {
+                        let depth = self.rets.len();
+                        let crossing = matches!(
+                            self.async_fn,
+                            Some((AsyncMode::Boundary, at, ..)) if at == depth
+                        );
+                        let helper = if crossing { "_js_cross" } else { "_js_erased" };
+                        return Py::atom(format!("{helper}({})", value.code));
+                    }
                     return value;
                 }
                 // J103-UM1: the call answers a coroutine. A kept function awaits it; a boundary
@@ -9012,6 +9033,31 @@ impl<'s> Lowerer<'s> {
     fn note_host_concurrent(&mut self, kept: Option<String>) {
         if let Some(f) = kept.or_else(|| self.cur_fn.as_ref().map(|(f, _)| f.clone())) {
             self.observed.concurrent.insert(f);
+        }
+    }
+
+    /// J103-UX3 (M2): calling `callee` calls a value the compiler does not know the function of:
+    /// a Promise-callable binding, any other local or parameter, a field (a member no class
+    /// declares as a method), an element, the answer of another call. A module function, an
+    /// import, an adapter or a class's method is not one.
+    fn calls_a_value(&self, callee: &Expression<'_>) -> bool {
+        match strip(callee) {
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                self.async_locals.contains(name)
+                    || (self.is_scoped(name) && !self.kept_locals.contains(name))
+            }
+            Expression::StaticMemberExpression(m) => {
+                if let Expression::Identifier(ns) = strip(&m.object)
+                    && !self.is_scoped(ns.name.as_str())
+                    && self.namespaces.contains_key(ns.name.as_str())
+                {
+                    return false;
+                }
+                !self.ctx.class_methods.contains(m.property.name.as_str())
+            }
+            Expression::Super(_) => false,
+            _ => true,
         }
     }
 
