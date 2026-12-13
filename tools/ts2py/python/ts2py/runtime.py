@@ -556,7 +556,9 @@ def _js_get(obj, key):
         # `undefined`. Any other key is `undefined` on both runtimes.
         if isinstance(obj, (_js_re.Pattern, _JsGlobalRegExp)):
             if key in _JS_REGEXP_PROPS:
-                raise TypeError(f"ts2py: reading {key!r} of a regular expression is outside the subset")
+                raise TypeError(
+                    f"ts2py: reading {key!r} of a regular expression is outside the subset"
+                )
         elif callable(obj) and key in _JS_FUNCTION_PROPS:
             raise TypeError(f"ts2py: reading {key!r} of a function is outside the subset")
     if not _js_is_subset_leaf(obj):
@@ -5431,7 +5433,8 @@ def _js_jobs_add_callback(loop, handle):
     if handle in pending:
         return
     pending.add(handle)
-    loop._ready.append(asyncio.Handle(_JsMacrotask(loop, handle._run, (), handle, pending), (), loop))
+    fire = _JsMacrotask(loop, handle._run, (), handle, pending)
+    loop._ready.append(asyncio.Handle(fire, (), loop))
 
 
 # J103-UM2: the concurrent forms of a kept function (SUBSET.md, *Kept async functions and
