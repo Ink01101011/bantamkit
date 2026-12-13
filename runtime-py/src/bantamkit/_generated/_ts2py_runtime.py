@@ -1571,6 +1571,18 @@ def _js_m_replace(receiver, pattern, replacement):
         )
     units = _js_code_units(text)
     if isinstance(pattern, _JsGlobalRegExp):
+        if _js_never_empty(pattern.pattern):
+            return _js_from_units(pattern.pattern.sub(lambda _m: replacement, units))
+        empty = []
+
+        def step(match):
+            if match.end() == match.start():
+                empty.append(match)
+            return replacement
+
+        plain = pattern.pattern.sub(step, units)
+        if not empty:
+            return _js_from_units(plain)
         pieces = []
         last = 0
         for match in _js_global_matches(pattern.pattern, units):
@@ -3252,7 +3264,30 @@ def _js_m_matchAll(receiver, pattern):
     return found
 
 
+_JS_NEVER_EMPTY: dict = {}
+
+
+def _js_never_empty(compiled):
+    known = _JS_NEVER_EMPTY.get(compiled)
+    if known is None:
+        try:
+            parsed = _js_re._parser.parse(compiled.pattern, compiled.flags)  # type: ignore[attr-defined]
+            known = parsed.getwidth()[0] > 0
+        except Exception:  # noqa: BLE001 - any failure means "not proven", the slower path
+            known = False
+        _JS_NEVER_EMPTY[compiled] = known
+    return known
+
+
 def _js_global_matches(compiled, units):
+    found = list(compiled.finditer(units))
+    if _js_never_empty(compiled):
+        return found
+    for match in found:
+        if match.end() == match.start():
+            break
+    else:
+        return found
     found = []
     at = 0
     while at <= len(units):

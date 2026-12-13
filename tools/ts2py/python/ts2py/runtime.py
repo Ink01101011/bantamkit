@@ -1919,6 +1919,21 @@ def _js_m_replace(receiver, pattern, replacement):
     units = _js_code_units(text)
     if isinstance(pattern, _JsGlobalRegExp):
         # J103-UX2 (e2): the matches `lastIndex` steps to, not `sub`'s (`_js_global_matches`).
+        # `sub` takes the same matches until its first empty one, so its answer stands when the
+        # pattern cannot match empty (`_js_never_empty`) or `sub` met no empty match (one pass at
+        # C speed; a 150 KB text with 170,000 matches took 3x longer below).
+        if _js_never_empty(pattern.pattern):
+            return _js_from_units(pattern.pattern.sub(lambda _m: replacement, units))
+        empty = []
+
+        def step(match):
+            if match.end() == match.start():
+                empty.append(match)
+            return replacement
+
+        plain = pattern.pattern.sub(step, units)
+        if not empty:
+            return _js_from_units(plain)
         pieces = []
         last = 0
         for match in _js_global_matches(pattern.pattern, units):
@@ -3955,11 +3970,39 @@ def _js_m_matchAll(receiver, pattern):
     return found
 
 
+_JS_NEVER_EMPTY: dict = {}
+
+
+def _js_never_empty(compiled):
+    """Whether `compiled` can match only a non-empty string: the least width `re`'s own parser
+    computes for it is above zero (a lookaround or an anchor counts zero, so a pattern made only
+    of those answers False). Held per pattern. Where the parser is not reachable, False: the
+    caller then looks at each match."""
+    known = _JS_NEVER_EMPTY.get(compiled)
+    if known is None:
+        try:
+            parsed = _js_re._parser.parse(compiled.pattern, compiled.flags)  # type: ignore[attr-defined]
+            known = parsed.getwidth()[0] > 0
+        except Exception:  # noqa: BLE001 - any failure means "not proven", the slower path
+            known = False
+        _JS_NEVER_EMPTY[compiled] = known
+    return known
+
+
 def _js_global_matches(compiled, units):
     """The matches a `g` regex takes over `units` (UTF-16 code units), as `match`, `matchAll` and
     `replace` step `lastIndex`: each search starts where the last match ended, one unit further
     after an empty one (`AdvanceStringIndex`, no `u` flag). Python's `finditer` and `sub` instead
     try a longer match at an empty match's own position (`'a'.match(/|a/g)` is `["", ""]`)."""
+    # `finditer` steps the same way until its first empty match: with none, its matches are these.
+    found = list(compiled.finditer(units))
+    if _js_never_empty(compiled):
+        return found
+    for match in found:
+        if match.end() == match.start():
+            break
+    else:
+        return found
     found = []
     at = 0
     while at <= len(units):
