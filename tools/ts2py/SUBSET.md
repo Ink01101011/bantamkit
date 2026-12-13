@@ -1137,6 +1137,17 @@ refused: there it would be called without awaiting the coroutine. Declare the fi
 a TypeScript parameter property (`constructor(readonly send: Sampler)`) is not lowered as a field
 (`this.send for a member the class does not declare`).
 
+A read the compiler cannot see is refused at run time (J103-UX, F1): the holder class lists its
+held fields (`_js_held`), and a read of one through `_js_get` (a helper's `(o as Record<string,
+unknown>)[key]`, a computed key, `Object.entries` or a spread over the instance) raises
+`ts2py: reading 'f' of <Class>, a member holding a Promise-callable binding for its kept methods,
+anywhere but in those kept methods is outside the subset`, where Node answers the function.
+`Object.keys` still answers the field's name, as Node does. And `await` in a kept body that runs
+work at once (`_js_await`), like a combinator's member (`_js_promise`), starts a coroutine it is
+handed: the call of an `async def` reached through a value the compiler could not type (a field
+typed `unknown`, cast at the call) answers its value, as JS's promise does, never the coroutine
+object.
+
 Proven on `tests/fixtures/async_methods/` (`tests/j103_um4.rs`), shaped like the MCP
 prompt-sampling chain: a registration adapter -> a host callback -> the kept `render`, which hands
 the sampler to `new SamplingLink(sampler)` -> the walk's call through the `Asker` interface,

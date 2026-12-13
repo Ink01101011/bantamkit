@@ -10972,6 +10972,21 @@ impl<'s> Lowerer<'s> {
             "    _js_own_methods: _ClassVar[frozenset[str]] = {}",
             set(&own_methods)
         ));
+        // J103-UX (F1): the held fields, so a read the compiler cannot see (a computed key, a
+        // helper's `o[key]`, `Object.values` over the instance) is refused at run time.
+        let held: BTreeSet<String> = self
+            .ctx
+            .held_fields
+            .iter()
+            .filter(|(_, holders)| holders.contains(&class_key))
+            .map(|(field, _)| field.clone())
+            .collect();
+        if !held.is_empty() {
+            out.push(format!(
+                "    _js_held: _ClassVar[frozenset[str]] = {}",
+                set(&held)
+            ));
+        }
 
         // __init__: base, then fields, then the constructor body.
         if !fields.is_empty() || constructor.is_some() || !is_error {

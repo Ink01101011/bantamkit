@@ -2558,6 +2558,9 @@ class _JsObject:
     _js_name: _ClassVar[str] = "Object"
     _js_own: _ClassVar[frozenset[str]] = frozenset()
     _js_own_methods: _ClassVar[frozenset[str]] = frozenset()
+    # J103-UX (F1): the fields that hold a Promise-callable binding for the class's kept methods
+    # (J103-UM4's held fields); ts2py writes the list only on a class that has one.
+    _js_held: _ClassVar[frozenset[str]] = frozenset()
     _js_frozen = False
 
     def __setattr__(self, name, value):
@@ -2576,6 +2579,8 @@ _JS_OBJECT_CLASS: type = _JsObject
 def _js_object_get(obj, key):
     own = obj.__dict__
     if key in own and not key.startswith("_"):
+        if key in type(obj)._js_held:
+            raise _js_held_read(obj, key)
         return own[key]
     if key in _js_class_names(type(obj), "_js_own_methods"):
         raise _js_method_value(key)
@@ -2586,6 +2591,17 @@ def _js_object_get(obj, key):
     if key in ("stack", "cause") and isinstance(obj, _JS_ERROR_CLASS):
         raise TypeError(f"ts2py: reading an Error's {key!r} is outside the subset")
     return _JS_UNDEFINED
+
+
+def _js_held_read(obj, key):
+    """J103-UX (F1): a held field read by a key the compiler could not see (a computed key, a
+    helper's `o[key]`, `Object.values` / `Object.entries` / spread over the instance). Its value is
+    a Promise-callable binding the class's kept methods await; read anywhere else it could be
+    called without awaiting the coroutine it answers, so the read is refused."""
+    return TypeError(
+        f"ts2py: reading {key!r} of {type(obj)._js_name}, a member holding a Promise-callable"
+        " binding for its kept methods, anywhere but in those kept methods is outside the subset"
+    )
 
 
 def _js_object_to_string(obj):
@@ -5278,6 +5294,7 @@ def _js_promise(value):
     promise already fulfilled with it."""
     import asyncio
 
+    value = _js_started(value)
     if asyncio.isfuture(value):
         return value
     future = asyncio.get_running_loop().create_future()
@@ -5287,9 +5304,12 @@ def _js_promise(value):
 
 async def _js_await(value):
     """`await value` in a kept function that runs work at once: one loop turn after `value` settles
-    (at once when it is not a promise), then its value, or its rejection raised as itself."""
+    (at once when it is not a promise), then its value, or its rejection raised as itself. A
+    coroutine (the answer of an `async def` reached through a value the compiler could not type,
+    J103-UX F1) is started first: it is the promise JS's call would have answered."""
     import asyncio
 
+    value = _js_started(value)
     if asyncio.isfuture(value):
         if not value.done():
             return await value

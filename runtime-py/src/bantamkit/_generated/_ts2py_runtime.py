@@ -2126,6 +2126,7 @@ class _JsObject:
     _js_name: _ClassVar[str] = "Object"
     _js_own: _ClassVar[frozenset[str]] = frozenset()
     _js_own_methods: _ClassVar[frozenset[str]] = frozenset()
+    _js_held: _ClassVar[frozenset[str]] = frozenset()
     _js_frozen = False
 
     def __setattr__(self, name, value):
@@ -2144,6 +2145,8 @@ _JS_OBJECT_CLASS: type = _JsObject
 def _js_object_get(obj, key):
     own = obj.__dict__
     if key in own and not key.startswith("_"):
+        if key in type(obj)._js_held:
+            raise _js_held_read(obj, key)
         return own[key]
     if key in _js_class_names(type(obj), "_js_own_methods"):
         raise _js_method_value(key)
@@ -2154,6 +2157,13 @@ def _js_object_get(obj, key):
     if key in ("stack", "cause") and isinstance(obj, _JS_ERROR_CLASS):
         raise TypeError(f"ts2py: reading an Error's {key!r} is outside the subset")
     return _JS_UNDEFINED
+
+
+def _js_held_read(obj, key):
+    return TypeError(
+        f"ts2py: reading {key!r} of {type(obj)._js_name}, a member holding a Promise-callable"
+        " binding for its kept methods, anywhere but in those kept methods is outside the subset"
+    )
 
 
 def _js_object_to_string(obj):
@@ -4394,6 +4404,7 @@ def _js_start(coro):
 def _js_promise(value):
     import asyncio
 
+    value = _js_started(value)
     if asyncio.isfuture(value):
         return value
     future = asyncio.get_running_loop().create_future()
@@ -4404,6 +4415,7 @@ def _js_promise(value):
 async def _js_await(value):
     import asyncio
 
+    value = _js_started(value)
     if asyncio.isfuture(value):
         if not value.done():
             return await value
