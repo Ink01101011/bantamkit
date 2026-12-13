@@ -13836,6 +13836,66 @@ struct ClassAtom {
     dash: bool,
 }
 
+/// J103-UX3 (review 2, M5): what `translate_regex` knows of one open group (or of the whole
+/// pattern) while it reads it.
+#[derive(Default)]
+struct RegexWidth {
+    /// The least width of the alternatives already closed by a `|`.
+    least: Option<u64>,
+    /// The least width of the alternative being read.
+    cur: u64,
+    /// A capture group is inside it.
+    capture: bool,
+    /// It is a capture group itself.
+    own: bool,
+    /// The alternative being read can match something that is not empty.
+    cur_some: bool,
+    /// An alternative already closed can.
+    some: bool,
+    /// An alternative already closed can match the empty string.
+    empty_alt: bool,
+    /// Some empty match of it is tried before a match that is not empty: an alternative that
+    /// can be empty stands before one that can be more, or a lazy repeat can take nothing.
+    empty_first: bool,
+}
+
+impl RegexWidth {
+    /// The alternative being read ends (a `|`, or the group's `)`).
+    fn alternative(&mut self) {
+        if self.empty_alt && self.cur_some {
+            self.empty_first = true;
+        }
+        if self.cur == 0 {
+            self.empty_alt = true;
+        }
+        self.least = Some(self.least.map_or(self.cur, |least| least.min(self.cur)));
+        self.some |= self.cur_some;
+        self.cur = 0;
+        self.cur_some = false;
+    }
+}
+
+const REGEX_EMPTY_REPEAT: &str = "regex group under a quantifier that can match the empty string before something longer (JS gives up an iteration that matched nothing and tries the group's next alternative; Python's re keeps it and stops)";
+const REGEX_EMPTY_CAPTURE: &str = "regex capture group in a repeat that can match the empty string (JS gives up an iteration that matched nothing, so the group keeps what it captured before; Python's re records the empty match)";
+const REGEX_CAPTURE_REPEATED: &str = "regex capture group inside a repeated group (JS clears it at each iteration; Python's re keeps what an earlier iteration captured)";
+
+/// One more term of least width `width` in the alternative being read; `some`: it can match
+/// something that is not empty.
+fn regex_term(widths: &mut [RegexWidth], width: u64, some: bool) {
+    let open = widths.last_mut().expect("the pattern's frame");
+    open.cur = open.cur.saturating_add(width);
+    open.cur_some |= some;
+}
+
+/// The term just read (least width `width`) is repeated at least `least` times.
+fn regex_repeat(widths: &mut [RegexWidth], width: u64, least: u64) {
+    let open = widths.last_mut().expect("the pattern's frame");
+    open.cur = open
+        .cur
+        .saturating_sub(width)
+        .saturating_add(width.saturating_mul(least));
+}
+
 /// A JS regex (no flags) as a Python `re` pattern compiled with `re.ASCII`, or the reason it is
 /// refused. The pattern is parsed against a whitelist grammar, not passed through: every pattern
 /// this returns is valid in JS without flags, means the same in both engines, and compiles under
@@ -13853,6 +13913,13 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
     let mut in_lookbehind = false;
     // The previous term is an atom a quantifier may follow, and it has not been quantified yet.
     let mut quantifiable = false;
+    // J103-UX3 (review 2, M5): the least width of what is being read, per open group and for the
+    // whole pattern, and of the previous term; for a group just closed, whether a capture group
+    // is inside it.
+    let mut widths: Vec<RegexWidth> = vec![RegexWidth::default()];
+    let mut last: u64 = 0;
+    // (a capture group is inside it, it is or holds one, an empty match of it is tried first)
+    let mut last_group: Option<(bool, bool, bool)> = None;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -13861,6 +13928,9 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                 let next = *chars.get(i + 1).ok_or_else(syntax)?;
                 i += 1;
                 quantifiable = true;
+                last = u64::from(next != 'b');
+                last_group = None;
+                regex_term(&mut widths, last, last == 1);
                 match next {
                     'd' => out.push_str("[0-9]"),
                     'w' => out.push_str("[A-Za-z0-9_]"),
@@ -13902,6 +13972,9 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
             '[' => {
                 i = regex_class(&chars, i, &mut out)?;
                 quantifiable = true;
+                last = 1;
+                last_group = None;
+                regex_term(&mut widths, last, true);
             }
             '(' => {
                 if in_lookbehind {
@@ -13918,6 +13991,7 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                         i += 3;
                         in_lookbehind = true;
                         groups.push(true);
+                        widths.push(RegexWidth::default());
                         if groups.len() > REGEX_MAX_DEPTH {
                             return Err(format!(
                                 "regex nesting deeper than {REGEX_MAX_DEPTH} groups"
@@ -13933,8 +14007,13 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                     out.push('?');
                     out.push(kind);
                     i += 2;
+                    widths.push(RegexWidth::default());
                     kind != ':'
                 } else {
+                    widths.push(RegexWidth {
+                        own: true,
+                        ..RegexWidth::default()
+                    });
                     false
                 };
                 groups.push(lookahead);
@@ -13952,6 +14031,24 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                 in_lookbehind = false;
                 out.push(')');
                 quantifiable = !lookahead;
+                let mut closed = widths.pop().expect("a frame per open group");
+                closed.alternative();
+                last = if lookahead {
+                    0
+                } else {
+                    closed.least.unwrap_or(0)
+                };
+                // A group that is never empty has no empty match to try first.
+                let empty_first = !lookahead && last == 0 && closed.empty_first;
+                last_group = (!lookahead).then_some((
+                    closed.capture,
+                    closed.capture || closed.own,
+                    empty_first,
+                ));
+                regex_term(&mut widths, last, !lookahead && closed.some);
+                let open = widths.last_mut().expect("the pattern's frame");
+                open.capture |= closed.capture || closed.own;
+                open.empty_first |= empty_first;
             }
             '|' | '^' | '$' if in_lookbehind => {
                 return Err(format!("regex `{c}` inside a lookbehind"));
@@ -13959,6 +14056,10 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
             '|' => {
                 out.push('|');
                 quantifiable = false;
+                widths
+                    .last_mut()
+                    .expect("the pattern's frame")
+                    .alternative();
             }
             '^' => {
                 out.push('^');
@@ -13971,6 +14072,9 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
             '.' => {
                 out.push_str("[^\\n\\r\\u2028\\u2029]");
                 quantifiable = true;
+                last = 1;
+                last_group = None;
+                regex_term(&mut widths, last, true);
             }
             '*' | '+' | '?' | '{' if in_lookbehind => {
                 return Err(format!("regex quantifier `{c}` inside a lookbehind"));
@@ -13979,6 +14083,12 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                 if !quantifiable {
                     return Err(format!("regex quantifier `{c}` with nothing to repeat"));
                 }
+                // (least count, greatest count; `None`: no bound.)
+                let mut counts: (u64, Option<u64>) = match c {
+                    '*' => (0, None),
+                    '+' => (1, None),
+                    _ => (0, Some(1)),
+                };
                 if c == '{' {
                     let close = (i..chars.len())
                         .find(|&j| chars[j] == '}')
@@ -13989,6 +14099,11 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                         out.push('{');
                         out.push(REGEX_HOLE);
                         out.push('}');
+                        // An exact count known at run time: 0 or more, the same least and most.
+                        if matches!(last_group, Some((true, ..))) {
+                            return Err(REGEX_CAPTURE_REPEATED.to_string());
+                        }
+                        regex_repeat(&mut widths, last, 0);
                         i = close + 1;
                         if chars.get(i) == Some(&'?') {
                             out.push('?');
@@ -14021,15 +14136,41 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                     out.push('{');
                     out.push_str(&body);
                     out.push('}');
+                    counts = (u64::from(min), max.map(u64::from));
                     i = close;
                 } else {
                     out.push(c);
                 }
+                let exact = counts.1 == Some(counts.0);
                 if chars.get(i + 1) == Some(&'?') {
                     out.push('?');
                     i += 1;
+                    // A lazy repeat that can take nothing tries that first.
+                    if !exact && last.saturating_mul(counts.0) == 0 {
+                        widths.last_mut().expect("the pattern's frame").empty_first = true;
+                    }
                 }
                 quantifiable = false;
+                if let Some((nested, captures, empty_first)) = last_group {
+                    // An iteration that matched nothing: JS gives it up once the least count
+                    // is met (RepeatMatcher's empty check) and goes on to the group's next way
+                    // to match; `re` keeps it and stops. The two agree when every match of the
+                    // group that is not empty is tried before any empty one, and nothing is
+                    // captured in it.
+                    if last == 0 && !exact {
+                        if captures {
+                            return Err(REGEX_EMPTY_CAPTURE.to_string());
+                        }
+                        if empty_first {
+                            return Err(REGEX_EMPTY_REPEAT.to_string());
+                        }
+                    }
+                    // JS clears a group's captures at each iteration; `re` keeps them.
+                    if nested && counts.1 != Some(0) && counts.1 != Some(1) {
+                        return Err(REGEX_CAPTURE_REPEATED.to_string());
+                    }
+                }
+                regex_repeat(&mut widths, last, counts.0);
             }
             ']' | '}' => return Err(syntax()),
             REGEX_HOLE => return Err(regex_hole_misplaced()),
@@ -14042,10 +14183,16 @@ pub fn translate_regex(pattern: &str) -> Result<String, String> {
                     out.push_str(&format!("\\u{unit:04x}"));
                 }
                 quantifiable = true;
+                last = 1;
+                last_group = None;
+                regex_term(&mut widths, last, true);
             }
             _ => {
                 out.push(c);
                 quantifiable = true;
+                last = 1;
+                last_group = None;
+                regex_term(&mut widths, last, true);
             }
         }
         i += 1;

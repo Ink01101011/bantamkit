@@ -734,3 +734,134 @@ fn left_running_answers_as_node_or_refuses_truly_compiled() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 // ---- end M4 ----
+
+// ---- M5 ----
+// A repeated group whose iteration can match the empty string: JS gives such an iteration up
+// (RepeatMatcher's empty check) and tries the group's next way to match; Python's `re` keeps it
+// and stops (`'abcd'.replace(/(a*|b)+/, '<>')`: Node `<>cd`, Python `<>bcd`). And JS clears the
+// captures inside a repeated group at each iteration; `re` keeps them. Both shapes are refused at
+// compile time, in a literal and in a `new RegExp` template alike.
+
+const RE_EMPTY: &str = "regex group under a quantifier that can match the empty string before something longer (JS gives up an iteration that matched nothing and tries the group's next alternative; Python's re keeps it and stops)";
+const RE_EMPTY_CAPTURE: &str = "regex capture group in a repeat that can match the empty string (JS gives up an iteration that matched nothing, so the group keeps what it captured before; Python's re records the empty match)";
+const RE_CAPTURE: &str = "regex capture group inside a repeated group (JS clears it at each iteration; Python's re keeps what an earlier iteration captured)";
+
+/// The shapes that stay accepted: the two engines agree on them (checked on Node below).
+const RE_ACCEPTED: [&str; 12] = [
+    r"(?:a?)*b",
+    r"(?:a*)?b",
+    r"(a*){2}",
+    r"(a)+",
+    r"(a|b)*c",
+    r"(?:ab|a)*",
+    r"(?:x(a)?)?",
+    r"((a)b){1}",
+    r"(?:^|,)a",
+    r"([a-z]+)(?:\.([a-z]+))?",
+    r"(?:[a-z]+\.)*([a-z]+)",
+    // The one product literal a repeat of which can be empty (`memory/factfile.ts`).
+    r"^(?: *(?:#[^\n]*)?(?:\n|$))*",
+];
+
+const RE_SUBJECTS: &str = "['', 'a', 'aa', 'b', 'ab', 'aab', 'abc', 'xa', 'x', ',a', 'ab.cd', 'a.b.c', ' # x\\n\\n y', '\\n', 'abcd', 'bc']";
+
+#[test]
+fn regex_empty_iterations_and_repeated_captures_are_refused() {
+    let refused = |pattern: &str, why: &str| {
+        let source = format!("export function f(s: string): string {{\n  return s.replace(/{pattern}/, '<>');\n}}\n");
+        let lines = ts2py::compile_modules(&[("src/t.ts", &source)], &cross_options(""))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            lines,
+            [format!("src/t.ts:2:20: unsupported {why}: /{pattern}/")],
+            "{pattern}"
+        );
+    };
+    for pattern in [
+        "(a*|b)+",
+        "(a*)?",
+        "(a*)+",
+        "(a|b*)*c",
+        "((?:a*|b))+",
+        "(a?){0,2}",
+        "(a*?)+",
+    ] {
+        refused(pattern, RE_EMPTY_CAPTURE);
+    }
+    for pattern in [
+        "(?:a*|b)+",
+        "(?:a*|b)*",
+        "(?:a*|b){2,3}",
+        r"(?:\s*|,)+",
+        "(?:^|,)*x",
+        "(?:a??)*",
+        "(?:(?:a*|b))*",
+        "(?:(?=a)|b)+",
+    ] {
+        refused(pattern, RE_EMPTY);
+    }
+    for pattern in ["(?:(a)|b)+", "(?:x(a)?)+", "((a)|b)*", "((a)b){2}", "(?:(a)b){1,}"] {
+        refused(pattern, RE_CAPTURE);
+    }
+    // `new RegExp` takes a template checked by the same grammar; a `${n}` count is exact.
+    let template = |pattern: &str| {
+        let source = format!("export function f(s: string, n: number): boolean {{\n  return new RegExp(`{pattern}`).test(s);\n}}\n");
+        ts2py::compile_modules(&[("src/t.ts", &source)], &cross_options("")).map(|_| ())
+    };
+    template("(?:a*|b){${n}}").unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    let lines = template("(?:(a)|b){${n}}").unwrap_err();
+    assert!(lines[0].contains(RE_CAPTURE), "{lines:?}");
+    let lines = template("(?:a*|b)+x{${n}}").unwrap_err();
+    assert!(lines[0].contains(RE_EMPTY), "{lines:?}");
+}
+
+#[test]
+fn regex_repeats_that_stay_accepted_answer_as_node() {
+    let mut source = String::new();
+    for (k, pattern) in RE_ACCEPTED.iter().enumerate() {
+        source.push_str(&format!("export function f{k}(s: string): string {{\n  return [s.replace(/{pattern}/, '<>'), JSON.stringify(s.match(/{pattern}/)), s.replace(/{pattern}/g, '<>'), JSON.stringify(s.split(/{pattern}/))].join(' || ');\n}}\n"));
+    }
+    let dir = scratch("j103-ux3-m5");
+    let package = dir.join("pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    let options = cross_options("");
+    std::fs::write(
+        package.join("_ts2py_runtime.py"),
+        options.host.shipped(ts2py::RUNTIME),
+    )
+    .unwrap();
+    let modules = ts2py::compile_modules(&[("src/main.ts", &source)], &options)
+        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    std::fs::write(package.join("main.py"), &modules[0].code).unwrap();
+    let count = RE_ACCEPTED.len();
+    let py = stdout(
+        Command::new(python())
+            .arg("-c")
+            .arg(format!("import json, sys\nsys.path.insert(0, sys.argv[1])\nfrom pkg import main as m\nfor k in range({count}):\n    for s in {RE_SUBJECTS}:\n        print(k, json.dumps(s), json.dumps(getattr(m, f'f{{k}}')(s)))\n"))
+            .arg(&dir)
+            .current_dir(&dir)
+            .output()
+            .unwrap(),
+        "python",
+    );
+    std::fs::write(dir.join("main.ts"), &source).unwrap();
+    std::fs::write(
+        dir.join("run.mjs"),
+        format!("const m = await import(new URL('./main.ts', import.meta.url));\nfor (let k = 0; k < {count}; k += 1) for (const s of {RE_SUBJECTS}) console.log(k + ' ' + JSON.stringify(s) + ' ' + JSON.stringify(m['f' + k](s)));\n"),
+    )
+    .unwrap();
+    let js = stdout(
+        Command::new("node")
+            .arg(dir.join("run.mjs"))
+            .current_dir(&dir)
+            .output()
+            .expect("Node is required to check JS semantics"),
+        "node",
+    );
+    assert_eq!(js.lines().count(), count * 16);
+    assert_eq!(py, js);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+// ---- end M5 ----
