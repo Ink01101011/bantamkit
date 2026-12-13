@@ -4,10 +4,13 @@
 """Generated from `runtime-ts/src/errors.ts` by tools/ts2py; the TypeScript source is the documentation."""
 
 from ._ts2py_runtime import (  # noqa: F401
+    _JS_PY_ARGS_NAMES,
     _ClassVar,
     _js_class_doc,
     _js_init_own,
     _js_new_target_name,
+    _js_py_args_message,
+    _js_py_args_plain,
     _JsPyArgsError,
     _mypyc_attr,
 )
@@ -22,6 +25,17 @@ class BantamError(_JsPyArgsError):
     _js_own_methods: _ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, *_js_args):
+        _js_d = self.__dict__
+        _js_t = type(self)
+        _js_n = _JS_PY_ARGS_NAMES.get(_js_t)
+        if _js_n is None:
+            _js_n = _js_py_args_plain(_js_t, ("message", "name",))
+        if _js_n is not None and not _js_d and self.args == _js_args:
+            if _js_args:
+                _js_m = _js_args[0]
+                _js_d["message"] = _js_m if type(_js_m) is str else _js_py_args_message(_js_m)
+            _js_d["name"] = _js_n
+            return
         _JsPyArgsError.__init__(self, *_js_args)
         _js_init_own(self, "name", _js_new_target_name(self))
 

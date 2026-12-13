@@ -2771,6 +2771,13 @@ class _JsError(_JsObject, Exception):
 _JS_ERROR_CLASS: type = _JsError
 
 
+# J103-UX2 (row d): the compiled classes of every `[[python_args]]` family, each with its JS name
+# (`new.target.name`). A generated `__init__` reads it to know that `type(self)` is a compiled
+# class, for which no Python subclass can define `name` or `message` (`_js_user_defines`), without
+# a helper call. Filled by `_JsPyArgsError.__init_subclass__`; a compiled class is never unlisted.
+_JS_PY_ARGS_NAMES: dict = {}
+
+
 @_mypyc_attr(native_class=False)
 class _JsPyArgsError(_JsError):
     """J103-U4: an `Error` a host's `[[python_args]]` row names, constructed as CPython constructs
@@ -2783,17 +2790,45 @@ class _JsPyArgsError(_JsError):
         Exception.__init__(self, *args)
         if args and not _js_user_defines(self, "message"):
             first = args[0]
-            if type(first) is str:
-                message = first
-            else:
-                try:
-                    message = _js_str(first)
-                except TypeError:
-                    message = str(first)
+            message = first if type(first) is str else _js_py_args_message(first)
             # A new instance is never frozen: `_JsObject.__setattr__`'s check is not needed.
             object.__setattr__(self, "message", message)
 
     __str__ = Exception.__str__
+
+    @classmethod
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # J103-UX2 (row d): a compiled subclass (its own `_js_name`) is listed once, when the
+        # class is made; a hand-written Python subclass never is.
+        name = cls.__dict__.get("_js_name")
+        if isinstance(name, str):
+            _JS_PY_ARGS_NAMES[cls] = name
+
+
+def _js_py_args_plain(cls, keys):
+    """J103-UX2 (row d): for a hand-written Python subclass `cls` of a `[[python_args]]` class
+    (one `_JS_PY_ARGS_NAMES` does not list): its `new.target.name` (`_js_new_target_name`) when no
+    class its MRO reaches before the first compiled one defines any of `keys` (so
+    `_js_user_defines` is false for each on a new instance), else `None`. Read from the classes'
+    live `__dict__` each time: an attribute given to the class later counts."""
+    for klass in cls.__mro__:
+        own = klass.__dict__
+        if "_js_name" in own:
+            return cls.__name__
+        for key in keys:
+            if key in own:
+                return None
+    return None
+
+
+def _js_py_args_message(first):
+    """A `[[python_args]]` error's `message` for a first argument that is not a `str`: JS's
+    `String()`, or `str()` for a value JS cannot hold (only a Python caller passes one)."""
+    try:
+        return _js_str(first)
+    except TypeError:
+        return str(first)
 
 
 def _js_user_defines(obj, key):

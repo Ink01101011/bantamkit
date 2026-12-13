@@ -214,8 +214,10 @@ fn j103_u4_python_args_construct_as_cpython_and_read_as_js() {
     assert!(
         module.contains(
             // J103-UX (review F2): a `[[python_args]]` constructor's `this.k = v` is
-            // `_js_init_own`, so a Python subclass's own `name` stays its own.
-            "    def __init__(self, *_js_args):\n        _JsPyArgsError.__init__(self, *_js_args)\n        _js_init_own(self, \"name\", _js_new_target_name(self))\n"
+            // `_js_init_own`, so a Python subclass's own `name` stays its own. J103-UX2 (row d):
+            // these general steps now follow a one-frame path for a plain construction
+            // (`tests/j103_ux2.rs`, row d), so the pin starts at that path's `return`.
+            "            return\n        _JsPyArgsError.__init__(self, *_js_args)\n        _js_init_own(self, \"name\", _js_new_target_name(self))\n"
         ),
         "{module}"
     );

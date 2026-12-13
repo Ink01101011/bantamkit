@@ -2310,6 +2310,9 @@ class _JsError(_JsObject, Exception):
 _JS_ERROR_CLASS: type = _JsError
 
 
+_JS_PY_ARGS_NAMES: dict = {}
+
+
 @_mypyc_attr(native_class=False)
 class _JsPyArgsError(_JsError):
 
@@ -2317,16 +2320,35 @@ class _JsPyArgsError(_JsError):
         Exception.__init__(self, *args)
         if args and not _js_user_defines(self, "message"):
             first = args[0]
-            if type(first) is str:
-                message = first
-            else:
-                try:
-                    message = _js_str(first)
-                except TypeError:
-                    message = str(first)
+            message = first if type(first) is str else _js_py_args_message(first)
             object.__setattr__(self, "message", message)
 
     __str__ = Exception.__str__
+
+    @classmethod
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        name = cls.__dict__.get("_js_name")
+        if isinstance(name, str):
+            _JS_PY_ARGS_NAMES[cls] = name
+
+
+def _js_py_args_plain(cls, keys):
+    for klass in cls.__mro__:
+        own = klass.__dict__
+        if "_js_name" in own:
+            return cls.__name__
+        for key in keys:
+            if key in own:
+                return None
+    return None
+
+
+def _js_py_args_message(first):
+    try:
+        return _js_str(first)
+    except TypeError:
+        return str(first)
 
 
 def _js_user_defines(obj, key):

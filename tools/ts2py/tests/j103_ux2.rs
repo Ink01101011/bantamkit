@@ -1,7 +1,8 @@
 //! J103-UX2 (job U leftovers, row (e)): `toString(radix)` past 2**53 and of fractions (V8's digit
 //! algorithm), `match` / `replace` with a `g` regex after an empty match, ToNumber of a BigInt,
 //! `Array.from`, typed adapter function rows, and the BigInt operators `x ^ -1n` / a shift past
-//! 2**20 bits (RULES.md, *J103-UX2*).
+//! 2**20 bits (RULES.md, *J103-UX2*). Row (d): the one-frame construction of a `[[python_args]]`
+//! error, pinned against the general steps it replaces.
 //!
 //! Each row is pinned as J103-U6's are: the form compiles and answers what Node answers over a
 //! value grid (`TS2PY_PYTHON` against Node on the same sources), and the nearest form that must
@@ -653,4 +654,199 @@ fn j103_ux2_e5_twins_stay_refused() {
     same_main(&js, &py);
     assert!(js.contains("read answered string"), "{js}");
     assert!(py.contains("read refused ts2py:"), "{py}");
+}
+
+// ------------------------------------------------------------------- row d: [[python_args]] construction
+
+const D_TS: &str = "export class AppError extends Error {\n  constructor(message: string) {\n    super(message);\n    this.name = new.target.name;\n  }\n}\n\nexport class NotFound extends AppError {}\n\nexport class Spare extends AppError {}\n\nexport class Lit extends Error {\n  constructor(message: string) {\n    super(message);\n    this.name = 'LitName';\n  }\n}\n\nexport class Echo extends Error {\n  constructor(m: string) {\n    super(m);\n    this.name = 'Echo:' + m;\n  }\n}\n\nexport function face(e: Error): string {\n  return e.name + '|' + e.message + '|' + String(e);\n}\n";
+
+const D_ROWS: &str = "[[python_args]]\nmodule = \"t.ts\"\nname = \"AppError\"\nwhy = \"Python is the reference.\"\n[[python_args]]\nmodule = \"t.ts\"\nname = \"Lit\"\nwhy = \"Python is the reference.\"\n[[python_args]]\nmodule = \"t.ts\"\nname = \"Echo\"\nwhy = \"Python is the reference.\"\n";
+
+/// The fast path a constructor whose body only writes `new.target.name` / a string takes.
+const D_FAST: &str = "    def __init__(self, *_js_args):\n        _js_d = self.__dict__\n        _js_t = type(self)\n        _js_n = _JS_PY_ARGS_NAMES.get(_js_t)\n        if _js_n is None:\n            _js_n = _js_py_args_plain(_js_t, (\"message\", \"name\",))\n        if _js_n is not None and not _js_d and self.args == _js_args:\n            if _js_args:\n                _js_m = _js_args[0]\n                _js_d[\"message\"] = _js_m if type(_js_m) is str else _js_py_args_message(_js_m)\n            _js_d[\"name\"] = VALUE\n            return\n        _JsPyArgsError.__init__(self, *_js_args)\n";
+
+/// Builds every shape on two modules: the generated one (`fast`), and the same text with each
+/// one-frame path cut out (`slow`: the general steps alone, the lowering before J103-UX2), and
+/// prints one line a (shape, arguments) for each. The two outputs must be the same text.
+const D_DRIVER: &str = r#"
+import copy, re, sys, types
+text = open(sys.argv[1] + "/pa.py").read()
+slow_text, cut = re.subn(r"        _js_d = self\.__dict__\n(?:.*\n)*?            return\n", "", text)
+assert cut == 2, cut
+def load(name, source):
+    mod = types.ModuleType(name)
+    sys.modules[name] = mod
+    exec(compile(source, name + ".py", "exec"), mod.__dict__)
+    return mod
+class Odd:
+    def __repr__(self):
+        return "<odd>"
+    def __str__(self):
+        return "odd!"
+def shapes(m):
+    A, N, L = m.AppError, m.NotFound, m.Lit
+    class Hand(A): pass
+    class HandN(N): pass
+    class HandL(L): pass
+    class Deep(Hand): pass
+    class NameAttr(A): name = "own"
+    class MsgAttr(A): message = "own"
+    class DeepAttr(NameAttr): pass
+    class NameProp(A):
+        @property
+        def name(self): return "prop"
+    class MsgProp(A):
+        @property
+        def message(self): return "prop"
+    class MsgPropSet(A):
+        @property
+        def message(self): return self.__dict__.get("_m", "unset")
+        @message.setter
+        def message(self, v): self.__dict__["_m"] = v
+    class Slot(A): __slots__ = ("name",)
+    class Mix(A, ValueError): pass
+    class Spoof(A):
+        _js_name = "Spoofed"
+        name = "class-name"
+    class Before(A):
+        def __init__(self, *a):
+            self.name = "before"
+            super().__init__(*a)
+    class MsgBefore(A):
+        def __init__(self, *a):
+            self.message = "before"
+            super().__init__(*a)
+    class After(A):
+        def __init__(self, *a):
+            super().__init__(*a)
+            self.name = "after"
+    class Other(A):
+        def __init__(self, *a):
+            super().__init__("other", *a)
+    class NoArgs(A):
+        def __init__(self, *a):
+            super().__init__()
+    class Extra(A):
+        def __init__(self, *a):
+            self.extra = 1
+            super().__init__(*a)
+    class Late(A): pass
+    class LateMsg(HandN): pass
+    out = [(c.__name__, c) for c in (A, N, L, Hand, HandN, HandL, Deep, NameAttr, MsgAttr, DeepAttr,
+           NameProp, MsgProp, MsgPropSet, Slot, Mix, Spoof, Before, MsgBefore, After, Other, NoArgs, Extra)]
+    def again(cls):
+        def make(*a):
+            e = cls(*a)
+            e.__init__("again", "x")
+            return e
+        return make
+    def renew(cls):
+        def make(*a):
+            e = cls.__new__(cls, "from-new")
+            e.__init__(*a)
+            return e
+        return make
+    def late(cls, key):
+        def make(*a):
+            first = cls(*a)
+            setattr(cls, key, "late")
+            try:
+                return cls(*a), first
+            finally:
+                delattr(cls, key)
+        return make
+    for c in (A, N, Hand):
+        out.append(("again " + c.__name__, again(c)))
+        out.append(("renew " + c.__name__, renew(c)))
+    out.append(("late name", late(Late, "name")))
+    out.append(("late message", late(LateMsg, "message")))
+    out.append(("late name on a compiled class", late(m.Spare, "name")))
+    return out
+ARGS = [("boom",), (), (None,), (5,), (2.5,), (True,), ("a", "b"), ("",), ("café",), ([1, "x"],), (Odd(),), ("m", None, 3)]
+def one(m, e):
+    U = m._JS_UNDEFINED
+    def js(v):
+        return "undefined" if v is U else repr(v)
+    c = copy.copy(e)
+    return " ; ".join([type(e).__name__, repr(e.args), repr(str(e)), repr(e), repr(list(vars(e).items())),
+        repr(getattr(e, "name", "-")), repr(getattr(e, "message", "-")), js(m._js_get(e, "name")),
+        js(m._js_get(e, "message")), m.face(e), repr(list(vars(c).items())), repr(c.args)])
+def run(m):
+    lines = []
+    for label, make in shapes(m):
+        for args in ARGS:
+            try:
+                made = make(*args)
+                made = made if isinstance(made, tuple) else (made,)
+                lines.append(label + " " + repr(args) + " => " + " || ".join(one(m, e) for e in made))
+            except Exception as x:
+                lines.append(label + " " + repr(args) + " => RAISE " + type(x).__name__ + ": " + str(x))
+    return lines
+fast, slow = run(load("pa_fast", text)), run(load("pa_slow", slow_text))
+differ = [(a, b) for a, b in zip(fast, slow) if a != b]
+for a, b in differ[:5]:
+    print("DIFFER fast " + a + "\n       slow " + b)
+print("lines", len(fast), len(slow), "differ", len(differ))
+for wanted in ["AppError ('boom',) => ", "Hand (None,) => ", "NameAttr ('boom',) => ", "late name ('boom',) => "]:
+    print([line for line in fast if line.startswith(wanted)][0])
+"#;
+
+/// Row (d): a `[[python_args]]` constructor whose body only writes `new.target.name` or a string
+/// takes one frame for a plain construction; every shape answers what the general steps answer
+/// (the same module with the path cut out): 31 shapes x 12 argument tuples.
+#[test]
+fn j103_ux2_d_python_args_one_frame_construction_equals_the_general_steps() {
+    let host = ts2py::host::Host::parse(D_ROWS, std::path::Path::new(".")).unwrap();
+    let options = ts2py::Options {
+        host: std::sync::Arc::new(host),
+        ..ts2py::Options::default()
+    };
+    let module = ts2py::compile(D_TS, "t.ts", &options)
+        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    assert!(
+        module.contains(&format!(
+            "class AppError(_JsPyArgsError):\n    _js_name: _ClassVar[str] = \"AppError\"\n    _js_own: _ClassVar[frozenset[str]] = frozenset()\n    _js_own_methods: _ClassVar[frozenset[str]] = frozenset()\n\n{}        _js_init_own(self, \"name\", _js_new_target_name(self))\n",
+            D_FAST.replace("VALUE", "_js_n")
+        )),
+        "{module}"
+    );
+    assert!(
+        module.contains(&format!(
+            "{}        _js_init_own(self, \"name\", \"LitName\")\n",
+            D_FAST.replace("VALUE", "\"LitName\"")
+        )),
+        "{module}"
+    );
+    // The twin: a body that computes its value keeps the general steps alone.
+    assert!(
+        module.contains(
+            "    def __init__(self, *_js_args):\n        _JsPyArgsError.__init__(self, *_js_args)\n        m = _js_args[0] if len(_js_args) > 0 else _JS_UNDEFINED\n        _js_init_own(self, \"name\", "
+        ),
+        "{module}"
+    );
+    assert_eq!(
+        module.matches("_js_d = self.__dict__").count(),
+        2,
+        "{module}"
+    );
+    let dir = scratch("d");
+    std::fs::write(dir.join("pa.py"), &module).unwrap();
+    let run = Command::new(std::env::var("TS2PY_PYTHON").unwrap_or_else(|_| "python3".into()))
+        .args(["-I", "-c", D_DRIVER])
+        .arg(&dir)
+        .output()
+        .expect("TS2PY_PYTHON must name a working Python interpreter");
+    std::fs::remove_dir_all(&dir).unwrap();
+    let out = stdout(run, "python");
+    assert!(out.contains("lines 372 372 differ 0"), "{out}");
+    for expected in [
+        "AppError ('boom',) => AppError ; ('boom',) ; 'boom' ; AppError('boom') ; [('message', 'boom'), ('name', 'AppError')] ; 'AppError' ; 'boom' ; 'AppError' ; 'boom' ; AppError|boom|AppError: boom ; [('message', 'boom'), ('name', 'AppError')] ; ('boom',)",
+        "Hand (None,) => Hand ; (None,) ; 'None' ; Hand(None) ; [('message', 'null'), ('name', 'Hand')] ; 'Hand' ; 'null' ; 'Hand' ; 'null' ; Hand|null|Hand: null ; [('message', 'null'), ('name', 'Hand')] ; (None,)",
+        "NameAttr ('boom',) => NameAttr ; ('boom',) ; 'boom' ; NameAttr('boom') ; [('message', 'boom')] ; 'own' ; 'boom' ; 'own' ; 'boom' ; own|boom|own: boom ; [('message', 'boom')] ; ('boom',)",
+        // Built while the class held `name = "late"` (no own `name` written), read after it was
+        // deleted again (so the name is `Error`'s); the instance built before it has its own.
+        "late name ('boom',) => Late ; ('boom',) ; 'boom' ; Late('boom') ; [('message', 'boom')] ; 'Error' ;",
+    ] {
+        assert!(out.contains(expected), "missing {expected:?} in\n{out}");
+    }
 }

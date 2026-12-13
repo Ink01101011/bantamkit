@@ -11203,6 +11203,43 @@ impl<'s> Lowerer<'s> {
                 out.push(format!("        {base}.__init__(self, *args)"));
             } else if forwards {
                 out.push("    def __init__(self, *_js_args):".to_string());
+                // J103-UX2 (row d): an instance built by a plain call (no attribute yet; `args`
+                // are the call's, as `BaseException.__new__` stored them) of a COMPILED class
+                // (listed in `_JS_PY_ARGS_NAMES` with its JS name: this class or a generated
+                // subclass), or of a hand-written Python subclass none of whose own classes
+                // defines a key written here (`_js_py_args_plain`, read live), takes one frame:
+                // `message` and the body's `this.k = <new.target.name or a string>` written
+                // straight into `__dict__`, in the order the steps below write them.
+                // `_js_user_defines` is false for each key there, a new instance is never
+                // frozen, and `Exception.__init__` would store the same `args` again.
+                if fields.is_empty()
+                    && let Some(writes) = python_args_fast_writes(body)
+                {
+                    let mut keys = vec![py_str("message")];
+                    keys.extend(writes.iter().map(|(k, _)| py_str(k)));
+                    out.push("        _js_d = self.__dict__".to_string());
+                    out.push("        _js_t = type(self)".to_string());
+                    out.push("        _js_n = _JS_PY_ARGS_NAMES.get(_js_t)".to_string());
+                    out.push("        if _js_n is None:".to_string());
+                    out.push(format!(
+                        "            _js_n = _js_py_args_plain(_js_t, ({},))",
+                        keys.join(", ")
+                    ));
+                    out.push(
+                        "        if _js_n is not None and not _js_d and self.args == _js_args:"
+                            .to_string(),
+                    );
+                    out.push("            if _js_args:".to_string());
+                    out.push("                _js_m = _js_args[0]".to_string());
+                    out.push(
+                        "                _js_d[\"message\"] = _js_m if type(_js_m) is str else _js_py_args_message(_js_m)"
+                            .to_string(),
+                    );
+                    for (key, value) in writes {
+                        out.push(format!("            _js_d[{}] = {value}", py_str(&key)));
+                    }
+                    out.push("            return".to_string());
+                }
                 out.push(format!("        {base}.__init__(self, *_js_args)"));
             } else {
                 out.push(format!("    def __init__({}):", signature.join(", ")));
@@ -13278,6 +13315,47 @@ fn renamed_py(imported: &str, local: &str, py: String, class: bool) -> (String, 
 fn int32_literal(value: f64) -> Option<i64> {
     (value.fract() == 0.0 && (-2_147_483_648.0..2_147_483_648.0).contains(&value))
         .then_some(value as i64)
+}
+
+/// J103-UX2 (row d): a `[[python_args]]` constructor body after `super(...)` that only writes
+/// `this.k = new.target.name` or `this.k = '<string>'`: each (key, Python value), `new.target.name`
+/// being the compiled class's own JS name (`_js_n`, read from `_JS_PY_ARGS_NAMES`; the fast path
+/// runs only for a compiled class). `None` for any other body.
+fn python_args_fast_writes(body: &[Statement<'_>]) -> Option<Vec<(String, String)>> {
+    let mut writes = Vec::new();
+    for stmt in body {
+        let Statement::ExpressionStatement(e) = stmt else {
+            return None;
+        };
+        let Expression::AssignmentExpression(a) = strip(&e.expression) else {
+            return None;
+        };
+        if a.operator != AssignmentOperator::Assign {
+            return None;
+        }
+        let AssignmentTarget::StaticMemberExpression(target) = &a.left else {
+            return None;
+        };
+        if !matches!(strip(&target.object), Expression::ThisExpression(_)) {
+            return None;
+        }
+        let key = target.property.name.to_string();
+        if key == "message" || writes.iter().any(|(k, _)| *k == key) {
+            return None;
+        }
+        let value = match strip(&a.right) {
+            Expression::StaticMemberExpression(m)
+                if matches!(strip(&m.object), Expression::NewTarget(_))
+                    && m.property.name == "name" =>
+            {
+                "_js_n".to_string()
+            }
+            Expression::StringLiteral(l) => py_str(l.value.as_str()?),
+            _ => return None,
+        };
+        writes.push((key, value));
+    }
+    Some(writes)
 }
 
 /// J103-U6 (B4): a bitwise operator with an operand proven a BigInt (`types::Fact::bigint`): the
