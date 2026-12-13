@@ -412,8 +412,8 @@ fn held_member_escapes_are_refused_or_equal_compiled() {
 // fixture's host (`fixtures/async_residuals/io.ts`: a timer, an I/O event, a threadpool call).
 // (1) a timer due while microtask work runs: the boundary's loop runs JS jobs first: equal.
 // (2) a task left running past the boundary: refused (`_JS_LEFT_RUNNING`).
-// (3) a throw leaving a promise `const` unobserved: refused when it is pending or rejected
-//     (Node exits 1 on its rejection), equal when it is fulfilled.
+// (3) a throw leaving a promise `const` unobserved: refused when it is rejected (Node exits 1
+//     on its rejection), equal when it is fulfilled; one still pending is watched (J103-UX3, M4).
 
 const RESIDUALS: &str = include_str!("fixtures/async_residuals/main.ts");
 const RESIDUAL_IO: &str = include_str!("fixtures/async_residuals/io.ts");
@@ -548,7 +548,7 @@ io => "8999994 8999994 | s?,read,s?,thread" | exit 0
 "#;
 
 const LEFT: &str = "THROW TypeError: ts2py: a kept call that leaves work running when its boundary answers is outside the subset (Node runs that work on after the caller resumes; a synchronous caller cannot)";
-const UNOBSERVED: &str = "THROW TypeError: ts2py: a throw that leaves a promise held in a const unobserved (pending or rejected) is outside the subset (Node reports a rejection nobody observes and exits)";
+const UNOBSERVED: &str = "THROW TypeError: ts2py: a throw that leaves a promise held in a const rejected with nobody observing it is outside the subset (Node reports a rejection nobody observes and exits)";
 
 /// Python: Node's answer, or the refusal where Node answers and then exits 1 (or runs work on
 /// past the boundary).
@@ -557,8 +557,11 @@ fn residual_python() -> String {
     for (line, (label, ..)) in RESIDUAL_NODE.lines().zip(CASES) {
         let answer = line.rsplit_once(" | exit ").unwrap().0;
         let refused = match label {
-            "leftover" => Some(LEFT),
-            "pending" | "rejected" | "inside" => Some(UNOBSERVED),
+            // J103-UX3 (M4): `pending` (a promise still running when the kept call settles) was
+            // refused at the throw with the unobserved-rejection sentence, which is not true of
+            // a promise that may yet fulfil; it is now refused as work left running.
+            "leftover" | "pending" => Some(LEFT),
+            "rejected" | "inside" => Some(UNOBSERVED),
             _ => None,
         };
         match refused {

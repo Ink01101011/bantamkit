@@ -5645,9 +5645,36 @@ async def _js_run_main(coro):
         raise
     except BaseException as error:
         await _js_left_running(error)
+        if not (isinstance(error, TypeError) and str(error).startswith("ts2py: ")):
+            _js_rejected_late()
         raise
     await _js_left_running(None)
+    _js_rejected_late()
     return value
+
+
+def _js_rejected_late():
+    """J103-UX3 (M4): a promise a throw left pending and unobserved (`_js_unobserved`) rejected
+    before the kept call settled: refused here, as Node reports the rejection and exits."""
+    import asyncio
+
+    late = getattr(asyncio.get_running_loop(), "_js_rejected", None)
+    if late:
+        raise TypeError(_JS_UNOBSERVED) from late[0]
+
+
+def _js_quiet(loop, task):
+    """J103-UX3 (M4): `task` left running can be dropped with no difference a JS program sees:
+    a HOST's coroutine (a timer, a read: no generated code runs when it settles), observed only
+    as a member of combinators that have all settled (so its rejection is handled, as on Node),
+    with no `.then` on it. The timeout idiom's timer: `Promise.race([work(), wait(ms)])`."""
+    outs = loop._js_members.get(task)
+    if not outs or task in loop._js_reacted:
+        return False
+    for out in outs:
+        if not out.done():
+            return False
+    return not _js_is_kept(task.get_coro())
 
 
 _JS_LEFT_RUNNING: _Final = (
@@ -5659,20 +5686,28 @@ _JS_LEFT_RUNNING: _Final = (
 async def _js_left_running(error):
     """J103-UX (F3): cancel every task but the current one left on this loop and wait for each to
     end; when there was one, refuse (`_JS_LEFT_RUNNING`), unless the call already raised a
-    refusal of its own (`error`), which then leaves as itself."""
+    refusal of its own (`error`), which then leaves as itself. J103-UX3 (M4): not when every one
+    left is a host's coroutine nothing waits on any more (`_js_quiet`): those are cancelled and
+    the call answers, as Node answers while the timer runs out unobserved."""
     import asyncio
 
     me = asyncio.current_task()
     rest = [task for task in asyncio.all_tasks() if task is not me]
     if not rest:
         return
+    loop = asyncio.get_running_loop()
+    quiet = True
+    for task in rest:
+        if not _js_quiet(loop, task):
+            quiet = False
+            break
     for task in rest:
         task.cancel()
     await asyncio.wait(rest)
     for task in rest:
         if not task.cancelled():
             task.exception()
-    if isinstance(error, TypeError) and str(error).startswith("ts2py: "):
+    if quiet or (isinstance(error, TypeError) and str(error).startswith("ts2py: ")):
         return
     raise TypeError(_JS_LEFT_RUNNING)
 
@@ -5734,6 +5769,12 @@ def _js_jobs_first(loop):
     loop._add_callback_signalsafe = types.MethodType(_js_jobs_add_signal, loop)
     loop.call_soon_threadsafe = types.MethodType(_js_jobs_call_soon_threadsafe, loop)
     loop._js_io_pending = set()
+    # J103-UX3 (M4): what `_js_run_main` reads when the kept call settles: each combinator
+    # member with its combinators, the promises a `.then` reacts to, and the rejections of
+    # promises a throw left pending and unobserved.
+    loop._js_members = {}
+    loop._js_reacted = set()
+    loop._js_rejected = []
     loop._js_jobs_first = True
 
 
@@ -6194,8 +6235,14 @@ async def _js_host_wait(host, future):
 
 
 _JS_UNOBSERVED: _Final = (
-    "ts2py: a throw that leaves a promise held in a const unobserved (pending or rejected) is"
+    "ts2py: a throw that leaves a promise held in a const rejected with nobody observing it is"
     " outside the subset (Node reports a rejection nobody observes and exits)"
+)
+
+_JS_UNOBSERVED_PENDING: _Final = (
+    "ts2py: a throw that leaves a promise held in a const pending with nobody observing it, on"
+    " a host's event loop, is outside the subset (should it reject, Node reports the rejection"
+    " and exits, and no boundary is there to refuse it then)"
 )
 
 
@@ -6210,14 +6257,43 @@ def _js_seen(live, promise):
 
 def _js_unobserved(live):
     """J103-UX (F3): a throw leaves a block of a kept body while `live` holds promises it never
-    observed. One fulfilled is harmless (Node answers the same); one pending or rejected is
-    refused: on Node its rejection would go unhandled and end the process."""
+    observed. One fulfilled is harmless (Node answers the same); one rejected is refused: on Node
+    its rejection goes unhandled and ends the process. J103-UX3 (M4): one still pending is
+    watched under a boundary: fulfilled later it is harmless too, rejected before the kept call
+    settles it is refused there (`_js_rejected_late`), still running then it is work left running
+    (`_js_left_running`). On a host's loop no boundary reads the watch: refused at the throw."""
+    import asyncio
+
+    late = getattr(asyncio.get_running_loop(), "_js_rejected", None)
+    refusal = None
     for promise in live:
-        if promise.done() and not promise.cancelled() and promise.exception() is None:
+        if not promise.done():
+            if late is None:
+                refusal = refusal or _JS_UNOBSERVED_PENDING
             continue
+        if not promise.cancelled() and promise.exception() is not None:
+            refusal = _JS_UNOBSERVED
+            break
+    if refusal is not None:
         for held in live:
             held.add_done_callback(_js_retrieve)
-        raise TypeError(_JS_UNOBSERVED)
+        raise TypeError(refusal)
+    for promise in live:
+        if not promise.done():
+            promise.add_done_callback(_JsLate(late))
+
+
+@_mypyc_attr(native_class=False)
+class _JsLate:
+    """J103-UX3 (M4): the watch on a promise a throw left pending: its rejection is noted for
+    the boundary (and marked seen: the boundary reports it)."""
+
+    def __init__(self, late):
+        self.late = late
+
+    def __call__(self, done):
+        if not done.cancelled() and done.exception() is not None:
+            self.late.append(done.exception())
 
 
 def _js_retrieve(done):
@@ -6268,7 +6344,12 @@ def _js_then(promise, on_fulfilled, on_rejected):
     value or the rejection on; a handler that throws rejects it."""
     import asyncio
 
-    out = _js_future(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
+    out = _js_future(loop)
+    promise = _js_promise(promise)
+    reacted = getattr(loop, "_js_reacted", None)
+    if reacted is not None:
+        reacted.add(promise)
 
     def reaction(done):
         if done.cancelled():
@@ -6286,7 +6367,7 @@ def _js_then(promise, on_fulfilled, on_rejected):
             return
         _js_resolve(out, answer)
 
-    _js_react(_js_promise(promise), reaction)
+    _js_react(promise, reaction)
     return out
 
 
@@ -6314,8 +6395,13 @@ def _js_combine(items, kind):
     object per member; `race` the first member to settle."""
     import asyncio
 
-    out = _js_future(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
+    out = _js_future(loop)
     members = [_js_promise(item) for item in items]
+    book = getattr(loop, "_js_members", None)
+    if book is not None:
+        for member in members:
+            book.setdefault(member, []).append(out)
     values = [None] * len(members)
     left = [len(members)]
     if not members and kind != "race":

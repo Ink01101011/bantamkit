@@ -572,3 +572,165 @@ fn array_from_refuses_a_map_fn_that_is_a_value() {
     );
 }
 // ---- end M3 ----
+
+// ---- M4 ----
+// J103-UX refused every kept call that left a task running and every throw that left a promise
+// `const` pending. Two of those programs Node accepts: the timeout idiom (the race's loser is a
+// host timer nothing waits on) and a pending promise that later fulfils. Both answer as Node
+// again; what can differ stays refused, each with a sentence that is true of it.
+
+const LEFT_MAIN: &str = include_str!("fixtures/left_running/main.ts");
+
+const LEFT_KEPT: [&str; 14] = [
+    "leaf", "slow", "kA", "kB", "kB2", "kG", "kG2", "kH", "kC", "kC2", "kD2", "kE", "kF", "kI",
+];
+const LEFT_BOUNDARY: [&str; 9] = ["oA", "oB", "oG", "oH", "oC", "oD", "oE", "oF", "oI"];
+
+/// (function, arguments, Python name).
+const LEFT_CASES: [(&str, &str, &str); 10] = [
+    ("raceTimeout", "", "race_timeout"),
+    ("allTimer", "", "all_timer"),
+    ("pendingFulfils", "", "pending_fulfils"),
+    ("pendingRejects", "", "pending_rejects"),
+    ("pendingLeft", "", "pending_left"),
+    ("raceKept", "", "race_kept"),
+    ("raceThen", "", "race_then"),
+    ("thenHeld", "true", "then_held"),
+    ("thenHeld", "false", "then_held"),
+    ("settled", "", "settled"),
+];
+
+/// Node, one process per case, 80 ms left for what the call left running.
+const LEFT_NODE: &str = r#"raceTimeout() => "1 | s1,e1" | exit 0
+allTimer() => "caught neg -1 | s-1,e-1" | exit 0
+pendingFulfils() => "caught sync | s5,s6,e5,e6" | exit 0
+pendingRejects() => "caught sync | s-5,s6,e-5,e6" | exit 1
+pendingLeft() => "caught sync | s5,e5" | exit 0
+raceKept() => "1 | s1,e1" | exit 0
+raceThen() => "1 | s1,e1" | exit 0
+thenHeld(true) => "caught sync | s-7,e-7,s11,e11" | exit 1
+thenHeld(false) => "caught neg -7 | s-7,e-7,s11,e11" | exit 0
+settled() => "rejected,fulfilled | s-1,e-1,woke h" | exit 0
+"#;
+
+const LEFT_RUNNING: &str = "THROW TypeError: ts2py: a kept call that leaves work running when its boundary answers is outside the subset (Node runs that work on after the caller resumes; a synchronous caller cannot)";
+const LEFT_REJECTED: &str = "THROW TypeError: ts2py: a throw that leaves a promise held in a const rejected with nobody observing it is outside the subset (Node reports a rejection nobody observes and exits)";
+
+/// Python: Node's line, or the refusal: a rejection Node exits on (`pendingRejects`,
+/// `thenHeld(true)`), generated code that would run after the caller resumed (`pendingLeft`: Node
+/// logs `e5` before the caller reads the log; `raceKept`, `raceThen`: Node logs after it).
+fn left_python() -> String {
+    let mut out = String::new();
+    for (line, (name, args, _)) in LEFT_NODE.lines().zip(LEFT_CASES) {
+        let refusal = match (name, args) {
+            ("pendingRejects", _) | ("thenHeld", "true") => Some(LEFT_REJECTED),
+            ("pendingLeft" | "raceKept" | "raceThen", _) => Some(LEFT_RUNNING),
+            _ => None,
+        };
+        match refusal {
+            Some(r) => out.push_str(&format!("{name}({args}) {r}\n")),
+            None => out.push_str(&format!("{}\n", line.rsplit_once(" | exit ").unwrap().0)),
+        }
+    }
+    out
+}
+
+fn left_package(dir: &Path) {
+    let mut rows = "adapter_source = \"adapters.py\"\n[[adapter]]\nmodule = \"src/io.ts\"\nname = \"wait\"\npy_name = \"wait\"\nkind = \"function\"\npromise = true\nwhy = \"test: the host\"\n[[async_kept]]\nmodule = \"src/io.ts\"\nname = \"wait\"\nwhy = \"test: an async def adapter\"\n".to_string();
+    for name in LEFT_KEPT {
+        rows.push_str(&format!(
+            "[[async_kept]]\nmodule = \"src/main.ts\"\nname = \"{name}\"\nwhy = \"test\"\n"
+        ));
+    }
+    for name in LEFT_BOUNDARY {
+        rows.push_str(&format!(
+            "[[async_boundary]]\nmodule = \"src/main.ts\"\nname = \"{name}\"\nwhy = \"test\"\n"
+        ));
+    }
+    let package = dir.join("pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    let options = cross_options(&rows);
+    std::fs::write(
+        package.join("_ts2py_runtime.py"),
+        options.host.shipped(ts2py::RUNTIME),
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("_ts2py_adapters.py"),
+        options.host.adapters_module("._ts2py_runtime").unwrap(),
+    )
+    .unwrap();
+    let modules = ts2py::compile_modules(&[("src/main.ts", LEFT_MAIN)], &options)
+        .unwrap_or_else(|lines| panic!("refused:\n{}", lines.join("\n")));
+    std::fs::write(package.join("main.py"), &modules[0].code).unwrap();
+}
+
+fn left_check(dir: &Path) {
+    let mut out = String::new();
+    let mut err = String::new();
+    for (name, args, py) in LEFT_CASES {
+        let py_args = args.replace("true", "True").replace("false", "False");
+        let run = Command::new(python())
+            .args(["-W", "always", "-c"])
+            .arg(format!("import gc, json, sys\nsys.path.insert(0, sys.argv[1])\nfrom pkg import main as m\ntry:\n    print('{name}({args}) => ' + json.dumps(m.{py}({py_args})))\nexcept TypeError as e:\n    print('{name}({args}) THROW TypeError: ' + str(e))\ngc.collect()\n"))
+            .arg(dir)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        err.push_str(&String::from_utf8_lossy(&run.stderr));
+        out.push_str(&stdout(run, "python"));
+    }
+    assert_eq!(out, left_python());
+    assert!(!err.contains("never retrieved"), "{err}");
+    assert!(!err.contains("never awaited"), "{err}");
+}
+
+#[test]
+fn left_running_answers_as_node_or_refuses_truly() {
+    let dir = scratch("j103-ux3-m4");
+    left_package(&dir);
+    left_check(&dir);
+    let node_dir = dir.join("node");
+    std::fs::create_dir_all(&node_dir).unwrap();
+    std::fs::write(
+        node_dir.join("main.ts"),
+        LEFT_MAIN.replace("'./io.js'", "'./io.ts'"),
+    )
+    .unwrap();
+    std::fs::write(node_dir.join("io.ts"), HOST_IO).unwrap();
+    let mut js = String::new();
+    for (name, args, _) in LEFT_CASES {
+        std::fs::write(
+            node_dir.join("run.mjs"),
+            format!("const m = await import(new URL('./main.ts', import.meta.url));\nconsole.log('{name}({args}) => ' + JSON.stringify(await m.{name}({args})));\nawait new Promise((r) => setTimeout(r, 80));\n"),
+        )
+        .unwrap();
+        let run = Command::new("node")
+            .arg(node_dir.join("run.mjs"))
+            .current_dir(&node_dir)
+            .output()
+            .expect("Node is required to check JS semantics");
+        js.push_str(&format!(
+            "{} | exit {}\n",
+            String::from_utf8_lossy(&run.stdout).trim_end(),
+            run.status.code().unwrap_or(-1)
+        ));
+    }
+    assert_eq!(js, LEFT_NODE, "Node's answer moved");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn left_running_answers_as_node_or_refuses_truly_compiled() {
+    let Ok(mypyc) = std::env::var("TS2PY_MYPYC") else {
+        eprintln!("TS2PY_MYPYC not set: the compiled leg is skipped");
+        return;
+    };
+    let dir = scratch("j103-ux3-m4-mypyc");
+    left_package(&dir);
+    mypyc_build(&dir, &mypyc);
+    left_check(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+// ---- end M4 ----

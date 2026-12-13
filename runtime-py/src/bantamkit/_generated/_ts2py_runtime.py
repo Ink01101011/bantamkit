@@ -4678,9 +4678,30 @@ async def _js_run_main(coro):
         raise
     except BaseException as error:
         await _js_left_running(error)
+        if not (isinstance(error, TypeError) and str(error).startswith("ts2py: ")):
+            _js_rejected_late()
         raise
     await _js_left_running(None)
+    _js_rejected_late()
     return value
+
+
+def _js_rejected_late():
+    import asyncio
+
+    late = getattr(asyncio.get_running_loop(), "_js_rejected", None)
+    if late:
+        raise TypeError(_JS_UNOBSERVED) from late[0]
+
+
+def _js_quiet(loop, task):
+    outs = loop._js_members.get(task)
+    if not outs or task in loop._js_reacted:
+        return False
+    for out in outs:
+        if not out.done():
+            return False
+    return not _js_is_kept(task.get_coro())
 
 
 _JS_LEFT_RUNNING: _Final = (
@@ -4696,13 +4717,19 @@ async def _js_left_running(error):
     rest = [task for task in asyncio.all_tasks() if task is not me]
     if not rest:
         return
+    loop = asyncio.get_running_loop()
+    quiet = True
+    for task in rest:
+        if not _js_quiet(loop, task):
+            quiet = False
+            break
     for task in rest:
         task.cancel()
     await asyncio.wait(rest)
     for task in rest:
         if not task.cancelled():
             task.exception()
-    if isinstance(error, TypeError) and str(error).startswith("ts2py: "):
+    if quiet or (isinstance(error, TypeError) and str(error).startswith("ts2py: ")):
         return
     raise TypeError(_JS_LEFT_RUNNING)
 
@@ -4749,6 +4776,9 @@ def _js_jobs_first(loop):
     loop._add_callback_signalsafe = types.MethodType(_js_jobs_add_signal, loop)
     loop.call_soon_threadsafe = types.MethodType(_js_jobs_call_soon_threadsafe, loop)
     loop._js_io_pending = set()
+    loop._js_members = {}
+    loop._js_reacted = set()
+    loop._js_rejected = []
     loop._js_jobs_first = True
 
 
@@ -5134,8 +5164,14 @@ async def _js_host_wait(host, future):
 
 
 _JS_UNOBSERVED: _Final = (
-    "ts2py: a throw that leaves a promise held in a const unobserved (pending or rejected) is"
+    "ts2py: a throw that leaves a promise held in a const rejected with nobody observing it is"
     " outside the subset (Node reports a rejection nobody observes and exits)"
+)
+
+_JS_UNOBSERVED_PENDING: _Final = (
+    "ts2py: a throw that leaves a promise held in a const pending with nobody observing it, on"
+    " a host's event loop, is outside the subset (should it reject, Node reports the rejection"
+    " and exits, and no boundary is there to refuse it then)"
 )
 
 
@@ -5148,12 +5184,36 @@ def _js_seen(live, promise):
 
 
 def _js_unobserved(live):
+    import asyncio
+
+    late = getattr(asyncio.get_running_loop(), "_js_rejected", None)
+    refusal = None
     for promise in live:
-        if promise.done() and not promise.cancelled() and promise.exception() is None:
+        if not promise.done():
+            if late is None:
+                refusal = refusal or _JS_UNOBSERVED_PENDING
             continue
+        if not promise.cancelled() and promise.exception() is not None:
+            refusal = _JS_UNOBSERVED
+            break
+    if refusal is not None:
         for held in live:
             held.add_done_callback(_js_retrieve)
-        raise TypeError(_JS_UNOBSERVED)
+        raise TypeError(refusal)
+    for promise in live:
+        if not promise.done():
+            promise.add_done_callback(_JsLate(late))
+
+
+@_mypyc_attr(native_class=False)
+class _JsLate:
+
+    def __init__(self, late):
+        self.late = late
+
+    def __call__(self, done):
+        if not done.cancelled() and done.exception() is not None:
+            self.late.append(done.exception())
 
 
 def _js_retrieve(done):
@@ -5196,7 +5256,12 @@ def _js_started(value):
 def _js_then(promise, on_fulfilled, on_rejected):
     import asyncio
 
-    out = _js_future(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
+    out = _js_future(loop)
+    promise = _js_promise(promise)
+    reacted = getattr(loop, "_js_reacted", None)
+    if reacted is not None:
+        reacted.add(promise)
 
     def reaction(done):
         if done.cancelled():
@@ -5214,7 +5279,7 @@ def _js_then(promise, on_fulfilled, on_rejected):
             return
         _js_resolve(out, answer)
 
-    _js_react(_js_promise(promise), reaction)
+    _js_react(promise, reaction)
     return out
 
 
@@ -5235,8 +5300,13 @@ def _js_finally(promise, on_finally):
 def _js_combine(items, kind):
     import asyncio
 
-    out = _js_future(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
+    out = _js_future(loop)
     members = [_js_promise(item) for item in items]
+    book = getattr(loop, "_js_members", None)
+    if book is not None:
+        for member in members:
+            book.setdefault(member, []).append(out)
     values = [None] * len(members)
     left = [len(members)]
     if not members and kind != "race":
