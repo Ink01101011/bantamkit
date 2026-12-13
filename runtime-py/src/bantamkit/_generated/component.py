@@ -97,7 +97,7 @@ _NAME_SHAPE: _JsAny = _JS_RE_0
 
 
 def _is_name_shaped__typed(query):
-    return _js_str_includes(query, "-") and _NAME_SHAPE.search(_js_code_units(query)) is not None
+    return _js_str_includes(query, "-") and _NAME_SHAPE.search((query if query.isascii() else _js_code_units(query))) is not None
 
 
 def _is_name_shaped(query):
@@ -1066,9 +1066,9 @@ def _js_method_Memory_queriesWrite(self, facts):
         item = (facts[i] if type(facts) is list and type(i) is int and 0 <= i < len(facts) else _js_get(facts, i))
         is_dict = item is not None and _js_typeof(item) == "object" and not isinstance(item, list)
         obj = item if is_dict else None
-        name = _js_get(obj, "name") if obj is not None and _js_object_has_own(obj, "name") else None
-        layer = _js_get(obj, "layer") if obj is not None and _js_object_has_own(obj, "layer") and _js_get(obj, "layer") is not None else None
-        if obj is None or not isinstance(name, str) or name == "" or not _js_object_has_own(obj, "queries") or layer is not None and not isinstance(layer, str):
+        name = _js_get(obj, "name") if obj is not None and ("name" in obj if type(obj) is dict else _js_object_has_own(obj, "name")) else None
+        layer = _js_get(obj, "layer") if obj is not None and ("layer" in obj if type(obj) is dict else _js_object_has_own(obj, "layer")) and _js_get(obj, "layer") is not None else None
+        if obj is None or not isinstance(name, str) or name == "" or not ("queries" in obj if type(obj) is dict else _js_object_has_own(obj, "queries")) or layer is not None and not isinstance(layer, str):
             return _refused__typed("facts[" + _js_str(i) + "] must be an object with a name and queries")
         if layer is not None and not _js_m_includes(labels, layer):
             return _refused__typed("".join(("facts[", _js_str(i), "]: no layer named '", _js_str(layer), "'; layers are ", _js_list_join(labels, ", "))))

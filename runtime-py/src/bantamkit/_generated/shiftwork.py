@@ -130,7 +130,7 @@ _LONE_SURROGATE: _JsAny = _JS_RE_1
 
 
 def _unnameable__typed(value):
-    return _js_str_includes(value, "\x00") or _LONE_SURROGATE.search(_js_code_units(value)) is not None
+    return _js_str_includes(value, "\x00") or _LONE_SURROGATE.search((value if value.isascii() else _js_code_units(value))) is not None
 
 
 def _unnameable(value):

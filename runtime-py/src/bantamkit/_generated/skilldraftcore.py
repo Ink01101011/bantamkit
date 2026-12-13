@@ -353,7 +353,7 @@ def _bantamkit_roots(home, cwd):
 def _collisions__typed(name, host_roots, own, itself=_JS_UNDEFINED):
     if itself is _JS_UNDEFINED:
         itself = None
-    if not _SAFE_NAME.search(_js_code_units(name)) is not None:
+    if not _SAFE_NAME.search((name if name.isascii() else _js_code_units(name))) is not None:
         return []
     out = []
     for _js_r3 in [*host_roots, *own]:

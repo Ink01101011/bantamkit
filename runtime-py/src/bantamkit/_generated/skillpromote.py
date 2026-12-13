@@ -138,7 +138,7 @@ _ms_of__typed = _ms_of
 
 def skill_budget():
     raw = _js_m_trim(_js_coalesce_value(process_env(BUDGET_ENV), ""))
-    return _js_number(raw) if _DIGITS.search(_js_code_units(raw)) is not None else BUDGET_DEFAULT
+    return _js_number(raw) if _DIGITS.search((raw if raw.isascii() else _js_code_units(raw))) is not None else BUDGET_DEFAULT
 
 
 def _default_symlink(target, link):
@@ -276,7 +276,7 @@ def _record(entry):
 
 
 def _is_promoted(entry):
-    if not _js_object_has_own(entry, "promoted"):
+    if not ("promoted" in entry if type(entry) is dict else _js_object_has_own(entry, "promoted")):
         return False
     v = _js_get(entry, "promoted")
     return v is not None and not _js_strict_eq(v, False)

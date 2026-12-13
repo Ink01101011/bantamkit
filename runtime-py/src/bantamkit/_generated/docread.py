@@ -360,7 +360,7 @@ class Page(_JsObject):
 
 
 def _clean__typed(text):
-    return _js_dispatch(_js_str(text), "replace", _js_m_replace, _ROW_BREAKS_ALL, " ") if _ROW_BREAKS.search(_js_code_units(text)) is not None else text
+    return _js_dispatch(_js_str(text), "replace", _js_m_replace, _ROW_BREAKS_ALL, " ") if _ROW_BREAKS.search((text if text.isascii() else _js_code_units(text))) is not None else text
 
 
 def _clean(text):

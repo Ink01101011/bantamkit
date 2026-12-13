@@ -1427,7 +1427,7 @@ def _apply_registration_store_pin__typed(run, cwd):
     env = _js_get(entry, "env") if _js_truthy(entry) else None
     if not _js_truthy(env) or _js_typeof(env) != "object" or isinstance(env, list):
         return _JS_UNDEFINED
-    if not _js_object_has_own(env, "BANTAMKIT_MEMORY_DIR"):
+    if not ("BANTAMKIT_MEMORY_DIR" in env if type(env) is dict else _js_object_has_own(env, "BANTAMKIT_MEMORY_DIR")):
         return _JS_UNDEFINED
     value = _js_get(env, "BANTAMKIT_MEMORY_DIR")
     if not isinstance(value, str):
@@ -1451,7 +1451,7 @@ def _apply_registration_store_pin(run, cwd):
     env = _js_get(entry, "env") if _js_truthy(entry) else None
     if not _js_truthy(env) or _js_typeof(env) != "object" or isinstance(env, list):
         return _JS_UNDEFINED
-    if not _js_object_has_own(env, "BANTAMKIT_MEMORY_DIR"):
+    if not ("BANTAMKIT_MEMORY_DIR" in env if type(env) is dict else _js_object_has_own(env, "BANTAMKIT_MEMORY_DIR")):
         return _JS_UNDEFINED
     value = _js_get(env, "BANTAMKIT_MEMORY_DIR")
     if not isinstance(value, str):

@@ -813,12 +813,12 @@ def _judge__typed(front, p, at):
     r = _js_units_slice(_jsu_front, _js_num(s + n), e)
     _jsu_r = _js_code_units(r)
     if _js_truthy(_js_and(_js_get(at, "pending"), lambda: t != "\t")):
-        item = _JS_RE_15.search(_js_code_units(r)) is not None
-        if _js_gt(n, _js_get(at, "m")) or _js_strict_eq(n, _js_get(at, "m")) and item or n == 0 and _js_strict_eq(_js_get(at, "m"), 0) and _JS_RE_16.search(_js_code_units(r)) is not None:
+        item = _JS_RE_15.search((r if r.isascii() else _js_code_units(r))) is not None
+        if _js_gt(n, _js_get(at, "m")) or _js_strict_eq(n, _js_get(at, "m")) and item or n == 0 and _js_strict_eq(_js_get(at, "m"), 0) and _JS_RE_16.search((r if r.isascii() else _js_code_units(r))) is not None:
             node = _js_re_replace(_js_units_slice(_jsu_r, 1), _JS_RE_12, "") if item else r
-            if _JS_RE_17.search(_js_code_units(node)) is not None:
+            if _JS_RE_17.search((node if node.isascii() else _js_code_units(node))) is not None:
                 return True
-            return _JS_RE_16.search(_js_code_units(node)) is not None and not _JS_RE_18.search(_js_code_units(node)) is not None
+            return _JS_RE_16.search((node if node.isascii() else _js_code_units(node))) is not None and not _JS_RE_18.search((node if node.isascii() else _js_code_units(node))) is not None
     if _js_gt(n, _js_get(at, "m")):
         return True
     kv = _js_re_exec(_JS_RE_19, r)
@@ -828,9 +828,9 @@ def _judge__typed(front, p, at):
     if complex is not None:
         k = _js_dispatch(_js_coalesce_value(_js_get(complex, 1), ""), "replace", _js_m_replace, _JS_RE_21, "")
         return n == 0 and (k == "" or _non_text(k))
-    if _js_truthy(_js_and(_js_and(_js_get(at, "seq"), lambda: n == 0), lambda: _JS_RE_15.search(_js_code_units(r)) is not None)):
+    if _js_truthy(_js_and(_js_and(_js_get(at, "seq"), lambda: n == 0), lambda: _JS_RE_15.search((r if r.isascii() else _js_code_units(r))) is not None)):
         return False
-    if n == 0 and _JS_RE_22.search(_js_code_units(r)) is not None:
+    if n == 0 and _JS_RE_22.search((r if r.isascii() else _js_code_units(r))) is not None:
         return not all(_js_m_test(_JS_RE_24, l) for l in _js_m_split(_js_units_slice(_jsu_front, e), _JS_RE_23))
     return True
 
@@ -986,7 +986,7 @@ def _has_steps__typed(body):
         if not in_steps:
             in_steps = line.rstrip(" \t") == "## Steps"
             continue
-        if line.startswith("#") and _HEADING_BREAK.search(_js_code_units(line)) is not None:
+        if line.startswith("#") and _HEADING_BREAK.search((line if line.isascii() else _js_code_units(line))) is not None:
             return False
         if line.lstrip(" \t") != "":
             return True
@@ -1016,7 +1016,7 @@ def validate(doc, dirname=_JS_UNDEFINED):
 
 def _validate_fields__typed(name, description, body, metadata, dirname):
     out = []
-    if _cp_len__typed(name) > NAME_MAX or not _NAME_RE.search(_js_code_units(name)) is not None:
+    if _cp_len__typed(name) > NAME_MAX or not _NAME_RE.search((name if name.isascii() else _js_code_units(name))) is not None:
         out.append("".join(("name ", _js_str(py_repr(name)), " must be 1-", _js_str(NAME_MAX), " characters of a-z, 0-9 and single inner hyphens")))
     elif name in GENERIC_NAMES:
         out.append("name " + _js_str(py_repr(name)) + " is a generic word; name the action instead")
@@ -1156,7 +1156,7 @@ _QUOTE_CHANGES: _JsAny = _JS_RE_26
 
 
 def _yaml_quote__typed(s):
-    if not _QUOTE_CHANGES.search(_js_code_units(s)) is not None:
+    if not _QUOTE_CHANGES.search((s if s.isascii() else _js_code_units(s))) is not None:
         return "\"" + s + "\""
     parts = ["\""]
     for ch in s:
@@ -1193,7 +1193,7 @@ def yaml_quote(s):
 
 def _name_scalar__typed(name):
     _jsu_name = _js_code_units(name)
-    plain = _NAME_RE.search(_js_code_units(name)) is not None and _js_ge(_jsu_name[0] if len(_jsu_name) > 0 else _JS_UNDEFINED, "a") and _js_le(_jsu_name[0] if len(_jsu_name) > 0 else _JS_UNDEFINED, "z") and not name in _PLAIN_WORDS
+    plain = _NAME_RE.search((name if name.isascii() else _js_code_units(name))) is not None and _js_ge(_jsu_name[0] if len(_jsu_name) > 0 else _JS_UNDEFINED, "a") and _js_le(_jsu_name[0] if len(_jsu_name) > 0 else _JS_UNDEFINED, "z") and not name in _PLAIN_WORDS
     return name if plain else _yaml_quote__typed(name)
 
 

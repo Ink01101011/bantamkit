@@ -382,7 +382,7 @@ def _sidecar_entries(raw):
                 return out
             for name in _js_object_keys(facts):
                 entry = _js_get(facts, name)
-                if not _is_object(entry) or not _js_object_has_own(entry, "queries"):
+                if not _is_object(entry) or not ("queries" in entry if type(entry) is dict else _js_object_has_own(entry, "queries")):
                     continue
                 qs = _js_get(entry, "queries")
                 if isinstance(qs, list) and len(qs) > 0 and _js_every_string(qs):
@@ -412,7 +412,7 @@ _PLAIN: _JsAny = _JS_RE_1
 
 
 def _json_ascii__typed(x):
-    return "\"" + x + "\"" if _PLAIN.search(_js_code_units(x)) is not None else encode_basestring_ascii(x)
+    return "\"" + x + "\"" if _PLAIN.search((x if x.isascii() else _js_code_units(x))) is not None else encode_basestring_ascii(x)
 
 
 def _json_ascii(x):

@@ -2,7 +2,8 @@
 //! algorithm), `match` / `replace` with a `g` regex after an empty match, ToNumber of a BigInt,
 //! `Array.from`, typed adapter function rows, and the BigInt operators `x ^ -1n` / a shift past
 //! 2**20 bits (RULES.md, *J103-UX2*). Row (d): the one-frame construction of a `[[python_args]]`
-//! error, pinned against the general steps it replaces.
+//! error, pinned against the general steps it replaces. Row (c): `Object.hasOwn(x, 'k')` and
+//! `re.test(s)` answered inline for a plain object and an ASCII string.
 //!
 //! Each row is pinned as J103-U6's are: the form compiles and answers what Node answers over a
 //! value grid (`TS2PY_PYTHON` against Node on the same sources), and the nearest form that must
@@ -848,5 +849,100 @@ fn j103_ux2_d_python_args_one_frame_construction_equals_the_general_steps() {
         "late name ('boom',) => Late ; ('boom',) ; 'boom' ; Late('boom') ; [('message', 'boom')] ; 'Error' ;",
     ] {
         assert!(out.contains(expected), "missing {expected:?} in\n{out}");
+    }
+}
+
+// ------------------------------------------------------------------- c: inline first answers
+
+/// `Object.hasOwn(x, 'k')` over every kind of receiver (a name, an element read, a call) and
+/// `re.test(s)` over ASCII, BMP and astral strings.
+const C: &str = r#"
+const OBJECTS: unknown[] = [{ a: 1 }, {}, { length: 2 }, { b: 'z' }, { a: null }, { toString: 1 }, { a: undefined },
+  [7], [], [1, 2, 3], 'ab', '', 'a', 5, -0, NaN, true, false, 10n, null, undefined];
+const TEXTS: string[] = ['', 'a', 'ab', '\n', 'é', '\u{1F600}', 'a\u{1F600}', '\uD83D', '\uDE00x', 'x'.repeat(40) + '\u{1F600}'];
+const ONE = /^.$/;
+const HIGH = /\uD83D/;
+const TWO = /^..$/;
+function pick(v: unknown): unknown {
+  return v;
+}
+function owns(x: unknown, pair: unknown[]): string {
+  const out: string[] = [];
+  try {
+    out.push(String(Object.hasOwn(x as object, 'a')));
+    out.push(String(Object.hasOwn(x as object, 'length')));
+    out.push(String(Object.hasOwn(x as object, '0')));
+    out.push(String(Object.hasOwn(x as object, 'toString')));
+    out.push(String(Object.hasOwn(x as object, '__proto__')));
+    out.push(String(Object.hasOwn(pair[0] as object, 'a')));
+    out.push(String(Object.hasOwn(pick(x) as object, 'a')));
+    const k: string = 'a';
+    out.push(String(Object.hasOwn(x as object, k)));
+  } catch (e) {
+    out.push(thrown(e));
+  }
+  return out.join(',');
+}
+function tests(s: unknown): string {
+  if (typeof s !== 'string') return 'not a string';
+  return [ONE.test(s), HIGH.test(s), TWO.test(s), ONE.test(s + ''), /a/.test(s)].join(',');
+}
+export function main(): string {
+  const out: string[] = [];
+  OBJECTS.forEach((x, i) => out.push(`#${i} => ${owns(x, [x])}`));
+  for (const s of TEXTS) out.push(`${JSON.stringify(s)} => ${tests(s)}`);
+  return out.join(' ; ');
+}
+"#;
+
+#[test]
+fn j103_ux2_c_has_own_and_regex_test_inline_answer_as_node() {
+    let module = format!("{SHOW}{C}");
+    let (js, py) = run(&[("c", &module)], "c", &[]);
+    same_main(&js, &py);
+    assert_eq!(js.matches(" => ").count(), 31, "{js}");
+    // Every answer is on the line: an own key, a missing one, the nullish receivers' TypeError.
+    assert!(
+        js.contains("#0 => true,false,false,false,false,true,true,true ;"),
+        "{js}"
+    );
+    assert!(
+        js.contains("#19 => throw TypeError: Cannot convert undefined or null to object ;"),
+        "{js}"
+    );
+    assert!(
+        js.contains("\"\u{1F600}\" => false,true,true,false,false"),
+        "{js}"
+    );
+    // The lowering: the inline form for a name with a literal key, and for a
+    // regex test of a proven `str` that is a name.
+    let code = ts2py::compile(&module, "src/c.ts", &options()).unwrap();
+    for inline in [
+        "(\"a\" in x if type(x) is dict else _js_object_has_own(x, \"a\"))",
+        "(\"__proto__\" in x if type(x) is dict else _js_object_has_own(x, \"__proto__\"))",
+        "_ONE.search((s if s.isascii() else _js_code_units(s))) is not None",
+        "_HIGH.search((s if s.isascii() else _js_code_units(s))) is not None",
+    ] {
+        assert!(code.contains(inline), "{inline}\n{code}");
+    }
+    assert_eq!(
+        code.matches(" if type(x) is dict else ").count(),
+        5,
+        "{code}"
+    );
+    assert_eq!(
+        code.matches(".isascii() else _js_code_units(").count(),
+        4,
+        "{code}"
+    );
+    // The twins: a receiver that is a call or an element read, a key that is not a literal and a
+    // regex test of an expression keep the helper call.
+    for general in [
+        "_js_object_has_own(_pick(x), \"a\")",
+        "_js_object_has_own(_js_list_at(pair, 0), \"a\")",
+        "_js_object_has_own(x, k)",
+        "_ONE.search(_js_code_units(",
+    ] {
+        assert!(code.contains(general), "{general}\n{code}");
     }
 }

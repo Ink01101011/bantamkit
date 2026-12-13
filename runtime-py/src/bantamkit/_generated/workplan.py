@@ -56,7 +56,7 @@ def _is_integer(value):
 def _plain_path(path):
     if not isinstance(path, str) or path == "" or _js_str_includes(path, "\\"):
         return False
-    if path.startswith("/") or _JS_RE_0.search(_js_code_units(path)) is not None:
+    if path.startswith("/") or _JS_RE_0.search((path if path.isascii() else _js_code_units(path))) is not None:
         return False
     return all(segment != "" and segment != "." and segment != ".." for segment in _js_m_split(path, "/"))
 

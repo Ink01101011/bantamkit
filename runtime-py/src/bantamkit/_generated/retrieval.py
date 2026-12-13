@@ -123,7 +123,7 @@ _ASCII_WORDS: _JsAny = _JS_RE_2
 
 
 def _tokenize_v2__typed(text):
-    if _ASCII_ONLY.search(_js_code_units(text)) is not None:
+    if _ASCII_ONLY.search((text if text.isascii() else _js_code_units(text))) is not None:
         return _js_coalesce_value(_js_m_match(_js_m_toLowerCase(text), _ASCII_WORDS), [])
     s = py_nfkc_lower(text)
     _jsu_s = _js_code_units(s)

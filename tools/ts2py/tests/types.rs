@@ -298,9 +298,10 @@ fn frozen_module_array_unpacks_and_an_escaped_one_does_not() {
     let classify = def_of(&module, "_classify");
     has(classify, "for tag, pattern, firsts in _TABLE:");
     has(classify, "first in firsts");
+    // J103-UX2 (row c): the test's argument, a proven `str` that is a name, is read inline.
     has(
         classify,
-        "pattern.search(_js_code_units(value)) is not None",
+        "pattern.search((value if value.isascii() else _js_code_units(value))) is not None",
     );
     // SHARED is also pushed to, so its rows prove nothing: each is read the general way (J90-P:
     // `_js_get` of each name's index unless the row is a list that long). J91-2 (#341): SHARED

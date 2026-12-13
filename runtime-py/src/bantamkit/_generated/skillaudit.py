@@ -453,9 +453,9 @@ def _unescape_double(content):
 
 def _unwrap_scalar__typed(value):
     _jsu_value = _js_code_units(value)
-    if _WHOLE_DOUBLE.search(_js_code_units(value)) is not None:
+    if _WHOLE_DOUBLE.search((value if value.isascii() else _js_code_units(value))) is not None:
         return _unescape_double__typed(_js_units_slice(_jsu_value, 1, -1))
-    if _WHOLE_SINGLE.search(_js_code_units(value)) is not None:
+    if _WHOLE_SINGLE.search((value if value.isascii() else _js_code_units(value))) is not None:
         return _js_list_join(_js_m_split(_js_units_slice(_jsu_value, 1, -1), "''"), "'")
     return value
 

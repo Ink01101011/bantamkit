@@ -8233,6 +8233,18 @@ impl<'s> Lowerer<'s> {
             "slice" if receiver.is_str && args.len() <= 2 => {
                 Some(returned(Ret::Str, format!("_js_str_slice({})", all(args))))
             }
+            // J103-UX2 (row c): a proven `str` that is a name and ASCII is its own code units
+            // (`_js_code_units`' own answer for it), read without the call.
+            "test" if receiver.is_regex && one_str && !args[0].top && is_name(&args[0].code) => {
+                let s = &args[0].code;
+                Some(Py::boolean(
+                    format!(
+                        "{}.search(({s} if {s}.isascii() else _js_code_units({s}))) is not None",
+                        receiver.at(ATOM)
+                    ),
+                    CMP,
+                ))
+            }
             "test" if receiver.is_regex && one_str => Some(Py::boolean(
                 format!(
                     "{}.search(_js_code_units({})) is not None",
@@ -10353,6 +10365,22 @@ impl<'s> Lowerer<'s> {
                 format!(
                     "(type({x}) is int and -2**53 <= {x} <= 2**53 or _js_number_is_integer({x}))"
                 ),
+                ATOM,
+            );
+        }
+        // J103-UX2 (row c): `Object.hasOwn(x, 'k')`, `x` a name (read twice, no effect), `'k'` a
+        // string literal: a plain object (`dict`) owns exactly its keys, `_js_object_has_own`'s
+        // own answer for a `dict` and a `str` key, inline; anything else asks it.
+        if helper == "_js_object_has_own"
+            && args.len() == 2
+            && is_name(&args[0])
+            && c.arguments[1]
+                .as_expression()
+                .is_some_and(|e| matches!(strip(e), Expression::StringLiteral(_)))
+        {
+            let (x, k) = (&args[0], &args[1]);
+            return Py::boolean(
+                format!("({k} in {x} if type({x}) is dict else _js_object_has_own({x}, {k}))"),
                 ATOM,
             );
         }

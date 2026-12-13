@@ -63,11 +63,11 @@ _NUMBER: _JsAny = _JS_RE_1
 
 
 def full_sha(ref):
-    return isinstance(ref, str) and _FULL_SHA.search(_js_code_units(ref)) is not None
+    return isinstance(ref, str) and _FULL_SHA.search((ref if ref.isascii() else _js_code_units(ref))) is not None
 
 
 def score_value(ref):
-    if not isinstance(ref, str) or not _NUMBER.search(_js_code_units(ref)) is not None:
+    if not isinstance(ref, str) or not _NUMBER.search((ref if ref.isascii() else _js_code_units(ref))) is not None:
         return None
     return _js_number(ref)
 
@@ -76,10 +76,10 @@ def rank(entries, direction):
     sign = -1 if direction == "maximize" else 1
     def _js_fn1(e=_JS_UNDEFINED, *_js_extra):
         _subscriptable(e)
-        if not _js_object_has_own(e, "score"):
+        if not ("score" in e if type(e) is dict else _js_object_has_own(e, "score")):
             raise PyKeyError("score")
         k = _js_mul(sign, _js_or_value(score_value(_js_get(e, "score")), 0))
-        if not _js_object_has_own(e, "id"):
+        if not ("id" in e if type(e) is dict else _js_object_has_own(e, "id")):
             raise PyKeyError("id")
         return {"k": k, "e": e}
     keyed = _js_m_map(entries, _js_fn1)

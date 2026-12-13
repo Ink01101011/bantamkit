@@ -613,7 +613,7 @@ def _scan_key_text__typed(front, pos):
     if _js_ge(j, eol):
         return None
     text = _js_re_replace(_js_units_slice(_jsu_front, pos, j), _JS_RE_7, "")
-    if text == "" or ch == " " or _JS_RE_8.search(_js_code_units(text)) is not None or _js_str_includes(text, " #"):
+    if text == "" or ch == " " or _JS_RE_8.search((text if text.isascii() else _js_code_units(text))) is not None or _js_str_includes(text, " #"):
         return None
     if _js_m_includes(",[]{}#&*!|>'\"%@`", ch) or _js_m_includes("-?:", ch) and _blank_or_end(_js_units_at(_jsu_front, front, _js_num(pos + 1))):
         return None
@@ -656,7 +656,7 @@ def _scan_key_text(front, pos):
     if _js_ge(j, eol):
         return None
     text = _js_m_replace(_js_m_slice(front, pos, j), _JS_RE_7, "")
-    if text == "" or ch == " " or _JS_RE_8.search(_js_code_units(text)) is not None or _js_str_includes(text, " #"):
+    if text == "" or ch == " " or _JS_RE_8.search((text if text.isascii() else _js_code_units(text))) is not None or _js_str_includes(text, " #"):
         return None
     if _js_m_includes(",[]{}#&*!|>'\"%@`", ch) or _js_m_includes("-?:", ch) and _blank_or_end(_js_get(front, _js_add(pos, 1))):
         return None
@@ -1160,7 +1160,7 @@ def _scan_block_scalar__typed(front, pos):
         eol = _js_units_index_of(_jsu_front, "\n", i)
         end = len(_jsu_front) if eol == -1 else eol
         text = _js_units_slice(_jsu_front, i, end)
-        if _JS_RE_14.search(_js_code_units(text)) is not None:
+        if _JS_RE_14.search((text if text.isascii() else _js_code_units(text))) is not None:
             raise _js_throw(bad("a line break other than \\n"))
         chunks.append(text)
         i = end
@@ -1489,7 +1489,7 @@ def _scan_plain__typed(front, pos):
             break
         i = next
     value = _js_list_join(pieces, " ")
-    if _JS_RE_17.search(_js_code_units(value)) is not None:
+    if _JS_RE_17.search((value if value.isascii() else _js_code_units(value))) is not None:
         raise FactParseError("a plain scalar containing \": \" is not readable YAML — PyYAML rejects it too: " + _js_str(_js_json_stringify(value)))
     return [_resolve_plain(value), i]
 
@@ -1525,7 +1525,7 @@ def _scan_plain(front, pos):
             break
         i = next
     value = _js_list_join(pieces, " ")
-    if _JS_RE_17.search(_js_code_units(value)) is not None:
+    if _JS_RE_17.search((value if value.isascii() else _js_code_units(value))) is not None:
         raise FactParseError("a plain scalar containing \": \" is not readable YAML — PyYAML rejects it too: " + _js_str(_js_json_stringify(value)))
     return [_resolve_plain(value), i]
 

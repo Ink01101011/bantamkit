@@ -116,7 +116,7 @@ AGENT_ID: _JsAny = _JS_RE_1
 
 
 def _is_agent_id__typed(s):
-    return AGENT_ID.search(_js_code_units(s)) is not None
+    return AGENT_ID.search((s if s.isascii() else _js_code_units(s))) is not None
 
 
 def is_agent_id(s):
@@ -431,7 +431,7 @@ def _text_of(response):
 
 def agent_of(payload):
     a = _js_get(payload, "agent_id")
-    return a if isinstance(a, str) and AGENT_ID.search(_js_code_units(a)) is not None else None
+    return a if isinstance(a, str) and AGENT_ID.search((a if a.isascii() else _js_code_units(a))) is not None else None
 
 
 def use_names(tool, tool_input, response):
@@ -457,7 +457,7 @@ def _touch_reducer__typed(rows):
         op = _js_get(r, "op")
         p = _js_get(r, "path")
         if (op == "read" or op == "edit" or op == "write" or op == "folded") and isinstance(p, str):
-            raw = _js_get(r, "n") if _js_object_has_own(r, "n") else 1
+            raw = _js_get(r, "n") if ("n" in r if type(r) is dict else _js_object_has_own(r, "n")) else 1
             n = (_clamp_n(raw) if _is_int(raw) else 1) if op == "folded" else 1
             ts = _js_get(r, "ts") if isinstance(_js_get(r, "ts"), str) else ""
             cur = _js_coalesce((by._entries.get(p, _JS_UNDEFINED) if type(by) is _JsMap else _js_m_get(by, p)), lambda: ["", 0])
@@ -482,7 +482,7 @@ def touch_reducer(rows):
         op = _js_get(r, "op")
         p = _js_get(r, "path")
         if (op == "read" or op == "edit" or op == "write" or op == "folded") and isinstance(p, str):
-            raw = _js_get(r, "n") if _js_object_has_own(r, "n") else 1
+            raw = _js_get(r, "n") if ("n" in r if type(r) is dict else _js_object_has_own(r, "n")) else 1
             n = (_clamp_n(raw) if _is_int(raw) else 1) if op == "folded" else 1
             ts = _js_get(r, "ts") if isinstance(_js_get(r, "ts"), str) else ""
             cur = _js_coalesce((by._entries.get(p, _JS_UNDEFINED) if type(by) is _JsMap else _js_m_get(by, p)), lambda: ["", 0])

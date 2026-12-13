@@ -92,7 +92,7 @@ _GIT_ENV: _JsAny = {"GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C", "GIT_TERMINAL_PROM
 
 def _drive_upper__typed(top):
     _jsu_top = _js_code_units(top)
-    return _js_cat(_js_m_toUpperCase(_jsu_top[0] if len(_jsu_top) > 0 else _JS_UNDEFINED), _js_units_slice(_jsu_top, 1)) if _JS_RE_0.search(_js_code_units(top)) is not None else top
+    return _js_cat(_js_m_toUpperCase(_jsu_top[0] if len(_jsu_top) > 0 else _JS_UNDEFINED), _js_units_slice(_jsu_top, 1)) if _JS_RE_0.search((top if top.isascii() else _js_code_units(top))) is not None else top
 
 
 def _drive_upper(top):

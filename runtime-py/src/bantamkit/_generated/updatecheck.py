@@ -149,7 +149,7 @@ _latest_in__typed = _latest_in
 
 
 def _version_shaped__typed(text):
-    return _VERSION.search(_js_code_units(text)) is not None
+    return _VERSION.search((text if text.isascii() else _js_code_units(text))) is not None
 
 
 @_js_late
@@ -161,7 +161,7 @@ def _version_shaped(text):
 
 def _date_prefix__typed(text):
     _jsu_text = _js_code_units(text)
-    return _js_units_slice(_jsu_text, 0, 10) if _DATE_PREFIX.search(_js_code_units(text)) is not None else None
+    return _js_units_slice(_jsu_text, 0, 10) if _DATE_PREFIX.search((text if text.isascii() else _js_code_units(text))) is not None else None
 
 
 @_js_late
@@ -174,7 +174,7 @@ def _date_prefix(text):
 @_js_late
 def _checked_date(record, key):
     entry = _js_own_get(record, key)
-    own = _js_typeof(entry) == "object" and entry is not None and not isinstance(entry, list) and _js_object_has_own(entry, "checked_at")
+    own = _js_typeof(entry) == "object" and entry is not None and not isinstance(entry, list) and ("checked_at" in entry if type(entry) is dict else _js_object_has_own(entry, "checked_at"))
     checked_at = _js_get(entry, "checked_at") if own else _js_get(record, "checked_at")
     if not isinstance(checked_at, str):
         return None

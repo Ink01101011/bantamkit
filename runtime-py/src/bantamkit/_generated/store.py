@@ -974,7 +974,7 @@ class MemoryStore(_JsObject):
 
     def repair(self, fact, ledger, now):
         name = _js_get(fact, "name")
-        if not isinstance(name, str) or not _NAME_RE.search(_js_code_units(name)) is not None:
+        if not isinstance(name, str) or not _NAME_RE.search((name if name.isascii() else _js_code_units(name))) is not None:
             return False
         if _js_get(fact, "source") is not _JS_UNDEFINED and path_basename(_js_get(fact, "source")) != name + ".md":
             return False

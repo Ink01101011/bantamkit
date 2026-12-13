@@ -96,7 +96,7 @@ def _parse_native_front__typed(front):
     meta = parse_frontmatter(_js_list_join(top, "\n"))
     if metadata is not _JS_UNDEFINED:
         _js_put(meta, "metadata", metadata)
-    elif _JS_RE_6.search(_js_code_units(front)) is not None:
+    elif _JS_RE_6.search((front if front.isascii() else _js_code_units(front))) is not None:
         _js_put(meta, "metadata", None)
     return meta
 

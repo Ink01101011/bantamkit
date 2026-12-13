@@ -559,7 +559,7 @@ def _read_state__typed(home):
     surfaced = _js_get(doc, "surfaced")
     if not isinstance(surfaced, list) or not _js_every_string(surfaced):
         return None
-    if _js_object_has_own(doc, "error"):
+    if ("error" in doc if type(doc) is dict else _js_object_has_own(doc, "error")):
         return doc if isinstance(_js_get(doc, "error"), str) else None
     findings = _js_get(doc, "findings")
     usage = _js_get(doc, "usage")
@@ -585,7 +585,7 @@ def read_state(home):
     surfaced = _js_get(doc, "surfaced")
     if not isinstance(surfaced, list) or not _js_every_string(surfaced):
         return None
-    if _js_object_has_own(doc, "error"):
+    if ("error" in doc if type(doc) is dict else _js_object_has_own(doc, "error")):
         return doc if isinstance(_js_get(doc, "error"), str) else None
     findings = _js_get(doc, "findings")
     usage = _js_get(doc, "usage")

@@ -180,7 +180,7 @@ def _is_blank_or_comment__typed(line, line_number):
     _jsu_line = _js_code_units(line)
     hash_ = _js_units_index_of(_jsu_line, "#")
     lead = line if hash_ == -1 else _js_units_slice(_jsu_line, 0, hash_)
-    if not _BLANK_LEAD.search(_js_code_units(lead)) is not None:
+    if not _BLANK_LEAD.search((lead if lead.isascii() else _js_code_units(lead))) is not None:
         return False
     _refuse_outside_quotes__typed(line, line_number, False)
     _refuse_outside_quotes__typed(lead, line_number, True)
@@ -201,9 +201,9 @@ def _is_blank_or_comment(line, line_number):
 
 def _read_root_entry__typed(line, line_number):
     _jsu_line = _js_code_units(line)
-    if _STRUCTURE.search(_js_code_units(line)) is not None:
+    if _STRUCTURE.search((line if line.isascii() else _js_code_units(line))) is not None:
         raise ContractParseError("line " + _js_str(line_number) + " uses a tag, an anchor, an alias or a second document, " + _OUTSIDE)
-    head = None if _LEADING_SPACE.search(_js_code_units(line)) is not None else _js_re_exec(_ROOT_HEAD, line)
+    head = None if _LEADING_SPACE.search((line if line.isascii() else _js_code_units(line))) is not None else _js_re_exec(_ROOT_HEAD, line)
     indicator = (_jsu_line[0] if len(_jsu_line) > 0 else _JS_UNDEFINED) == "-" or (_jsu_line[0] if len(_jsu_line) > 0 else _JS_UNDEFINED) == "?"
     spaced = len(_jsu_line) == 1 or (_jsu_line[1] if len(_jsu_line) > 1 else _JS_UNDEFINED) == " " or (_jsu_line[1] if len(_jsu_line) > 1 else _JS_UNDEFINED) == "\t"
     if head is None or indicator and spaced or _js_m_includes(_js_get(head, 1), " #"):
@@ -303,11 +303,11 @@ def _read_scalar__typed(rest, line_number):
     _jsu_body = _js_code_units(body)
     if body == "" or body.startswith("|") or body.startswith(">"):
         raise ContractParseError("line " + _js_str(line_number) + " opens a block scalar or an empty value, " + _OUTSIDE)
-    if _JS_RE_7.search(_js_code_units(body)) is not None:
+    if _JS_RE_7.search((body if body.isascii() else _js_code_units(body))) is not None:
         raise ContractParseError("line " + _js_str(line_number) + " opens the value with a single quote, a flow collection, a tag, an " + ("anchor or an alias, " + _OUTSIDE))
-    if _JS_RE_8.search(_js_code_units(body)) is not None:
+    if _JS_RE_8.search((body if body.isascii() else _js_code_units(body))) is not None:
         raise ContractParseError("".join(("line ", _js_str(line_number), " opens the value with the YAML indicator '", _js_str(_jsu_body[0] if len(_jsu_body) > 0 else _JS_UNDEFINED), "', ", _OUTSIDE)))
-    if _JS_RE_9.search(_js_code_units(body)) is not None:
+    if _JS_RE_9.search((body if body.isascii() else _js_code_units(body))) is not None:
         raise ContractParseError("line " + _js_str(line_number) + " has ': ' or a final ':' inside a plain value, " + _OUTSIDE)
     tag = resolve_implicit_tag(body)
     if tag != "tag:yaml.org,2002:str":
@@ -372,7 +372,7 @@ def _read_double_quoted__typed(body, line_number):
         if width is not _JS_UNDEFINED:
             digits = _js_units_slice(_jsu_body, _js_num(i + 2), _js_num(_js_num(i + 2) + width))
             _jsu_digits = _js_code_units(digits)
-            code = _js_parse_int(digits, 16) if _JS_RE_10.search(_js_code_units(digits)) is not None else -1
+            code = _js_parse_int(digits, 16) if _JS_RE_10.search((digits if digits.isascii() else _js_code_units(digits))) is not None else -1
             if len(_jsu_digits) != width or code < 0 or code > 1114111:
                 raise ContractParseError("".join(("line ", _js_str(line_number), " has a malformed \\", _js_str(esc), " escape, ", _OUTSIDE)))
             out = _js_add(out, _js_from_code_point(code))
